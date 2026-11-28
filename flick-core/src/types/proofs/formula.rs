@@ -220,7 +220,7 @@ impl Checker<'_> {
         }
     }
 
-    /// `f argument` of a top-level function `f`.
+    /// `f argument` of a pure top-level function `f`.
     fn proof_call(
         &self,
         head: &Node,
@@ -228,6 +228,10 @@ impl Checker<'_> {
         value: &dyn Fn(&Node) -> Option<Value>,
     ) -> Formula<Raw> {
         let at = head.range();
+        let call = (at.0, argument.range().1);
+        if self.typing.runtime.contains(&call) || self.typing.sync.contains(&call) {
+            return Formula::Opaque;
+        }
         let Some(Ref::Value { module, name }) = self.typing.names.get(&at) else {
             return Formula::Opaque;
         };

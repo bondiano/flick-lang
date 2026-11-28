@@ -46,6 +46,8 @@ struct Refiner<'c, 'a> {
     checker: &'c Checker<'a>,
     /// The constructor's own variables and their checked kinds.
     locals: &'c [Binder],
+    /// Kinds of synthetic rigid variables introduced during coverage checking.
+    extra_rigid_kinds: &'c [(u32, Kind)],
     bound: HashMap<String, Type>,
     equals: Vec<(u32, Type)>,
     rows: Vec<Equation>,
@@ -60,9 +62,22 @@ impl Checker<'_> {
         built: &Type,
         scrutinee: &Type,
     ) -> Refined {
+        self.refine_with_kinds(locals, built, scrutinee, &[])
+    }
+
+    /// [`Self::refine`], also consulting `extra_rigid_kinds` for synthetic
+    /// existential rigid variables introduced during coverage checking.
+    pub(in crate::types) fn refine_with_kinds(
+        &self,
+        locals: &[Binder],
+        built: &Type,
+        scrutinee: &Type,
+        extra_rigid_kinds: &[(u32, Kind)],
+    ) -> Refined {
         let mut r = Refiner {
             checker: self,
             locals,
+            extra_rigid_kinds,
             bound: HashMap::new(),
             equals: Vec::new(),
             rows: Vec::new(),
@@ -144,12 +159,18 @@ impl Refiner<'_, '_> {
     }
 
     fn rigid_kind(&self, s: u32) -> Option<&Kind> {
-        self.checker
-            .cx
-            .regions
-            .rigid_kinds
+        self.extra_rigid_kinds
             .iter()
+            .rev()
             .find(|(x, _)| *x == s)
+            .or_else(|| {
+                self.checker
+                    .cx
+                    .regions
+                    .rigid_kinds
+                    .iter()
+                    .find(|(x, _)| *x == s)
+            })
             .map(|(_, k)| k)
     }
 

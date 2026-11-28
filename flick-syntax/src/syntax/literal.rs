@@ -5,8 +5,8 @@ use flick_ir::Num;
 use fln_literals::{NumSuffix, split_number_suffix as split_fln_suffix};
 
 pub use fln_literals::{
-    bigint_digits, bigint_digits_value, bigint_value, decode_string as string_value, float32_value,
-    integer_value, number_value, radix,
+    bigint_digits, bigint_digits_value, bigint_to_decimal, bigint_value,
+    decode_string as string_value, float32_value, integer_value, number_value, radix,
 };
 
 /// Splits an optional fixed-width numeric suffix (`i8`, `i16`, `i32`, `i64`,

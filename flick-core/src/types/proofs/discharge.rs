@@ -10,11 +10,13 @@ use super::interval::Bound;
 use super::logic::{Formula, Knowledge};
 use super::{Checker, Pending};
 use crate::diagnostics::codes;
+use crate::iface::{Entity, Namespace};
 use crate::numeric::Num;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::patterns::is_pattern;
 use crate::types::sugar_lints::unparen;
+use crate::types::ty::Stage;
 use crate::types::typing::{Range, Ref};
 
 impl Checker<'_> {
@@ -128,10 +130,16 @@ impl Checker<'_> {
     }
 
     /// The atoms of `fact` that stay atoms once the module is solved: a call
-    /// that takes a dictionary depends on more than its argument.
+    /// that takes a dictionary depends on more than its argument, and a call
+    /// whose arrow is not pure (`effects: None`) can observe or change state
+    /// between evaluations.
     fn settle_fact(&self, fact: &Formula<Raw>) -> Formula<Atom> {
         fact.map(&mut |raw: &Raw| match &raw.atom {
-            Atom::Call { .. } if self.proofs.given.contains(&raw.at) => Formula::Opaque,
+            Atom::Call { module, name, .. }
+                if self.proofs.given.contains(&raw.at) || !self.is_pure_call(module, name) =>
+            {
+                Formula::Opaque
+            }
             // a comparison an `Ord` decides, or of a constant the type does not
             // hold, is none the logic reads
             Atom::Compare { value, op, bound } => {
@@ -155,6 +163,22 @@ impl Checker<'_> {
             }
             atom => Formula::Atom(atom.clone()),
         })
+    }
+
+    /// Whether `module.name` is a top-level value whose first arrow is pure
+    /// (`Stage::Pure`). Runtime (`->{…}`) and Sync arrows can read or mutate
+    /// state such as `Ref` cells or services, so repeated calls with the same
+    /// argument cannot be identified as one Boolean fact.
+    fn is_pure_call(&self, module: &str, name: &str) -> bool {
+        let entity = Entity {
+            module: module.to_owned(),
+            namespace: Namespace::Value,
+            name: name.to_owned(),
+        };
+        let Some(scheme) = self.env.value(&entity) else {
+            return false;
+        };
+        matches!(self.arrow_stages(scheme).first(), Some(Stage::Pure))
     }
 
     /// What the check of the invariant at `index` is, of its parameter: the

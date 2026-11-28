@@ -307,6 +307,11 @@ impl Store {
         &self.skolems[s as usize].name
     }
 
+    /// The first rigid variable id not yet allocated by the store.
+    pub fn next_skolem_id(&self) -> u32 {
+        id(self.skolems.len())
+    }
+
     pub fn meta_level(&self, m: u32) -> Option<u32> {
         match self.metas[m as usize] {
             MetaState::Open { level } => Some(level),
