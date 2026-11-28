@@ -43,6 +43,50 @@ impl Lower<'_> {
                 span,
             ));
         }
+        if self.typing.generic_eq.contains(&key) {
+            let mut dicts = self.dictionaries(key);
+            assert!(
+                !dicts.is_empty(),
+                "the checker resolved the `Eq` dictionary"
+            );
+            let dict = dicts.remove(0);
+            let bool_ty = self.ir_type(key).or_else(|| {
+                lang::table().find(Lang::Bool).map(|item| {
+                    flick_ir::TypeRef::new(flick_ir::IrType::Named {
+                        module: item.module.clone(),
+                        name: item.name.clone(),
+                        args: Vec::new(),
+                    })
+                })
+            });
+            let method_ty = lhs.ty.clone().zip(bool_ty.clone()).map(|(arg_ty, res_ty)| {
+                let inner = flick_ir::TypeRef::new(flick_ir::IrType::Fun {
+                    param: arg_ty.clone(),
+                    stage: Stage::Pure,
+                    result: res_ty,
+                });
+                flick_ir::TypeRef::new(flick_ir::IrType::Fun {
+                    param: arg_ty,
+                    stage: Stage::Pure,
+                    result: inner,
+                })
+            });
+            let method = Expr::with_ty(
+                ExprKind::Method {
+                    dict,
+                    name: "eq".to_owned(),
+                    type_args: Vec::new(),
+                },
+                span,
+                method_ty,
+            );
+            let eq_call = apply(with_dicts(method, dicts), args, span);
+            return Some(match op {
+                K::EqEq => eq_call,
+                K::NotEq => Expr::with_ty(ExprKind::Not(Box::new(eq_call)), span, bool_ty),
+                _ => return None,
+            });
+        }
         None
     }
 

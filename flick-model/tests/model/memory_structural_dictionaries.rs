@@ -73,9 +73,9 @@ let answer () =
   show (eq left right) ++ "/" ++ show (left == right) ++ "|" ++ ordering ++ "|" ++ show (hash left)
     ++ "|" ++ show left ++ "|" ++ show pair ++ "|" ++ show {} ++ "|" ++ show ()
 "#;
-// `eq` dispatches through field evidence. The concrete `==` operator instead
-// compares ordinary structural payloads, including the ignored String field.
-const EXPECTED: &str = "true/false|GT|11107|{ a = T, z = F }|(T, F)|{  }|()";
+// Both `eq` and `==` dispatch through structural field `Eq` evidence (`Eq Token`
+// ignores its String payload), so both compare `left` and `right` as equal.
+const EXPECTED: &str = "true/true|GT|11107|{ a = T, z = F }|(T, F)|{  }|()";
 
 fn program(release: bool) -> (memory::Program, Name) {
     named_program(release, "answer")
@@ -145,7 +145,7 @@ fn every_structural_method_fuel_prefix_releases_partial_views_and_callbacks() {
     for release in [false, true] {
         let (program, entry) = program(release);
         let mut completed = false;
-        for fuel in 0..=2048 {
+        for fuel in 0..=4096 {
             let mut heap = Heap::new();
             let external = heap
                 .literal(&Lit::String("outside".into()))
@@ -180,6 +180,9 @@ fn every_structural_method_fuel_prefix_releases_partial_views_and_callbacks() {
             let memory = heap.finish().expect("all actual internal roots released");
             assert_eq!(memory.allocations, memory.frees);
             assert!(correct, "release={release} fuel={fuel}");
+            if completed {
+                break;
+            }
         }
         assert!(completed, "fuel sweep includes completion");
     }

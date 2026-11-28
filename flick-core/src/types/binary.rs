@@ -3,7 +3,7 @@
 //! takes stack per operator, and a long chain overflowed a thread's stack.
 
 use super::ty::Type;
-use super::{Checker, Domain, Operator};
+use super::{Checker, Domain, EqualityOp, Operator};
 use crate::diagnostics::codes;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
@@ -172,9 +172,20 @@ impl Checker<'_> {
             }
             K::EqEq | K::NotEq => {
                 self.check(rhs, &ty);
-                let givens = self.equalities_in_scope();
                 let name = if op.kind == K::EqEq { "==" } else { "!=" };
-                self.equalities.push((ty, span, name, givens));
+                let givens = self
+                    .classes
+                    .givens
+                    .iter()
+                    .map(|g| (g.clone(), self.show_exact(&self.canon(g))))
+                    .collect();
+                self.equalities.push(EqualityOp {
+                    ty,
+                    span,
+                    op: name,
+                    givens,
+                    local: self.classes.local.clone(),
+                });
                 bool_
             }
             kind => {

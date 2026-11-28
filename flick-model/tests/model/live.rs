@@ -261,9 +261,4 @@ fn live_on_std() {
 }
 
 /// The values of std and core the model cannot type (`live_on_std`).
-const UNTYPED: &[&str] = &[
-    "Atom.local",
-    "HttpApi.http_error",
-    "Record.instance Show (ReadonlyRecord a)",
-    "Ui.element",
-];
+const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];

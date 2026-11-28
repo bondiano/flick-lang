@@ -228,6 +228,24 @@ impl Checker<'_> {
 
     /// The assumptions with their superclasses, transitively.
     pub fn closure(&self, givens: &[Type]) -> Vec<(Type, Dict)> {
+        self.closure_with(givens.iter().rev().map(|g| (g, None)))
+    }
+
+    /// Like [`Self::closure`], using the pre-rendered dictionary parameter
+    /// name recorded when each assumption entered scope.
+    pub(in crate::types) fn closure_named(&self, givens: &[(Type, String)]) -> Vec<(Type, Dict)> {
+        self.closure_with(
+            givens
+                .iter()
+                .rev()
+                .map(|(g, name)| (g, Some(name.as_str()))),
+        )
+    }
+
+    fn closure_with<'a>(
+        &self,
+        givens: impl Iterator<Item = (&'a Type, Option<&'a str>)>,
+    ) -> Vec<(Type, Dict)> {
         fn visit(
             checker: &Checker<'_>,
             g: Type,
@@ -263,14 +281,14 @@ impl Checker<'_> {
 
         let mut out = Vec::new();
         let mut path = Vec::new();
-        for g in givens.iter().rev() {
+        for (g, name) in givens {
             if let Some((local, c)) = as_field_given(g) {
                 let c = self.canon(c);
                 visit(self, c, Dict::Field(local.to_owned()), &mut path, &mut out);
                 continue;
             }
             let g = self.canon(g);
-            let shown = self.show(&g);
+            let shown = name.map_or_else(|| self.show(&g), str::to_owned);
             visit(self, g, Dict::Given(shown), &mut path, &mut out);
         }
         for (constraint, dict) in self.classes.local.iter().rev() {

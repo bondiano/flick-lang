@@ -85,8 +85,12 @@ impl Checker<'_> {
             Term::Structural(class, fields) => {
                 let t = self.fresh();
                 let d = Type::Dict(Path::new("Prelude", class), Rc::from([t]));
-                self.structural
-                    .push((class.clone(), fields.clone(), d.clone()));
+                self.structural.push((
+                    class.clone(),
+                    fields.clone(),
+                    d.clone(),
+                    self.locals.clone(),
+                ));
                 Ok(d)
             }
             Term::Stuck(why) => error("Translation", why.to_string()),

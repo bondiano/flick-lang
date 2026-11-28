@@ -101,8 +101,8 @@ impl Checker<'_> {
         }
         // Equality uses only the operand's head to choose identity or
         // structural comparison. A pending row projection can still change it.
-        for (ty, span, op, _) in self.equalities.iter().skip(operands.1) {
-            let operand = self.borrowed_whnf(ty);
+        for eq in self.equalities.iter().skip(operands.1) {
+            let operand = self.borrowed_whnf(&eq.ty);
             let (head, _) = operand.spine();
             let kept = match head {
                 Type::Meta(_) => head.clone(),
@@ -115,8 +115,8 @@ impl Checker<'_> {
                 &mut self.store,
                 &mut self.cx.kept_operands,
                 &kept,
-                *span,
-                op,
+                eq.span,
+                eq.op,
             );
         }
         // a value a pending hold still checks stays monomorphic: its unknown

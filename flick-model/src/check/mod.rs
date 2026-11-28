@@ -106,6 +106,9 @@ struct Slot {
     solved: Option<Solved>,
 }
 
+/// A deferred compiler-owned structural dictionary check with its lexical scope.
+type StructuralPending = (Name, Rc<[Term]>, Type, Vec<(Name, Scheme)>);
+
 /// Cloned to try one more way of typing a configuration (`handlers.rs`
 /// `match_`).
 #[derive(Clone)]
@@ -129,7 +132,7 @@ pub struct Checker<'d> {
     row_instances: Vec<(Row, row_facts::Givens)>,
     solving_row_upper: bool,
     /// Compiler-owned instances waiting for the type of their record.
-    structural: Vec<(Name, Rc<[Term]>, Type)>,
+    structural: Vec<StructuralPending>,
     /// Operands of `<`, `<=`, `>`, `>=`, checked once their type is known.
     ordered: Vec<Type>,
     /// `for` sources whose container type was still a meta at `Const::SeqIter`:
@@ -265,8 +268,13 @@ impl<'d> Checker<'d> {
                 .expect("final iterable check either resolves an element or errors");
             self.unify(&elem, &found)?;
         }
-        for (class, fields, t) in mem::take(&mut self.structural) {
-            self.structural_fields(&class, &fields, &t)?;
+        while !self.structural.is_empty() {
+            for (class, fields, t, locals) in mem::take(&mut self.structural) {
+                let saved = mem::replace(&mut self.locals, locals);
+                let result = self.structural_fields(&class, &fields, &t);
+                self.locals = saved;
+                result?;
+            }
         }
         for t in mem::take(&mut self.ordered) {
             self.ordered_operand(&t)?;

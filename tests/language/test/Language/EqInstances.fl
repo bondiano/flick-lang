@@ -1,0 +1,176 @@
+// `==` and `!=` use a type's `Eq` instance when one is in scope: opaque and
+// native standard types, persistent trees whose shapes vary with insertion
+// order, user-defined custom instances, and containers holding them.
+module Language.EqInstances exposing (tests)
+
+import BigDecimal
+import ByteSize
+import Bytes
+import Chunk
+import Duration
+import EqHash
+import HashMap
+import OrderedMap
+import OrderedSet
+import Trie
+
+type Tag = Tag Int String
+
+instance Eq Tag =
+  let eq (Tag a _) (Tag b _) = a == b
+
+type Mode = Alpha | Beta | Gamma
+
+instance Eq Mode =
+  let eq a b =
+    match (a, b) with
+    | (Alpha, Alpha) -> true
+    | (Alpha, Beta) -> true
+    | (Beta, Alpha) -> true
+    | (Beta, Beta) -> true
+    | (Gamma, Gamma) -> true
+    | _ -> false
+
+type MapBox = MapBox (HashMap.HashMap EqHash.Canonical Int Int)
+  deriving Eq
+
+type Plain = Plain Int
+
+same_eq : Eq a => a -> a -> Bool
+let same_eq a b = a == b
+
+diff_eq : Eq a => a -> a -> Bool
+let diff_eq a b = a != b
+
+decimal : String -> BigDecimal.BigDecimal
+let decimal text = Result.with_default (BigDecimal.from_integer 0) (BigDecimal.from_string text)
+
+tests : List Test.Test
+let tests = [
+  Test.group "opaque std types" [
+    Test.test "BigDecimal == and != normalize scale like Eq" (fun () ->
+      let a = decimal "1.0"
+      let b = decimal "1"
+      let c = decimal "1.00"
+      let d = decimal "2.0"
+      Test.all [
+        Test.is_true "1.0 eq 1" (eq a b),
+        Test.is_true "1.0 == 1" (a == b),
+        Test.is_true "1.0 == 1.00" (a == c),
+        Test.is_true "!(1.0 != 1)" (not (a != b)),
+        Test.is_true "1.0 != 2.0" (a != d),
+        Test.is_true "!(1.0 == 2.0)" (not (a == d)),
+        Test.is_true "list ==" ([a] == [b]),
+      ]
+    ),
+    Test.test "Duration == and != compare lengths of time" (fun () ->
+      let a = Result.with_default Duration.zero (Duration.millis 1000.0)
+      let b = Result.with_default Duration.zero (Duration.seconds 1.0)
+      let c = Result.with_default Duration.zero (Duration.millis 1001.0)
+      Test.all [
+        Test.is_true "1000ms == 1s" (a == b),
+        Test.is_true "!(1000ms != 1s)" (not (a != b)),
+        Test.is_true "1000ms != 1001ms" (a != c),
+      ]
+    ),
+    Test.test "Bytes == and != compare byte contents" (fun () ->
+      let a = Bytes.from_list [1, 2, 3] |> Result.with_default Bytes.empty
+      let b = Bytes.from_list [1, 2, 3] |> Result.with_default Bytes.empty
+      let c = Bytes.from_list [1, 2, 4] |> Result.with_default Bytes.empty
+      Test.all [
+        Test.is_true "==" (a == b),
+        Test.is_true "!=" (not (a != b)),
+        Test.is_true "diff !=" (a != c),
+      ]
+    ),
+    Test.test "ByteSize == and != compare sizes" (fun () ->
+      let a = Option.with_default ByteSize.zero (ByteSize.bytes 1024.0)
+      let b = Option.with_default ByteSize.zero (ByteSize.kibibytes 1.0)
+      let c = Option.with_default ByteSize.zero (ByteSize.bytes 1025.0)
+      Test.all [
+        Test.is_true "1024B == 1KiB" (a == b),
+        Test.is_true "!(1024B != 1KiB)" (not (a != b)),
+        Test.is_true "1024B != 1025B" (a != c),
+      ]
+    ),
+    Test.test "Chunk == and != compare elements using element Eq" (fun () ->
+      let m1 = HashMap.from_list EqHash.canonical [(1, 10), (2, 20)]
+      let m2 = HashMap.from_list EqHash.canonical [(2, 20), (1, 10)]
+      let c1 = Chunk.concat (Chunk.from_list [m1]) (Chunk.from_list [m2])
+      let c2 = Chunk.from_list [m2, m1]
+      let c3 = Chunk.from_list [m1]
+      Test.all [
+        Test.is_true "chunk of maps ==" (c1 == c2),
+        Test.is_true "chunk of maps !=" (not (c1 != c2)),
+        Test.is_true "chunk diff !=" (c1 != c3),
+      ]
+    ),
+    Test.test "OrderedMap, OrderedSet and Trie == ignore tree construction order" (fun () ->
+      let om1 =
+        List.fold_left (fun m k -> OrderedMap.insert k (k * 10) m) OrderedMap.empty [1, 2, 3, 4, 5]
+      let om2 =
+        List.fold_left (fun m k -> OrderedMap.insert k (k * 10) m) OrderedMap.empty [5, 3, 1, 4, 2]
+      let om3 = OrderedMap.insert 9 90 om2
+      let os1 = List.fold_left (fun s k -> OrderedSet.insert k s) OrderedSet.empty [1, 2, 3, 4, 5]
+      let os2 = List.fold_left (fun s k -> OrderedSet.insert k s) OrderedSet.empty [5, 3, 1, 4, 2]
+      let os3 = OrderedSet.insert 9 os2
+      let t1 = Trie.from_list [("alpha", 1), ("beta", 2), ("ab", 3)]
+      let t2 = Trie.from_list [("ab", 3), ("beta", 2), ("alpha", 1)]
+      let t3 = Trie.from_list [("ab", 3), ("beta", 9), ("alpha", 1)]
+      Test.all [
+        Test.is_true "OrderedMap ==" (om1 == om2),
+        Test.is_true "OrderedMap !=" (not (om1 != om2)),
+        Test.is_true "OrderedMap diff !=" (om1 != om3),
+        Test.is_true "OrderedSet ==" (os1 == os2),
+        Test.is_true "OrderedSet !=" (not (os1 != os2)),
+        Test.is_true "OrderedSet diff !=" (os1 != os3),
+        Test.is_true "Trie ==" (t1 == t2),
+        Test.is_true "Trie !=" (not (t1 != t2)),
+        Test.is_true "Trie diff !=" (t1 != t3),
+      ]
+    ),
+  ],
+  Test.group "custom and derived Eq instances" [
+    Test.test "custom Eq instance governs == and != on values and containers" (fun () ->
+      let a = Tag 1 "first"
+      let b = Tag 1 "second"
+      let c = Tag 2 "first"
+      Test.all [
+        Test.is_true "custom ==" (a == b),
+        Test.is_true "custom !=" (not (a != b)),
+        Test.is_true "custom diff ==" (not (a == c)),
+        Test.is_true "custom diff !=" (a != c),
+        Test.is_true "custom nullary ==" (Alpha == Beta),
+        Test.is_true "custom nullary !=" (Alpha != Gamma),
+        Test.is_true "custom in list" ([a] == [b]),
+        Test.is_true "custom in option" (Some a == Some b),
+        Test.is_true "custom in tuple" ((a, 1) == (b, 1)),
+        Test.is_true "custom in record" ({ t = a; n = 1 } == { t = b; n = 1 }),
+        Test.is_true "generic Eq ==" (same_eq a b),
+        Test.is_true "generic Eq !=" (diff_eq a c),
+      ]
+    ),
+    Test.test "derived Eq wrapper around HashMap uses HashMap Eq" (fun () ->
+      let b1 = MapBox (HashMap.from_list EqHash.canonical [(1, 10), (2, 20)])
+      let b2 = MapBox (HashMap.from_list EqHash.canonical [(2, 20), (1, 10)])
+      let b3 = MapBox (HashMap.from_list EqHash.canonical [(1, 10), (2, 99)])
+      Test.all [
+        Test.is_true "wrapper ==" (b1 == b2),
+        Test.is_true "wrapper !=" (not (b1 != b2)),
+        Test.is_true "wrapper diff !=" (b1 != b3),
+      ]
+    ),
+    Test.test "types without Eq keep structural == and !=" (fun () ->
+      let empty_a = []
+      let empty_b = []
+      let none_a = None
+      let none_b = None
+      Test.all [
+        Test.is_true "plain ==" (Plain 1 == Plain 1),
+        Test.is_true "plain !=" (Plain 1 != Plain 2),
+        Test.is_true "empty list ==" (empty_a == empty_b),
+        Test.is_true "none ==" (none_a == none_b),
+      ]
+    ),
+  ],
+]

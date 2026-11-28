@@ -9,6 +9,21 @@ struct Operator {
     givens: Vec<Type>,
 }
 
+/// An `==` or `!=` operator whose operand type decides identity comparison,
+/// `Eq` dictionary dispatch, or structural runtime equality once inference
+/// settles it.
+#[derive(Debug, Clone)]
+struct EqualityOp {
+    ty: Type,
+    span: Span,
+    op: &'static str,
+    /// The class constraints and GADT equalities in scope where it is written,
+    /// paired with each assumption's dictionary parameter name at that point.
+    givens: Vec<(Type, String)>,
+    /// Local module dictionaries visible where it is written.
+    local: Vec<(Type, classes::Dict)>,
+}
+
 /// The operand types an operator accepts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Domain {
@@ -85,9 +100,9 @@ struct Checker<'a> {
     sites: Vec<effects::Site>,
     literals: Vec<NumLiteral>,
     signatures: Vec<bindings::PendingSignature>,
-    /// `==` and `!=` with the type of their operands, the operator and the
-    /// equalities of the GADT branches they are in.
-    equalities: Vec<(Type, Span, &'static str, Vec<Type>)>,
+    /// `==` and `!=` with the type of their operands, the operator, and the
+    /// assumptions in scope where they were written.
+    equalities: Vec<EqualityOp>,
     gadt: gadt::branch::State,
     /// While a pattern of a `match` is checked, the rows it added an error
     /// to, each by the variable that stands for the rest of it.

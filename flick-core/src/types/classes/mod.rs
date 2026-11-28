@@ -172,6 +172,13 @@ impl Checker<'_> {
         self.enqueue_wanted(constraint, span, givens, None);
     }
 
+    /// Records an `Eq` dictionary resolved for an `==` or `!=` operator at `span`.
+    pub(in crate::types) fn record_eq_dict(&mut self, span: Span, dict: Dict) {
+        self.classes.required += 1;
+        let order = self.classes.required;
+        self.record_dict(span, order, dict);
+    }
+
     pub(in crate::types) fn want_awaitable(&mut self, constraint: Type, span: Span, operand: Span) {
         self.enqueue_wanted(constraint, span, self.classes.givens.clone(), Some(operand));
     }
@@ -297,7 +304,7 @@ impl Checker<'_> {
 }
 
 /// Whether `t` holds unification variables.
-fn has_metas(t: &Type) -> bool {
+pub(in crate::types) fn has_metas(t: &Type) -> bool {
     t.contains(&mut |x| matches!(x, Type::Meta(_)))
 }
 
