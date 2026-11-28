@@ -143,9 +143,10 @@ let agree x y =
 Once `x` is `IsNat`, `a` is `Int` and `y` cannot be `IsBool`, so a mixed pair is
 never built: it needs no arm, and an arm for it is `FLICK-T010`. With
 `Tagged a -> Tagged b` the two types may differ, and the same `match` is
-`FLICK-T009`. A type the constructor hides is not followed: a `match` on
-`| Packed (Tagged x) (Tagged x) : Packed` needs a `Packed _ _` arm for the
-mixed values, although none is built.
+`FLICK-T009`. The same holds for an existential index shared by the fields of
+one constructor: a `match` on `| Packed (Tagged x) (Tagged x) : Packed` needs
+only `Packed IsNat IsNat` and `Packed IsBool IsBool`, while separate `Packed`
+values keep independent indices.
 
 ## Evidence that two types are one
 

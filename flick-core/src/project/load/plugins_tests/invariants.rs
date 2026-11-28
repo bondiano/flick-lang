@@ -220,3 +220,117 @@ fn a_module_with_errors_passes_on_the_invariants_it_learned() {
     // `Ports` has no errors, so what `Again` learned from it still proves
     assert_eq!(checks(&host, &files), ITS_ERRORS);
 }
+
+#[test]
+fn repeated_effectful_predicate_calls_do_not_establish_refinements() {
+    let rejected = "\
+module App.Main exposing (..)
+
+refined type Positive = Int where fun n -> n > 0
+
+take_flag : Ref Bool ->{} Bool
+let take_flag flag =
+  let previous = Ref.get flag
+  Ref.set flag (not previous)
+  previous
+
+claim : Ref Bool -> Int ->{} Option Positive
+let claim flag n =
+  if take_flag flag then
+    if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
+  else
+    None
+";
+    assert_eq!(
+        report(rejected),
+        [
+            "FLICK-T077 `Positive.prove n`: cannot prove the check of `Positive` holds for this value: nothing here establishes `n > 0`; `Positive.parse n` checks it when the program runs"
+        ]
+    );
+
+    // An unsigned effectful function (inferred `->{}`) is also not reusable.
+    let unsigned_rejected = "\
+module App.Main exposing (Positive, claim)
+
+refined type Positive = Int where fun n -> n > 0
+
+let take_flag flag =
+  let previous = Ref.get flag
+  Ref.set flag (not previous)
+  previous
+
+claim : Ref Bool -> Int ->{} Option Positive
+let claim flag n =
+  if take_flag flag then
+    if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
+  else
+    None
+";
+    assert_eq!(
+        report(unsigned_rejected),
+        [
+            "FLICK-T004 `let take_flag flag =\n  let previous = Ref.get flag\n  Ref.set flag (not previous)\n  previous`: function `take_flag` needs a signature right above its `let`",
+            "FLICK-T077 `Positive.prove n`: cannot prove the check of `Positive` holds for this value: nothing here establishes `n > 0`; `Positive.parse n` checks it when the program runs"
+        ]
+    );
+
+    // An effectful function behind a type alias is also not reusable.
+    let aliased_rejected = "\
+module App.Main exposing (..)
+
+refined type Positive = Int where fun n -> n > 0
+
+type alias FlagCheck = Ref Bool ->{} Bool
+
+take_flag : FlagCheck
+let take_flag flag =
+  let previous = Ref.get flag
+  Ref.set flag (not previous)
+  previous
+
+claim : Ref Bool -> Int ->{} Option Positive
+let claim flag n =
+  if take_flag flag then
+    if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
+  else
+    None
+";
+    assert_eq!(
+        report(aliased_rejected),
+        [
+            "FLICK-T077 `Positive.prove n`: cannot prove the check of `Positive` holds for this value: nothing here establishes `n > 0`; `Positive.parse n` checks it when the program runs"
+        ]
+    );
+
+    // Reusing an immutable Boolean bound once and reusing pure predicates still succeed.
+    let accepted = "\
+module App.Main exposing (..)
+
+refined type Positive = Int where fun n -> n > 0
+
+take_flag : Ref Bool ->{} Bool
+let take_flag flag =
+  let previous = Ref.get flag
+  Ref.set flag (not previous)
+  previous
+
+is_even : Int -> Bool
+let is_even n = n % 2 == 0
+
+bound_once : Ref Bool -> Int ->{} Option Positive
+let bound_once flag n =
+  let b = take_flag flag
+  if b then
+    if not b || n > 0 then Some (Positive.prove n) else None
+  else
+    None
+
+pure_reuse : Int ->{} Option Positive
+let pure_reuse n =
+  if is_even n then
+    if not (is_even n) || n > 0 then Some (Positive.prove n) else None
+  else
+    None
+";
+    assert_eq!(report(accepted), [""; 0]);
+}

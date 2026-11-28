@@ -98,6 +98,25 @@ let in_turn x y =
     match y with
     | IsBool -> true
 
+/// Two fields of one constructor share their existential index, while separate
+/// packages keep independent indices.
+type Packed =
+  | Packed (Tagged a) (Tagged a) : Packed
+
+packed_agree : Packed -> Bool
+let packed_agree packed =
+  match packed with
+  | Packed IsNat IsNat -> true
+  | Packed IsBool IsBool -> false
+
+packed_pair : (Packed, Packed) -> Bool
+let packed_pair pair =
+  match pair with
+  | (Packed IsNat IsNat, Packed IsNat IsNat) -> true
+  | (Packed IsNat IsNat, Packed IsBool IsBool) -> false
+  | (Packed IsBool IsBool, Packed IsNat IsNat) -> false
+  | (Packed IsBool IsBool, Packed IsBool IsBool) -> true
+
 /// The type of a value that can only be a pair, built from the types of its parts.
 type Two a =
   | One Int : Two Int

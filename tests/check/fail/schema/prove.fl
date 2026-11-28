@@ -101,3 +101,43 @@ let next_element texts =
     previous = t
   }
   found
+
+// repeated calls to an effectful predicate can return different values
+refined type Positive = Int where fun n -> n > 0
+
+take_flag : Ref Bool ->{} Bool
+let take_flag flag =
+  let previous = Ref.get flag
+  Ref.set flag (not previous)
+  previous
+
+repeated_effectful : Ref Bool -> Int ->{} Option Positive
+let repeated_effectful flag n =
+  if take_flag flag then
+    if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
+    //                                          ^^^^^^^^^^^^^^^^ FLICK-T077 nothing here establishes `n > 0`
+  else
+    None
+
+repeated_ref_get : Ref Bool -> Int ->{} Option Positive
+let repeated_ref_get flag n =
+  if Ref.get flag then
+    Ref.set flag false
+    if not (Ref.get flag) || n > 0 then Some (Positive.prove n) else None
+    //                                        ^^^^^^^^^^^^^^^^ FLICK-T077 nothing here establishes `n > 0`
+  else
+    None
+
+service Toggle =
+  next : Int ->{Toggle} Bool
+
+check_toggle : Int ->{Toggle} Bool
+let check_toggle n = Toggle.next n
+
+repeated_service : Int ->{Toggle} Option Positive
+let repeated_service n =
+  if check_toggle n then
+    if not (check_toggle n) || n > 0 then Some (Positive.prove n) else None
+    //                                          ^^^^^^^^^^^^^^^^ FLICK-T077 nothing here establishes `n > 0`
+  else
+    None

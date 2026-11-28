@@ -110,10 +110,7 @@ impl Checker<'_> {
                     K::TrueKw => Ctor::Bool(true),
                     K::FalseKw => Ctor::Bool(false),
                     K::String => Ctor::Literal(format!("{:?}", literal::string_value(text))),
-                    K::BigInt => {
-                        let value = literal::bigint_value(text).unwrap_or_default();
-                        Ctor::Literal(format!("{}n", if negative { -value } else { value }))
-                    }
+                    K::BigInt => Ctor::Literal(bigint_pattern_key(text, negative)),
                     _ => {
                         if let Some(value) = numeric::integer_value(text) {
                             Ctor::Literal(format!("{}", if negative { -value } else { value }))
@@ -460,3 +457,25 @@ impl Checker<'_> {
         }
     }
 }
+
+/// Canonical signed base-10 key for a `BigInt` pattern literal of arbitrary
+/// precision, collapsing equivalent spellings (radices, underscores, leading
+/// zeros, and `-0n`) while preserving exact values beyond 128 bits.
+fn bigint_pattern_key(text: &str, negative: bool) -> String {
+    let digits = literal::bigint_digits(text);
+    let Some(decimal) = literal::bigint_to_decimal(&digits) else {
+        return if negative {
+            format!("-{text}")
+        } else {
+            text.to_owned()
+        };
+    };
+    if negative && decimal != "0" {
+        format!("-{decimal}n")
+    } else {
+        format!("{decimal}n")
+    }
+}
+
+#[cfg(test)]
+mod tests;

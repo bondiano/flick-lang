@@ -93,7 +93,7 @@ Checked by: `tests/check/pass/schema/prove.fl`, `tests/check/fail/schema/prove.f
 **Formulas.** A formula is `true | false | atom | not φ | φ && ψ | φ || ψ`, in the order the program runs it; anything else is **opaque**.
 
 **Atoms.**
-- `f v`, where `f` is a top-level function, keyed by its module and name, and the call takes no dictionary.
+- `f v`, where `f` is a pure top-level function (`a -> b`, not `a ->{…} b`), keyed by its module and name, and the call takes no dictionary.
 - `v`, a `Bool` value.
 - `v op c` with `op` one of `<`, `<=`, `>`, `>=` and `c` a finite literal, where the comparison settled to the primitive one of `Int` or `Float` (§5). A literal on the left is flipped: `0 < n` is `n > 0`.
 - `v == c` with a literal `c`, an exact atom (`!=` is its negation).

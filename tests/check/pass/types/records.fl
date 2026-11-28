@@ -23,3 +23,12 @@ let uses user = (name user, name { name = "x"; extra = 1 }, project_name user)
 
 pick : { first : a; second : a } -> a
 let pick { first; second = _ } = first
+
+type Tag a =
+  | IsNat : Tag Int
+  | IsBool : Tag Bool
+
+read_nat : { payload : Tag Int } -> Int
+let read_nat r =
+  match r with
+  | { payload = IsNat } -> 1
