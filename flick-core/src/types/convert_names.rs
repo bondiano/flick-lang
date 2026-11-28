@@ -54,7 +54,7 @@ impl Checker<'_> {
     }
 
     /// A type variable, `none`, or a type constructor by its (qualified) name.
-    fn type_name(&mut self, node: &Node, free: Free) -> Option<(Type, Kind)> {
+    pub(super) fn type_name(&mut self, node: &Node, free: Free) -> Option<(Type, Kind)> {
         let tokens: Vec<_> = node.child_tokens().filter(|t| t.kind != K::Dot).collect();
         let first = tokens.first()?;
         match first.kind {

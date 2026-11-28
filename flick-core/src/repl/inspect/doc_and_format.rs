@@ -1,0 +1,381 @@
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::ptr;
+
+use super::{ExportMatch, ResolvedSymbol, Session};
+use crate::diagnostics::suggest::closest;
+use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::doc;
+use crate::iface::Interface;
+use crate::repl::ROOT;
+use crate::repl::doc_render::render_doc_markdown;
+use crate::repl::let_bang::is_internal_binding;
+use crate::repl::value::PrintOptions;
+use crate::source::{FileId, Span};
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::lexer::lex;
+use crate::syntax::parse;
+use crate::types::{
+    Form, Instance, Type, TypeDef, builtin_sources, builtins, implicit_package_of, show_type,
+};
+
+impl Session {
+    pub(super) fn format_symbol_doc(
+        &self,
+        resolved: &ResolvedSymbol,
+        options: &PrintOptions,
+    ) -> String {
+        match resolved {
+            ResolvedSymbol::Operation {
+                display_name,
+                service,
+                operation,
+                effect,
+            } => {
+                let header = Self::format_operation_info(display_name, service, operation, *effect);
+                let doc_text = self.lookup_member_doc(
+                    &service.defining_module,
+                    &service.export.entity.name,
+                    &operation.name,
+                );
+                format_doc_body(&header, doc_text.as_deref(), options)
+            }
+            ResolvedSymbol::Exports {
+                display_name,
+                entries,
+            } => {
+                let mut blocks = Vec::new();
+                for entry in entries {
+                    let header = self.format_export_header(display_name, &entry.export);
+                    let doc_text = self.lookup_export_doc(entry);
+                    blocks.push(format_doc_body(&header, doc_text.as_deref(), options));
+                }
+                blocks.join("\n\n")
+            }
+        }
+    }
+
+    pub(super) fn format_module_doc(&self, iface: &Interface, options: &PrintOptions) -> String {
+        let header = format!("module {}", iface.module);
+        let doc_text = self
+            .module_source_text(&iface.module)
+            .and_then(doc::module_comment);
+        format_doc_body(&header, doc_text.as_deref(), options)
+    }
+
+    fn lookup_export_doc(&self, matched: &ExportMatch) -> Option<String> {
+        let name = &matched.export.entity.name;
+        if let Some(iface) = self.find_module_interface(&matched.defining_module)
+            && let Some(comment) = iface.docs.get(name)
+        {
+            return Some(comment.clone());
+        }
+        if let Some(parent) = matched.export.parent.as_deref()
+            && let Some(comment) = self.lookup_member_doc(&matched.defining_module, parent, name)
+        {
+            return Some(comment);
+        }
+        self.module_source_text(&matched.defining_module)
+            .and_then(|text| doc::comments(text).remove(name))
+    }
+
+    fn lookup_member_doc(&self, module: &str, parent: &str, member: &str) -> Option<String> {
+        let text = self.module_source_text(module)?;
+        let parsed = parse(text, FileId::new(0));
+        for decl in parsed.tree.nodes() {
+            if !matches!(decl.kind, K::ClassDecl | K::ServiceDecl) {
+                continue;
+            }
+            let decl_name = decl
+                .child_tokens()
+                .find(|t| t.kind == K::Con)
+                .map(|t| t.text(text));
+            if decl_name != Some(parent) {
+                continue;
+            }
+            let members = decl.nodes().find(|n| n.kind == K::Members)?;
+            let sig = members.nodes().find(|n| {
+                n.kind == K::Signature
+                    && n.child_tokens()
+                        .find(|t| t.kind == K::Ident)
+                        .is_some_and(|t| t.text(text) == member)
+            })?;
+            return doc::leading_doc(members, sig, text).or_else(|| {
+                if ptr::eq(members.nodes().next()?, sig) {
+                    doc::leading_doc(decl, members, text)
+                } else {
+                    None
+                }
+            });
+        }
+        None
+    }
+
+    fn module_source_text(&self, module: &str) -> Option<&str> {
+        if let Some(n) = phrase_number_of(module) {
+            let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+            if let Some(text) = self.files.get(&path) {
+                return Some(text.as_str());
+            }
+        }
+        builtin_sources()
+            .iter()
+            .find(|(name, _)| *name == module)
+            .map(|(_, text)| *text)
+    }
+
+    pub(super) fn unknown_symbol_diagnostic(&self, file: FileId, query: &str) -> Diagnostic {
+        let span = Span::new(file, 0, u32::try_from(query.len()).unwrap_or(0));
+        let candidates = self.symbol_candidates(query);
+        let suggestion = closest(query, candidates.iter().map(String::as_str)).map(str::to_owned);
+        Diagnostic::error(codes::T001, format!("cannot find `{query}`"), span)
+            .did_you_mean(span, || suggestion)
+    }
+
+    pub(super) fn unknown_module_diagnostic(&self, file: FileId, query: &str) -> Diagnostic {
+        let span = Span::new(file, 0, u32::try_from(query.len()).unwrap_or(0));
+        let candidates = self.module_candidates();
+        let suggestion = closest(query, candidates.iter().map(String::as_str)).map(str::to_owned);
+        Diagnostic::error(codes::T001, format!("cannot find module `{query}`"), span)
+            .did_you_mean(span, || suggestion)
+    }
+
+    fn symbol_candidates(&self, query: &str) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        if let Some((qualifier, _)) = query.rsplit_once('.') {
+            let mod_name = self.resolve_module_name(qualifier);
+            if let Some(iface) = self.find_module_interface(&mod_name) {
+                for export in &iface.exports {
+                    if !is_internal_binding(&export.entity.name) {
+                        set.insert(format!("{qualifier}.{}", export.entity.name));
+                    }
+                }
+            }
+            if let Some(ResolvedSymbol::Exports { entries, .. }) = self.resolve_symbol(qualifier) {
+                for entry in entries {
+                    if let Some(TypeDef {
+                        form: Form::Service { operations, .. },
+                        ..
+                    }) = &entry.export.definition
+                    {
+                        for op in operations {
+                            set.insert(format!("{qualifier}.{}", op.name));
+                        }
+                    }
+                }
+            }
+            // If qualifier itself is misspelled, also suggest qualified module names.
+            if set.is_empty() {
+                for module in self.module_candidates() {
+                    if let Some((_, member)) = query.rsplit_once('.')
+                        && let Some(iface) = self.find_module_interface(&module)
+                        && iface.exports.iter().any(|e| e.entity.name == member)
+                    {
+                        set.insert(format!("{module}.{member}"));
+                    }
+                }
+            }
+        } else {
+            for (_, name) in self.scope.names.keys() {
+                if !is_internal_binding(name) {
+                    set.insert(name.clone());
+                }
+            }
+            if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
+                for export in &prelude.exports {
+                    set.insert(export.entity.name.clone());
+                }
+            }
+            for module in self.module_candidates() {
+                set.insert(module);
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    fn module_candidates(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        set.insert("Repl".to_owned());
+        for iface in builtins() {
+            if !iface.private {
+                set.insert(iface.module.clone());
+            }
+        }
+        for (module, alias) in &self.scope.modules {
+            set.insert(module.clone());
+            if let Some(alias) = alias {
+                set.insert(alias.clone());
+            }
+        }
+        for phrase in &self.phrases {
+            set.insert(phrase.module.clone());
+        }
+        set.into_iter().collect()
+    }
+}
+
+pub(super) fn format_location(matched: &ExportMatch) -> String {
+    if let Some(n) = matched.phrase_number {
+        return format!("<repl:{n}>");
+    }
+    let module = &matched.defining_module;
+    let path = builtin_source_path(module);
+    let line = matched
+        .export
+        .at
+        .and_then(|[start, _]| builtin_line_number(module, start));
+    match line {
+        Some(line) => format!("{path}:{line}"),
+        None => path,
+    }
+}
+
+fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOptions) -> String {
+    match doc {
+        Some(comment) if !comment.trim().is_empty() => {
+            let rendered = render_doc_markdown(comment, options);
+            format!("{header}\n\n{rendered}")
+        }
+        _ => format!("{header}\n\n(no documentation comment)"),
+    }
+}
+
+pub(super) fn phrase_number_of(module: &str) -> Option<usize> {
+    module.strip_prefix("Repl.P")?.parse::<usize>().ok()
+}
+
+fn builtin_source_path(module: &str) -> String {
+    let root = if implicit_package_of(module).is_some() {
+        "packages/std/src"
+    } else {
+        "packages/core/src"
+    };
+    format!("{root}/{}.fl", module.replace('.', "/"))
+}
+
+fn builtin_line_number(module: &str, byte_offset: u32) -> Option<usize> {
+    let (_, text) = builtin_sources().iter().find(|(m, _)| *m == module)?;
+    let offset = (byte_offset as usize).min(text.len());
+    let line = text[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
+    Some(line)
+}
+
+pub(super) fn format_params(params: &[String]) -> String {
+    let mut out = String::new();
+    for param in params {
+        let _ = write!(out, " {param}");
+    }
+    out
+}
+
+pub(super) fn format_constraints(constraints: &[Type]) -> String {
+    match constraints {
+        [] => String::new(),
+        [one] => format!("{} => ", show_type(one)),
+        many => {
+            let joined: Vec<String> = many.iter().map(show_type).collect();
+            format!("({}) => ", joined.join(", "))
+        }
+    }
+}
+
+pub(super) fn format_instance_head(inst: &Instance) -> String {
+    let ctx = format_constraints(&inst.context);
+    format!("{ctx}{}", inst.name)
+}
+
+/// Desugars Haskell/ML-style operator sections (`(+)`, `(+ 1)`, `(1 +)`, `(==)`,
+/// `(++)`, etc.) for `:t` when `trimmed` is parenthesized and is either a bare
+/// operator or fails to parse as an ordinary Flick expression.
+pub(super) fn desugar_operator_section(trimmed: &str, file: FileId) -> Option<String> {
+    let inner = strip_outer_parens(trimmed)?;
+    let (raw, lex_diags) = lex(inner, file);
+    if lex_diags.iter().any(|d| d.severity == Severity::Error) {
+        return None;
+    }
+    let tokens: Vec<_> = raw
+        .iter()
+        .filter(|t| !t.kind.is_trivia() && t.kind != K::Eof)
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+
+    // Bare operator: `(+)`, `(==)`, `(++)`, `(<)`, ...
+    if tokens.len() == 1 && tokens[0].kind.is_binary_op() {
+        let op = &inner[tokens[0].start as usize..tokens[0].end as usize];
+        return Some(format!(
+            "fun __repl_lhs __repl_rhs -> __repl_lhs {op} __repl_rhs"
+        ));
+    }
+
+    // Only treat as a left/right section if `trimmed` is NOT already a valid
+    // Flick expression (so `(-1)` or `(1 + 2)` stays untouched).
+    let probe = format!("let __probe = {trimmed}\n");
+    let parsed_probe = parse(&probe, file);
+    if !parsed_probe
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        return None;
+    }
+
+    // Right section: `(<op> <rhs>)`, e.g. `(+ 1)`, `(== 0)`, `(++ "!")`.
+    if tokens[0].kind.is_binary_op() {
+        let op = &inner[tokens[0].start as usize..tokens[0].end as usize];
+        let rhs = inner[tokens[0].end as usize..].trim();
+        if !rhs.is_empty() {
+            return Some(format!("fun __repl_lhs -> __repl_lhs {op} ({rhs})"));
+        }
+    }
+
+    // Left section: `(<lhs> <op>)`, e.g. `(1 +)`, `("a" ++)`.
+    if let Some(last) = tokens.last()
+        && last.kind.is_binary_op()
+    {
+        let op = &inner[last.start as usize..last.end as usize];
+        let lhs = inner[..last.start as usize].trim();
+        if !lhs.is_empty() {
+            return Some(format!("fun __repl_rhs -> ({lhs}) {op} __repl_rhs"));
+        }
+    }
+
+    None
+}
+
+/// Strips one balanced pair of enclosing parentheses `( ... )` if the opening
+/// `(` at byte 0 matches the closing `)` at the final byte.
+fn strip_outer_parens(text: &str) -> Option<&str> {
+    if !text.starts_with('(') || !text.ends_with(')') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in text.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (idx + 1 == text.len()).then(|| text[1..text.len() - 1].trim());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}

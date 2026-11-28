@@ -161,6 +161,13 @@
           "match": "(?<![.\\w])await\\b(?=[ \\t]*:(?!:))"
         },
         {
+          "match": "(?<![.\\w])(let!)\\s+([a-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "variable.other.flick" }
+          }
+        },
+        {
           "match": "(?<![.\\w])(let)\\s+(mut)\\s+([a-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.other.flick" },
@@ -336,6 +343,7 @@
         { "name": "keyword.other.flick", "match": "(?<![.\\w])unpack\\b(?=[^\\r\\n]*[ \\t]+as[ \\t]+[A-Z][A-Za-z0-9_]*\\b)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])sql\\b(?=(?:[ \\t]+(?:[A-Za-z_][A-Za-z0-9_.]*|\"[^\"]*\"|\\d+|\\([^()\\r\\n]*\\)))*[ \\t]*\\{)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])codec\\b(?=(?:[ \\t]+(?:[A-Za-z_][A-Za-z0-9_.]*|\\([^()\\r\\n]*\\)))+[ \\t]*\\{)" },
+        { "name": "keyword.other.flick", "match": "(?<![.\\w])let!(?![=\\w])" },
         {
           "name": "keyword.other.flick",
           "match": "(?<![.\\w])(?:module|exposing|import|as|let|mut|rec|assert|fun|task|scope|provide|ignore|todo|echo|type|opaque|refined|where|kind|error|service|class|instance|deriving|foreign|from|forall|none|ui)\\b"

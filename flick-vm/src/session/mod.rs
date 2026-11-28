@@ -14,6 +14,7 @@ mod jobs;
 #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
 #[path = "jobs_stub.rs"]
 mod jobs;
+mod let_bang;
 mod migrate;
 pub(crate) mod program;
 mod program_swap;
@@ -27,9 +28,10 @@ use std::mem;
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{MemorySpan, Name};
+use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
-pub use format::render_value;
+pub use format::{extract_value, render_value};
 pub use hotswap_types::{
     ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest, RegionInvalidator,
     StateCellSpec, StateMigration, StepEvalOutcome, StepTaskId, SwapBinding,
@@ -69,6 +71,17 @@ impl From<HandlerKind> for SessionHandlerKind {
             HandlerKind::Task { returns_task } => Self::Task { returns_task },
         }
     }
+}
+
+/// Structured outcome of evaluating a REPL expression into an
+/// engine-independent [`flick_core::repl::PrintableValue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrintableEvalOutcome {
+    Value {
+        value: PrintableValue,
+        stdout: String,
+    },
+    Other(EvalOutcome),
 }
 
 /// Structured outcome of evaluating a REPL phrase or session command.

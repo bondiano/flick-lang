@@ -157,3 +157,90 @@ fn type_evidence_resets_a_previous_row_kind() {
     };
     assert_eq!(kinds(&ty, &parameter), [Kind::Type]);
 }
+
+#[test]
+fn pending_hold_lowers_unbounded_captures_but_not_capture_free_bounded_args() {
+    use crate::source::{FileId, Span};
+    use crate::types::regions::{Hold, Visible};
+    use crate::types::unify::test_checker::with_checker;
+
+    with_checker(|checker| {
+        checker.store.level += 1;
+        let bounded_arg = checker.store.fresh();
+        let unbounded_arg = checker.store.fresh();
+        let bounded_val = Type::Bounded {
+            ty: Box::new(Type::apps(
+                Type::con("Prelude", "Result"),
+                [bounded_arg.clone(), Type::con("Prelude", "Int")],
+            )),
+            captures: Box::new(Type::empty_row()),
+        };
+        let unbounded_val = Type::app(Type::con("Prelude", "Option"), unbounded_arg.clone());
+        let span = Span::new(FileId::new(0), 0, 0);
+        checker.hold(Hold {
+            held: vec![(None, bounded_val)],
+            visible: Visible::Now(Vec::new()),
+            bound: Type::empty_row(),
+            expected: None,
+            written: false,
+            what: "value",
+            span,
+        });
+        checker.hold(Hold {
+            held: vec![(None, unbounded_val)],
+            visible: Visible::Now(Vec::new()),
+            bound: Type::empty_row(),
+            expected: None,
+            written: false,
+            what: "value",
+            span,
+        });
+        checker.store.level -= 1;
+
+        let generalized = checker.generalize(
+            &Type::Tuple(vec![bounded_arg, unbounded_arg.clone()]),
+            (0, 0),
+        );
+        // `bounded_arg` is capture-free under `^{none}` and generalizes to `a`;
+        // `unbounded_arg` is still captured by the second hold and stays monomorphic.
+        assert_eq!(
+            generalized,
+            Type::Forall {
+                vars: vec![Binder {
+                    name: "a".into(),
+                    kind: Kind::Type,
+                }],
+                constraints: vec![],
+                body: Box::new(Type::Tuple(vec![Type::Var("a".into()), unbounded_arg])),
+            }
+        );
+    });
+}
+
+#[test]
+fn signature_of_promotes_capture_row_entry_to_tail() {
+    use crate::types::unify::test_checker::with_checker;
+    use crate::types::{Atom, Elem, Elided, show_type};
+
+    with_checker(|checker| {
+        let a = checker.store.fresh();
+        let c = checker.store.fresh();
+        let ty = Type::pure_fun(
+            Type::Bounded {
+                ty: Box::new(a.clone()),
+                captures: Box::new(c.clone()),
+            },
+            Type::Captured {
+                ty: Box::new(Type::app(Type::con("Prelude", "Option"), a)),
+                captures: Box::new(Type::Row(Row {
+                    entries: vec![(Elem::Capture(Atom::of(&c).expect("meta atom")), c)],
+                    ..Row::default()
+                })),
+                value: false,
+                elided: Elided::default(),
+            },
+        );
+        let sig = checker.signature_of(&ty);
+        assert_eq!(show_type(&sig), "a^b -> (Option a)^b");
+    });
+}

@@ -298,3 +298,86 @@ fn background_job_lists_as_running_and_kill_runs_finalizer_without_leaks() {
     assert_eq!(killed.leak_error, None);
     assert_eq!(session.shutdown(), Ok(()));
 }
+
+#[test]
+fn extract_value_truncates_huge_list_detects_ref_cycle_and_bounds_depth() {
+    use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
+
+    use super::extract_value;
+    use crate::tier0::{Data, Heap, Value};
+
+    let mut heap = Heap::new();
+    let ctx = TypePrintContext::default();
+    let limits = PrintLimits::default();
+
+    // 10,000-element list extracts only `max_list_items` (100) and reports 9900 truncated.
+    let elems: Vec<Value> = (0..10_000).map(Value::Int).collect();
+    let big_list = heap.construct("$list", elems).expect("list");
+    let view = extract_value(&heap, &big_list, None, &ctx, &limits).expect("extract big list");
+    match view {
+        PrintableValue::List { items, truncated } => {
+            assert_eq!(items.len(), limits.max_list_items);
+            assert_eq!(truncated, 10_000 - limits.max_list_items);
+            assert_eq!(items[0], PrintableValue::Number("0".into()));
+            assert_eq!(items[99], PrintableValue::Number("99".into()));
+        }
+        other => panic!("expected truncated list, got {other:?}"),
+    }
+    heap.drop_value(big_list).expect("drop big list");
+
+    // Cyclic Ref: cell -> Some(cell) extracts as Ref(Some(Cycle)) without hanging.
+    let cell_root = heap.allocate(Data::Cell {
+        execution: 0,
+        contents: None,
+    });
+    let cell_id = cell_root.object_id().expect("cell object id");
+    let handle = Heap::cell_handle(cell_id, 0);
+    let some_self = heap
+        .construct("Prelude.Some", vec![Heap::cell_handle(cell_id, 0)])
+        .expect("Some cell");
+    let Data::Cell { contents, .. } = &mut heap.object_mut(cell_id).expect("cell").data else {
+        panic!("expected cell data");
+    };
+    *contents = Some(some_self);
+
+    let cycle_view = extract_value(&heap, &handle, None, &ctx, &limits).expect("extract cycle");
+    assert_eq!(
+        cycle_view,
+        PrintableValue::Ref(Box::new(PrintableValue::Constructor {
+            name: "Some".into(),
+            fields: vec![PrintableValue::Cycle],
+        }))
+    );
+
+    // Depth limit substitutes `…` cleanly.
+    let shallow_limits = PrintLimits {
+        max_depth: 2,
+        ..PrintLimits::default()
+    };
+    let mut nested = Value::Int(1);
+    for _ in 0..5 {
+        nested = heap.construct("Prelude.Some", vec![nested]).expect("wrap");
+    }
+    let shallow =
+        extract_value(&heap, &nested, None, &ctx, &shallow_limits).expect("extract shallow");
+    assert_eq!(
+        shallow,
+        PrintableValue::Constructor {
+            name: "Some".into(),
+            fields: vec![PrintableValue::Constructor {
+                name: "Some".into(),
+                fields: vec![PrintableValue::Ellipsis],
+            }],
+        }
+    );
+    heap.drop_value(nested).expect("drop nested");
+
+    // Detach cyclic cell before dropping heap to verify leak-free teardown.
+    if let Data::Cell { contents, .. } = &mut heap.object_mut(cell_id).expect("cell").data
+        && let Some(inner) = contents.take()
+    {
+        heap.drop_value(inner).expect("drop cycle contents");
+    }
+    heap.drop_value(cell_root).expect("drop cell root");
+    heap.finish().expect("leak-free heap");
+}

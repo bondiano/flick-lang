@@ -1,6 +1,6 @@
 //! Module header, imports and declarations.
 
-use super::{Ctx, Done, K, Parser, expr, pattern, types};
+use super::{Ctx, Done, EntryMode, K, Parser, expr, pattern, types};
 use crate::diagnostics::codes;
 use crate::syntax::kind::FOREIGN_MODES;
 
@@ -99,6 +99,20 @@ fn let_member(p: &mut Parser, method: bool) {
     let m = p.start();
     let let_kw = p.raw();
     p.bump();
+    if p.raw().kind == K::Bang && p.adjacent() {
+        let bang = p.raw();
+        if p.entry_mode != EntryMode::ReplPhrase || method || !p.ctx.is_empty() {
+            p.error_at(
+                codes::S019,
+                p.span(let_kw.start, bang.end),
+                "`let!` is only available in the REPL: bind effectful results with plain `let` inside a function or `main`"
+                    .into(),
+            );
+        }
+        p.bump();
+        super::fragment::let_bang_rest(p, m);
+        return;
+    }
     if p.raw().kind == K::Star && p.adjacent() {
         let star = p.raw();
         p.error_at(

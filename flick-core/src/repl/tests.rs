@@ -3,7 +3,7 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::types::show_signature;
 
 /// Enters `input`, which must check.
-fn accept<'s>(session: &'s mut Session, input: &str) -> Accepted<'s> {
+pub(super) fn accept<'s>(session: &'s mut Session, input: &str) -> Accepted<'s> {
     match session.enter(input) {
         Ok(accepted) => accepted,
         Err(diagnostics) => panic!("`{input}` was rejected: {}", shown(&diagnostics)),
@@ -11,14 +11,14 @@ fn accept<'s>(session: &'s mut Session, input: &str) -> Accepted<'s> {
 }
 
 /// Enters `input`, which must fail.
-fn reject(session: &mut Session, input: &str) -> Vec<Diagnostic> {
+pub(super) fn reject(session: &mut Session, input: &str) -> Vec<Diagnostic> {
     match session.enter(input) {
         Ok(accepted) => panic!("`{input}` was accepted as {}", accepted.phrase.module),
         Err(diagnostics) => diagnostics,
     }
 }
 
-fn shown(diagnostics: &[Diagnostic]) -> String {
+pub(super) fn shown(diagnostics: &[Diagnostic]) -> String {
     (diagnostics.iter())
         .map(|d| format!("{} {}", d.code, d.message))
         .collect::<Vec<_>>()
@@ -26,7 +26,7 @@ fn shown(diagnostics: &[Diagnostic]) -> String {
 }
 
 /// The type of the value `name` as the session sees it now.
-fn type_of(session: &Session, name: &str) -> String {
+pub(super) fn type_of(session: &Session, name: &str) -> String {
     let scheme = session
         .value(name)
         .unwrap_or_else(|| panic!("no value `{name}`"));
@@ -34,7 +34,7 @@ fn type_of(session: &Session, name: &str) -> String {
 }
 
 /// The names a phrase brought in, each with its type when it has one.
-fn names(accepted: &Accepted<'_>) -> Vec<String> {
+pub(super) fn names(accepted: &Accepted<'_>) -> Vec<String> {
     (accepted.phrase.names.iter())
         .map(|e| match &e.scheme {
             Some(t) => format!("{} : {}", e.entity.name, show_signature(t)),
@@ -313,3 +313,93 @@ fn vm_target_session_metadata_rollback_and_commands() {
     assert_eq!(type_of(&session, "it"), "Int");
     assert!(session.enter_bg("123").is_err());
 }
+
+#[test]
+fn let_bang_checks_tasks_effects_patterns_shadowing_and_errors() {
+    use crate::types::show_type;
+
+    let mut session = Session::with_target("vm");
+
+    // Task expression unwraps `Eff` to its pure result type.
+    let task_bind = accept(&mut session, "let! answer = task { 6 * 7 }");
+    assert!(!task_bind.expression);
+    assert!(task_bind.is_task);
+    assert_eq!(
+        task_bind.ok_type.as_ref().map(show_type).as_deref(),
+        Some("Int")
+    );
+    assert_eq!(names(&task_bind), ["answer : Int"]);
+    let plan = task_bind.let_bang.as_ref().expect("let! plan");
+    assert_eq!(plan.binders, ["answer"]);
+    assert_eq!(type_of(&session, "answer"), "Int");
+    assert!(session.value("__repl_let_bang_rhs").is_none());
+    assert!(session.value("__repl_let_bang_val").is_none());
+
+    // Tuple pattern binds every variable with pure types.
+    let pair = accept(&mut session, "let! (a, b) = task { (answer, \"ok\") }");
+    assert!(pair.is_task);
+    assert_eq!(names(&pair), ["a : Int", "b : String"]);
+    assert_eq!(pair.let_bang.as_ref().expect("plan").binders, ["a", "b"]);
+    assert_eq!(type_of(&session, "a"), "Int");
+    assert_eq!(type_of(&session, "b"), "String");
+
+    // Unit pattern with direct host effect has empty binders and checks cleanly.
+    let unit = accept(&mut session, "let! () = Platform.stdout_line b");
+    assert!(unit.is_task);
+    assert!(unit.effects.is_empty(), "{:?}", unit.effects);
+    assert!(unit.let_bang.as_ref().expect("plan").binders.is_empty());
+
+    // Pure RHS works without wrapping as a task.
+    let pure_bind = accept(&mut session, "let! p = a + 1");
+    assert!(!pure_bind.is_task);
+    assert_eq!(type_of(&session, "p"), "Int");
+
+    // User effects report unresolved until `:handle` installs a handler.
+    accept(&mut session, "effect Ask =\n  ask : Unit ->{} Int");
+    let unhandled = accept(&mut session, "let! v = Ask.ask ()");
+    assert!(unhandled.is_task);
+    assert_eq!(unhandled.effects.len(), 1);
+    assert!(unhandled.effects[0].ends_with(".Ask"));
+    assert_eq!(type_of(&session, "v"), "Int");
+    assert!(session.rollback_last());
+    assert!(session.value("v").is_none());
+
+    let _ = session
+        .enter_handle("fun body -> try body () with | Ask.ask () -> 99")
+        .unwrap_or_else(|d| panic!("handle rejected: {}", shown(&d)));
+    let handled = accept(&mut session, "let! v = Ask.ask ()");
+    assert!(handled.is_task);
+    assert!(handled.effects.is_empty(), "{:?}", handled.effects);
+    assert_eq!(type_of(&session, "v"), "Int");
+
+    // Shadowing works both `let! x` -> `let! x` (reading prior `x`) and `let! x` -> `let x`.
+    accept(&mut session, "let f () = v");
+    accept(&mut session, "let! v = task { v + 1 }");
+    assert_eq!(type_of(&session, "v"), "Int");
+    accept(&mut session, "let v = \"shadowed\"");
+    assert_eq!(type_of(&session, "v"), "String");
+    assert_eq!(type_of(&session, "f"), "Unit -> Int");
+
+    // Pattern mismatch and duplicate binder reject cleanly and leave session unchanged.
+    let mismatch = reject(&mut session, "let! (x, y) = task { 42 }");
+    assert!(
+        mismatch.iter().any(|d| d.code == codes::T003),
+        "{}",
+        shown(&mismatch)
+    );
+    assert!(session.value("x").is_none());
+
+    let dup = reject(&mut session, "let! (z, z) = task { (1, 2) }");
+    assert!(dup.iter().any(|d| d.code == codes::S012), "{}", shown(&dup));
+    assert!(session.value("z").is_none());
+
+    // Nested `let!` inside a function body is rejected with FLICK-S019 even in the REPL.
+    let nested = reject(&mut session, "let bad () =\n  let! k = 1\n  k");
+    assert!(
+        nested.iter().any(|d| d.code == codes::S019),
+        "{}",
+        shown(&nested)
+    );
+}
+
+mod pretty_and_inspect;

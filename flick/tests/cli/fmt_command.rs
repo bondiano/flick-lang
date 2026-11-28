@@ -160,3 +160,29 @@ fn fmt_handles_fln_files_stdin_comments_and_errors() {
         "{broken_err}"
     );
 }
+
+#[test]
+fn fmt_rejects_repl_only_let_bang_without_panicking() {
+    let out = flick_stdin(
+        &[
+            "fmt",
+            "--stdin",
+            "--stdin-filepath",
+            "src/ReplOnly.fl",
+            "--color",
+            "never",
+        ],
+        "module App.ReplOnly\n\nlet! x = 1 + 2\n",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        out.stdout.is_empty(),
+        "no formatted output on syntax error: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("FLICK-S019") && stderr.contains("src/ReplOnly.fl:3:1"),
+        "{stderr}"
+    );
+}

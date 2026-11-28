@@ -99,6 +99,61 @@ pub(crate) fn execute_session_step<'h>(
     }
 }
 
+/// Evaluates global `fn_entry` to a unary closure and applies it to `arg`
+/// against persistent session roots (used by REPL explicit `Show` overrides).
+#[expect(clippy::too_many_arguments, reason = "session closure invocation inputs")]
+pub(crate) fn execute_session_apply<'h>(
+    heap: &'h mut Heap,
+    program: &Program,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    spec: &SessionRunSpec<'_>,
+    fn_entry: &Name,
+    arg: Value,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
+) -> ExecutionReport {
+    if !program.globals.iter().any(|g| &g.name == fn_entry) {
+        let _ = heap.drop_value(arg);
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(Error::UnknownGlobal(fn_entry.clone())),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
+    let mut machine = Machine::new(heap, program, execution, vec![], spec.fuel, MainStage::Done);
+    machine.host_mode = spec.host_mode;
+    machine.program_args = spec.program_args.to_vec();
+    machine.host_callbacks = host_callbacks;
+    machine
+        .external_interrupt
+        .clone_from(&spec.external_interrupt);
+    machine.configure_sandbox(spec.sandbox);
+    machine.load_persistent(persistent);
+    let setup_res = machine.install_session_context(spec.root_layer, spec.provided_layers);
+    let mut arg = Some(arg);
+    let result = setup_res.and_then(|()| {
+        machine.global(fn_entry, None)?;
+        match machine.run()? {
+            LanguageExit::Success(closure) => {
+                let arg_val = arg.take().expect("unary argument");
+                machine.scratch.extend([closure, arg_val]);
+                machine.apply_inner(Destination::Top, false)?;
+                machine.run()
+            }
+            LanguageExit::Failure(cause) => Ok(LanguageExit::Failure(cause)),
+        }
+    });
+    if let Some(leftover) = arg {
+        let _ = machine.heap.drop_value(leftover);
+    }
+    let outcome = machine.finish_session(result, persistent);
+    ExecutionReport {
+        outcome,
+        stdout: machine.stdout,
+        stderr: machine.stderr,
+    }
+}
+
 /// Evaluates a layer global; static layers are returned as-is while dynamic
 /// layers are built into a `Data::Context` once under the active session layers.
 pub(crate) fn build_session_layer_value<'h>(

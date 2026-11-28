@@ -5,12 +5,13 @@
 
 use super::build::build;
 use super::types::type_;
-use super::{Ctx, Done, K, Parser, decl, expr, pattern};
+use super::{Ctx, Done, EntryMode, K, Parse, Parser, decl, expr, pattern};
 use crate::diagnostics::Diagnostic;
 use crate::source::FileId;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::heads::HeadCatalog;
-use crate::syntax::lexer::RawToken;
+use crate::syntax::lexer::{RawToken, lex};
+use crate::syntax::validate;
 
 /// An expression or a type of the body and where it ends.
 pub struct Fragment {
@@ -23,6 +24,26 @@ pub struct Fragment {
 /// The heads of plugin blocks a fragment's module imports: blocks inside
 /// the fragment start with them.
 pub type Heads<'t> = &'t [&'t str];
+
+/// Parses a REPL phrase: declarations or the REPL-only `let! <pattern> = <expr>`
+/// binding form. Module parsing ([`crate::syntax::parse`]) rejects `let!` with
+/// `FLICK-S019`.
+pub fn parse_repl_phrase(text: &str, file: FileId) -> Parse {
+    parse_repl_phrase_with_catalog(text, file, &HeadCatalog::EMPTY)
+}
+
+/// [`parse_repl_phrase`] with a plugin [`HeadCatalog`].
+pub fn parse_repl_phrase_with_catalog(text: &str, file: FileId, catalog: &HeadCatalog) -> Parse {
+    let (raw, mut diagnostics) = lex(text, file);
+    let mut p = Parser::new(text, file, &raw, catalog);
+    p.entry_mode = EntryMode::ReplPhrase;
+    decl::source_file(&mut p);
+    diagnostics.append(&mut p.errors);
+    let tree = build(&raw, p.events);
+    diagnostics.extend(validate::check(&tree, text, file, false));
+    Diagnostic::sort_by_span(&mut diagnostics);
+    Parse { tree, diagnostics }
+}
 
 /// The longest expression `tokens`, tokens of the module text `text` from
 /// some token of a block on, start with; `None` when none starts there.
@@ -296,4 +317,16 @@ fn place(p: &mut Parser, text: &str, end: u32) {
     let eof = p.toks.last_mut().expect("an end of file");
     eof.start = end;
     eof.end = end;
+}
+
+/// A REPL `let! <pattern> = <expr>` after `let!`.
+pub(super) fn let_bang_rest(p: &mut Parser, m: super::Marker) {
+    super::pattern::pattern(p);
+    if p.eat(K::Colon) {
+        super::types::type_(p);
+    }
+    if p.expect(K::Eq) {
+        p.body(K::Block, super::expr::stmt);
+    }
+    p.complete(m, K::LetDecl);
 }

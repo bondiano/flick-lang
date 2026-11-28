@@ -932,6 +932,12 @@ each produce one `FLICK-S010` diagnostic naming the Flick replacement
 (`do { … }`, direct calls with `let`, `task`/`await`, `ui { … }`), not a
 generic parse error.
 
+The REPL-only effectful binding form `let! <pattern> = <expr>` is accepted only
+by REPL phrase parsing (where it evaluates `<expr>` once under the session's
+handlers, awaits a `Task` result, and binds the pattern variables to pure
+values). In a `.fl` source file it produces `FLICK-S019`, suggesting plain `let`
+inside a function or `main`.
+
 ## Error recovery
 
 Each lexical problem is one diagnostic and one token. After a syntax error the

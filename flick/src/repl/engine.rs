@@ -49,6 +49,21 @@ pub trait ReplEngine {
     /// Stops background job `id` with scope finalization (`:kill <id>`).
     fn kill_job(&mut self, id: u64) -> EngineResponse;
 
+    /// Checks the generalized type of `expr` without evaluating it (`:t <expr>`).
+    fn type_of(&mut self, expr: &str) -> EngineResponse;
+
+    /// Infers the kind of type expression `ty` without evaluating anything (`:k <type>`).
+    fn kind_of(&mut self, ty: &str) -> EngineResponse;
+
+    /// Describes a symbol, its definition site, shadowing, and instances (`:i <name>`).
+    fn info_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Lists exports of `module` (or the current session when empty) (`:browse [Module]`).
+    fn browse(&mut self, module: &str) -> EngineResponse;
+
+    /// Renders documentation for `name` (`:doc <name>`).
+    fn doc_of(&mut self, name: &str) -> EngineResponse;
+
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;
 }

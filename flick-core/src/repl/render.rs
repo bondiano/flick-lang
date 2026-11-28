@@ -233,9 +233,23 @@ impl Layout {
     /// An effectful expression `input` wrapped in `task { … }` as `it`, so
     /// top-level runtime calls typecheck and can be auto-awaited by the evaluator.
     pub(super) fn task_expression(head: &str, input: &str, previous: Option<&str>) -> Self {
+        Self::named_task_expression_with(head, "it", input, previous)
+    }
+
+    /// An effectful expression `input` wrapped in `task { … }` bound to `name`.
+    pub(super) fn named_task_expression(head: &str, name: &str, input: &str) -> Self {
+        Self::named_task_expression_with(head, name, input, None)
+    }
+
+    fn named_task_expression_with(
+        head: &str,
+        name: &str,
+        input: &str,
+        previous: Option<&str>,
+    ) -> Self {
         let mut layout = Layout::default();
         layout.generated(head);
-        layout.generated("let it =\n");
+        layout.generated(&format!("let {name} =\n"));
         if let Some(previous) = previous {
             layout.generated(&format!("  let it = {previous}.it\n"));
         }
@@ -270,6 +284,129 @@ impl Layout {
         layout
     }
 
+    /// Pass-1 module checking only the RHS of a REPL `let! <pattern> = <expr>`.
+    pub(super) fn let_bang_rhs(
+        head: &str,
+        rhs_name: &str,
+        input: &str,
+        body_start: usize,
+        body_end: usize,
+        shadowed: &[(String, String)],
+        wrap_in_task: bool,
+    ) -> Self {
+        let mut layout = Layout::default();
+        layout.generated(head);
+        layout.append_let_bang_rhs(
+            rhs_name,
+            input,
+            body_start,
+            body_end,
+            shadowed,
+            wrap_in_task,
+        );
+        layout
+    }
+
+    /// Pass-2 module binding `<pattern>` to the pure unwrapped result of `let!`.
+    #[expect(clippy::too_many_arguments, reason = "let! module layout fields")]
+    pub(super) fn let_bang_module(
+        head: &str,
+        unwrap_name: &str,
+        rhs_name: &str,
+        val_name: &str,
+        input: &str,
+        pat_start: usize,
+        pat_end: usize,
+        body_start: usize,
+        body_end: usize,
+        shadowed: &[(String, String)],
+        wrap_in_task: bool,
+        is_task: bool,
+    ) -> Self {
+        let mut layout = Layout::default();
+        layout.generated(head);
+        if is_task {
+            layout.generated(&format!(
+                "{unwrap_name} : forall r e a. Eff r e a -> a\n\
+                 let rec {unwrap_name} __repl_t = {unwrap_name} __repl_t\n"
+            ));
+        }
+        layout.append_let_bang_rhs(
+            rhs_name,
+            input,
+            body_start,
+            body_end,
+            shadowed,
+            wrap_in_task,
+        );
+        if is_task {
+            layout.generated(&format!("let {val_name} = {unwrap_name} {rhs_name}\n"));
+        } else {
+            layout.generated(&format!("let {val_name} = {rhs_name}\n"));
+        }
+        layout.generated("let ");
+        layout.input(&input[pat_start..pat_end], offset(pat_start));
+        layout.generated(&format!(" = {val_name}\n"));
+        layout
+    }
+
+    fn append_let_bang_rhs(
+        &mut self,
+        rhs_name: &str,
+        input: &str,
+        body_start: usize,
+        body_end: usize,
+        shadowed: &[(String, String)],
+        wrap_in_task: bool,
+    ) {
+        self.generated(&format!("let {rhs_name} =\n"));
+        for (var, qualifier) in shadowed {
+            self.generated(&format!("  let {var} = {qualifier}.{var}\n"));
+        }
+        if wrap_in_task {
+            self.generated("  task {\n");
+            self.append_indented_expr(input, body_start, body_end, "    ");
+            self.generated("  }\n");
+        } else {
+            self.append_indented_expr(input, body_start, body_end, "  ");
+        }
+    }
+
+    fn append_indented_expr(
+        &mut self,
+        input: &str,
+        body_start: usize,
+        body_end: usize,
+        indent: &str,
+    ) {
+        let line_start = input[..body_start].rfind('\n').map_or(0, |i| i + 1);
+        let before = &input[line_start..body_start];
+        let base_indent = if before.trim().is_empty() {
+            before.len()
+        } else {
+            before.len() - before.trim_start().len()
+        };
+        let body = &input[body_start..body_end];
+        let mut from = offset(body_start);
+        for (idx, line) in body.split_inclusive('\n').enumerate() {
+            let trimmed_nl = line.trim_end_matches(['\n', '\r']);
+            let strip = if idx == 0 {
+                0
+            } else {
+                trimmed_nl
+                    .bytes()
+                    .take_while(|&b| b == b' ')
+                    .count()
+                    .min(base_indent)
+            };
+            let content = &trimmed_nl[strip..];
+            self.generated(indent);
+            self.input(content, from + offset(strip));
+            self.generated("\n");
+            from += offset(line.len());
+        }
+    }
+
     /// The input offset of the module offset `pos`; `end` also takes the
     /// offset just past a run.
     fn to_input(&self, pos: u32, end: bool) -> Option<u32> {
@@ -290,6 +427,26 @@ impl Layout {
             .filter(|&end| end >= start)
             .unwrap_or(from + len);
         Some(Span::new(input, start, end))
+    }
+
+    /// Appends a generated `__repl_show_fn` helper calling `Prelude.show` on `it`
+    /// (or the awaited value of `it` when `is_task` is true).
+    pub(super) fn with_show_fn(&self, helper_name: &str, fn_name: &str, is_task: bool) -> Self {
+        let mut next = self.clone();
+        if is_task {
+            next.generated(&format!(
+                "{helper_name} : forall r e a. Show a => Eff r e a -> a -> String\n\
+                 let {helper_name} _ __repl_v = show __repl_v\n\
+                 let {fn_name} = {helper_name} it\n"
+            ));
+        } else {
+            next.generated(&format!(
+                "{helper_name} : forall a. Show a => a -> a -> String\n\
+                 let {helper_name} _ __repl_v = show __repl_v\n\
+                 let {fn_name} = {helper_name} it\n"
+            ));
+        }
+        next
     }
 
     /// The layout with each generated `(offset, text)` inserted; an insertion

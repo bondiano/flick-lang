@@ -37,7 +37,8 @@ pub use fragment::{
     Fragment, Heads, parse_body_at, parse_body_at_with_catalog, parse_decl_at,
     parse_decl_at_with_catalog, parse_decls_at, parse_decls_at_with_catalog, parse_expr_at,
     parse_expr_at_with_catalog, parse_lines_at, parse_lines_at_with_catalog, parse_pat_at,
-    parse_pat_at_with_catalog, parse_type_at, parse_type_at_with_catalog,
+    parse_pat_at_with_catalog, parse_repl_phrase, parse_repl_phrase_with_catalog, parse_type_at,
+    parse_type_at_with_catalog,
 };
 
 use super::cst::Node;
@@ -135,6 +136,12 @@ pub(crate) struct Marker(usize);
 #[derive(Clone, Copy)]
 pub(crate) struct Done(usize);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryMode {
+    Module,
+    ReplPhrase,
+}
+
 const MAX_DEPTH: u32 = 200;
 
 pub(crate) struct Parser<'t> {
@@ -161,6 +168,8 @@ pub(crate) struct Parser<'t> {
     /// The lines under a call are its arguments, one each: a plugin asked
     /// for its body to be read so.
     line_children: bool,
+    /// Whether this parse is a module or a REPL phrase (which allows top-level `let!`).
+    entry_mode: EntryMode,
     depth: u32,
 }
 
@@ -200,6 +209,7 @@ impl<'t> Parser<'t> {
             plugin_heads: Vec::new(),
             catalog,
             line_children: false,
+            entry_mode: EntryMode::Module,
             depth: 0,
         }
     }

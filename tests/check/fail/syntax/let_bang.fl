@@ -1,0 +1,16 @@
+module App.LetBang exposing (..)
+
+let! x = 1
+
+let! (a, b) = (2, 3)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let! () = Platform.stdout_line "hi"
+  ()
+
+let ok = 42
+
+//~ FLICK-S019 @3:1-3:5 `let!` is only available in the REPL
+//~ FLICK-S019 @5:1-5:5 `let!` is only available in the REPL
+//~ FLICK-S019 @9:3-9:7 `let!` is only available in the REPL
