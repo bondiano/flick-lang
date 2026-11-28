@@ -14,6 +14,36 @@ untagged type Status = Ok200 = 200 | Missing = 404
 untagged type Level = Low = "low" | High = "high"
   deriving Eq, Show, Schema { wire = "tag" }
 
+unboxed type EntityId = EntityId String
+  deriving Eq, Show, Schema
+
+refined type Port = Int where fun n -> n > 0 && n < 65536
+  deriving Eq, Show, Schema
+
+type ExprTree =
+  | Lit Int
+  | Neg ExprTree
+  | Branch { label : String; left : ExprTree; right : ExprTree }
+  deriving Eq, Show, Schema
+
+type UiNode = UiText String | UiBox { role : String; slots : List UiSlot }
+  deriving Eq, Show, Schema
+
+type UiSlot = UiSlot { slot_name : String; content : UiNode }
+  deriving Eq, Show, Schema
+
+type alias ServerConfig = {
+  id : EntityId
+  port : Port
+  tree : ExprTree
+} deriving Schema
+
+type alias DefaultsRec = {
+  host : String
+  port : Int
+  tls : Bool
+} deriving Schema
+
 type alias FixedNums = {
   i8 : Int8
   i16 : Int16
@@ -83,6 +113,16 @@ let export_text s =
   match Codec.json_schema "T" (Codec.json s) with
   | Ok text -> text
   | Err _ -> "err"
+
+fln_span_of : Result Fln.Error ServerConfig -> String
+let fln_span_of res =
+  match res with
+  | Err (Fln.Decode (Fln.DecodeError e)) ->
+    match e.span with
+    | Some sp -> e.path ++ "@" ++ Fln.format_span sp
+    | None -> e.path ++ "@none"
+  | Err (Fln.Parse e) -> "parse:" ++ Fln.format_parse_error e
+  | Ok _ -> "ok"
 
 tests : List Test.Test
 let tests = [
@@ -282,6 +322,174 @@ let tests = [
           "unknown field"
           (Result.is_err (Codec.decode_fln Numbers.schema "{ extra = 1 }")),
       ]
+    ),
+  ],
+  Test.group "Fln.Codec full Schema surface, spans, options, and migrations" [
+    Test.test "round-trips unboxed, refined, recursive, and record-payload ADTs" (fun () ->
+      match Port.parse 8080 with
+      | Err err -> Test.is_true ("valid port failed: " ++ show err) false
+      | Ok valid_port ->
+        let cfg = {
+          id = EntityId "srv-01"
+          port = valid_port
+          tree =
+            Branch {
+              label = "root"
+              left = Neg (Lit 7)
+              right = Branch { label = "leaf"; left = Lit 1; right = Lit 2 }
+            }
+        }
+        match Fln.Codec.encode_pretty ServerConfig.schema cfg with
+        | Err err -> Test.is_true ("encode failed: " ++ show err) false
+        | Ok text ->
+          match Fln.Codec.decode ServerConfig.schema text with
+          | Err err -> Test.is_true ("decode failed: " ++ Fln.format_error err) false
+          | Ok decoded ->
+            Test.all [
+              Test.equal cfg.id decoded.id,
+              Test.equal cfg.port decoded.port,
+              Test.equal cfg.tree decoded.tree,
+              Test.is_true "uses constructor syntax" (String.contains "Branch" text),
+              Test.is_true "uses unboxed string form" (String.contains "\"srv-01\"" text),
+            ]
+    ),
+    Test.test
+      "preserves exact source spans for invalid fields, refinements, constructors, and unknown keys"
+      (fun () ->
+        let bad_field = "{\n  id = \"srv-1\"\n  port = \"not-an-int\"\n  tree = Lit 1\n}"
+        let bad_refined = "{\n  id = \"srv-1\"\n  port = 70000\n  tree = Lit 1\n}"
+        let bad_ctor = "{\n  id = \"srv-1\"\n  port = 80\n  tree = UnknownNode 1\n}"
+        let unk_field = "{\n  id = \"srv-1\"\n  port = 80\n  tree = Lit 1\n  bogus = true\n}"
+        let nested_err =
+          "{\n  id = \"srv-1\"\n  port = 80\n  tree = Branch {\n    label = \"ok\"\n    left = Lit \"oops\"\n    right = Lit 2\n  }\n}"
+        Test.all [
+          Test.equal "port@3:10" (fln_span_of (Fln.Codec.decode ServerConfig.schema bad_field)),
+          Test.equal "port@3:10" (fln_span_of (Fln.Codec.decode ServerConfig.schema bad_refined)),
+          Test.equal "tree@4:10" (fln_span_of (Fln.Codec.decode ServerConfig.schema bad_ctor)),
+          Test.equal "bogus@5:3" (fln_span_of (Fln.Codec.decode ServerConfig.schema unk_field)),
+          Test.equal
+            "tree._0.left._0@6:16"
+            (fln_span_of (Fln.Codec.decode ServerConfig.schema nested_err)),
+        ]
+      ),
+    Test.test
+      "supports defaults, typed defaults, and Strict/Ignore/Preserve unknown-field policies"
+      (fun () ->
+        let defaults = { host = "127.0.0.1"; port = 8080; tls = false }
+        let partial = "{ host = \"api.local\"; extra_v2 = \"ignored\"; flag_v3 = true }"
+        let strict_res =
+          Fln.Codec.decode_with_defaults
+            DefaultsRec.schema
+            defaults
+            Fln.Codec.Strict
+            Fln.default_limits
+            partial
+        let ignore_res =
+          Fln.Codec.decode_with_defaults
+            DefaultsRec.schema
+            defaults
+            Fln.Codec.Ignore
+            Fln.default_limits
+            partial
+        let preserve_check =
+          match Fln.parse_spanned partial with
+          | Err _ -> false
+          | Ok spanned ->
+            let opts = {
+              limits = Fln.default_limits
+              unknown_fields = Fln.Codec.Preserve
+              defaults = [("port", Fln.encode_int 8080), ("tls", Fln.encode_bool false)]
+            }
+            match Fln.Codec.decode_spanned_preserving opts DefaultsRec.schema spanned with
+            | Ok (rec_val, extras) ->
+              rec_val.host == "api.local"
+                && rec_val.port == 8080
+                && rec_val.tls == false
+                && extras == [("extra_v2", Fln.String "ignored"), ("flag_v3", Fln.Bool true)]
+            | Err _ -> false
+        Test.all [
+          Test.is_true "strict rejects unknown keys" (Result.is_err strict_res),
+          Test.equal (Ok { host = "api.local"; port = 8080; tls = false }) ignore_res,
+          Test.is_true "preserve captures unknown fields canonically" preserve_check,
+        ]
+      ),
+    Test.test "enforces configurable resource limits during Fln.Codec.decode_with" (fun () ->
+      let deep_opts = {
+        Fln.Codec.default_options with
+        limits = { Fln.default_limits with max_depth = 3 }
+      }
+      let too_deep = "Neg (Neg (Neg (Neg (Lit 1))))"
+      let ok_depth = "Neg (Lit 1)"
+      Test.all [
+        Test.is_true
+          "accepts within depth"
+          (Result.is_ok (Fln.Codec.decode_with deep_opts ExprTree.schema ok_depth)),
+        Test.is_true
+          "rejects excessive depth"
+          (Result.is_err (Fln.Codec.decode_with deep_opts ExprTree.schema too_deep)),
+      ]
+    ),
+    Test.test "chains versioned migrations and rejects future versions" (fun () ->
+      let m1_to_2 = {
+        from_version = 1
+        to_version = 2
+        migrate = fun v ->
+          match v with
+          | Fln.Record _ ->
+            match Fln.field "health" Fln.as_int v with
+            | Ok hp ->
+              Ok
+                (Fln.Record [
+                  ("hp", Fln.encode_int hp),
+                  ("max_hp", Fln.encode_int 100),
+                ])
+            | Err _ -> Err "missing legacy health field"
+          | _ -> Err "expected record"
+      }
+      let m2_to_3 = {
+        from_version = 2
+        to_version = 3
+        migrate = fun v ->
+          match v with
+          | Fln.Record fields -> Ok (Fln.Record (fields ++ [("shield", Fln.encode_int 25)]))
+          | _ -> Err "expected record"
+      }
+      let v1 = Fln.Record [("health", Fln.encode_int 75)]
+      let upgraded = Fln.Codec.apply_migrations 1 3 [m1_to_2, m2_to_3] v1
+      let future_err = Fln.Codec.apply_migrations 5 3 [m1_to_2, m2_to_3] v1
+      let gap_err = Fln.Codec.apply_migrations 1 3 [m1_to_2] v1
+      Test.all [
+        Test.equal
+          (Ok
+            (Fln.Record [
+              ("hp", Fln.encode_int 75),
+              ("max_hp", Fln.encode_int 100),
+              ("shield", Fln.encode_int 25),
+            ]))
+          upgraded,
+        Test.is_true "rejects future version" (Result.is_err future_err),
+        Test.is_true "rejects missing migration step" (Result.is_err gap_err),
+      ]
+    ),
+    Test.test "round-trips mutually recursive Schema.suspend UI component trees" (fun () ->
+      let ui =
+        UiBox {
+          role = "panel"
+          slots = [
+            UiSlot { slot_name = "header"; content = UiText "Settings" },
+            UiSlot {
+              slot_name = "body"
+              content =
+                UiBox {
+                  role = "row"
+                  slots = [UiSlot { slot_name = "left"; content = UiText "Audio" }]
+                }
+            },
+          ]
+        }
+      match Fln.Codec.encode_pretty UiNode.schema ui with
+      | Err err -> Test.is_true ("encode ui failed: " ++ show err) false
+      | Ok text -> Test.equal (Ok ui) (Fln.Codec.decode UiNode.schema text)
     ),
   ],
 ]

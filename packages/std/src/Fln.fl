@@ -6,6 +6,7 @@ import BigInt
 import Float32
 import Fln.Lex
 import Fln.Parse
+import Fln.Path
 import Int16
 import Int32
 import Int64
@@ -43,74 +44,22 @@ type Value =
   | Constructor (List String) String (List Value)
   deriving Show
 
-eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
-let rec eq_list f xs ys =
-  match xs with
-  | [] ->
-    match ys with
-    | [] -> true
-    | _ -> false
-  | [xh, ...xt] ->
-    match ys with
-    | [yh, ...yt] -> if f xh yh then eq_list f xt yt else false
-    | [] -> false
-
-eq_opt_suffix : Option NumSuffix -> Option NumSuffix -> Bool
-let eq_opt_suffix a b =
-  match a with
-  | None ->
-    match b with
-    | None -> true
-    | Some _ -> false
-  | Some sa ->
-    match b with
-    | Some sb -> sa == sb
-    | None -> false
-
 eq_value : Value -> Value -> Bool
 let rec eq_value a b =
-  match a with
-  | Unit ->
-    match b with
-    | Unit -> true
-    | _ -> false
-  | Bool x ->
-    match b with
-    | Bool y -> x == y
-    | _ -> false
-  | Int x sx ->
-    match b with
-    | Int y sy -> x == y && eq_opt_suffix sx sy
-    | _ -> false
-  | BigInt x ->
-    match b with
-    | BigInt y -> x == y
-    | _ -> false
-  | Float x sx ->
-    match b with
-    | Float y sy -> x == y && eq_opt_suffix sx sy
-    | _ -> false
-  | String x ->
-    match b with
-    | String y -> x == y
-    | _ -> false
-  | Tuple xs ->
-    match b with
-    | Tuple ys -> eq_list eq_value xs ys
-    | _ -> false
-  | List xs ->
-    match b with
-    | List ys -> eq_list eq_value xs ys
-    | _ -> false
-  | Record xs ->
-    match b with
-    | Record ys -> eq_list (fun (k1, v1) (k2, v2) -> k1 == k2 && eq_value v1 v2) xs ys
-    | _ -> false
-  | Constructor p1 n1 a1 ->
-    match b with
-    | Constructor p2 n2 a2 ->
-      n1 == n2 && eq_list (fun s1 s2 -> s1 == s2) p1 p2 && eq_list eq_value a1 a2
-    | _ -> false
+  match (a, b) with
+  | (Unit, Unit) -> true
+  | (Bool x, Bool y) -> x == y
+  | (Int x sx, Int y sy) -> x == y && sx == sy
+  | (BigInt x, BigInt y) -> x == y
+  | (Float x sx, Float y sy) -> x == y && sx == sy
+  | (String x, String y) -> x == y
+  | (Tuple xs, Tuple ys) -> Fln.Path.eq_list eq_value xs ys
+  | (List xs, List ys) -> Fln.Path.eq_list eq_value xs ys
+  | (Record xs, Record ys) ->
+    Fln.Path.eq_list (fun (k1, v1) (k2, v2) -> k1 == k2 && eq_value v1 v2) xs ys
+  | (Constructor p1 n1 a1, Constructor p2 n2 a2) ->
+    n1 == n2 && Fln.Path.eq_list (fun s1 s2 -> s1 == s2) p1 p2 && Fln.Path.eq_list eq_value a1 a2
+  | _ -> false
 
 instance Eq Value =
   let eq a b = eq_value a b
@@ -153,10 +102,36 @@ type error DecodeError =
 type Error = Parse ParseError | Decode DecodeError
   deriving Eq, Show
 
+/// Configurable resource bounds for parsing `.fln` text.
+type alias Limits = Fln.Parse.Limits
+
+/// Default parser resource bounds.
+default_limits : Limits
+let default_limits = Fln.Parse.default_limits
+
+/// Formats a `Span` as `line:column`.
+format_span : Span -> String
+let format_span sp = show sp.line ++ ":" ++ show sp.column
+
 /// Formats a `ParseError` as `line:column: message`.
 format_parse_error : ParseError -> String
 let format_parse_error (ParseError err) =
   show err.line ++ ":" ++ show err.column ++ ": " ++ err.message
+
+/// Formats a `DecodeError` with its schema path and source span when present.
+format_decode_error : DecodeError -> String
+let format_decode_error (DecodeError err) =
+  let head = if err.path == "" then "(root)" else err.path
+  match err.span with
+  | Some sp -> head ++ " at " ++ format_span sp ++ ": " ++ err.message
+  | None -> head ++ ": " ++ err.message
+
+/// Formats either a `ParseError` or a `DecodeError`.
+format_error : Error -> String
+let format_error err =
+  match err with
+  | Parse e -> format_parse_error e
+  | Decode e -> format_decode_error e
 
 /// The source span of a `SpannedValue`.
 spanned_span : SpannedValue -> Span
@@ -191,26 +166,17 @@ let rec spanned_value node =
 
 suffix_from_string : String -> Option NumSuffix
 let suffix_from_string s =
-  if s == "i8" then
-    Some I8
-  else if s == "i16" then
-    Some I16
-  else if s == "i32" then
-    Some I32
-  else if s == "i64" then
-    Some I64
-  else if s == "u8" then
-    Some U8
-  else if s == "u16" then
-    Some U16
-  else if s == "u32" then
-    Some U32
-  else if s == "u64" then
-    Some U64
-  else if s == "f32" then
-    Some F32
-  else
-    None
+  match s with
+  | "i8" -> Some I8
+  | "i16" -> Some I16
+  | "i32" -> Some I32
+  | "i64" -> Some I64
+  | "u8" -> Some U8
+  | "u16" -> Some U16
+  | "u32" -> Some U32
+  | "u64" -> Some U64
+  | "f32" -> Some F32
+  | _ -> None
 
 opt_suffix_from_string : Option String -> Option NumSuffix
 let opt_suffix_from_string opt =
@@ -232,13 +198,61 @@ let spanned_builders = {
   con = SpannedConstructor
 }
 
+/// Parses FLN text into a `SpannedValue` retaining spans on every node, enforcing `limits`.
+parse_spanned_with : Limits -> String -> Result ParseError SpannedValue
+let parse_spanned_with limits text =
+  Result.map_err ParseError (Fln.Parse.parse_spanned_with limits spanned_builders text)
+
 /// Parses FLN text into a `SpannedValue` retaining spans on every node.
 parse_spanned : String -> Result ParseError SpannedValue
-let parse_spanned text = Result.map_err ParseError (Fln.Parse.parse_spanned spanned_builders text)
+let parse_spanned text = parse_spanned_with default_limits text
+
+/// Parses FLN text into a `Value`, enforcing `limits`.
+parse_with : Limits -> String -> Result ParseError Value
+let parse_with limits text = Result.map spanned_value (parse_spanned_with limits text)
 
 /// Parses FLN text into a `Value`.
 parse : String -> Result ParseError Value
-let parse text = Result.map spanned_value (parse_spanned text)
+let parse text = parse_with default_limits text
+
+// --- Canonicalization and span resolution ---
+
+str_cmp : String -> String -> Ordering
+let str_cmp a b = Fln.Path.str_cmp a b
+
+sort_pairs : List (String, a) -> List (String, a)
+let sort_pairs xs = Fln.Path.sort_pairs xs
+
+/// Returns a canonical `Value` with all record fields sorted in deterministic UTF-16 key order.
+canonicalize : Value -> Value
+let rec canonicalize v =
+  match v with
+  | Tuple xs -> Tuple (Fln.Lex.map_list canonicalize xs)
+  | List xs -> List (Fln.Lex.map_list canonicalize xs)
+  | Record fields ->
+    Record (sort_pairs (Fln.Lex.map_list (fun (k, fv) -> (k, canonicalize fv)) fields))
+  | Constructor path name args -> Constructor path name (Fln.Lex.map_list canonicalize args)
+  | _ -> v
+
+type alias PathStep = Fln.Path.PathStep
+
+parse_path_steps : String -> List PathStep
+let parse_path_steps path = Fln.Path.parse_path_steps path
+
+spanned_view : SpannedValue -> Fln.Path.SpannedView Span SpannedValue
+let spanned_view node =
+  match node with
+  | SpannedRecord sp fields -> Fln.Path.ViewRecord sp fields
+  | SpannedConstructor sp _ name args -> Fln.Path.ViewCon sp name args
+  | SpannedList sp items -> Fln.Path.ViewSeq sp items
+  | SpannedTuple sp items -> Fln.Path.ViewSeq sp items
+  | _ -> Fln.Path.ViewLeaf (spanned_span node)
+
+/// Resolves a schema error `path` (such as `"player.pos.y"` or `"items[1]._0"`) against a
+/// `SpannedValue` tree to obtain the exact source `Span` of the offending node or field key.
+resolve_path_span : String -> String -> SpannedValue -> Span
+let resolve_path_span path message root =
+  Fln.Path.resolve_path_span_with spanned_view path message root
 
 // --- Formatting ---
 
@@ -257,13 +271,7 @@ let suffix_to_string suf =
   | Some F32 -> "f32"
 
 format_float_body : Float -> Option NumSuffix -> Result String String
-let format_float_body x suf =
-  if not (Float.is_finite x) then
-    Err "non-finite float has no FLN representation"
-  else
-    let base = Float.to_string x
-    let with_dot = if Fln.Lex.has_dot_or_exp base then base else base ++ ".0"
-    Ok (with_dot ++ suffix_to_string suf)
+let format_float_body x suf = Fln.Path.format_float_with x (suffix_to_string suf)
 
 arg_needs_parens : Value -> Bool
 let arg_needs_parens v =
@@ -393,6 +401,18 @@ let pretty_with width v =
 pretty : Value -> String
 let pretty v = pretty_with 100 v
 
+/// Canonicalizes record field order and formats `v` as single-line FLN.
+canonical_stringify : Value -> Result String String
+let canonical_stringify v = try_stringify (canonicalize v)
+
+/// Canonicalizes record field order and pretty-prints `v` at `width` columns.
+canonical_pretty_with : Int -> Value -> Result String String
+let canonical_pretty_with width v = try_pretty_with width (canonicalize v)
+
+/// Canonicalizes record field order and pretty-prints `v` using Flick's 100-column layout.
+canonical_pretty : Value -> Result String String
+let canonical_pretty v = canonical_pretty_with 100 v
+
 // --- Pure typed decoding & encoding helpers ---
 
 decode_err : String -> String -> Result DecodeError a
@@ -485,15 +505,19 @@ as_list : (Value -> Result DecodeError a) -> Value -> Result DecodeError (List a
 let as_list decode_item v =
   match v with
   | List xs ->
-    go : Int -> List Value -> List a -> Result DecodeError (List a)
-    let rec go i rem acc =
-      match rem with
-      | [] -> Ok (List.reverse acc)
-      | [h, ...t] ->
-        match decode_item h with
-        | Ok y -> go (i + 1) t ([y] ++ acc)
-        | Err e -> Err (prefix_err ("[" ++ show i ++ "]") e)
-    go 0 xs []
+    let n = List.length xs
+    go : Int -> Fln.Lex.RevList a -> Result DecodeError (List a)
+    let rec go i acc =
+      if i >= n then
+        Ok (Fln.Lex.rev_to_list n acc)
+      else
+        match List.get i xs with
+        | Some h ->
+          match decode_item h with
+          | Ok y -> go (i + 1) (Fln.Lex.RCons y acc)
+          | Err e -> Err (prefix_err ("[" ++ show i ++ "]") e)
+        | None -> Ok (Fln.Lex.rev_to_list i acc)
+    go 0 Fln.Lex.RNil
   | _ -> decode_err "(root)" "expected List"
 
 as_tuple : Value -> Result DecodeError (List Value)
@@ -575,10 +599,4 @@ encode_string : String -> Value
 let encode_string s = String s
 
 encode_list : (a -> Value) -> List a -> Value
-let encode_list f xs =
-  go : List a -> List Value -> Value
-  let rec go rem acc =
-    match rem with
-    | [] -> List (List.reverse acc)
-    | [h, ...t] -> go t ([f h] ++ acc)
-  go xs []
+let encode_list f xs = List (List.map f xs)

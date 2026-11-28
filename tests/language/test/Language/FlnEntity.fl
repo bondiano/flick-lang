@@ -1,0 +1,345 @@
+// Open heterogeneous runtime entity, component bag, and versioned scene
+// serialization/deserialization over `.fln`.
+module Language.FlnEntity exposing (tests)
+
+import Fln
+import Fln.Codec
+import Fln.Entity as Entity
+
+type alias Transform = {
+  x : Float
+  y : Float
+  rot : Float32
+  layer : UInt8
+} deriving Schema
+
+type alias Health = {
+  hp : Int
+  max_hp : Int
+  regen : Float
+} deriving Schema
+
+type Item = Sword UInt16 | Potion UInt8 | Key String
+  deriving Eq, Show, Schema
+
+type alias Inventory = {
+  items : List Item
+  gold : UInt64
+  shard_id : BigInt
+} deriving Schema
+
+type alias Camera = {
+  fov : Float32
+  active : Bool
+} deriving Schema
+
+type alias WrongHealth = {
+  mana : String
+} deriving Schema
+
+default_transform : Transform
+let default_transform = { x = 0.0; y = 0.0; rot = 0.0f32; layer = 0u8 }
+
+transform_def : Entity.ComponentDef Transform
+let transform_def =
+  Entity.component "Transform" Transform.schema |> Entity.with_default_value default_transform
+
+health_def : Entity.ComponentDef Health
+let health_def =
+  Entity.component "Health" Health.schema
+  |> Entity.with_version 2
+  |> Entity.with_defaults [("regen", Fln.encode_float 0.0)]
+  |> Entity.with_migration 1 2 (fun v ->
+    match Fln.field "health" Fln.as_int v with
+    | Ok hp ->
+      let max_hp =
+        match Fln.field_opt "max_health" Fln.as_int v with
+        | Ok (Some m) -> m
+        | _ -> 100
+      Ok
+        (Fln.Record [
+          ("hp", Fln.encode_int hp),
+          ("max_hp", Fln.encode_int max_hp),
+          ("regen", Fln.encode_float 0.5),
+        ])
+    | Err _ -> Err "v1 Health requires `health` field"
+  )
+
+inventory_def : Entity.ComponentDef Inventory
+let inventory_def = Entity.component "Inventory" Inventory.schema
+
+camera_def : Entity.ComponentDef Camera
+let camera_def = Entity.component "Camera" Camera.schema
+
+player_controlled_def : Entity.ComponentDef Unit
+let player_controlled_def = Entity.component "PlayerControlled" Schema.unit
+
+velocity_def : Entity.ComponentDef (Float, Float)
+let velocity_def =
+  Entity.component
+    "Velocity"
+    (Schema.unsafe_tuple [Schema.item Schema.number, Schema.item Schema.number])
+
+wrong_health_def : Entity.ComponentDef WrongHealth
+let wrong_health_def = Entity.component "Health" WrongHealth.schema
+
+core_registry : Entity.Registry
+let core_registry =
+  Entity.empty_registry
+  |> Entity.register transform_def
+  |> Entity.register health_def
+  |> Entity.register player_controlled_def
+  |> Entity.register velocity_def
+
+gameplay_registry : Entity.Registry
+let gameplay_registry =
+  Entity.empty_registry
+  |> Entity.register inventory_def
+  |> Entity.register camera_def
+
+full_registry : Entity.Registry
+let full_registry = Entity.merge_registries core_registry gameplay_registry
+
+check_migrated_hp : String -> String -> Int -> Int -> Bool
+let check_migrated_hp src target_id want_hp want_max =
+  match Entity.decode_scene full_registry src with
+  | Err _ -> false
+  | Ok sc ->
+    match Entity.find_entity target_id sc with
+    | Some ent ->
+      Entity.entity_get health_def ent == Some { hp = want_hp; max_hp = want_max; regen = 0.5 }
+    | None -> false
+
+scene_span_of : Result Fln.Error Entity.Scene -> String
+let scene_span_of res =
+  match res with
+  | Err (Fln.Decode (Fln.DecodeError e)) ->
+    match e.span with
+    | Some sp -> e.path ++ "@" ++ Fln.format_span sp
+    | None -> e.path ++ "@none"
+  | Err (Fln.Parse e) -> "parse:" ++ Fln.format_parse_error e
+  | Ok _ -> "ok"
+
+sample_scene_fln : String
+let sample_scene_fln = """
+  {
+    version = 2
+    entities = [
+      {
+        id = "player"
+        name = Some "Hero"
+        tags = ["controllable", "living"]
+        components = [
+          Transform { x = 10.0; y = 20.0 },
+          Health { hp = 95; max_hp = 100 },
+          Inventory { items = [Sword 12u16, Potion 3u8, Key "vault"]; gold = 250u64; shard_id = 999999999999999999999n },
+          Velocity (1.5, -2.5),
+          PlayerControlled,
+        ]
+        children = [
+          {
+            id = "player_cam"
+            tags = ["camera"]
+            components = [
+              Transform { y = 2.0; x = 0.0; layer = 1u8 },
+              Camera { fov = 75.0f32; active = true },
+            ]
+          },
+        ]
+      },
+    ]
+  }
+  """
+
+tests : List Test.Test
+let tests = [
+  Test.group "heterogeneous ECS scene round-trip" [
+    Test.test
+      "merges open registries and decodes heterogeneous entities with defaults and markers"
+      (fun () ->
+        match Entity.decode_scene full_registry sample_scene_fln with
+        | Err err -> Test.is_true ("decode scene failed: " ++ Fln.format_error err) false
+        | Ok scene ->
+          let player_opt = Entity.find_entity "player" scene
+          let cam_opt = Entity.find_entity "player_cam" scene
+          let player_ok =
+            match player_opt with
+            | None -> false
+            | Some p ->
+              let tr_ok =
+                Entity.entity_get transform_def p
+                  == Some { x = 10.0; y = 20.0; rot = 0.0f32; layer = 0u8 }
+              let hp_ok =
+                Entity.entity_get health_def p == Some { hp = 95; max_hp = 100; regen = 0.0 }
+              let inv_ok =
+                Entity.entity_get inventory_def p
+                  == Some {
+                    items = [Sword 12u16, Potion 3u8, Key "vault"]
+                    gold = 250u64
+                    shard_id = 999999999999999999999n
+                  }
+              let vel_ok = Entity.entity_get velocity_def p == Some (1.5, -2.5)
+              let marker_ok = Entity.entity_get player_controlled_def p == Some ()
+              let wrong_rejected =
+                match p with
+                | Entity.Entity rec_e ->
+                  Result.is_err (Entity.get_result wrong_health_def rec_e.components)
+                    && Entity.get wrong_health_def rec_e.components == None
+              tr_ok && hp_ok && inv_ok && vel_ok && marker_ok && wrong_rejected
+          let cam_ok =
+            match cam_opt with
+            | None -> false
+            | Some c ->
+              Entity.entity_get transform_def c
+                == Some { x = 0.0; y = 2.0; rot = 0.0f32; layer = 1u8 }
+                && Entity.entity_get camera_def c == Some { fov = 75.0f32; active = true }
+          let roundtrip_ok =
+            match Entity.encode_scene_pretty scene with
+            | Err _ -> false
+            | Ok serialized ->
+              match Entity.decode_scene full_registry serialized with
+              | Err _ -> false
+              | Ok scene2 ->
+                match Entity.encode_scene_pretty scene2 with
+                | Ok serialized2 -> serialized == serialized2
+                | Err _ -> false
+          Test.all [
+            Test.equal 2 scene.version,
+            Test.is_true "player components decoded and validated" player_ok,
+            Test.is_true "child camera entity decoded" cam_ok,
+            Test.is_true "canonical pretty output is stable across round-trip" roundtrip_ok,
+            Test.is_true "registry lists merged tags" (Entity.is_registered "Camera" full_registry),
+          ]
+      ),
+    Test.test
+      "canonical serialization is deterministic regardless of insertion or input order"
+      (fun () ->
+        let e_a =
+          Entity.entity "hero"
+          |> Entity.with_name "Ada"
+          |> Entity.with_component transform_def { x = 1.0; y = 2.0; rot = 0.5f32; layer = 2u8 }
+          |> Entity.with_component health_def { hp = 50; max_hp = 100; regen = 1.0 }
+          |> Entity.with_component player_controlled_def ()
+        let e_b =
+          Entity.entity "hero"
+          |> Entity.with_name "Ada"
+          |> Entity.with_component player_controlled_def ()
+          |> Entity.with_component health_def { hp = 50; max_hp = 100; regen = 1.0 }
+          |> Entity.with_component transform_def { layer = 2u8; rot = 0.5f32; y = 2.0; x = 1.0 }
+        let s_a = Entity.encode_scene_pretty { version = 2; entities = [e_a]; extras = [] }
+        let s_b = Entity.encode_scene_pretty { version = 2; entities = [e_b]; extras = [] }
+        Test.all [
+          Test.is_true "encoding succeeded" (Result.is_ok s_a),
+          Test.equal s_a s_b,
+        ]
+      ),
+  ],
+  Test.group "versioned migrations and forward compatibility" [
+    Test.test "migrates v1 scene and inline _version components to v2" (fun () ->
+      let v1_scene =
+        "{ version = 1; entities = [{ id = \"orc\"; components = [Health { health = 40; max_health = 60 }] }] }"
+      let inline_v1 =
+        "{ version = 2; entities = [{ id = \"orc2\"; components = [Health { _version = 1; health = 25 }] }] }"
+      Test.all [
+        Test.is_true "scene v1 migrated to v2" (check_migrated_hp v1_scene "orc" 40 60),
+        Test.is_true "inline _version migrated to v2" (check_migrated_hp inline_v1 "orc2" 25 100),
+      ]
+    ),
+    Test.test
+      "handles unknown components and unknown fields under Strict, Ignore, and Preserve"
+      (fun () ->
+        let modded_scene =
+          "{ version = 2; future_meta = \"mod-pack\"; entities = [{ id = \"boss\"; custom_note = 7; components = [Transform { x = 5.0; y = 6.0; future_z = 9.0 }, ModParticles { rate = 120; color = \"red\" }] }] }"
+        let strict_res = Entity.decode_scene full_registry modded_scene
+        let ignore_opts = {
+          Entity.default_scene_options with
+          unknown_components = Entity.IgnoreUnknown
+          unknown_fields = Fln.Codec.Ignore
+        }
+        let preserve_opts = {
+          Entity.default_scene_options with
+          unknown_components = Entity.PreserveUnknown
+          unknown_fields = Fln.Codec.Preserve
+        }
+        let ignore_ok =
+          match Entity.decode_scene_with ignore_opts full_registry modded_scene with
+          | Err _ -> false
+          | Ok sc ->
+            match Entity.find_entity "boss" sc with
+            | Some (Entity.Entity e) ->
+              Entity.get transform_def e.components
+                == Some { x = 5.0; y = 6.0; rot = 0.0f32; layer = 0u8 }
+                && not (Entity.has_tag "ModParticles" e.components)
+            | None -> false
+        let preserve_ok =
+          match Entity.decode_scene_with preserve_opts full_registry modded_scene with
+          | Err _ -> false
+          | Ok sc ->
+            let has_raw =
+              match Entity.find_entity "boss" sc with
+              | Some (Entity.Entity e) ->
+                Entity.get_raw "ModParticles" e.components
+                  == Some (Fln.Record [("color", Fln.String "red"), ("rate", Fln.encode_int 120)])
+              | None -> false
+            match Entity.encode_scene sc with
+            | Err _ -> false
+            | Ok saved ->
+              has_raw
+                && String.contains "future_meta = \"mod-pack\"" saved
+                && String.contains "custom_note = 7" saved
+                && String.contains "future_z = 9.0" saved
+                && String.contains "ModParticles { color = \"red\"; rate = 120 }" saved
+        Test.all [
+          Test.is_true "strict rejects unknown component/fields" (Result.is_err strict_res),
+          Test.is_true "ignore skips unknown component and fields" ignore_ok,
+          Test.is_true "preserve round-trips unknown component and fields losslessly" preserve_ok,
+        ]
+      ),
+  ],
+  Test.group "exact spans and resource safety on scenes" [
+    Test.test
+      "reports exact line:col for unknown component, duplicate component, and bad field"
+      (fun () ->
+        let unknown_comp =
+          "{\n  version = 2\n  entities = [\n    {\n      id = \"e1\"\n      components = [\n        MysteryComp { a = 1 },\n      ]\n    },\n  ]\n}"
+        let dup_comp =
+          "{\n  version = 2\n  entities = [\n    {\n      id = \"e1\"\n      components = [\n        PlayerControlled,\n        PlayerControlled,\n      ]\n    },\n  ]\n}"
+        let bad_hp =
+          "{\n  version = 2\n  entities = [\n    {\n      id = \"e1\"\n      components = [\n        Health { hp = \"bad\"; max_hp = 10 },\n      ]\n    },\n  ]\n}"
+        Test.all [
+          Test.equal
+            "entities[0].components.[0]@7:9"
+            (scene_span_of (Entity.decode_scene full_registry unknown_comp)),
+          Test.equal
+            "entities[0].components.[1]@8:9"
+            (scene_span_of (Entity.decode_scene full_registry dup_comp)),
+          Test.equal
+            "entities[0].components.[0].Health.hp@7:23"
+            (scene_span_of (Entity.decode_scene full_registry bad_hp)),
+        ]
+      ),
+    Test.test "rejects future inline component version and scene max_version" (fun () ->
+      let future_comp =
+        "{ version = 2; entities = [{ id = \"e\"; components = [Health { _version = 99; hp = 1; max_hp = 1 }] }] }"
+      let future_scene = "{ version = 5; entities = [] }"
+      let capped_opts = { Entity.default_scene_options with max_version = Some 2 }
+      Test.all [
+        Test.is_true
+          "rejects future component _version"
+          (Result.is_err (Entity.decode_scene full_registry future_comp)),
+        Test.equal
+          "version@1:13"
+          (scene_span_of (Entity.decode_scene_with capped_opts full_registry future_scene)),
+      ]
+    ),
+    Test.test "rejects oversized or overly deep untrusted scenes cleanly" (fun () ->
+      let tight = {
+        Entity.default_scene_options with
+        limits = { Fln.default_limits with max_nodes = 10 }
+      }
+      Test.is_true
+        "max_nodes rejects large scene"
+        (Result.is_err (Entity.decode_scene_with tight full_registry sample_scene_fln))
+    ),
+  ],
+]

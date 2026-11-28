@@ -1,0 +1,505 @@
+/// Spanned FLN decoding and canonical encoding for `Fln.Entity`.
+module Fln.Entity.Codec exposing (..)
+
+import Fln
+import Fln.Codec
+import Fln.Entity.Core exposing (..)
+import Fln.Lex
+import OrderedMap
+
+// --- Component & Bag Decoding / Encoding ---
+
+/// Decodes a single spanned FLN constructor node into a `Component` against `registry`.
+decode_component_with :
+  SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError (Option Component)
+let decode_component_with opts doc_ver (Registry m) node =
+  match node with
+  | Fln.SpannedConstructor con_span _ tag args ->
+    let payload_node =
+      match args with
+      | [] -> Fln.SpannedUnit con_span
+      | [single] -> single
+      | _ -> Fln.SpannedTuple con_span args
+    match OrderedMap.get tag m with
+    | Some entry -> Result.map Some (entry.decode opts doc_ver payload_node)
+    | None ->
+      match opts.unknown_components with
+      | RejectUnknown ->
+        Err
+          (Fln.DecodeError {
+            path = "(root)"
+            message = "unknown component `" ++ tag ++ "`"
+            span = Some con_span
+          })
+      | IgnoreUnknown -> Ok None
+      | PreserveUnknown ->
+        let raw_val = Fln.canonicalize (Fln.spanned_value payload_node)
+        Ok (Some (Component { tag = tag; payload = Raw raw_val }))
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected a component constructor"
+        span = Some (Fln.spanned_span node)
+      })
+
+decode_bag_items :
+  SceneOptions ->
+  Int ->
+  Registry ->
+  Int ->
+  List Fln.SpannedValue ->
+  ComponentBag ->
+  Result Fln.DecodeError ComponentBag
+let rec decode_bag_items opts doc_ver registry idx rem bag =
+  match rem with
+  | [] -> Ok bag
+  | [item, ...rest] ->
+    match decode_component_with opts doc_ver registry item with
+    | Err err -> Err (prefix_decode_error ("[" ++ show idx ++ "]") err)
+    | Ok None -> decode_bag_items opts doc_ver registry (idx + 1) rest bag
+    | Ok (Some comp) ->
+      let Component c = comp
+      if has_tag c.tag bag then
+        Err
+          (Fln.DecodeError {
+            path = "[" ++ show idx ++ "]"
+            message = "duplicate component `" ++ c.tag ++ "`"
+            span = Some (Fln.spanned_span item)
+          })
+      else
+        decode_bag_items opts doc_ver registry (idx + 1) rest (set_component comp bag)
+
+decode_bag_spanned :
+  SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError ComponentBag
+let decode_bag_spanned opts doc_ver registry node =
+  match node with
+  | Fln.SpannedList _ items -> decode_bag_items opts doc_ver registry 0 items empty_bag
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected a list of components"
+        span = Some (Fln.spanned_span node)
+      })
+
+/// Parses and decodes an FLN component list into a `ComponentBag` with `opts` and `doc_ver`.
+decode_bag_with : SceneOptions -> Int -> Registry -> String -> Result Fln.Error ComponentBag
+let decode_bag_with opts doc_ver registry text =
+  match Fln.parse_spanned_with opts.limits text with
+  | Err perr -> Err (Fln.Parse perr)
+  | Ok spanned -> Result.map_err Fln.Decode (decode_bag_spanned opts doc_ver registry spanned)
+
+/// Parses and decodes an FLN component list into a `ComponentBag` using default options (v1).
+decode_bag : Registry -> String -> Result Fln.Error ComponentBag
+let decode_bag registry text = decode_bag_with default_scene_options 1 registry text
+
+merge_record_extras : List (String, Fln.Value) -> Fln.Value -> Fln.Value
+let merge_record_extras extras val =
+  match extras with
+  | [] -> Fln.canonicalize val
+  | _ ->
+    match val with
+    | Fln.Record fields ->
+      add_extras : List (String, Fln.Value) -> List (String, Fln.Value) -> List (String, Fln.Value)
+      let rec add_extras rem acc =
+        match rem with
+        | [] -> acc
+        | [(k, v), ...rest] ->
+          if Fln.Lex.any_list (fun (fk, _) -> fk == k) acc then
+            add_extras rest acc
+          else
+            add_extras rest ([(k, Fln.canonicalize v)] ++ acc)
+      Fln.canonicalize (Fln.Record (add_extras extras fields))
+    | _ -> Fln.canonicalize val
+
+/// Encodes a single `Component` to its canonical `Fln.Value` constructor representation.
+encode_component : Component -> Result SchemaError Fln.Value
+let encode_component (Component c) =
+  let payload_res =
+    match c.payload with
+    | Typed _ encoded extras -> Result.map (merge_record_extras extras) encoded
+    | Raw v -> Ok (Fln.canonicalize v)
+  Result.map
+    (fun payload ->
+      match payload with
+      | Fln.Unit -> Fln.Constructor [] c.tag []
+      | _ -> Fln.Constructor [] c.tag [payload]
+    )
+    payload_res
+
+/// Encodes a `ComponentBag` to a canonical `Fln.Value` list (sorted by component tag).
+encode_bag_value : ComponentBag -> Result SchemaError Fln.Value
+let encode_bag_value bag = Result.map Fln.List (Fln.Lex.map_result encode_component (to_list bag))
+
+/// Encodes a `ComponentBag` to canonical single-line `.fln` text.
+encode_bag : ComponentBag -> Result SchemaError String
+let encode_bag bag =
+  match encode_bag_value bag with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_stringify val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+/// Encodes a `ComponentBag` to canonical pretty-printed `.fln` text.
+encode_bag_pretty : ComponentBag -> Result SchemaError String
+let encode_bag_pretty bag =
+  match encode_bag_value bag with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_pretty val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+// --- Entity & Scene Decoding / Encoding ---
+
+find_spanned_field :
+  String -> List (String, Fln.Span, Fln.SpannedValue) -> Option (Fln.Span, Fln.SpannedValue)
+let find_spanned_field key fields =
+  match Fln.Lex.find_list (fun (k, _, _) -> k == key) fields with
+  | Some (_, ks, fv) -> Some (ks, fv)
+  | None -> None
+
+check_record_extras :
+  Fln.Codec.UnknownFields ->
+  List String ->
+  List (String, Fln.Span, Fln.SpannedValue) ->
+  Result Fln.DecodeError (List (String, Fln.Value))
+let check_record_extras policy known fields =
+  go :
+    List (String, Fln.Span, Fln.SpannedValue) ->
+    List (String, Fln.Value) ->
+    Result Fln.DecodeError (List (String, Fln.Value))
+  let rec go rem rev_extras =
+    match rem with
+    | [] -> Ok (Fln.sort_pairs (List.reverse rev_extras))
+    | [(k, ks, fv), ...rest] ->
+      if Fln.Lex.any_list (fun kn -> kn == k) known then
+        go rest rev_extras
+      else
+        match policy with
+        | Fln.Codec.Strict ->
+          Err (Fln.DecodeError { path = k; message = "an unknown key"; span = Some ks })
+        | Fln.Codec.Ignore -> go rest rev_extras
+        | Fln.Codec.Preserve ->
+          go rest ([(k, Fln.canonicalize (Fln.spanned_value fv))] ++ rev_extras)
+  go fields []
+
+decode_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError String
+let decode_string_spanned node =
+  match node with
+  | Fln.SpannedString _ s -> Ok s
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected String"
+        span = Some (Fln.spanned_span node)
+      })
+
+decode_opt_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError (Option String)
+let decode_opt_string_spanned node =
+  match node with
+  | Fln.SpannedConstructor _ _ "None" [] -> Ok None
+  | Fln.SpannedConstructor _ _ "Some" [inner] -> Result.map Some (decode_string_spanned inner)
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected None or Some String"
+        span = Some (Fln.spanned_span node)
+      })
+
+decode_string_list_spanned : Fln.SpannedValue -> Result Fln.DecodeError (List String)
+let decode_string_list_spanned node =
+  match node with
+  | Fln.SpannedList _ items ->
+    go : Int -> List Fln.SpannedValue -> List String -> Result Fln.DecodeError (List String)
+    let rec go idx rem acc =
+      match rem with
+      | [] -> Ok (List.reverse acc)
+      | [h, ...t] ->
+        match decode_string_spanned h with
+        | Ok s -> go (idx + 1) t ([s] ++ acc)
+        | Err err -> Err (prefix_decode_error ("[" ++ show idx ++ "]") err)
+    go 0 items []
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected List String"
+        span = Some (Fln.spanned_span node)
+      })
+
+entity_known_fields : List String
+let entity_known_fields = ["id", "name", "tags", "components", "children"]
+
+decode_entity_spanned :
+  SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError Entity
+let rec decode_entity_spanned opts doc_ver registry node =
+  match node with
+  | Fln.SpannedRecord rec_span fields ->
+    let id_res =
+      match find_spanned_field "id" fields with
+      | Some (_, id_node) ->
+        Result.map_err (prefix_decode_error "id") (decode_string_spanned id_node)
+      | None ->
+        Err (Fln.DecodeError { path = "id"; message = "a missing key"; span = Some rec_span })
+    match id_res with
+    | Err err -> Err err
+    | Ok id_val ->
+      let name_res =
+        match find_spanned_field "name" fields with
+        | None -> Ok None
+        | Some (_, n_node) ->
+          Result.map_err (prefix_decode_error "name") (decode_opt_string_spanned n_node)
+      match name_res with
+      | Err err -> Err err
+      | Ok name_val ->
+        let tags_res =
+          match find_spanned_field "tags" fields with
+          | None -> Ok []
+          | Some (_, t_node) ->
+            Result.map_err (prefix_decode_error "tags") (decode_string_list_spanned t_node)
+        match tags_res with
+        | Err err -> Err err
+        | Ok tags_val ->
+          let comps_res =
+            match find_spanned_field "components" fields with
+            | None -> Ok empty_bag
+            | Some (_, c_node) ->
+              Result.map_err
+                (prefix_decode_error "components")
+                (decode_bag_spanned opts doc_ver registry c_node)
+          match comps_res with
+          | Err err -> Err err
+          | Ok comps_val ->
+            let kids_res =
+              match find_spanned_field "children" fields with
+              | None -> Ok []
+              | Some (_, k_node) ->
+                match k_node with
+                | Fln.SpannedList _ k_items ->
+                  go :
+                    Int ->
+                    List Fln.SpannedValue ->
+                    List Entity ->
+                    Result Fln.DecodeError (List Entity)
+                  let rec go idx rem acc =
+                    match rem with
+                    | [] -> Ok (List.reverse acc)
+                    | [h, ...t] ->
+                      match decode_entity_spanned opts doc_ver registry h with
+                      | Ok child -> go (idx + 1) t ([child] ++ acc)
+                      | Err err -> Err (prefix_decode_error ("children[" ++ show idx ++ "]") err)
+                  go 0 k_items []
+                | _ ->
+                  Err
+                    (Fln.DecodeError {
+                      path = "children"
+                      message = "expected List Entity"
+                      span = Some (Fln.spanned_span k_node)
+                    })
+            match kids_res with
+            | Err err -> Err err
+            | Ok kids_val ->
+              match check_record_extras opts.unknown_fields entity_known_fields fields with
+              | Err err -> Err err
+              | Ok extras_val ->
+                Ok
+                  (Entity {
+                    id = id_val
+                    name = name_val
+                    tags = tags_val
+                    components = comps_val
+                    children = kids_val
+                    extras = extras_val
+                  })
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected an Entity record"
+        span = Some (Fln.spanned_span node)
+      })
+
+/// Parses and decodes an `.fln` entity document with `opts` and `doc_ver`.
+decode_entity_with : SceneOptions -> Int -> Registry -> String -> Result Fln.Error Entity
+let decode_entity_with opts doc_ver registry text =
+  match Fln.parse_spanned_with opts.limits text with
+  | Err perr -> Err (Fln.Parse perr)
+  | Ok spanned -> Result.map_err Fln.Decode (decode_entity_spanned opts doc_ver registry spanned)
+
+/// Parses and decodes an `.fln` entity document using default options (v1).
+decode_entity : Registry -> String -> Result Fln.Error Entity
+let decode_entity registry text = decode_entity_with default_scene_options 1 registry text
+
+/// Encodes an `Entity` into a canonical `Fln.Value` record with sorted fields and components.
+encode_entity_value : Entity -> Result SchemaError Fln.Value
+let rec encode_entity_value (Entity e) =
+  match encode_bag_value e.components with
+  | Err err -> Err err
+  | Ok comps_val ->
+    match Fln.Lex.map_result encode_entity_value e.children with
+    | Err err -> Err err
+    | Ok kids_vals ->
+      let name_val =
+        match e.name with
+        | None -> Fln.Constructor [] "None" []
+        | Some s -> Fln.Constructor [] "Some" [Fln.String s]
+      let base =
+        Fln.Record [
+          ("children", Fln.List kids_vals),
+          ("components", comps_val),
+          ("id", Fln.String e.id),
+          ("name", name_val),
+          ("tags", Fln.List (Fln.Lex.map_list Fln.String e.tags)),
+        ]
+      Ok (merge_record_extras e.extras base)
+
+/// Encodes an `Entity` into deterministic canonical single-line `.fln` text.
+encode_entity : Entity -> Result SchemaError String
+let encode_entity ent =
+  match encode_entity_value ent with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_stringify val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+/// Encodes an `Entity` into deterministic canonical pretty-printed `.fln` text.
+encode_entity_pretty : Entity -> Result SchemaError String
+let encode_entity_pretty ent =
+  match encode_entity_value ent with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_pretty val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+scene_known_fields : List String
+let scene_known_fields = ["version", "entities"]
+
+decode_scene_spanned : SceneOptions -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError Scene
+let decode_scene_spanned opts registry node =
+  match node with
+  | Fln.SpannedRecord rec_span fields ->
+    let ver_res =
+      match find_spanned_field "version" fields with
+      | None -> Ok 1
+      | Some (_, v_node) ->
+        match Fln.as_int (Fln.spanned_value v_node) with
+        | Ok v ->
+          if v < 1 then
+            Err
+              (Fln.DecodeError {
+                path = "version"
+                message = "scene version must be >= 1"
+                span = Some (Fln.spanned_span v_node)
+              })
+          else
+            match opts.max_version with
+            | Some max_v ->
+              if v > max_v then
+                Err
+                  (Fln.DecodeError {
+                    path = "version"
+                    message =
+                      "unsupported future scene version "
+                        ++ show v
+                        ++ " (max supported is "
+                        ++ show max_v
+                        ++ ")"
+                    span = Some (Fln.spanned_span v_node)
+                  })
+              else
+                Ok v
+            | None -> Ok v
+        | Err (Fln.DecodeError e) ->
+          Err
+            (Fln.DecodeError {
+              path = "version"
+              message = e.message
+              span = Some (Fln.spanned_span v_node)
+            })
+    match ver_res with
+    | Err err -> Err err
+    | Ok ver ->
+      let ents_res =
+        match find_spanned_field "entities" fields with
+        | None ->
+          Err
+            (Fln.DecodeError { path = "entities"; message = "a missing key"; span = Some rec_span })
+        | Some (_, e_node) ->
+          match e_node with
+          | Fln.SpannedList _ items ->
+            go : Int -> List Fln.SpannedValue -> List Entity -> Result Fln.DecodeError (List Entity)
+            let rec go idx rem acc =
+              match rem with
+              | [] -> Ok (List.reverse acc)
+              | [h, ...t] ->
+                match decode_entity_spanned opts ver registry h with
+                | Ok ent -> go (idx + 1) t ([ent] ++ acc)
+                | Err err -> Err (prefix_decode_error ("entities[" ++ show idx ++ "]") err)
+            go 0 items []
+          | _ ->
+            Err
+              (Fln.DecodeError {
+                path = "entities"
+                message = "expected List Entity"
+                span = Some (Fln.spanned_span e_node)
+              })
+      do {
+        ents <- ents_res
+        extras_val <- check_record_extras opts.unknown_fields scene_known_fields fields
+        Ok { version = ver; entities = ents; extras = extras_val }
+      }
+  | _ ->
+    Err
+      (Fln.DecodeError {
+        path = "(root)"
+        message = "expected a Scene record"
+        span = Some (Fln.spanned_span node)
+      })
+
+/// Parses and decodes a versioned `.fln` scene document with `opts` against `registry`.
+decode_scene_with : SceneOptions -> Registry -> String -> Result Fln.Error Scene
+let decode_scene_with opts registry text =
+  match Fln.parse_spanned_with opts.limits text with
+  | Err perr -> Err (Fln.Parse perr)
+  | Ok spanned -> Result.map_err Fln.Decode (decode_scene_spanned opts registry spanned)
+
+/// Parses and decodes a versioned `.fln` scene document using default options against `registry`.
+decode_scene : Registry -> String -> Result Fln.Error Scene
+let decode_scene registry text = decode_scene_with default_scene_options registry text
+
+/// Encodes a `Scene` into a canonical `Fln.Value` record.
+encode_scene_value : Scene -> Result SchemaError Fln.Value
+let encode_scene_value scene =
+  match Fln.Lex.map_result encode_entity_value scene.entities with
+  | Err err -> Err err
+  | Ok ent_vals ->
+    let base =
+      Fln.Record [("entities", Fln.List ent_vals), ("version", Fln.encode_int scene.version)]
+    Ok (merge_record_extras scene.extras base)
+
+/// Encodes a `Scene` into deterministic canonical single-line `.fln` text.
+encode_scene : Scene -> Result SchemaError String
+let encode_scene scene =
+  match encode_scene_value scene with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_stringify val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+/// Encodes a `Scene` into deterministic canonical pretty-printed `.fln` text.
+encode_scene_pretty : Scene -> Result SchemaError String
+let encode_scene_pretty scene =
+  match encode_scene_value scene with
+  | Err err -> Err err
+  | Ok val ->
+    match Fln.try_pretty val with
+    | Ok s -> Ok s
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
