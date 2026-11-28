@@ -861,10 +861,10 @@ let inside u = show u
 - Resolution (recorded): coherence holds because the derived instance of an opaque alias delegates to the instance of the representation (`derive.rs`): the dictionaries differ, the computations coincide. An opaque alias cannot have its own instance. The `FLICK-C003` message for this case should be replaced by an explanation; this is not done yet.
 - The model checks the IR, where `inside` passes `Show String` at `UserId`: inside its module an opaque alias is its representation there too (`flick-model/src/check/zonk.rs` `unfold`; `tests/check/pass/classes/deriving.fl` `ids`).
 
-### Equality operators do not use `Eq`
+### Equality operators and `Eq`
 
-- Divergence: `==` checks only that the operand types are equal (`calls.rs`, `settle.rs` `settle_operators`) and compiles to the structural `$rt.equals`. A hand-written `Eq` instance does not affect `==`, and `==` on a type variable does not require `Eq a`. The same holds for `!=`.
-- Resolution (recorded, by design): `reference/codegen.md` defines `==` as canonical structural equality. In the model `==` is a constant of Γ₀, `∀α. α →P α →P Bool`, not a method. T6 does not concern it. The checker does not prove the laws of `Eq` (`eq` consistent with `hash`, spec/07).
+- Divergence: `==` and `!=` check only that the operand types are equal (`binary.rs`, `settle.rs` `settle_equality`) and do not require an `Eq` constraint on a type variable or an `Eq` instance on a plain type. When an `Eq` instance or assumption is in scope and differs from built-in structural equality (such as `HashMap`, `HashSet`, opaque standard types, custom instances, derived wrappers, or an `Eq a` assumption), `==` elaborates to `eq` through that dictionary (`!=` to `not (eq …)`); otherwise it lowers to canonical structural equality (`$rt.equals` / `===`).
+- Resolution (recorded, by design): in the model `==` remains a constant of Γ₀, `∀α. α →P α →P Bool`, and elaborated `eq` calls are ordinary dictionary method applications already covered by T6. The checker does not prove the laws of `Eq` (`eq` consistent with `hash`, spec/07).
 
 ### Dictionaries need polymorphic fields and higher-rank parameters
 

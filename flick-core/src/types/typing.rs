@@ -5,27 +5,26 @@
 //! value receives.
 
 pub use flick_ir::{Constructor, GenericInfo, InstanceInfo, Lift, default_method};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::classes::Dict;
 use super::env::Abi;
-use super::gadt::branch::as_field_given;
 #[cfg(not(target_arch = "wasm32"))]
 use super::kinds::Kind;
 use super::services::OpClass;
 use super::ty::{Stage, Type};
-use crate::diagnostics::Diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::Entity;
 use crate::iface::Interface;
 use crate::numeric::Num;
 use crate::source::Span;
 use crate::types::lang::Lang;
-use flick_ir::{Adapter, ForeignMode, Label};
+use flick_ir::Label;
 
 mod finish;
+mod info;
+pub use info::{ForeignInfo, Identity, passes_dictionary};
 mod owner_productivity;
 mod owner_templates;
 pub use owner_productivity::{OwnerAbstract, OwnerProductivity, OwnerRawHead};
@@ -122,9 +121,10 @@ pub struct Typing {
     pub hole_body_coercions: HashMap<Range, Coercion>,
     /// The numeric type of arithmetic and integer literals.
     pub numeric: HashMap<Range, Num>,
-    /// Operators on a type variable, by `Numeric` or by `Ord`.
+    /// Operators on a type variable or class instance, by `Numeric`, `Ord` or `Eq`.
     pub generic_numeric: HashSet<Range>,
     pub generic_ordered: HashSet<Range>,
+    pub generic_eq: HashSet<Range>,
     /// `++` on lists rather than strings.
     pub list_concat: HashSet<Range>,
     /// `match` arms whose pattern matches no value of its type: a GADT
@@ -365,74 +365,6 @@ pub enum Ref {
     ServiceTag(String),
 }
 
-/// What `===` compares for an `==` (see [`Typing::identity_eq`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Identity {
-    Value,
-    Tag,
-}
-
-/// How a `foreign` is called: its arrows, the dictionaries it takes and
-/// what its metadata says.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ForeignInfo {
-    /// Scope explicitly declared on each original source arrow.
-    #[serde(default)]
-    pub scoped_stages: Vec<bool>,
-    #[serde(default)]
-    pub owner_result: Option<Box<ForeignOwnerPolicy>>,
-    pub stages: Vec<bool>,
-    pub dicts: usize,
-    /// `arity n`, when written.
-    pub arity: Option<usize>,
-    /// The `catch` mapping expression.
-    pub catch: Option<Range>,
-    pub adapter: Adapter,
-    /// Whether each parameter `0..arity` has head type `List a` (after WHNF
-    /// alias expansion). Used by in-process backend adapter validation on
-    /// platforms where `Foreign.ty` is not populated.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub list_params: Vec<bool>,
-    /// How the host is called: the mode as written, else as the signature tells.
-    pub mode: ForeignMode,
-}
-
 /// The scopes around a call, as their regions and `scope` expressions,
 /// innermost last.
 pub(super) type OpenScopes = Vec<(u32, Range)>;
-
-/// Constraints that are solved by the region checker, and the equalities a
-/// GADT branch assumes, pass no dictionary.
-pub fn passes_dictionary(constraint: &Type) -> bool {
-    let class = |item| super::classes::args_of(constraint, item).is_some();
-    !class(Lang::Outlives)
-        && !class(Lang::Provided)
-        && !class(Lang::Detached)
-        && !class(Lang::NoControl)
-        && !class(Lang::TypeEq)
-        && super::gadt::row_facts::Equation::from_given(constraint).is_none()
-        && as_field_given(constraint).is_none()
-}
-
-impl Typing {
-    /// Where a dictionary is passed, known once the module is solved and
-    /// before `finish_typing` sorts the dictionaries into `dicts`.
-    pub(super) fn dictionary_sites(&self) -> HashSet<Range> {
-        self.pending_dicts.iter().map(|(at, _, _)| *at).collect()
-    }
-
-    /// The dictionaries passed within `range`, each with where it is.
-    pub(super) fn dictionaries_in(&self, range: Range) -> impl Iterator<Item = (Range, &Dict)> {
-        let (start, end) = range;
-        (self.pending_dicts.iter())
-            .filter(move |(at, _, _)| at.0 >= start && at.1 <= end)
-            .map(|(at, _, dict)| (*at, dict))
-    }
-
-    pub(crate) fn pending_foreign_diagnostics(&self) -> Vec<Diagnostic> {
-        self.pending_foreigns
-            .iter()
-            .map(super::ffi::PendingForeign::diagnostic)
-            .collect()
-    }
-}

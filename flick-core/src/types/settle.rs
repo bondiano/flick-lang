@@ -6,13 +6,13 @@ use crate::numeric::NumLang;
 use std::collections::HashSet;
 use std::mem;
 
-use super::classes::{NUMERIC_CLASSES, split, which};
+use super::classes::{Dict, NUMERIC_CLASSES, Outcome, has_metas, split, which};
 use super::env::{Abi, Form, TypeDef};
 use super::gadt::branch::as_field_given;
 use super::gadt::scheme::dicts;
 use super::ty::Type;
 use super::typing::Identity;
-use super::{Checker, Domain, NumLiteral, Operator};
+use super::{Checker, Domain, EqualityOp, NumLiteral, Operator};
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::numeric::{Num, default_num};
@@ -69,12 +69,6 @@ impl Checker<'_> {
     /// determined becomes the first allowed type (`Int`, or `String` for
     /// `++`), a literal's becomes `Int`.
     pub fn settle_operators(&mut self) {
-        for (ty, span, _, givens) in mem::take(&mut self.equalities) {
-            if let Some(identity) = self.under(&givens, |this| this.identity(&ty)) {
-                let key = super::typing::range(span);
-                self.typing.identity_eq.insert(key, identity);
-            }
-        }
         let chosen = self.chosen_by_classes();
         let waits = |checker: &Self, ty: &Type| {
             checker
@@ -98,6 +92,123 @@ impl Checker<'_> {
             }
             self.under(&op.givens, |this| this.settle_operator(&op));
         }
+        let has_wanted = !self.classes.wanted.is_empty();
+        for eq in mem::take(&mut self.equalities) {
+            if has_wanted && has_metas(&self.zonk(&eq.ty)) {
+                self.equalities.push(eq);
+                continue;
+            }
+            let type_givens: Vec<Type> = eq.givens.iter().map(|(g, _)| g.clone()).collect();
+            self.under(&type_givens, |this| this.settle_equality(&eq));
+        }
+    }
+
+    fn settle_equality(&mut self, eq: &EqualityOp) {
+        let key = super::typing::range(eq.span);
+        let ty = self.whnf(&eq.ty);
+        let (head, _) = ty.spine();
+        if is_identity_scalar(head) {
+            self.typing.identity_eq.insert(key, Identity::Value);
+            return;
+        }
+        if head.is_lang(Lang::Float) || head.is_lang(Lang::Float32) || head.is_lang(Lang::Unit) {
+            return;
+        }
+        if !matches!(head, Type::Error | Type::Meta(_))
+            && lang::table().find(Lang::Eq).is_some()
+            && let Some(dict) = self.solve_eq_instance(&ty, &eq.givens, &eq.local)
+            && self.needs_eq_dispatch(&dict)
+        {
+            self.record_eq_dict(eq.span, dict);
+            self.typing.generic_eq.insert(key);
+            return;
+        }
+        if let Some(identity) = self.identity(&ty) {
+            self.typing.identity_eq.insert(key, identity);
+        }
+    }
+
+    fn solve_eq_instance(
+        &mut self,
+        ty: &Type,
+        givens: &[(Type, String)],
+        local: &[(Type, Dict)],
+    ) -> Option<Dict> {
+        let constraint = Type::app(Type::lang(Lang::Eq), ty.clone());
+        let saved_local = mem::replace(&mut self.classes.local, local.to_vec());
+        let saved_steps = mem::replace(&mut self.classes.steps, 0);
+        let solved = self.inference_trial(|this| {
+            let closed = this.closure_named(givens);
+            let canonical = this.canon(&constraint);
+            match this.entail(&canonical, &closed, &mut Vec::new()) {
+                Outcome::Solved(dict) if dict != Dict::Error => Ok(dict),
+                _ => Err(()),
+            }
+        });
+        self.classes.local = saved_local;
+        self.classes.steps = saved_steps;
+        solved.ok()
+    }
+
+    /// Whether `dict` for `Eq` differs from canonical structural `==` / `===`
+    /// and must therefore dispatch through the instance's `eq` method.
+    fn needs_eq_dispatch(&self, dict: &Dict) -> bool {
+        match dict {
+            Dict::Given(_)
+            | Dict::Super { .. }
+            | Dict::Field(_)
+            | Dict::Value { .. }
+            | Dict::Opened { .. } => true,
+            Dict::Structural { fields, .. } => {
+                fields.iter().any(|field| self.needs_eq_dispatch(field))
+            }
+            Dict::Instance { module, name, args } => {
+                if self.is_builtin_structural_eq(module, name) {
+                    args.iter().any(|arg| self.needs_eq_dispatch(arg))
+                } else {
+                    true
+                }
+            }
+            Dict::Primitive { .. } | Dict::Site { .. } | Dict::Error => false,
+        }
+    }
+
+    /// Whether `module.name` is an `Eq` instance for a built-in scalar or
+    /// structural container (`List`, `Option`, `Result`, `Ordering`) whose
+    /// behavior equals structural `==` whenever its element dictionaries do.
+    fn is_builtin_structural_eq(&self, module: &str, name: &str) -> bool {
+        let Some(instance) = self
+            .env
+            .instances()
+            .find(|i| i.module == module && i.name == name)
+        else {
+            return false;
+        };
+        let Some((_, args)) = split(&instance.head) else {
+            return false;
+        };
+        let Some(target) = args.first() else {
+            return false;
+        };
+        let (head, _) = target.spine();
+        is_identity_scalar(head)
+            || [
+                Lang::Float,
+                Lang::Float32,
+                Lang::Unit,
+                Lang::List,
+                Lang::Option,
+                Lang::Result,
+            ]
+            .into_iter()
+            .any(|item| head.is_lang(item))
+            || matches!(
+                head,
+                Type::Con {
+                    module: con_mod,
+                    name: con_name
+                } if *con_mod == lang::item(Lang::Eq).module && con_name == "Ordering"
+            )
     }
 
     fn settle_operator(&mut self, op: &Operator) {
@@ -300,28 +411,32 @@ fn numeric_class(class: Lang, ty: Type) -> Type {
     Type::apps(Type::lang(class), [ty])
 }
 
+/// Whether `head` is a built-in scalar whose `==` and `Eq` are both `===`.
+fn is_identity_scalar(head: &Type) -> bool {
+    [
+        Lang::Int,
+        Lang::Int8,
+        Lang::Int16,
+        Lang::Int64,
+        Lang::UInt8,
+        Lang::UInt16,
+        Lang::UInt32,
+        Lang::UInt64,
+        Lang::String,
+        Lang::Bool,
+        Lang::BigInt,
+    ]
+    .into_iter()
+    .any(|p| head.is_lang(p))
+}
+
 impl Checker<'_> {
     /// Whether `===` decides `==` on `ty`: `Int`, `String`, `Bool` and `BigInt`
     /// by value, a tagged type whose constructors have no fields by tag.
     fn identity(&mut self, ty: &Type) -> Option<Identity> {
         let ty = self.whnf(ty);
         let (head, _) = ty.spine();
-        if [
-            Lang::Int,
-            Lang::Int8,
-            Lang::Int16,
-            Lang::Int64,
-            Lang::UInt8,
-            Lang::UInt16,
-            Lang::UInt32,
-            Lang::UInt64,
-            Lang::String,
-            Lang::Bool,
-            Lang::BigInt,
-        ]
-        .into_iter()
-        .any(|p| head.is_lang(p))
-        {
+        if is_identity_scalar(head) {
             return Some(Identity::Value);
         }
         let Type::Con { module, name } = head else {

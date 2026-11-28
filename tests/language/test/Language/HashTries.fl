@@ -58,7 +58,84 @@ let tests = [
           (fun acc i -> HashMap.insert i (i * i) acc)
           HashMap.empty
           (List.range 0 200 |> List.reverse)
-      Test.is_true "equal" (eq (squares 200) backwards)
+      Test.all [
+        Test.is_true "eq" (eq (squares 200) backwards),
+        Test.is_true "==" (squares 200 == backwards),
+        Test.is_true "!=" (not (squares 200 != backwards)),
+      ]
+    ),
+  ],
+  Test.group "equality operators" [
+    Test.test
+      "HashMap == and != match Eq for separate maps and different insertion orders"
+      (fun () ->
+        let one = fun () -> HashMap.from_list EqHash.canonical [(1, 1), (2, 2)]
+        let rev = HashMap.from_list EqHash.canonical [(2, 2), (1, 1)]
+        let diff_val = HashMap.from_list EqHash.canonical [(1, 1), (2, 3)]
+        let diff_key = HashMap.from_list EqHash.canonical [(1, 1), (3, 2)]
+        let diff_size = HashMap.from_list EqHash.canonical [(1, 1)]
+        Test.all [
+          Test.is_true "separate ==" (one () == one ()),
+          Test.is_true "separate !=" (not (one () != one ())),
+          Test.is_true "reordered ==" (one () == rev),
+          Test.is_true "reordered !=" (not (one () != rev)),
+          Test.is_true "diff_val ==" (not (one () == diff_val)),
+          Test.is_true "diff_val !=" (one () != diff_val),
+          Test.is_true "diff_key !=" (one () != diff_key),
+          Test.is_true "diff_size !=" (one () != diff_size),
+        ]
+      ),
+    Test.test "HashMap == and != agree across hash collision insertion orders" (fun () ->
+      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+        let a = HashMap.from_list w [(1, "a"), (2, "b"), (3, "c")]
+        let b = HashMap.from_list w [(3, "c"), (1, "a"), (2, "b")]
+        let c = HashMap.from_list w [(3, "c"), (1, "x"), (2, "b")]
+        Test.all [
+          Test.is_true "collision eq" (eq a b),
+          Test.is_true "collision ==" (a == b),
+          Test.is_true "collision !=" (not (a != b)),
+          Test.is_true "collision diff ==" (not (a == c)),
+          Test.is_true "collision diff !=" (a != c),
+        ]
+      )
+    ),
+    Test.test "HashSet == and != match Eq for separate sets, reorderings and collisions" (fun () ->
+      let one = fun () -> HashSet.from_list EqHash.canonical [1, 2, 3]
+      let rev = HashSet.from_list EqHash.canonical [3, 2, 1]
+      let diff = HashSet.from_list EqHash.canonical [1, 2, 4]
+      let small = HashSet.from_list EqHash.canonical [1, 2]
+      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+        let ca = HashSet.from_list w [1, 2, 3]
+        let cb = HashSet.from_list w [3, 1, 2]
+        let cc = HashSet.from_list w [3, 1, 4]
+        Test.all [
+          Test.is_true "separate ==" (one () == one ()),
+          Test.is_true "separate !=" (not (one () != one ())),
+          Test.is_true "reordered ==" (one () == rev),
+          Test.is_true "diff ==" (not (one () == diff)),
+          Test.is_true "diff !=" (one () != diff),
+          Test.is_true "small !=" (one () != small),
+          Test.is_true "collision ==" (ca == cb),
+          Test.is_true "collision !=" (not (ca != cb)),
+          Test.is_true "collision diff !=" (ca != cc),
+        ]
+      )
+    ),
+    Test.test "HashMap and HashSet == work inside containers and with Eq constraints" (fun () ->
+      let mk_map = fun () -> HashMap.from_list EqHash.canonical [(1, "a"), (2, "b")]
+      let mk_set = fun () -> HashSet.from_list EqHash.canonical [10, 20]
+      let same_eq : Eq a => a -> a -> Bool = fun x y -> x == y
+      let diff_eq : Eq a => a -> a -> Bool = fun x y -> x != y
+      Test.all [
+        Test.is_true "list" ([mk_map ()] == [mk_map ()]),
+        Test.is_true "option" (Some (mk_map ()) == Some (mk_map ())),
+        Test.is_true "tuple" ((mk_map (), mk_set ()) == (mk_map (), mk_set ())),
+        Test.is_true
+          "record"
+          ({ m = mk_map (); s = mk_set () } == { m = mk_map (); s = mk_set () }),
+        Test.is_true "generic ==" (same_eq (mk_map ()) (mk_map ())),
+        Test.is_true "generic !=" (not (diff_eq (mk_set ()) (mk_set ()))),
+      ]
     ),
   ],
   Test.group "shared fragments" [
