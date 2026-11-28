@@ -8,6 +8,7 @@ use super::render::{Layout, Name, Space};
 use super::{Phrase, ROOT, Session};
 
 use crate::diagnostics::{Diagnostic, Severity};
+use crate::iface::Interface;
 use crate::project::Compilation;
 use crate::types::Type;
 
@@ -101,10 +102,22 @@ impl Session {
                 self.handled_effects.push(effect.clone());
             }
         }
+        let interface = compilation
+            .modules
+            .iter()
+            .find(|m| m.name == module)
+            .map_or_else(
+                || Interface {
+                    module: module.clone(),
+                    ..Interface::default()
+                },
+                |m| m.interface.clone(),
+            );
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
+            interface,
         });
         Ok(AcceptedHandle {
             phrase: self.phrases.last().expect("the handle phrase just entered"),
@@ -150,10 +163,22 @@ impl Session {
                 self.provided_services.push(service.clone());
             }
         }
+        let interface = compilation
+            .modules
+            .iter()
+            .find(|m| m.name == module)
+            .map_or_else(
+                || Interface {
+                    module: module.clone(),
+                    ..Interface::default()
+                },
+                |m| m.interface.clone(),
+            );
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
+            interface,
         });
         Ok(AcceptedProvide {
             phrase: self
@@ -204,10 +229,22 @@ impl Session {
             )]);
         };
         self.save_undo(&path);
+        let interface = compilation
+            .modules
+            .iter()
+            .find(|m| m.name == module)
+            .map_or_else(
+                || Interface {
+                    module: module.clone(),
+                    ..Interface::default()
+                },
+                |m| m.interface.clone(),
+            );
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
+            interface,
         });
         Ok(AcceptedBg {
             phrase: self.phrases.last().expect("the bg phrase just entered"),
@@ -220,7 +257,7 @@ impl Session {
         })
     }
 
-    fn command_head(&self, module: &str, own: &BTreeSet<Name>) -> String {
+    pub(super) fn command_head(&self, module: &str, own: &BTreeSet<Name>) -> String {
         let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         format!(
             "module {module} exposing (..)\n{}",

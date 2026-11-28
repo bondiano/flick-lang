@@ -210,6 +210,11 @@ where
             writeln!(
                 stdout,
                 "commands:\n  \
+                 :t <expr>        print the type of an expression without evaluating it\n  \
+                 :k <type>        print the kind of a type expression\n  \
+                 :i <name>        inspect a name, its definition, and instances in scope\n  \
+                 :browse [Mod]    list exports of a module (or the current session)\n  \
+                 :doc <name>      render documentation for a name or module\n  \
                  :handle <expr>   install a session-wide effect handler\n  \
                  :provide <expr>  install a session-wide service layer\n  \
                  :bg <expr>       run a task in the background\n  \
@@ -218,6 +223,9 @@ where
                  :quit / :q       exit the REPL"
             )?;
             stdout.flush()?;
+        }
+        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc" => {
+            dispatch_inspect_command(engine, cmd, rest, stdout, stderr)?;
         }
         ":handle" => {
             if rest.is_empty() {
@@ -272,6 +280,49 @@ where
         }
     }
     Ok(true)
+}
+
+fn dispatch_inspect_command<E, WOut, WErr>(
+    engine: &mut E,
+    cmd: &str,
+    rest: &str,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> io::Result<()>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    let outcome = match cmd {
+        ":t" | ":type" => {
+            if rest.is_empty() {
+                return writeln!(stderr, "usage: :t <expr>");
+            }
+            engine.type_of(rest)
+        }
+        ":k" | ":kind" => {
+            if rest.is_empty() {
+                return writeln!(stderr, "usage: :k <type>");
+            }
+            engine.kind_of(rest)
+        }
+        ":i" | ":info" => {
+            if rest.is_empty() {
+                return writeln!(stderr, "usage: :i <name>");
+            }
+            engine.info_of(rest)
+        }
+        ":browse" | ":b" => engine.browse(rest),
+        ":doc" => {
+            if rest.is_empty() {
+                return writeln!(stderr, "usage: :doc <name>");
+            }
+            engine.doc_of(rest)
+        }
+        _ => return Ok(()),
+    };
+    write_response(outcome, stdout, stderr)
 }
 
 fn write_response<WOut: Write, WErr: Write>(

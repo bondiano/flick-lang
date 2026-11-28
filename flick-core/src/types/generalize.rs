@@ -119,12 +119,23 @@ impl Checker<'_> {
                 eq.op,
             );
         }
-        // a value a pending hold still checks stays monomorphic: its unknown
-        // rows, once quantified, would count as variables it captures
-        for hold in &self.cx.regions.holds {
-            for (_, held) in &hold.held {
-                self.store.lower(held);
-            }
+        // captures a pending hold still checks stay monomorphic: their unknown
+        // rows or variables, once quantified, would count as variables it
+        // captures; type arguments already proved capture-free under a bound
+        // (e.g. `Some (Ok 1)`) do not appear in `captures_of` and generalize.
+        let held_captures: Vec<Type> = (self.cx.regions.holds.iter())
+            .flat_map(|hold| &hold.held)
+            .flat_map(|(_, held)| {
+                let captures = self.captures_of(held);
+                captures
+                    .entries
+                    .into_iter()
+                    .map(|(_, atom)| atom)
+                    .chain(captures.tails)
+            })
+            .collect();
+        for captured in &held_captures {
+            self.store.lower(captured);
         }
         let ty = self.zonk(ty);
         // an integer literal's type stays monomorphic: settling it picks one type
@@ -204,8 +215,16 @@ impl Checker<'_> {
                 _ => None,
             })
             .collect();
+        let capture_rows: Vec<String> = subst
+            .iter()
+            .filter_map(|(m, v)| match v {
+                Type::Var(name) if kinds.get(m) == Some(&Kind::CaptureRow) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
         let names: Vec<&str> = types.iter().map(String::as_str).collect();
-        let body = without_value_captures(&substituted(&ty), &names);
+        let row_names: Vec<&str> = capture_rows.iter().map(String::as_str).collect();
+        let body = without_value_captures_with_rows(&substituted(&ty), &names, &row_names);
         if constraints.is_empty() {
             return body;
         }
@@ -213,7 +232,7 @@ impl Checker<'_> {
             vars: Vec::new(),
             constraints: constraints
                 .iter()
-                .map(|c| without_value_captures(&substituted(c), &names))
+                .map(|c| without_value_captures_with_rows(&substituted(c), &names, &row_names))
                 .collect(),
             body: Box::new(body),
         }
@@ -253,6 +272,10 @@ impl Checker<'_> {
 /// Drops capture-row entries that only restate a type variable: a written
 /// signature implies them and the source cannot name them.
 pub fn without_value_captures(t: &Type, types: &[&str]) -> Type {
+    without_value_captures_with_rows(t, types, &[])
+}
+
+fn without_value_captures_with_rows(t: &Type, types: &[&str], capture_rows: &[&str]) -> Type {
     match t {
         Type::Captured {
             ty,
@@ -260,8 +283,8 @@ pub fn without_value_captures(t: &Type, types: &[&str]) -> Type {
             value,
             elided,
         } => {
-            let ty = without_value_captures(ty, types);
-            let row = without_value_row(captures, types);
+            let ty = without_value_captures_with_rows(ty, types, capture_rows);
+            let row = without_value_row(captures, types, capture_rows);
             // it restated only variables: `^{}` would say it holds nothing
             if is_empty_row(&row) && !is_empty_row(captures) {
                 return ty;
@@ -274,10 +297,12 @@ pub fn without_value_captures(t: &Type, types: &[&str]) -> Type {
             }
         }
         Type::Bounded { ty, captures } => Type::Bounded {
-            ty: Box::new(without_value_captures(ty, types)),
-            captures: Box::new(without_value_row(captures, types)),
+            ty: Box::new(without_value_captures_with_rows(ty, types, capture_rows)),
+            captures: Box::new(without_value_row(captures, types, capture_rows)),
         },
-        other => other.map_children(&mut |c| without_value_captures(c, types)),
+        other => {
+            other.map_children(&mut |c| without_value_captures_with_rows(c, types, capture_rows))
+        }
     }
 }
 
@@ -285,23 +310,42 @@ fn is_empty_row(row: &Type) -> bool {
     matches!(row, Type::Row(r) if r.entries.is_empty() && r.tail.is_none())
 }
 
-fn without_value_row(row: &Type, types: &[&str]) -> Type {
+fn without_value_row(row: &Type, types: &[&str], capture_rows: &[&str]) -> Type {
     let projection =
         |atom: &Type| matches!(atom, Type::Var(name) if types.contains(&name.as_str()));
+    let is_capture_row_var =
+        |atom: &Type| matches!(atom, Type::Var(name) if capture_rows.contains(&name.as_str()));
     match row {
-        Type::Row(r) => Type::Row(super::ty::Row {
-            entries: r
-                .entries
-                .iter()
-                .filter(|(_, atom)| !projection(atom))
-                .cloned()
-                .collect(),
-            tail: r.tail.clone(),
-            ..super::ty::Row::default()
-        }),
+        Type::Row(r) => {
+            let mut entries = Vec::with_capacity(r.entries.len());
+            let mut tail = r.tail.clone();
+            for (label, atom) in &r.entries {
+                if projection(atom) {
+                    continue;
+                }
+                if is_capture_row_var(atom) {
+                    tail = Some(Box::new(match tail {
+                        None => atom.clone(),
+                        Some(existing) => Type::Union(existing, Box::new(atom.clone())),
+                    }));
+                } else {
+                    entries.push((label.clone(), atom.clone()));
+                }
+            }
+            if entries.is_empty()
+                && let Some(t) = tail
+            {
+                return *t;
+            }
+            Type::Row(super::ty::Row {
+                entries,
+                tail,
+                ..super::ty::Row::default()
+            })
+        }
         Type::Union(a, b) => Type::Union(
-            Box::new(without_value_row(a, types)),
-            Box::new(without_value_row(b, types)),
+            Box::new(without_value_row(a, types, capture_rows)),
+            Box::new(without_value_row(b, types, capture_rows)),
         ),
         other => other.clone(),
     }

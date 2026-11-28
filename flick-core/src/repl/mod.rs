@@ -8,29 +8,39 @@
 //! fails leaves the session as it was.
 
 mod analysis;
+mod check;
 mod commands;
+mod doc_render;
+mod inspect;
+mod let_bang;
+mod pretty;
 mod render;
 #[cfg(test)]
 mod tests;
+mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 pub use analysis::HandlerStyle;
-use analysis::inspect_task;
+use analysis::{has_explicit_show, inspect_task};
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
+pub use doc_render::render_doc_markdown;
+pub use let_bang::LetBang;
+use let_bang::{has_top_let_bang, is_internal_binding};
+pub use pretty::{escape_flick_string, format_printable, format_value};
 use render::{Layout, Name, Scope, Space, imported, name_of, starts_declaration};
+pub use value::{PrintLimits, PrintOptions, PrintableValue, TypePrintContext};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::iface::{Export, Namespace};
+use crate::iface::{Export, Interface, Namespace};
 use crate::project::config::Config;
-use crate::project::{
-    Compilation, Host, ModuleCache, Project, TargetOverride, compile_for, compile_with,
-};
+use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
 use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, SourceMap, Span};
-use crate::syntax::parse;
+use crate::syntax::cst::Node;
+use crate::syntax::parse_repl_phrase;
 use crate::types::{Type, builtins};
 
 /// One accepted input.
@@ -43,6 +53,8 @@ pub struct Phrase {
     /// The names it brought in, with their types: what it defines, or what
     /// its imports expose.
     pub names: Vec<Export>,
+    /// The checked interface of this phrase module (exports, instances, docs).
+    pub interface: Interface,
 }
 
 /// What entering a phrase gave.
@@ -64,6 +76,28 @@ pub struct Accepted<'s> {
     pub ok_type: Option<Type>,
     /// Error row `e` of `Eff r e a` when `is_task` is true and `e` is non-empty.
     pub err_type: Option<Type>,
+    /// Optional local binding name of a compiled `T -> String` explicit `Show`
+    /// override closure (`__repl_show_fn`) when the result type has a
+    /// non-derived `Show` instance.
+    pub show_fn: Option<String>,
+    /// Present when the phrase was a REPL `let! <pattern> = <expr>` binding.
+    pub let_bang: Option<LetBang>,
+}
+
+impl Accepted<'_> {
+    /// Builds a [`TypePrintContext`] from this phrase's compilation for typed
+    /// value extraction (opaque type hiding, alias expansion, constructor args).
+    #[must_use]
+    pub fn type_print_context(&self) -> TypePrintContext {
+        TypePrintContext::from_compilation(&self.compilation, &self.phrase.module)
+    }
+}
+
+/// Names defined or imported by a phrase, used to avoid re-importing shadowed names.
+struct PhraseOwn {
+    imports: Vec<Import>,
+    own: BTreeSet<Name>,
+    brought: Vec<(Name, String, Option<Export>)>,
 }
 
 /// Snapshot enabling [`Session::rollback_last`] after a runtime abort/interrupt.
@@ -87,6 +121,7 @@ pub struct Session {
     handled_effects: Vec<String>,
     provided_services: Vec<String>,
     last_undo: Option<UndoState>,
+    query_counter: usize,
 }
 
 impl Default for Session {
@@ -139,7 +174,13 @@ impl Session {
             handled_effects: Vec::new(),
             provided_services: Vec::new(),
             last_undo: None,
+            query_counter: 0,
         }
+    }
+
+    pub(super) fn next_query_id(&mut self) -> usize {
+        self.query_counter += 1;
+        self.query_counter
     }
 
     /// Creates a session configured to typecheck phrases against `target`
@@ -205,31 +246,23 @@ impl Session {
         let module = format!("Repl.P{n}");
         let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
         let file = self.sources.add(format!("repl:{n}"), input);
-        let parsed = parse(input, file);
-        let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
-        let imports = if expression {
-            Vec::new()
-        } else {
-            module_syntax(&parsed.tree, input, file).imports
-        };
-        // what the phrase defines or imports, which no earlier phrase gives it
-        let mut own: BTreeSet<Name> = BTreeSet::new();
-        let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();
-        if expression {
-            own.insert((Space::Value, "it".to_owned()));
-        } else {
-            let defined = declarations(&parsed.tree, input, file).into_iter();
-            own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
-            for import in &imports {
-                let exports = (builtins().iter())
-                    .find(|i| i.module == import.module)
-                    .map_or(&[][..], |i| &i.exports[..]);
-                for (name, export) in imported(import, exports) {
-                    own.insert(name.clone());
-                    brought.push((name, import.module.clone(), export.cloned()));
-                }
+        let parsed = parse_repl_phrase(input, file);
+        if has_top_let_bang(&parsed.tree) {
+            if parsed
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                return Err(parsed.diagnostics);
             }
+            return self.enter_let_bang(module, &path, file, input, &parsed.tree);
         }
+        let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
+        let PhraseOwn {
+            imports,
+            own,
+            brought,
+        } = Self::phrase_own(&parsed.tree, input, file, expression);
         let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
@@ -271,6 +304,23 @@ impl Session {
             Some(info) => (true, Some(info.ok_type), info.err_type, info.effects),
             None => (false, None, None, Vec::new()),
         };
+        let show_fn = if expression {
+            let display_ty = if is_task {
+                ok_type.as_ref().or(value_type.as_ref())
+            } else {
+                value_type.as_ref()
+            };
+            self.try_compile_explicit_show(
+                &path,
+                &module,
+                &layout,
+                display_ty,
+                is_task,
+                &mut compilation,
+            )
+        } else {
+            None
+        };
         self.commit_phrase(&path, module, file, &compilation, &imports, brought);
         Ok(Accepted {
             phrase: self.phrases.last().expect("the phrase just entered"),
@@ -282,7 +332,66 @@ impl Session {
             is_task,
             ok_type,
             err_type,
+            show_fn,
+            let_bang: None,
         })
+    }
+
+    fn phrase_own(tree: &Node, input: &str, file: FileId, expression: bool) -> PhraseOwn {
+        let imports = if expression {
+            Vec::new()
+        } else {
+            module_syntax(tree, input, file).imports
+        };
+        let mut own: BTreeSet<Name> = BTreeSet::new();
+        let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();
+        if expression {
+            own.insert((Space::Value, "it".to_owned()));
+        } else {
+            let defined = declarations(tree, input, file).into_iter();
+            own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
+            for import in &imports {
+                let exports = (builtins().iter())
+                    .find(|i| i.module == import.module)
+                    .map_or(&[][..], |i| &i.exports[..]);
+                for (name, export) in imported(import, exports) {
+                    own.insert(name.clone());
+                    brought.push((name, import.module.clone(), export.cloned()));
+                }
+            }
+        }
+        PhraseOwn {
+            imports,
+            own,
+            brought,
+        }
+    }
+
+    fn try_compile_explicit_show(
+        &mut self,
+        path: &Path,
+        module: &str,
+        layout: &Layout,
+        display_ty: Option<&Type>,
+        is_task: bool,
+        compilation: &mut Compilation,
+    ) -> Option<String> {
+        const SHOW_HELPER: &str = "__repl_show_helper";
+        const SHOW_FN: &str = "__repl_show_fn";
+        let ty = display_ty?;
+        let type_ctx = TypePrintContext::from_compilation(compilation, module);
+        if !has_explicit_show(compilation, &type_ctx, ty) {
+            return None;
+        }
+        let show_layout = layout.with_show_fn(SHOW_HELPER, SHOW_FN, is_task);
+        let (_, show_diags, show_comp) = self.check_and_sign(path, show_layout);
+        if show_diags.iter().any(|d| d.severity == Severity::Error) {
+            self.files.insert(path.to_owned(), layout.text.clone());
+            None
+        } else {
+            *compilation = show_comp;
+            Some(SHOW_FN.to_owned())
+        }
     }
 
     fn commit_phrase(
@@ -294,10 +403,18 @@ impl Session {
         imports: &[Import],
         brought: Vec<(Name, String, Option<Export>)>,
     ) {
-        let mut names: Vec<Export> = (compilation.modules.iter())
+        let interface = compilation
+            .modules
+            .iter()
             .find(|m| m.name == module)
-            .map(|m| m.interface.exports.clone())
+            .map(|m| m.interface.clone())
             .unwrap_or_default();
+        let mut names: Vec<Export> = interface
+            .exports
+            .iter()
+            .filter(|e| !is_internal_binding(&e.entity.name))
+            .cloned()
+            .collect();
         self.save_undo(path);
         let index = self.phrases.len();
         for export in &names {
@@ -316,6 +433,7 @@ impl Session {
             module,
             input,
             names,
+            interface,
         });
     }
 
@@ -370,116 +488,5 @@ impl Session {
             (diagnostics, compilation) = self.check(path, &layout.text);
         }
         (layout, diagnostics, compilation)
-    }
-
-    /// Checks and lowers the phrase module at `path` and what it imports.
-    fn check(&mut self, path: &Path, text: &str) -> (Vec<Diagnostic>, Compilation) {
-        self.files.insert(path.to_owned(), text.to_owned());
-        let roots = [path.to_owned()];
-        let host = Files(&self.files);
-        let (diagnostics, compilation, _) = if let Some(target) = self.target.as_ref() {
-            compile_for(
-                &host,
-                &mut self.sources,
-                Some(&self.project),
-                &roots,
-                None,
-                Some(target),
-                Some(&mut self.cache),
-            )
-        } else {
-            compile_with(
-                &host,
-                &mut self.sources,
-                Some(&self.project),
-                &roots,
-                None,
-                None,
-                Some(&mut self.cache),
-            )
-        };
-        (diagnostics, compilation)
-    }
-
-    /// The file the last check read for the phrase module at `path`.
-    fn file_of(&self, path: &Path) -> Option<FileId> {
-        let shown = Files(&self.files).display(path);
-        let index = (self.sources.files().enumerate())
-            .filter(|(_, f)| f.path == shown)
-            .last()?
-            .0;
-        Some(FileId::new(u32::try_from(index).ok()?))
-    }
-
-    /// `layout` with the signature each function without one was inferred,
-    /// when every such function has one.
-    fn signed(&self, layout: &Layout, path: &Path, diagnostics: &[Diagnostic]) -> Option<Layout> {
-        let module = self.file_of(path)?;
-        let unsigned: Vec<&Diagnostic> = (diagnostics.iter())
-            .filter(|d| d.code == codes::T004 && d.span.is_some_and(|s| s.file == module))
-            .collect();
-        if unsigned.is_empty() {
-            return None;
-        }
-        let mut inserts = Vec::new();
-        for diagnostic in unsigned {
-            // the fix is not safe in a file, where a signature can pin a type
-            // other code relies on being inferred; a phrase is checked once,
-            // with the very type the checker inferred for it
-            let fix = diagnostic.fixes.iter().find(|f| !f.edits.is_empty())?;
-            for edit in &fix.edits {
-                if edit.span.start != edit.span.end || edit.span.file != module {
-                    return None;
-                }
-                inserts.push((edit.span.start, edit.replacement.clone()));
-            }
-        }
-        Some(layout.inserted(&inserts))
-    }
-
-    /// `diagnostics` of the phrase module placed in `input`: one in a
-    /// generated part is dropped, or, if an error, put on the whole input.
-    /// Those of earlier phrases, which a check reports again, are dropped.
-    fn place(
-        &self,
-        diagnostics: Vec<Diagnostic>,
-        path: &Path,
-        layout: &Layout,
-        input: FileId,
-    ) -> Vec<Diagnostic> {
-        let Some(module) = self.file_of(path) else {
-            return diagnostics;
-        };
-        let whole = Span::new(
-            input,
-            0,
-            u32::try_from(self.sources.get(input).text.len()).unwrap_or(0),
-        );
-        let mut placed = Vec::new();
-        for mut d in diagnostics {
-            match d.span {
-                Some(span) if span.file == module => match layout.place(span, input) {
-                    Some(span) => d.span = Some(span),
-                    None if d.severity == Severity::Error => d.span = Some(whole),
-                    None => continue,
-                },
-                Some(_) => continue,
-                None => {}
-            }
-            d.related.retain_mut(|r| {
-                if r.span.file != module {
-                    return true;
-                }
-                layout.place(r.span, input).map(|s| r.span = s).is_some()
-            });
-            d.fixes.retain_mut(|f| {
-                f.edits.iter_mut().all(|e| {
-                    e.span.file != module
-                        || layout.place(e.span, input).map(|s| e.span = s).is_some()
-                })
-            });
-            placed.push(d);
-        }
-        placed
     }
 }

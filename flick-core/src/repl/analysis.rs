@@ -1,9 +1,14 @@
 //! Type and IR inspection helpers for REPL phrases and session commands
 //! (`:handle`, `:provide`, `:bg`).
 
+use crate::build::builtin_bundle_of;
+use crate::iface::Interface;
 use crate::ir::{Expr, ExprKind, ItemKind, Module};
+use crate::project::Compilation;
 use crate::types::lang::{self, Lang};
-use crate::types::{Type, show_type};
+use crate::types::{Type, builtins, show_type};
+
+use super::value::{TypePrintContext, is_builtin_structural_type};
 
 /// Calling convention of an installed `:handle` session handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,4 +255,75 @@ pub(super) fn inspect_layer(ty: &Type) -> Option<Vec<String>> {
 /// Formats a type for user-facing error messages.
 pub(super) fn format_type(ty: &Type) -> String {
     show_type(ty)
+}
+
+/// Returns `true` when `ty`'s normalized head type has an explicit
+/// (non-derived, non-builtin-structural) `Show` instance in `compilation` or
+/// the built-in stdlib.
+pub(super) fn has_explicit_show(
+    compilation: &Compilation,
+    type_ctx: &TypePrintContext,
+    ty: &Type,
+) -> bool {
+    let norm = type_ctx.normalize(ty);
+    let (head, _) = norm.spine();
+    let Type::Con { module, name } = head else {
+        return false;
+    };
+    if is_builtin_structural_type(module, name) {
+        return false;
+    }
+    for compiled in &compilation.modules {
+        if module_has_explicit_show(&compiled.ir, &compiled.interface, module, name)
+            || module_has_explicit_show(&compiled.ir, &compiled.declarations, module, name)
+        {
+            return true;
+        }
+    }
+    let bundle = builtin_bundle_of(false);
+    let builtin_ifaces = builtins();
+    for ir_mod in &bundle.modules {
+        if matches!(ir_mod.name.as_str(), "Prelude" | "Instances") {
+            continue;
+        }
+        if let Some(iface) = builtin_ifaces.iter().find(|i| i.module == ir_mod.name)
+            && module_has_explicit_show(ir_mod, iface, module, name)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn module_has_explicit_show(
+    ir: &Module,
+    iface: &Interface,
+    target_module: &str,
+    target_name: &str,
+) -> bool {
+    for item in &ir.items {
+        let ItemKind::Instance { info, .. } = &item.kind else {
+            continue;
+        };
+        if !lang::is(Lang::Show, &info.class.0, &info.class.1) || info.derived.is_some() {
+            continue;
+        }
+        if iface.instances.iter().any(|inst| {
+            inst.name == info.name && instance_targets_con(&inst.head, target_module, target_name)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn instance_targets_con(head: &Type, target_module: &str, target_name: &str) -> bool {
+    let (_, args) = strip_wrappers(head).spine();
+    let Some(first) = args.first() else {
+        return false;
+    };
+    matches!(
+        strip_wrappers(first).spine().0,
+        Type::Con { module, name } if module == target_module && name == target_name
+    )
 }

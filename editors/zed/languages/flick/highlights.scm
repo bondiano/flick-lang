@@ -24,6 +24,10 @@
 ; them as `@keyword` overlaps the generic identifier rule.
 (_ (keyword) @_let . (identifier) @function
   (#eq? @_let "let"))
+; REPL-only `let!` binding keyword (`let` + `!`)
+(_ (keyword) @_let . (operator) @keyword
+  (#eq? @_let "let")
+  (#eq? @keyword "!"))
 (_ (identifier) @function . (operator) @_colon
   (#eq? @function "await")
   (#eq? @_colon ":"))

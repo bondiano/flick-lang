@@ -469,3 +469,5 @@ fn a_contextual_while_stops_at_the_current_expression() {
     assert!(sexp("let f () = while (do { pure true }) do ()\n").contains("WhileExpr"));
     assert!(sexp("let f () = while if true then false else true do ()\n").contains("WhileExpr"));
 }
+
+mod let_bang;

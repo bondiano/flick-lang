@@ -1,0 +1,354 @@
+//! Non-evaluating REPL inspection commands: `:t`, `:k`, `:i`, `:browse`, and `:doc`.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use super::let_bang::is_internal_binding;
+use super::render::{Layout, Space};
+use super::value::PrintOptions;
+use super::{ROOT, Session};
+
+use crate::diagnostics::{Diagnostic, Severity};
+use crate::iface::{Export, Interface};
+use crate::resolve::module_syntax;
+use crate::syntax::parse;
+use crate::types::{Form, Kind, Operation, Type, TypeDef, builtins, infer_type_kind};
+
+mod doc_and_format;
+mod info;
+
+use doc_and_format::{desugar_operator_section, phrase_number_of};
+
+const TYPE_QUERY_BINDING: &str = "__repl_type";
+
+/// A resolved target of `:i` or `:doc`.
+pub(super) enum ResolvedSymbol {
+    /// One or more exports with the same name (for example a type and its
+    /// constructor sharing a name).
+    Exports {
+        display_name: String,
+        entries: Vec<ExportMatch>,
+    },
+    /// A qualified service or effect operation (`Ask.ask`, `Host.Console.stdout_line`).
+    Operation {
+        display_name: String,
+        service: Box<ExportMatch>,
+        operation: Operation,
+        effect: bool,
+    },
+}
+
+#[derive(Clone)]
+pub(super) struct ExportMatch {
+    pub(super) export: Export,
+    /// Defining module's interface (used for docs, members, and location).
+    pub(super) defining_module: String,
+    /// 1-based REPL phrase number when defined in the session.
+    pub(super) phrase_number: Option<usize>,
+    /// Earlier 1-based REPL phrase numbers shadowed by this binding.
+    pub(super) shadowed_phrases: Vec<usize>,
+}
+
+impl Session {
+    /// Checks `:t <expr>` as a throwaway phrase without evaluating it or
+    /// mutating the session, returning its generalized type scheme.
+    pub fn type_of_expr(&mut self, expr: &str) -> Result<Type, Vec<Diagnostic>> {
+        let trimmed = expr.trim();
+        let q = self.next_query_id();
+        let module = format!("Repl.Q{q}");
+        let path = PathBuf::from(format!("{ROOT}/Repl/Q{q}.fl"));
+        let file = self.sources.add(format!("repl:type:{q}"), trimmed);
+        if trimmed.is_empty() {
+            return Err(vec![
+                self.input_error(file, "expected an expression after `:t`".to_owned()),
+            ]);
+        }
+
+        let desugared = desugar_operator_section(trimmed, file);
+        let body = desugared.as_deref().unwrap_or(trimmed);
+
+        let mut own = BTreeSet::new();
+        own.insert((Space::Value, TYPE_QUERY_BINDING.to_owned()));
+        let head = self.command_head(&module, &own);
+        let initial_layout = Layout::named_expression(&head, TYPE_QUERY_BINDING, body, None);
+        let (mut layout, mut diagnostics, mut compilation) =
+            self.check_and_sign(&path, initial_layout);
+        if self.has_pure_init_error(&path, &diagnostics) {
+            let task_layout = Layout::named_task_expression(&head, TYPE_QUERY_BINDING, body);
+            (layout, diagnostics, compilation) = self.check_and_sign(&path, task_layout);
+        }
+        let placed = self.place(diagnostics, &path, &layout, file);
+        self.files.remove(&path);
+        if placed.iter().any(|d| d.severity == Severity::Error) {
+            return Err(placed);
+        }
+        Self::binding_scheme(&compilation, &module, TYPE_QUERY_BINDING)
+            .ok_or_else(|| vec![self.input_error(file, "could not infer a type".to_owned())])
+    }
+
+    /// Parses `:k <type>` via `parse_type_at` and infers its [`Kind`] without
+    /// mutating the session.
+    pub fn kind_of_type(&mut self, ty_src: &str) -> Result<Kind, Vec<Diagnostic>> {
+        let trimmed = ty_src.trim();
+        let q = self.next_query_id();
+        let module = format!("Repl.K{q}");
+        let file = self.sources.add(format!("repl:kind:{q}"), trimmed);
+        if trimmed.is_empty() {
+            return Err(vec![self.input_error(
+                file,
+                "expected a type expression after `:k`".to_owned(),
+            )]);
+        }
+        let head = self.command_head(&module, &BTreeSet::new());
+        let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
+        let parsed_head = parse(&head, head_file);
+        let syntax = module_syntax(&parsed_head.tree, &head, head_file);
+        let imported = |name: &str| self.phrase_interface(name).cloned();
+        infer_type_kind(trimmed, file, &module, &syntax, &imported, builtins())
+    }
+
+    /// Formats `:i <name>` showing what the name is, its signature/definition,
+    /// where it is defined (`file:line` or `<repl:N>`), shadowing notes, and
+    /// instances in scope.
+    pub fn info_of(&mut self, name: &str) -> Result<String, Vec<Diagnostic>> {
+        let trimmed = name.trim();
+        let q = self.next_query_id();
+        let file = self.sources.add(format!("repl:info:{q}"), trimmed);
+        if trimmed.is_empty() {
+            return Err(vec![
+                self.input_error(file, "expected a name after `:i`".to_owned()),
+            ]);
+        }
+
+        let Some(resolved) = self.resolve_symbol(trimmed) else {
+            return Err(vec![self.unknown_symbol_diagnostic(file, trimmed)]);
+        };
+
+        let mut sections = Vec::new();
+        match resolved {
+            ResolvedSymbol::Operation {
+                display_name,
+                service,
+                operation,
+                effect,
+            } => {
+                sections.push(Self::format_operation_info(
+                    &display_name,
+                    &service,
+                    &operation,
+                    effect,
+                ));
+            }
+            ResolvedSymbol::Exports {
+                display_name,
+                entries,
+            } => {
+                for entry in entries {
+                    sections.push(self.format_export_info(&display_name, &entry));
+                }
+            }
+        }
+        Ok(sections.join("\n\n"))
+    }
+
+    /// Formats `:browse <Module>` grouping exports by kind with signatures and
+    /// marking session-defined items. An empty argument or `Repl` browses the
+    /// live bindings of the current session.
+    pub fn browse_module(&mut self, module_query: &str) -> Result<String, Vec<Diagnostic>> {
+        let trimmed = module_query.trim();
+        let q = self.next_query_id();
+        let file = self.sources.add(format!("repl:browse:{q}"), trimmed);
+        if trimmed.is_empty() || trimmed == "Repl" {
+            return Ok(self.format_session_browse());
+        }
+
+        let resolved_name = self.resolve_module_name(trimmed);
+        let Some(iface) = self.find_module_interface(&resolved_name) else {
+            return Err(vec![self.unknown_module_diagnostic(file, trimmed)]);
+        };
+
+        Ok(self.format_interface_browse(iface))
+    }
+
+    /// Formats `:doc <name>` rendering its Markdown doc comment for a terminal
+    /// within `options.width` (using ANSI styling only when `options.color` is
+    /// true), or printing its signature and noting the absence of documentation.
+    pub fn doc_of(
+        &mut self,
+        name: &str,
+        options: &PrintOptions,
+    ) -> Result<String, Vec<Diagnostic>> {
+        let trimmed = name.trim();
+        let q = self.next_query_id();
+        let file = self.sources.add(format!("repl:doc:{q}"), trimmed);
+        if trimmed.is_empty() {
+            return Err(vec![
+                self.input_error(file, "expected a name after `:doc`".to_owned()),
+            ]);
+        }
+
+        if let Some(resolved) = self.resolve_symbol(trimmed) {
+            return Ok(self.format_symbol_doc(&resolved, options));
+        }
+
+        let resolved_mod = self.resolve_module_name(trimmed);
+        if let Some(iface) = self.find_module_interface(&resolved_mod) {
+            return Ok(self.format_module_doc(iface, options));
+        }
+
+        Err(vec![self.unknown_symbol_diagnostic(file, trimmed)])
+    }
+
+    pub(super) fn phrase_interface(&self, module: &str) -> Option<&Interface> {
+        self.phrases
+            .iter()
+            .find(|p| p.module == module)
+            .map(|p| &p.interface)
+    }
+
+    pub(super) fn find_module_interface(&self, module: &str) -> Option<&Interface> {
+        self.phrase_interface(module)
+            .or_else(|| builtins().iter().find(|i| i.module == module))
+    }
+
+    fn resolve_module_name(&self, name: &str) -> String {
+        for (module, alias) in &self.scope.modules {
+            if alias.as_deref() == Some(name) {
+                return module.clone();
+            }
+        }
+        name.to_owned()
+    }
+
+    fn resolve_symbol(&self, query: &str) -> Option<ResolvedSymbol> {
+        if let Some((qualifier, member)) = query.rsplit_once('.') {
+            return self.resolve_qualified(query, qualifier, member);
+        }
+
+        // Unqualified lookup: session scope first (values and constructors/types),
+        // then Prelude.
+        let mut entries = Vec::new();
+        for space in [Space::Con, Space::Value] {
+            if let Some((phrase_idx, source_mod)) = self.scope.names.get(&(space, query.to_owned()))
+            {
+                let shadowed = self.earlier_phrases_defining(space, query, *phrase_idx);
+                if let Some(iface) = self.find_module_interface(source_mod) {
+                    for export in iface.exports.iter().filter(|e| {
+                        e.entity.name == query && Space::of(e.entity.namespace) == space
+                    }) {
+                        if is_internal_binding(&export.entity.name) {
+                            continue;
+                        }
+                        entries.push(ExportMatch {
+                            export: export.clone(),
+                            defining_module: export.entity.module.clone(),
+                            phrase_number: phrase_number_of(&export.entity.module),
+                            shadowed_phrases: shadowed.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        if !entries.is_empty() {
+            return Some(ResolvedSymbol::Exports {
+                display_name: query.to_owned(),
+                entries,
+            });
+        }
+
+        // Fall back to Prelude unqualified exports.
+        if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
+            let found: Vec<ExportMatch> = prelude
+                .exports
+                .iter()
+                .filter(|e| e.entity.name == query)
+                .map(|export| ExportMatch {
+                    export: export.clone(),
+                    defining_module: export.entity.module.clone(),
+                    phrase_number: None,
+                    shadowed_phrases: Vec::new(),
+                })
+                .collect();
+            if !found.is_empty() {
+                return Some(ResolvedSymbol::Exports {
+                    display_name: query.to_owned(),
+                    entries: found,
+                });
+            }
+        }
+
+        None
+    }
+
+    fn resolve_qualified(
+        &self,
+        full_query: &str,
+        qualifier: &str,
+        member: &str,
+    ) -> Option<ResolvedSymbol> {
+        // 1. Qualifier as a module name or alias (`List.map`, `Host.Console`).
+        let mod_name = self.resolve_module_name(qualifier);
+        if let Some(iface) = self.find_module_interface(&mod_name) {
+            let found: Vec<ExportMatch> = iface
+                .exports
+                .iter()
+                .filter(|e| e.entity.name == member && !is_internal_binding(&e.entity.name))
+                .map(|export| ExportMatch {
+                    export: export.clone(),
+                    defining_module: export.entity.module.clone(),
+                    phrase_number: phrase_number_of(&export.entity.module),
+                    shadowed_phrases: Vec::new(),
+                })
+                .collect();
+            if !found.is_empty() {
+                return Some(ResolvedSymbol::Exports {
+                    display_name: full_query.to_owned(),
+                    entries: found,
+                });
+            }
+        }
+
+        // 2. Qualifier as a service or effect (`Ask.ask`, `Host.Console.stdout_line`).
+        if let Some(ResolvedSymbol::Exports { entries, .. }) = self.resolve_symbol(qualifier) {
+            for service in entries {
+                let matched_op = match &service.export.definition {
+                    Some(TypeDef {
+                        form:
+                            Form::Service {
+                                operations, effect, ..
+                            },
+                        ..
+                    }) => operations
+                        .iter()
+                        .find(|o| o.name == member)
+                        .map(|op| (op.clone(), *effect)),
+                    _ => None,
+                };
+                if let Some((operation, effect)) = matched_op {
+                    return Some(ResolvedSymbol::Operation {
+                        display_name: full_query.to_owned(),
+                        service: Box::new(service),
+                        operation,
+                        effect,
+                    });
+                }
+            }
+        }
+
+        None
+    }
+
+    fn earlier_phrases_defining(&self, space: Space, name: &str, newest_idx: usize) -> Vec<usize> {
+        let mut earlier = Vec::new();
+        for (idx, phrase) in self.phrases.iter().enumerate().take(newest_idx) {
+            let defined_here = phrase
+                .names
+                .iter()
+                .any(|e| e.entity.name == name && Space::of(e.entity.namespace) == space);
+            if defined_here {
+                earlier.push(idx + 1);
+            }
+        }
+        earlier
+    }
+}

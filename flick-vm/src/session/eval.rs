@@ -5,13 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::{Name, Program};
+use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
+use flick_core::types::Type;
 
-use super::format::{describe_cause, extract_unhandled_effect, is_interrupt_cause, render_value};
-use super::{EvalOutcome, HandlerKind, InstalledHandler, InstalledLayer, VmSession};
+use super::format::{extract_string, extract_value};
+use super::{
+    EvalOutcome, HandlerKind, InstalledHandler, InstalledLayer, PrintableEvalOutcome, VmSession,
+};
 use crate::sandbox::{SandboxError, check_program_capabilities};
 use crate::tier0::{
-    Error, ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
-    build_session_layer_value, execute_session_step,
+    ExecutionReport, ProgramOutcome, SessionHandlerKind, SessionRunSpec, Value,
+    build_session_layer_value, execute_session_apply, execute_session_step,
 };
 
 impl VmSession {
@@ -71,6 +75,97 @@ impl VmSession {
             self.rollback_module(&entry.module);
         }
         outcome
+    }
+
+    /// Evaluates a phrase expression (`Repl.P<n>.it`) and returns an
+    /// engine-independent [`PrintableValue`], applying an explicit `Show`
+    /// override closure (`show_fn`) when provided, or extracting structurally
+    /// under `value_type`, `type_ctx`, and `limits`.
+    #[expect(clippy::too_many_arguments, reason = "typed REPL phrase evaluation")]
+    pub fn eval_phrase_printable(
+        &mut self,
+        incoming: &Program,
+        entry: &Name,
+        show_fn: Option<&Name>,
+        value_type: Option<&Type>,
+        type_ctx: &TypePrintContext,
+        limits: &PrintLimits,
+        root: Option<&Name>,
+        await_task: bool,
+        interrupt: Option<Arc<AtomicBool>>,
+    ) -> PrintableEvalOutcome {
+        let mut roots = vec![entry.clone()];
+        if let Some(show_name) = show_fn {
+            roots.push(show_name.clone());
+        }
+        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+            return PrintableEvalOutcome::Other(denied);
+        }
+        self.program.load(incoming);
+        if let Some(err_outcome) = self.ensure_root_layer(root, interrupt.clone()) {
+            self.rollback_module(&entry.module);
+            return PrintableEvalOutcome::Other(err_outcome);
+        }
+        let report = self.run_global(entry, await_task, interrupt.clone());
+        let mut stdout = report.stdout;
+        let value = match report.outcome {
+            ProgramOutcome::Returned(val) => val,
+            other => {
+                let outcome = self.classify_non_value_outcome(other, stdout);
+                self.rollback_module(&entry.module);
+                return PrintableEvalOutcome::Other(outcome);
+            }
+        };
+        if let Some(show_name) = show_fn {
+            let show_report = self.run_apply(show_name, value, interrupt);
+            stdout.push_str(&show_report.stdout);
+            match show_report.outcome {
+                ProgramOutcome::Returned(str_val) => {
+                    let extracted = extract_string(&self.heap, &str_val);
+                    let drop_res = self.heap.drop_value(str_val);
+                    return match (extracted, drop_res) {
+                        (Ok(Some(text)), Ok(())) => PrintableEvalOutcome::Value {
+                            value: PrintableValue::Shown(text),
+                            stdout,
+                        },
+                        (Ok(None), Ok(())) => {
+                            self.rollback_module(&entry.module);
+                            PrintableEvalOutcome::Other(EvalOutcome::Fault {
+                                message: "`Show.show` did not return a String".to_owned(),
+                                stdout,
+                            })
+                        }
+                        (Err(err), _) | (_, Err(err)) => {
+                            self.rollback_module(&entry.module);
+                            PrintableEvalOutcome::Other(EvalOutcome::Fault {
+                                message: err.to_string(),
+                                stdout,
+                            })
+                        }
+                    };
+                }
+                other => {
+                    let outcome = self.classify_non_value_outcome(other, stdout);
+                    self.rollback_module(&entry.module);
+                    return PrintableEvalOutcome::Other(outcome);
+                }
+            }
+        }
+        let view = extract_value(&self.heap, &value, value_type, type_ctx, limits);
+        let drop_res = self.heap.drop_value(value);
+        match (view, drop_res) {
+            (Ok(view), Ok(())) => PrintableEvalOutcome::Value {
+                value: view,
+                stdout,
+            },
+            (Err(err), _) | (_, Err(err)) => {
+                self.rollback_module(&entry.module);
+                PrintableEvalOutcome::Other(EvalOutcome::Fault {
+                    message: err.to_string(),
+                    stdout,
+                })
+            }
+        }
     }
 
     /// Loads a declaration phrase and eagerly initializes its value globals.
@@ -279,7 +374,7 @@ impl VmSession {
         }
     }
 
-    fn run_global(
+    pub(super) fn run_global(
         &mut self,
         entry: &Name,
         await_task: bool,
@@ -321,90 +416,47 @@ impl VmSession {
         report
     }
 
-    pub(super) fn classify_value_report(&mut self, report: ExecutionReport) -> EvalOutcome {
-        let stdout = report.stdout;
-        match report.outcome {
-            ProgramOutcome::Returned(value) => {
-                let rendered = render_value(&self.heap, &value);
-                let drop_res = self.heap.drop_value(value);
-                match (rendered, drop_res) {
-                    (Ok(rendered), Ok(())) => EvalOutcome::Value { rendered, stdout },
-                    (Err(err), _) | (_, Err(err)) => EvalOutcome::Fault {
-                        message: err.to_string(),
-                        stdout,
-                    },
-                }
-            }
-            other => self.classify_non_value_outcome(other, stdout),
-        }
-    }
-
-    pub(super) fn classify_non_value_outcome(
+    fn run_apply(
         &mut self,
-        outcome: ProgramOutcome,
-        stdout: String,
-    ) -> EvalOutcome {
-        match outcome {
-            ProgramOutcome::Returned(value) => {
-                let _ = self.heap.drop_value(value);
-                EvalOutcome::Declaration { stdout }
-            }
-            ProgramOutcome::Raised(value) => {
-                let rendered =
-                    render_value(&self.heap, &value).unwrap_or_else(|_| "<typed error>".to_owned());
-                let _ = self.heap.drop_value(value);
-                EvalOutcome::TypedError { rendered, stdout }
-            }
-            ProgramOutcome::Failed(cause) => {
-                if is_interrupt_cause(&self.heap, &cause) {
-                    let _ = self.heap.drop_cause(cause);
-                    return EvalOutcome::Interrupted { stdout };
-                }
-                if let Some((effect, op)) = extract_unhandled_effect(&self.heap, &cause) {
-                    let _ = self.heap.drop_cause(cause);
-                    return EvalOutcome::UnhandledEffect { effect, op, stdout };
-                }
-                let message = describe_cause(&self.heap, &cause);
-                let _ = self.heap.drop_cause(cause);
-                EvalOutcome::Fault { message, stdout }
-            }
-            ProgramOutcome::Fault(Error::MissingHandler { effect, op }) => {
-                EvalOutcome::UnhandledEffect { effect, op, stdout }
-            }
-            ProgramOutcome::Fault(Error::CapabilityDenied {
-                capability,
-                binding,
-            }) => EvalOutcome::CapabilityDenied {
-                capability,
-                binding,
-                span: None,
-                stdout,
-            },
-            ProgramOutcome::Fault(Error::LimitExceeded(kind)) => EvalOutcome::LimitExceeded {
-                kind,
-                message: format!("sandbox {kind}"),
-                stdout,
-            },
-            ProgramOutcome::Fault(err) => EvalOutcome::Fault {
-                message: err.to_string(),
-                stdout,
-            },
-        }
-    }
-
-    pub(super) fn rollback_module(&mut self, module: &str) {
-        self.program.rollback_module(module);
-        let to_remove: Vec<Name> = self
-            .persistent
-            .globals
-            .keys()
-            .filter(|name| name.module == module)
-            .cloned()
+        fn_entry: &Name,
+        arg: Value,
+        interrupt: Option<Arc<AtomicBool>>,
+    ) -> ExecutionReport {
+        let provided_reps: Vec<Value> = self
+            .layers
+            .iter()
+            .map(|l| l.value.representation())
             .collect();
-        for name in to_remove {
-            if let Some(val) = self.persistent.globals.remove(&name) {
-                let _ = self.heap.drop_value(val);
-            }
-        }
+        let handler_reps: Vec<(Value, SessionHandlerKind)> = self
+            .handlers
+            .iter()
+            .map(|h| (h.closure.representation(), h.kind.into()))
+            .collect();
+        let spec = SessionRunSpec {
+            entry: fn_entry,
+            await_task: false,
+            root_layer: self.root_layer.as_ref(),
+            provided_layers: &provided_reps,
+            handlers: &handler_reps,
+            fuel: self.fuel,
+            host_mode: self.host_mode,
+            program_args: &self.program_args,
+            external_interrupt: interrupt,
+            synthetic_codes: super::program::SessionProgram::synthetic_codes(),
+            sandbox: &self.sandbox,
+        };
+        let prev_mod = self.heap.set_allocation_module(Some(&fn_entry.module));
+        let report = execute_session_apply(
+            &mut self.heap,
+            self.program.program(),
+            self.execution,
+            &mut self.persistent,
+            &spec,
+            fn_entry,
+            arg,
+            self.host_callbacks.as_deref_mut(),
+        );
+        self.heap.restore_allocation_module(prev_mod);
+        report
     }
 }

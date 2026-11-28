@@ -64,7 +64,9 @@ mod ir_type_decls;
 #[cfg(not(target_arch = "wasm32"))]
 mod ir_types;
 mod irrefutable;
+mod kind_query;
 mod kinds;
+pub use kind_query::infer_type_kind;
 mod labels;
 pub mod lang;
 mod lazy;

@@ -8,9 +8,10 @@ use std::sync::atomic::AtomicBool;
 use flick_core::diagnostics::{Diagnostic, render as renderers};
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::{HandlerStyle, Session};
-use flick_core::types::{Type, show_type};
-use flick_vm::session::{EvalOutcome, HandlerKind, VmSession};
+use flick_core::project::Compilation;
+use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, Session, format_value};
+use flick_core::types::{Type, show_signature, show_type};
+use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
 
 use super::engine::{EngineResponse, ReplEngine};
 use crate::vm::lower;
@@ -19,6 +20,7 @@ use crate::vm::lower;
 pub struct VmReplEngine {
     session: Session,
     vm: VmSession,
+    print_options: PrintOptions,
 }
 
 impl Default for VmReplEngine {
@@ -29,9 +31,14 @@ impl Default for VmReplEngine {
 
 impl VmReplEngine {
     pub fn new() -> Self {
+        Self::with_print_options(PrintOptions::plain())
+    }
+
+    pub fn with_print_options(print_options: PrintOptions) -> Self {
         Self {
             session: Session::with_target("vm"),
             vm: VmSession::new(),
+            print_options,
         }
     }
 
@@ -55,10 +62,22 @@ impl ReplEngine for VmReplEngine {
         };
 
         let module = accepted.phrase.module.clone();
-        if accepted.expression {
+        if let Some(plan) = accepted.let_bang.clone() {
+            let compilation = accepted.compilation;
+            let is_task = accepted.is_task;
+            let err_type = accepted.err_type;
+            self.eval_let_bang(&module, &plan, &compilation, is_task, err_type, &interrupt)
+        } else if accepted.expression {
             let entry = MemoryName::new(&module, "it");
-            let lowered = match lower::lower(&accepted.compilation, slice::from_ref(&entry), false)
-            {
+            let show_entry = accepted
+                .show_fn
+                .as_deref()
+                .map(|name| MemoryName::new(&module, name));
+            let mut lower_entries = vec![entry.clone()];
+            if let Some(show_name) = show_entry.as_ref() {
+                lower_entries.push(show_name.clone());
+            }
+            let lowered = match lower::lower(&accepted.compilation, &lower_entries, false) {
                 Ok(lowered) => lowered,
                 Err(err) => {
                     self.session.rollback_last();
@@ -69,17 +88,28 @@ impl ReplEngine for VmReplEngine {
                 }
             };
             let is_task = accepted.is_task;
-            let value_type = accepted.value_type.clone();
-            let ok_type = accepted.ok_type.clone();
+            let display_ty = if is_task {
+                accepted
+                    .ok_type
+                    .clone()
+                    .or_else(|| accepted.value_type.clone())
+            } else {
+                accepted.value_type.clone()
+            };
             let err_type = accepted.err_type.clone();
-            let outcome = self.vm.eval_phrase(
+            let type_ctx = accepted.type_print_context();
+            let outcome = self.vm.eval_phrase_printable(
                 &lowered.program,
                 &entry,
+                show_entry.as_ref(),
+                display_ty.as_ref(),
+                &type_ctx,
+                &self.print_options.limits,
                 lowered.root.as_ref(),
                 is_task,
                 Some(interrupt),
             );
-            self.finish_expression_outcome(outcome, is_task, value_type, ok_type, err_type)
+            self.finish_printable_outcome(outcome, display_ty.as_ref(), err_type)
         } else {
             let entries: Vec<MemoryName> = accepted
                 .phrase
@@ -293,37 +323,93 @@ impl ReplEngine for VmReplEngine {
         }
     }
 
+    fn type_of(&mut self, expr: &str) -> EngineResponse {
+        match self.session.type_of_expr(expr) {
+            Ok(ty) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(show_signature(&ty)),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn kind_of(&mut self, ty: &str) -> EngineResponse {
+        match self.session.kind_of_type(ty) {
+            Ok(kind) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(kind.to_string()),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn info_of(&mut self, name: &str) -> EngineResponse {
+        match self.session.info_of(name) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn browse(&mut self, module: &str) -> EngineResponse {
+        match self.session.browse_module(module) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn doc_of(&mut self, name: &str) -> EngineResponse {
+        let options = self.print_options;
+        match self.session.doc_of(name, &options) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.vm.shutdown()
     }
 }
 
 impl VmReplEngine {
-    fn finish_expression_outcome(
+    fn finish_printable_outcome(
         &mut self,
-        outcome: EvalOutcome,
-        is_task: bool,
-        value_type: Option<Type>,
-        ok_type: Option<Type>,
+        outcome: PrintableEvalOutcome,
+        display_ty: Option<&Type>,
         err_type: Option<Type>,
     ) -> EngineResponse {
         match outcome {
-            EvalOutcome::Value { rendered, stdout } => {
-                let display_ty = if is_task {
-                    ok_type.or(value_type)
-                } else {
-                    value_type
-                };
-                let result = match display_ty {
-                    Some(ty) => format!("{rendered} : {}", show_type(&ty)),
-                    None => rendered,
-                };
+            PrintableEvalOutcome::Value { value, stdout } => {
+                let result = format_value(&value, display_ty, &self.print_options);
                 EngineResponse::Output {
                     stdout,
                     result: Some(result),
                 }
             }
-            EvalOutcome::TypedError { rendered, stdout } => {
+            PrintableEvalOutcome::Other(EvalOutcome::TypedError { rendered, stdout }) => {
                 self.session.rollback_last();
                 let message = match err_type {
                     Some(ty) => format!("{rendered} : {}", show_type(&ty)),
@@ -331,7 +417,7 @@ impl VmReplEngine {
                 };
                 EngineResponse::TypedError { stdout, message }
             }
-            other => {
+            PrintableEvalOutcome::Other(other) => {
                 self.session.rollback_last();
                 Self::map_error_outcome(other)
             }
@@ -344,6 +430,73 @@ impl VmReplEngine {
                 stdout,
                 result: None,
             },
+            other => {
+                self.session.rollback_last();
+                Self::map_error_outcome(other)
+            }
+        }
+    }
+
+    fn eval_let_bang(
+        &mut self,
+        module: &str,
+        plan: &LetBang,
+        compilation: &Compilation,
+        is_task: bool,
+        err_type: Option<Type>,
+        interrupt: &Arc<AtomicBool>,
+    ) -> EngineResponse {
+        let rhs_entry = MemoryName::new(module, &plan.rhs_binding);
+        let val_entry = MemoryName::new(module, &plan.val_binding);
+        let binder_entries: Vec<MemoryName> = plan
+            .binders
+            .iter()
+            .map(|name| MemoryName::new(module, name))
+            .collect();
+        let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
+        lower_entries.push(rhs_entry.clone());
+        lower_entries.extend(binder_entries.iter().cloned());
+        let lowered = match lower::lower(compilation, &lower_entries, false) {
+            Ok(lowered) => lowered,
+            Err(err) => {
+                self.session.rollback_last();
+                return EngineResponse::Error {
+                    stdout: String::new(),
+                    message: format!("VM lowering failed: {err}"),
+                };
+            }
+        };
+        let outcome = self.vm.eval_let_bang(
+            &lowered.program,
+            module,
+            &rhs_entry,
+            &val_entry,
+            &binder_entries,
+            lowered.root.as_ref(),
+            is_task,
+            Some(interrupt),
+        );
+        self.finish_let_bang_outcome(outcome, err_type)
+    }
+
+    fn finish_let_bang_outcome(
+        &mut self,
+        outcome: EvalOutcome,
+        err_type: Option<Type>,
+    ) -> EngineResponse {
+        match outcome {
+            EvalOutcome::Declaration { stdout } => EngineResponse::Output {
+                stdout,
+                result: None,
+            },
+            EvalOutcome::TypedError { rendered, stdout } => {
+                self.session.rollback_last();
+                let message = match err_type {
+                    Some(ty) => format!("{rendered} : {}", show_type(&ty)),
+                    None => rendered,
+                };
+                EngineResponse::TypedError { stdout, message }
+            }
             other => {
                 self.session.rollback_last();
                 Self::map_error_outcome(other)

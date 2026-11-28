@@ -1,0 +1,125 @@
+use std::path::Path;
+
+use super::render::Layout;
+use super::{Files, Session};
+use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::project::{Compilation, Host, compile_for, compile_with};
+use crate::source::{FileId, Span};
+
+impl Session {
+    /// Checks and lowers the phrase module at `path` and what it imports.
+    pub(super) fn check(&mut self, path: &Path, text: &str) -> (Vec<Diagnostic>, Compilation) {
+        self.files.insert(path.to_owned(), text.to_owned());
+        let roots = [path.to_owned()];
+        let host = Files(&self.files);
+        let (diagnostics, compilation, _) = if let Some(target) = self.target.as_ref() {
+            compile_for(
+                &host,
+                &mut self.sources,
+                Some(&self.project),
+                &roots,
+                None,
+                Some(target),
+                Some(&mut self.cache),
+            )
+        } else {
+            compile_with(
+                &host,
+                &mut self.sources,
+                Some(&self.project),
+                &roots,
+                None,
+                None,
+                Some(&mut self.cache),
+            )
+        };
+        (diagnostics, compilation)
+    }
+
+    /// The file the last check read for the phrase module at `path`.
+    pub(super) fn file_of(&self, path: &Path) -> Option<FileId> {
+        let shown = Files(&self.files).display(path);
+        let index = (self.sources.files().enumerate())
+            .filter(|(_, f)| f.path == shown)
+            .last()?
+            .0;
+        Some(FileId::new(u32::try_from(index).ok()?))
+    }
+
+    /// `layout` with the signature each function without one was inferred,
+    /// when every such function has one.
+    pub(super) fn signed(
+        &self,
+        layout: &Layout,
+        path: &Path,
+        diagnostics: &[Diagnostic],
+    ) -> Option<Layout> {
+        let module = self.file_of(path)?;
+        let unsigned: Vec<&Diagnostic> = (diagnostics.iter())
+            .filter(|d| d.code == codes::T004 && d.span.is_some_and(|s| s.file == module))
+            .collect();
+        if unsigned.is_empty() {
+            return None;
+        }
+        let mut inserts = Vec::new();
+        for diagnostic in unsigned {
+            // the fix is not safe in a file, where a signature can pin a type
+            // other code relies on being inferred; a phrase is checked once,
+            // with the very type the checker inferred for it
+            let fix = diagnostic.fixes.iter().find(|f| !f.edits.is_empty())?;
+            for edit in &fix.edits {
+                if edit.span.start != edit.span.end || edit.span.file != module {
+                    return None;
+                }
+                inserts.push((edit.span.start, edit.replacement.clone()));
+            }
+        }
+        Some(layout.inserted(&inserts))
+    }
+
+    /// `diagnostics` of the phrase module placed in `input`: one in a
+    /// generated part is dropped, or, if an error, put on the whole input.
+    /// Those of earlier phrases, which a check reports again, are dropped.
+    pub(super) fn place(
+        &self,
+        diagnostics: Vec<Diagnostic>,
+        path: &Path,
+        layout: &Layout,
+        input: FileId,
+    ) -> Vec<Diagnostic> {
+        let Some(module) = self.file_of(path) else {
+            return diagnostics;
+        };
+        let whole = Span::new(
+            input,
+            0,
+            u32::try_from(self.sources.get(input).text.len()).unwrap_or(0),
+        );
+        let mut placed = Vec::new();
+        for mut d in diagnostics {
+            match d.span {
+                Some(span) if span.file == module => match layout.place(span, input) {
+                    Some(span) => d.span = Some(span),
+                    None if d.severity == Severity::Error => d.span = Some(whole),
+                    None => continue,
+                },
+                Some(_) => continue,
+                None => {}
+            }
+            d.related.retain_mut(|r| {
+                if r.span.file != module {
+                    return true;
+                }
+                layout.place(r.span, input).map(|s| r.span = s).is_some()
+            });
+            d.fixes.retain_mut(|f| {
+                f.edits.iter_mut().all(|e| {
+                    e.span.file != module
+                        || layout.place(e.span, input).map(|s| e.span = s).is_some()
+                })
+            });
+            placed.push(d);
+        }
+        placed
+    }
+}
