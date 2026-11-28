@@ -1,6 +1,6 @@
 ---
 title: "Схемы и кодеки"
-source_hash: 77525c544f0d482e
+source_hash: f4b4254c2bcc3c7a
 ---
 
 Схема описывает структуру значений типа и доступна во время выполнения.
@@ -226,6 +226,7 @@ let profile_json =
 | `Codec.decode`, `Codec.encode` | эффектные вызовы, которые могут завершиться ошибкой `SchemaError` |
 | `Codec.decode_result`, `Codec.encode_result` | чистые функции для `PureCodec` |
 | `Codec.json schema` | каноническая форма JSON: записи как объекты, варианты как `{"_tag": "Name", "_0": …}`, `Option` как значение или `null`, `Unit` как `null`, `BigInt` как строка |
+| `Codec.fln schema` | каноническая форма FLN (`Fln.Value`): записи, кортежи, списки, тегированные варианты, перечисления, числовые суффиксы фиксированной ширины, `BigInt` и `()` без потерь JSON |
 | `String.json`, `Float.json_finite`, `Float.json`, `BigInt.json`, `Codec.bool`, `Codec.list` | кодеки примитивов; `Float.json_finite` отклоняет `NaN` и бесконечности при кодировании и декодировании, `Float.json` записывает их как строки |
 | `Codec.transform`, `Codec.transform_result`, `Codec.transform_effect` | чистые преобразования, преобразования с возможной ошибкой и эффектные преобразования |
 | `Codec.transform_as schema decode encode codec` | `transform`, значения которого — значения `schema`: объединение или ошибки эндпоинта `HttpApi` отличают их от других по конструкторам, а простой `transform` этого не может |
@@ -241,6 +242,39 @@ let profile_json =
 декодирования, это цикл и ошибка. Общее значение на двух разных путях
 допустимо. `Json.parse` преобразует текст JSON в `Unknown`, который затем
 можно декодировать.
+
+## FLN-кодеки и сущности времени выполнения
+
+`Fln.Codec` строит прямое декодирование `.fln` и каноническую сериализацию
+поверх `Codec.fln` без промежуточного представления в JSON. Ошибки декодирования
+сохраняют одновременно путь в схеме и точный исходный диапазон `.fln` (`Fln.Span`).
+`Fln.Codec.decode_with` применяет настраиваемые ограничения `Fln.Limits`
+(`max_depth`, `max_nodes`, `max_collection_len`, `max_input_size`), значения полей
+записей по умолчанию (`decode_with_defaults`), политики обработки неизвестных полей
+(`Strict`, `Ignore`, `Preserve`) и цепочки версионных миграций (`apply_migrations`).
+
+`Fln.Entity` предоставляет открытые расширяемые реестры (`Registry`, `ComponentDef`,
+`ComponentBag`, `Entity`, `Scene`) для разнородных сущностей и деревьев компонентов
+времени выполнения, сопоставляемых по тегу конструктора с зарегистрированными
+схемами `Schema`, с поддержкой значений по умолчанию, миграций версий, политик
+неизвестных компонентов (`RejectUnknown`, `IgnoreUnknown`, `PreserveUnknown`) и
+детерминированного канонического форматирования `.fln`.
+
+```flick
+import Fln.Codec
+import Fln.Entity as Entity
+
+type alias Transform = { x : Float; y : Float; layer : UInt8 }
+  deriving Schema
+
+transform_def : Entity.ComponentDef Transform
+let transform_def =
+  Entity.component "Transform" Transform.schema
+    |> Entity.with_default_value { x = 0.0; y = 0.0; layer = 0u8 }
+
+registry : Entity.Registry
+let registry = Entity.empty_registry |> Entity.register transform_def
+```
 
 ## Экспортёры и адаптеры
 

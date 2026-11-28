@@ -207,19 +207,19 @@ pub(super) fn decode_fln_result(b: &ExprBuilder) -> Expr {
 pub(super) fn find_pair(b: &ExprBuilder, loop_id: &str, pairs: Expr, key: Expr) -> Expr {
     b.block(
         vec![
-            b.var_decl("found", b.none()),
+            b.var_decl("$fp_found", b.none()),
             Stmt::Expr(b.for_ctrl(
                 loop_id,
-                "p",
+                "$fp_p",
                 pairs,
                 b.match_(
-                    b.loc("p"),
+                    b.loc("$fp_p"),
                     vec![arm(
-                        pair_pat(b, "pk", "pv"),
+                        pair_pat(b, "$fp_k", "$fp_v"),
                         b.if_(
-                            b.bin(BinOp::Eq, b.loc("pk"), key),
+                            b.bin(BinOp::Eq, b.loc("$fp_k"), key),
                             b.block(
-                                vec![b.assign("found", b.some(b.loc("pv")))],
+                                vec![b.assign("$fp_found", b.some(b.loc("$fp_v")))],
                                 b.break_(loop_id, b.unit()),
                             ),
                             b.unit(),
@@ -228,7 +228,7 @@ pub(super) fn find_pair(b: &ExprBuilder, loop_id: &str, pairs: Expr, key: Expr) 
                 ),
             )),
         ],
-        b.var("found"),
+        b.var("$fp_found"),
     )
 }
 

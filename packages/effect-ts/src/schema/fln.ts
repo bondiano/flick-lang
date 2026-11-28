@@ -386,7 +386,7 @@ const encodeNode = (schema: AnySchema, v: unknown, path: ReadonlyArray<PropertyK
 };
 
 const toIssue = (failure: Extract<FlnResult, { readonly ok: false }>): SchemaIssue.Issue => {
-  const leaf = new SchemaIssue.InvalidValue(undefined, { message: failure.message });
+  const leaf = new SchemaIssue.InvalidValue({ message: failure.message });
   return failure.path.length === 0 ? leaf : new SchemaIssue.Pointer(failure.path, leaf);
 };
 

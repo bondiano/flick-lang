@@ -210,6 +210,7 @@ a `PureCodec`, and using one as such is a type error.
 | `Codec.decode`, `Codec.encode` | runtime, failing with `SchemaError` |
 | `Codec.decode_result`, `Codec.encode_result` | pure, for a `PureCodec` |
 | `Codec.json schema` | the canonical JSON form: records as objects, variants as `{"_tag": "Name", "_0": …}`, `Option` as the value or `null`, `Unit` as `null`, `BigInt` as a string |
+| `Codec.fln schema` | the canonical FLN form (`Fln.Value`): records, tuples, lists, tagged variants, enums, fixed-width suffixes, `BigInt`, and `()` without JSON lossiness |
 | `String.json`, `Float.json_finite`, `Float.json`, `BigInt.json`, `Codec.bool`, `Codec.list` | primitives; `Float.json_finite` refuses `NaN` and the infinities both ways, `Float.json` writes them as strings |
 | `Codec.transform`, `Codec.transform_result`, `Codec.transform_effect` | pure, fallible and runtime transformations |
 | `Codec.transform_as schema decode encode codec` | `transform` whose values are those of `schema`: a union or the errors of an `HttpApi` endpoint tell them from others by their constructors, which a plain `transform` cannot |
@@ -222,6 +223,39 @@ it rather than reveal it. Decoding reads only own data properties of its
 input; a value met again on the path being decoded is a cycle and an error,
 while a value shared by two paths is fine. `Json.parse` turns JSON text into
 an `Unknown` to decode.
+
+## FLN codecs and runtime entities
+
+`Fln.Codec` builds direct `.fln` decoding and canonical serialization on top of
+`Codec.fln` without an intermediate JSON step. Decode errors keep both the
+schema path and the exact `.fln` source span (`Fln.Span`). `Fln.Codec.decode_with`
+enforces configurable `Fln.Limits` (`max_depth`, `max_nodes`, `max_collection_len`,
+`max_input_size`), optional record field defaults (`decode_with_defaults`),
+unknown-field policies (`Strict`, `Ignore`, `Preserve`), and chained version
+migrations (`apply_migrations`).
+
+`Fln.Entity` adds open, extensible registries (`Registry`, `ComponentDef`,
+`ComponentBag`, `Entity`, `Scene`) for heterogeneous runtime entities and
+component trees resolved by constructor tag against registered `Schema` witnesses,
+with per-component defaults, version migrations, forward-compatible unknown-component
+policies (`RejectUnknown`, `IgnoreUnknown`, `PreserveUnknown`), and deterministic
+canonical `.fln` formatting.
+
+```flick
+import Fln.Codec
+import Fln.Entity as Entity
+
+type alias Transform = { x : Float; y : Float; layer : UInt8 }
+  deriving Schema
+
+transform_def : Entity.ComponentDef Transform
+let transform_def =
+  Entity.component "Transform" Transform.schema
+    |> Entity.with_default_value { x = 0.0; y = 0.0; layer = 0u8 }
+
+registry : Entity.Registry
+let registry = Entity.empty_registry |> Entity.register transform_def
+```
 
 ## Exporters and adapters
 

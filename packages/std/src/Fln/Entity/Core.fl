@@ -1,0 +1,376 @@
+/// Core types, builders, component bags, and extensible registry for `Fln.Entity`.
+module Fln.Entity.Core exposing (..)
+
+import Codec
+import Fln
+import Fln.Codec
+import Fln.Lex
+import OrderedMap
+import Schema
+
+/// Policy for components whose constructor tag is not registered in a `Registry`.
+type UnknownComponents = RejectUnknown | IgnoreUnknown | PreserveUnknown
+  deriving Eq, Show
+
+/// Options governing entity, component bag, and scene decoding.
+type alias SceneOptions = {
+  limits : Fln.Limits
+  unknown_components : UnknownComponents
+  unknown_fields : Fln.Codec.UnknownFields
+  max_version : Option Int
+}
+
+/// Default scene options: default limits, reject unknown components, strict fields.
+default_scene_options : SceneOptions
+let default_scene_options = {
+  limits = Fln.default_limits
+  unknown_components = RejectUnknown
+  unknown_fields = Fln.Codec.Strict
+  max_version = None
+}
+
+/// A typed component definition pairing a runtime constructor tag with its `Schema`
+/// witness, schema version, optional record field defaults, unknown-field policy,
+/// and versioned migration hooks.
+type ComponentDef a =
+  | ComponentDef {
+    tag : String
+    schema : Schema a
+    version : Int
+    defaults : List (String, Fln.Value)
+    unknown_fields : Option Fln.Codec.UnknownFields
+    migrations : List Fln.Codec.Migration
+  }
+
+/// Creates a v1 component definition for `tag` and `schema`.
+component : String -> Schema a -> ComponentDef a
+let component tag schema =
+  ComponentDef {
+    tag = tag
+    schema = schema
+    version = 1
+    defaults = []
+    unknown_fields = None
+    migrations = []
+  }
+
+/// Sets the current schema version of a component definition.
+with_version : Int -> ComponentDef a -> ComponentDef a
+let with_version ver (ComponentDef def) = ComponentDef { def with version = ver }
+
+/// Adds raw FLN default field values used when decoding records with omitted fields.
+with_defaults : List (String, Fln.Value) -> ComponentDef a -> ComponentDef a
+let with_defaults defs (ComponentDef def) =
+  ComponentDef { def with defaults = def.defaults ++ defs }
+
+/// Derives typed default record fields from `default_val` using the component's schema.
+with_default_value : a -> ComponentDef a -> ComponentDef a
+let with_default_value default_val (ComponentDef def) =
+  let extra =
+    match Codec.encode_result (Codec.fln def.schema) default_val with
+    | Ok (Fln.Record fields) -> fields
+    | _ -> []
+  ComponentDef { def with defaults = def.defaults ++ extra }
+
+/// Overrides the unknown-field policy for this component.
+with_unknown_fields : Fln.Codec.UnknownFields -> ComponentDef a -> ComponentDef a
+let with_unknown_fields policy (ComponentDef def) =
+  ComponentDef { def with unknown_fields = Some policy }
+
+/// Registers a versioned migration step from `from_ver` to `to_ver`.
+with_migration :
+  Int -> Int -> (Fln.Value -> Result String Fln.Value) -> ComponentDef a -> ComponentDef a
+let with_migration from_ver to_ver f (ComponentDef def) =
+  let step = { from_version = from_ver; to_version = to_ver; migrate = f }
+  ComponentDef { def with migrations = def.migrations ++ [step] }
+
+/// The runtime payload stored inside a `Component`.
+type ComponentPayload =
+  | Typed Unknown (Result SchemaError Fln.Value) (List (String, Fln.Value))
+  | Raw Fln.Value
+
+/// A live heterogeneous component instance tagged by its constructor name.
+type Component = Component { tag : String; payload : ComponentPayload }
+
+/// A deterministically ordered heterogeneous collection of components keyed by tag.
+type ComponentBag = ComponentBag (OrderedMap.OrderedMap String Component)
+
+/// A hierarchical runtime entity carrying heterogeneous components and child entities.
+type Entity =
+  | Entity {
+    id : String
+    name : Option String
+    tags : List String
+    components : ComponentBag
+    children : List Entity
+    extras : List (String, Fln.Value)
+  }
+
+/// A versioned scene document of top-level entities.
+type alias Scene = {
+  version : Int
+  entities : List Entity
+  extras : List (String, Fln.Value)
+}
+
+type alias RegistryEntry = {
+  tag : String
+  version : Int
+  decode : SceneOptions -> Int -> Fln.SpannedValue -> Result Fln.DecodeError Component
+}
+
+/// An open, extensible runtime registry mapping component tags to typed `Schema` decoders.
+type Registry = Registry (OrderedMap.OrderedMap String RegistryEntry)
+
+/// An empty component bag.
+empty_bag : ComponentBag
+let empty_bag = ComponentBag OrderedMap.empty
+
+/// Wraps a live typed Flick value into a `Component` using its `ComponentDef`.
+pack : ComponentDef a -> a -> Component
+let pack (ComponentDef def) val =
+  Component {
+    tag = def.tag
+    payload = Typed (Codec.value_to_unknown val) (Fln.Codec.encode_value def.schema val) []
+  }
+
+/// Inserts or replaces a `Component` in a `ComponentBag`.
+set_component : Component -> ComponentBag -> ComponentBag
+let set_component (Component c) (ComponentBag m) =
+  ComponentBag (OrderedMap.insert c.tag (Component c) m)
+
+/// Inserts or replaces a typed component value in a `ComponentBag`.
+set : ComponentDef a -> a -> ComponentBag -> ComponentBag
+let set def val bag = set_component (pack def val) bag
+
+/// Removes the component matching `def` from a `ComponentBag`.
+remove : ComponentDef a -> ComponentBag -> ComponentBag
+let remove (ComponentDef def) (ComponentBag m) = ComponentBag (OrderedMap.remove def.tag m)
+
+/// Whether `bag` contains a component under `tag`.
+has_tag : String -> ComponentBag -> Bool
+let has_tag tag (ComponentBag m) =
+  match OrderedMap.get tag m with
+  | Some _ -> true
+  | None -> false
+
+/// Whether `bag` contains a component matching `def`.
+has : ComponentDef a -> ComponentBag -> Bool
+let has (ComponentDef def) bag = has_tag def.tag bag
+
+/// Number of components in `bag`.
+count : ComponentBag -> Int
+let count (ComponentBag m) = OrderedMap.size m
+
+/// Returns all components in canonical sorted tag order.
+to_list : ComponentBag -> List Component
+let to_list (ComponentBag m) =
+  Fln.Lex.map_list (fun (_, c) -> c) (Seq.to_list (OrderedMap.to_seq m))
+
+/// Returns all component tags in canonical sorted order.
+tags : ComponentBag -> List String
+let tags (ComponentBag m) = Fln.Lex.map_list (fun (k, _) -> k) (Seq.to_list (OrderedMap.to_seq m))
+
+/// Retrieves and validates a typed component from `bag`, reporting schema mismatch errors.
+get_result : ComponentDef a -> ComponentBag -> Result Fln.DecodeError (Option a)
+let get_result (ComponentDef def) (ComponentBag m) =
+  match OrderedMap.get def.tag m with
+  | None -> Ok None
+  | Some (Component c) ->
+    match c.payload with
+    | Typed raw_val _ _ ->
+      match Schema.validate def.schema raw_val with
+      | Ok typed_val -> Ok (Some typed_val)
+      | Err (SchemaError issues) ->
+        let msg =
+          match issues with
+          | [first, ..._] -> first.message
+          | [] -> "component failed schema validation"
+        Err (Fln.DecodeError { path = def.tag; message = msg; span = None })
+    | Raw _ ->
+      Err
+        (Fln.DecodeError {
+          path = def.tag
+          message = "component `" ++ def.tag ++ "` was preserved as raw FLN without a typed decoder"
+          span = None
+        })
+
+/// Retrieves a typed component from `bag`, returning `None` if absent or incompatible.
+get : ComponentDef a -> ComponentBag -> Option a
+let get def bag =
+  match get_result def bag with
+  | Ok opt -> opt
+  | Err _ -> None
+
+/// Retrieves the raw preserved `Fln.Value` of an unregistered component, if present.
+get_raw : String -> ComponentBag -> Option Fln.Value
+let get_raw tag (ComponentBag m) =
+  match OrderedMap.get tag m with
+  | Some (Component c) ->
+    match c.payload with
+    | Raw v -> Some v
+    | Typed _ _ _ -> None
+  | None -> None
+
+/// Creates an empty entity with the given `id`.
+entity : String -> Entity
+let entity id =
+  Entity { id = id; name = None; tags = []; components = empty_bag; children = []; extras = [] }
+
+/// Sets an entity's display name.
+with_name : String -> Entity -> Entity
+let with_name name (Entity e) = Entity { e with name = Some name }
+
+/// Sets an entity's tag list.
+with_tags : List String -> Entity -> Entity
+let with_tags ts (Entity e) = Entity { e with tags = ts }
+
+/// Attaches or replaces a typed component on an entity.
+with_component : ComponentDef a -> a -> Entity -> Entity
+let with_component def val (Entity e) = Entity { e with components = set def val e.components }
+
+/// Appends a child entity.
+with_child : Entity -> Entity -> Entity
+let with_child child (Entity e) = Entity { e with children = e.children ++ [child] }
+
+/// Sets an entity's children list.
+with_children : List Entity -> Entity -> Entity
+let with_children kids (Entity e) = Entity { e with children = kids }
+
+/// Looks up a typed component on an entity.
+entity_get : ComponentDef a -> Entity -> Option a
+let entity_get def (Entity e) = get def e.components
+
+/// Whether an entity carries a component matching `def`.
+entity_has : ComponentDef a -> Entity -> Bool
+let entity_has def (Entity e) = has def e.components
+
+/// Searches a scene hierarchy recursively for an entity with `id`.
+find_entity : String -> Scene -> Option Entity
+let find_entity target_id scene =
+  find_in_list : List Entity -> Option Entity
+  let rec find_in_list xs =
+    match xs with
+    | [] -> None
+    | [Entity e, ...rest] ->
+      if e.id == target_id then
+        Some (Entity e)
+      else
+        match find_in_list e.children with
+        | Some hit -> Some hit
+        | None -> find_in_list rest
+  find_in_list scene.entities
+
+// --- Extensible Registry ---
+
+/// An empty component registry.
+empty_registry : Registry
+let empty_registry = Registry OrderedMap.empty
+
+extract_inline_version : Fln.SpannedValue -> Result Fln.DecodeError (Option Int, Fln.SpannedValue)
+let extract_inline_version node =
+  match node with
+  | Fln.SpannedRecord sp fields ->
+    match Fln.Lex.find_list (fun (k, _, _) -> k == "_version") fields with
+    | None -> Ok (None, node)
+    | Some (_, _, ver_node) ->
+      match Fln.as_int (Fln.spanned_value ver_node) with
+      | Ok v ->
+        let rest_fields =
+          go :
+            List (String, Fln.Span, Fln.SpannedValue) ->
+            List (String, Fln.Span, Fln.SpannedValue) ->
+            List (String, Fln.Span, Fln.SpannedValue)
+          let rec go rem acc =
+            match rem with
+            | [] -> List.reverse acc
+            | [(k, ks, fv), ...t] ->
+              if k == "_version" then go t acc else go t ([(k, ks, fv)] ++ acc)
+          go fields []
+        Ok (Some v, Fln.SpannedRecord sp rest_fields)
+      | Err (Fln.DecodeError e) ->
+        Err
+          (Fln.DecodeError {
+            path = "_version"
+            message = e.message
+            span = Some (Fln.spanned_span ver_node)
+          })
+  | _ -> Ok (None, node)
+
+prefix_decode_error : String -> Fln.DecodeError -> Fln.DecodeError
+let prefix_decode_error seg (Fln.DecodeError e) =
+  let next_path = if e.path == "" || e.path == "(root)" then seg else seg ++ "." ++ e.path
+  Fln.DecodeError { path = next_path; message = e.message; span = e.span }
+
+/// Registers a typed `ComponentDef` into `registry`, returning the updated registry.
+register : ComponentDef a -> Registry -> Registry
+let register (ComponentDef def) (Registry m) =
+  let decode_fn = fun opts doc_ver payload_node ->
+    match extract_inline_version payload_node with
+    | Err err -> Err (prefix_decode_error def.tag err)
+    | Ok (inline_ver, clean_node) ->
+      let payload_span = Fln.spanned_span clean_node
+      let needs_migration =
+        match inline_ver with
+        | Some iv -> if iv == def.version then None else Some iv
+        | None -> if doc_ver < def.version then Some doc_ver else None
+      let migrated_res =
+        match needs_migration with
+        | None -> Ok clean_node
+        | Some src_ver ->
+          match
+            Fln.Codec.apply_migrations
+              src_ver
+              def.version
+              def.migrations
+              (Fln.spanned_value clean_node)
+          with
+          | Ok upgraded -> Ok (Fln.Codec.span_with payload_span upgraded)
+          | Err msg ->
+            Err (Fln.DecodeError { path = def.tag; message = msg; span = Some payload_span })
+      match migrated_res with
+      | Err err -> Err err
+      | Ok ready_node ->
+        let policy = Option.with_default opts.unknown_fields def.unknown_fields
+        let decode_opts = {
+          limits = opts.limits
+          unknown_fields = policy
+          defaults = def.defaults
+        }
+        match Fln.Codec.decode_spanned_preserving decode_opts def.schema ready_node with
+        | Err err -> Err (prefix_decode_error def.tag err)
+        | Ok (typed_val, extras) ->
+          Ok
+            (Component {
+              tag = def.tag
+              payload =
+                Typed
+                  (Codec.value_to_unknown typed_val)
+                  (Fln.Codec.encode_value def.schema typed_val)
+                  extras
+            })
+  let entry = { tag = def.tag; version = def.version; decode = decode_fn }
+  Registry (OrderedMap.insert def.tag entry m)
+
+/// Merges `right` into `left`; entries in `right` replace matching tags in `left`.
+merge_registries : Registry -> Registry -> Registry
+let merge_registries (Registry left) (Registry right) =
+  let pairs = Seq.to_list (OrderedMap.to_seq right)
+  go : Ord k => List (k, v) -> OrderedMap.OrderedMap k v -> OrderedMap.OrderedMap k v
+  let rec go rem acc =
+    match rem with
+    | [] -> acc
+    | [(k, v), ...t] -> go t (OrderedMap.insert k v acc)
+  Registry (go pairs left)
+
+/// Whether `tag` is registered in `registry`.
+is_registered : String -> Registry -> Bool
+let is_registered tag (Registry m) =
+  match OrderedMap.get tag m with
+  | Some _ -> true
+  | None -> false
+
+/// Lists all registered component tags in sorted order.
+registered_tags : Registry -> List String
+let registered_tags (Registry m) =
+  Fln.Lex.map_list (fun (k, _) -> k) (Seq.to_list (OrderedMap.to_seq m))

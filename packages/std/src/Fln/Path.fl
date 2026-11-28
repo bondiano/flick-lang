@@ -1,0 +1,170 @@
+/// Canonical key ordering, schema path parsing, and spanned-node navigation for `Fln`.
+module Fln.Path exposing (..)
+
+import Fln.Lex
+
+format_float_with : Float -> String -> Result String String
+let format_float_with x suf_str =
+  if not (Float.is_finite x) then
+    Err "non-finite float has no FLN representation"
+  else
+    let base = Float.to_string x
+    let with_dot = if Fln.Lex.has_dot_or_exp base then base else base ++ ".0"
+    Ok (with_dot ++ suf_str)
+
+eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
+let rec eq_list f xs ys =
+  match (xs, ys) with
+  | ([], []) -> true
+  | ([x, ...xt], [y, ...yt]) -> f x y && eq_list f xt yt
+  | _ -> false
+
+str_cmp : String -> String -> Ordering
+let str_cmp a b =
+  let la = String.length a
+  let lb = String.length b
+  let limit = if la < lb then la else lb
+  go : Int -> Ordering
+  let rec go i =
+    if i >= limit then
+      if la < lb then LT else if la > lb then GT else EQ
+    else
+      let ca = Option.with_default (-1) (String.char_code_at i a)
+      let cb = Option.with_default (-1) (String.char_code_at i b)
+      if ca == cb then go (i + 1) else if ca < cb then LT else GT
+  go 0
+
+sort_pairs : List (String, a) -> List (String, a)
+let sort_pairs xs = List.sort_by (fun (lk, _) (rk, _) -> str_cmp lk rk) xs
+
+type PathStep = FieldStep String | IndexStep Int
+
+parse_nonneg_int : String -> Option Int
+let parse_nonneg_int s =
+  let n = String.length s
+  if n == 0 then
+    None
+  else
+    go : Int -> Int -> Option Int
+    let rec go i acc =
+      if i >= n then
+        Some acc
+      else
+        let ch = Option.with_default (-1) (String.char_code_at i s)
+        if ch >= 48 && ch <= 57 then go (i + 1) (acc * 10 + (ch - 48)) else None
+    go 0 0
+
+parse_arg_index : String -> Option Int
+let parse_arg_index seg =
+  let n = String.length seg
+  if n >= 2 && String.char_code_at 0 seg == Some 95 then
+    parse_nonneg_int (String.slice 1 n seg)
+  else
+    None
+
+parse_path_steps : String -> List PathStep
+let parse_path_steps path =
+  if path == "" || path == "(root)" then
+    []
+  else
+    let n = String.length path
+    scan_until_sep : Int -> Int
+    let rec scan_until_sep i =
+      if i >= n then
+        i
+      else
+        let ch = Option.with_default (-1) (String.char_code_at i path)
+        if ch == 46 || ch == 91 then i else scan_until_sep (i + 1)
+    scan_until_rbracket : Int -> Int
+    let rec scan_until_rbracket i =
+      if i >= n then
+        i
+      else
+        let ch = Option.with_default (-1) (String.char_code_at i path)
+        if ch == 93 then i else scan_until_rbracket (i + 1)
+    go : Int -> List PathStep -> List PathStep
+    let rec go i rev_acc =
+      if i >= n then
+        List.reverse rev_acc
+      else
+        let ch = Option.with_default (-1) (String.char_code_at i path)
+        if ch == 46 then
+          go (i + 1) rev_acc
+        else if ch == 91 then
+          let end_i = scan_until_rbracket (i + 1)
+          let seg = String.slice (i + 1) end_i path
+          let next_i = if end_i < n then end_i + 1 else n
+          match parse_nonneg_int seg with
+          | Some idx -> go next_i ([IndexStep idx] ++ rev_acc)
+          | None -> go next_i ([FieldStep seg] ++ rev_acc)
+        else
+          let end_i = scan_until_sep i
+          let seg = String.slice i end_i path
+          go end_i ([FieldStep seg] ++ rev_acc)
+    go 0 []
+
+type SpannedView sp a =
+  | ViewLeaf sp
+  | ViewRecord sp (List (String, sp, a))
+  | ViewCon sp String (List a)
+  | ViewSeq sp (List a)
+
+/// Walks a spanned tree using `view` to resolve a schema error path to its exact span.
+resolve_path_span_with : (a -> SpannedView sp a) -> String -> String -> a -> sp
+let resolve_path_span_with view path message root =
+  let steps = parse_path_steps path
+  let is_unknown = String.contains "an unknown key" message
+  let is_option_err = String.contains "None or Some" message
+  node_span : a -> sp
+  let node_span node =
+    match view node with
+    | ViewLeaf sp -> sp
+    | ViewRecord sp _ -> sp
+    | ViewCon sp _ _ -> sp
+    | ViewSeq sp _ -> sp
+  walk : List PathStep -> a -> sp
+  let rec walk rem node =
+    match rem with
+    | [] ->
+      match view node with
+      | ViewCon sp "Some" [inner] -> if is_option_err then sp else node_span inner
+      | _ -> node_span node
+    | [step, ...rest] ->
+      match view node with
+      | ViewCon _ "Some" [inner] -> walk rem inner
+      | v ->
+        match step with
+        | FieldStep key ->
+          match v with
+          | ViewRecord rec_span fields ->
+            match Fln.Lex.find_list (fun (k, _, _) -> k == key) fields with
+            | Some (_, key_span, val) ->
+              match rest with
+              | [] -> if is_unknown then key_span else walk [] val
+              | _ -> walk rest val
+            | None -> rec_span
+          | ViewCon con_span con_name args ->
+            if key == "ok" && con_name == "Ok" then
+              match args with
+              | [inner] -> walk rest inner
+              | _ -> con_span
+            else if key == "err" && con_name == "Err" then
+              match args with
+              | [inner] -> walk rest inner
+              | _ -> con_span
+            else
+              match parse_arg_index key with
+              | Some idx ->
+                match List.get idx args with
+                | Some arg -> walk rest arg
+                | None -> con_span
+              | None -> con_span
+          | _ -> node_span node
+        | IndexStep idx ->
+          match v with
+          | ViewSeq seq_span items ->
+            match List.get idx items with
+            | Some item -> walk rest item
+            | None -> seq_span
+          | _ -> node_span node
+  walk steps root

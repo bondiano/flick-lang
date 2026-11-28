@@ -52,15 +52,31 @@ foreign pure fln from "flick:rt" "schemaFlnCodec"
 fln_to_unknown : Fln.Value -> Unknown
 foreign pure fln_to_unknown from "flick:rt" "identity"
 
+/// Erases a typed Flick value to `Unknown` for runtime schema validation.
+value_to_unknown : a -> Unknown
+foreign pure value_to_unknown from "flick:rt" "identity"
+
 /// Decodes a parsed `Fln.Value` using the schema's canonical FLN codec.
 decode_fln_value : Schema a -> Fln.Value -> Result SchemaError a
 let decode_fln_value schema value = decode_result (fln schema) (fln_to_unknown value)
 
 /// Parses FLN text and decodes it using the schema's canonical FLN codec.
+/// Decode issues include the exact `line:column` source position.
 decode_fln : Schema a -> String -> Result SchemaError a
 let decode_fln schema text =
-  match Fln.parse text with
-  | Ok value -> decode_fln_value schema value
+  match Fln.parse_spanned text with
+  | Ok spanned ->
+    match decode_fln_value schema (Fln.spanned_value spanned) with
+    | Ok val -> Ok val
+    | Err (SchemaError issues) ->
+      Err
+        (SchemaError
+          (List.map
+            (fun issue ->
+              let sp = Fln.resolve_path_span issue.path issue.message spanned
+              { path = issue.path; message = issue.message ++ " (at " ++ Fln.format_span sp ++ ")" }
+            )
+            issues))
   | Err (Fln.ParseError err) ->
     Err
       (SchemaError [

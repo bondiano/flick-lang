@@ -23,7 +23,9 @@ UInt64
 Float32
 Bytes
 Fln.Lex
+Fln.Number
 Fln.Parse
+Fln.Path
 Fln
 Redacted
 BigDecimal
@@ -49,6 +51,7 @@ Checks
 Schema
 Route
 Codec
+Fln.Codec
 Open
 Codec.Derive
 Json
@@ -82,6 +85,9 @@ Trie
 HashRing
 PriorityQueue
 OrderedMap
+Fln.Entity.Core
+Fln.Entity.Codec
+Fln.Entity
 OrderedSet
 Graph.Types
 Graph.Build

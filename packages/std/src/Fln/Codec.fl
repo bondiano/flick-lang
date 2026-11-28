@@ -1,0 +1,372 @@
+/// Direct `Schema`-driven FLN serialization and deserialization with exact source
+/// spans, configurable resource limits, optional field defaults, unknown-field
+/// policies, and versioned schema migrations.
+module Fln.Codec exposing (..)
+
+import Codec
+import Fln
+import Fln.Lex
+import Fln.Path
+
+/// How unknown record fields are handled during typed FLN decoding.
+type UnknownFields = Strict | Ignore | Preserve
+  deriving Eq, Show
+
+/// Options governing typed FLN decoding.
+type alias DecodeOptions = {
+  limits : Fln.Limits
+  unknown_fields : UnknownFields
+  defaults : List (String, Fln.Value)
+}
+
+/// Default decoding options: default parser limits, strict fields, no defaults.
+default_options : DecodeOptions
+let default_options = {
+  limits = Fln.default_limits
+  unknown_fields = Strict
+  defaults = []
+}
+
+/// A versioned migration step transforming raw FLN data from `from_version` to `to_version`.
+type alias Migration = {
+  from_version : Int
+  to_version : Int
+  migrate : Fln.Value -> Result String Fln.Value
+}
+
+/// The canonical FLN codec for a `Schema` witness (alias of `Codec.fln`).
+codec : Schema a -> PureCodec Fln.Value a
+let codec schema = Codec.fln schema
+
+/// Chains registered migrations from `doc_version` up to `target_version`.
+apply_migrations : Int -> Int -> List Migration -> Fln.Value -> Result String Fln.Value
+let apply_migrations doc_version target_version migrations initial =
+  if doc_version > target_version then
+    Err
+      ("unsupported future schema version "
+        ++ show doc_version
+        ++ " (current is "
+        ++ show target_version
+        ++ ")")
+  else
+    go : Int -> Fln.Value -> Int -> Result String Fln.Value
+    let rec go ver current steps_left =
+      if ver == target_version then
+        Ok current
+      else if steps_left <= 0 then
+        Err ("migration cycle or excessive steps from version " ++ show doc_version)
+      else
+        match
+          Fln.Lex.find_list (fun m -> m.from_version == ver && m.to_version > ver) migrations
+        with
+        | Some step ->
+          match step.migrate current with
+          | Ok upgraded -> go step.to_version upgraded (steps_left - 1)
+          | Err msg ->
+            Err
+              ("migration v"
+                ++ show step.from_version
+                ++ "->v"
+                ++ show step.to_version
+                ++ " failed: "
+                ++ msg)
+        | None ->
+          Err
+            ("no migration path from version " ++ show ver ++ " to version " ++ show target_version)
+    go doc_version initial (List.length migrations + 1)
+
+/// Attaches a synthetic `Span` recursively to a plain `Fln.Value`.
+span_with : Fln.Span -> Fln.Value -> Fln.SpannedValue
+let rec span_with sp v =
+  match v with
+  | Fln.Unit -> Fln.SpannedUnit sp
+  | Fln.Bool b -> Fln.SpannedBool sp b
+  | Fln.Int n suf -> Fln.SpannedInt sp n suf
+  | Fln.BigInt n -> Fln.SpannedBigInt sp n
+  | Fln.Float x suf -> Fln.SpannedFloat sp x suf
+  | Fln.String s -> Fln.SpannedString sp s
+  | Fln.Tuple xs -> Fln.SpannedTuple sp (Fln.Lex.map_list (span_with sp) xs)
+  | Fln.List xs -> Fln.SpannedList sp (Fln.Lex.map_list (span_with sp) xs)
+  | Fln.Record fields ->
+    Fln.SpannedRecord sp (Fln.Lex.map_list (fun (k, fv) -> (k, sp, span_with sp fv)) fields)
+  | Fln.Constructor path name args ->
+    Fln.SpannedConstructor sp path name (Fln.Lex.map_list (span_with sp) args)
+
+/// Fills missing fields in a top-level `SpannedRecord` using `defaults`.
+apply_record_defaults : List (String, Fln.Value) -> Fln.SpannedValue -> Fln.SpannedValue
+let apply_record_defaults defaults node =
+  match defaults with
+  | [] -> node
+  | _ ->
+    match node with
+    | Fln.SpannedRecord sp fields ->
+      add_missing :
+        List (String, Fln.Value) ->
+        List (String, Fln.Span, Fln.SpannedValue) ->
+        List (String, Fln.Span, Fln.SpannedValue)
+      let rec add_missing rem rev_extra =
+        match rem with
+        | [] -> fields ++ List.reverse rev_extra
+        | [(k, dv), ...rest] ->
+          if Fln.Lex.any_list (fun (fk, _, _) -> fk == k) fields then
+            add_missing rest rev_extra
+          else
+            add_missing rest ([(k, sp, span_with sp dv)] ++ rev_extra)
+      Fln.SpannedRecord sp (add_missing defaults [])
+    | _ -> node
+
+replace_nth : Int -> (a -> (a, b)) -> List a -> Option (List a, b)
+let replace_nth idx f xs =
+  go : Int -> List a -> List a -> Option (List a, b)
+  let rec go i rem rev_pre =
+    match rem with
+    | [] -> None
+    | [h, ...t] ->
+      if i == 0 then
+        let (h2, extra) = f h
+        Some (List.reverse rev_pre ++ [h2] ++ t, extra)
+      else
+        go (i - 1) t ([h] ++ rev_pre)
+  if idx < 0 then None else go idx xs []
+
+remove_record_key :
+  String ->
+  List (String, Fln.Span, Fln.SpannedValue) ->
+  Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
+let remove_record_key key fields =
+  go :
+    List (String, Fln.Span, Fln.SpannedValue) ->
+    List (String, Fln.Span, Fln.SpannedValue) ->
+    Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
+  let rec go rem rev_pre =
+    match rem with
+    | [] -> None
+    | [(k, ks, fv), ...t] ->
+      if k == key then
+        Some (List.reverse rev_pre ++ t, Fln.spanned_value fv)
+      else
+        go t ([(k, ks, fv)] ++ rev_pre)
+  go fields []
+
+update_record_field :
+  String ->
+  (Fln.SpannedValue -> Option (Fln.SpannedValue, Fln.Value)) ->
+  List (String, Fln.Span, Fln.SpannedValue) ->
+  Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
+let update_record_field key f fields =
+  go :
+    List (String, Fln.Span, Fln.SpannedValue) ->
+    List (String, Fln.Span, Fln.SpannedValue) ->
+    Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
+  let rec go rem rev_pre =
+    match rem with
+    | [] -> None
+    | [(k, ks, fv), ...t] ->
+      if k == key then
+        match f fv with
+        | Some (fv2, removed) -> Some (List.reverse rev_pre ++ [(k, ks, fv2)] ++ t, removed)
+        | None -> None
+      else
+        go t ([(k, ks, fv)] ++ rev_pre)
+  go fields []
+
+strip_unknown_at_steps :
+  List Fln.PathStep -> Fln.SpannedValue -> Option (Fln.SpannedValue, String, Fln.Value, Bool)
+let rec strip_unknown_at_steps steps node =
+  match steps with
+  | [] -> None
+  | [Fln.Path.FieldStep key] ->
+    match node with
+    | Fln.SpannedRecord sp fields ->
+      match remove_record_key key fields with
+      | Some (next_fields, removed_val) ->
+        Some (Fln.SpannedRecord sp next_fields, key, removed_val, true)
+      | None -> None
+    | Fln.SpannedConstructor sp p "Some" [inner] ->
+      match strip_unknown_at_steps steps inner with
+      | Some (next_inner, rk, rv, _) ->
+        Some (Fln.SpannedConstructor sp p "Some" [next_inner], rk, rv, false)
+      | None -> None
+    | _ -> None
+  | [step, ...rest] ->
+    match node with
+    | Fln.SpannedConstructor sp p "Some" [inner] ->
+      match strip_unknown_at_steps steps inner with
+      | Some (next_inner, rk, rv, _) ->
+        Some (Fln.SpannedConstructor sp p "Some" [next_inner], rk, rv, false)
+      | None -> None
+    | _ ->
+      match step with
+      | Fln.Path.FieldStep key ->
+        match node with
+        | Fln.SpannedRecord sp fields ->
+          match
+            update_record_field
+              key
+              (fun fv ->
+                match strip_unknown_at_steps rest fv with
+                | Some (next_fv, _, rv, _) -> Some (next_fv, rv)
+                | None -> None
+              )
+              fields
+          with
+          | Some (next_fields, rv) -> Some (Fln.SpannedRecord sp next_fields, key, rv, false)
+          | None -> None
+        | Fln.SpannedConstructor sp p con_name args ->
+          let arg_idx =
+            if key == "ok" && con_name == "Ok" then
+              Some 0
+            else if key == "err" && con_name == "Err" then
+              Some 0
+            else
+              Fln.Path.parse_arg_index key
+          match arg_idx with
+          | Some idx ->
+            match
+              replace_nth
+                idx
+                (fun arg ->
+                  match strip_unknown_at_steps rest arg with
+                  | Some (next_arg, rk, rv, _) -> (next_arg, Some (rk, rv))
+                  | None -> (arg, None)
+                )
+                args
+            with
+            | Some (next_args, Some (rk, rv)) ->
+              Some (Fln.SpannedConstructor sp p con_name next_args, rk, rv, false)
+            | _ -> None
+          | None -> None
+        | _ -> None
+      | Fln.Path.IndexStep idx ->
+        match node with
+        | Fln.SpannedList sp items ->
+          match
+            replace_nth
+              idx
+              (fun item ->
+                match strip_unknown_at_steps rest item with
+                | Some (next_item, rk, rv, _) -> (next_item, Some (rk, rv))
+                | None -> (item, None)
+              )
+              items
+          with
+          | Some (next_items, Some (rk, rv)) -> Some (Fln.SpannedList sp next_items, rk, rv, false)
+          | _ -> None
+        | Fln.SpannedTuple sp items ->
+          match
+            replace_nth
+              idx
+              (fun item ->
+                match strip_unknown_at_steps rest item with
+                | Some (next_item, rk, rv, _) -> (next_item, Some (rk, rv))
+                | None -> (item, None)
+              )
+              items
+          with
+          | Some (next_items, Some (rk, rv)) -> Some (Fln.SpannedTuple sp next_items, rk, rv, false)
+          | _ -> None
+        | _ -> None
+
+/// Decodes a `SpannedValue` with `options`, preserving exact source spans on errors and
+/// returning any preserved top-level unknown record fields when `options.unknown_fields == Preserve`.
+decode_spanned_preserving :
+  DecodeOptions ->
+  Schema a ->
+  Fln.SpannedValue ->
+  Result Fln.DecodeError (a, List (String, Fln.Value))
+let decode_spanned_preserving options schema spanned =
+  let prepared = apply_record_defaults options.defaults spanned
+  let max_strips = options.limits.max_nodes
+  go :
+    Fln.SpannedValue ->
+    List (String, Fln.Value) ->
+    Int ->
+    Result Fln.DecodeError (a, List (String, Fln.Value))
+  let rec go current rev_preserved budget =
+    match Codec.decode_fln_value schema (Fln.spanned_value current) with
+    | Ok decoded ->
+      let extras =
+        if options.unknown_fields == Preserve then
+          Fln.sort_pairs (List.reverse rev_preserved)
+        else
+          []
+      Ok (decoded, extras)
+    | Err (SchemaError issues) ->
+      let first =
+        match issues with
+        | [issue, ..._] -> issue
+        | [] -> { path = "(root)"; message = "FLN decode failed" }
+      let norm_path = if first.path == "" then "(root)" else first.path
+      if options.unknown_fields != Strict
+        && String.contains "an unknown key" first.message
+        && budget > 0 then
+        let steps = Fln.parse_path_steps first.path
+        match strip_unknown_at_steps steps current with
+        | Some (next_node, key, val, is_top) ->
+          let next_preserved =
+            if options.unknown_fields == Preserve && is_top then
+              [(key, Fln.canonicalize val)] ++ rev_preserved
+            else
+              rev_preserved
+          go next_node next_preserved (budget - 1)
+        | None ->
+          let sp = Fln.resolve_path_span first.path first.message current
+          Err (Fln.DecodeError { path = norm_path; message = first.message; span = Some sp })
+      else
+        let sp = Fln.resolve_path_span first.path first.message current
+        Err (Fln.DecodeError { path = norm_path; message = first.message; span = Some sp })
+  go prepared [] max_strips
+
+/// Decodes an already-parsed `Fln.SpannedValue` with `options`, reporting exact source spans.
+decode_spanned : DecodeOptions -> Schema a -> Fln.SpannedValue -> Result Fln.DecodeError a
+let decode_spanned options schema spanned =
+  Result.map (fun (v, _) -> v) (decode_spanned_preserving options schema spanned)
+
+/// Parses and decodes `.fln` text using `options` and `schema`, preserving exact source spans.
+decode_with : DecodeOptions -> Schema a -> String -> Result Fln.Error a
+let decode_with options schema text =
+  match Fln.parse_spanned_with options.limits text with
+  | Err perr -> Err (Fln.Parse perr)
+  | Ok spanned -> Result.map_err Fln.Decode (decode_spanned options schema spanned)
+
+/// Parses and decodes `.fln` text using `schema` with default options and exact source spans.
+decode : Schema a -> String -> Result Fln.Error a
+let decode schema text = decode_with default_options schema text
+
+/// Decodes `.fln` text using record field defaults derived automatically from `default_val`.
+decode_with_defaults : Schema a -> a -> UnknownFields -> Fln.Limits -> String -> Result Fln.Error a
+let decode_with_defaults schema default_val policy limits text =
+  let defaults =
+    match Codec.encode_result (Codec.fln schema) default_val with
+    | Ok (Fln.Record fields) -> fields
+    | _ -> []
+  decode_with { limits = limits; unknown_fields = policy; defaults = defaults } schema text
+
+/// Encodes `value` to a canonical `Fln.Value` with sorted record fields.
+encode_value : Schema a -> a -> Result SchemaError Fln.Value
+let encode_value schema value =
+  Result.map Fln.canonicalize (Codec.encode_result (Codec.fln schema) value)
+
+/// Encodes `value` into deterministic canonical single-line `.fln` text.
+encode : Schema a -> a -> Result SchemaError String
+let encode schema value =
+  match encode_value schema value with
+  | Err err -> Err err
+  | Ok fln_val ->
+    match Fln.try_stringify fln_val with
+    | Ok text -> Ok text
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+/// Encodes `value` into deterministic canonical pretty-printed `.fln` text at `width` columns.
+encode_pretty_with : Int -> Schema a -> a -> Result SchemaError String
+let encode_pretty_with width schema value =
+  match encode_value schema value with
+  | Err err -> Err err
+  | Ok fln_val ->
+    match Fln.try_pretty_with width fln_val with
+    | Ok text -> Ok text
+    | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+
+/// Encodes `value` into deterministic canonical pretty-printed `.fln` text (100-column layout).
+encode_pretty : Schema a -> a -> Result SchemaError String
+let encode_pretty schema value = encode_pretty_with 100 schema value
