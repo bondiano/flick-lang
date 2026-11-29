@@ -104,6 +104,7 @@ impl Machine<'_, '_> {
             o.phase = OwnerPhase::Finalizing;
             o.exit_cause = exit_dup;
             state.remaining = mem::take(&mut o.finalizers);
+            self.trace_snapshot_owner_fins(owner);
             state.saved_mask = self.mask_depth;
             self.mask_depth += 1;
             state.masked = true;
@@ -134,9 +135,13 @@ impl Machine<'_, '_> {
             }
             self.close_owner(owner)?;
             self.current_owner = previous;
+            let resuming_unwind =
+                matches!(outcome, ScopeOutcome::Failure(_)) || finalizer_failure.is_some();
+            self.trace_retire_owner(owner, previous, resuming_unwind);
             self.complete_scope_outcome(outcome, finalizer_failure, elect_on_fail)?;
             return Ok(None);
         };
+        self.trace_pop_finalizer(state.owner);
         match finalizer {
             Finalizer::CloseChildOwner(child_owner) => {
                 if self.owners[child_owner].is_closed() {

@@ -86,10 +86,13 @@ formal-proofs:
 formal-certs:
     FLICK_FORMAL_CERTS=1 cargo test -p flick-model --test certs the_certificates_are_fresh
 
-# Certify a run of generated programs and check the certificates with Lean
+# Certify a run of generated programs and memory-IR Tier 0 traces and check them with Lean
 model-certs: lean
     cargo test -p flick-model --test certs -- --ignored
     cd formal && ls ../target/certs/Batch/*.lean | xargs -n 1 -P 4 lake env lean
+    cargo test -p flick-model --test memory_certs -- --ignored
+    cd formal && ls ../target/certs/Memory/*.lean | xargs -n 1 -P 4 lake env lean
+    cd formal && for bad in ../target/certs/MemoryBad/*.lean; do if lake env lean "$bad" >/dev/null 2>&1; then echo "FAIL: corrupted trace $bad was accepted by Lean!" >&2; exit 1; fi; done
 
 # Build the Lean 4 mechanization of λFlick in formal/ as CI does; --wfail fails on a `sorry`
 lean:

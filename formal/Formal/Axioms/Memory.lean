@@ -5,6 +5,7 @@ import Formal.MemoryInsert
 import Formal.MemoryReuse
 import Formal.MemoryAggregate
 import Formal.MemorySoundness
+import Formal.MemoryMachine
 
 /-!
 # The axioms of the memory theorems
@@ -241,3 +242,59 @@ info: 'Flick.Memory.Soundness.close_owner_with_late_arenas_balanced' depends on 
 /-- info: 'Flick.Memory.Soundness.teardown_zero_live_objects' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Memory.Soundness.teardown_zero_live_objects
+
+/-- info: 'Flick.MemoryMachine.step_deterministic' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.step_deterministic
+
+/-- info: 'Flick.MemoryMachine.multiStep_deterministic' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.multiStep_deterministic
+
+/-- info: 'Flick.MemoryMachine.progress_validated' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.progress_validated
+
+/-- info: 'Flick.MemoryMachine.closeOwner_c0_c6_lifo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.closeOwner_c0_c6_lifo
+
+/-- info: 'Flick.MemoryMachine.finalization_lifo_exact_once_all_exits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.finalization_lifo_exact_once_all_exits
+
+/-- info: 'Flick.MemoryMachine.control_resume_twice_defects' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.control_resume_twice_defects
+
+/-- info: 'Flick.MemoryMachine.control_discontinue_triggers_discard' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.control_discontinue_triggers_discard
+
+/-- info: 'Flick.MemoryMachine.every_memOp_has_rule' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.every_memOp_has_rule
+
+/-- info: 'Flick.MemoryMachine.every_instr_has_rule' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.every_instr_has_rule
+
+/-- info: 'Flick.MemoryMachine.checkMachineTrace_sound' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.checkMachineTrace_sound
+
+/-- info: 'Flick.MemoryMachine.corrupted_non_lifo_trace_rejected' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.corrupted_non_lifo_trace_rejected
+
+/-- info: 'Flick.MemoryMachine.corrupted_premature_retire_rejected' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.corrupted_premature_retire_rejected
+
+/-- info: 'Flick.MemoryMachine.corrupted_dropped_step_rejected' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.corrupted_dropped_step_rejected
+
+/-- info: 'Flick.MemoryMachine.corrupted_wrong_rule_rejected' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.corrupted_wrong_rule_rejected

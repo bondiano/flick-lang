@@ -172,8 +172,10 @@ impl Machine<'_, '_> {
                 return Ok(RunPoll::Continue);
             }
             if self.main_stage != MainStage::Done {
+                let snap = self.trace_snap();
                 let res = self.advance_main();
                 self.handle_sandbox_step_result(res)?;
+                self.trace_finish_step(LeanRule::OpApply, snap);
                 return Ok(RunPoll::Continue);
             }
             let val = self.top.take().expect("completed top outcome");
@@ -199,14 +201,24 @@ impl Machine<'_, '_> {
 
     fn dispatch_run_step(&mut self) -> Result<(), Error> {
         if self.discard.is_some() {
+            let snap = self.trace_snap();
             let res = self.discard_step();
             self.handle_sandbox_step_result(res)?;
+            let rule = if self.discard.is_none() {
+                LeanRule::DiscardDone
+            } else {
+                LeanRule::DiscardFrame
+            };
+            self.trace_finish_step(rule, snap);
         } else if let Some(id) = self.ready.take() {
+            let snap = self.trace_snap();
             let res = self.invoke_step(id);
             self.handle_sandbox_step_result(res)?;
+            self.trace_finish_step(LeanRule::OpApply, snap);
         } else if self.failure.is_some() {
             self.unwind()?;
         } else if let Some(value) = self.top.take() {
+            let snap = self.trace_snap();
             self.scratch.push(value);
             self.scratch.push(
                 self.arguments
@@ -215,6 +227,7 @@ impl Machine<'_, '_> {
             );
             let res = self.apply(Destination::Top);
             self.handle_sandbox_step_result(res)?;
+            self.trace_finish_step(LeanRule::OpApply, snap);
         } else if !self.frames.is_empty() {
             let res = self.step();
             self.handle_sandbox_step_result(res)?;
@@ -246,14 +259,18 @@ impl Machine<'_, '_> {
     }
 
     fn step(&mut self) -> Result<(), Error> {
+        let snap = self.trace_snap();
         let (block, at) = {
             let frame = self.frames.last().expect("a running code frame");
             (frame.block.resolve(self.program)?, frame.at)
         };
         if let Some(instruction) = block.instructions.get(at) {
+            let rule = lean_rule_for_instruction(instruction);
             self.frames.last_mut().expect("running frame").at += 1;
             match instruction {
                 Instruction::Let { binding, value } => {
+                    let op_rule = lean_rule_for_operation(value);
+                    debug_assert_eq!(rule, op_rule);
                     if let Err(error) = self.operation(*binding, value) {
                         match StepFailure::classify(error) {
                             StepFailure::Language(spec) => self.raise_defect(spec)?,
@@ -277,10 +294,12 @@ impl Machine<'_, '_> {
                     self.release_operands()?;
                 }
             }
+            self.trace_finish_step(rule, snap);
             return Ok(());
         }
         match &block.exit {
             Exit::Return(local) => {
+                let rule = lean_rule_for_exit(&block.exit, false);
                 let frame = self.frames.last_mut().expect("returning frame");
                 self.pending = Some(take(&mut frame.locals, *local)?);
                 if matches!(
@@ -301,6 +320,7 @@ impl Machine<'_, '_> {
                 self.restore_evidence();
                 self.returned_frame(frame.destination)?;
                 self.queue_discard_frames(gen_frames);
+                self.trace_finish_step(rule, snap);
             }
             Exit::Branch { condition, .. } => {
                 let frame = self.frames.last_mut().expect("branching frame");
@@ -309,9 +329,11 @@ impl Machine<'_, '_> {
                     return Err(Error::ExpectedBoolean);
                 };
                 let condition_value = *condition_value;
+                let rule = lean_rule_for_exit(&block.exit, condition_value);
                 let _ = take(&mut frame.locals, *condition)?;
                 frame.block.push_branch(condition_value);
                 frame.at = 0;
+                self.trace_finish_step(rule, snap);
             }
         }
         Ok(())
