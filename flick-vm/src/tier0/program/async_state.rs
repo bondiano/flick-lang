@@ -171,6 +171,31 @@ pub fn execute_main_program_outcome_with_args(
         MainStage::Function,
         host_mode,
         program_args,
+        None,
+    )
+}
+
+/// Runs the main apply/await protocol with forwarded CLI `program_args`,
+/// streaming console writes directly to `console_sink` in execution order.
+pub fn execute_main_program_outcome_with_sink(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+) -> ExecutionReport {
+    execute_with_host_and_args(
+        heap,
+        program,
+        entry,
+        vec![],
+        fuel,
+        MainStage::Function,
+        host_mode,
+        program_args,
+        Some(console_sink),
     )
 }
 
@@ -204,6 +229,45 @@ pub fn execute_rooted_main_program_outcome_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> ExecutionReport {
+    execute_rooted_main_with_sink_opt(heap, program, entry, root, fuel, host_mode, program_args, None)
+}
+
+/// [`execute_rooted_main_program_outcome_with_args`] streaming console writes
+/// directly to `console_sink` in execution order.
+#[expect(clippy::too_many_arguments, reason = "public execution entrypoint")]
+pub fn execute_rooted_main_program_outcome_with_sink(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+) -> ExecutionReport {
+    execute_rooted_main_with_sink_opt(
+        heap,
+        program,
+        entry,
+        root,
+        fuel,
+        host_mode,
+        program_args,
+        Some(console_sink),
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal execution helper")]
+fn execute_rooted_main_with_sink_opt(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+) -> ExecutionReport {
     if !program.globals.iter().any(|global| &global.name == entry) {
         return ExecutionReport {
             outcome: ProgramOutcome::Fault(Error::UnknownGlobal(entry.clone())),
@@ -223,6 +287,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
         },
         host_mode,
         program_args,
+        console_sink,
     )
 }
 
@@ -357,6 +422,7 @@ fn execute_with_host(
         main_stage,
         host_mode,
         Vec::new(),
+        None,
     )
 }
 
@@ -370,6 +436,7 @@ fn execute_with_host_and_args(
     main_stage: MainStage,
     host_mode: HostMode,
     program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     let arguments = match prepare_arguments(heap, program, entry, arguments) {
         Ok(arguments) => arguments,
@@ -387,6 +454,7 @@ fn execute_with_host_and_args(
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, main_stage);
     machine.host_mode = host_mode;
     machine.program_args = program_args;
+    machine.console_sink = console_sink;
     let result = machine.global(entry, None).and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
@@ -522,6 +590,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             bridge: None,
             host_callbacks: None,
+            console_sink: None,
             foreign: ForeignState::default(),
             external_interrupt: None,
             sandbox: SandboxRuntime::default(),

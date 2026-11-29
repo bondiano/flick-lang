@@ -67,6 +67,7 @@ pub use test_runner::{
 };
 
 use crate::sandbox::verify_bytecode;
+use crate::stdlib::ConsoleSink;
 use crate::tier0::{Error, Executed, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 
 /// Prepares `program` for `entry` and executes it with caller-supplied
@@ -152,7 +153,7 @@ pub fn execute_main_program_outcome_with_args(
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare(program, entry)?;
-    Ok(machine::execute_prepared(
+    Ok(execute_prepared(
         heap,
         &image,
         Vec::new(),
@@ -160,6 +161,35 @@ pub fn execute_main_program_outcome_with_args(
         host_mode,
         program_args,
         true,
+        None,
+    ))
+}
+
+/// Prepares `program` for `entry` and runs the `main` protocol under `host_mode`
+/// with forwarded CLI `program_args`, streaming console writes directly to
+/// `console_sink` in execution order.
+///
+/// # Errors
+/// Returns [`PrepareError`] if `program` fails tier-1 preparation.
+pub fn execute_main_program_outcome_with_sink(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+) -> Result<ExecutionReport, PrepareError> {
+    let image = prepare(program, entry)?;
+    Ok(execute_prepared(
+        heap,
+        &image,
+        Vec::new(),
+        fuel,
+        host_mode,
+        program_args,
+        true,
+        Some(console_sink),
     ))
 }
 
@@ -201,7 +231,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare_rooted(program, entry, root)?;
-    Ok(machine::execute_prepared(
+    Ok(execute_prepared(
         heap,
         &image,
         Vec::new(),
@@ -209,6 +239,37 @@ pub fn execute_rooted_main_program_outcome_with_args(
         host_mode,
         program_args,
         true,
+        None,
+    ))
+}
+
+/// Prepares `program` for `entry` with root service layer `root` (`Σ₀`) and
+/// runs the `main` protocol under `host_mode` with forwarded `program_args`,
+/// streaming console writes directly to `console_sink` in execution order.
+///
+/// # Errors
+/// Returns [`PrepareError`] if `program` fails tier-1 preparation.
+#[expect(clippy::too_many_arguments, reason = "public execution entrypoint")]
+pub fn execute_rooted_main_program_outcome_with_sink(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+) -> Result<ExecutionReport, PrepareError> {
+    let image = prepare_rooted(program, entry, root)?;
+    Ok(execute_prepared(
+        heap,
+        &image,
+        Vec::new(),
+        fuel,
+        host_mode,
+        program_args,
+        true,
+        Some(console_sink),
     ))
 }
 
@@ -243,7 +304,16 @@ pub fn execute_prepared_outcome(
             stderr: String::new(),
         };
     }
-    machine::execute_prepared(heap, image, arguments, fuel, host_mode, Vec::new(), false)
+    execute_prepared(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        Vec::new(),
+        false,
+        None,
+    )
 }
 
 /// Executes an already prepared tier-1 [`Prepared`] image using the `main`
@@ -261,7 +331,61 @@ pub fn execute_prepared_main_outcome_with_host(
             stderr: String::new(),
         };
     }
-    machine::execute_prepared(heap, image, Vec::new(), fuel, host_mode, Vec::new(), true)
+    execute_prepared(
+        heap,
+        image,
+        Vec::new(),
+        fuel,
+        host_mode,
+        Vec::new(),
+        true,
+        None,
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal execution entrypoint")]
+fn execute_prepared(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    main_protocol: bool,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+) -> ExecutionReport {
+    if let Err(error) = heap.ensure_owned(&arguments) {
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(error),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
+    if let Err(error) = heap.admit_values(&arguments) {
+        let _ = heap.drop_values(arguments);
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(error),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
+    let mut machine = machine::Machine::new(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        program_args,
+        main_protocol,
+    );
+    machine.console_sink = console_sink;
+    let result = machine.start_entry().and_then(|()| machine.run());
+    let outcome = machine.finish(result);
+    ExecutionReport {
+        outcome,
+        stdout: machine.stdout,
+        stderr: machine.stderr,
+    }
 }
 
 fn success_only(heap: &mut Heap, report: ExecutionReport) -> Result<Executed, Error> {

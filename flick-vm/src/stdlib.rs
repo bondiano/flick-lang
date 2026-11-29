@@ -30,7 +30,7 @@ pub use host::{
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub use host_bridge::HostBridge;
-pub use host_callbacks::{HostCallbacks, HostFetchRequest, HostFetchResponse};
+pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 pub use primitives::{is_metered_primitive, parse_float, parse_number, show_value};
 pub use runtime::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, QUANTUM_VIRTUAL_NS};
 

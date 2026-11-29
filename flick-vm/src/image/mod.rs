@@ -32,7 +32,8 @@ use sha2::{Digest as _, Sha256};
 
 pub use format::{IMAGE_FORMAT_VERSION, IMAGE_MAGIC};
 pub use load::{
-    LoadReport, execute_image_main_with_args, execute_image_program, load_image_into_session,
+    LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
+    load_image_into_session,
 };
 pub use save::{SaveSelection, build_static_image, save_session_image, save_session_modules};
 pub use unload::{

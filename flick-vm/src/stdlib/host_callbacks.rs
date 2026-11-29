@@ -24,6 +24,19 @@ pub struct HostFetchResponse {
     pub body: Vec<u8>,
 }
 
+/// Live console output sink for immediate stdout/stderr delivery.
+///
+/// When installed on a VM execution, console writes are delivered directly to
+/// this sink in execution order instead of being buffered in
+/// [`crate::tier0::ExecutionReport`].
+pub trait ConsoleSink: fmt::Debug {
+    /// Delivers a chunk of standard output immediately.
+    fn write_stdout(&mut self, text: &str);
+
+    /// Delivers a chunk of standard error immediately.
+    fn write_stderr(&mut self, text: &str);
+}
+
 /// Embedder-supplied host service callbacks (console, clock, random, env, fetch).
 ///
 /// Every method has a safe default returning `None` (or an unsupported error for

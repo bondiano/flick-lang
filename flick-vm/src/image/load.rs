@@ -9,6 +9,7 @@ use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
 use crate::sandbox::{check_program_capabilities, verify_image};
 use crate::session::VmSession;
+use crate::stdlib::ConsoleSink;
 use crate::tier0::{
     ExecutionReport, Heap, HostMode, SessionPersistentState, Value, allocate_execution_id,
     execute_main_with_persistent_state, execute_program_with_persistent_state,
@@ -153,6 +154,40 @@ pub fn execute_image_main_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, ImageError> {
+    execute_image_main_opt_sink(heap, image, entry, fuel, host_mode, program_args, None)
+}
+
+/// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
+/// tier 0, streaming console writes directly to `console_sink` in execution order.
+pub fn execute_image_main_with_sink(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+) -> Result<ExecutionReport, ImageError> {
+    execute_image_main_opt_sink(
+        heap,
+        image,
+        entry,
+        fuel,
+        host_mode,
+        program_args,
+        Some(console_sink),
+    )
+}
+
+fn execute_image_main_opt_sink(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+) -> Result<ExecutionReport, ImageError> {
     verify_hashes(image)?;
     verify_image(image)?;
     let execution = allocate_execution_id();
@@ -167,6 +202,7 @@ pub fn execute_image_main_with_args(
         fuel,
         host_mode,
         program_args,
+        console_sink,
     ))
 }
 
