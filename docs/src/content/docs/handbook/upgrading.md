@@ -1025,3 +1025,7 @@ astral leading letters while JS `rt`, Go, VM, and Lua operated on the first UTF-
 code unit and left them unchanged. A leading lone surrogate continues to remain
 unchanged on every target. Existing Flick sources require no edits unless they
 depended on leaving astral leading characters unchanged.
+
+## REPL type-directed search (`:search`)
+
+`flick repl` adds `:search [--all] <type|name>` for searching exported values across std, project modules, dependencies, and earlier REPL phrases without evaluating anything. Queries are parsed as Flick types with free variables generalized, matching after instantiating candidate type variables, permuting function arguments, and comparing class constraints, effect rows, and capture/region qualifiers by subsumption; results rank exact before instantiation before permutation before extra constraints, cap at 20 unless `--all` is given, and fall back to fuzzy name search for identifier queries. Existing Flick sources require no edits.

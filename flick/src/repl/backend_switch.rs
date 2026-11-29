@@ -4,11 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, SearchLimit};
 
 use super::backend_engine::{BackendReplEngine, capability_label};
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
+use super::view::{CodeViewKind, CodeViewOptions};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
 #[cfg(feature = "vm")]
@@ -140,6 +141,19 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.active_mut().doc_of(name)
+    }
+
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        self.active_mut().search(query, limit)
+    }
+
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        options: CodeViewOptions,
+    ) -> EngineResponse {
+        self.active_mut().code_view(kind, expr, options)
     }
 
     fn prepare_fix(&self) -> FixPreview {

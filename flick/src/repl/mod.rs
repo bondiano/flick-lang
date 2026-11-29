@@ -18,6 +18,12 @@ pub mod history;
 mod js_conformance_tests;
 pub mod output;
 pub mod validator;
+pub mod view;
+mod view_emit;
+mod view_fold;
+mod view_highlight;
+#[cfg(test)]
+mod view_tests;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
 mod vm_errors;

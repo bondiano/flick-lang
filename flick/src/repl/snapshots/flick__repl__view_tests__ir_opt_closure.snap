@@ -1,0 +1,6 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: closure_opt
+---
+module Repl.View
+let it = ((List.map (fun x -> (x + 1))) [1, 2])

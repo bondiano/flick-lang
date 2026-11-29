@@ -1,0 +1,21 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched
+---
+… 4 lines of session code
+do
+  local r
+  local v = {_tag = "Some#37ad63c1e1b3", 41}
+  repeat
+    if v._tag == "Some#37ad63c1e1b3" then
+      local n = v[1]
+      r = K.add32(n, 1)
+      break
+    end
+    if v._tag == "None#bd009f68aa61" then
+      r = 0
+      break
+    end
+  until true
+  M.it = r
+end

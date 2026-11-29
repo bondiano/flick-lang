@@ -1,0 +1,12 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: handler
+---
+error[FLICK-P012]: this effectful expression is not available on the lua/love target yet: effects, services and tasks need the Lua runtime, which is not implemented
+                   backend flick/lua@0.1.0#<sha256>
+ --> Repl/View.fl:4:3
+  |
+4 | /   task {
+5 | |     try Ask.ask () + 1 with | Ask.ask () -> 41
+6 | |   }
+  | |___^

@@ -1,0 +1,22 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched
+---
+… 2 lines of session code
+export const it = /*#__PURE__*/ (() => {
+  const $t1 = $rt.some(41);
+  let $t2;
+  $m3: {
+    if ($t1._tag === "Some") {
+      const n = $t1.value;
+      $t2 = n + 1 | 0;
+      break $m3;
+    }
+    if ($t1._tag === "None") {
+      $t2 = 0;
+      break $m3;
+    }
+  }
+  return $t2;
+})();
+… 1 line of session code

@@ -1,0 +1,6 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched
+---
+module Repl.View
+let it = (match (Some 41) | (Some n) -> (n + 1) | None -> 0)

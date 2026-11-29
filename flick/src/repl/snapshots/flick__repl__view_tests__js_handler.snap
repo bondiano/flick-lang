@@ -1,0 +1,16 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: handler
+---
+… 3 lines of session code
+export const it = function* () {
+  return yield $rt.handle(
+    [[Repl_P1.$s_Ask, [["ask", ($arg) => 41, "tail", 0, 1]]]],
+    function* () {
+      return (yield $rt.operation(Repl_P1.$s_Ask, "ask", 1)(undefined)) + 1 | 0;
+    },
+    undefined,
+    undefined
+  );
+};
+… 1 line of session code

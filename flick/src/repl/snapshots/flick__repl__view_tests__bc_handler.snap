@@ -1,0 +1,49 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: handler
+---
+… 300 lines of session code
+
+fn f0 <Repl.View.it>() [slots=1] ; [native-region: vm-only (async)]
+  0000: task r0, f2 []
+  0001: return r0
+
+fn f2(r0, r1) [slots=5] ; [native-region: vm-only (effects)]
+  0000: drop r0
+  0001: drop r1
+  0002: closure r2, f6 []
+  0003: closure r3, f7 []
+  0004: handle r4, body=r3, [Repl.P1.Ask.ask=>r2]
+  0005: return r4
+
+fn f6(r0, r1) [slots=3] ; [native-region: candidate]
+  0000: drop r0
+  0001: tail_call r2, f13(r1) ; [fused: tail-call]
+  0002: return r2
+
+fn f7(r0, r1) [slots=7] ; [native-region: candidate]
+  0000: drop r0
+  0001: drop r1
+  0002: closure r2, f14 []
+  0003: lit r3, ()
+  0004: apply r4, r2(r3)
+  0005: compute r6, +, r4, 1 ; [fused: compute]
+  0006: return r6
+
+fn f13(r0) [slots=5] ; [native-region: candidate]
+  0000: match_branch r0, (), -> 0001, else 0004 ; [fused: match-branch]
+  0001: drop r0
+  0002: lit r3, 41
+  0003: return r3
+  0004: tail_call r4, f26(r0) ; [fused: tail-call]
+  0005: return r4
+
+fn f14(r0, r1) [slots=3] ; [native-region: vm-only (effects)]
+  0000: drop r0
+  0001: perform r2, Repl.P1.Ask.ask(r1)
+  0002: return r2
+
+fn f26(r0) [slots=2] ; [native-region: candidate]
+  0000: drop r0
+  0001: match_fail
+  0002: return r1
