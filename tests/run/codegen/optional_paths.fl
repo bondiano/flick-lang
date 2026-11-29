@@ -36,3 +36,8 @@ let main () =
     Some nowhere
   Platform.stdout_line (show ((traced ()).?address.?city))
   Platform.stdout_line "after"
+  let opts = [Some { catch = { inner = "ok" }; orelse = 1 }, None]
+  Platform.stdout_line (show (List.map .?catch.inner opts))
+  Platform.stdout_line (show (List.map .?orelse opts))
+  let outers = [{ outer = Some { catch = { inner = "nested" } } }, { outer = None }]
+  Platform.stdout_line (show (List.map .outer.?catch.inner outers))

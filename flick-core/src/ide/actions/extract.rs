@@ -1,8 +1,9 @@
 //! "Extract a variable" from a selected expression, and "inline" a local
 //! `let` into its uses.
 
-use super::super::{Ide, Symbol, locals, tree};
-use super::{Action, edit, indent_at, line_start, starts_line};
+use super::super::{Ide, Symbol, tree};
+use super::{Action, edit, indent_at, lexical, line_start, starts_line};
+use crate::project::Analyzed;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -45,7 +46,7 @@ impl Ide<'_> {
         while let Some(inner) = node.nodes().find(|n| n.range() == (start, end)) {
             node = inner;
         }
-        // moved before its statement, a read of a variable could pass an assignment
+        // moved before its statement, a read of a variable or effectful call could reorder
         if !EXTRACTABLE.contains(&node.kind) || self.unsafe_to_move(file, node) {
             return None;
         }
@@ -63,23 +64,16 @@ impl Ide<'_> {
         let b = path
             .iter()
             .rposition(|n| n.kind == K::Block && n.range().0 <= start)?;
+        let block = path[b];
         let statement = *path.get(b + 1)?;
-        if statement.range() == node.range() || !starts_line(text, statement.range().0) {
+        if statement.range() == node.range()
+            || !starts_line(text, statement.range().0)
+            || lexical::captures_at_sites(self, m, node, &[statement.range().0], text)
+        {
             return None;
         }
-        let taken: Vec<String> = locals::in_scope(&m.tree, start, text)
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect();
-        let name = (1..=taken.len() + 1)
-            .map(|i| {
-                if i == 1 {
-                    "value".to_owned()
-                } else {
-                    format!("value{i}")
-                }
-            })
-            .find(|n| !taken.contains(n))?;
+        let taken = lexical::taken_extract_names(self, m, block, statement, start, text);
+        let name = lexical::pick_fresh_name("value", &taken);
         // `(e)` becomes the name, not `(name)`
         let (start, end) = match path
             .iter()
@@ -122,16 +116,20 @@ impl Ide<'_> {
         if d == 0 || path[d - 1].kind != K::Block || !starts_line(text, decl.range().0) {
             return None;
         }
+        let block = path[d - 1];
         let pattern = decl.nodes().find(|n| n.kind == K::VarPat)?;
         if pattern.range() != binder
             || decl.nodes().any(|n| n.kind == K::Params)
             || decl.has_token(K::MutKw)
             || decl.has_token(K::ElseKw)
+            || decl.has_token(K::LazyKw)
+            || decl.has_token(K::RecKw)
+            || self.has_error_in(file, decl.range())
         {
             return None;
         }
         let value = only_expression(decl.nodes().find(|n| n.kind == K::Block)?)?;
-        // at a later use, a variable it reads may hold another value
+        // Moving an effectful/stateful initializer or exit can change program behavior.
         if self.unsafe_to_move(file, value) {
             return None;
         }
@@ -139,20 +137,33 @@ impl Ide<'_> {
         if shown.contains('\n') {
             return None;
         }
-        let replacement = if ATOMIC.contains(&value.kind) {
-            shown
-        } else {
-            format!("({shown})")
-        };
         let uses: Vec<(u32, u32)> = self
             .references(&symbol)
             .into_iter()
             .map(|(_, r)| r)
             .filter(|r| *r != binder)
             .collect();
-        if uses.is_empty() {
+        let (decl_start, decl_end) = decl.range();
+        let use_starts: Vec<u32> = uses.iter().map(|&(s, _)| s).collect();
+        if uses.is_empty()
+            || uses.iter().any(|&(s, e)| decl_start <= s && e <= decl_end)
+            || lexical::captures_at_sites(self, m, value, &use_starts, text)
+        {
             return None;
         }
+        if !is_trivial_pure_value(value) {
+            let [use_range] = uses.as_slice() else {
+                return None;
+            };
+            if !preserves_immediate_eval(m, block, decl, *use_range) {
+                return None;
+            }
+        }
+        let replacement = if ATOMIC.contains(&value.kind) {
+            shown
+        } else {
+            format!("({shown})")
+        };
         let start = line_start(text, decl.range().0);
         let line_end = text[decl.range().1 as usize..]
             .find('\n')
@@ -171,25 +182,203 @@ impl Ide<'_> {
 }
 
 impl Ide<'_> {
-    /// Moving a variable access or lexical exit can change its meaning.
+    /// Moving an effectful/stateful call, mutable read, or control-flow form
+    /// can change the point or result of evaluation.
     fn unsafe_to_move(&self, file: FileId, node: &Node) -> bool {
-        if matches!(
-            node.kind,
-            K::AssignStmt | K::BreakExpr | K::ContinueExpr | K::DeferStmt
-        ) {
+        let Some(m) = self.module(file) else {
+            return true;
+        };
+        let (start, end) = node.range();
+        if self.has_error_in(file, (start, end)) {
             return true;
         }
-        if node.kind == K::NameExpr
-            && let Some((Symbol::Local { binder, .. }, _)) = self.symbol_at(file, node.range().0)
-            && let Some(m) = self.module(file)
-            && let Some(decl) =
-                (tree::path_to(&m.tree, binder.0).into_iter().rev()).find(|n| n.kind == K::LetDecl)
-            && decl.has_token(K::MutKw)
+        if m.typing
+            .mutable_reads
+            .iter()
+            .any(|&(s, e)| start <= s && e <= end)
         {
             return true;
         }
-        node.nodes().any(|n| self.unsafe_to_move(file, n))
+        let mut deferred = Vec::new();
+        collect_deferred(node, &mut deferred);
+        let eager_call = |&(s, e): &(u32, u32)| {
+            start <= s && e <= end && !deferred.iter().any(|&(ds, de)| ds <= s && e <= de)
+        };
+        if m.typing.runtime.iter().any(eager_call) || m.typing.sync.iter().any(eager_call) {
+            return true;
+        }
+        self.has_unsafe_cst(file, m, node, false)
     }
+
+    fn has_unsafe_cst(&self, file: FileId, m: &Analyzed, node: &Node, in_deferred: bool) -> bool {
+        if node.kind == K::AssignStmt || self.reads_mut_local(file, m, node) {
+            return true;
+        }
+        if !in_deferred && is_eager_effect_or_control(node) {
+            return true;
+        }
+        let child_deferred = in_deferred || matches!(node.kind, K::FunExpr | K::TaskExpr);
+        node.nodes()
+            .any(|n| self.has_unsafe_cst(file, m, n, child_deferred))
+    }
+
+    fn reads_mut_local(&self, file: FileId, m: &Analyzed, node: &Node) -> bool {
+        if node.kind == K::NameExpr
+            && let Some((Symbol::Local { binder, .. }, _)) = self.symbol_at(file, node.range().0)
+            && let Some(decl) =
+                (tree::path_to(&m.tree, binder.0).into_iter().rev()).find(|n| n.kind == K::LetDecl)
+        {
+            decl.has_token(K::MutKw)
+        } else {
+            false
+        }
+    }
+}
+
+/// CST forms whose eager evaluation can mutate state, perform effects, exit
+/// early, allocate memoized state, or diverge.
+fn is_eager_effect_or_control(node: &Node) -> bool {
+    matches!(
+        node.kind,
+        K::AssignStmt
+            | K::BreakExpr
+            | K::ContinueExpr
+            | K::DeferStmt
+            | K::QuestionExpr
+            | K::TodoExpr
+            | K::LazyExpr
+            | K::ScopeExpr
+            | K::ProvideExpr
+            | K::TryExpr
+            | K::CatchExpr
+            | K::ResultExpr
+            | K::DoExpr
+            | K::LoopExpr
+            | K::WhileExpr
+            | K::ForExpr
+    ) || (node.kind == K::PrefixExpr && (node.has_token(K::AwaitKw) || node.has_token(K::EchoKw)))
+}
+
+/// Ranges of deferred value constructors (`fun`, `task`) whose bodies do not
+/// run when the expression itself is evaluated.
+fn collect_deferred(node: &Node, out: &mut Vec<(u32, u32)>) {
+    if matches!(node.kind, K::FunExpr | K::TaskExpr) {
+        out.push(node.range());
+        return;
+    }
+    for child in node.nodes() {
+        collect_deferred(child, out);
+    }
+}
+
+/// Pure, total values that perform no work on evaluation and can safely be
+/// duplicated or deferred when free names stay unshadowed.
+fn is_trivial_pure_value(node: &Node) -> bool {
+    match node.kind {
+        K::Literal | K::UnitExpr | K::NameExpr | K::AccessorExpr | K::FunExpr => true,
+        K::ParenExpr => {
+            let mut inner = node.nodes();
+            matches!((inner.next(), inner.next()), (Some(e), None) if is_trivial_pure_value(e))
+        }
+        _ => false,
+    }
+}
+
+/// Whether replacing `decl`'s sole use at `use_range` preserves the exact
+/// point and count of evaluation: `use_range` sits in the immediately next
+/// executable statement, outside deferred/conditional/repeated subexpressions,
+/// with no eager effect or control-flow form running before it in that statement.
+fn preserves_immediate_eval(
+    m: &Analyzed,
+    block: &Node,
+    decl: &Node,
+    use_range: (u32, u32),
+) -> bool {
+    let mut stmts = block.nodes().filter(|n| n.kind != K::Signature);
+    let Some(_) = stmts.find(|n| n.range() == decl.range()) else {
+        return false;
+    };
+    let Some(next_stmt) = stmts.next() else {
+        return false;
+    };
+    let (stmt_start, stmt_end) = next_stmt.range();
+    if !(stmt_start <= use_range.0 && use_range.1 <= stmt_end) {
+        return false;
+    }
+    let path = tree::path_to(next_stmt, use_range.0);
+    for ancestor in &path {
+        if ancestor.range() == use_range {
+            continue;
+        }
+        if m.typing.suspends.contains(&ancestor.range()) {
+            return false;
+        }
+        match ancestor.kind {
+            K::FunExpr
+            | K::TaskExpr
+            | K::LazyExpr
+            | K::LoopExpr
+            | K::WhileExpr
+            | K::ForExpr
+            | K::MatchArm
+            | K::TryExpr
+            | K::CatchExpr
+            | K::ResultExpr
+            | K::ScopeExpr
+            | K::ProvideExpr
+            | K::DoExpr => return false,
+            K::IfExpr => {
+                let cond = ancestor.nodes().next();
+                if !cond.is_some_and(|c| c.range().0 <= use_range.0 && use_range.1 <= c.range().1) {
+                    return false;
+                }
+            }
+            K::BinExpr
+                if ancestor.has_token(K::AndAnd)
+                    || ancestor.has_token(K::OrOr)
+                    || ancestor.has_token(K::OrElse) =>
+            {
+                let lhs = ancestor.nodes().next();
+                if !lhs.is_some_and(|l| l.range().0 <= use_range.0 && use_range.1 <= l.range().1) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    !has_effect_before(m, next_stmt, use_range.0)
+}
+
+/// Whether `stmt` can execute an effect, stateful call, mutable access, or
+/// control-flow form strictly before `offset`.
+fn has_effect_before(m: &Analyzed, stmt: &Node, offset: u32) -> bool {
+    let (start, _) = stmt.range();
+    let mut deferred = Vec::new();
+    collect_deferred(stmt, &mut deferred);
+    let eager_before = |&(s, e): &(u32, u32)| {
+        start <= s && e <= offset && !deferred.iter().any(|&(ds, de)| ds <= s && e <= de)
+    };
+    if m.typing.runtime.iter().any(eager_before)
+        || m.typing.sync.iter().any(eager_before)
+        || m.typing
+            .mutable_reads
+            .iter()
+            .any(|&(s, e)| start <= s && e <= offset)
+    {
+        return true;
+    }
+    has_effect_cst_before(stmt, offset)
+}
+
+fn has_effect_cst_before(node: &Node, offset: u32) -> bool {
+    let (s, e) = node.range();
+    if s >= offset || matches!(node.kind, K::FunExpr | K::TaskExpr) {
+        return false;
+    }
+    if e <= offset && is_eager_effect_or_control(node) {
+        return true;
+    }
+    node.nodes().any(|n| has_effect_cst_before(n, offset))
 }
 
 /// The one expression of a block without statements.

@@ -461,7 +461,7 @@ impl SyntaxKind {
 
     /// Keyword tokens that remain valid as explicit record field labels
     /// (`{ orelse = … }`, `{ orelse : … }`, `{ orelse = p }`, `r.orelse`,
-    /// and the same for `catch`).
+    /// `.orelse`, and the same for `catch`).
     pub fn is_record_label(self) -> bool {
         matches!(self, Self::OrElse | Self::CatchKw)
     }

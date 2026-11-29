@@ -21,6 +21,7 @@ mod handlers;
 mod holes;
 mod layout;
 mod native;
+mod pack;
 mod pattern;
 mod plugin;
 mod proofs;

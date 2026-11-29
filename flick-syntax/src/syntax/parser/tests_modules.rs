@@ -93,6 +93,85 @@ fn module_values_and_existential_results_have_dedicated_syntax() {
 }
 
 #[test]
+fn pack_and_unpack_lookahead_respects_shape_and_delimiter_nesting() {
+    // An inner `pack ... as ...` must not turn an outer `pack` call into a PackExpr.
+    assert_eq!(
+        sexp("let read = pack (pack Child as AnswerSig)"),
+        "(LetDecl let (VarPat read) = (Block (AppExpr (NameExpr pack) (ParenExpr ( \
+         (PackExpr pack (ModulePath Child) as (NameType AnswerSig)) )))))"
+    );
+    // Ordinary calls to functions named `pack` stay AppExpr, even with capitalized or delimited args.
+    assert_eq!(
+        sexp("let a = pack expr"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr pack) (NameExpr expr))))"
+    );
+    assert_eq!(
+        sexp("let a = pack Child"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr pack) (NameExpr Child))))"
+    );
+    assert_eq!(
+        sexp("let a = pack Child (pack Other as Sig)"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr pack) (NameExpr Child) \
+         (ParenExpr ( (PackExpr pack (ModulePath Other) as (NameType Sig)) )))))"
+    );
+    assert_eq!(
+        sexp("let a = pack [pack Child as Sig]"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr pack) (ListExpr [ \
+         (PackExpr pack (ModulePath Child) as (NameType Sig)) ]))))"
+    );
+    assert_eq!(
+        sexp("let a = pack { m = pack Child as Sig }"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr pack) (RecordExpr { \
+         (RecordField m = (Block (PackExpr pack (ModulePath Child) as (NameType Sig)))) }))))"
+    );
+    assert_eq!(
+        sexp("let a = (pack x, pack Child as Sig)"),
+        "(LetDecl let (VarPat a) = (Block (TupleExpr ( (AppExpr (NameExpr pack) \
+         (NameExpr x)) , (PackExpr pack (ModulePath Child) as (NameType Sig)) ))))"
+    );
+
+    // Genuine module packs — simple and qualified module paths — still parse as PackExpr.
+    assert_eq!(
+        sexp("let a = pack Child as AnswerSig"),
+        "(LetDecl let (VarPat a) = (Block (PackExpr pack (ModulePath Child) as \
+         (NameType AnswerSig))))"
+    );
+    assert_eq!(
+        sexp("let a = pack A.B as Sig"),
+        "(LetDecl let (VarPat a) = (Block (PackExpr pack (ModulePath A . B) as (NameType Sig))))"
+    );
+    assert_eq!(
+        sexp("let a = pack A.B.C as M.Sig"),
+        "(LetDecl let (VarPat a) = (Block (PackExpr pack (ModulePath A . B . C) as \
+         (NameType M . Sig))))"
+    );
+
+    // `unpack` lookahead stays at delimiter depth 0 and respects enclosing separators.
+    assert_eq!(
+        sexp("let a = unpack (pack Child as AnswerSig)"),
+        "(LetDecl let (VarPat a) = (Block (AppExpr (NameExpr unpack) (ParenExpr ( \
+         (PackExpr pack (ModulePath Child) as (NameType AnswerSig)) )))))"
+    );
+    assert_eq!(
+        sexp("let a = unpack (pack Child as AnswerSig) as K in K.answer"),
+        "(LetDecl let (VarPat a) = (Block (UnpackExpr unpack (ParenExpr ( \
+         (PackExpr pack (ModulePath Child) as (NameType AnswerSig)) )) as K in \
+         (Block (NameExpr K . answer)))))"
+    );
+    assert_eq!(
+        sexp("let a = (unpack x, pack Child as AnswerSig)"),
+        "(LetDecl let (VarPat a) = (Block (TupleExpr ( (AppExpr (NameExpr unpack) \
+         (NameExpr x)) , (PackExpr pack (ModulePath Child) as (NameType AnswerSig)) ))))"
+    );
+    assert_eq!(
+        sexp("let a = if ok then unpack x else pack Child as AnswerSig"),
+        "(LetDecl let (VarPat a) = (Block (IfExpr if (NameExpr ok) then \
+         (Block (AppExpr (NameExpr unpack) (NameExpr x))) else \
+         (Block (PackExpr pack (ModulePath Child) as (NameType AnswerSig))))))"
+    );
+}
+
+#[test]
 fn module_contract_can_require_nominal_class_and_service_identities() {
     let src = "type module Runtime =\n  class Eq = Core.Eq\n  service Clock = Time.Clock\n";
     let tree = sexp(src);

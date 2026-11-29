@@ -19,7 +19,9 @@ fn accessor_ahead(p: &Parser) -> (bool, bool) {
     } else {
         (next, dot.end)
     };
-    let named = dot.kind == K::Dot && label.kind == K::Ident && label.start == after;
+    let named = dot.kind == K::Dot
+        && (label.kind == K::Ident || label.kind.is_record_label())
+        && label.start == after;
     (optional, named)
 }
 
@@ -45,7 +47,11 @@ pub(super) fn accessor(p: &mut Parser) -> K {
             p.bump();
         }
         if named {
-            p.bump();
+            if p.at_record_label() {
+                p.bump_as(K::Ident);
+            } else {
+                p.bump();
+            }
         }
         p.complete(step, K::AccessorStep);
         if !(named && p.at(K::Dot) && p.adjacent()) {

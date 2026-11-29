@@ -168,3 +168,117 @@ fn a_debugging_keyword_is_a_label_after_an_optional_dot() {
     assert!(sexp("let a = .?echo").contains("(AccessorStep . ? echo)"));
     assert!(sexp("let a = x.?todo").contains("(FieldExpr (NameExpr x) . ? todo)"));
 }
+
+/// Contextual record-label keywords (`catch`, `orelse`) work in first-class
+/// accessors—ordinary, optional, and chained—and normalize to `Ident` tokens
+/// just like rooted field access, while non-label keywords and spaced dots
+/// remain errors.
+#[test]
+fn contextual_record_labels_in_accessors_match_rooted_access() {
+    use crate::syntax::kind::SyntaxKind as K;
+
+    fn assert_steps_normalized(node: &Node, src: &str) {
+        if node.kind == K::AccessorStep {
+            let labels: Vec<_> = node
+                .child_tokens()
+                .filter(|t| !t.kind.is_trivia() && !matches!(t.kind, K::Dot | K::Question))
+                .collect();
+            assert_eq!(labels.len(), 1, "{src}: expected one label in step");
+            assert_eq!(
+                labels[0].kind,
+                K::Ident,
+                "{src}: expected normalized Ident token for `{}`",
+                labels[0].text(src)
+            );
+        }
+        for child in node.nodes() {
+            assert_steps_normalized(child, src);
+        }
+    }
+
+    for (src, want) in [
+        (
+            "let read = .catch",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . catch))))",
+        ),
+        (
+            "let read = .orelse",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . orelse))))",
+        ),
+        (
+            "let read = List.map .catch items",
+            "(LetDecl let (VarPat read) = (Block (AppExpr (NameExpr List . map) (AccessorExpr \
+             (AccessorStep . catch)) (NameExpr items))))",
+        ),
+        (
+            "let read = .?catch",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . ? catch))))",
+        ),
+        (
+            "let read = .?orelse",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . ? orelse))))",
+        ),
+        (
+            "let read = .catch.value",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . catch) \
+             (AccessorStep . value))))",
+        ),
+        (
+            "let read = .catch.orelse",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . catch) \
+             (AccessorStep . orelse))))",
+        ),
+        (
+            "let read = .outer.?catch.inner",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . outer) \
+             (AccessorStep . ? catch) (AccessorStep . inner))))",
+        ),
+        (
+            "let read = .outer.?orelse.catch",
+            "(LetDecl let (VarPat read) = (Block (AccessorExpr (AccessorStep . outer) \
+             (AccessorStep . ? orelse) (AccessorStep . catch))))",
+        ),
+        (
+            "let read = f .catch catch | E -> 0",
+            "(LetDecl let (VarPat read) = (Block (CatchExpr (AppExpr (NameExpr f) \
+             (AccessorExpr (AccessorStep . catch))) catch (MatchArm | (ConPat E) -> \
+             (Block (Literal 0))))))",
+        ),
+        (
+            "let read = f .orelse orelse fallback",
+            "(LetDecl let (VarPat read) = (Block (BinExpr (AppExpr (NameExpr f) \
+             (AccessorExpr (AccessorStep . orelse))) orelse (NameExpr fallback))))",
+        ),
+    ] {
+        assert_eq!(sexp(src), want, "{src}");
+        // Verify CST token normalization: every AccessorStep label is `Ident`,
+        // matching rooted `FieldExpr` normalization.
+        let parsed = parse_str(src);
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{src}: {:?}",
+            parsed.diagnostics
+        );
+        assert_steps_normalized(&parsed.tree, src);
+    }
+
+    // Postfix `?` after contextual accessor stays a `QuestionExpr`.
+    assert!(
+        sexp("let a = .catch?").contains("(QuestionExpr (AccessorExpr (AccessorStep . catch)) ?)")
+    );
+    assert!(
+        sexp("let a = .?catch?")
+            .contains("(QuestionExpr (AccessorExpr (AccessorStep . ? catch)) ?)")
+    );
+
+    // Boundary cases that must still report FLICK-S007 at `.`.
+    assert_eq!(errors("let a = . catch\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .? catch\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = . ?catch"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = . orelse\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .? orelse\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .catch.\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .with\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .type\nlet b = 1"), ["FLICK-S007 ."]);
+    assert_eq!(errors("let a = .?with\nlet b = 1"), ["FLICK-S007 ."]);
+}

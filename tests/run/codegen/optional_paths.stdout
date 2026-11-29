@@ -10,3 +10,6 @@ Some (Some None)
 root
 None
 after
+[Some "ok", None]
+[Some 1, None]
+[Some "nested", None]

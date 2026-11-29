@@ -306,3 +306,83 @@ fn labels_are_properties_and_an_accessor_no_module_path() {
         ])
     );
 }
+
+#[test]
+fn contextual_record_label_accessors_have_hover_tokens_and_actions() {
+    let src = "module App.Main exposing (..)
+
+type alias Inner = { value : Int }
+type alias Box = { catch : Inner; orelse : String }
+type alias Outer = { outer : Option Box }
+
+read_all : List Box -> List Outer -> (List Int, List String, List (Option Int))
+let read_all boxes outers =
+  (List.map .catch.value boxes, List.map .orelse boxes, List.map .outer.?catch.value outers)
+";
+    let f = main(src);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    assert!(
+        ide.analysis
+            .diagnostics
+            .iter()
+            .all(|d| d.severity != Severity::Error),
+        "{:?}",
+        ide.analysis.diagnostics
+    );
+
+    // Step receivers & whole accessor hover for `.catch.value` and `.outer.?catch.value`
+    let dot_catch = f.at("App.Main", ".catch.value", 0);
+    let (hover, _) = ide.hover(file, dot_catch).expect("accessor hover");
+    assert!(
+        hover.contains(".catch.value : { catch : Inner; orelse : String } -> Int")
+            || hover.contains(".catch.value : Box -> Int"),
+        "{hover}"
+    );
+    let catch_label = dot_catch + 1;
+    let (field_hover, _) = ide.hover(file, catch_label).expect("field hover");
+    assert!(field_hover.contains("catch : Inner"), "{field_hover}");
+
+    let opt_catch = f.at("App.Main", ".outer.?catch.value", 0);
+    let q_at = opt_catch + 7;
+    let (opt_hover, _) = ide.hover(file, q_at).expect("optional step hover");
+    assert!(opt_hover.contains(".?catch : Option Box"), "{opt_hover}");
+
+    // Semantic tokens: `catch` and `orelse` in accessors are `property`, never `keyword`
+    let line_start = f.at("App.Main", "List.map .catch.value", 0);
+    let line_end = u32::try_from(src.len()).expect("small");
+    let tokens: Vec<(String, &str)> = ide
+        .semantic_tokens(file)
+        .into_iter()
+        .filter(|(s, e, _)| line_start <= *s && *e <= line_end)
+        .map(|(s, e, kind)| {
+            (
+                src[s as usize..e as usize].to_owned(),
+                TOKEN_TYPES[kind as usize],
+            )
+        })
+        .collect();
+    assert!(
+        tokens.contains(&("catch".to_owned(), "property")),
+        "{tokens:?}"
+    );
+    assert!(
+        tokens.contains(&("orelse".to_owned(), "property")),
+        "{tokens:?}"
+    );
+    assert!(
+        !tokens
+            .iter()
+            .any(|(w, k)| (w == "catch" || w == "orelse") && *k == "keyword"),
+        "{tokens:?}"
+    );
+
+    // Code action: `.catch.value` rewrites to a function cleanly
+    let actions = ide.actions(file, dot_catch, dot_catch);
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.title == "write `.catch.value` as a function"),
+        "{actions:?}"
+    );
+}

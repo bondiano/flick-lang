@@ -3,7 +3,7 @@
 use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
 use super::handlers::{catch_expr, match_expr, try_expr};
-use super::{Ctx, Done, K, Parser, accessor, decl, pattern, plugin, types};
+use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, types};
 use crate::diagnostics::codes;
 use crate::syntax::heads::OPEN;
 
@@ -137,8 +137,8 @@ fn prefix(p: &mut Parser) -> Option<Done> {
         return Some(p.complete(m, K::PrefixExpr));
     }
     match p.current() {
-        K::Ident if p.at_word("pack") && keyword_ahead(p, K::AsKw) => Some(pack_expr(p)),
-        K::Ident if p.at_word("unpack") && keyword_ahead(p, K::AsKw) => Some(unpack_expr(p)),
+        K::Ident if p.at_word("pack") && pack::pack_ahead(p) => Some(pack::pack_expr(p)),
+        K::Ident if p.at_word("unpack") && pack::unpack_ahead(p) => Some(pack::unpack_expr(p)),
         K::Ident if is_defer_head(p) => Some(defer_stmt(p)),
         K::Ident if p.at_word("loop") && p.nth(1) == K::LBrace => Some(control_expr(p)),
         K::Ident if p.at_word("while") && while_ahead(p) => Some(control_expr(p)),
@@ -167,43 +167,6 @@ fn prefix(p: &mut Parser) -> Option<Done> {
         )),
         _ => app(p),
     }
-}
-
-fn keyword_ahead(p: &Parser, kind: K) -> bool {
-    for i in p.pos + 1..p.toks.len() {
-        if p.sep_at(i).is_some() {
-            return false;
-        }
-        if p.toks[i].kind == kind {
-            return true;
-        }
-    }
-    false
-}
-
-fn pack_expr(p: &mut Parser) -> Done {
-    let m = p.start();
-    p.bump();
-    decl::module_path(p);
-    if p.expect(K::AsKw) {
-        types::type_(p);
-    }
-    p.complete(m, K::PackExpr)
-}
-
-fn unpack_expr(p: &mut Parser) -> Done {
-    let m = p.start();
-    p.bump();
-    expr(p);
-    if p.expect(K::AsKw) && p.expect(K::Con) {
-        if p.eat(K::Comma) {
-            p.expect(K::Ident);
-        }
-        if p.expect(K::InKw) {
-            p.body(K::Block, stmt);
-        }
-    }
-    p.complete(m, K::UnpackExpr)
 }
 
 /// Whether the next token can start the operand of a prefix operator.

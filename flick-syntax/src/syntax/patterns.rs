@@ -9,10 +9,10 @@ pub fn is_pattern(kind: K) -> bool {
     (K::WildcardPat..=K::OrPat).contains(&kind)
 }
 
-/// Whether a node of `kind` is a pattern or a field of a record pattern,
-/// which holds one.
+/// Whether a node of `kind` is a pattern, a field of a record pattern, or a
+/// list rest pattern (`...rest`), each of which holds or binds pattern names.
 pub fn is_part(kind: K) -> bool {
-    is_pattern(kind) || kind == K::RecordPatField
+    is_pattern(kind) || matches!(kind, K::RecordPatField | K::RestPat)
 }
 
 /// The name `node` itself binds: that of a variable pattern, or of a field a

@@ -43,3 +43,25 @@ fn keeps_optional_steps_whole() {
       user.?address
     "#);
 }
+
+/// Contextual record-label keywords (`catch`, `orelse`) keep their steps
+/// together in ordinary, optional, and chained accessors and round-trip.
+#[test]
+fn formats_contextual_record_label_accessors() {
+    let src = "let a = .catch\nlet b = .orelse\nlet c = List.map   .catch items\nlet d = .?catch\nlet e = .?orelse\nlet f = .catch.value\nlet g = .outer.?catch.inner\nlet h = f .catch catch | E -> 0\nlet i = f .orelse orelse fallback\n";
+    let formatted = fmt(src);
+    assert_eq!(fmt(&formatted), formatted, "a fixed point");
+    insta::assert_snapshot!(formatted, @r#"
+    let a = .catch
+    let b = .orelse
+    let c = List.map .catch items
+    let d = .?catch
+    let e = .?orelse
+    let f = .catch.value
+    let g = .outer.?catch.inner
+    let h =
+      f .catch catch
+      | E -> 0
+    let i = f .orelse orelse fallback
+    "#);
+}

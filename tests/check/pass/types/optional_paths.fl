@@ -34,3 +34,13 @@ local : Unit ->{} (Option Int, Option Int)
 let local () =
   let get = .?value
   (get (Some { value = 1 }), get None)
+
+type alias Inner = { inner : String }
+
+type alias Outer = { outer : Option { catch : Inner; orelse : Int } }
+
+contextual_optional : Option { catch : Int; orelse : String } -> (Option Int, Option String)
+let contextual_optional opt = (opt |> .?catch, opt |> .?orelse)
+
+contextual_chained : List Outer -> (List (Option String), List (Option Int))
+let contextual_chained items = (List.map .outer.?catch.inner items, List.map .outer.?orelse items)

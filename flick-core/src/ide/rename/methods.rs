@@ -258,7 +258,7 @@ impl Ide<'_> {
         }
     }
 
-    pub(super) fn method_module(&self, file: FileId, offset: u32) -> Option<&Analyzed> {
+    pub(in crate::ide) fn method_module(&self, file: FileId, offset: u32) -> Option<&Analyzed> {
         self.analysis
             .modules
             .iter()

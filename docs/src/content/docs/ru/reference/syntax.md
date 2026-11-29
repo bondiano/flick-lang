@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: a4f76c0bce840f27
+source_hash: f4c1f0cdde14791d
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -220,7 +220,7 @@ false in when for yield do break continue
 | `catch` | Постфиксный обработчик только типизированных ошибок (зарезервировано в выражениях и связываниях; допускается как метка поля записи, `.catch`, переименованный образец записи `{ catch = f }` и метаданные `foreign`) | `find id catch \| NotFound _ -> None` |
 | `result` | Контекстное слово: перед `{` сразу выполняет блок и собирает его ожидаемые ошибки в `Result (Errors e) a`; в других местах остаётся именем | `result { find id }` |
 | `not` | Отрицает логическое значение; в `sql table` входит в ограничение `not null` | `not done` |
-| `orelse` | Ленивый fallback для `Option`: вычисляет правую часть только при `None`; допустимо как метка поля записи (`{ orelse = … }`, `r.orelse`, `{ orelse = x }`), но не как имя переменной и не как сокращённый образец `{ orelse }` | `host orelse "localhost"` |
+| `orelse` | Ленивый fallback для `Option`: вычисляет правую часть только при `None`; допустимо как метка поля записи (`{ orelse = … }`, `r.orelse`, `.orelse`, `{ orelse = x }`), но не как имя переменной и не как сокращённый образец `{ orelse }` | `host orelse "localhost"` |
 | `true` `false` | Два значения типа `Bool` | `if ok then true else false` |
 | `none` | Обозначает пустую строку в типе | `a ->{none; NotFound} b` |
 | `in` | Связывает имя со строкой таблицы в конструкции SQL `from` или `join`; начинает тело `unpack … as K in` | `join account in Accounts` |
