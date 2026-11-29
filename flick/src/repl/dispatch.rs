@@ -53,6 +53,7 @@ where
     interrupt.store(false, Ordering::Release);
     let response = engine.eval(trimmed, Arc::clone(interrupt));
     interrupt.store(false, Ordering::Release);
+    write_notices(engine.replay_notices(), stderr)?;
     finish_response(response, engine.interrupt_note(), state, stdout, stderr)
 }
 
@@ -108,7 +109,7 @@ where
             stderr,
             interrupt,
         ),
-        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" => {
+        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":compare" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
         other => {
@@ -171,6 +172,7 @@ where
             interrupt.store(false, Ordering::Release);
             let outcome = engine.handle(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
             finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
         ":provide" => {
@@ -181,6 +183,7 @@ where
             interrupt.store(false, Ordering::Release);
             let outcome = engine.provide(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
             finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
         ":bg" => {
@@ -220,6 +223,12 @@ where
             let outcome = engine.switch_backend(rest);
             finish_response(outcome, None, state, stdout, stderr)
         }
+        ":compare" => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.compare(rest, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+        }
         _ => Ok(DispatchOutcome::Continue),
     }
 }
@@ -247,9 +256,10 @@ fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :jobs            list background jobs\n  \
          :kill <n>        stop background job <n> with finalization\n  \
          :backend [name]  show or switch the active REPL execution backend\n  \
+         :compare [opts] <expr>  compare an expression across backends (--backends, --pure)\n  \
          :output          show full stdout buffered from the last truncated phrase\n  \
          :paste           read raw lines until Ctrl-D or `:end` and evaluate together\n  \
-         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`\n  \
+         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`\n  \
          :quit / :q       exit the REPL"
     )?;
     stdout.flush()
@@ -409,6 +419,16 @@ where
     };
     let outcome = engine.code_view(kind, expr, options);
     finish_response(outcome, None, state, stdout, stderr)
+}
+
+fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) -> io::Result<()> {
+    for notice in notices {
+        writeln!(stderr, "{notice}")?;
+    }
+    if !notices.is_empty() {
+        stderr.flush()?;
+    }
+    Ok(())
 }
 
 fn finish_response<WOut: Write, WErr: Write>(

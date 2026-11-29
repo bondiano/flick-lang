@@ -233,7 +233,27 @@ fn highlight_command_line(line: &str, lead: usize) -> Vec<HighlightSpan> {
     if arg.is_empty() {
         return spans;
     }
-    if EXPR_COMMANDS.contains(&cmd) {
+    if cmd == ":compare" {
+        let expr = super::compare::parse::expr_after_flags(arg);
+        let flag_len = arg.len().saturating_sub(expr.len());
+        if flag_len > 0 {
+            spans.push(HighlightSpan {
+                start: arg_start,
+                end: arg_start + flag_len,
+                role: HighlightRole::Plain,
+            });
+        }
+        if !expr.is_empty() {
+            let expr_start = arg_start + flag_len;
+            for sub in highlight_flick_phrase(expr) {
+                spans.push(HighlightSpan {
+                    start: expr_start + sub.start,
+                    end: expr_start + sub.end,
+                    role: sub.role,
+                });
+            }
+        }
+    } else if EXPR_COMMANDS.contains(&cmd) {
         for sub in highlight_flick_phrase(arg) {
             spans.push(HighlightSpan {
                 start: arg_start + sub.start,

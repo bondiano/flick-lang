@@ -34,6 +34,11 @@ kernel-lua: e2e-compiler
     pnpm -C runtime build
     node backends/lua/fixtures/kernel.mjs {{flick}}
 
+# Live Lua REPL conformance tests on both Lua 5.1.5 and LuaJIT 2.1.
+lua-repl:
+    cargo clippy -p flick --features lua-repl-tests --all-targets -- -D warnings
+    cargo test -p flick --profile e2e --features lua-repl-tests --bin flick lua_conformance_tests -- --ignored
+
 # Update the component `name` distributed with every compiler binary;
 # CI only checks that a rebuild reproduces it.
 update-component name: (backend-component name)

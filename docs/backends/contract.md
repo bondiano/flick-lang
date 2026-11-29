@@ -560,9 +560,9 @@ session directory and exchanges length-prefixed CBOR frames (4-byte big-endian
 - **Runner -> Host:** `ready` (`protocol_version`), `loaded`, `result`
   (`outcome`: typed `WireValue` matching `flick_core::repl::PrintableValue`
   including `<function>` and opaque `<TypeName>` handles, `declaration`,
-  `typed_error`, `unhandled_effect`, or `fault`; plus captured `stdout`/`stderr`
-  and `elapsed_ms`), `pong`, `interrupted` (`finalized` flag + captured output),
-  `error`.
+  `typed_error`, `unhandled_effect`, or `fault`; plus captured `stdout`/`stderr`,
+  `elapsed_ms`, and optional replay-mode `build_ms` and `run_ms`), `pong`,
+  `interrupted` (`finalized` flag + captured output), `error`.
 
 Any protocol-version mismatch (either in `session-plan.protocol-version` or in
 the runner's `ready` frame) terminates startup immediately with an error naming
@@ -577,8 +577,20 @@ runner on `@flick-lang/runtime/rt/repl_session` that dynamically imports
 incremental ES module phrase chunks (`Repl/P<n>_c<seq>.js` with V3 source maps
 pointing to `<repl:N>`), runs `let!` bindings once into live ESM bindings,
 handles `:handle` and `:provide`, and relays `interrupt` to the active `rt`
-fiber so `Scope` finalizers execute cleanly. `flick/go` and `flick/lua` do not
-export `session` yet and continue reporting `SessionCapability::None`.
+fiber so `Scope` finalizers execute cleanly. The preview `flick/lua` component
+implements `SessionCapability::Live` in a persistent Lua 5.1 (`lua51`) or LuaJIT
+2.1 (`luajit`) process with incremental chunks, persistent session tables,
+`<repl:N>` source maps, and host-environment refusals for WoW/LÖVE bindings.
+The official `flick/go` component implements `SessionCapability::Replay`,
+rebuilding the session Go program incrementally with `GOCACHE` and per-phrase
+generation caching, embedding serializable `let!` values as Go literals so
+earlier effects do not re-run silently, noticing or refusing non-data `let!`
+replays under `:set replay-effects <warn|refuse>`, and reporting `build_ms` and
+`run_ms` separately. `flick repl` `:compare [--backends ...] [--pure] <expr>`
+drives any subset of `vm` and available `live`/`replay` backends over this same
+session contract, passing plain-data `let!` values as literals, refusing
+non-data `let!` dependencies, highlighting numeric-policy differences, and
+exiting non-zero in `--eval` mode when backends disagree.
 
 ## Contract checks
 

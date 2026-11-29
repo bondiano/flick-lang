@@ -40,7 +40,7 @@ mod items;
 mod layout;
 mod loops;
 mod main_file;
-mod names;
+pub(crate) mod names;
 mod once;
 mod opt_repr;
 mod order;
@@ -51,6 +51,8 @@ mod record;
 mod record_emit;
 mod record_expr;
 mod runtime;
+pub mod session;
+mod session_main;
 mod shape;
 mod stmt;
 mod typed;
@@ -60,7 +62,8 @@ pub use input::Input;
 pub use inspect::go_module;
 pub use main_file::OPTIONAL;
 pub use runtime::{
-    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps, merge_go_sum,
+    GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
+    merge_go_sum,
 };
 pub use shape::Types;
 

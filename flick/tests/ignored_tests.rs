@@ -67,6 +67,8 @@ enum Runner {
     Plugins,
     /// `just wasm-backends`, which builds the guest and enables its host.
     Backends,
+    /// `just lua-repl`, which needs Lua 5.1.5 and `LuaJIT` 2.1.
+    LuaRepl,
     /// `just model`, with `--include-ignored`.
     Model,
     /// No recipe: a probe or a generator, listed in `MANUAL` with its reason.
@@ -118,6 +120,7 @@ const ANCHORS: &[(&str, &str)] = &[
     ("wasm-backends", "--test component_host"),
     ("wasm-backends", "--include-ignored"),
     ("wasm-backends", "--bin flick --test backends"),
+    ("lua-repl", "lua_conformance_tests"),
     ("model", "--include-ignored"),
 ];
 
@@ -142,6 +145,7 @@ fn runner(test: &Ignored) -> Runner {
             "flick",
             "a_generation_uses_the_successful_build_selection_after_config_changes",
         ) => Runner::Backends,
+        ("flick", "flick", name) if name.starts_with("lua_live_session_") => Runner::LuaRepl,
         ("flick-model" | "flick-vm", _, _) => Runner::Model,
         ("flick-core", _, "dump" | "dump_explanations" | "write_fixes_of_built_in_signatures")
         | ("flick-pretty", _, "printing_time_grows_linearly") => Runner::Manual,
@@ -372,7 +376,7 @@ fn assert_classification(tests: &[Ignored], terms: &[Term]) {
                     test.what()
                 );
             }
-            Runner::Model | Runner::Backends => assert!(
+            Runner::Model | Runner::Backends | Runner::LuaRepl => assert!(
                 excluded.is_none(),
                 "{}: its separate recipe runs the ignored test, and `e2e-tests` excludes it anyway",
                 test.what()

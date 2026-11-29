@@ -52,6 +52,7 @@ pub mod prove_contracts;
 pub mod prove_contracts_extra;
 pub mod prove_lints;
 pub mod repl;
+pub mod repl_compare;
 pub mod repl_editor;
 pub mod repl_errors;
 pub mod repl_resilience;

@@ -95,6 +95,7 @@ impl Default for WirePrintLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ValueShape {
+    Unit,
     Int64,
     #[serde(rename = "uint64")]
     UInt64,
@@ -270,6 +271,10 @@ pub enum RunnerMessage {
         stderr: String,
         #[serde(default)]
         elapsed_ms: u64,
+        #[serde(default)]
+        build_ms: Option<u64>,
+        #[serde(default)]
+        run_ms: Option<u64>,
     },
     /// Reply to `Ping`.
     Pong { seq: u64 },

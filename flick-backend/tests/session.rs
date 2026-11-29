@@ -139,6 +139,8 @@ fn framed_cbor_protocol_round_trips_all_messages() {
             stdout: "hi\n".into(),
             stderr: String::new(),
             elapsed_ms: 3,
+            build_ms: Some(15),
+            run_ms: Some(3),
         },
         RunnerMessage::Pong { seq: 7 },
         RunnerMessage::Interrupted {
@@ -228,8 +230,8 @@ fn shipped_components_report_expected_session_capabilities_and_still_load() {
     let engine = runtime::engine(None).expect("wasmtime engine");
     for (name, expected) in [
         ("js", SessionCapability::Live),
-        ("go", SessionCapability::None),
-        ("lua", SessionCapability::None),
+        ("go", SessionCapability::Replay),
+        ("lua", SessionCapability::Live),
     ] {
         let pkg_dir = repo.join("backends").join(name).join("package");
         let manifest_bytes = fs::read(pkg_dir.join("backend.json")).expect("backend.json");

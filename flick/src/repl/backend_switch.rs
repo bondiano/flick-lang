@@ -7,7 +7,9 @@ use std::time::Duration;
 use flick_core::repl::{PrintOptions, SearchLimit};
 
 use super::backend_engine::{BackendReplEngine, capability_label};
-use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::compare::{CompareConfig, ComparePlan, run_compare};
+use super::config::ReplayEffectsPolicy;
+use super::engine::{EngineResponse, FixPreview, PhraseTiming, ReplEngine};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::view::{CodeViewKind, CodeViewOptions};
 #[cfg(feature = "vm")]
@@ -34,6 +36,7 @@ pub struct SwitchingReplEngine {
     print_options: PrintOptions,
     max_value_bytes: usize,
     timeout: Option<Duration>,
+    replay_effects: ReplayEffectsPolicy,
     resolver: BackendResolver,
 }
 
@@ -47,6 +50,7 @@ impl SwitchingReplEngine {
             print_options,
             max_value_bytes,
             timeout: None,
+            replay_effects: ReplayEffectsPolicy::Warn,
             resolver,
         }
     }
@@ -64,6 +68,7 @@ impl SwitchingReplEngine {
             print_options,
             max_value_bytes,
             timeout: None,
+            replay_effects: ReplayEffectsPolicy::Warn,
             resolver,
         }
     }
@@ -175,12 +180,43 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().set_timeout(timeout);
     }
 
+    fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
+        self.replay_effects = policy;
+        self.active_mut().set_replay_effects(policy);
+    }
+
+    fn replay_notices(&self) -> &[String] {
+        self.active_ref().replay_notices()
+    }
+
+    fn last_timing(&self) -> Option<PhraseTiming> {
+        self.active_ref().last_timing()
+    }
+
     fn backend_name(&self) -> &str {
         self.active_ref().backend_name()
     }
 
     fn interrupt_note(&self) -> Option<&str> {
         self.active_ref().interrupt_note()
+    }
+
+    fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        self.active_mut().prepare_compare(expr)
+    }
+
+    fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        let config = CompareConfig {
+            print_options: self.print_options,
+            max_value_bytes: self.max_value_bytes,
+            timeout: self.timeout,
+        };
+        let active: &mut dyn ReplEngine = match &mut self.active {
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(vm) => vm.as_mut(),
+            ActiveEngine::Backend(backend) => backend.as_mut(),
+        };
+        run_compare(active, &mut self.resolver, args, &config, &interrupt)
     }
 
     fn switch_backend(&mut self, name: &str) -> EngineResponse {
@@ -211,6 +247,7 @@ impl ReplEngine for SwitchingReplEngine {
                 engine.set_print_options(self.print_options);
                 engine.set_max_value_bytes(self.max_value_bytes);
                 engine.set_timeout(self.timeout);
+                engine.set_replay_effects(self.replay_effects);
                 let _ = self.active_mut().shutdown();
                 self.active = ActiveEngine::Backend(engine);
                 EngineResponse::Output {
@@ -256,8 +293,13 @@ pub fn resolve_cli_backend(
         let found = project::discover(&host, &mut sources, &host.cwd, None)
             .ok()
             .flatten();
-        let (selected, _, _) = Selected::load_target(&host, found.as_ref(), Some(name))
-            .map_err(|diag| diag.message)?;
+        let selected = match Selected::load_target(&host, found.as_ref(), Some(name)) {
+            Ok((selected, _, _)) => selected,
+            Err(_) if found.is_none() && (name == "lua" || name == "flick/lua") => {
+                Selected::load_checkout_lua(&host).map_err(|diag| diag.message)?
+            }
+            Err(diag) => return Err(diag.message),
+        };
         let Some(wasm) = selected.wasm_backend() else {
             return Err(format!(
                 "backend `{name}` is not a WebAssembly backend component"
@@ -269,14 +311,21 @@ pub fn resolve_cli_backend(
         let descriptor = selected
             .descriptor()
             .ok_or_else(|| format!("backend `{name}` descriptor unavailable"))?;
-        let environment = descriptor
-            .environments
-            .into_iter()
-            .next()
-            .unwrap_or(Environment {
-                backend: name.to_owned(),
-                platform: "node".to_owned(),
-            });
+        let environment = if descriptor.identity.id == "flick/lua" {
+            Environment {
+                backend: "lua".to_owned(),
+                platform: "repl".to_owned(),
+            }
+        } else {
+            descriptor
+                .environments
+                .into_iter()
+                .next()
+                .unwrap_or(Environment {
+                    backend: name.to_owned(),
+                    platform: "node".to_owned(),
+                })
+        };
         let project_root = found.as_ref().map(|p| p.root.as_path());
         let engine = BackendReplEngine::open_with_project(
             name,

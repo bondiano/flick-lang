@@ -7,10 +7,11 @@ use std::process::{Command, Stdio};
 use super::{run_repl_piped_args, stderr, stdout};
 
 #[test]
-fn repl_backend_command_reports_vm_and_rejects_component_without_session() {
+fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
     let script = "\
 :backend
 :backend go
+:backend nonexistent
 1 + 2
 :backend vm
 3 + 4
@@ -20,7 +21,7 @@ fn repl_backend_command_reports_vm_and_rejects_component_without_session() {
     assert_eq!(
         out.status.code(),
         Some(1),
-        "expected exit code 1 after `:backend go` error: status={:?}\nstdout={}\nstderr={}",
+        "expected exit code 1 after unavailable `:backend` errors: status={:?}\nstdout={}\nstderr={}",
         out.status,
         stdout(&out),
         stderr(&out)
@@ -28,9 +29,12 @@ fn repl_backend_command_reports_vm_and_rejects_component_without_session() {
     let out_text = stdout(&out);
     let err_text = stderr(&out);
     assert!(
-        err_text.contains("flick/go")
-            && err_text.contains("does not support interactive REPL sessions"),
-        "expected clean rejection for `:backend go` without session export, got stderr:\n{err_text}"
+        err_text.contains("failed to spawn session runner `go`"),
+        "expected clean runner spawn failure for `:backend go` with empty PATH, got stderr:\n{err_text}"
+    );
+    assert!(
+        err_text.contains("nonexistent"),
+        "expected clean rejection for unknown `:backend nonexistent`, got stderr:\n{err_text}"
     );
     let lines: Vec<&str> = out_text.lines().collect();
     assert_eq!(

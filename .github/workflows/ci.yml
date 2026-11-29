@@ -403,6 +403,8 @@ jobs:
         run: just lua-run
       - if: steps.lua.outputs.changed == 'true'
         run: pnpm install --frozen-lockfile && just kernel-lua
+      - if: steps.lua.outputs.changed == 'true'
+        run: just lua-repl
 
   # the reference model of λFlick (flick-model) against tests/run/model.txt,
   # every pass fixture and docs example, the counted Host/FFI bridge suites,

@@ -2,8 +2,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::{Name, Program};
+use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
+use flick_core::types::Type;
 
-use super::format::{describe_cause, extract_unhandled_effect, is_interrupt_cause, render_value};
+use super::format::{
+    describe_cause, extract_unhandled_effect, extract_value, is_interrupt_cause, render_value,
+};
 use super::{EvalOutcome, VmSession};
 use crate::tier0::{Error, ExecutionReport, ProgramOutcome};
 
@@ -175,5 +179,19 @@ impl VmSession {
                 let _ = self.heap.drop_value(val);
             }
         }
+    }
+
+    /// Extracts an engine-independent [`PrintableValue`] for an already
+    /// initialized persistent global (such as a committed `let!` binder)
+    /// without re-evaluating anything.
+    pub fn extract_global_printable(
+        &self,
+        name: &Name,
+        ty: Option<&Type>,
+        ctx: &TypePrintContext,
+        limits: &PrintLimits,
+    ) -> Option<PrintableValue> {
+        let value = self.persistent.globals.get(name)?;
+        extract_value(&self.heap, value, ty, ctx, limits).ok()
     }
 }

@@ -53,7 +53,7 @@ const CHUNKS: &str = "chunks.txt";
 /// The Lua kernel's own chunks, in the order they load, under
 /// `_flick/lua-kernel/`: no module's chunk is there, or at the test entry,
 /// as no module's name has a `-`.
-const KERNEL_CHUNKS: &[(&str, &str)] = &[
+pub(crate) const KERNEL_CHUNKS: &[(&str, &str)] = &[
     ("core", include_str!("../../kernel/core.lua")),
     ("strings", include_str!("../../kernel/strings.lua")),
     ("lists", include_str!("../../kernel/lists.lua")),
@@ -70,7 +70,7 @@ const RUNNER: (&str, &str) = ("runner", include_str!("../../kernel/runner.lua"))
 pub(crate) const TEST_ENTRY: &str = "_flick/run-tests.lua";
 
 /// The path of the kernel chunk `name`.
-fn kernel_path(name: &str) -> String {
+pub(crate) fn kernel_path(name: &str) -> String {
     format!("{BUILTINS}/lua-kernel/{name}.lua")
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn artifact_id(path: &str) -> String {
     format!("lua:{path}")
 }
 
-fn artifact(path: String, kind: ArtifactKind, text: String) -> Artifact {
+pub(crate) fn artifact(path: String, kind: ArtifactKind, text: String) -> Artifact {
     Artifact {
         id: artifact_id(&path),
         path,
@@ -222,7 +222,7 @@ impl Plan<'_> {
 }
 
 /// `local _, ns = ...` and `local K = ns.k`.
-fn kernel_prologue(span: Span) -> Vec<Stmt> {
+pub(crate) fn kernel_prologue(span: Span) -> Vec<Stmt> {
     let (ns, k) = (
         Name::new(NAMESPACE.to_owned()),
         Name::new(KERNEL.to_owned()),
@@ -235,7 +235,7 @@ fn kernel_prologue(span: Span) -> Vec<Stmt> {
 }
 
 /// The kernel's prologue, `local M = {}` and `ns["App"] = M`.
-fn prologue(module: &str, span: Span) -> Vec<Stmt> {
+pub(crate) fn prologue(module: &str, span: Span) -> Vec<Stmt> {
     let (ns, m) = (
         Name::new(NAMESPACE.to_owned()),
         Name::new(MODULE.to_owned()),

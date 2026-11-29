@@ -44,6 +44,38 @@ impl FromStr for EditModeKind {
     }
 }
 
+/// Policy when a `replay`-mode backend must re-execute a prior non-serializable `let!`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayEffectsPolicy {
+    #[default]
+    Warn,
+    Refuse,
+}
+
+impl fmt::Display for ReplayEffectsPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Warn => f.write_str("warn"),
+            Self::Refuse => f.write_str("refuse"),
+        }
+    }
+}
+
+impl FromStr for ReplayEffectsPolicy {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "warn" => Ok(Self::Warn),
+            "refuse" => Ok(Self::Refuse),
+            other => Err(format!(
+                "invalid replay-effects `{other}`: expected `warn` or `refuse`"
+            )),
+        }
+    }
+}
+
 /// Persistent user preferences for `flick repl`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -133,6 +165,7 @@ pub struct SessionSettings {
     pub print_width: Option<usize>,
     pub max_value_bytes: usize,
     pub timeout: Option<Duration>,
+    pub replay_effects: ReplayEffectsPolicy,
 }
 
 impl SessionSettings {
@@ -144,6 +177,7 @@ impl SessionSettings {
             print_width: None,
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
             timeout,
+            replay_effects: ReplayEffectsPolicy::Warn,
         }
     }
 
@@ -171,8 +205,8 @@ impl SessionSettings {
             None => "off".to_owned(),
         };
         format!(
-            "editmode = {}\nprint-depth = {}\nprint-width = {width}\ntimeout = {timeout}",
-            self.config.edit_mode, self.print_depth
+            "editmode = {}\nprint-depth = {}\nprint-width = {width}\ntimeout = {timeout}\nreplay-effects = {}",
+            self.config.edit_mode, self.print_depth, self.replay_effects
         )
     }
 }
@@ -313,8 +347,25 @@ pub fn apply_set_session(
             Err(msg) => SetOutcome::Error(msg),
         },
         ["timeout", ..] => SetOutcome::Error("usage: :set timeout <duration|off>".to_owned()),
+        ["replay-effects"] => SetOutcome::Ok {
+            message: format!("replay-effects = {}", settings.replay_effects),
+            changed_mode: None,
+        },
+        ["replay-effects", value] => match ReplayEffectsPolicy::from_str(value) {
+            Ok(policy) => {
+                settings.replay_effects = policy;
+                SetOutcome::Ok {
+                    message: format!("replay-effects = {policy}"),
+                    changed_mode: None,
+                }
+            }
+            Err(msg) => SetOutcome::Error(msg),
+        },
+        ["replay-effects", ..] => {
+            SetOutcome::Error("usage: :set replay-effects <warn|refuse>".to_owned())
+        }
         [other, ..] => SetOutcome::Error(format!(
-            "unknown option `{other}` (supported: `editmode`, `print-depth`, `print-width`, `timeout`)"
+            "unknown option `{other}` (supported: `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`)"
         )),
     }
 }
@@ -488,5 +539,25 @@ mod tests {
             }
         );
         assert_eq!(settings.timeout, None);
+        assert_eq!(
+            apply_set_session("replay-effects refuse", &mut settings, None),
+            SetOutcome::Ok {
+                message: "replay-effects = refuse".to_owned(),
+                changed_mode: None,
+            }
+        );
+        assert_eq!(settings.replay_effects, super::ReplayEffectsPolicy::Refuse);
+        assert_eq!(
+            apply_set_session("replay-effects warn", &mut settings, None),
+            SetOutcome::Ok {
+                message: "replay-effects = warn".to_owned(),
+                changed_mode: None,
+            }
+        );
+        assert_eq!(settings.replay_effects, super::ReplayEffectsPolicy::Warn);
+        assert!(matches!(
+            apply_set_session("replay-effects ignore", &mut settings, None),
+            SetOutcome::Error(msg) if msg.contains("warn") && msg.contains("refuse")
+        ));
     }
 }

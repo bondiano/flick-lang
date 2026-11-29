@@ -9,6 +9,7 @@ use flick_core::project::Compilation;
 use flick_core::repl::{Accepted, AcceptedHandle, AcceptedProvide, HandlerStyle, TypePrintContext};
 use flick_core::types::{Elem, Row, Type, show_type};
 
+use super::compare::history::{LetBangBinder, let_bang_binders_from_accepted};
 use super::engine::EngineResponse;
 
 /// Execution parameters extracted from a checked REPL phrase (`eval`, `:handle`, or `:provide`).
@@ -27,6 +28,8 @@ pub(super) struct PhraseExec<'a> {
     pub action: Option<String>,
     pub extra_options: Vec<OptionValue>,
     pub declaration_label: Option<String>,
+    pub all_effects: Vec<String>,
+    pub let_bang_binders: Vec<LetBangBinder>,
 }
 
 pub(super) fn exec_for_eval<'a>(accepted: Accepted<'_>, user_input: &'a str) -> PhraseExec<'a> {
@@ -39,6 +42,9 @@ pub(super) fn exec_for_eval<'a>(accepted: Accepted<'_>, user_input: &'a str) -> 
         .map(|e| e.entity.name.clone())
         .collect();
     let mut extra_options = Vec::new();
+    let let_bang_binders = accepted.let_bang.as_ref().map_or_else(Vec::new, |plan| {
+        let_bang_binders_from_accepted(&accepted, &plan.binders)
+    });
     let (kind, entry, action) = if let Some(plan) = &accepted.let_bang {
         extra_options.push(OptionValue {
             key: "session.let_bang_binders".to_owned(),
@@ -84,6 +90,8 @@ pub(super) fn exec_for_eval<'a>(accepted: Accepted<'_>, user_input: &'a str) -> 
         action,
         extra_options,
         declaration_label: None,
+        all_effects: accepted.all_effects,
+        let_bang_binders,
     }
 }
 
@@ -109,6 +117,8 @@ pub(super) fn exec_for_handle<'a>(
         action: Some(action.to_owned()),
         extra_options: Vec::new(),
         declaration_label: Some(label),
+        all_effects: Vec::new(),
+        let_bang_binders: Vec::new(),
     }
 }
 
@@ -134,6 +144,8 @@ pub(super) fn exec_for_provide<'a>(
         action: Some("install_layer".to_owned()),
         extra_options: Vec::new(),
         declaration_label: Some(label),
+        all_effects: Vec::new(),
+        let_bang_binders: Vec::new(),
     }
 }
 
@@ -193,6 +205,7 @@ fn type_to_shape(ty: &Type, ctx: &TypePrintContext, depth: usize) -> ValueShape 
             return ValueShape::Task;
         }
         match name.as_str() {
+            "Unit" => return ValueShape::Unit,
             "Int64" => return ValueShape::Int64,
             "UInt64" => return ValueShape::UInt64,
             "BigInt" => return ValueShape::BigInt,

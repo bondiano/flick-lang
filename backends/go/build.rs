@@ -11,7 +11,8 @@ fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
     go_runtime(&output)?;
-    go_packages(&output)
+    go_packages(&output)?;
+    go_bindings(&output)
 }
 
 /// `go_runtime.rs`: the files of the go target's runtime, the package
@@ -114,4 +115,51 @@ fn list(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// `go_bindings.rs`: every `packages/*/src/go/*.txt` binding table, sorted
+/// deterministically so `session` emission can resolve stdlib Go bindings
+/// without host input callbacks.
+fn go_bindings(output: &Path) -> io::Result<()> {
+    let root = Path::new("../../packages");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let pkg = entry?.path();
+        let go_dir = pkg.join("src/go");
+        if !go_dir.is_dir() {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", go_dir.display());
+        let pkg_name = pkg
+            .file_name()
+            .expect("package dir name")
+            .to_string_lossy()
+            .into_owned();
+        for file in fs::read_dir(&go_dir)? {
+            let path = file?.path();
+            if path.is_file() && path.extension().is_some_and(|e| e == "txt") {
+                let name = path
+                    .file_name()
+                    .expect("table file name")
+                    .to_string_lossy()
+                    .into_owned();
+                entries.push((format!("{pkg_name}/{name}"), path));
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::from("&[\n");
+    for (label, path) in entries {
+        let canon = fs::canonicalize(&path)?;
+        println!("cargo:rerun-if-changed={}", path.display());
+        writeln!(
+            out,
+            "    ({label:?}, include_str!({:?})),",
+            canon.display().to_string()
+        )
+        .expect("writing to a String");
+    }
+    out.push_str("]\n");
+    fs::write(output.join("go_bindings.rs"), out)
 }

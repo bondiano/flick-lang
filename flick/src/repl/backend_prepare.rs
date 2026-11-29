@@ -10,14 +10,81 @@ use std::os::unix::fs::symlink;
 use std::os::windows::fs::symlink_dir;
 use std::path::{Path, PathBuf};
 
-use flick_backend::OptionValue;
+use flick_backend::{Descriptor, Diagnostic as BackendDiagnostic, Environment, OptionValue};
 use flick_core::build;
 use flick_core::ir;
-use flick_core::project::Compilation;
+use flick_core::project::{Compilation, TargetOverride};
+use flick_core::repl::Session;
 use flick_core::source::{FileId, SourceMap};
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Pat, Program, Stmt};
 
+use crate::backends::options;
 use crate::toolchain;
+
+/// Builds a typechecking [`Session`] configured with the backend descriptor's
+/// tags, axes, and session environment (e.g. `lua/repl` with `lua` + dialect
+/// tags active while keeping host tags like `wow-retail` / `love` in vocabulary
+/// so `#663` `@when` checks reject host-only uses cleanly).
+pub(super) fn session_for_backend(
+    descriptor: &Descriptor,
+    environment: Environment,
+    opt_values: &[OptionValue],
+) -> Session {
+    let mut tags = options::descriptor_tags(descriptor);
+    if !tags.matches_name(&environment.backend) {
+        return Session::with_target(environment.backend);
+    }
+    if tags
+        .environments
+        .first()
+        .is_none_or(|(b, p)| b != &environment.backend || p != &environment.platform)
+    {
+        tags.environments
+            .retain(|(b, p)| b != &environment.backend || p != &environment.platform);
+        tags.environments
+            .insert(0, (environment.backend.clone(), environment.platform));
+    }
+    let mut opt_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for opt in opt_values {
+        opt_map
+            .entry(opt.key.clone())
+            .or_default()
+            .push(opt.value.clone());
+    }
+    let rt = (environment.backend == "js").then_some(true);
+    let target = TargetOverride {
+        target: Some(tags.short.clone()),
+        target_overridden: true,
+        backend: Some(tags),
+        options: opt_map,
+        rt,
+        skip_backend_check_target: true,
+        ..TargetOverride::default()
+    };
+    Session::with_target_override(target)
+}
+
+/// Formats backend-component refusal diagnostics for user-visible REPL errors.
+pub(super) fn format_backend_diagnostics(diagnostics: &[BackendDiagnostic]) -> String {
+    if diagnostics.is_empty() {
+        return "backend rejected the phrase without diagnostics".to_owned();
+    }
+    let mut out = String::new();
+    for (idx, diag) in diagnostics.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str("error[FLICK-");
+        out.push_str(&diag.code);
+        out.push_str("]: ");
+        out.push_str(&diag.message);
+        for note in &diag.notes {
+            out.push_str("\n  note: ");
+            out.push_str(note);
+        }
+    }
+    out
+}
 
 /// Result of preparing one REPL phrase's IR bundle and source-map options.
 pub(super) struct PreparedPhrase {
@@ -25,8 +92,9 @@ pub(super) struct PreparedPhrase {
     pub extra_options: Vec<OptionValue>,
 }
 
-/// Builds a [`Program`] containing the phrase's compiled modules plus any
-/// transitively referenced built-in modules not already emitted in this session.
+/// Builds a [`Program`] containing the phrase's compiled modules (plus any
+/// retained prior own modules in `replay` mode) and any transitively referenced
+/// built-in modules not already emitted in this session.
 pub(super) fn build_phrase_program(
     sources: &SourceMap,
     compilation: &Compilation,
@@ -34,6 +102,7 @@ pub(super) fn build_phrase_program(
     phrase_id: u32,
     user_input: &str,
     emitted_builtins: &BTreeSet<String>,
+    extra_own_modules: &[Module],
 ) -> PreparedPhrase {
     let builtins = build::builtin_bundle_of(false);
     let builtin_index: BTreeMap<&str, usize> = builtins
@@ -48,7 +117,13 @@ pub(super) fn build_phrase_program(
         .iter()
         .map(|m| (*m.ir).clone())
         .collect();
-    let own_names: BTreeSet<String> = own_modules.iter().map(|m| m.name.clone()).collect();
+    let mut own_names: BTreeSet<String> = own_modules.iter().map(|m| m.name.clone()).collect();
+    for extra in extra_own_modules {
+        if own_names.insert(extra.name.clone()) {
+            own_modules.push(extra.clone());
+        }
+    }
+    own_modules.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut needed: BTreeSet<String> = BTreeSet::new();
     let mut queue: Vec<String> = Vec::new();
@@ -87,7 +162,12 @@ pub(super) fn build_phrase_program(
     }
     builtin_modules.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let extra_options = phrase_source_options(sources, phrase_module, phrase_id, user_input);
+    let mut extra_options = phrase_source_options(sources, phrase_module, phrase_id, user_input);
+    let own_csv: Vec<&str> = own_names.iter().map(String::as_str).collect();
+    extra_options.push(OptionValue {
+        key: "session.own_modules".to_owned(),
+        value: own_csv.join(","),
+    });
     own_modules.extend(builtin_modules);
 
     let program = Program::new(

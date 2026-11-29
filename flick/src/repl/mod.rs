@@ -2,20 +2,27 @@
 //! `--eval` runner, and shared command dispatch.
 
 pub mod backend_engine;
+mod backend_engine_trait;
 mod backend_prepare;
+mod backend_replay;
 pub mod backend_session;
 pub mod backend_switch;
 mod backend_types;
+pub mod compare;
 pub mod config;
 #[cfg(test)]
 mod conformance_tests;
 mod dispatch;
 pub mod editor;
 pub mod engine;
+#[cfg(all(test, feature = "wasm-backends"))]
+mod go_conformance_tests;
 pub mod highlighter;
 pub mod history;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod js_conformance_tests;
+#[cfg(all(test, feature = "lua-repl-tests"))]
+mod lua_conformance_tests;
 pub mod output;
 pub mod validator;
 pub mod view;
@@ -26,9 +33,13 @@ mod view_highlight;
 mod view_tests;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
+#[cfg(feature = "vm")]
+mod vm_engine_compare;
 mod vm_errors;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
+#[cfg(any(feature = "vm", test))]
+mod worker_loop;
 
 use std::io::{self, BufRead, Write};
 use std::mem;
@@ -132,6 +143,7 @@ impl DispatchState {
         engine.set_print_options(self.settings.print_options(self.color));
         engine.set_max_value_bytes(self.settings.max_value_bytes);
         engine.set_timeout(self.settings.timeout);
+        engine.set_replay_effects(self.settings.replay_effects);
     }
 }
 
