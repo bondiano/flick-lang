@@ -1,17 +1,29 @@
 // Checked duration conversions and arithmetic over the own runtime's value.
 import { GT, LT, err, none, ok, some, type Option, type Result } from "../../core/data.ts";
 import {
-  Duration, durationDays, durationHours, durationInfinity,
-  durationWeeks, durationFormat, durationCompare, exactNanos,
+  type Duration,
+  divideTiesAwayFromZero,
+  durationCompare,
+  durationDays,
+  durationFormat,
+  durationHours,
+  durationInfinity,
+  durationIsFinite,
+  durationWeeks,
+  durationZero,
+  exactNanos,
+  fromMillis,
+  fromNanos,
+  nanosToUnit,
+  roundTiesAwayFromZero,
 } from "../duration.ts";
 import { tag } from "../../tags.ts";
 
 interface DurationError { readonly _tag: string; readonly _0: string }
 type Checked = Result<Duration, DurationError>;
 const error = (message: string): Checked => err({ _tag: tag("Duration.DurationError.DurationError"), _0: message });
-const finite = (duration: Duration): boolean => Number.isFinite(duration.millis);
+const finite = durationIsFinite;
 const nanos = exactNanos;
-const fromNanos = (value: bigint): Duration => new Duration(Number(value) / 1_000_000, value);
 
 export const flickHours = durationHours;
 export const flickDays = durationDays;
@@ -32,13 +44,15 @@ export const flickFromInput = (text: string): Checked => {
   const value = Number(match[1]);
   if (value < 0) return error(`from_input ${JSON.stringify(text)}: the result is negative`);
   const millis = value * unit;
-  return Number.isFinite(millis) ? ok(new Duration(millis)) : error(`not a duration: ${JSON.stringify(text)}`);
+  return Number.isFinite(millis) ? ok(fromMillis(millis)) : error(`not a duration: ${JSON.stringify(text)}`);
 };
 
-export const isZero = (d: Duration): boolean => d.millis === 0;
-export const isPositive = (d: Duration): boolean => d.millis > 0;
-const convert = (divisor: number) => (duration: Duration): Option<number> =>
-  finite(duration) ? some(duration.millis / divisor) : none;
+export const isZero = (d: Duration): boolean => (d.nanos !== undefined ? d.nanos === 0n : d.millis === 0);
+export const isPositive = (d: Duration): boolean => (d.nanos !== undefined ? d.nanos > 0n : d.millis > 0);
+const convert = (divisor: number) => (duration: Duration): Option<number> => {
+  if (!finite(duration)) return none;
+  return some(duration.nanos !== undefined ? nanosToUnit(duration.nanos, divisor * 1_000_000) : duration.millis / divisor);
+};
 export const flickToSeconds = convert(1000);
 export const flickToMinutes = convert(60_000);
 export const flickToHours = convert(3_600_000);
@@ -77,18 +91,45 @@ export const flickMatchPair = <A>(that: Duration, options: MatchPair<A>) => (sel
     : self.nanos !== undefined || that.nanos !== undefined
       ? options.onNanos(nanos(self))(nanos(that)) : options.onMillis(self.millis)(that.millis);
 export const flickSubtract = (that: Duration) => (self: Duration): Checked => {
-  if (durationCompare(self, that) === LT) return error("subtract: the result is negative");
-  return self.nanos !== undefined || that.nanos !== undefined
-    ? ok(fromNanos(nanos(self) - nanos(that))) : ok(new Duration(self.millis - that.millis));
+  if (!finite(self) || !finite(that)) {
+    if (!finite(self)) return ok(!finite(that) ? durationZero : durationInfinity);
+    return error("subtract: the result is negative");
+  }
+  if (self.nanos !== undefined || that.nanos !== undefined) {
+    const diff = nanos(self) - nanos(that);
+    return diff < 0n ? error("subtract: the result is negative") : ok(fromNanos(diff));
+  }
+  const diff = self.millis - that.millis;
+  return diff < 0 ? error("subtract: the result is negative") : ok(fromMillis(diff));
 };
 export const flickTimes = (factor: number) => (self: Duration): Checked => {
   if (Number.isNaN(factor) || factor < 0) return error(`times: ${factor} is negative or NaN`);
-  if (!finite(self) || factor === Infinity) return ok(durationInfinity);
-  return ok(new Duration(self.millis * factor));
+  if (!finite(self)) return ok(factor === 0 ? durationZero : durationInfinity);
+  if (self.nanos !== undefined) {
+    if (Number.isInteger(factor)) return ok(fromNanos(self.nanos * BigInt(factor)));
+    const nanosNumber = Number(self.nanos);
+    const scaled = nanosNumber * factor;
+    if (!Number.isFinite(factor) || (Number.isSafeInteger(nanosNumber) && Math.abs(scaled) <= Number.MAX_SAFE_INTEGER)) {
+      return ok(Number.isFinite(scaled) ? fromNanos(roundTiesAwayFromZero(scaled)) : fromMillis(scaled));
+    }
+    let numerator = factor;
+    let denominator = 1n;
+    while (!Number.isInteger(numerator)) {
+      numerator *= 2;
+      denominator *= 2n;
+    }
+    return ok(fromNanos(divideTiesAwayFromZero(self.nanos * BigInt(numerator), denominator)));
+  }
+  return ok(fromMillis(self.millis * factor));
 };
 export const flickDivide = (divisor: number) => (self: Duration): Checked => {
   if (!Number.isFinite(divisor) || divisor <= 0) return error(`divide: cannot divide by ${divisor}`);
-  return ok(new Duration(self.millis / divisor));
+  if (!finite(self)) return ok(durationInfinity);
+  if (self.nanos !== undefined) {
+    if (!Number.isInteger(divisor)) return error(`divide: cannot divide by ${divisor}`);
+    return ok(fromNanos(self.nanos / BigInt(divisor)));
+  }
+  return ok(fromMillis(self.millis / divisor));
 };
 export const min = (that: Duration) => (self: Duration): Duration => durationCompare(self, that) !== GT ? self : that;
 export const max = (that: Duration) => (self: Duration): Duration => durationCompare(self, that) !== LT ? self : that;

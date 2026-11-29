@@ -396,3 +396,23 @@ fn build_script_generates_only_feature_required_outputs() {
         "stripped implicit packages must only be generated when native-project is off and embedded-std is on"
     );
 }
+
+#[test]
+fn interface_only_builtins_match_full_check() {
+    for stages_by_class in [false, true] {
+        let full = super::builtins_of(stages_by_class);
+        let fast = super::check_builtins_interface_only(stages_by_class);
+        assert_eq!(
+            fast.len(),
+            full.len(),
+            "stages_by_class={stages_by_class}: module count mismatch"
+        );
+        for (a, b) in fast.iter().zip(full.iter()) {
+            assert_eq!(
+                a, b,
+                "stages_by_class={stages_by_class}: interface mismatch for builtin `{}`",
+                b.module
+            );
+        }
+    }
+}

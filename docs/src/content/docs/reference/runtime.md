@@ -368,6 +368,13 @@ schedule` reads in order: `arity 1` calls Effect's data-last form, which
 returns the function of the subject. Records that cross to Effect keep its
 field names (`elapsedSincePrevious`).
 
+On Flick's own runtime (`rt`) without the optional `@flick-lang/effect-ts`
+adapter, adapter-only bindings and any built-in top-level values whose
+initializers reach them are emitted as lazy, tree-shakeable stubs. Build
+validation (`FLICK-P064`) still rejects programs that reach them, and an
+adapter-only stub fails only when its value is used, never when its module
+loads.
+
 ## Go runtime (`flickrt`)
 
 Compiled Go programs import `flick.app/flickrt` (`runtime-go/flickrt/`). On the

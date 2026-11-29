@@ -33,6 +33,7 @@ pub(super) fn compile_with(text: &str, release: bool, labels: Labels) -> super::
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     js(&ir, &options)
 }
@@ -136,6 +137,7 @@ fn on_rt_with_bridge(text: &str, effect_bridge: EffectBridge) -> String {
         rt: true,
         effect_bridge,
         lang: &known,
+        adapter_stubs: None,
     };
     js(&ir, &options).code
 }

@@ -16,9 +16,9 @@ use std::{fs, io};
 
 use tracing::debug;
 
+use super::Typing;
 use super::builtin_sources::CORE;
 use super::env::Builtins;
-use super::{Typing, Watched};
 use crate::clock::{micros, timed};
 use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::iface::Interface;
@@ -26,10 +26,7 @@ use crate::iface::Interface;
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 #[cfg(feature = "native-project")]
 use crate::manifest::target_dependencies_in;
-use crate::plugin::derive::builtin_expansion;
-use crate::resolve::{self, Module};
-use crate::source::SourceMap;
-use crate::syntax;
+use crate::resolve::Module;
 
 /// The files of a package, as `(name, text)`.
 type Files = &'static [(&'static str, &'static str)];
@@ -220,12 +217,41 @@ pub fn builtins_of(stages_by_class: bool) -> &'static [Interface] {
 }
 
 fn check_builtins(stages_by_class: bool) -> Vec<Interface> {
-    check_allowing(
+    #[cfg(target_arch = "wasm32")]
+    {
+        check_builtins_interface_only(stages_by_class)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        check_allowing(
+            builtin_sources(),
+            &ALLOWED,
+            stages_by_class,
+            true,
+            |_, _| {},
+        )
+    }
+}
+
+/// Checks pre-validated built-in modules for their exported interfaces only,
+/// skipping signed value bodies, instance method bodies, proofs, laws and
+/// contracts.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn check_builtins_interface_only(stages_by_class: bool) -> Vec<Interface> {
+    let mut report = |name: &str, mut diagnostics: Vec<Diagnostic>| {
+        diagnostics.retain(|d| !ALLOWED.contains(&d.code));
+        assert!(
+            diagnostics.is_empty(),
+            "built-in module {name} does not check: {diagnostics:?}"
+        );
+    };
+    check_reporting_mode(
         builtin_sources(),
-        &ALLOWED,
+        &mut report,
         stages_by_class,
         true,
-        |_, _| {},
+        true,
+        &mut |_, _| {},
     )
 }
 
@@ -316,95 +342,63 @@ fn check_reporting(
     skip_ir_types: bool,
     each: &mut dyn FnMut(&Module, &Typing),
 ) -> Vec<Interface> {
+    check_reporting_mode(modules, report, stages_by_class, skip_ir_types, false, each)
+}
+
+fn check_reporting_mode(
+    modules: &[(&str, &str)],
+    report: &mut dyn FnMut(&str, Vec<Diagnostic>),
+    stages_by_class: bool,
+    skip_ir_types: bool,
+    interface_only: bool,
+    each: &mut dyn FnMut(&Module, &Typing),
+) -> Vec<Interface> {
     let mut done: Vec<Interface> = Vec::new();
     let mut known = Builtins::default();
+    let mode = if interface_only {
+        super::BuiltinCheckMode::InterfaceOnly
+    } else {
+        super::BuiltinCheckMode::Full
+    };
     for &(name, text) in modules {
-        let mut sources = SourceMap::default();
-        let file = sources.add(format!("<builtin>/{name}.fl"), text);
-        let parse = syntax::parse(text, file);
-        let module_syntax = resolve::module_syntax(&parse.tree, text, file);
-        // the witnesses its `deriving` names, which std's plugin writes
-        let (expansion, derived) = builtin_expansion(text, file, &parse.tree, name, &module_syntax);
-        assert!(
-            derived.is_empty(),
-            "built-in module {name} does not derive: {derived:?}"
-        );
-        let module = Module {
+        let interface = lazy::check_builtin_step(
             name,
-            file,
-            text: expansion.as_ref().map_or(text, |e| &e.text),
-            tree: expansion.as_ref().map_or(&parse.tree, |e| &e.tree),
-            syntax: &module_syntax,
-            generated: expansion.as_ref().map_or(resolve::NO_GENERATED, |e| e.len),
-        };
-        // a facade re-exports the names of the modules before it
-        let imported = |m: &str| done.iter().find(|i| i.module == m).cloned();
-        let (mut interface, mut diagnostics) = resolve::resolve(&module, &imported);
-        diagnostics.extend(parse.diagnostics);
-        // resolving takes the names of a module it has no interface for on
-        // faith, as a project's loader reports that module itself
-        diagnostics.extend(
-            (module_syntax.imports.iter())
-                .filter(|i| !done.iter().any(|d| d.module == i.module))
-                .map(|i| {
-                    let message = format!(
-                        "unknown module `{}`: a built-in module imports only the ones before it",
-                        i.module
-                    );
-                    Diagnostic::error(codes::R003, message, i.span)
-                }),
-        );
-        // the built-in modules are one package
-        let local = |name: &str| modules.iter().any(|(n, _)| *n == name);
-        let options = super::Options {
-            local: &local,
-            limits: super::Limits::default(),
-            no_let_assert: false,
-            thresholds: super::Thresholds::default(),
-            watched: Watched::none(),
-            stages_by_class,
-            foreign_backend: super::ForeignBackendSpec::default_js(),
-            validate_foreign_metadata: true,
-            // every clause, for the selection of each build
-            native_overrides: Some(super::NativeOverrideEnv::builtins()),
-            plugin_attributes: &[],
-        };
-        let (checked, typing, _) = super::run_in(
-            &module,
-            &imported,
+            text,
+            modules,
+            &done,
             &known,
-            options,
-            &mut interface,
-            super::StaticContext {
-                skip_ir_types,
-                ..super::StaticContext::default()
+            stages_by_class,
+            skip_ir_types,
+            !interface_only,
+            mode,
+            super::NativeOverrideEnv::builtins(),
+            &mut |module, typing, mut diagnostics| {
+                if !interface_only {
+                    // a later built-in module is no module here yet, so its name may
+                    // stand for a type of the same name
+                    for d in &mut diagnostics {
+                        let later = (d.code == codes::T001)
+                            .then_some(d.span)
+                            .flatten()
+                            .and_then(|s| text.get(s.range()))
+                            .and_then(|named| named.rsplit_once('.'))
+                            .map(|(qualifier, _)| qualifier)
+                            .filter(|q| {
+                                modules.iter().any(|(n, _)| n == q)
+                                    && !done.iter().any(|i| i.module == *q)
+                            });
+                        if let Some(qualifier) = later {
+                            d.message = format!(
+                                "module `{qualifier}` comes after this one among the built-in modules: a built-in module names only the ones before it"
+                            );
+                            d.fixes.clear();
+                        }
+                    }
+                    report(name, diagnostics);
+                }
+                each(module, typing);
             },
         );
-        diagnostics.extend(checked);
-        if let Some(expansion) = &expansion {
-            expansion.restore(&mut diagnostics, None);
-        }
-        // a later built-in module is no module here yet, so its name may
-        // stand for a type of the same name
-        for d in &mut diagnostics {
-            let later = (d.code == codes::T001)
-                .then_some(d.span)
-                .flatten()
-                .and_then(|s| text.get(s.range()))
-                .and_then(|named| named.rsplit_once('.'))
-                .map(|(qualifier, _)| qualifier)
-                .filter(|q| {
-                    modules.iter().any(|(n, _)| n == q) && !done.iter().any(|i| i.module == *q)
-                });
-            if let Some(qualifier) = later {
-                d.message = format!(
-                    "module `{qualifier}` comes after this one among the built-in modules: a built-in module names only the ones before it"
-                );
-                d.fixes.clear();
-            }
-        }
-        report(name, diagnostics);
-        each(&module, &typing);
         known.add(&interface);
         done.push(interface);
     }
@@ -444,6 +438,11 @@ pub(super) fn builtin_env(stages_by_class: bool) -> &'static Builtins {
         env
     })
 }
+
+#[path = "builtins_lazy.rs"]
+mod lazy;
+
+pub use lazy::check_one_for_lowering;
 
 #[cfg(test)]
 #[path = "builtins_tests.rs"]

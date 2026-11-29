@@ -1,3 +1,11 @@
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum BuiltinCheckMode {
+    #[default]
+    Full,
+    InterfaceOnly,
+    LoweringDefaultJs,
+}
+
 /// An operator whose operand type is checked once inference settles it.
 #[derive(Debug, Clone)]
 struct Operator {
@@ -164,4 +172,5 @@ struct Checker<'a> {
     /// Skip building interned IR types when lowering will not run.
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     skip_ir_types: bool,
+    mode: BuiltinCheckMode,
 }

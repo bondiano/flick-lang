@@ -8,7 +8,7 @@ pub mod ts;
 pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, order, tail};
 #[cfg(feature = "component")]
 pub use js::{ModuleFormat, js_with_format};
-pub use js::{direct_methods, exported_worker, js, relative};
+pub use js::{collect_adapter_stubs, direct_methods, exported_worker, js, relative};
 #[cfg(feature = "component")]
 pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
@@ -70,6 +70,9 @@ pub struct Options<'a> {
     pub effect_bridge: EffectBridge,
     /// The program's lang items, the built-in entities the code knows.
     pub lang: &'a Known<'a>,
+    /// Precomputed `(module, item) -> message` map for adapter-only stubs across
+    /// the program when `rt` runs without `@flick-lang/effect-ts`.
+    pub adapter_stubs: Option<&'a HashMap<(String, String), String>>,
 }
 
 impl Options<'_> {

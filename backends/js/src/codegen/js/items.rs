@@ -74,13 +74,16 @@ impl<'d> Gen<'_, 'd> {
             ItemKind::Value {
                 name, dicts, body, ..
             } => {
-                let target = Target {
-                    callee: Callee::Global(format!("{}.{name}", self.module)),
-                    dicts: dicts.clone(),
+                let value = if let Some(stub) = self.adapter_value_stub(name, dicts, body) {
+                    stub
+                } else {
+                    let target = Target {
+                        callee: Callee::Global(format!("{}.{name}", self.module)),
+                        dicts: dicts.clone(),
+                    };
+                    let (stmts, value) = self.block(|g| g.function(dicts, body, Some(target)));
+                    self.labelled(name, self.scoped(&stmts, value))
                 };
-                let (stmts, value) = self.block(|g| g.function(dicts, body, Some(target)));
-                let value = self.scoped(&stmts, value);
-                let value = self.labelled(name, value);
                 let id = names::ident(name);
                 // the source map names `id` by `name` where it is defined
                 let mark = mark!(self, item.span);

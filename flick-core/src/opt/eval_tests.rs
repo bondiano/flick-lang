@@ -70,6 +70,7 @@ fn emit_js_with_config(
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     (js(&ir, &options).code, counters)
 }
@@ -284,6 +285,7 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     let output = js(&ir, &options);
     assert!(

@@ -217,6 +217,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         error_rows: None,
         unfolding: Vec::new(),
         skip_ir_types: true,
+        mode: super::BuiltinCheckMode::Full,
     }
 }
 

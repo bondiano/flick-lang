@@ -105,6 +105,32 @@ impl<'a> Checker<'a> {
         self.declare_checks(&decls);
         self.declare_invariants(&decls);
         self.collect(&decls);
+        if self.mode == super::BuiltinCheckMode::InterfaceOnly {
+            for item in &mut self.top.items {
+                if item.scheme.is_some() {
+                    item.state = State::Done;
+                }
+            }
+            for i in 0..self.top.items.len() {
+                self.check_item(i);
+            }
+            self.makers(&decls);
+            self.servers(&decls);
+            return;
+        }
+        let skip_native = self.mode == super::BuiltinCheckMode::LoweringDefaultJs;
+        if skip_native {
+            for i in 0..self.top.items.len() {
+                let (decl, scheme) = (self.top.items[i].decl, self.top.items[i].scheme.clone());
+                if decl.kind == K::LetDecl
+                    && scheme.is_some()
+                    && decl.nodes().any(|n| n.kind == K::NativeOverride)
+                    && self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s))
+                {
+                    self.top.items[i].state = State::Done;
+                }
+            }
+        }
         for i in 0..self.top.items.len() {
             self.check_item(i);
         }
@@ -117,7 +143,10 @@ impl<'a> Checker<'a> {
                 } else {
                     self.check_foreign_meta_words(decl);
                 }
-            } else if decl.kind == K::LetDecl && decl.nodes().any(|n| n.kind == K::NativeOverride) {
+            } else if decl.kind == K::LetDecl
+                && decl.nodes().any(|n| n.kind == K::NativeOverride)
+                && !(skip_native && scheme.is_some())
+            {
                 self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s));
             }
         }
@@ -371,7 +400,9 @@ impl<'a> Checker<'a> {
         }
         let members: Vec<usize> = match self.top.items[i].group {
             Some(g) => (0..self.top.items.len())
-                .filter(|&j| self.top.items[j].group == Some(g))
+                .filter(|&j| {
+                    self.top.items[j].group == Some(g) && self.top.items[j].state == State::Waiting
+                })
                 .collect(),
             None => vec![i],
         };

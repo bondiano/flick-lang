@@ -136,9 +136,9 @@ pub(crate) use builtins::check_sources;
 #[cfg(feature = "native-project")]
 pub use builtins::read_package;
 pub use builtins::{
-    ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, has_implicit_packages,
-    implicit_go_bindings, implicit_package_of, implicit_target_dependencies, install_builtins,
-    set_implicit_packages, try_builtins,
+    ImplicitPackage, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
+    has_implicit_packages, implicit_go_bindings, implicit_package_of, implicit_target_dependencies,
+    install_builtins, set_implicit_packages, try_builtins,
 };
 pub use class_members::class_defaults;
 pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
@@ -413,6 +413,7 @@ fn checker_in<'a>(
         error_rows: None,
         unfolding: Vec::new(),
         skip_ir_types: context.skip_ir_types,
+        mode: BuiltinCheckMode::Full,
     }
 }
 
@@ -425,7 +426,28 @@ fn run_in(
     interface: &mut Interface,
     context: StaticContext<'_>,
 ) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
+    run_in_mode(
+        module,
+        imported,
+        builtins,
+        options,
+        interface,
+        context,
+        BuiltinCheckMode::Full,
+    )
+}
+
+fn run_in_mode(
+    module: &Module,
+    imported: &dyn Fn(&str) -> Option<Interface>,
+    builtins: &Builtins,
+    options: Options,
+    interface: &mut Interface,
+    context: StaticContext<'_>,
+    mode: BuiltinCheckMode,
+) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     let mut checker = checker_in(module, imported, builtins, options, context);
+    checker.mode = mode;
     checker
         .classes
         .local
@@ -433,6 +455,21 @@ fn run_in(
     let static_parameters = checker.prepare_static_parameters(module);
     let static_results = checker.prepare_static_applications(module);
     checker.module(module.tree);
+    if checker.mode == BuiltinCheckMode::InterfaceOnly {
+        checker.populate_own_variances();
+        checker.fill(interface);
+        checker.finish_static_module(
+            module,
+            imported,
+            interface,
+            static_parameters,
+            &static_results,
+        );
+        if let Ok(support) = checker.collect_support_types(interface) {
+            interface.support_types = support;
+        }
+        return (checker.diagnostics, Typing::default(), Vec::new());
+    }
     for export in &interface.exports {
         if export.entity.module == module.name
             && export.entity.namespace == Namespace::Value

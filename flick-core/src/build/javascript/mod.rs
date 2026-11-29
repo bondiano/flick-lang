@@ -32,6 +32,8 @@ use crate::source::SourceMap;
 use crate::types::NativeOverrideEnv;
 use crate::{ir, types};
 #[cfg(feature = "native-js")]
+use flick_backend_js::codegen::collect_adapter_stubs;
+#[cfg(feature = "native-js")]
 use flick_backend_support::opt::eval::ReviewedPrimitives;
 
 #[cfg(feature = "native-project")]
@@ -47,6 +49,7 @@ use runner::entry_runners;
 /// The output of a compilation, and what it could not write: exports
 /// without a TypeScript form under `--emit-dts`.
 #[cfg(feature = "native-js")]
+#[allow(clippy::too_many_lines)]
 pub fn emit(
     compilation: &Compilation,
     sources: &SourceMap,
@@ -101,6 +104,14 @@ pub fn emit(
     // each module gets its own as the build writes it (see `typed_options`)
     #[cfg(not(target_arch = "wasm32"))]
     let untyped = BTreeMap::new();
+    let effect_bridge =
+        bridge_select::select(compilation, settings.effect_bridge, settings.runners);
+    let adapter_stubs = collect_adapter_stubs(
+        builtin_modules_of(by_class),
+        &resolved,
+        by_class,
+        effect_bridge,
+    );
     let options = Options {
         builtins: &builtin_names,
         paths: None,
@@ -115,8 +126,9 @@ pub fn emit(
         direct: &direct,
         labels: settings.extras.labels,
         rt: settings.backend == Backend::Rt,
-        effect_bridge: bridge_select::select(compilation, settings.effect_bridge, settings.runners),
+        effect_bridge,
         lang: &known,
+        adapter_stubs: Some(&adapter_stubs),
     };
     let primitives = settings
         .release
