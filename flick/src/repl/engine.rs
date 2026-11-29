@@ -5,6 +5,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use flick_core::repl::PrintOptions;
 
 /// Structured outcome returned by a [`ReplEngine`] for one command or phrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +79,23 @@ pub trait ReplEngine {
     fn doc_of(&mut self, name: &str) -> EngineResponse;
 
     /// Computes a safe-fix preview for the most recent failed phrase (`:fix` / `:fix!`).
-    fn prepare_fix(&self) -> FixPreview;
+    fn prepare_fix(&self) -> FixPreview {
+        FixPreview::NothingToFix
+    }
+
+    /// Updates value pretty-printing options (width, depth, color).
+    fn set_print_options(&mut self, _options: PrintOptions) {}
+
+    /// Updates the maximum byte length for one formatted REPL value.
+    fn set_max_value_bytes(&mut self, _max_bytes: usize) {}
+
+    /// Updates the per-phrase evaluation timeout (`None` disables timeouts).
+    fn set_timeout(&mut self, _timeout: Option<Duration>) {}
+
+    /// Optional diagnostic detail for the most recent [`EngineResponse::Interrupted`].
+    fn interrupt_note(&self) -> Option<&str> {
+        None
+    }
 
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;

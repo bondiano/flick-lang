@@ -25,9 +25,14 @@ pub(super) fn stderr(out: &Output) -> String {
 }
 
 pub(super) fn run_repl_piped(input: &str) -> Output {
+    run_repl_piped_args(&[], input)
+}
+
+pub(super) fn run_repl_piped_args(args: &[&str], input: &str) -> Output {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
-        .args(["repl"])
+        .arg("repl")
+        .args(args)
         .current_dir(&repo)
         .env("PATH", "")
         .stdin(Stdio::piped())
@@ -81,10 +86,11 @@ service Cfg =
 Cfg.port ()
 :quit
 ";
-    let out = run_repl_piped(script);
-    assert!(
-        out.status.success(),
-        "repl failed: status={:?}\nstdout={}\nstderr={}",
+    let out = run_repl_piped_args(&["--keep-going"], script);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 after unhandled effect under --keep-going: status={:?}\nstdout={}\nstderr={}",
         out.status,
         stdout(&out),
         stderr(&out)
@@ -114,10 +120,11 @@ task { Fail.fail (Boom \"oops\") }
 10 + 20
 :quit
 ";
-    let out = run_repl_piped(script);
-    assert!(
-        out.status.success(),
-        "repl failed: status={:?}\nstdout={}\nstderr={}",
+    let out = run_repl_piped_args(&["--keep-going"], script);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 after unhandled effect under --keep-going: status={:?}\nstdout={}\nstderr={}",
         out.status,
         stdout(&out),
         stderr(&out)
@@ -315,10 +322,11 @@ f ()
 let! () = Platform.stdout_line \"done\"
 :quit
 ";
-    let out = run_repl_piped(script);
-    assert!(
-        out.status.success(),
-        "repl failed: status={:?}\nstdout={}\nstderr={}",
+    let out = run_repl_piped_args(&["--keep-going"], script);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 after unhandled effect under --keep-going: status={:?}\nstdout={}\nstderr={}",
         out.status,
         stdout(&out),
         stderr(&out)

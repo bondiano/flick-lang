@@ -45,7 +45,7 @@ fn repl_error_renders_typed_snippet_with_color_and_no_color_snapshots() {
     let script = "1 + \"a\"\n:quit\n";
 
     let plain = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
-    assert!(plain.status.success(), "stderr={}", stderr(&plain));
+    assert_eq!(plain.status.code(), Some(1), "stderr={}", stderr(&plain));
     let plain_err = stderr(&plain);
     assert!(
         !plain_err.contains('\x1b'),
@@ -61,7 +61,12 @@ fn repl_error_renders_typed_snippet_with_color_and_no_color_snapshots() {
     insta::assert_snapshot!("repl_error_no_color", plain_err);
 
     let colored = run_repl_with(&["--color", "always", "repl"], &[], script);
-    assert!(colored.status.success(), "stderr={}", stderr(&colored));
+    assert_eq!(
+        colored.status.code(),
+        Some(1),
+        "stderr={}",
+        stderr(&colored)
+    );
     let colored_err = stderr(&colored);
     assert!(
         colored_err.contains('\x1b'),
@@ -84,7 +89,7 @@ f \"hello\"
 :quit
 ";
     let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
-    assert!(out.status.success(), "stderr={}", stderr(&out));
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
     let err = stderr(&out);
     assert!(err.contains("<repl:4>"), "missing <repl:4>:\n{err}");
     assert!(err.contains("<repl:3>"), "missing <repl:3>:\n{err}");
@@ -109,8 +114,8 @@ List.map _ [1, 2]
 fun (local_inc : Int -> Int) -> List.map _ [1, 2]
 :quit
 ";
-    let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
-    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let out = run_repl_with(&["repl", "--keep-going"], &[("NO_COLOR", "1")], script);
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
     let out_text = stdout(&out);
     let err_text = stderr(&out);
     assert!(
@@ -157,8 +162,8 @@ totl + 1
 :fix!
 :quit
 ";
-    let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
-    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let out = run_repl_with(&["repl", "--keep-going"], &[("NO_COLOR", "1")], script);
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
     let out_text = stdout(&out);
     let err_text = stderr(&out);
 

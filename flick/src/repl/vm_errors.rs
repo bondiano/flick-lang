@@ -1,11 +1,10 @@
-//! Diagnostic rendering, `:fix` preview construction, and VM error mapping for
-//! [`super::vm_engine::VmReplEngine`].
+//! Diagnostic rendering and `:fix` preview construction for REPL engines
+//! backed by `flick_core::repl::Session`.
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{Session, format_fix_report, render_diagnostics as render_repl_diagnostics};
-use flick_vm::session::EvalOutcome;
 
-use super::engine::{EngineResponse, FixPreview};
+use super::engine::FixPreview;
 
 /// Renders REPL diagnostics against `session.sources()`, honoring `color` and
 /// collapsing repeated identical notes without truncation.
@@ -29,57 +28,5 @@ pub(super) fn prepare_fix(session: &Session, color: bool) -> FixPreview {
     match plan.rewritten {
         Some(rewritten) => FixPreview::Ready { report, rewritten },
         None => FixPreview::NoSafeFixes { report },
-    }
-}
-
-/// Maps a non-success VM [`EvalOutcome`] into a backend-neutral [`EngineResponse`].
-pub(super) fn map_error_outcome(outcome: EvalOutcome) -> EngineResponse {
-    match outcome {
-        EvalOutcome::Value { rendered, stdout } => EngineResponse::Output {
-            stdout,
-            result: Some(rendered),
-        },
-        EvalOutcome::Declaration { stdout } => EngineResponse::Output {
-            stdout,
-            result: None,
-        },
-        EvalOutcome::TypedError { rendered, stdout } => EngineResponse::TypedError {
-            stdout,
-            message: rendered,
-        },
-        EvalOutcome::UnhandledEffect { effect, op, stdout } => {
-            let short = effect.rsplit('.').next().unwrap_or(&effect).to_owned();
-            let hint = format!(
-                "unhandled effect `{short}` (operation `{op}`); \
-                 install a handler with `:handle <expr>`"
-            );
-            EngineResponse::UnhandledEffect {
-                stdout,
-                effect: short,
-                hint,
-            }
-        }
-        EvalOutcome::Interrupted { stdout } => EngineResponse::Interrupted { stdout },
-        EvalOutcome::CapabilityDenied {
-            capability,
-            binding,
-            span,
-            stdout,
-        } => {
-            let loc = span.map_or_else(String::new, |s| {
-                format!(" (file {}, bytes {}..{})", s.file, s.start, s.end)
-            });
-            EngineResponse::Error {
-                stdout,
-                message: format!("capability `{capability}` denied for `{binding}`{loc}"),
-            }
-        }
-        EvalOutcome::LimitExceeded {
-            message, stdout, ..
-        } => EngineResponse::Error { stdout, message },
-        EvalOutcome::Fault { message, stdout } => EngineResponse::Error {
-            stdout,
-            message: format!("runtime error: {message}"),
-        },
     }
 }
