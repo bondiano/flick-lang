@@ -300,8 +300,7 @@ impl Checker<'_> {
         let name = decl
             .nodes()
             .find(|n| n.kind == K::VarPat)
-            .map(|n| n.text(self.text).trim().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.text(self.text).trim().to_owned());
         let info = ProofInfo {
             name,
             at: decl.range(),

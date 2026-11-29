@@ -377,8 +377,7 @@ impl Backend for WasmBackend {
         self.command_call(&self.cancellation, |i, store| {
             i.flick_command_command().call_describe(store)
         })
-        .map(commands::descriptors)
-        .unwrap_or_default()
+        .map_or_default(commands::descriptors)
     }
 
     fn run(

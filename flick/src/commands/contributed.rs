@@ -412,9 +412,7 @@ fn arguments(
                 vec![]
             }
         } else {
-            (matches.get_many::<String>(&p.name))
-                .map(|v| v.cloned().collect())
-                .unwrap_or_default()
+            (matches.get_many::<String>(&p.name)).map_or_default(|v| v.cloned().collect())
         };
         if !values.is_empty() {
             arguments.push(Argument {

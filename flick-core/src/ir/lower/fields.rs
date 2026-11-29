@@ -116,9 +116,7 @@ impl Lower<'_> {
         }
         let body = self.adapted(result, value);
         let ty = self.ir_type(param);
-        let binder_types = (ty.clone())
-            .map(|t| vec![(x.clone(), t)])
-            .unwrap_or_default();
+        let binder_types = (ty.clone()).map_or_default(|t| vec![(x.clone(), t)]);
         let lambda = ExprKind::Lambda {
             params: vec![Param {
                 pat: Pat::Bind(x),
@@ -168,7 +166,7 @@ fn option_match(
     let arms = vec![
         Arm {
             pat: some_pat,
-            binder_types: payload.map(|t| vec![(name, t)]).unwrap_or_default(),
+            binder_types: payload.map_or_default(|t| vec![(name, t)]),
             guard: None,
             body: some,
         },

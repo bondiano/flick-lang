@@ -65,9 +65,8 @@ fn run_bridged_fixture(bridge: &mut HostBridge, rel: &str) {
     let path = repo_path(rel);
     let expected_stdout = fs::read_to_string(path.with_extension("stdout"))
         .unwrap_or_else(|e| panic!("read stdout for {rel}: {e}"));
-    let expect_fail = fs::read_to_string(path.with_extension("exit"))
-        .ok()
-        .is_some_and(|code| code.trim() != "0");
+    let expect_fail =
+        fs::read_to_string(path.with_extension("exit")).is_ok_and(|code| code.trim() != "0");
 
     let modules = compile(&path).unwrap_or_else(|e| panic!("compile {rel}: {e}"));
     let main = main_of(&modules).unwrap_or_else(|e| panic!("main of {rel}: {e}"));

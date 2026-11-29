@@ -137,7 +137,7 @@ impl Checker<'_> {
         let mut found = Vec::new();
         for decl in members(decls).filter(|d| d.kind == K::LetDecl) {
             let parts = let_parts(decl, self.text);
-            let function = Some((parts.name, parts.body)).filter(|_| !parts.params.is_empty());
+            let function = (!parts.params.is_empty()).then_some((parts.name, parts.body));
             let function = function.and_then(|(name, body)| Some((name?, body?)));
             let Some((name, body)) = function else {
                 self.tagged_under(decl, &heads, &mut Vec::new(), &mut found);
@@ -283,7 +283,7 @@ impl Checker<'_> {
                 .collect()
         };
         Some(Enclosing {
-            services: services.as_ref().map(names).unwrap_or_default(),
+            services: services.as_ref().map_or_default(names),
             open: services.is_some_and(|row| !row.tails.is_empty()),
         })
     }

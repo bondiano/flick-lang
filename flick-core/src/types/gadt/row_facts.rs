@@ -203,7 +203,7 @@ pub fn consistent(checker: &Checker<'_>, equations: &[Equation]) -> bool {
             labels(&rows).into_iter().all(|label| {
                 let mut variables = Vec::new();
                 let mut theory = Theory::default();
-                for pair in rows.chunks_exact(2) {
+                for pair in rows.as_chunks::<2>().0 {
                     theory.equal(
                         &at(&pair[0], label.as_ref(), Payload::Any, &mut variables),
                         &at(&pair[1], label.as_ref(), Payload::Any, &mut variables),
@@ -280,7 +280,7 @@ impl Checker<'_> {
                 .all(|payload| {
                     let mut variables = Vec::new();
                     let mut theory = Theory::default();
-                    for pair in rows[..boundary].chunks_exact(2) {
+                    for pair in rows[..boundary].as_chunks::<2>().0 {
                         theory.equal(
                             &at(&pair[0], label.as_ref(), payload, &mut variables),
                             &at(&pair[1], label.as_ref(), payload, &mut variables),

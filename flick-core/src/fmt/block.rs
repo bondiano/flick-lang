@@ -290,7 +290,7 @@ impl<'a> Printer<'a> {
         let Some(rbrace) = rbrace else {
             return self.generic(n);
         };
-        let statements = inner.map(nodes).unwrap_or_default();
+        let statements = inner.map_or_default(nodes);
         let members = inner.is_some_and(|i| i.kind == K::Members);
         let always = n.kind == K::RecGroup;
         self.braces_of((lbrace, rbrace), &statements, (members, always), suffix)

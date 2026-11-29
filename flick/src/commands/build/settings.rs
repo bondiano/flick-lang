@@ -31,7 +31,7 @@ pub(crate) fn with_settings<R>(
         .map(|m| {
             (
                 m.name.clone(),
-                m.path.parent().map(Path::to_path_buf).unwrap_or_default(),
+                m.path.parent().map_or_default(Path::to_path_buf),
             )
         })
         .collect();

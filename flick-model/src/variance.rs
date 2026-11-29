@@ -252,7 +252,7 @@ fn sign_of(d: &Decls, signs: &HashMap<Path, Vec<Sign>>, p: &Path) -> Vec<Sign> {
             return vec![Sign::Inv; kinds.len()];
         };
         let (fields, t) = fields(&s.body);
-        let res = spine(bare(t)).map(|(_, args)| args).unwrap_or_default();
+        let res = spine(bare(t)).map_or_default(|(_, args)| args);
         for (j, u) in uses.iter_mut().enumerate() {
             let Some(r) = res.get(j) else {
                 u.join(Sign::Inv);

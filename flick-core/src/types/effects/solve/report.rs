@@ -20,10 +20,7 @@ impl Checker<'_> {
         tail: &Type,
         span: Span,
     ) {
-        let held = declared
-            .get(label)
-            .map(|t| self.show(t))
-            .unwrap_or_default();
+        let held = declared.get(label).map_or_default(|t| self.show(t));
         let variable = self.show(less(tail).0);
         let name = label.short();
         let message = format!(
@@ -43,8 +40,7 @@ impl Checker<'_> {
             _ => {
                 let taken = self
                     .signature_around(c.span)
-                    .map(|sig| foralls::type_names(sig, self.text))
-                    .unwrap_or_default();
+                    .map_or_default(|sig| foralls::type_names(sig, self.text));
                 let fresh = (0..).map(|i| {
                     if i == 0 {
                         "s".to_owned()

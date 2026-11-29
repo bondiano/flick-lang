@@ -68,7 +68,7 @@ fn open_chain_work_and_retained_storage_grow_subquadratically() {
 fn fifty_thousand_open_variables_retain_only_path_copied_indexes() {
     let links = 50_000;
     let measured = measure(links);
-    let bits = usize::BITS - (links - 1).leading_zeros();
+    let bits = (links - 1).bit_width();
     eprintln!(
         "open-chain links={links} nodes={} bits={bits} counts={measured:?}",
         2 * links + 1
@@ -350,7 +350,7 @@ fn fifty_thousand_equal_open_dag_joins_reuse_policy_local_successes() {
         metrics::reset();
         assert_eq!(plan.validate_structure(), Ok(()));
         let counts = metrics::counts();
-        let bits = usize::BITS - (links - 1).leading_zeros();
+        let bits = (links - 1).bit_width();
         eprintln!("50k equal DAG raw-distinct={raw_distinct} counts={counts:?}");
         // Two independently built chains, ordinary-frame paths and cached
         // nontrivial subtree pairs; no per-parent full-map merge or copy.

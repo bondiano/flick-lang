@@ -126,9 +126,7 @@ fn summarized(summary: &Projection) -> Inlined {
         body = Expr::new(ExprKind::Field(Box::new(body), label.clone()), span);
     }
     body.ty.clone_from(&summary.result);
-    let binder_types = (summary.param.clone())
-        .map(|t| vec![(x.clone(), t)])
-        .unwrap_or_default();
+    let binder_types = (summary.param.clone()).map_or_default(|t| vec![(x.clone(), t)]);
     let param = Param {
         pat: Pat::Bind(x),
         stage: Stage::Pure,
@@ -376,8 +374,7 @@ pub(super) fn bind(param: &Param, value: Expr) -> Stmt {
                 .binder_type(name)
                 .cloned()
                 .or_else(|| value.ty.clone())
-                .map(|t| vec![(name.clone(), t)])
-                .unwrap_or_default();
+                .map_or_default(|t| vec![(name.clone(), t)]);
             Stmt::let_typed(param.pat.clone(), bt, value)
         }
         _ => Stmt::Expr(value),

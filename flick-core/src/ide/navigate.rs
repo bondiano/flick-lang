@@ -43,8 +43,7 @@ impl Ide<'_> {
                 text: text.clone(),
                 tree: m.tree.clone(),
                 generated: (m.expansion.as_ref())
-                    .map(|e| e.text[text.len()..].to_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|e| e.text[text.len()..].to_owned()),
             });
         }
         if let Some((_, text)) = builtin_sources().iter().find(|(n, _)| *n == module) {
@@ -175,15 +174,12 @@ impl Ide<'_> {
 
 /// The head of an instance as written, spaces collapsed.
 fn head(decl: &Node, text: &str) -> String {
-    decl.nodes()
-        .find(|n| is_type(n.kind))
-        .map(|n| {
-            n.text(text)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .unwrap_or_default()
+    decl.nodes().find(|n| is_type(n.kind)).map_or_default(|n| {
+        n.text(text)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 fn at(target: Target, start: u32, end: u32) -> Location {

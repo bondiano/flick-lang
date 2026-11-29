@@ -326,8 +326,7 @@ impl Checker<'_> {
                 let payload = decl
                     .nodes()
                     .find(|n| n.kind == K::Variant)
-                    .map(|v| self.payload(v))
-                    .unwrap_or_default();
+                    .map_or_default(|v| self.payload(v));
                 Body::Variants(vec![Variant {
                     name: p.name.clone(),
                     payload,

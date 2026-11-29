@@ -154,11 +154,7 @@ fn foreign(
     let reason = decl.child_tokens().find(|t| t.kind == K::String);
     Some(Def {
         decl: Decl::Blocked,
-        blocked: Some(
-            reason
-                .map(|t| string_value(t.text(text)))
-                .unwrap_or_default(),
-        ),
+        blocked: Some(reason.map_or_default(|t| string_value(t.text(text)))),
         ..def
     })
 }

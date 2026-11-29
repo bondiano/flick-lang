@@ -110,9 +110,7 @@ fn check_file_fixture_with_expect(
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok());
     let expects_nonzero_exit = doc_expect == Some("ui")
-        || fs::read_to_string(path.with_extension("exit"))
-            .ok()
-            .is_some_and(|code| code.trim() != "0");
+        || fs::read_to_string(path.with_extension("exit")).is_ok_and(|code| code.trim() != "0");
 
     let Ok(modules) = run::compile(path) else {
         summary.total_profiles += 2;

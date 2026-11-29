@@ -283,15 +283,13 @@ mod tests {
             name: "pack".into(),
             arguments,
             sources: "src".into(),
-            inputs: manifest
-                .map(|m| {
-                    vec![File {
-                        path: "package.json".into(),
-                        bytes: m.as_bytes().to_vec(),
-                        executable: false,
-                    }]
-                })
-                .unwrap_or_default(),
+            inputs: manifest.map_or_default(|m| {
+                vec![File {
+                    path: "package.json".into(),
+                    bytes: m.as_bytes().to_vec(),
+                    executable: false,
+                }]
+            }),
             tools,
             dependencies: vec![],
         }

@@ -38,11 +38,14 @@ fn top(block: &Block) -> bool {
 /// collects one block alone, is the only one.
 pub fn place(state: &[u8], block: &Block) -> (usize, usize, bool) {
     let module = hash(block.module.as_bytes());
-    let word = |entry: &[u8], i: usize| {
+    let word = |entry: &[u8; ENTRY], i: usize| {
         let bytes: [u8; 8] = entry[i * 8..i * 8 + 8].try_into().unwrap_or_default();
         u64::from_le_bytes(bytes)
     };
-    let own: Vec<(u64, u64)> = (state.chunks_exact(ENTRY))
+    let own: Vec<(u64, u64)> = state
+        .as_chunks::<ENTRY>()
+        .0
+        .iter()
         .filter(|entry| word(entry, 0) == module)
         .map(|entry| (word(entry, 1), word(entry, 2)))
         .collect();

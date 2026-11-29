@@ -101,8 +101,7 @@ pub fn migration(block: &Block, index: usize) -> Migration {
         .and_then(|t| text(t.span).replace('_', "").parse().ok());
     let name = (args.iter())
         .find(|t| t.kind == TokenKind::String)
-        .map(|t| string_value(text(t.span)))
-        .unwrap_or_default();
+        .map_or_default(|t| string_value(text(t.span)));
     let mut statements = Vec::new();
     let mut words = Vec::new();
     for t in block.body().rest() {

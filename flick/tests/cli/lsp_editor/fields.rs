@@ -126,7 +126,7 @@ fn hover_and_tokens_count_utf16_units() {
     );
     let data = reply["result"]["data"].as_array().expect("tokens");
     let (mut line, mut column, mut decoded) = (0, 0, Vec::new());
-    for token in data.chunks_exact(5) {
+    for token in data.as_chunks::<5>().0 {
         let delta = token[0].as_u64().expect("line delta");
         line += delta;
         column = if delta == 0 { column } else { 0 } + token[1].as_u64().expect("column");

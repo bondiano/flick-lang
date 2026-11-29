@@ -276,13 +276,13 @@ fn config(
             Vec::new(),
         )));
     }
-    let sql = raw.sql.map(Spanned::into_inner).unwrap_or_default();
+    let sql = raw.sql.map_or_default(Spanned::into_inner);
     let sql_dialect = match sql.dialect {
         None => DIALECTS[0].0,
         Some(name) => sql_dialect(name.get_ref())
             .map_err(|(code, message)| Diagnostic::error(code, message, span(name.span())))?,
     };
-    let lint = raw.lint.map(Spanned::into_inner).unwrap_or_default();
+    let lint = raw.lint.map_or_default(Spanned::into_inner);
     let allow = lint
         .allow
         .iter()
@@ -317,12 +317,7 @@ fn config(
         complexity: threshold(&lint.max_complexity, "max-complexity", defaults.complexity)?,
         params: threshold(&lint.max_params, "max-params", defaults.params)?,
     };
-    let dependencies = dependencies(
-        raw.dependencies
-            .map(Spanned::into_inner)
-            .unwrap_or_default(),
-        span,
-    )?;
+    let dependencies = dependencies(raw.dependencies.map_or_default(Spanned::into_inner), span)?;
     let package = match raw.package {
         Some(raw) => {
             let at = span(raw.span());
@@ -344,10 +339,7 @@ fn config(
         }
         None => None,
     };
-    let plugins = grants(
-        raw.plugins.map(Spanned::into_inner).unwrap_or_default(),
-        span,
-    )?;
+    let plugins = grants(raw.plugins.map_or_default(Spanned::into_inner), span)?;
     let build = match raw.build {
         Some(raw_build) => parse_build(raw_build, span)?,
         None => Build::default(),
@@ -374,7 +366,7 @@ fn config(
         unused_proof_premises: lint.unused_proof_premises,
         thresholds,
         plugins,
-        tools: raw.tools.map(Spanned::into_inner).unwrap_or_default(),
+        tools: raw.tools.map_or_default(Spanned::into_inner),
     })
 }
 

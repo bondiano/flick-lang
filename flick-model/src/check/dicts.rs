@@ -116,12 +116,7 @@ impl Checker<'_> {
     pub(super) fn implementation(&self, r: &Row) -> Check<Fields> {
         let s = self.service(r)?;
         let args = self.zonk_row(r).elems[&s].clone();
-        let ops = self
-            .decls
-            .services
-            .get(&s)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let ops = self.decls.services.get(&s).map_or_default(Vec::as_slice);
         let fields = ops
             .iter()
             .map(|(l, op)| {
@@ -148,8 +143,7 @@ impl Checker<'_> {
             .decls
             .classes
             .get(c)
-            .map(|k| k.methods.clone())
-            .unwrap_or_default();
+            .map_or_default(|k| k.methods.clone());
         if let Some(m) = methods
             .iter()
             .find(|m| !fields.iter().any(|(l, _)| l == *m))

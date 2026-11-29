@@ -193,8 +193,7 @@ impl Session {
                         Namespace::Constructor,
                         &export.entity.name,
                     )
-                    .map(|s| format!("  -- constructor: {}", show_signature(&s)))
-                    .unwrap_or_default();
+                    .map_or_default(|s| format!("  -- constructor: {}", show_signature(&s)));
                 format!("type error {display_name}{ctor}")
             }
             Decl::Opaque => format!("type {display_name} : {}  -- opaque", kind_str()),
@@ -338,8 +337,7 @@ impl Session {
             for exp in items {
                 let header = self.format_export_header(&exp.entity.name, exp);
                 let session_tag = phrase_number_of(&exp.entity.module)
-                    .map(|n| format!("  [session <repl:{n}>]"))
-                    .unwrap_or_default();
+                    .map_or_default(|n| format!("  [session <repl:{n}>]"));
                 let _ = write!(out, "\n  {header}{session_tag}");
             }
         }

@@ -361,7 +361,7 @@ pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>, &'static str> {
         }
     };
     let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for chunk in bytes.chunks_exact(4) {
+    for chunk in bytes.as_chunks::<4>().0 {
         let v0 = u32::from(val(chunk[0])?);
         let v1 = u32::from(val(chunk[1])?);
         let pad2 = chunk[2] == b'=';

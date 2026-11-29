@@ -4,14 +4,13 @@
 module App.PackCall exposing (..)
 
 import Bool
-import Chunk.Core
+import Fln.Lex
 
 type module BoolSig =
   not_ : Bool -> Bool
 
-type module ChunkSig =
-  type Chunk a
-  empty : Chunk a
+type module LexSig =
+  has_dot_or_exp : String -> Bool
 
 pack : a -> a
 let pack x = x
@@ -25,14 +24,14 @@ let ordinary_call x = pack x
 direct_pack : Module BoolSig
 let direct_pack = pack Bool as BoolSig
 
-qualified_pack : Module ChunkSig
-let qualified_pack = pack Chunk.Core as ChunkSig
+qualified_pack : Module LexSig
+let qualified_pack = pack Fln.Lex as LexSig
 
 nested_pack_call : Module BoolSig
 let nested_pack_call = pack (pack Bool as BoolSig)
 
-nested_qualified_call : Module ChunkSig
-let nested_qualified_call = pack (pack Chunk.Core as ChunkSig)
+nested_qualified_call : Module LexSig
+let nested_qualified_call = pack (pack Fln.Lex as LexSig)
 
 nested_unpack_call : Module BoolSig
 let nested_unpack_call = unpack (pack Bool as BoolSig)

@@ -62,10 +62,7 @@ impl Function {
             Some(IrType::Fun { result, .. }) => Some(result.clone()),
             _ => None,
         };
-        let bt = fn_ty
-            .clone()
-            .map(|t| vec![(name.clone(), t)])
-            .unwrap_or_default();
+        let bt = fn_ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
         hoisted.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, f));
         Function::Bound(name, fn_ty, res_ty)
     }
@@ -78,8 +75,7 @@ impl Function {
                 let bt = param_ty
                     .clone()
                     .or_else(|| arg.ty.clone())
-                    .map(|t| vec![(name.clone(), t)])
-                    .unwrap_or_default();
+                    .map_or_default(|t| vec![(name.clone(), t)]);
                 let res_ty = body.ty.clone();
                 Expr::with_ty(
                     ExprKind::Block(
@@ -227,10 +223,7 @@ fn combinator(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
                     ),
                     at,
                 );
-                let bt = elem_ty
-                    .clone()
-                    .map(|t| vec![(v.clone(), t)])
-                    .unwrap_or_default();
+                let bt = elem_ty.clone().map_or_default(|t| vec![(v.clone(), t)]);
                 Expr::new(
                     ExprKind::Block(
                         vec![Stmt::let_typed(Pat::Bind(v.clone()), bt, value)],
@@ -246,10 +239,7 @@ fn combinator(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
                     Some(IrType::Named { args, .. }) if args.len() == 1 => Some(args[0].clone()),
                     _ => None,
                 };
-                let binder_types = inner_elem
-                    .clone()
-                    .map(|t| vec![(v.clone(), t)])
-                    .unwrap_or_default();
+                let binder_types = inner_elem.clone().map_or_default(|t| vec![(v.clone(), t)]);
                 Expr::new(
                     ExprKind::Each {
                         stop: None,

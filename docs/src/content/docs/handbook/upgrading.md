@@ -47,7 +47,7 @@ change needs.
 | [Plugins follow the compiler's interface](#plugins-follow-the-compilers-interface) | no | — |
 | [`CallSite` replaces the `_at` writes](#callsite-replaces-the-_at-writes) | no | `FLICK-T001` |
 | [Regions are checked by use](#regions-are-checked-by-use) | no | `FLICK-G002`, `FLICK-G003` |
-| [Rust 1.95 builds the compiler](#rust-195-builds-the-compiler) | no | — |
+| [Rust 1.100 builds the compiler](#rust-1100-builds-the-compiler) | no | — |
 | [`mut` is a keyword](#mut-is-a-keyword) | no | `FLICK-S007`, `FLICK-S016` |
 | [Children in `ui` stand one by one](#children-in-ui-stand-one-by-one) | yes: `--only T073` | `FLICK-T073`, `FLICK-T003` |
 | [`refined type` is a declaration of std's plugin](#refined-type-is-a-declaration-of-stds-plugin) | no | `FLICK-P036`, `FLICK-R005` |
@@ -558,9 +558,9 @@ so in the stages of a parameter that is a function (see
   itself, or write the row on the callback parameter.
 - **`.iface` files** of version 20 are rejected: rebuild the libraries.
 
-## Rust 1.95 builds the compiler
+## Rust 1.100 builds the compiler
 
-A checkout of `main` builds with Rust 1.95 (0.1.0 took 1.94); its
+A checkout of `main` builds with Rust 1.100 (0.1.0 took 1.94); its
 `rust-toolchain.toml` names the version for rustup. The `server-stdlib`
 Cargo feature is gone: every build has the plugin of `std`.
 

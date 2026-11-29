@@ -51,9 +51,8 @@ impl Projections {
         // the analysis knows a module by its canonical path
         let path = root.join(&source.path);
         let path = path.canonicalize().unwrap_or(path);
-        let docs = (source.text.clone())
-            .map(|text| HashMap::from([(path.clone(), text)]))
-            .unwrap_or_default();
+        let docs =
+            (source.text.clone()).map_or_default(|text| HashMap::from([(path.clone(), text)]));
         let snapshot = analyze(&docs, &path, &mut self.caches);
         let module = module_at(&snapshot, &path)?;
         let text = snapshot.sources.get(module.file).text.clone();

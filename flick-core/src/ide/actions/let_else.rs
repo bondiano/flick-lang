@@ -102,9 +102,9 @@ impl Ide<'_> {
 
         // Any trailing comment on the `let-else` line belongs with the fallback arm,
         // while lines after the first newline form the success remainder.
-        let (same_line_tail, rem_tail) = match after.find('\n') {
-            Some(nl) => (&after[..nl], &after[nl + 1..]),
-            None => return None,
+        let (same_line_tail, rem_tail) = {
+            let nl = after.find('\n')?;
+            (&after[..nl], &after[nl + 1..])
         };
         let mut replacement = format!(
             "match {scrutinee} with\n{indent}| {} ->",
@@ -431,10 +431,9 @@ fn dedent_arm_body(raw: &str, target_indent: &str) -> Option<String> {
     for line in lines {
         if line.trim().is_empty() {
             out.push(String::new());
-        } else if let Some(rest) = line.strip_prefix(&deeper) {
-            out.push(format!("{target_indent}{rest}"));
         } else {
-            return None;
+            let rest = line.strip_prefix(&deeper)?;
+            out.push(format!("{target_indent}{rest}"));
         }
     }
     Some(out.join("\n"))

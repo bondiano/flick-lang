@@ -6,7 +6,7 @@ members = ["tools/component-build", "backends/js", "backends/go", "backends/lua"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/bondiano/flick-lang"
-rust-version = "1.95"
+rust-version = "1.100"
 publish = false
 
 [workspace.lints.rust]
@@ -23,6 +23,9 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 module_name_repetitions = "allow"
+# `assert!(xs.is_empty())` is clearer than `assert_eq!(xs, [] as [T; 0])`, whose
+# suggestion also conflicts with `absolute_paths`
+assert_is_empty = "allow"
 
 [workspace.dependencies]
 fln = { version = "0.1.1", default-features = false }

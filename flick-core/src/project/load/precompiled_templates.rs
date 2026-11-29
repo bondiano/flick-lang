@@ -7,7 +7,7 @@ impl Loader<'_> {
         };
         let path = self.precompiled.packages[package].1.join(&module.path);
         #[cfg(feature = "native-project")]
-        if self.host.read(&path).ok().is_some_and(|bytes| {
+        if self.host.read(&path).is_ok_and(|bytes| {
             str::from_utf8(&bytes).map_or(true, |text| hash(text) != module.source)
         }) {
             self.diagnostics.push(Diagnostic::new(codes::P034, Severity::Error,
@@ -63,7 +63,7 @@ impl Loader<'_> {
             .or(saved.source_text.as_ref())?
             .clone();
         let path = self.precompiled.packages[package].1.join(&saved.path);
-        if self.host.read(&path).ok().is_some_and(|bytes| {
+        if self.host.read(&path).is_ok_and(|bytes| {
             str::from_utf8(&bytes).map_or(true, |text| hash(text) != saved.source)
         }) {
             self.diagnostics.push(Diagnostic::new(codes::P034, Severity::Error, format!("`{}` changed since its package was checked: `flick install` restores the package store", self.host.display(&path))));

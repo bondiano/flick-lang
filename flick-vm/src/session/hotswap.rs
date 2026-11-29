@@ -108,8 +108,7 @@ impl VmSession {
         // Phase 1: Validate swap targets, capabilities, and exact scheme subsumption.
         let target_names: Vec<Name> = swap
             .as_ref()
-            .map(|req| req.targets.iter().map(|t| t.name.clone()).collect())
-            .unwrap_or_default();
+            .map_or_default(|req| req.targets.iter().map(|t| t.name.clone()).collect());
         if let Some(req) = &swap {
             self.validate_swap_request(req, &target_names, &interfaces, built)?;
         }

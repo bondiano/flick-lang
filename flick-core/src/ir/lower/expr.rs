@@ -257,8 +257,7 @@ impl Lower<'_> {
             .child_tokens()
             .filter(|t| matches!(t.kind, K::Ident | K::Con))
             .last()
-            .map(|t| t.text(self.text).to_owned())
-            .unwrap_or_default();
+            .map_or_default(|t| t.text(self.text).to_owned());
         let r = self
             .typing
             .names

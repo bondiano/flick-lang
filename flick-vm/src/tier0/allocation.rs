@@ -1,7 +1,7 @@
 impl Heap {
     pub fn new() -> Self {
         let identity = NEXT_HEAP
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .expect("fewer than usize::MAX model heaps");
         Self {
             identity,

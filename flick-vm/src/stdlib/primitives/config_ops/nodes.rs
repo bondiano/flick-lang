@@ -10,8 +10,7 @@ use super::super::{Data, Error, Fuel, Heap, Value, charge, show_value};
 
 fn is_array_index(k: &str) -> bool {
     k.parse::<u32>()
-        .ok()
-        .is_some_and(|n| n < u32::MAX && n.to_string() == k)
+        .is_ok_and(|n| n < u32::MAX && n.to_string() == k)
 }
 
 fn js_keys(keys: &[String]) -> Vec<String> {

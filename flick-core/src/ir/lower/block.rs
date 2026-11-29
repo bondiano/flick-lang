@@ -180,7 +180,7 @@ impl Lower<'_> {
         self.record_local_scheme(decl, &unique);
         if parts.params.is_empty() && dicts.is_empty() {
             let ty = binder_ty.or_else(|| value.ty.clone());
-            let binder_types = ty.map(|t| vec![(unique.clone(), t)]).unwrap_or_default();
+            let binder_types = ty.map_or_default(|t| vec![(unique.clone(), t)]);
             Stmt::let_typed(Pat::Bind(unique), binder_types, value)
         } else {
             let ty = scheme_ty.or(binder_ty).or_else(|| value.ty.clone());

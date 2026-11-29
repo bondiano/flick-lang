@@ -390,8 +390,7 @@ impl Checker<'_> {
 fn row_live(r: &Row) -> Caps {
     r.elems
         .get(&live_service())
-        .map(|a| arg_caps(&a[0]))
-        .unwrap_or_default()
+        .map_or_default(|a| arg_caps(&a[0]))
 }
 
 /// The variables `α` of a scheme under a value bound `α^D`.

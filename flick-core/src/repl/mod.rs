@@ -407,8 +407,7 @@ impl Session {
             .modules
             .iter()
             .find(|m| m.name == module)
-            .map(|m| m.interface.clone())
-            .unwrap_or_default();
+            .map_or_default(|m| m.interface.clone());
         let mut names: Vec<Export> = interface
             .exports
             .iter()

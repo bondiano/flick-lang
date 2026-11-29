@@ -512,6 +512,5 @@ fn pnpm_version() -> String {
         .env("COREPACK_DEFAULT_TO_LATEST", "0")
         .arg("--version")
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }

@@ -109,7 +109,7 @@ static NEXT_EXECUTION: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn next_execution_id() -> usize {
     NEXT_EXECUTION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("fewer than usize::MAX VM executions")
 }
 

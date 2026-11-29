@@ -172,8 +172,8 @@ fn sha1(data: &[u8]) -> Vec<u8> {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
     let mut w = [0u32; 80];
-    for chunk in msg.chunks_exact(64) {
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
+    for chunk in msg.as_chunks::<64>().0 {
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
         for i in 16..80 {
@@ -298,8 +298,8 @@ fn sha256(data: &[u8]) -> Vec<u8> {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
     let mut w = [0u32; 64];
-    for chunk in msg.chunks_exact(64) {
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
+    for chunk in msg.as_chunks::<64>().0 {
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
         for i in 16..64 {
@@ -457,8 +457,8 @@ fn sha512_family(data: &[u8], is_384: bool) -> Vec<u8> {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
     let mut w = [0u64; 80];
-    for chunk in msg.chunks_exact(128) {
-        for (i, word) in chunk.chunks_exact(8).enumerate() {
+    for chunk in msg.as_chunks::<128>().0 {
+        for (i, word) in chunk.as_chunks::<8>().0.iter().enumerate() {
             w[i] = u64::from_be_bytes([
                 word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
             ]);

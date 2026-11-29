@@ -54,7 +54,7 @@ impl<'h> Results<'h> {
         {
             Self {
                 host,
-                previous: cache.map(|c| mem::take(&mut c.plugins)).unwrap_or_default(),
+                previous: cache.map_or_default(|c| mem::take(&mut c.plugins)),
                 kept: HashMap::new(),
             }
         }

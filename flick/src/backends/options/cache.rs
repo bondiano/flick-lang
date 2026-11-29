@@ -224,6 +224,5 @@ pub(crate) fn project_backend_tags(project: &Project, allow_load: bool) -> Vec<B
     });
     descriptor
         .as_ref()
-        .map(|desc| vec![descriptor_tags(desc)])
-        .unwrap_or_default()
+        .map_or_default(|desc| vec![descriptor_tags(desc)])
 }

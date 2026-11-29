@@ -57,17 +57,15 @@ pub(super) fn packages(
         .and_then(|f| serde_json::from_slice(&f.bytes).ok())
         .unwrap_or(serde_json::Value::Null);
     let declared_map = literal_manifest["dependencies"].as_object();
-    let declared: Vec<String> = declared_map
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default();
-    let installed_list: Vec<String> = literal_manifest["installed"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
+    let declared: Vec<String> = declared_map.map_or_default(|m| m.keys().cloned().collect());
+    let installed_list: Vec<String> =
+        literal_manifest["installed"]
+            .as_array()
+            .map_or_default(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            });
 
     let (sources, inputs) = collect_literal_sources(files);
     let verify_installed = option("verify") == Some("installed");
@@ -145,7 +143,7 @@ fn resolve_runtime(
             );
             match files.iter().find(|f| f.path == path) {
                 Some(file) if !file.real.is_empty() => {
-                    found = Some(file).filter(|_| needs.is_empty());
+                    found = needs.is_empty().then_some(file);
                     break;
                 }
                 Some(_) => {}
