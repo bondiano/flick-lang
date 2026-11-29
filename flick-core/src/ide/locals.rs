@@ -20,7 +20,7 @@ pub fn binders(pattern: &Node, out: &mut Vec<(String, (u32, u32))>, text: &str) 
 /// The names a `let` binds for the statements after it.
 fn let_binders(decl: &Node, text: &str) -> Vec<(String, (u32, u32))> {
     let mut out = Vec::new();
-    if let Some(first) = decl.nodes().next().filter(|n| is_pattern(n.kind)) {
+    if let Some(first) = decl.nodes().find(|n| is_pattern(n.kind)) {
         binders(first, &mut out, text);
     }
     out
@@ -92,8 +92,14 @@ pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32)
                     .is_some_and(|c| c.range() != child.range()) =>
             {
                 let clauses = scope.nodes().take(1).flat_map(Node::nodes);
-                for clause in clauses.filter(|c| matches!(c.kind, K::LetDecl | K::BindStmt)) {
-                    out.extend(let_binders(clause, text));
+                for clause in clauses {
+                    if matches!(clause.kind, K::LetDecl | K::BindStmt) {
+                        out.extend(let_binders(clause, text));
+                    } else if clause.kind == K::BindGroup {
+                        for bind in clause.nodes() {
+                            out.extend(let_binders(bind, text));
+                        }
+                    }
                 }
             }
             // the user's code of a plugin's block: its patterns and `let`s before
@@ -126,4 +132,24 @@ pub fn binder(root: &Node, offset: u32, name: &str, text: &str) -> Option<(u32, 
         .rev()
         .find(|(n, _)| n == name)
         .map(|(_, r)| r)
+}
+
+/// The `unpack ... as K` module binder of `name` in scope at `offset`, if any.
+pub fn module_binder(root: &Node, offset: u32, name: &str, text: &str) -> Option<(u32, u32)> {
+    let path = path_to(root, offset);
+    let mut found = None;
+    for pair in path.windows(2) {
+        let (scope, child) = (pair[0], pair[1]);
+        if scope.kind == K::UnpackExpr
+            && let Some(t) = scope
+                .child_tokens()
+                .skip_while(|t| t.kind != K::AsKw)
+                .find(|t| t.kind == K::Con)
+            && t.end <= child.range().0
+            && t.text(text) == name
+        {
+            found = Some((t.start, t.end));
+        }
+    }
+    found
 }

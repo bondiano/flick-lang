@@ -1,0 +1,42 @@
+// Contextual `pack` and `unpack` recognize only their exact syntactic form
+// at the current delimiter depth, leaving ordinary functions named `pack`
+// or `unpack` usable even around nested `pack ... as ...` expressions.
+module App.PackCall exposing (..)
+
+import Bool
+import Chunk.Core
+
+type module BoolSig =
+  not_ : Bool -> Bool
+
+type module ChunkSig =
+  type Chunk a
+  empty : Chunk a
+
+pack : a -> a
+let pack x = x
+
+unpack : a -> a
+let unpack x = x
+
+ordinary_call : Int -> Int
+let ordinary_call x = pack x
+
+direct_pack : Module BoolSig
+let direct_pack = pack Bool as BoolSig
+
+qualified_pack : Module ChunkSig
+let qualified_pack = pack Chunk.Core as ChunkSig
+
+nested_pack_call : Module BoolSig
+let nested_pack_call = pack (pack Bool as BoolSig)
+
+nested_qualified_call : Module ChunkSig
+let nested_qualified_call = pack (pack Chunk.Core as ChunkSig)
+
+nested_unpack_call : Module BoolSig
+let nested_unpack_call = unpack (pack Bool as BoolSig)
+
+unpacked_value : Bool
+let unpacked_value =
+  unpack (pack Bool as BoolSig) as K in K.not_ false

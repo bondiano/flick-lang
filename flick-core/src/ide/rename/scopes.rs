@@ -209,7 +209,7 @@ impl Ide<'_> {
         })
     }
 
-    pub(super) fn opening_interface<'b>(
+    pub(in crate::ide) fn opening_interface<'b>(
         &'b self,
         m: &'b Analyzed,
         path: &str,

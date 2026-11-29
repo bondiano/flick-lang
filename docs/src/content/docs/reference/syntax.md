@@ -208,7 +208,7 @@ and [ffi.md](../ffi/).
 | `catch` | postfix handler for typed errors only (reserved in expressions and binders; still allowed as record field label, `.catch`, renamed record pattern `{ catch = f }` and foreign metadata) | `find id catch \| NotFound _ -> None` |
 | `result` | contextual: before `{`, runs its block eagerly and catches its typed errors as `Result (Errors e) a`; a name elsewhere | `result { find id }` |
 | `not` | boolean negation; `not null` on a `sql table` column | `not done` |
-| `orelse` | lazy `Option` fallback: evaluates the right side only on `None`; usable as a record field label (`{ orelse = … }`, `r.orelse`, `{ orelse = x }`) but not as a variable name or record pun `{ orelse }` | `host orelse "localhost"` |
+| `orelse` | lazy `Option` fallback: evaluates the right side only on `None`; usable as a record field label (`{ orelse = … }`, `r.orelse`, `.orelse`, `{ orelse = x }`) but not as a variable name or record pun `{ orelse }` | `host orelse "localhost"` |
 | `true` `false` | the two `Bool` values | `if ok then true else false` |
 | `none` | the empty row in a type | `a ->{none; NotFound} b` |
 | `in` | binds a row in a SQL `from` or `join` clause; starts the body of `unpack … as K in` | `join account in Accounts` |

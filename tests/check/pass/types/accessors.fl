@@ -69,3 +69,24 @@ others : Unit ->{} (Int, Bool)
 let others () =
   let get = .value
   (get { value = 1 }, get { value = true; other = 2 })
+
+type alias Caught = { value : Int; orelse : String }
+
+type alias Box = { catch : Caught; orelse : Int }
+
+// contextual record-label keywords work in first-class accessors
+contextual_labels : List Box -> (List Caught, List Int, List Int, List String)
+let contextual_labels boxes =
+  let read_catch = .catch
+  let read_orelse = .orelse
+  let read_value = .catch.value
+  let read_both = .catch.orelse
+  (
+    List.map read_catch boxes,
+    List.map read_orelse boxes,
+    List.map read_value boxes,
+    List.map read_both boxes,
+  )
+
+contextual_direct : List Box -> (List Caught, List Int)
+let contextual_direct boxes = (List.map .catch boxes, List.map .catch.value boxes)

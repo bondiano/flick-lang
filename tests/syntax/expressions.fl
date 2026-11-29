@@ -109,6 +109,10 @@ let safe_piped id =
 record_catch : { catch : Int -> Int } -> Int
 let record_catch r =
   let { catch = f } = { r with catch = r.catch }
+  let get = .catch
+  let opt = .?catch
+  let chained = .outer.?catch.inner
+  let fallback = .orelse
   f 1
 
 read : Path ->{FileSystem; OpenError, ReadError} String

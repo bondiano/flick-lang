@@ -8,6 +8,7 @@ mod defer;
 mod extract;
 mod import_class;
 mod let_else;
+mod lexical;
 mod match_on;
 mod optional_path;
 mod orelse;
@@ -91,6 +92,10 @@ fn to_u32(n: usize) -> u32 {
 
 #[cfg(test)]
 mod accessor_tests;
+#[cfg(test)]
+mod extract_tests;
+#[cfg(test)]
+mod lexical_tests;
 #[cfg(test)]
 mod optional_path_tests;
 #[cfg(test)]

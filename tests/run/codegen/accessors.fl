@@ -30,3 +30,8 @@ let main () =
   Platform.stdout_line (show (List.map (fun get -> get alan) getters))
   let handler = { run = fun n -> n * 10 }
   Platform.stdout_line (show ((.run handler) 5))
+  let boxes = [{ catch = { value = 7 }; orelse = 10 }, { catch = { value = 8 }; orelse = 20 }]
+  Platform.stdout_line (show (List.map .catch.value boxes))
+  Platform.stdout_line (show (List.map .orelse boxes))
+  let read_catch = .catch
+  Platform.stdout_line (show ((read_catch { catch = 99; orelse = 0 })))
