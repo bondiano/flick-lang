@@ -29,6 +29,17 @@ pub enum EngineResponse {
     Error { stdout: String, message: String },
 }
 
+/// Preview returned by [`ReplEngine::prepare_fix`] for `:fix` / `:fix!`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixPreview {
+    /// No failed phrase is recorded in the session.
+    NothingToFix,
+    /// The last failed phrase has no safe fixes (report explains why and lists any unsafe fixes).
+    NoSafeFixes { report: String },
+    /// Safe fixes produced `rewritten` along with a human-readable diff report.
+    Ready { report: String, rewritten: String },
+}
+
 /// Shared interface for REPL execution backends.
 pub trait ReplEngine {
     /// Evaluates one Flick declaration or expression phrase.
@@ -63,6 +74,9 @@ pub trait ReplEngine {
 
     /// Renders documentation for `name` (`:doc <name>`).
     fn doc_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Computes a safe-fix preview for the most recent failed phrase (`:fix` / `:fix!`).
+    fn prepare_fix(&self) -> FixPreview;
 
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;

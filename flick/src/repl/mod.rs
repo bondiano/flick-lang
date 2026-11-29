@@ -3,13 +3,15 @@
 pub mod engine;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
+#[cfg(feature = "vm")]
+mod vm_errors;
 
 use std::io::{self, BufRead, Write};
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use engine::{EngineResponse, ReplEngine};
+pub use engine::{EngineResponse, FixPreview, ReplEngine};
 
 /// Shared cancellation flag toggled by `SIGINT` or programmatic test harnesses.
 pub type InterruptHandle = Arc<AtomicBool>;
@@ -48,7 +50,8 @@ where
                 Ok(0) => {
                     if !buffer.trim().is_empty() {
                         let phrase = mem::take(&mut buffer);
-                        if !dispatch_input(engine, &phrase, stdout, stderr, interrupt)? {
+                        if !dispatch_input(engine, &phrase, &mut reader, stdout, stderr, interrupt)?
+                        {
                             break;
                         }
                     }
@@ -92,6 +95,7 @@ where
             &mut buffer,
             &mut pending_line,
             &mut consecutive_ctrl_c,
+            &mut reader,
             stdout,
             stderr,
             interrupt,
@@ -107,18 +111,20 @@ where
 }
 
 #[expect(clippy::too_many_arguments, reason = "REPL loop line handler state")]
-fn process_line<E, WOut, WErr>(
+fn process_line<E, R, WOut, WErr>(
     engine: &mut E,
     raw_line: String,
     buffer: &mut String,
     pending_line: &mut Option<String>,
     consecutive_ctrl_c: &mut u8,
+    reader: &mut R,
     stdout: &mut WOut,
     stderr: &mut WErr,
     interrupt: &InterruptHandle,
 ) -> io::Result<bool>
 where
     E: ReplEngine,
+    R: BufRead,
     WOut: Write,
     WErr: Write,
 {
@@ -129,12 +135,12 @@ where
         }
         *consecutive_ctrl_c = 0;
         if trimmed.starts_with(':') && !needs_more_lines(&raw_line) {
-            return dispatch_command(engine, trimmed, stdout, stderr, interrupt);
+            return dispatch_command(engine, trimmed, reader, stdout, stderr, interrupt);
         }
         buffer.push_str(&raw_line);
         if !needs_more_lines(buffer) {
             let phrase = mem::take(buffer);
-            return dispatch_input(engine, &phrase, stdout, stderr, interrupt);
+            return dispatch_input(engine, &phrase, reader, stdout, stderr, interrupt);
         }
         return Ok(true);
     }
@@ -144,7 +150,7 @@ where
         raw_line.starts_with(' ') || raw_line.starts_with('\t') || trimmed.starts_with('|');
     if waiting_indent && !trimmed.is_empty() && !is_continuation {
         let phrase = mem::take(buffer);
-        if !dispatch_input(engine, &phrase, stdout, stderr, interrupt)? {
+        if !dispatch_input(engine, &phrase, reader, stdout, stderr, interrupt)? {
             return Ok(false);
         }
         *pending_line = Some(raw_line);
@@ -152,25 +158,27 @@ where
     }
     if trimmed.is_empty() && delimiters_balanced(buffer) {
         let phrase = mem::take(buffer);
-        return dispatch_input(engine, &phrase, stdout, stderr, interrupt);
+        return dispatch_input(engine, &phrase, reader, stdout, stderr, interrupt);
     }
     buffer.push_str(&raw_line);
     if !needs_more_lines(buffer) {
         let phrase = mem::take(buffer);
-        return dispatch_input(engine, &phrase, stdout, stderr, interrupt);
+        return dispatch_input(engine, &phrase, reader, stdout, stderr, interrupt);
     }
     Ok(true)
 }
 
-fn dispatch_input<E, WOut, WErr>(
+fn dispatch_input<E, R, WOut, WErr>(
     engine: &mut E,
     phrase: &str,
+    reader: &mut R,
     stdout: &mut WOut,
     stderr: &mut WErr,
     interrupt: &InterruptHandle,
 ) -> io::Result<bool>
 where
     E: ReplEngine,
+    R: BufRead,
     WOut: Write,
     WErr: Write,
 {
@@ -179,7 +187,7 @@ where
         return Ok(true);
     }
     if trimmed.starts_with(':') {
-        return dispatch_command(engine, trimmed, stdout, stderr, interrupt);
+        return dispatch_command(engine, trimmed, reader, stdout, stderr, interrupt);
     }
     interrupt.store(false, Ordering::Release);
     let response = engine.eval(trimmed, Arc::clone(interrupt));
@@ -188,15 +196,23 @@ where
     Ok(true)
 }
 
-fn dispatch_command<E, WOut, WErr>(
+#[derive(Clone, Copy)]
+enum FixMode {
+    Confirm,
+    Force,
+}
+
+fn dispatch_command<E, R, WOut, WErr>(
     engine: &mut E,
     line: &str,
+    reader: &mut R,
     stdout: &mut WOut,
     stderr: &mut WErr,
     interrupt: &InterruptHandle,
 ) -> io::Result<bool>
 where
     E: ReplEngine,
+    R: BufRead,
     WOut: Write,
     WErr: Write,
 {
@@ -215,6 +231,8 @@ where
                  :i <name>        inspect a name, its definition, and instances in scope\n  \
                  :browse [Mod]    list exports of a module (or the current session)\n  \
                  :doc <name>      render documentation for a name or module\n  \
+                 :fix             preview safe fixes for the last failed phrase and confirm\n  \
+                 :fix!            apply safe fixes for the last failed phrase immediately\n  \
                  :handle <expr>   install a session-wide effect handler\n  \
                  :provide <expr>  install a session-wide service layer\n  \
                  :bg <expr>       run a task in the background\n  \
@@ -226,6 +244,12 @@ where
         }
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc" => {
             dispatch_inspect_command(engine, cmd, rest, stdout, stderr)?;
+        }
+        ":fix" => {
+            dispatch_fix_command(engine, FixMode::Confirm, reader, stdout, stderr, interrupt)?;
+        }
+        ":fix!" => {
+            dispatch_fix_command(engine, FixMode::Force, reader, stdout, stderr, interrupt)?;
         }
         ":handle" => {
             if rest.is_empty() {
@@ -280,6 +304,56 @@ where
         }
     }
     Ok(true)
+}
+
+fn dispatch_fix_command<E, R, WOut, WErr>(
+    engine: &mut E,
+    mode: FixMode,
+    reader: &mut R,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+    interrupt: &InterruptHandle,
+) -> io::Result<()>
+where
+    E: ReplEngine,
+    R: BufRead,
+    WOut: Write,
+    WErr: Write,
+{
+    match engine.prepare_fix() {
+        FixPreview::NothingToFix => {
+            writeln!(stderr, "no failed phrase to fix")?;
+            stderr.flush()?;
+        }
+        FixPreview::NoSafeFixes { report } => {
+            writeln!(stderr, "{report}")?;
+            stderr.flush()?;
+        }
+        FixPreview::Ready { report, rewritten } => {
+            writeln!(stdout, "{report}")?;
+            let confirmed = match mode {
+                FixMode::Force => true,
+                FixMode::Confirm => {
+                    write!(stdout, "Apply fix and resubmit? [y/N] ")?;
+                    stdout.flush()?;
+                    let mut reply = String::new();
+                    let read = reader.read_line(&mut reply)?;
+                    read > 0 && matches!(reply.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+                }
+            };
+            stdout.flush()?;
+            if !confirmed {
+                writeln!(stderr, "fix cancelled")?;
+                stderr.flush()?;
+                return Ok(());
+            }
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.eval(&rewritten, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            write_response(outcome, stdout, stderr)?;
+        }
+    }
+    Ok(())
 }
 
 fn dispatch_inspect_command<E, WOut, WErr>(

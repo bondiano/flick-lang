@@ -5,7 +5,7 @@ use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::diagnostics::{Diagnostic, render as renderers};
+use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
@@ -13,7 +13,8 @@ use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, Session, format_valu
 use flick_core::types::{Type, show_signature, show_type};
 use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
 
-use super::engine::{EngineResponse, ReplEngine};
+use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::vm_errors;
 use crate::vm::lower;
 
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
@@ -43,9 +44,7 @@ impl VmReplEngine {
     }
 
     fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
-        renderers::render_human(self.session.sources(), diagnostics, false)
-            .trim_end()
-            .to_owned()
+        vm_errors::render_diagnostics(&self.session, diagnostics, self.print_options.color)
     }
 }
 
@@ -389,6 +388,10 @@ impl ReplEngine for VmReplEngine {
         }
     }
 
+    fn prepare_fix(&self) -> FixPreview {
+        vm_errors::prepare_fix(&self.session, self.print_options.color)
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.vm.shutdown()
     }
@@ -505,53 +508,6 @@ impl VmReplEngine {
     }
 
     fn map_error_outcome(outcome: EvalOutcome) -> EngineResponse {
-        match outcome {
-            EvalOutcome::Value { rendered, stdout } => EngineResponse::Output {
-                stdout,
-                result: Some(rendered),
-            },
-            EvalOutcome::Declaration { stdout } => EngineResponse::Output {
-                stdout,
-                result: None,
-            },
-            EvalOutcome::TypedError { rendered, stdout } => EngineResponse::TypedError {
-                stdout,
-                message: rendered,
-            },
-            EvalOutcome::UnhandledEffect { effect, op, stdout } => {
-                let short = effect.rsplit('.').next().unwrap_or(&effect).to_owned();
-                let hint = format!(
-                    "unhandled effect `{short}` (operation `{op}`); \
-                     install a handler with `:handle <expr>`"
-                );
-                EngineResponse::UnhandledEffect {
-                    stdout,
-                    effect: short,
-                    hint,
-                }
-            }
-            EvalOutcome::Interrupted { stdout } => EngineResponse::Interrupted { stdout },
-            EvalOutcome::CapabilityDenied {
-                capability,
-                binding,
-                span,
-                stdout,
-            } => {
-                let loc = span.map_or_else(String::new, |s| {
-                    format!(" (file {}, bytes {}..{})", s.file, s.start, s.end)
-                });
-                EngineResponse::Error {
-                    stdout,
-                    message: format!("capability `{capability}` denied for `{binding}`{loc}"),
-                }
-            }
-            EvalOutcome::LimitExceeded {
-                message, stdout, ..
-            } => EngineResponse::Error { stdout, message },
-            EvalOutcome::Fault { message, stdout } => EngineResponse::Error {
-                stdout,
-                message: format!("runtime error: {message}"),
-            },
-        }
+        vm_errors::map_error_outcome(outcome)
     }
 }

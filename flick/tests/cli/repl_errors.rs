@@ -1,0 +1,201 @@
+//! CLI integration and snapshot tests for issue #1009:
+//! input-mapped REPL diagnostics (`<repl:N>`), multi-phrase labels, typed holes,
+//! `:fix` / `:fix!`, and `NO_COLOR` / `--color always` rendering.
+
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn run_repl_with(args: &[&str], env: &[(&str, &str)], input: &str) -> Output {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_flick"));
+    cmd.args(args)
+        .current_dir(&repo)
+        .env("PATH", "")
+        .env_remove("NO_COLOR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().expect("spawn flick repl");
+    {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin
+            .write_all(input.as_bytes())
+            .expect("write repl script");
+    }
+    child.wait_with_output().expect("wait flick repl")
+}
+
+/// Criteria 1 & 5: `1 + "a"` renders a snippet of the typed line under `<repl:1>`
+/// with diagnostic code and arrow under `"a"` (never `Repl.P1`), and both
+/// `NO_COLOR=1` and `--color always` outputs are snapshot-tested.
+#[test]
+fn repl_error_renders_typed_snippet_with_color_and_no_color_snapshots() {
+    let script = "1 + \"a\"\n:quit\n";
+
+    let plain = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
+    assert!(plain.status.success(), "stderr={}", stderr(&plain));
+    let plain_err = stderr(&plain);
+    assert!(
+        !plain_err.contains('\x1b'),
+        "NO_COLOR=1 output must have zero ANSI escapes:\n{plain_err:?}"
+    );
+    assert!(plain_err.contains("<repl:1>"), "{plain_err}");
+    assert!(plain_err.contains("FLICK-T003"), "{plain_err}");
+    assert!(plain_err.contains("1 + \"a\""), "{plain_err}");
+    assert!(
+        !plain_err.contains("Repl.P1") && !plain_err.contains("Repl/P1"),
+        "generated module leaked:\n{plain_err}"
+    );
+    insta::assert_snapshot!("repl_error_no_color", plain_err);
+
+    let colored = run_repl_with(&["--color", "always", "repl"], &[], script);
+    assert!(colored.status.success(), "stderr={}", stderr(&colored));
+    let colored_err = stderr(&colored);
+    assert!(
+        colored_err.contains('\x1b'),
+        "`--color always` must emit ANSI escapes:\n{colored_err:?}"
+    );
+    assert!(colored_err.contains("<repl:1>"), "{colored_err}");
+    assert!(colored_err.contains("FLICK-T003"), "{colored_err}");
+    insta::assert_snapshot!("repl_error_colored", colored_err);
+}
+
+/// Criterion 2: Calling a function defined in phrase 3 with the wrong argument
+/// type in phrase 4 shows BOTH `<repl:4>` and `<repl:3>`.
+#[test]
+fn repl_multi_phrase_error_shows_call_and_earlier_definition_label() {
+    let script = "\
+let a = 1
+let b = 2
+let f x = x + 1
+f \"hello\"
+:quit
+";
+    let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("<repl:4>"), "missing <repl:4>:\n{err}");
+    assert!(err.contains("<repl:3>"), "missing <repl:3>:\n{err}");
+    assert!(err.contains("f \"hello\""), "missing call:\n{err}");
+    assert!(err.contains("let f x = x + 1"), "missing def:\n{err}");
+    assert!(
+        !err.contains("Repl.P3") && !err.contains("Repl/P3") && !err.contains("Repl/P4"),
+        "generated module leaked:\n{err}"
+    );
+    insta::assert_snapshot!("repl_multi_phrase_error", err);
+}
+
+/// Criterion 3: `List.map _ [1, 2]` reports `found hole : Int -> <var>`, lists
+/// fitting functions from the session ranked locals > session > open imports,
+/// and NEVER evaluates the phrase.
+#[test]
+fn repl_typed_hole_reports_type_fits_and_never_evaluates() {
+    let script = "\
+let double x = x * 2
+let greet s = \"hi \" ++ s
+List.map _ [1, 2]
+fun (local_inc : Int -> Int) -> List.map _ [1, 2]
+:quit
+";
+    let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let out_text = stdout(&out);
+    let err_text = stderr(&out);
+    assert!(
+        out_text.trim().is_empty(),
+        "phrases containing holes must never evaluate or print a value:\nstdout={out_text}"
+    );
+    assert!(
+        err_text.contains("FLICK-T024") && err_text.contains("found hole : Int -> "),
+        "expected hole diagnostic with `Int -> <var>`:\n{err_text}"
+    );
+    assert!(
+        err_text.contains("double : Int -> Int"),
+        "expected session fit `double`:\n{err_text}"
+    );
+    assert!(
+        !err_text.contains("greet :"),
+        "non-fitting `greet` must not appear:\n{err_text}"
+    );
+    let local_idx = err_text
+        .find("local_inc : Int -> Int")
+        .unwrap_or_else(|| panic!("expected local fit `local_inc`:\n{err_text}"));
+    let double_after_local = err_text[local_idx..]
+        .find("double : Int -> Int")
+        .unwrap_or_else(|| panic!("expected session fit `double` after `local_inc`:\n{err_text}"));
+    assert!(double_after_local > 0);
+}
+
+/// Criterion 4: `:fix` shows a readable diff and resubmits on `y` (cancels on
+/// `n`), `:fix!` applies safe fixes immediately, and unsafe-only fixes are
+/// listed clearly without ever being auto-applied.
+#[test]
+fn repl_fix_and_fix_bang_apply_safe_fixes_and_refuse_unsafe() {
+    let script = "\
+if true then { a = 1 } else ({ a = 2 })
+:fix
+n
+:fix
+y
+if false then { a = 1 } else ({ a = 2 })
+:fix!
+let total = 10
+totl + 1
+:fix
+:fix!
+:quit
+";
+    let out = run_repl_with(&["repl"], &[("NO_COLOR", "1")], script);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let out_text = stdout(&out);
+    let err_text = stderr(&out);
+
+    // Diff shown for `:fix` and `:fix!`.
+    assert!(
+        out_text.contains("- if true then { a = 1 } else ({ a = 2 })")
+            && out_text.contains("+ if true then ({ a = 1 }) else ({ a = 2 })"),
+        "expected readable diff for `:fix`:\n{out_text}"
+    );
+    // Cancelling `:fix` with `n` prints cancellation notice.
+    assert!(
+        err_text.contains("fix cancelled"),
+        "expected `fix cancelled` on `n`:\n{err_text}"
+    );
+    // Confirming `:fix` with `y` resubmitted and succeeded.
+    assert!(
+        out_text.contains("{ a = 1 } : { a : Int }"),
+        "expected confirmed `:fix` to evaluate `{{ a = 1 }}`:\n{out_text}"
+    );
+    // `:fix!` resubmitted immediately and succeeded.
+    assert!(
+        out_text.contains("{ a = 2 } : { a : Int }"),
+        "expected `:fix!` to evaluate `{{ a = 2 }}`:\n{out_text}"
+    );
+    // Unsafe-only fix (`totl` -> `total`) is listed and NEVER auto-applied.
+    assert_eq!(
+        err_text.matches("no safe fixes available").count(),
+        2,
+        "expected both `:fix` and `:fix!` to refuse unsafe-only fix:\n{err_text}"
+    );
+    assert!(
+        err_text.contains("unsafe fixes (not applied):")
+            && err_text.contains("did you mean `total`?"),
+        "expected unsafe fix listed clearly:\n{err_text}"
+    );
+    assert!(
+        !out_text.contains("11 : Int"),
+        "unsafe fix must NEVER be auto-applied or evaluated:\n{out_text}"
+    );
+}

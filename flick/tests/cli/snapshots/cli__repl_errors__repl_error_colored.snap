@@ -1,0 +1,9 @@
+---
+source: flick/tests/cli/repl_errors.rs
+expression: colored_err
+---
+[1m[91merror[FLICK-T003][0m[1m: expected `Int`, found `String`[0m
+ [1m[94m--> [0m<repl:1>:1:5
+  [1m[94m|[0m
+[1m[94m1[0m [1m[94m|[0m 1 + "a"
+  [1m[94m|[0m     [1m[91m^^^[0m

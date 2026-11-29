@@ -11,6 +11,11 @@ mod analysis;
 mod check;
 mod commands;
 mod doc_render;
+mod errors;
+mod fix;
+mod holes;
+mod holes_scan;
+mod holes_unify;
 mod inspect;
 mod let_bang;
 mod pretty;
@@ -27,6 +32,9 @@ pub use analysis::HandlerStyle;
 use analysis::{has_explicit_show, inspect_task};
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use doc_render::render_doc_markdown;
+use errors::collect_def_spans;
+pub use errors::{collapse_repeated_notes, render_diagnostics};
+pub use fix::{FailedPhrase, FixPlan, UnsafeFixNote, format_fix_diff, format_fix_report};
 pub use let_bang::LetBang;
 use let_bang::{has_top_let_bang, is_internal_binding};
 pub use pretty::{escape_flick_string, format_printable, format_value};
@@ -55,6 +63,8 @@ pub struct Phrase {
     pub names: Vec<Export>,
     /// The checked interface of this phrase module (exports, instances, docs).
     pub interface: Interface,
+    /// Definition spans placed in `input` (`<repl:N>`), for multi-phrase errors.
+    def_spans: BTreeMap<Name, Span>,
 }
 
 /// What entering a phrase gave.
@@ -120,6 +130,9 @@ pub struct Session {
     scope: Scope,
     handled_effects: Vec<String>,
     provided_services: Vec<String>,
+    /// Maps each committed phrase module `FileId` to `(input_file, layout)`.
+    module_layouts: BTreeMap<FileId, (FileId, Layout)>,
+    last_failed: Option<FailedPhrase>,
     last_undo: Option<UndoState>,
     query_counter: usize,
 }
@@ -173,6 +186,8 @@ impl Session {
             scope: Scope::default(),
             handled_effects: Vec::new(),
             provided_services: Vec::new(),
+            module_layouts: BTreeMap::new(),
+            last_failed: None,
             last_undo: None,
             query_counter: 0,
         }
@@ -245,7 +260,7 @@ impl Session {
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
         let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
-        let file = self.sources.add(format!("repl:{n}"), input);
+        let file = self.sources.add(format!("<repl:{n}>"), input);
         let parsed = parse_repl_phrase(input, file);
         if has_top_let_bang(&parsed.tree) {
             if parsed
@@ -253,45 +268,27 @@ impl Session {
                 .iter()
                 .any(|d| d.severity == Severity::Error)
             {
+                self.record_failed(input, file, &parsed.diagnostics);
                 return Err(parsed.diagnostics);
+            }
+            if let Some(holes) = self.check_expression_holes(input, file, false, &module, &path) {
+                self.record_failed(input, file, &holes);
+                return Err(holes);
             }
             return self.enter_let_bang(module, &path, file, input, &parsed.tree);
         }
         let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
+        if let Some(holes) = self.check_expression_holes(input, file, expression, &module, &path) {
+            self.record_failed(input, file, &holes);
+            return Err(holes);
+        }
         let PhraseOwn {
             imports,
             own,
             brought,
         } = Self::phrase_own(&parsed.tree, input, file, expression);
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
-        let head = format!(
-            "module {module} exposing (..)\n{}",
-            self.scope.imports(&earlier, &own, &again)
-        );
-        let previous_it = self
-            .scope
-            .names
-            .get(&(Space::Value, "it".to_owned()))
-            .map(|(_, module)| module.clone());
-        let initial_layout = if expression {
-            Layout::expression(&head, input, previous_it.as_deref())
-        } else {
-            Layout::declarations(&head, input)
-        };
-        let (mut layout, mut diagnostics, mut compilation) =
-            self.check_and_sign(&path, initial_layout);
-        // Effectful expressions (such as `Platform.stdout_line "hi"` or `Ask.ask ()`)
-        // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
-        if expression && self.has_pure_init_error(&path, &diagnostics) {
-            let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
-            (layout, diagnostics, compilation) = self.check_and_sign(&path, task_layout);
-        }
-        let placed = self.place(diagnostics, &path, &layout, file);
-        if placed.iter().any(|d| d.severity == Severity::Error) {
-            self.files.remove(&path);
-            return Err(placed);
-        }
+        let (layout, placed, mut compilation) =
+            self.check_phrase(&module, &path, file, input, expression, &imports, &own)?;
         let value_type = if expression {
             Self::binding_scheme(&compilation, &module, "it")
         } else {
@@ -321,7 +318,17 @@ impl Session {
         } else {
             None
         };
-        self.commit_phrase(&path, module, file, &compilation, &imports, brought);
+        let def_spans = collect_def_spans(&parsed.tree, input, file, expression);
+        self.commit_phrase(
+            &path,
+            module,
+            file,
+            &layout,
+            &compilation,
+            &imports,
+            brought,
+            def_spans,
+        );
         Ok(Accepted {
             phrase: self.phrases.last().expect("the phrase just entered"),
             compilation,
@@ -335,6 +342,51 @@ impl Session {
             show_fn,
             let_bang: None,
         })
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "phrase check context")]
+    fn check_phrase(
+        &mut self,
+        module: &str,
+        path: &Path,
+        file: FileId,
+        input: &str,
+        expression: bool,
+        imports: &[Import],
+        own: &BTreeSet<Name>,
+    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
+        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
+        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
+        let head = format!(
+            "module {module} exposing (..)\n{}",
+            self.scope.imports(&earlier, own, &again)
+        );
+        let previous_it = self
+            .scope
+            .names
+            .get(&(Space::Value, "it".to_owned()))
+            .map(|(_, m)| m.clone());
+        let initial_layout = if expression {
+            Layout::expression(&head, input, previous_it.as_deref())
+        } else {
+            Layout::declarations(&head, input)
+        };
+        let (mut layout, mut diagnostics, mut compilation) =
+            self.check_and_sign(path, initial_layout);
+        // Effectful expressions (such as `Platform.stdout_line "hi"` or `Ask.ask ()`)
+        // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
+        if expression && self.has_pure_init_error(path, &diagnostics) {
+            let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
+            (layout, diagnostics, compilation) = self.check_and_sign(path, task_layout);
+        }
+        let mut placed = self.place(diagnostics, path, &layout, file);
+        self.attach_definition_labels(&mut placed, input, file, expression);
+        if placed.iter().any(|d| d.severity == Severity::Error) {
+            self.files.remove(path);
+            self.record_failed(input, file, &placed);
+            return Err(placed);
+        }
+        Ok((layout, placed, compilation))
     }
 
     fn phrase_own(tree: &Node, input: &str, file: FileId, expression: bool) -> PhraseOwn {
@@ -394,14 +446,17 @@ impl Session {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "phrase commit metadata fields")]
     fn commit_phrase(
         &mut self,
         path: &Path,
         module: String,
         input: FileId,
+        layout: &Layout,
         compilation: &Compilation,
         imports: &[Import],
         brought: Vec<(Name, String, Option<Export>)>,
+        def_spans: BTreeMap<Name, Span>,
     ) {
         let interface = compilation
             .modules
@@ -415,6 +470,11 @@ impl Session {
             .cloned()
             .collect();
         self.save_undo(path);
+        self.clear_failed();
+        if let Some(mod_file) = self.file_of(path) {
+            self.module_layouts
+                .insert(mod_file, (input, layout.clone()));
+        }
         let index = self.phrases.len();
         for export in &names {
             (self.scope.names).insert(name_of(export), (index, module.clone()));
@@ -433,6 +493,7 @@ impl Session {
             input,
             names,
             interface,
+            def_spans,
         });
     }
 
