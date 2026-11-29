@@ -128,7 +128,7 @@ impl VmSession {
         self.start_eval_inner(entry, !main_protocol, main_protocol, None)
     }
 
-    fn start_eval_inner(
+    pub(super) fn start_eval_inner(
         &mut self,
         entry: &Name,
         await_task: bool,

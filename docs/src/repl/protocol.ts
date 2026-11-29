@@ -1,0 +1,288 @@
+// Shared typed message protocol for the web REPL VM worker (#1028),
+// rt JS worker (#1029), and host session controller.
+
+export type ReplBackend = "vm" | "js";
+
+export interface PrintLimits {
+  readonly max_depth: number;
+  readonly max_list_items: number;
+  readonly max_record_fields: number;
+}
+
+export type ValueShape =
+  | { readonly kind: "int64" }
+  | { readonly kind: "uint64" }
+  | { readonly kind: "bigint" }
+  | { readonly kind: "float" }
+  | { readonly kind: "list"; readonly elem: ValueShape }
+  | { readonly kind: "tuple"; readonly items: ReadonlyArray<ValueShape> }
+  | { readonly kind: "record"; readonly fields: ReadonlyArray<readonly [string, ValueShape]> }
+  | { readonly kind: "ref"; readonly inner: ValueShape }
+  | { readonly kind: "opaque"; readonly name: string }
+  | { readonly kind: "function" }
+  | { readonly kind: "task" }
+  | { readonly kind: "dynamic" };
+
+export interface TypeDescriptor {
+  readonly display: string;
+  readonly opaque_name?: string | null | undefined;
+  readonly is_function?: boolean | undefined;
+  readonly error_display?: string | null | undefined;
+  readonly shape?: ValueShape | null | undefined;
+}
+
+export type WireValue =
+  | { readonly kind: "unit" }
+  | { readonly kind: "bool"; readonly value: boolean }
+  | { readonly kind: "number"; readonly text: string }
+  | { readonly kind: "string"; readonly value: string }
+  | { readonly kind: "list"; readonly items: ReadonlyArray<WireValue>; readonly truncated: number }
+  | { readonly kind: "tuple"; readonly items: ReadonlyArray<WireValue> }
+  | {
+      readonly kind: "record";
+      readonly fields: ReadonlyArray<readonly [string, WireValue]>;
+      readonly truncated: number;
+    }
+  | { readonly kind: "constructor"; readonly name: string; readonly fields: ReadonlyArray<WireValue> }
+  | { readonly kind: "function" }
+  | { readonly kind: "task" }
+  | { readonly kind: "ref"; readonly inner: WireValue }
+  | { readonly kind: "opaque"; readonly type_name: string }
+  | { readonly kind: "shown"; readonly text: string }
+  | { readonly kind: "cycle" }
+  | { readonly kind: "ellipsis" };
+
+export interface MemoryName {
+  readonly module: string;
+  readonly name: string;
+}
+
+export interface LetBangBinderValue {
+  readonly name: string;
+  readonly wireValue: WireValue;
+}
+
+export interface JsChunkPayload {
+  readonly module: string;
+  readonly path: string;
+  readonly code: string;
+  readonly imports: ReadonlyArray<string>;
+  readonly entry_symbol: string | null;
+  readonly builtins: Readonly<Record<string, string>>;
+}
+
+export interface HandlerStylePayload {
+  readonly kind: "thunk" | "task";
+  readonly returns_task: boolean;
+}
+
+export interface CompiledPhrasePayload {
+  readonly kind: "expression" | "declaration" | "let_bang" | "handle" | "provide";
+  readonly index: number;
+  readonly module: string;
+  readonly source: string;
+  readonly is_task: boolean;
+  readonly display_type: string | null;
+  readonly err_type: string | null;
+  readonly show_fn: string | null;
+  readonly type_descriptor: TypeDescriptor | null;
+  readonly let_bang_binders: ReadonlyArray<string>;
+  readonly let_bang_binder_types: ReadonlyArray<{
+    readonly name: string;
+    readonly type_descriptor: TypeDescriptor;
+  }>;
+  readonly handler_style?: HandlerStylePayload | undefined;
+  readonly handled_effects?: ReadonlyArray<string> | undefined;
+  readonly provided_services?: ReadonlyArray<string> | undefined;
+  readonly js: JsChunkPayload;
+}
+
+export interface ReplSandboxConfig {
+  readonly fuel?: number | undefined;
+  readonly heapBytes?: number | undefined;
+  readonly wallTimeMs?: number | undefined;
+  readonly maxStackDepth?: number | undefined;
+  readonly fetchEnabled?: boolean | undefined;
+  readonly hostMode?: "live" | "deterministic" | undefined;
+}
+
+export type ReplEvalOutcome =
+  | {
+      readonly kind: "value";
+      readonly wireValue: WireValue;
+      readonly formatted: string;
+      readonly displayType: string | null;
+      readonly typeLinks: ReadonlyArray<DocLink>;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "declaration";
+      readonly label?: string | undefined;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "let_bang";
+      readonly binders: ReadonlyArray<LetBangBinderValue>;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "diagnostics";
+      readonly diagnostics: ReadonlyArray<unknown>;
+      readonly fix: unknown;
+    }
+  | {
+      readonly kind: "typed_error";
+      readonly rendered: string;
+      readonly errorType: string | null;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "unhandled_effect";
+      readonly effect: string;
+      readonly op: string;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "interrupted";
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "capability_denied";
+      readonly capability: string;
+      readonly binding: string;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "limit_exceeded";
+      readonly limit: string;
+      readonly message: string;
+      readonly stdout: string;
+      readonly stderr: string;
+    }
+  | {
+      readonly kind: "fault";
+      readonly message: string;
+      readonly stdout: string;
+      readonly stderr: string;
+    };
+
+export interface DocLink {
+  readonly from: number;
+  readonly to: number;
+  readonly target: string;
+  readonly kind: string;
+}
+
+export interface InspectResult {
+  readonly ok: boolean;
+  readonly text?: string | undefined;
+  readonly links?: ReadonlyArray<DocLink> | undefined;
+  readonly diagnostics?: ReadonlyArray<unknown> | undefined;
+}
+
+export interface ClassifyResult {
+  readonly status: "complete" | "incomplete";
+  readonly indent: string;
+}
+
+export interface SwitchBackendReport {
+  readonly backend: ReplBackend;
+  readonly replayedDeclarations: number;
+  readonly restoredLetBang: ReadonlyArray<string>;
+  readonly lostLetBang: ReadonlyArray<string>;
+}
+
+export interface SubmitResult {
+  readonly outcome: ReplEvalOutcome;
+  readonly compiled?: CompiledPhrasePayload | undefined;
+  readonly warnings: ReadonlyArray<unknown>;
+}
+
+// --- VM Worker Protocol (#1028) ---
+
+export type VmWorkerOperation =
+  | {
+      readonly action: "init";
+      readonly config?: ReplSandboxConfig | undefined;
+      readonly interruptBuffer?: SharedArrayBuffer | undefined;
+    }
+  | {
+      readonly action: "submit";
+      readonly input: string;
+      readonly evaluate?: boolean | undefined;
+      readonly width?: number | undefined;
+      readonly limits?: PrintLimits | undefined;
+    }
+  | {
+      readonly action: "submit_handle";
+      readonly expr: string;
+      readonly evaluate?: boolean | undefined;
+    }
+  | {
+      readonly action: "submit_provide";
+      readonly expr: string;
+      readonly evaluate?: boolean | undefined;
+    }
+  | {
+      readonly action: "compile_only";
+      readonly input: string;
+      readonly kind?: "phrase" | "handle" | "provide" | undefined;
+    }
+  | {
+      readonly action: "format_value";
+      readonly wireValue: WireValue;
+      readonly displayType: string | null;
+      readonly width?: number | undefined;
+    }
+  | {
+      readonly action: "inspect";
+      readonly command: "type" | "kind" | "info" | "browse" | "doc";
+      readonly arg: string;
+      readonly width?: number | undefined;
+    }
+  | { readonly action: "complete"; readonly input: string; readonly at: number; readonly dotted: boolean }
+  | { readonly action: "hover"; readonly input: string; readonly at: number }
+  | { readonly action: "signature_help"; readonly input: string; readonly at: number }
+  | { readonly action: "semantic_tokens"; readonly input: string }
+  | { readonly action: "classify"; readonly input: string }
+  | { readonly action: "preview_fix" }
+  | { readonly action: "interrupt" }
+  | { readonly action: "drop_last" }
+  | { readonly action: "reset"; readonly config?: ReplSandboxConfig | undefined }
+  | { readonly action: "set_fetch_enabled"; readonly enabled: boolean }
+  | { readonly action: "save_image" }
+  | { readonly action: "load_image"; readonly bytes: Uint8Array }
+  | { readonly action: "switch_backend"; readonly backend: ReplBackend };
+
+export type VmWorkerRequest = VmWorkerOperation & { readonly id: number };
+
+export type VmWorkerEvent =
+  | { readonly stream: "stdout" | "stderr"; readonly text: string }
+  | { readonly id: number; readonly ok: true; readonly result: unknown }
+  | { readonly id: number; readonly ok: false; readonly error: string };
+
+// --- JS Worker Protocol (#1029) ---
+
+export type JsWorkerOperation =
+  | { readonly action: "init" }
+  | {
+      readonly action: "eval_chunk";
+      readonly compiled: CompiledPhrasePayload;
+      readonly limits?: PrintLimits | undefined;
+    }
+  | { readonly action: "interrupt" }
+  | { readonly action: "reset" };
+
+export type JsWorkerRequest = JsWorkerOperation & { readonly id: number };
+
+export type JsWorkerEvent =
+  | { readonly stream: "stdout" | "stderr"; readonly text: string }
+  | { readonly id: number; readonly ok: true; readonly result: unknown }
+  | { readonly id: number; readonly ok: false; readonly error: string };

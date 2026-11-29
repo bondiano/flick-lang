@@ -31,8 +31,10 @@ use wasm_bindgen::prelude::*;
 
 mod component;
 mod ide;
+mod repl;
 mod utf16;
 
+pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
 use component::{ComponentReply, PrepareReply, PreparedEmit};

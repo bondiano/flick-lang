@@ -1,10 +1,11 @@
 # flick-wasm
 
-The wasm-bindgen interface of the compiler core for the site playground:
-a `Session` per edited module, plus `format`, `explain` and
-`compiler_version`. `just docs-wasm` writes its bindings to the ignored
-`docs/src/playground/wasm/`, imported by `compiler.worker.ts` and
-`ide.worker.ts` beside it.
+The wasm-bindgen interface of the compiler core for the site playground
+and web REPL: a `Session` per edited module, a `ReplSession` over
+`flick_core::repl::Session` for incremental phrases, plus `format`,
+`explain` and `compiler_version`. `just docs-wasm` writes its bindings to
+the ignored `docs/src/playground/wasm/`, imported by `compiler.worker.ts`
+and `ide.worker.ts` beside it.
 
 ## Rules
 

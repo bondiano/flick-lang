@@ -21,8 +21,9 @@ const LAYERS: &[&[&str]] = &[
     ],
     &["ir", "opt", "codegen", "effects"],
     &["project"],
-    &["build", "projection", "repl"],
+    &["build", "projection"],
     &["ide"],
+    &["repl"],
 ];
 
 fn layer(module: &str) -> Option<usize> {

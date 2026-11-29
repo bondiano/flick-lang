@@ -34,17 +34,28 @@ pub fn format_printable(value: &PrintableValue, options: &PrintOptions) -> Strin
 /// under the value when the combined line exceeds `options.width`).
 #[must_use]
 pub fn format_value(value: &PrintableValue, ty: Option<&Type>, options: &PrintOptions) -> String {
+    let ty_text = ty.map(show_signature);
+    format_value_with_type(value, ty_text.as_deref(), options)
+}
+
+/// Pretty-prints a REPL result as `value : Type` using a pre-rendered type
+/// signature string, matching [`format_value`] byte-for-byte.
+#[must_use]
+pub fn format_value_with_type(
+    value: &PrintableValue,
+    display_type: Option<&str>,
+    options: &PrintOptions,
+) -> String {
     let arena = DocumentArena::new();
     let printer = ValuePrinter {
         a: &arena,
         color: options.color,
     };
     let val_doc = printer.value(value, false);
-    let Some(ty) = ty else {
+    let Some(ty_text) = display_type else {
         return val_doc.to_pretty_string(options.width);
     };
-    let ty_text = show_signature(ty);
-    let ty_doc = printer.styled(ANSI_TYPE, &ty_text);
+    let ty_doc = printer.styled(ANSI_TYPE, ty_text);
     let colon = printer.styled(ANSI_META, ":");
     let combined = docvec![
         &arena,

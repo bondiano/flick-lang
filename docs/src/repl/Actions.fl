@@ -1,0 +1,332 @@
+module Actions exposing (
+  update,
+  report,
+  boot,
+  sync_from_editor,
+  set_pending,
+  submit_pending,
+  submit_input,
+  start_edit_cell,
+  cancel_edit_cell,
+  update_edit_text,
+  resubmit_edited_cell,
+  apply_safe_fix,
+  run_doc_target,
+  toggle_fold,
+  history_up,
+  history_down,
+  stop_running,
+  reset_session,
+  switch_backend,
+  drain_streams,
+)
+
+import Bridge exposing (
+  boot_runtime,
+  editor_text,
+  eval_phrase,
+  focus_editor,
+  inspect_query,
+  interrupt_eval,
+  mount_console_editor,
+  preview_last_fix,
+  reset_engine,
+  set_editor_text,
+  switch_engine,
+  take_live_streams,
+)
+import JsError exposing (JsError(..))
+import State exposing (
+  Backend(..),
+  Cell,
+  CellOutput,
+  Model,
+  backend_name,
+  help_text,
+  history_next,
+  history_prev,
+  info_output,
+  toggle_expanded,
+  tr,
+)
+
+update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
+let update model f = Atom.update model f
+
+report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
+let report model failure =
+  let message = RawCause.describe (Failure.inspect failure)
+  update model (fun m -> { m with status_note = message; running = false; loading = false })
+  Platform.stderr_line message
+
+boot : Atom.Writable Model ->{Atom.Write, Async} Unit
+let boot model =
+  let m = Atom.current model
+  let label = tr m.locale "Flick REPL phrase" "Фраза Flick REPL"
+  let editor_ok =
+    try
+      mount_console_editor m.pending label
+      true
+    with
+    | JsError _ -> false
+  if editor_ok then update model (fun cur -> { cur with editor_open = true })
+  try
+    boot_runtime ()
+    update model (fun cur -> { cur with loading = false; load_error = "" })
+  with
+  | JsError err ->
+    update model (fun cur -> { cur with loading = false; load_error = err.message })
+
+sync_from_editor : Atom.Writable Model ->{Atom.Write} Unit
+let sync_from_editor model =
+  let text = editor_text ()
+  update model (fun m -> { m with pending = text; history_index = -1 })
+
+set_pending : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_pending model text =
+  set_editor_text text
+  update model (fun m -> { m with pending = text; history_index = -1 })
+
+drain_streams : Atom.Writable Model ->{Atom.Write} Unit
+let drain_streams model =
+  let chunk = take_live_streams ()
+  if chunk.stdout != "" || chunk.stderr != "" then
+    update model (fun m -> {
+      m with
+      live_stdout = m.live_stdout ++ chunk.stdout
+      live_stderr = m.live_stderr ++ chunk.stderr
+    })
+
+append_cell : Atom.Writable Model -> String -> CellOutput ->{Atom.Write} Unit
+let append_cell model input output =
+  update model (fun m ->
+    let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
+    {
+      m with
+      cells = m.cells ++ [cell]
+      next_id = m.next_id + 1
+      live_stdout = ""
+      live_stderr = ""
+    }
+  )
+
+push_history : Atom.Writable Model -> String ->{Atom.Write} Unit
+let push_history model trimmed =
+  update model (fun m ->
+    let next_hist =
+      match List.last m.history with
+      | Some prev -> if prev == trimmed then m.history else m.history ++ [trimmed]
+      | None -> [trimmed]
+    { m with history = next_hist; history_index = -1; history_draft = "" }
+  )
+
+clear_pending : Atom.Writable Model ->{Atom.Write} Unit
+let clear_pending model =
+  set_editor_text ""
+  update model (fun m -> { m with pending = ""; revision = m.revision + 1 })
+
+drop_prefix : String -> String -> String
+let drop_prefix prefix text =
+  String.trim (String.slice (String.length prefix) (String.length text) text)
+
+run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
+let run_inspect model raw command arg =
+  update model (fun m -> { m with running = true; status_note = "" })
+  let output =
+    try inspect_query command arg with
+    | JsError err -> info_output "fault" err.message
+  append_cell model raw output
+  update model (fun m -> { m with running = false })
+
+run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let run_fix_preview model raw =
+  update model (fun cur -> { cur with running = true; status_note = "" })
+  let output =
+    try preview_last_fix () with
+    | JsError err -> info_output "fault" err.message
+  append_cell model raw output
+  update model (fun cur -> { cur with running = false })
+
+run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let run_eval model raw =
+  update model (fun cur -> { cur with running = true; live_stdout = ""; live_stderr = ""; status_note = "" })
+  let output =
+    try eval_phrase raw with
+    | JsError err -> info_output "fault" err.message
+  append_cell model raw output
+  update model (fun cur -> { cur with running = false })
+
+inspect_pair : String -> Option (String, String)
+let inspect_pair trimmed =
+  if String.starts_with ":t " trimmed then Some ("type", drop_prefix ":t " trimmed)
+  else if String.starts_with ":type " trimmed then Some ("type", drop_prefix ":type " trimmed)
+  else if String.starts_with ":k " trimmed then Some ("kind", drop_prefix ":k " trimmed)
+  else if String.starts_with ":kind " trimmed then Some ("kind", drop_prefix ":kind " trimmed)
+  else if String.starts_with ":i " trimmed then Some ("info", drop_prefix ":i " trimmed)
+  else if String.starts_with ":info " trimmed then Some ("info", drop_prefix ":info " trimmed)
+  else if trimmed == ":browse" then Some ("browse", "")
+  else if String.starts_with ":browse " trimmed then Some ("browse", drop_prefix ":browse " trimmed)
+  else if String.starts_with ":doc " trimmed then Some ("doc", drop_prefix ":doc " trimmed)
+  else None
+
+dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+let dispatch_command model m raw trimmed =
+  if trimmed == ":help" || trimmed == ":h" || trimmed == ":?" then
+    append_cell model trimmed (info_output "help" (help_text m.locale))
+  else if trimmed == ":reset" || trimmed == ":clear" then
+    reset_session model
+  else if trimmed == ":backend js" then
+    switch_backend model Js
+  else if trimmed == ":backend vm" then
+    switch_backend model Vm
+  else if trimmed == ":fix" then
+    run_fix_preview model trimmed
+  else
+    match inspect_pair trimmed with
+    | Some (cmd, arg) -> run_inspect model trimmed cmd arg
+    | None -> run_eval model raw
+
+submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
+let submit_pending model =
+  let m = Atom.current model
+  let raw = if m.editor_open then editor_text () else m.pending
+  if String.trim raw != "" && not m.running && not m.loading then
+    clear_pending model
+    submit_input model raw
+
+submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let submit_input model raw =
+  let trimmed = String.trim raw
+  let m = Atom.current model
+  if trimmed != "" && not m.running && not m.loading then
+    push_history model trimmed
+    dispatch_command model m raw trimmed
+
+start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write} Unit
+let start_edit_cell model cell =
+  update model (fun m -> { m with editing_cell = cell.id; editing_text = cell.input })
+
+cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
+let cancel_edit_cell model =
+  update model (fun m -> { m with editing_cell = -1; editing_text = "" })
+
+update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
+let update_edit_text model text =
+  update model (fun m -> { m with editing_text = text })
+
+resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
+let resubmit_edited_cell model =
+  let m = Atom.current model
+  let text = String.trim m.editing_text
+  update model (fun cur -> { cur with editing_cell = -1; editing_text = "" })
+  if text != "" then submit_input model text
+
+apply_safe_fix : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let apply_safe_fix model rewritten =
+  if String.trim rewritten != "" then submit_input model rewritten
+
+run_doc_target : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let run_doc_target model target =
+  if String.trim target != "" then submit_input model (":doc " ++ target)
+
+toggle_fold : Atom.Writable Model -> Int ->{Atom.Write} Unit
+let toggle_fold model cell_id =
+  update model (fun m -> { m with expanded_cells = toggle_expanded cell_id m.expanded_cells })
+
+history_up : Atom.Writable Model ->{Atom.Write} Unit
+let history_up model =
+  update model history_prev
+  set_editor_text (Atom.current model).pending
+
+history_down : Atom.Writable Model ->{Atom.Write} Unit
+let history_down model =
+  update model history_next
+  set_editor_text (Atom.current model).pending
+
+stop_running : Atom.Writable Model ->{Atom.Write, Async} Unit
+let stop_running model =
+  let m = Atom.current model
+  if m.running then
+    let res =
+      try interrupt_eval () with
+      | JsError _ -> { restarted = false; lost = [] }
+    let note =
+      if res.restarted then
+        if not (List.is_empty res.lost) then
+          tr
+            m.locale
+            ("Worker restarted; lost non-data bindings: " ++ String.join ", " res.lost)
+            ("Воркер перезапущен; потеряны не-данные привязки: " ++ String.join ", " res.lost)
+        else
+          tr m.locale "Stopped and replayed declarations" "Остановлено; объявления восстановлены"
+      else
+        tr m.locale "Stopped" "Остановлено"
+    update model (fun cur -> { cur with running = false; status_note = note })
+
+reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+let reset_session model =
+  let m = Atom.current model
+  update model (fun cur -> { cur with running = true })
+  let err =
+    try
+      reset_engine ()
+      ""
+    with
+    | JsError e -> e.message
+  set_editor_text ""
+  update model (fun cur -> {
+    cur with
+    cells = []
+    next_id = 1
+    pending = ""
+    revision = cur.revision + 1
+    history = []
+    history_index = -1
+    history_draft = ""
+    editing_cell = -1
+    editing_text = ""
+    expanded_cells = []
+    running = false
+    live_stdout = ""
+    live_stderr = ""
+    status_note =
+      if err != "" then
+        err
+      else
+        tr m.locale "Session reset" "Сессия сброшена"
+  })
+  ignore (focus_editor ())
+
+switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit
+let switch_backend model target =
+  let m = Atom.current model
+  let name = backend_name target
+  update model (fun cur -> { cur with running = true; status_note = "" })
+  let report_out =
+    try
+      let res = switch_engine name
+      let base =
+        tr m.locale ("Switched backend to " ++ res.backend) ("Движок переключён на " ++ res.backend)
+      let restored_note =
+        if not (List.is_empty res.restored) then
+          tr
+            m.locale
+            ("; restored: " ++ String.join ", " res.restored)
+            ("; восстановлены: " ++ String.join ", " res.restored)
+        else
+          ""
+      let lost_note =
+        if not (List.is_empty res.lost) then
+          tr
+            m.locale
+            ("; lost non-data bindings: " ++ String.join ", " res.lost)
+            ("; потеряны не-данные привязки: " ++ String.join ", " res.lost)
+        else
+          ""
+      let msg = base ++ restored_note ++ lost_note
+      update model (fun cur -> { cur with backend = target; status_note = msg })
+      info_output "info" msg
+    with
+    | JsError err -> info_output "fault" err.message
+  append_cell model (":backend " ++ name) report_out
+  update model (fun cur -> { cur with running = false })

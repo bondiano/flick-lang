@@ -1,0 +1,240 @@
+module Cells exposing (view)
+
+import Actions exposing (
+  boot,
+  cancel_edit_cell,
+  drain_streams,
+  history_down,
+  history_up,
+  reset_session,
+  resubmit_edited_cell,
+  set_pending,
+  start_edit_cell,
+  stop_running,
+  submit_input,
+  submit_pending,
+  switch_backend,
+  sync_from_editor,
+  update_edit_text,
+)
+import Render exposing (render_cell_output)
+import State exposing (Backend(..), Cell, Model, status_text, tr)
+
+hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+let hidden_trigger id act =
+  Ui.with_host
+    {
+      Ui.host with
+      id = Some id
+      class_name = Some "fr-hidden"
+      aria_hidden = Some true
+      tab_index = Some (-1)
+    }
+    (Ui.button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { act () }) } [])
+
+backend_choice : Atom.Writable Model -> Model -> Backend -> String -> Ui
+let backend_choice model m target label =
+  let active = m.backend == target
+  Ui.with_host
+    {
+      Ui.host with
+      class_name = Some (if active then "fr-choice fr-on" else "fr-choice")
+      aria_pressed = Some active
+    }
+    (Ui.button
+      {
+        disabled = m.running || m.loading || active
+        on_click = Ui.Event.exhaust (fun _ -> task { switch_backend model target })
+      }
+      [Ui.text label])
+
+toolbar : Atom.Writable Model -> Model -> Ui
+let toolbar model m = ui {
+  div { class_name = "fr-toolbar" }
+    div { class_name = "fr-toolbar-actions" }
+      Ui.with_host
+        { Ui.host with id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
+        (button
+          {
+            disabled = not m.running
+            on_click = Ui.Event.latest (fun _ -> task { stop_running model })
+          }
+          (text (tr m.locale "Stop" "Стоп")))
+      Ui.with_host
+        { Ui.host with class_name = Some "fr-btn" }
+        (button
+          {
+            disabled = m.loading
+            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model })
+          }
+          (text (tr m.locale "Reset" "Сброс")))
+      Ui.with_host
+        { Ui.host with class_name = Some "fr-btn" }
+        (button
+          {
+            disabled = m.loading || m.running
+            on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
+          }
+          (text ":help"))
+    Ui.with_host
+      { Ui.host with role = Some "status"; aria_live = Some Ui.Polite }
+      span {
+        class_name =
+          if m.load_error != "" then
+            "fr-status fr-status-bad"
+          else if m.loading || m.running then
+            "fr-status fr-status-busy"
+          else
+            "fr-status fr-status-ready"
+      }
+        (text (status_text m))
+    Ui.with_host
+      {
+        Ui.host with
+        role = Some "group"
+        aria_label = Some (tr m.locale "Execution backend" "Движок выполнения")
+      }
+      div { class_name = "fr-backends" }
+        (backend_choice model m Vm "VM")
+        (backend_choice model m Js "JS")
+}
+
+cell_view : Atom.Writable Model -> Model -> Cell -> Ui
+let cell_view model m cell =
+  let editing = m.editing_cell == cell.id
+  Ui.keyed
+    (show cell.id)
+    (ui {
+      div { class_name = "fr-cell" }
+        div { class_name = "fr-cell-input-row" }
+          span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
+          if editing then
+            div { class_name = "fr-cell-edit-form" }
+              Ui.with_host
+                {
+                  Ui.host with
+                  aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
+                  class_name = Some "fr-cell-edit-area"
+                }
+                (textarea {
+                  value = m.editing_text
+                  placeholder = ""
+                  on_input =
+                    Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
+                })
+              div { class_name = "fr-cell-edit-actions" }
+                Ui.with_host
+                  { Ui.host with class_name = Some "fr-btn fr-primary" }
+                  (button
+                    {
+                      disabled = m.running
+                      on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
+                    }
+                    (text (tr m.locale "Run as new phrase" "Выполнить новой фразой")))
+                Ui.with_host
+                  { Ui.host with class_name = Some "fr-btn" }
+                  (button
+                    {
+                      disabled = false
+                      on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
+                    }
+                    (text (tr m.locale "Cancel" "Отмена")))
+          else
+            Ui.with_host
+              {
+                Ui.host with
+                class_name = Some "fr-cell-input-btn"
+                aria_label = Some (tr m.locale "Edit and re-submit phrase" "Изменить и отправить заново")
+              }
+              (button
+                {
+                  disabled = m.running
+                  on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+                }
+                (pre { class_name = "fr-cell-code" } (text cell.input)))
+          span { class_name = "fr-cell-engine" } (text cell.backend)
+        render_cell_output model m cell
+    })
+
+prompt_area : Atom.Writable Model -> Model -> Ui
+let prompt_area model m = ui {
+  div { class_name = "fr-prompt-box" }
+    div { class_name = "fr-prompt-row" }
+      span { class_name = "fr-prompt-glyph" } (text "λ>")
+      div { class_name = if m.editor_open then "fr-editor fr-editor-open" else "fr-editor" }
+        (Ui.with_host { Ui.host with id = Some "fr-cm" } (div { class_name = "fr-cm" }))
+        (keyed
+          (show m.revision)
+          (Ui.with_host
+            {
+              Ui.host with
+              id = Some "fr-fallback-input"
+              aria_label = Some (tr m.locale "Flick REPL phrase" "Фраза Flick REPL")
+              auto_capitalize = Some false
+              auto_correct = Some false
+              wrap = Some false
+            }
+            (textarea {
+              value = m.pending
+              placeholder =
+                tr
+                  m.locale
+                  "Type a Flick expression, declaration, or :help…"
+                  "Введите выражение Flick, объявление или :help…"
+              on_input = Ui.Event.latest (fun ev -> task { set_pending model ev.value })
+            })))
+      Ui.with_host
+        { Ui.host with id = Some "fr-run-btn"; class_name = Some "fr-btn fr-primary" }
+        (button
+          {
+            disabled = m.running || m.loading
+            on_click = Ui.Event.exhaust (fun _ -> task { submit_pending model })
+          }
+          (text (tr m.locale "Run" "Выполнить")))
+    div { class_name = "fr-prompt-hint" }
+      (text
+        (tr
+          m.locale
+          "Enter submits · Shift-Enter newline · Up/Down history · Tab complete · Ctrl-C stop"
+          "Enter — отправить · Shift-Enter — перенос · Up/Down — история · Tab — дополнение · Ctrl-C — стоп"))
+}
+
+view : Atom.Writable Model -> Model -> Ui
+let view model m = ui {
+  div { class_name = "fr" }
+    hidden_trigger "fr-edit" (fun () -> sync_from_editor model)
+    hidden_trigger "fr-submit" (fun () -> submit_pending model)
+    hidden_trigger "fr-hist-up" (fun () -> history_up model)
+    hidden_trigger "fr-hist-down" (fun () -> history_down model)
+    hidden_trigger "fr-stop" (fun () -> stop_running model)
+    hidden_trigger "fr-stream" (fun () -> drain_streams model)
+    toolbar model m
+    if m.load_error != "" then
+      Ui.with_host
+        { Ui.host with role = Some "alert" }
+        div { class_name = "fr-load-error" }
+          paragraph (text (tr m.locale "Could not initialize the browser REPL engine." "Не удалось загрузить движок веб-REPL."))
+          pre { class_name = "fr-stderr" } (text m.load_error)
+          button { disabled = m.loading; on_click = Ui.Event.exhaust (fun _ -> task { boot model }) }
+            (text (tr m.locale "Retry" "Повторить"))
+    else
+      empty
+    div { class_name = "fr-transcript" }
+      if List.is_empty m.cells then
+        div { class_name = "fr-welcome" }
+          paragraph
+            (text
+              (tr
+                m.locale
+                "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try `let double x = x * 2`, then `double 21`, or `:help`."
+                "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте `let double x = x * 2`, затем `double 21`, или `:help`."))
+      else
+        Ui.fragment (List.map (cell_view model m) m.cells)
+      if m.running && (m.live_stdout != "" || m.live_stderr != "") then
+        div { class_name = "fr-live-stream" }
+          if m.live_stdout != "" then pre { class_name = "fr-stdout" } (text m.live_stdout) else empty
+          if m.live_stderr != "" then pre { class_name = "fr-stderr" } (text m.live_stderr) else empty
+      else
+        empty
+    prompt_area model m
+}

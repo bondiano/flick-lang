@@ -1,0 +1,89 @@
+module Bridge exposing (
+  attributes,
+  configuration,
+  boot_runtime,
+  mount_console_editor,
+  editor_text,
+  set_editor_text,
+  focus_editor,
+  take_live_streams,
+  eval_phrase,
+  inspect_query,
+  preview_last_fix,
+  interrupt_eval,
+  switch_engine,
+  reset_engine,
+)
+
+import JsError exposing (JsError(..))
+import State exposing (CellOutput, Configuration)
+
+attributes : List (String, String) -> Ui^c -> Ui^c
+foreign pure attributes from "./bridge.ts" "attributes"
+  arity 2
+  retention call
+
+configuration : Unit ->{} Configuration
+foreign configuration from "./bridge.ts" "configuration"
+  arity 0
+
+boot_runtime : Unit ->{Async; JsError} Unit
+foreign boot_runtime from "./bridge.ts" "bootRuntime"
+  arity 0
+  catch JsError.from_js
+
+mount_console_editor : String -> String ->{Async; JsError} Unit
+foreign mount_console_editor from "./bridge.ts" "mountConsoleEditor"
+  arity 2
+  catch JsError.from_js
+
+editor_text : Unit ->{} String
+foreign editor_text from "./bridge.ts" "editorText"
+  arity 0
+
+set_editor_text : String ->{} Unit
+foreign set_editor_text from "./bridge.ts" "setEditorText"
+  arity 1
+
+focus_editor : Unit ->{} Bool
+foreign focus_editor from "./bridge.ts" "focusEditor"
+  arity 0
+
+take_live_streams : Unit ->{} { stdout : String; stderr : String }
+foreign take_live_streams from "./bridge.ts" "takeLiveStreams"
+  arity 0
+
+eval_phrase : String ->{Async; JsError} CellOutput
+foreign eval_phrase from "./bridge.ts" "evalPhrase"
+  arity 1
+  catch JsError.from_js
+
+inspect_query : String -> String ->{Async; JsError} CellOutput
+foreign inspect_query from "./bridge.ts" "inspectQuery"
+  arity 2
+  catch JsError.from_js
+
+preview_last_fix : Unit ->{Async; JsError} CellOutput
+foreign preview_last_fix from "./bridge.ts" "previewLastFix"
+  arity 0
+  catch JsError.from_js
+
+interrupt_eval : Unit ->{Async; JsError} { restarted : Bool; lost : List String }
+foreign interrupt_eval from "./bridge.ts" "interruptEval"
+  arity 0
+  catch JsError.from_js
+
+switch_engine : String ->{Async; JsError} {
+  backend : String
+  replayed : Int
+  restored : List String
+  lost : List String
+}
+foreign switch_engine from "./bridge.ts" "switchEngine"
+  arity 1
+  catch JsError.from_js
+
+reset_engine : Unit ->{Async; JsError} Unit
+foreign reset_engine from "./bridge.ts" "resetEngine"
+  arity 0
+  catch JsError.from_js

@@ -81,6 +81,8 @@ export const sidebar = [
     label: "Tools",
     translations: { ru: "Инструменты" },
     items: [
+      { slug: "play" },
+      { slug: "repl" },
       ...["cli", "project", "backends", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
       { slug: "contributing/testing" },
       { slug: "contributing/implementation-decisions" },

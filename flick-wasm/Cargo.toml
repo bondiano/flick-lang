@@ -17,6 +17,7 @@ workspace = true
 [dependencies]
 ciborium = "0.2.2"
 flick-backend = { path = "../flick-backend" }
+flick-backend-js = { path = "../backends/js" }
 flick-backend-support = { path = "../flick-backend-support", default-features = false }
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std", "ide"] }
 flick-ir = { path = "../flick-ir", features = ["cbor"] }

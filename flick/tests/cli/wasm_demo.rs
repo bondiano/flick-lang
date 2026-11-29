@@ -6,7 +6,7 @@ use std::path::Path;
 
 use common::flick_in;
 use flick_core::build::runner_path;
-use flick_wasm::Session;
+use flick_wasm::{ReplSession, Session};
 use serde_json::Value;
 
 const MODULE: &str = "module Main exposing (total, main)\n\nimport List\n\ntotal : List Float -> Float\nlet total xs = List.fold_left (fun acc x -> acc + x) 0 xs\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  Platform.stdout_line (Float.to_string (total [1, 2, 3]))\n";
@@ -239,4 +239,61 @@ fn reexport_declarations_are_available_on_demand() {
         json(&session.emit("debug"))["declarations"].is_null(),
         "normal editor emits keep their existing payload"
     );
+}
+
+#[test]
+fn repl_session_type_and_kind_are_byte_identical_to_flick_repl_cli() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let p1 = "type Color = Red | Blue";
+    let p2 = "let paint c = match c with | Red -> \"red\" | Blue -> \"blue\"";
+    let p3 = "let! paint = paint Red";
+
+    let mut wasm = ReplSession::new();
+    assert_eq!(json(&wasm.submit(p1))["ok"], true);
+    assert_eq!(json(&wasm.submit(p2))["ok"], true);
+    let wasm_t_before = json(&wasm.type_of("paint"))["text"]
+        .as_str()
+        .expect(":t paint")
+        .to_owned();
+    let wasm_k_color = json(&wasm.kind_of("Color"))["text"]
+        .as_str()
+        .expect(":k Color")
+        .to_owned();
+    assert_eq!(json(&wasm.submit(p3))["ok"], true);
+    let wasm_t_after = json(&wasm.type_of("paint"))["text"]
+        .as_str()
+        .expect(":t paint after shadow")
+        .to_owned();
+    let wasm_i_paint = json(&wasm.info_of("paint"))["text"]
+        .as_str()
+        .expect(":i paint")
+        .to_owned();
+
+    let std_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let script = format!("{p1}\n{p2}\n:t paint\n:k Color\n{p3}\n:t paint\n:i paint\n:quit\n");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--color", "never"])
+        .env("FLICK_STD_PATH", &std_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn flick repl");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(script.as_bytes())
+        .expect("write repl script");
+    let output = child.wait_with_output().expect("wait flick repl");
+    assert!(
+        output.status.success(),
+        "flick repl failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cli_stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let expected = format!("{wasm_t_before}\n{wasm_k_color}\n{wasm_t_after}\n{wasm_i_paint}\n");
+    assert_eq!(cli_stdout, expected);
 }

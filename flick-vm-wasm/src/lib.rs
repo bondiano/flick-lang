@@ -9,6 +9,12 @@
 
 mod config;
 mod host;
+mod repl;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repl_tests;
+mod wire;
+
+pub use repl::ReplVmSession;
 
 use flick_core::ir::memory::Name;
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};

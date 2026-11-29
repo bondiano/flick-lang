@@ -1,10 +1,15 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::render::Layout;
-use super::{Files, ROOT, Session};
+use super::analysis::has_explicit_show;
+use super::let_bang::is_internal_binding;
+use super::render::{Layout, Name, name_of};
+use super::value::TypePrintContext;
+use super::{Files, Phrase, ROOT, Session};
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::iface::Namespace;
+use crate::iface::{Export, Namespace};
 use crate::project::{Compilation, Host, TargetOverride, compile_for, compile_with};
+use crate::resolve::Import;
 use crate::source::{FileId, Span};
 use crate::types::Type;
 
@@ -189,5 +194,83 @@ impl Session {
             (diagnostics, compilation) = self.check(path, &layout.text);
         }
         (layout, diagnostics, compilation)
+    }
+
+    pub(super) fn try_compile_explicit_show(
+        &mut self,
+        path: &Path,
+        module: &str,
+        layout: &Layout,
+        display_ty: Option<&Type>,
+        is_task: bool,
+        compilation: &mut Compilation,
+    ) -> Option<String> {
+        const SHOW_HELPER: &str = "__repl_show_helper";
+        const SHOW_FN: &str = "__repl_show_fn";
+        let ty = display_ty?;
+        let type_ctx = TypePrintContext::from_compilation(compilation, module);
+        if !has_explicit_show(compilation, &type_ctx, ty) {
+            return None;
+        }
+        let show_layout = layout.with_show_fn(SHOW_HELPER, SHOW_FN, is_task);
+        let (_, show_diags, show_comp) = self.check_and_sign(path, show_layout);
+        if show_diags.iter().any(|d| d.severity == Severity::Error) {
+            self.files.insert(path.to_owned(), layout.text.clone());
+            None
+        } else {
+            *compilation = show_comp;
+            Some(SHOW_FN.to_owned())
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "phrase commit metadata fields")]
+    pub(super) fn commit_phrase(
+        &mut self,
+        path: &Path,
+        module: String,
+        input: FileId,
+        layout: &Layout,
+        compilation: &Compilation,
+        imports: &[Import],
+        brought: Vec<(Name, String, Option<Export>)>,
+        def_spans: BTreeMap<Name, Span>,
+    ) {
+        let interface = compilation
+            .modules
+            .iter()
+            .find(|m| m.name == module)
+            .map_or_default(|m| m.interface.clone());
+        let mut names: Vec<Export> = interface
+            .exports
+            .iter()
+            .filter(|e| !is_internal_binding(&e.entity.name))
+            .cloned()
+            .collect();
+        self.save_undo(path);
+        self.clear_failed();
+        if let Some(mod_file) = self.file_of(path) {
+            self.module_layouts
+                .insert(mod_file, (input, layout.clone()));
+        }
+        let index = self.phrases.len();
+        for export in &names {
+            (self.scope.names).insert(name_of(export), (index, module.clone()));
+        }
+        for import in imports {
+            self.scope
+                .modules
+                .insert(import.module.clone(), import.alias.clone());
+        }
+        for (name, from, export) in brought {
+            names.extend(export);
+            self.scope.names.insert(name, (index, from));
+        }
+        self.phrases.push(Phrase {
+            module,
+            input,
+            names,
+            interface,
+            def_spans,
+        });
     }
 }

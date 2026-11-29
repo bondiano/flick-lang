@@ -59,6 +59,13 @@ const fileOf = (spec: string): string | undefined => {
   return target === undefined ? undefined : `../../../${effect ? "packages/effect-ts" : "runtime"}/${target.slice(2)}`;
 };
 
+/** Loads one Flick runtime package namespace (`@flick-lang/runtime/*` or `@flick-lang/effect-ts/*`) via the shared bundle map. */
+export const loadRuntimePackage = async (spec: string): Promise<Namespace> => {
+  const load = modules[fileOf(spec) ?? ""];
+  if (load === undefined) throw new Error(`the playground cannot load ${spec}`);
+  return load();
+};
+
 /** Runs the program, posting what it writes, then `exit` with its code or `crash`. */
 export const execute = async (program: Program, post: (message: Message) => void, signal?: AbortSignal): Promise<void> => {
   let { files, entry } = program;
