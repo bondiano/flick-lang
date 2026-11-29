@@ -10,7 +10,9 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
-use flick_vm::tier0::{self, Error, Heap, HostMode};
+use flick_vm::tier0::{
+    self, DiscoveredTest, Error, Heap, HostMode, OnlyMode, TestRunOptions, TestRunOutcome,
+};
 use flick_vm::tier1;
 
 struct MemHost<'a>(&'a str);
@@ -78,7 +80,6 @@ let tests = [
     Test.test "pure pass" (fun () -> Test.equal 4 (2 + 2)),
     Test.test "pure fail" (fun () -> Test.equal 4 5),
     Test.skip (Test.test "skipped fail" (fun () -> Test.equal 1 2)),
-    Test.only (Test.test "only pass" (fun () -> Test.equal true true)),
     Test.serial (Test.test "serial pass" (fun () -> Test.equal "a" "a")),
     Test.timeout 5000 (Test.test "timeout pass" (fun () -> Test.equal 9 (3 * 3))),
     Test.effect_test "effect pass" (task {
@@ -136,7 +137,7 @@ let tests = [
     assert_eq!(stats1.allocations, stats1.frees);
 
     assert_eq!(r0, r1, "tier0 and tier1 test results must match exactly");
-    assert_eq!(r1.len(), 10);
+    assert_eq!(r1.len(), 9);
     assert!(r1[0].passed);
     assert!(!r1[1].passed);
     assert!(r1[2].skipped);
@@ -145,13 +146,414 @@ let tests = [
     assert!(r1[5].passed);
     assert!(r1[6].passed);
     assert!(r1[7].passed);
-    assert!(r1[8].passed);
-    assert!(!r1[9].passed);
+    assert!(!r1[8].passed);
     assert!(
-        r1[9]
+        r1[8]
             .message
             .as_deref()
             .is_some_and(|m| m.contains("(case "))
+    );
+}
+
+#[test]
+fn tier0_and_tier1_discovery_carries_metadata_without_executing_bodies() {
+    let source = r#"
+module App.DiscoverTest exposing (tests)
+
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.timeout 250 (Test.group "outer" [
+    Test.only (Test.test "focused" (fun () -> todo)),
+    Test.skip (Test.serial (Test.test "skipped_serial" (fun () -> todo))),
+    Test.timeout 50 (Test.test "inner_timeout" (fun () -> todo)),
+  ]),
+  Test.test "default_timeout" (fun () -> todo),
+]
+"#;
+    let entry = Name::new("App.DiscoverTest", "tests");
+    let (program, root) = lower_suite(source, &entry);
+
+    let mut heap0 = Heap::new();
+    let d0 = tier0::discover_tests_program_with_host(
+        &mut heap0,
+        &program,
+        &entry,
+        root.as_ref(),
+        2_000_000,
+        &[],
+        Some(1000.0),
+        HostMode::Deterministic,
+    )
+    .expect("tier0 discover");
+    assert_eq!(heap0.finish().expect("tier0 zero leaks").live_objects, 0);
+
+    let mut heap1 = Heap::new();
+    let d1 = tier1::discover_tests_program_with_host(
+        &mut heap1,
+        &program,
+        &entry,
+        root.as_ref(),
+        2_000_000,
+        &[],
+        Some(1000.0),
+        HostMode::Deterministic,
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 discover");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+
+    assert_eq!(d0, d1, "tier0 and tier1 discovery must match exactly");
+    assert_eq!(
+        d1,
+        vec![
+            DiscoveredTest {
+                name: "App.DiscoverTest > outer > focused".into(),
+                skip: false,
+                only: true,
+                serial: false,
+                timeout_ms: Some(250.0),
+            },
+            DiscoveredTest {
+                name: "App.DiscoverTest > outer > skipped_serial".into(),
+                skip: true,
+                only: false,
+                serial: true,
+                timeout_ms: Some(250.0),
+            },
+            DiscoveredTest {
+                name: "App.DiscoverTest > outer > inner_timeout".into(),
+                skip: false,
+                only: false,
+                serial: false,
+                timeout_ms: Some(50.0),
+            },
+            DiscoveredTest {
+                name: "App.DiscoverTest > default_timeout".into(),
+                skip: false,
+                only: false,
+                serial: false,
+                timeout_ms: Some(1000.0),
+            },
+        ]
+    );
+}
+
+#[test]
+fn tier0_and_tier1_enforce_only_and_forbid_only_before_running_bodies() {
+    let source = r#"
+module App.PolicyTest exposing (tests)
+
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.only (Test.test "selected" (fun () -> Test.equal 1 1)),
+  Test.test "ordinary_boom" (fun () -> todo),
+  Test.skip (Test.test "skipped_boom" (fun () -> todo)),
+]
+"#;
+    let entry = Name::new("App.PolicyTest", "tests");
+    let (program, root) = lower_suite(source, &entry);
+
+    // 1. Default Auto mode: `only` runs `selected` and skips `ordinary_boom` & `skipped_boom`
+    // without executing either `todo` body.
+    let mut heap0 = Heap::new();
+    let r0 = tier0::execute_tests_program(
+        &mut heap0,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        2_000_000,
+        &[],
+    )
+    .expect("tier0 only run");
+    assert_eq!(heap0.finish().expect("tier0 zero leaks").live_objects, 0);
+
+    let mut heap1 = Heap::new();
+    let r1 = tier1::execute_tests_program(
+        &mut heap1,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        2_000_000,
+        &[],
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 only run");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+
+    assert_eq!(r0, r1);
+    assert_eq!(r1.len(), 3);
+    assert!(r1[0].passed && !r1[0].skipped);
+    assert!(r1[1].skipped);
+    assert!(r1[2].skipped);
+
+    // 2. OnlyMode::Forbid rejects before executing any body, even with a filter excluding `only`.
+    let forbid_opts = TestRunOptions {
+        skip_groups: &[],
+        filter: Some("ordinary_boom"),
+        only_mode: OnlyMode::Forbid,
+        default_timeout_ms: None,
+    };
+    let mut heap0 = Heap::new();
+    let f0 = tier0::execute_tests_program_with_options(
+        &mut heap0,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        2_000_000,
+        forbid_opts,
+        HostMode::Deterministic,
+    )
+    .expect("tier0 forbid-only");
+    assert_eq!(heap0.finish().expect("tier0 zero leaks").live_objects, 0);
+
+    let mut heap1 = Heap::new();
+    let f1 = tier1::execute_tests_program_with_options(
+        &mut heap1,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        2_000_000,
+        forbid_opts,
+        HostMode::Deterministic,
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 forbid-only");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+
+    assert_eq!(f0, f1);
+    assert_eq!(
+        f1,
+        TestRunOutcome::ForbiddenOnly(vec!["App.PolicyTest > selected".into()])
+    );
+}
+
+#[test]
+fn tier0_and_tier1_handle_skipped_only_and_force_only() {
+    // Skipped `Test.only` still triggers OnlyMode::Forbid, but does not suppress ordinary tests.
+    let skipped_only_src = r#"
+module App.SkippedOnlyTest exposing (tests)
+
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.skip (Test.only (Test.test "skipped_only" (fun () -> todo))),
+  Test.test "ordinary" (fun () -> Test.equal 2 (1 + 1)),
+]
+"#;
+    let entry2 = Name::new("App.SkippedOnlyTest", "tests");
+    let (program2, root2) = lower_suite(skipped_only_src, &entry2);
+
+    let mut heap0 = Heap::new();
+    let so0 = tier0::execute_tests_program(
+        &mut heap0,
+        &program2,
+        &entry2,
+        root2.as_ref(),
+        1,
+        2_000_000,
+        &[],
+    )
+    .expect("tier0 skipped-only");
+    assert_eq!(heap0.finish().expect("tier0 zero leaks").live_objects, 0);
+
+    let mut heap1 = Heap::new();
+    let so1 = tier1::execute_tests_program(
+        &mut heap1,
+        &program2,
+        &entry2,
+        root2.as_ref(),
+        1,
+        2_000_000,
+        &[],
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 skipped-only");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+
+    assert_eq!(so0, so1);
+    assert_eq!(so1.len(), 2);
+    assert!(so1[0].skipped);
+    assert!(so1[1].passed && !so1[1].skipped);
+
+    let mut heap1 = Heap::new();
+    let sf1 = tier1::execute_tests_program_with_options(
+        &mut heap1,
+        &program2,
+        &entry2,
+        root2.as_ref(),
+        1,
+        2_000_000,
+        TestRunOptions {
+            only_mode: OnlyMode::Forbid,
+            ..TestRunOptions::default()
+        },
+        HostMode::Deterministic,
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 skipped-only forbid");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+    assert_eq!(
+        sf1,
+        TestRunOutcome::ForbiddenOnly(vec!["App.SkippedOnlyTest > skipped_only".into()])
+    );
+
+    // OnlyMode::ForceOnly skips ordinary tests without executing bodies.
+    let mut heap0 = Heap::new();
+    let fo0 = tier0::execute_tests_program_with_options(
+        &mut heap0,
+        &program2,
+        &entry2,
+        root2.as_ref(),
+        1,
+        2_000_000,
+        TestRunOptions {
+            only_mode: OnlyMode::ForceOnly,
+            ..TestRunOptions::default()
+        },
+        HostMode::Deterministic,
+    )
+    .expect("tier0 force-only");
+    assert_eq!(heap0.finish().expect("tier0 zero leaks").live_objects, 0);
+
+    let mut heap1 = Heap::new();
+    let fo1 = tier1::execute_tests_program_with_options(
+        &mut heap1,
+        &program2,
+        &entry2,
+        root2.as_ref(),
+        1,
+        2_000_000,
+        TestRunOptions {
+            only_mode: OnlyMode::ForceOnly,
+            ..TestRunOptions::default()
+        },
+        HostMode::Deterministic,
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 force-only");
+    assert_eq!(heap1.finish().expect("tier1 zero leaks").live_objects, 0);
+    assert_eq!(fo0, fo1);
+    let TestRunOutcome::Completed(fo_cases) = fo1 else {
+        panic!("expected Completed for ForceOnly");
+    };
+    assert_eq!(fo_cases.len(), 2);
+    assert!(fo_cases.iter().all(|c| c.skipped));
+}
+
+#[test]
+fn tier0_and_tier1_enforce_per_test_and_default_timeouts_with_zero_leaks() {
+    let source = r#"
+module App.TimeoutUnitTest exposing (tests)
+
+import Clock
+import Duration
+import Effect
+import Gen
+import Resource
+import Test
+
+ms : Float -> Duration.Duration
+let ms n = Result.with_default Duration.zero (Duration.millis n)
+
+spin : Int -> Int
+let rec spin n = if n <= 0 then 0 else spin (n - 1)
+
+tests : List Test.Test
+let tests = [
+  Test.timeout 1 (Test.test "pure_spin" (fun () -> Test.equal 0 (spin 5000000))),
+  Test.timeout 20 (Test.effect_test "effect_sleep" (task {
+    Effect.sleep (ms 200)
+    ()
+  })),
+  Test.effect_test "default_sleep" (task {
+    Effect.sleep (ms 200)
+    ()
+  }),
+  Test.clock_test "clock_jump_passes" (task {
+    Test.adjust (ms 3600000)
+    Test.check (Test.equal 3600000 (Clock.current_time_millis ()))
+  }),
+  Test.timeout 1 (Test.property "prop_spin" (Gen.int 0 10) (fun _ ->
+    Test.equal 0 (spin 5000000)
+  )),
+  Test.timeout 500 (Test.effect_test "override_passes" (task {
+    let _r = Resource.acquire_release (task { 1 }) (fun _ -> ())
+    Effect.sleep (ms 50)
+    ()
+  })),
+]
+"#;
+    let entry = Name::new("App.TimeoutUnitTest", "tests");
+    let (program, root) = lower_suite(source, &entry);
+    let opts = TestRunOptions {
+        default_timeout_ms: Some(10.0),
+        ..TestRunOptions::default()
+    };
+
+    let mut heap0 = Heap::new();
+    let r0 = tier0::execute_tests_program_with_options(
+        &mut heap0,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        u64::MAX,
+        opts,
+        HostMode::Deterministic,
+    )
+    .expect("tier0 timeout run");
+    let stats0 = heap0.finish().expect("tier0 zero leaks after timeouts");
+    assert_eq!(stats0.live_objects, 0);
+    assert_eq!(stats0.allocations, stats0.frees);
+
+    let mut heap1 = Heap::new();
+    let r1 = tier1::execute_tests_program_with_options(
+        &mut heap1,
+        &program,
+        &entry,
+        root.as_ref(),
+        1,
+        u64::MAX,
+        opts,
+        HostMode::Deterministic,
+    )
+    .expect("tier1 prepare")
+    .expect("tier1 timeout run");
+    let stats1 = heap1.finish().expect("tier1 zero leaks after timeouts");
+    assert_eq!(stats1.live_objects, 0);
+    assert_eq!(stats1.allocations, stats1.frees);
+
+    assert_eq!(r0, r1, "tier0 and tier1 timeout outcomes must match");
+    let TestRunOutcome::Completed(cases) = r1 else {
+        panic!("expected Completed outcome");
+    };
+    assert_eq!(cases.len(), 6);
+    assert!(!cases[0].passed);
+    assert_eq!(cases[0].message.as_deref(), Some("timed out after 1 ms"));
+    assert!(!cases[1].passed);
+    assert_eq!(cases[1].message.as_deref(), Some("timed out after 20 ms"));
+    assert!(!cases[2].passed);
+    assert_eq!(cases[2].message.as_deref(), Some("timed out after 10 ms"));
+    assert!(
+        cases[3].passed,
+        "clock_test must not fail on virtual time jump: {:?}",
+        cases[3]
+    );
+    assert!(!cases[4].passed);
+    assert_eq!(cases[4].message.as_deref(), Some("timed out after 1 ms"));
+    assert!(
+        cases[5].passed,
+        "longer Test.timeout must override shorter default: {:?}",
+        cases[5]
     );
 }
 
@@ -195,5 +597,78 @@ let tests = [
             .unwrap_or_else(|e| panic!("tier1 leaked on OutOfFuel at fuel={fuel}: {e}"));
         assert_eq!(stats.live_objects, 0);
         assert_eq!(stats.allocations, stats.frees);
+    }
+}
+
+#[test]
+fn live_sleep_respects_test_timeout_promptly_on_both_tiers() {
+    use std::time::{Duration, Instant};
+
+    let source = r#"
+module App.LiveSleepTimeoutTest exposing (tests)
+
+import Duration
+import Effect
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.timeout 25 (Test.effect_test "long_live_sleep" (task {
+    Effect.sleep (Result.with_default Duration.zero (Duration.seconds 5))
+    ()
+  })),
+]
+"#;
+    let entry = Name::new("App.LiveSleepTimeoutTest", "tests");
+    let (program, root) = lower_suite(source, &entry);
+    let opts = TestRunOptions::default();
+
+    for tier in [0_u8, 1] {
+        let mut heap = Heap::new();
+        let start = Instant::now();
+        let outcome = if tier == 0 {
+            tier0::execute_tests_program_with_options(
+                &mut heap,
+                &program,
+                &entry,
+                root.as_ref(),
+                1,
+                u64::MAX,
+                opts,
+                HostMode::LiveOs,
+            )
+            .expect("tier0 live timeout")
+        } else {
+            tier1::execute_tests_program_with_options(
+                &mut heap,
+                &program,
+                &entry,
+                root.as_ref(),
+                1,
+                u64::MAX,
+                opts,
+                HostMode::LiveOs,
+            )
+            .expect("tier1 prepare")
+            .expect("tier1 live timeout")
+        };
+        let elapsed = start.elapsed();
+        let stats = heap.finish().expect("zero leaks on live sleep timeout");
+        assert_eq!(stats.live_objects, 0);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "tier {tier} waited {elapsed:?} instead of timing out at 25 ms"
+        );
+        let TestRunOutcome::Completed(results) = outcome else {
+            panic!("expected Completed outcome");
+        };
+        assert_eq!(results.len(), 1);
+        assert!(!results[0].passed);
+        assert_eq!(
+            results[0].message.as_deref(),
+            Some("timed out after 25 ms"),
+            "tier {tier}: {:?}",
+            results[0]
+        );
     }
 }

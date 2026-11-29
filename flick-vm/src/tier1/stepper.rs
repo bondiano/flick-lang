@@ -31,7 +31,7 @@ pub(crate) enum Tier1StepResult {
     Finished(ExecutionReport),
 }
 
-enum StepLoopExit {
+pub(super) enum StepLoopExit {
     Paused(usize),
     Finished(LanguageExit),
 }
@@ -215,7 +215,7 @@ impl SuspendedTier1 {
 
 impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]
-    fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
+    pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
         let image = self.image;
         let mut steps_taken = 0usize;
         loop {

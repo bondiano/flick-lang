@@ -59,11 +59,15 @@ mod test_runner;
 
 use flick_core::ir::memory::{Name, Program};
 
-pub use crate::tier0::TestCaseResult;
+pub use crate::tier0::{
+    DiscoveredTest, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome, format_forbid_only,
+};
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
 pub use test_runner::{
-    execute_prepared_tests, execute_tests_program, execute_tests_program_with_host,
+    discover_prepared_tests, discover_tests_program_with_host, execute_prepared_tests,
+    execute_prepared_tests_with_options, execute_tests_program, execute_tests_program_with_host,
+    execute_tests_program_with_options,
 };
 
 use crate::sandbox::verify_bytecode;

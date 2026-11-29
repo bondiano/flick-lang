@@ -3,9 +3,10 @@
 
 use std::mem;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use std::thread;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use std::time::Duration;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use crate::stdlib::DEFAULT_VIRTUAL_NOW_NS;
@@ -20,7 +21,7 @@ use super::machine_fibers::{
 };
 use super::machine_layers::PendingProvideResult;
 
-/// Maximum single OS sleep slice while waiting on a live host timer.
+/// Max OS sleep slice while waiting on a live host timer.
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 const LIVE_TIMER_POLL_SLICE_NS: u64 = 1_000_000;
 
@@ -134,13 +135,12 @@ impl Machine<'_, '_> {
         }
         if !self.test_clock_mode && !self.timers.is_empty() {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-            if self.uses_live_clock() {
+            let live = self.uses_live_clock();
+            #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+            let live = false;
+            if live {
                 self.sync_live_clock();
             } else {
-                self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
-            }
-            #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-            {
                 self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
             }
             self.fire_due_timers()?;
@@ -215,6 +215,11 @@ impl Machine<'_, '_> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     fn wait_and_fire_live_timer(&mut self) -> Result<bool, Error> {
         loop {
+            if self.test_wall_deadline.is_some_and(|d| Instant::now() >= d) {
+                self.test_wall_deadline = None;
+                self.interrupt_active_fiber()?;
+                return Ok(!self.run_queue.is_empty());
+            }
             let Some((&(deadline_ns, _), _)) = self.timers.first_key_value() else {
                 return Ok(false);
             };

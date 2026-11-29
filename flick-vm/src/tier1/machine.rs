@@ -1,6 +1,8 @@
 //! Tier-1 register bytecode virtual machine core, main loop, and leak-free cleanup.
 
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use std::time::Instant;
 
 use flick_core::ir::memory::MemorySpan;
 
@@ -118,6 +120,8 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) interrupt_requested: Option<u64>,
     pub(super) seeded_random: Option<usize>,
     pub(super) root_defects: Vec<CauseToken>,
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
 }
 
@@ -257,6 +261,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             interrupt_requested: None,
             seeded_random: None,
             root_defects: Vec::new(),
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            test_wall_deadline: None,
             runtime_fibers_started: 0,
         }
     }

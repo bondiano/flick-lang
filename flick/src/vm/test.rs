@@ -10,7 +10,10 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project;
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_vm::tier0::{Heap, HostMode, TestCaseResult, execute_tests_program_with_host};
+use flick_vm::tier0::{
+    DiscoveredTest, Heap, HostMode, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome,
+    discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
+};
 use flick_vm::tier1;
 
 use super::{VmTier, lower, resolve_tier, target_override};
@@ -131,6 +134,9 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
         .collect();
     let seed = options.seed.unwrap_or_else(default_seed);
     if suites.is_empty() {
+        if options.list {
+            return ExitCode::SUCCESS;
+        }
         return emit_report(&[], &[], seed, options, global, 0);
     }
     let release = build::release(options.profile, Some(&project.config.build));
@@ -180,6 +186,77 @@ fn render_prepare_error(
     ExitCode::from(1)
 }
 
+struct DiscoveredSuite<'a> {
+    entry: &'a MemoryName,
+    prepared: Option<tier1::Prepared>,
+    cases: Vec<DiscoveredTest>,
+}
+
+fn discover_suites<'a>(
+    tier: VmTier,
+    lowered: &lower::LoweredProgram,
+    entries: &'a [MemoryName],
+    options: &TestArguments,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> Result<Vec<DiscoveredSuite<'a>>, ExitCode> {
+    let mut discovered = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let prepared = match tier {
+            VmTier::Tier0 => None,
+            VmTier::Tier1 => {
+                let image = match lowered.root.as_ref() {
+                    Some(root) => tier1::prepare_rooted(&lowered.program, entry, root),
+                    None => tier1::prepare(&lowered.program, entry),
+                };
+                match image {
+                    Ok(image) => Some(image),
+                    Err(err) => return Err(render_prepare_error(&err, sources, global)),
+                }
+            }
+        };
+        let mut heap = Heap::new();
+        let cases_res = match &prepared {
+            None => discover_tests_program_with_host(
+                &mut heap,
+                &lowered.program,
+                entry,
+                lowered.root.as_ref(),
+                u64::MAX,
+                &[],
+                options.timeout,
+                HostMode::LiveOs,
+            ),
+            Some(image) => tier1::discover_prepared_tests(
+                &mut heap,
+                image,
+                u64::MAX,
+                &[],
+                options.timeout,
+                HostMode::LiveOs,
+            ),
+        };
+        let cases = match cases_res {
+            Ok(cases) => cases,
+            Err(err) => {
+                let _ = heap.finish();
+                eprintln!("vm test runner error in `{}`: {err}", entry.module);
+                return Err(ExitCode::from(1));
+            }
+        };
+        if let Err(leak) = heap.finish() {
+            eprintln!("vm memory leak after `{}`: {leak}", entry.module);
+            return Err(ExitCode::from(1));
+        }
+        discovered.push(DiscoveredSuite {
+            entry,
+            prepared,
+            cases,
+        });
+    }
+    Ok(discovered)
+}
+
 fn execute_suites(
     tier: VmTier,
     lowered: &lower::LoweredProgram,
@@ -189,70 +266,139 @@ fn execute_suites(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let started = Instant::now();
-    #[allow(clippy::cast_possible_wrap)]
-    let seed_i32 = seed as i32;
-    let mut raw_results: Vec<TestCaseResult> = Vec::new();
-    for entry in entries {
-        let mut heap = Heap::new();
-        let run_res = match tier {
-            VmTier::Tier0 => execute_tests_program_with_host(
-                &mut heap,
-                &lowered.program,
-                entry,
-                lowered.root.as_ref(),
-                seed_i32,
-                u64::MAX,
-                &[],
-                HostMode::LiveOs,
-            ),
-            VmTier::Tier1 => match tier1::execute_tests_program_with_host(
-                &mut heap,
-                &lowered.program,
-                entry,
-                lowered.root.as_ref(),
-                seed_i32,
-                u64::MAX,
-                &[],
-                HostMode::LiveOs,
-            ) {
-                Ok(res) => res,
-                Err(err) => {
-                    let _ = heap.finish();
-                    return render_prepare_error(&err, sources, global);
-                }
-            },
-        };
-        let results = match run_res {
-            Ok(results) => results,
-            Err(err) => {
-                let _ = heap.finish();
-                eprintln!("vm test runner error in `{}`: {err}", entry.module);
-                return ExitCode::from(1);
-            }
-        };
-        if let Err(leak) = heap.finish() {
-            eprintln!("vm memory leak after `{}`: {leak}", entry.module);
+    let discovered = match discover_suites(tier, lowered, entries, options, sources, global) {
+        Ok(discovered) => discovered,
+        Err(code) => return code,
+    };
+    if options.forbid_only {
+        let marked: Vec<String> = discovered
+            .iter()
+            .flat_map(|suite| suite.cases.iter())
+            .filter(|case| case.only)
+            .map(|case| case.name.clone())
+            .collect();
+        if !marked.is_empty() {
+            let mut stdout = io::stdout().lock();
+            let _ = stdout.write_all(format_forbid_only(&marked).as_bytes());
+            let _ = stdout.flush();
             return ExitCode::from(1);
         }
-        raw_results.extend(results);
     }
+    let only_marked = discovered
+        .iter()
+        .flat_map(|suite| suite.cases.iter())
+        .any(|case| case.only && !case.skip);
     let filter = options.filter.as_deref().unwrap_or("");
-    let filtered: Vec<TestCaseResult> = raw_results
-        .into_iter()
-        .filter(|r| r.name.contains(filter))
-        .collect();
+    let runs_case = |case: &DiscoveredTest| !case.skip && (!only_marked || case.only);
     if options.list {
         let mut stdout = io::stdout().lock();
-        for item in filtered.iter().filter(|r| !r.skipped) {
-            let _ = writeln!(stdout, "{}", item.name);
+        for case in discovered
+            .iter()
+            .flat_map(|suite| suite.cases.iter())
+            .filter(|case| case.name.contains(filter) && runs_case(case))
+        {
+            let _ = writeln!(stdout, "{}", case.name);
         }
         let _ = stdout.flush();
         return ExitCode::SUCCESS;
     }
+
+    let started = Instant::now();
+    #[allow(clippy::cast_possible_wrap)]
+    let seed_i32 = seed as i32;
+    let run_options = TestRunOptions {
+        skip_groups: &[],
+        filter: options.filter.as_deref(),
+        only_mode: if only_marked {
+            OnlyMode::ForceOnly
+        } else {
+            OnlyMode::Auto
+        },
+        default_timeout_ms: options.timeout,
+    };
     let mut ran = Vec::new();
     let mut skipped = Vec::new();
-    for case in filtered {
+    for suite in &discovered {
+        let has_selected = suite
+            .cases
+            .iter()
+            .any(|case| case.name.contains(filter) && runs_case(case));
+        if !has_selected {
+            for case in suite.cases.iter().filter(|case| case.name.contains(filter)) {
+                skipped.push(ReportItem {
+                    name: case.name.clone(),
+                    status: "skipped",
+                    kind: None,
+                    message: None,
+                });
+            }
+            continue;
+        }
+        let results = match run_discovered_suite(suite, lowered, seed_i32, run_options) {
+            Ok(results) => results,
+            Err(code) => return code,
+        };
+        push_suite_results(results, &mut ran, &mut skipped);
+    }
+    let elapsed_ms = started.elapsed().as_millis();
+    emit_report(&ran, &skipped, seed, options, global, elapsed_ms)
+}
+
+fn run_discovered_suite(
+    suite: &DiscoveredSuite<'_>,
+    lowered: &lower::LoweredProgram,
+    seed_i32: i32,
+    run_options: TestRunOptions<'_>,
+) -> Result<Vec<TestCaseResult>, ExitCode> {
+    let mut heap = Heap::new();
+    let run_res = match &suite.prepared {
+        None => execute_tests_program_with_options(
+            &mut heap,
+            &lowered.program,
+            suite.entry,
+            lowered.root.as_ref(),
+            seed_i32,
+            u64::MAX,
+            run_options,
+            HostMode::LiveOs,
+        ),
+        Some(image) => tier1::execute_prepared_tests_with_options(
+            &mut heap,
+            image,
+            seed_i32,
+            u64::MAX,
+            run_options,
+            HostMode::LiveOs,
+        ),
+    };
+    let results = match run_res {
+        Ok(TestRunOutcome::Completed(results)) => results,
+        Ok(TestRunOutcome::ForbiddenOnly(marked)) => {
+            let _ = heap.finish();
+            let mut stdout = io::stdout().lock();
+            let _ = stdout.write_all(format_forbid_only(&marked).as_bytes());
+            let _ = stdout.flush();
+            return Err(ExitCode::from(1));
+        }
+        Err(err) => {
+            let _ = heap.finish();
+            eprintln!("vm test runner error in `{}`: {err}", suite.entry.module);
+            return Err(ExitCode::from(1));
+        }
+    };
+    if let Err(leak) = heap.finish() {
+        eprintln!("vm memory leak after `{}`: {leak}", suite.entry.module);
+        return Err(ExitCode::from(1));
+    }
+    Ok(results)
+}
+
+fn push_suite_results(
+    results: Vec<TestCaseResult>,
+    ran: &mut Vec<ReportItem>,
+    skipped: &mut Vec<ReportItem>,
+) {
+    for case in results {
         if case.skipped {
             skipped.push(ReportItem {
                 name: case.name,
@@ -277,12 +423,12 @@ fn execute_suites(
             });
         }
     }
-    let elapsed_ms = started.elapsed().as_millis();
-    emit_report(&ran, &skipped, seed, options, global, elapsed_ms)
 }
 
 fn classify_failure(message: String) -> (&'static str, String) {
-    if message.starts_with("die: ") {
+    if message.starts_with("timed out after ") {
+        ("timeout", message)
+    } else if message.starts_with("die: ") {
         ("defect", message)
     } else if message == "interrupted" {
         ("interrupted", message)
