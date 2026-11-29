@@ -1,9 +1,13 @@
 //! Lowered built-ins and the exact text whose offsets their spans use.
 
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
 
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::debug;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::clock::{micros, timed};
 use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +42,80 @@ impl BuiltinModules {
         }
         module
     }
+}
+
+/// One built-in module lowered on demand for the default JS environment,
+/// alongside the exact text whose byte offsets its spans use (relocated to `FileId(0)`).
+pub struct LoweredBuiltin {
+    pub module: ir::Module,
+    pub source: BuiltinSource,
+}
+
+/// Lowers and caches the built-in module at `idx` in [`types::builtin_sources`]
+/// for the default JS environment without lowering the rest of the standard library.
+pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static LoweredBuiltin> {
+    let len = types::builtin_sources().len();
+    if idx >= len {
+        return None;
+    }
+    let build_one = || {
+        types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
+            let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
+            lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
+            ir::fill_exports(&mut lowered, interface);
+            LoweredBuiltin {
+                module: lowered,
+                source: BuiltinSource {
+                    name: format!("<builtin>/{}.fl", module.name),
+                    text: module.text.to_owned(),
+                },
+            }
+        })
+        .expect("built-in index checked")
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        thread_local! {
+            static SLOTS: RefCell<[Vec<Option<&'static LoweredBuiltin>>; 2]> =
+                const { RefCell::new([Vec::new(), Vec::new()]) };
+        }
+        if let Some(cached) = SLOTS.with(|slots| {
+            let slots = slots.borrow();
+            slots[usize::from(stages_by_class)]
+                .get(idx)
+                .copied()
+                .flatten()
+        }) {
+            return Some(cached);
+        }
+        let leaked: &'static LoweredBuiltin = Box::leak(Box::new(build_one()));
+        SLOTS.with(|slots| {
+            let mut slots = slots.borrow_mut();
+            let list = &mut slots[usize::from(stages_by_class)];
+            if list.len() < len {
+                list.resize(len, None);
+            }
+            list[idx] = Some(leaked);
+        });
+        Some(leaked)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static SLOTS: [OnceLock<Vec<OnceLock<LoweredBuiltin>>>; 2] =
+            [OnceLock::new(), OnceLock::new()];
+        let slots = SLOTS[usize::from(stages_by_class)]
+            .get_or_init(|| (0..len).map(|_| OnceLock::new()).collect());
+        Some(slots[idx].get_or_init(build_one))
+    }
+}
+
+/// Lowers and caches a single built-in module `name` for the default JS
+/// environment without lowering the rest of the standard library.
+pub fn builtin_module_of(name: &str, stages_by_class: bool) -> Option<&'static LoweredBuiltin> {
+    let idx = types::builtin_sources()
+        .iter()
+        .position(|(n, _)| *n == name)?;
+    builtin_module_at(idx, stages_by_class)
 }
 
 pub fn builtin_modules() -> &'static [ir::Module] {
@@ -133,6 +211,29 @@ pub fn builtin_declarations() -> &'static [Arc<Interface>] {
     DECLARATIONS.get_or_init(|| lower_builtins(false).1)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>) {
+    let mut bundle = BuiltinModules {
+        modules: vec![],
+        sources: vec![],
+        alternatives: vec![],
+    };
+    for idx in 0..types::builtin_sources().len() {
+        let lowered = builtin_module_at(idx, stages_by_class).expect("built-in index checked");
+        let file = FileId::new(u32::try_from(idx).expect("built-in source count fits u32"));
+        let mut module = lowered.module.clone();
+        module.each_span_mut(&mut |span| span.file = file);
+        bundle.modules.push(module);
+        bundle.sources.push(BuiltinSource {
+            name: lowered.source.name.clone(),
+            text: lowered.source.text.clone(),
+        });
+        bundle.alternatives.push(Vec::new());
+    }
+    (bundle, Vec::new())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>) {
     let mut bundle = BuiltinModules {
         modules: vec![],
@@ -199,4 +300,34 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
         "built-in modules lowered"
     );
     (bundle, declarations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_builtin_lowering_matches_full_bundle() {
+        let bundle = builtin_bundle_of(true);
+        for (i, expected) in bundle.modules.iter().enumerate() {
+            let lazy = builtin_module_of(&expected.name, true).expect("builtin exists");
+            let mut normalized = expected.clone();
+            normalized.each_span_mut(&mut |span| span.file = FileId::new(0));
+            assert_eq!(
+                lazy.source.name, bundle.sources[i].name,
+                "source name mismatch for `{}`",
+                expected.name
+            );
+            assert_eq!(
+                lazy.source.text, bundle.sources[i].text,
+                "source text mismatch for `{}`",
+                expected.name
+            );
+            assert_eq!(
+                lazy.module, normalized,
+                "IR mismatch for lazy-lowered builtin `{}`",
+                expected.name
+            );
+        }
+    }
 }

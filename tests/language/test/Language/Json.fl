@@ -15,6 +15,23 @@ let again text =
       "not a JSON value: "
         ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
 
+/// Decodes valid JSON test input for `JsonPatch` checks.
+parse_doc : String -> Option Json
+let parse_doc text =
+  match Json.parse text with
+  | Ok input -> Result.to_option (Codec.decode_result Json.json input)
+  | Err _ -> None
+
+/// Stringifies a patch result, or `"err"` when the patch fails.
+patch_outcome : JsonPatch.JsonPatch -> Option Json -> String
+let patch_outcome ops doc =
+  match doc with
+  | None -> "bad input"
+  | Some value ->
+    match value |> JsonPatch.apply ops with
+    | Ok updated -> Json.stringify updated
+    | Err _ -> "err"
+
 tests : List Test.Test
 let tests = [
   Test.group "parse errors" [
@@ -129,5 +146,79 @@ let tests = [
     Test.test "deep nesting" (fun () ->
       Test.equal "[[[[[[[[[[{}]]]]]]]]]]" (again " [ [[[[[[[[[ { } ]]]]]]]]] ] ")
     ),
+  ],
+  Test.group "json pointer and patch" [
+    Test.test
+      "URI fragment parsing decodes percent-escapes before splitting and validates tilde escapes"
+      (fun () ->
+        Test.equal
+          (
+            [
+              Some ["teams", "name"],
+              Some ["teams/name"],
+              Some ["a~1b"],
+              None,
+              None,
+              Some [],
+              Some [""],
+            ],
+            "#/teams/a~1b/c~0d",
+          )
+          (
+            [
+              JsonPointer.parse_uri_fragment "#/teams%2Fname",
+              JsonPointer.parse_uri_fragment "#/teams~1name",
+              JsonPointer.parse_uri_fragment "#/a~01b",
+              JsonPointer.parse_uri_fragment "#/a~2b",
+              JsonPointer.parse_uri_fragment "#/a~",
+              JsonPointer.parse_uri_fragment "#",
+              JsonPointer.parse_uri_fragment "#/",
+            ],
+            JsonPointer.format_uri_fragment ["teams", "a/b", "c~d"],
+          )
+      ),
+    Test.test
+      "JsonPatch enforces RFC 6901 array indices while preserving valid indices, append, and empty object keys"
+      (fun () ->
+        let arr = parse_doc "[\"A\",\"B\"]"
+        let nested = parse_doc "[{\"x\":1},{\"x\":2}]"
+        let obj = parse_doc "{\"\":\"v1\",\"01\":\"k\",\"teams/name\":\"old\"}"
+        match (parse_doc "\"X\"", parse_doc "\"C\"") with
+        | (Some str_x, Some str_c) ->
+          Test.equal
+            [
+              "err",
+              "err",
+              "err",
+              "err",
+              "err",
+              "err",
+              "err",
+              "[\"A\"]",
+              "[\"B\"]",
+              "[\"A\",\"B\",\"C\"]",
+              "{\"\":\"X\",\"teams/name\":\"C\"}",
+            ]
+            [
+              patch_outcome [JsonPatch.Remove "/01"] arr,
+              patch_outcome [JsonPatch.Remove "/"] arr,
+              patch_outcome [JsonPatch.Add "/01" str_x] arr,
+              patch_outcome [JsonPatch.Replace "/" str_x] arr,
+              patch_outcome [JsonPatch.Replace "/01/x" str_x] nested,
+              patch_outcome [JsonPatch.Remove "//x"] nested,
+              patch_outcome [JsonPatch.Add "/-/x" str_x] nested,
+              patch_outcome [JsonPatch.Remove "/1"] arr,
+              patch_outcome [JsonPatch.Remove "/0"] arr,
+              patch_outcome [JsonPatch.Add "/-" str_c] arr,
+              patch_outcome
+                [
+                  JsonPatch.Replace "/" str_x,
+                  JsonPatch.Remove "/01",
+                  JsonPatch.Replace "/teams~1name" str_c,
+                ]
+                obj,
+            ]
+        | _ -> Test.equal "ok" "could not parse string values"
+      ),
   ],
 ]

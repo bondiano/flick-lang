@@ -1,13 +1,13 @@
 // JSON patch differ for Flick's pure codecs. Patches use RFC 6902 paths and
 // apply in order, so a patch and its inverse can be combined.
 import { sameValue } from "../../core/data.ts";
+import { applyJsonPatchOp, escapeToken, type JsonPatchOp } from "../json_pointer.ts";
 import { type Codec } from "../schema.ts";
-export interface Patch { readonly op: "add" | "remove" | "replace"; readonly path: string; readonly value?: unknown }
+export type Patch = JsonPatchOp;
 export interface Differ<A> { readonly codec: Codec<A> }
 const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const escape = (name: string): string => name.replaceAll("~", "~0").replaceAll("/", "~1");
-const unescape = (name: string): string => name.replaceAll("~1", "/").replaceAll("~0", "~");
+const escape = escapeToken;
 const diff = (oldValue: unknown, newValue: unknown, path: string): Array<Patch> => {
   if (sameValue(oldValue, newValue)) return [];
   if (Array.isArray(oldValue) && Array.isArray(newValue)) {
@@ -43,31 +43,9 @@ export const flickDiff = <A>(oldValue: A, newValue: A, differ: Differ<A>): Array
   diff(encoded(differ, oldValue), encoded(differ, newValue), "");
 export const flickCombine = <A>(first: ReadonlyArray<Patch>, second: ReadonlyArray<Patch>, _differ: Differ<A>): Array<Patch> =>
   [...first, ...second];
-const apply = (source: unknown, patch: Patch): unknown => {
-  if (patch.path === "") return patch.op === "remove" ? undefined : patch.value;
-  const result: unknown = structuredClone(source);
-  const segments = patch.path.slice(1).split("/").map(unescape);
-  let parent: unknown = result;
-  for (const segment of segments.slice(0, -1)) {
-    if (Array.isArray(parent)) parent = parent[Number(segment)];
-    else if (record(parent)) parent = parent[segment];
-    else throw new Error("invalid JSON patch path");
-  }
-  const key = segments.at(-1) ?? "";
-  if (Array.isArray(parent)) {
-    const index = key === "-" ? parent.length : Number(key);
-    if (patch.op === "remove") parent.splice(index, 1);
-    else if (patch.op === "add") parent.splice(index, 0, patch.value);
-    else parent[index] = patch.value;
-  } else if (record(parent)) {
-    if (patch.op === "remove") Reflect.deleteProperty(parent, key);
-    else Reflect.set(parent, key, patch.value);
-  } else throw new Error("invalid JSON patch path");
-  return result;
-};
 export const flickPatch = <A>(oldValue: A, patches: ReadonlyArray<Patch>, differ: Differ<A>): A => {
   let value = encoded(differ, oldValue);
-  for (const patch of patches) value = apply(value, patch);
+  for (const patch of patches) value = applyJsonPatchOp(value, patch);
   const result = differ.codec.decode(value);
   if (result._tag === "Failure") throw new Error("JSON patch produced an invalid value");
   return result.success;

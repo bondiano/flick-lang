@@ -46,6 +46,7 @@ fn emit_target(text: &str, release: bool, typescript: bool, rt: bool) -> String 
         rt,
         effect_bridge: super::EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     super::js(&ir, &options).code
 }

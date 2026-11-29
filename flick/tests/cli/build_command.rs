@@ -1,3 +1,5 @@
+#[path = "build_command/adapter_stubs.rs"]
+mod adapter_stubs;
 #[path = "build_command/cache.rs"]
 mod cache;
 #[path = "build_command/capabilities.rs"]

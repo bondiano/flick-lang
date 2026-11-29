@@ -118,6 +118,15 @@ pub(crate) fn qualifiers(module: &Module) -> BTreeSet<String> {
         .collect()
 }
 
+/// Resolves only the exported interface of a pre-validated built-in module,
+/// skipping expression reference walks and lint diagnostics.
+pub(crate) fn resolve_interface(
+    module: &Module,
+    imported: &dyn Fn(&str) -> Option<Interface>,
+) -> Interface {
+    resolve_mode(module, imported, false).0
+}
+
 /// Resolves one module against the interfaces of its imports; `imported`
 /// returns `None` for a module that could not be loaded, whose names are then
 /// taken on trust (the failed import is reported once, by the loader).
@@ -125,16 +134,30 @@ pub fn resolve(
     module: &Module,
     imported: &dyn Fn(&str) -> Option<Interface>,
 ) -> (Interface, Vec<Diagnostic>) {
+    resolve_mode(module, imported, true)
+}
+
+fn resolve_mode(
+    module: &Module,
+    imported: &dyn Fn(&str) -> Option<Interface>,
+    full: bool,
+) -> (Interface, Vec<Diagnostic>) {
     let all = defs::collect(module.tree, module.text, module.file);
     let tests = module.syntax.tests.as_ref().map(|i| i.span);
-    let mut diagnostics = defs::duplicates(&all, module.generated, tests);
+    let mut diagnostics = if full {
+        defs::duplicates(&all, module.generated, tests)
+    } else {
+        Vec::new()
+    };
     let defs = defs::defined(all.clone());
-    diagnostics.extend(defs::alias_cycles(module.tree, module.text, module.file));
-    diagnostics.extend(defs::module_signature_cycles(
-        module.tree,
-        module.text,
-        module.file,
-    ));
+    if full {
+        diagnostics.extend(defs::alias_cycles(module.tree, module.text, module.file));
+        diagnostics.extend(defs::module_signature_cycles(
+            module.tree,
+            module.text,
+            module.file,
+        ));
+    }
     let scope = scope::Scope::new(module, &defs, imported, &mut diagnostics);
     let mut interface = scope.exports(&mut diagnostics);
     interface.private = module.syntax.header.as_ref().is_some_and(|h| h.private);
@@ -146,13 +169,18 @@ pub fn resolve(
             .as_ref()
             .and_then(|h| h.when.as_ref().map(|(cond, _)| cond.clone()));
     }
-    let mut docs = doc::comments(module.text);
-    // `extend` inserts one by one, as other maps of names do, where `collect`
-    // would compile a sort and a bulk build of its own
-    let own = (interface.exports.iter()).filter(|e| e.entity.module == interface.module);
-    interface
-        .docs
-        .extend(own.filter_map(|e| Some((e.entity.name.clone(), docs.remove(&e.entity.name)?))));
+    if full || cfg!(not(target_arch = "wasm32")) {
+        let mut docs = doc::comments(module.text);
+        // `extend` inserts one by one, as other maps of names do, where `collect`
+        // would compile a sort and a bulk build of its own
+        let own = (interface.exports.iter()).filter(|e| e.entity.module == interface.module);
+        interface.docs.extend(
+            own.filter_map(|e| Some((e.entity.name.clone(), docs.remove(&e.entity.name)?))),
+        );
+    }
+    if !full {
+        return (interface, Vec::new());
+    }
     let (references, unused) = uses::references(module);
     // only a proof names another module's proof, as a lemma
     let proofs: Vec<bool> = (module.tree.nodes())

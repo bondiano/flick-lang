@@ -31,6 +31,8 @@ pub(super) fn generate(
         .filter(|(_, facts)| facts.builtin)
         .map(|(name, _)| name.as_str())
         .collect();
+    let adapter_stubs =
+        codegen::collect_adapter_stubs(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let options = Options {
         builtins: &builtin_names,
         paths: Some(&data.paths),
@@ -44,6 +46,7 @@ pub(super) fn generate(
         rt: data.rt,
         effect_bridge: data.bridge,
         lang: &lang,
+        adapter_stubs: Some(&adapter_stubs),
     };
     let own = |name: &str| {
         request

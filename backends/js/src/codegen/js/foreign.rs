@@ -66,22 +66,11 @@ impl<'d> Gen<'_, 'd> {
                 && !self.options.effect_bridge.available()
                 && requires_adapter(&spec, export, f.mode == ForeignMode::Effect)
             {
-                // Build validation rejects reachable uses. Unused members of a
-                // mixed built-in module must not import an unavailable adapter.
-                let message = serde_json::to_string(&format!(
+                let message = format!(
                     "`{spec}` `{export}` requires the optional `{}` adapter",
                     bindings::ADAPTER_PREFIX
-                ))
-                .expect("a diagnostic string serializes");
-                let missing = format!("(() => {{ throw new Error({message}); }})");
-                // An unreachable foreign value can also be a Schema or other
-                // opaque constant. Keep its emitted TS declaration assignable.
-                let missing = if self.options.typescript() {
-                    format!("({missing} as any)")
-                } else {
-                    missing
-                };
-                return (missing, false);
+                );
+                return (self.missing_adapter_fn(&message), false);
             }
             if self.kernel && !selected_on_kernel(&spec, export, self.options.effect_bridge) {
                 spec = effect_specifier(module);
@@ -115,6 +104,13 @@ impl<'d> Gen<'_, 'd> {
             .copied()
             .unwrap_or(false);
         if f.arity == 0 && params.is_empty() && f.dicts == 0 && f.mode == ForeignMode::Pure {
+            if self.kernel
+                && !self.options.effect_bridge.available()
+                && let Some(msg) =
+                    super::adapter::foreign_missing_message(self.module, f, self.options.resolved)
+            {
+                return vec![self.export(&names::ident(&f.name), self.missing_adapter_value(&msg))];
+            }
             let value = self.copied(copy_result, self.leaf(&target));
             let value = if bridged {
                 self.crossed(Toward::Flick, &info.result_shape, value)

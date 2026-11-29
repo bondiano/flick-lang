@@ -11,7 +11,6 @@
 mod finish;
 mod support;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -36,7 +35,7 @@ use crate::{DISPLAYED, path};
 pub(crate) use finish::finish;
 pub(crate) use support::base64_encode;
 use support::{
-    build_program, build_shared_dts, collect_inline_foreign, collect_own_host_exports,
+    build_program, collect_foreign_and_dts, collect_inline_foreign, collect_own_host_exports,
     declare_input,
 };
 
@@ -171,7 +170,8 @@ pub(crate) fn prepare(
         }
     };
 
-    let (program, files) = build_program(sources, compilation);
+    let builtin_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+    let (program, files, reachable_builtins) = build_program(sources, compilation, &builtin_names);
     let inline_foreign = collect_inline_foreign(&program);
     let host_exports = collect_own_host_exports(&program, compilation);
 
@@ -184,7 +184,7 @@ pub(crate) fn prepare(
         option("host.os", "browser"),
         option("labels", "all"),
         option("option.typescript", "false"),
-        option("option.declarations", "true"),
+        option("option.declarations", "false"),
         option("option.promise-facade", "false"),
         option("option.schema-aot", "false"),
         option("option.runtime", "rt"),
@@ -257,7 +257,7 @@ pub(crate) fn prepare(
     };
     let mut input_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-    for (i, name) in program.files.into_iter().enumerate() {
+    for (i, name) in program.files.iter().enumerate() {
         let file = sources.get(files[i]);
         let id = declare_input(
             &mut request.inputs,
@@ -267,13 +267,12 @@ pub(crate) fn prepare(
             file.text.as_bytes().to_vec(),
         );
         request.sources.push(Source {
-            name,
+            name: name.clone(),
             input: id,
             line_starts: file.line_starts().to_vec(),
         });
     }
 
-    let builtin_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
     for m in &compilation.modules {
         request.modules.push(ModuleInput {
             name: m.name.clone(),
@@ -283,15 +282,15 @@ pub(crate) fn prepare(
             interface: None,
         });
     }
-    for interface in types::builtins_of(true) {
-        if request.modules.iter().any(|m| m.name == interface.module) {
+    for &name in &reachable_builtins {
+        if request.modules.iter().any(|m| m.name == name) {
             continue;
         }
         request.modules.push(ModuleInput {
-            name: interface.module.clone(),
+            name: name.to_owned(),
             role: ModuleRole::Builtin,
             package: None,
-            output: codegen::module_path(&builtin_names, false, &interface.module),
+            output: codegen::module_path(&builtin_names, false, name),
             interface: None,
         });
     }
@@ -382,13 +381,13 @@ pub(crate) fn prepare(
     }
 
     // Foreign bindings and shared `.d.ts` files.
-    let resolved = RefCell::new(build::javascript_foreign_inputs(compilation, &settings));
-    let (shared_dts, dts_issues) = build_shared_dts(
+    let (resolved, shared_dts, dts_issues) = collect_foreign_and_dts(
         compilation,
+        &program,
+        include_declarations,
         &settings,
         &published_interfaces,
         &builtin_names,
-        &resolved,
     );
     let (dts_diagnostics, other_issues): (Vec<_>, Vec<_>) =
         dts_issues.into_iter().partition(|d| d.code == codes::F004);
@@ -402,7 +401,6 @@ pub(crate) fn prepare(
         version: "0.1.0".into(),
     };
     request.foreign = resolved
-        .into_inner()
         .into_iter()
         .map(|r| ForeignBinding {
             module: r.module,

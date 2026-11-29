@@ -15,13 +15,26 @@ export interface Clock {
   timer(millis: number, wake: () => void): () => void;
 }
 
+/** Maximum delay accepted by `setTimeout` without 32-bit signed integer overflow (`2^31 - 1` ms). */
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** Converts milliseconds to integer nanoseconds. */
+export const toNanos = (ms: number): bigint => BigInt(Math.round(ms * 1e6));
+
 const live: Clock = {
   millis: () => Date.now(),
-  nanos: () => BigInt(Math.round((performance.timeOrigin + performance.now()) * 1e6)),
-  monotonic: () => BigInt(Math.round(performance.now() * 1e6)),
+  nanos: () => toNanos(performance.timeOrigin + performance.now()),
+  monotonic: () => toNanos(performance.now()),
   timer: (millis, done) => {
-    const timer = setTimeout(done, millis);
-    return () => clearTimeout(timer);
+    if (!(millis < Infinity)) return () => {};
+    let id: ReturnType<typeof setTimeout>;
+    const arm = (left: number): void => {
+      id = left > MAX_TIMEOUT_MS
+        ? setTimeout(() => arm(left - MAX_TIMEOUT_MS), MAX_TIMEOUT_MS)
+        : setTimeout(done, left);
+    };
+    arm(millis > 0 ? millis : 0);
+    return () => clearTimeout(id);
   },
 };
 
@@ -32,11 +45,14 @@ export const CLOCK: object = /*#__PURE__*/ Object.freeze({ key: "effect/Clock" }
 const isClock = (found: unknown): found is Clock =>
   typeof found === "object" && found !== null && typeof Reflect.get(found, "timer") === "function";
 
-/** The clock of what runs now. It does not name `TestClock`, so a bundle that runs no test drops it. */
-export const clock = (): Clock => {
+/** The custom clock installed in evidence, or `undefined` when using the live host clock. */
+export const installedClock = (): Clock | undefined => {
   const found = lookup(CLOCK);
-  return isClock(found) ? found : live;
+  return isClock(found) ? found : undefined;
 };
+
+/** The clock of what runs now. It does not name `TestClock`, so a bundle that runs no test drops it. */
+export const clock = (): Clock => installedClock() ?? live;
 
 const BUSY =
   "A fiber woken by the test clock is still running without suspending, so the test clock stopped waiting for it. " +

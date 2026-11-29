@@ -16,6 +16,18 @@ let note log text = Ref.set log (Ref.get log ++ [text])
 ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
+nanos_of : Result Duration.DurationError Duration.Duration -> Option BigInt
+let nanos_of r =
+  match r with
+  | Ok v -> Duration.to_nanos v
+  | Err _ -> None
+
+duration_label : Result Duration.DurationError Duration.Duration -> String
+let duration_label r =
+  match r with
+  | Ok v -> Duration.format v
+  | Err _ -> "err"
+
 quiet : Failure e ->{} Unit
 let quiet _ = ()
 
@@ -189,5 +201,56 @@ let tests = [
           Test.check (Test.equal (2, 3) (after_one, Fiber.join retried))
         }
       }),
+  ],
+  Test.group "durations" [
+    Test.test "nanosecond arithmetic preserves exact precision beyond 2^53" (fun () ->
+      let exact = 9007199254740993n
+      let d = Result.with_default Duration.zero (Duration.nanos exact)
+      let one = Result.with_default Duration.zero (Duration.nanos 1n)
+      let eleven = Result.with_default Duration.zero (Duration.nanos 11n)
+      Test.equal
+        (
+          [
+            Some exact,
+            Some exact,
+            Some 18014398509481986n,
+            Some 4503599627370496n,
+            Some 4503599627370497n,
+            Some exact,
+            Some 9007199254740992n,
+            Some 3n,
+          ],
+          Result.is_err (eleven |> Duration.divide 1.5),
+        )
+        (
+          [
+            nanos_of (d |> Duration.times 1),
+            nanos_of (d |> Duration.divide 1),
+            nanos_of (d |> Duration.times 2),
+            nanos_of (d |> Duration.divide 2),
+            nanos_of (d |> Duration.times 0.5),
+            nanos_of (d |> Duration.subtract Duration.zero),
+            nanos_of (d |> Duration.subtract one),
+            nanos_of (eleven |> Duration.divide 3),
+          ],
+          true,
+        )
+    ),
+    Test.test "infinity and finite duration cross-products agree across targets" (fun () ->
+      let one = Result.with_default Duration.zero (Duration.nanos 1n)
+      let inf = Duration.infinity
+      let pos_inf = 1.0 / 0.0
+      Test.equal ["Infinity", "0", "err", "0", "Infinity", "0", "Infinity", "Infinity", "err"] [
+        duration_label (inf |> Duration.subtract one),
+        duration_label (inf |> Duration.subtract inf),
+        duration_label (one |> Duration.subtract inf),
+        duration_label (inf |> Duration.times 0),
+        duration_label (inf |> Duration.times 2),
+        duration_label (Duration.zero |> Duration.times pos_inf),
+        duration_label (one |> Duration.times pos_inf),
+        duration_label (inf |> Duration.divide 2),
+        duration_label (inf |> Duration.divide 0),
+      ]
+    ),
   ],
 ]

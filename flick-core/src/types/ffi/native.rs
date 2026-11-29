@@ -123,13 +123,17 @@ impl Checker<'_> {
     /// names (`FLICK-P066`), selects the unique strictly most-specific matching
     /// override (`FLICK-F012` on ambiguity), checks adapter metadata, and queues
     /// the selected override for finalization into `Typing::native_overrides`.
-    pub(in crate::types) fn check_native_overrides(&mut self, decl: &Node, scheme: Option<&Type>) {
+    pub(in crate::types) fn check_native_overrides(
+        &mut self,
+        decl: &Node,
+        scheme: Option<&Type>,
+    ) -> bool {
         let overrides: Vec<&Node> = decl
             .nodes()
             .filter(|n| n.kind == K::NativeOverride)
             .collect();
         if overrides.is_empty() {
-            return;
+            return false;
         }
         let env = self.options.native_env();
         let name = let_parts(decl, self.text).name.unwrap_or_default();
@@ -192,6 +196,7 @@ impl Checker<'_> {
         //    clause is finalized, by the rules of the backend it names.
         let active_spec = env.active_backend_spec(self.options.foreign_backend);
         let mut queued = false;
+        let mut enabled_selected = false;
         for (idx, ((ov, _), expr)) in nodes_and_conds.iter().zip(&exprs).enumerate() {
             let chosen = selected == Some(idx);
             if chosen || (env.every_clause && scheme.is_some()) {
@@ -201,16 +206,11 @@ impl Checker<'_> {
                     } else {
                         env.unique_backend_for(expr).unwrap_or(active_spec)
                     };
-                    let pending = self.read_native_meta(
-                        decl,
-                        ov,
-                        &name,
-                        scheme,
-                        spec,
-                        chosen && !env.disable_native_overrides,
-                    );
+                    let enabled = chosen && !env.disable_native_overrides;
+                    let pending = self.read_native_meta(decl, ov, &name, scheme, spec, enabled);
                     self.typing.pending_foreigns.push(pending);
                     queued = true;
+                    enabled_selected |= enabled;
                 } else {
                     self.check_meta_words_with_spec(ov, active_spec);
                 }
@@ -221,6 +221,7 @@ impl Checker<'_> {
         if queued {
             self.settle_operators();
         }
+        enabled_selected
     }
 
     fn override_header_span(&self, ov: &Node) -> Span {

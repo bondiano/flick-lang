@@ -63,6 +63,7 @@ fn js_ts_and_maps_use_ir_and_plain_data_without_compilation_or_settings() {
         rt: true,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     let js = codegen::js(module, &options);
     // codegen.md specifies Unit's JS ABI as undefined, and the function itself is pure.
@@ -277,6 +278,7 @@ fn per_module_probe_emits_owned_module_and_dependency_reference_without_checker_
         rt: true,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     let emitted = codegen::js(module, &options);
     assert!(emitted.imports.iter().any(|imp| imp == "Dep"));
@@ -379,6 +381,7 @@ fn whole_program_probe_emits_root_reachable_modules_without_checker_callbacks() 
         rt: true,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
 
     let artifacts: Vec<Artifact> = program

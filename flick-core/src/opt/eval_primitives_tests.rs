@@ -57,6 +57,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     (js(&ir, &options).code, counters)
 }

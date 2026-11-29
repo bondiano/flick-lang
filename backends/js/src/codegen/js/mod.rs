@@ -23,6 +23,7 @@ macro_rules! mark {
     }};
 }
 
+mod adapter;
 mod binary;
 mod bridge;
 mod call;
@@ -50,6 +51,7 @@ mod services;
 pub use paths::relative;
 mod view;
 
+pub use adapter::collect_adapter_stubs;
 pub use release::{direct_methods, exported_worker};
 
 use crate::effects::bindings;
@@ -59,6 +61,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 #[cfg(any(feature = "component", not(target_arch = "wasm32")))]
 use std::mem;
+use std::slice;
 
 #[cfg(feature = "source-maps")]
 use flick_pretty::Position;
@@ -381,6 +384,21 @@ impl<'a, 'd> Gen<'a, 'd> {
             } else {
                 HashMap::new()
             },
+            has_local_missing_adapter: options.rt
+                && !options.effect_bridge.available()
+                && module.items.iter().any(|item| {
+                    matches!(&item.kind, ItemKind::Foreign(f) if adapter::foreign_missing_message(&module.name, f, options.resolved).is_some())
+                }),
+            local_adapter_stubs: if options.adapter_stubs.is_none() {
+                adapter::collect_adapter_stubs(
+                    slice::from_ref(module),
+                    options.resolved,
+                    options.rt,
+                    options.effect_bridge,
+                )
+            } else {
+                HashMap::new()
+            },
         }
     }
 }
@@ -517,6 +535,8 @@ struct Gen<'a, 'd> {
     /// Exported functions whose last stage is Sync, by their JS name, with
     /// how many arguments reach it.
     sync_exports: HashMap<String, usize>,
+    has_local_missing_adapter: bool,
+    local_adapter_stubs: HashMap<(String, String), String>,
 }
 
 /// Includes optional release workers and direct instance methods, whose

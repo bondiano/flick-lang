@@ -220,6 +220,7 @@ fn with_lib_edited(lib: &str, app: &str, edit: impl FnOnce(&mut Module)) -> Stri
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     js(&ir, &options).code
 }

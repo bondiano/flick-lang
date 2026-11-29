@@ -199,3 +199,102 @@ fn checks_remain_lazy_and_profiles_share_the_emitted_revision() {
     assert!(session.emitted.borrow().is_none());
     assert!(session.analysis.compilation.modules.is_empty());
 }
+
+#[test]
+fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
+    let cases = [
+        (
+            "list_option",
+            "module Main exposing (main, first_inc)\nimport List\nimport Option\nfirst_inc : List Int -> Int\nlet first_inc xs = Option.with_default 0 (List.head (List.map (fun x -> x + 1) xs))\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (first_inc [1, 2]))\n",
+            "_flick/Option.js",
+            "_flick/Json.js",
+        ),
+        (
+            "json",
+            "module Main exposing (main, ok_json)\nimport Json\nok_json : String -> Bool\nlet ok_json text =\n  match Json.parse text with\n  | Ok _ -> true\n  | Err _ -> false\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (ok_json \"42\"))\n",
+            "_flick/Json.js",
+            "_flick/Ui.js",
+        ),
+        (
+            "ui",
+            "module Main exposing (greeting)\nimport Ui\ngreeting : Ui\nlet greeting = Ui.text \"hello\"\n",
+            "_flick/Ui.js",
+            "_flick/Json.js",
+        ),
+        (
+            "effect",
+            "module Main exposing (main)\nimport Effect\nmain : Unit ->{Async, Host.Console} Unit\nlet main () =\n  Effect.yield_now ()\n  Platform.stdout_line \"ok\"\n",
+            "_flick/Effect/Core.js",
+            "_flick/Json.js",
+        ),
+    ];
+    let mut session = Session::new();
+    for (name, source, expected_file, excluded_file) in cases {
+        let diags = json(&session.update(source));
+        assert_eq!(diags, serde_json::json!([]), "{name}: {diags}");
+        for profile in ["debug", "release"] {
+            let emitted = json(&session.emit(profile));
+            assert_eq!(
+                emitted["diagnostics"],
+                serde_json::json!([]),
+                "{name}/{profile}"
+            );
+            assert!(emitted["declarations"].is_null(), "{name}/{profile}");
+            let files = emitted["files"].as_object().expect("files");
+            assert!(
+                files.contains_key("Main.js"),
+                "{name}/{profile}: missing Main.js"
+            );
+            assert!(
+                files.contains_key(expected_file),
+                "{name}/{profile}: expected reachable `{expected_file}`, got {:?}",
+                files.keys().collect::<Vec<_>>()
+            );
+            assert!(
+                !files.contains_key(excluded_file),
+                "{name}/{profile}: unrelated `{excluded_file}` should not be emitted"
+            );
+            assert!(
+                !files.contains_key("_flick/Fln.js") && !files.contains_key("_flick/Sql.js"),
+                "{name}/{profile}: unrelated stdlib modules should not be emitted"
+            );
+        }
+        // Edit through a type error and ensure no stale artifacts survive.
+        let broken = "module Main exposing (x)\nx : Int\nlet x = \"wrong\"\n";
+        let broken_diags = json(&session.update(broken));
+        assert!(
+            broken_diags
+                .as_array()
+                .expect("diags")
+                .iter()
+                .any(|d| d["severity"] == "error"),
+            "{name}: expected type error"
+        );
+        let broken_emit = json(&session.emit("debug"));
+        assert!(
+            broken_emit["files"].is_null(),
+            "{name}: stale files on error"
+        );
+    }
+    // Re-export declarations stay available on demand without emitting all 262 builtins.
+    let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (fun x -> x + 1) [1, 2])))\n";
+    assert_eq!(json(&session.update(reexport)), serde_json::json!([]));
+    let decls = json(&session.emit_declarations("debug"));
+    assert_eq!(decls["declaration_entry"], "Main.d.ts");
+    assert!(
+        decls["dts"]
+            .as_str()
+            .is_some_and(|d| d.contains("export { map }")),
+        "{decls}"
+    );
+    let decl_map = decls["declarations"].as_object().expect("declarations");
+    assert!(
+        decl_map.contains_key("_flick/List.d.ts"),
+        "re-exported List.d.ts missing: {:?}",
+        decl_map.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        !decl_map.contains_key("_flick/Fln.d.ts"),
+        "unrelated Fln.d.ts should not be emitted"
+    );
+}

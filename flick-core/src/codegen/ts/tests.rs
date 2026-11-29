@@ -423,6 +423,7 @@ fn a_release_build_in_typescript_types_a_constructed_value_as_its_constructor_do
             rt: false,
             effect_bridge: EffectBridge::Absent,
             lang: &known,
+            adapter_stubs: None,
         };
         js(&ir, &options).code
     };

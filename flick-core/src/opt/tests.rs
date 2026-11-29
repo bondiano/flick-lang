@@ -60,6 +60,7 @@ pub(super) fn release_with(text: &str, workers: &HashMap<(String, String), usize
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     js(&ir, &options).code
 }
@@ -285,6 +286,7 @@ fn known_instances_and_plain_foreigns_are_called_directly() {
         rt: false,
         effect_bridge: EffectBridge::Absent,
         lang: &known,
+        adapter_stubs: None,
     };
     let js = js(&ir, &options).code;
     assert!(js.contains("$m_Instances.$i_Show_Float$show(n)"), "{js}");
@@ -354,6 +356,7 @@ fn a_native_binding_with_a_schema_is_called_directly_on_flicks_runtime() {
         rt: true,
         effect_bridge: EffectBridge::Available,
         lang: &known,
+        adapter_stubs: None,
     };
     // the runtime's own binding takes the schema as it is: no wrapper of its own
     let js = js(&ir, &options).code;

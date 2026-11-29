@@ -14,38 +14,57 @@ use flick_core::ir;
 use flick_core::project::Compilation;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
-use flick_ir::Program;
+use flick_ir::{Expr, ExprKind, ItemKind, Module, Program};
 
 pub(super) fn build_program(
     sources: &mut SourceMap,
     compilation: &Compilation,
-) -> (Program, Vec<FileId>) {
+    builtin_names: &[&str],
+) -> (Program, Vec<FileId>, Vec<&'static str>) {
     let files = RefCell::new(Vec::new());
-    let builtins = build::builtin_bundle_of(true);
-    let builtin_files: Vec<_> = builtins
-        .sources
-        .iter()
-        .map(|s| {
-            let existing = sources
-                .files()
-                .position(|f| f.path == s.name && f.text == s.text);
-            existing.map_or_else(
-                || sources.add(&s.name, &s.text),
-                |i| FileId::new(u32::try_from(i).expect("source count fits u32")),
-            )
-        })
-        .collect();
+    let mut pending = Vec::new();
     let mut modules: Vec<_> = compilation
         .modules
         .iter()
-        .map(|m| (*m.ir).clone())
+        .map(|m| {
+            collect_module_refs(&m.ir, &mut pending);
+            (*m.ir).clone()
+        })
         .collect();
-    for builtin in &builtins.modules {
-        if compilation.modules.iter().any(|m| m.name == builtin.name) {
+    let mut needed = vec![false; builtin_names.len()];
+    while let Some(name) = pending.pop() {
+        if compilation.modules.iter().any(|m| m.name == name) {
             continue;
         }
-        let mut module = builtin.clone();
-        module.each_span_mut(&mut |s| s.file = builtin_files[s.file.index() as usize]);
+        let Some(idx) = builtin_names.iter().position(|&n| n == name) else {
+            continue;
+        };
+        if needed[idx] {
+            continue;
+        }
+        needed[idx] = true;
+        if let Some(builtin) = build::builtin_module_at(idx, true) {
+            collect_module_refs(&builtin.module, &mut pending);
+        }
+    }
+    let mut reachable_names = Vec::new();
+    for (idx, &used) in needed.iter().enumerate() {
+        if !used {
+            continue;
+        }
+        let Some(builtin) = build::builtin_module_at(idx, true) else {
+            continue;
+        };
+        let existing = sources
+            .files()
+            .position(|f| f.path == builtin.source.name && f.text == builtin.source.text);
+        let file = existing.map_or_else(
+            || sources.add(&builtin.source.name, &builtin.source.text),
+            |i| FileId::new(u32::try_from(i).expect("source count fits u32")),
+        );
+        let mut module = builtin.module.clone();
+        module.each_span_mut(&mut |s| s.file = file);
+        reachable_names.push(types::builtin_sources()[idx].0);
         modules.push(module);
     }
     let program = Program::new(
@@ -57,7 +76,74 @@ pub(super) fn build_program(
             sources.get(file).path.clone()
         },
     );
-    (program, files.into_inner())
+    (program, files.into_inner(), reachable_names)
+}
+
+fn push_dict_refs(dict: &flick_ir::Dict, out: &mut Vec<String>) {
+    dict.each_global(&mut |_, m, _| out.push(m.to_owned()));
+}
+
+fn collect_module_refs(module: &Module, out: &mut Vec<String>) {
+    for reexport in &module.exports.reexports {
+        out.push(reexport.module.clone());
+    }
+    for item in &module.items {
+        item.each_body(&mut |expr| collect_expr_refs(expr, out));
+        if let ItemKind::Instance { info, .. } = &item.kind {
+            out.push(info.class.0.clone());
+            for (_, dict) in &info.supers {
+                push_dict_refs(dict, out);
+            }
+            for (_, _, dicts) in &info.defaults {
+                for dict in dicts {
+                    push_dict_refs(dict, out);
+                }
+            }
+            if let Some((dicts, ctors)) = &info.derived {
+                for dict in dicts {
+                    push_dict_refs(dict, out);
+                }
+                for ctor in ctors.iter().flatten() {
+                    out.push(ctor.module.clone());
+                }
+            }
+            if let Some(generic) = &info.generic {
+                for (ctor, _) in &generic.cases {
+                    out.push(ctor.module.clone());
+                }
+                for ctor in [&generic.inl, &generic.inr, &generic.con, &generic.field] {
+                    out.push(ctor.module.clone());
+                }
+            }
+        }
+    }
+}
+
+fn collect_expr_refs(expr: &Expr, out: &mut Vec<String>) {
+    match &expr.kind {
+        ExprKind::Global { module, .. } => out.push(module.clone()),
+        ExprKind::Method { dict, .. } => push_dict_refs(dict, out),
+        ExprKind::Dicts(_, dicts) => {
+            for dict in dicts {
+                push_dict_refs(dict, out);
+            }
+        }
+        ExprKind::Con(ctor) => out.push(ctor.module.clone()),
+        ExprKind::Perform { effect, .. } | ExprKind::ServiceTag(effect) => {
+            if let Some((module, _)) = effect.rsplit_once('.') {
+                out.push(module.to_owned());
+            }
+        }
+        ExprKind::Handle(handler) => {
+            for handled in &handler.effects {
+                if let Some((module, _)) = handled.effect.rsplit_once('.') {
+                    out.push(module.to_owned());
+                }
+            }
+        }
+        _ => {}
+    }
+    expr.each_child(&mut |child| collect_expr_refs(child, out));
 }
 
 pub(super) fn collect_inline_foreign(program: &Program) -> Vec<InlineForeign> {
@@ -128,27 +214,24 @@ pub(super) fn collect_own_host_exports(
     out
 }
 
-pub(super) fn build_shared_dts(
+pub(super) fn collect_foreign_and_dts(
     compilation: &Compilation,
+    program: &Program,
+    include_declarations: bool,
     settings: &Settings<'_>,
     interfaces: &BTreeMap<&str, Interface>,
     builtin_names: &[&str],
-    resolved: &RefCell<Vec<codegen::Resolved>>,
-) -> (Vec<FrontendArtifact>, Vec<Diagnostic>) {
+) -> (
+    Vec<codegen::Resolved>,
+    Vec<FrontendArtifact>,
+    Vec<Diagnostic>,
+) {
     let mut shared = Vec::new();
     let mut diagnostics = Vec::new();
     let mut seen = BTreeSet::new();
     let module_path = |m: &str| codegen::module_path(builtin_names, false, m);
-    let package = |_: &str| None;
-    let interface = |m: &str| {
-        interfaces.get(m).cloned().or_else(|| {
-            types::builtins_of(true)
-                .iter()
-                .find(|i| i.module == m)
-                .cloned()
-        })
-    };
-    let foreign = |module: &str, spec: &str| {
+    let resolved = RefCell::new(Vec::<codegen::Resolved>::new());
+    let record_foreign = |module: &str, spec: &str| {
         let specifier = build::javascript_foreign_specifier(settings, &module_path, module, spec);
         let mut all = resolved.borrow_mut();
         if !all.iter().any(|r| r.module == module && r.spec == spec) {
@@ -160,31 +243,57 @@ pub(super) fn build_shared_dts(
         }
         specifier
     };
+    for module in &program.modules {
+        for item in &module.items {
+            if let ItemKind::Foreign(f) = &item.kind
+                && let Some(spec) = f.binding.from()
+            {
+                record_foreign(&module.name, spec);
+            }
+        }
+    }
+    let package = |_: &str| None;
+    let interface = |m: &str| {
+        interfaces.get(m).cloned().or_else(|| {
+            types::builtins_of(true)
+                .iter()
+                .find(|i| i.module == m)
+                .cloned()
+        })
+    };
     let typing = Typing {
         interface: &interface,
         package: &package,
-        foreign: &foreign,
+        foreign: &record_foreign,
         path: &module_path,
         rt: true,
         // the playground selects every `@native` clause the JS backend has
         natives: None,
     };
-    let own = compilation.modules.iter().map(|m| &*m.ir);
-    for module in own.chain(build::builtin_modules_of(true)) {
-        if !seen.insert(module.name.clone()) {
+    let module_names: Vec<&str> = if include_declarations {
+        program.modules.iter().map(|m| m.name.as_str()).collect()
+    } else {
+        compilation
+            .modules
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect()
+    };
+    for name in module_names {
+        if !seen.insert(name) {
             continue;
         }
-        let is_own = interfaces.contains_key(module.name.as_str());
-        if let Some(iface) = (typing.interface)(&module.name) {
+        let is_own = interfaces.contains_key(name);
+        if let Some(iface) = (typing.interface)(name) {
             let (files, issues) =
-                build::javascript_shared_files(&module.name, &iface, &typing, true, false);
+                build::javascript_shared_files(name, &iface, &typing, true, false);
             shared.extend(files);
             if is_own {
                 diagnostics.extend(issues);
             }
         }
     }
-    (shared, diagnostics)
+    (resolved.into_inner(), shared, diagnostics)
 }
 
 pub(super) fn declare_input(
