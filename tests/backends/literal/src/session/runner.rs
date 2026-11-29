@@ -162,6 +162,8 @@ pub fn serve<R: Read + Send + 'static, W: Write>(
                                 stdout: String::new(),
                                 stderr: String::new(),
                                 elapsed_ms: elapsed_ms(start),
+                                build_ms: None,
+                                run_ms: None,
                             },
                         )
                         .map_err(|err| err.to_string())?;
@@ -203,6 +205,8 @@ pub fn serve<R: Read + Send + 'static, W: Write>(
                             stdout: String::new(),
                             stderr: String::new(),
                             elapsed_ms: elapsed_ms(start),
+                            build_ms: None,
+                            run_ms: None,
                         },
                     )
                     .map_err(|e| e.to_string())?;
@@ -224,6 +228,8 @@ pub fn serve<R: Read + Send + 'static, W: Write>(
                         stdout: eval_out.stdout,
                         stderr: String::new(),
                         elapsed_ms: elapsed_ms(start),
+                        build_ms: None,
+                        run_ms: None,
                     }
                 };
                 write_frame(&mut writer, &response).map_err(|e| e.to_string())?;

@@ -1,13 +1,88 @@
-//! Worker-thread execution loop and panic-catching dispatch for [`super::SessionWorker`].
+//! Dedicated worker thread request loop and panic handling for [`super::worker`].
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, Sender};
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, SearchLimit};
 
-use super::WorkerRequest;
-use crate::repl::engine::ReplEngine;
+use super::compare::ComparePlan;
+use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::view::{CodeViewKind, CodeViewOptions};
+
+pub(super) enum WorkerRequest {
+    Eval {
+        input: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Handle {
+        expr: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Provide {
+        expr: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    SpawnBg {
+        expr: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    ListJobs {
+        reply: Sender<Result<Vec<String>, String>>,
+    },
+    KillJob {
+        id: u64,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    TypeOf {
+        expr: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    KindOf {
+        ty: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    InfoOf {
+        name: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Browse {
+        module: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    DocOf {
+        name: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Search {
+        query: String,
+        limit: SearchLimit,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    CodeView {
+        kind: CodeViewKind,
+        expr: String,
+        options: CodeViewOptions,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    PrepareFix {
+        reply: Sender<Result<FixPreview, String>>,
+    },
+    PrepareCompare {
+        expr: String,
+        reply: Sender<Result<Result<ComparePlan, String>, String>>,
+    },
+    SetPrintOptions(PrintOptions),
+    SetMaxValueBytes(usize),
+    Shutdown {
+        reply: Sender<Result<(), String>>,
+    },
+}
 
 pub(super) fn worker_main<E, F>(
     factory: &F,
@@ -43,6 +118,15 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::PrepareFix { reply } => {
                 let res = catch_unwind(AssertUnwindSafe(|| engine.prepare_fix()))
+                    .map_err(|p| panic_message(&p));
+                let failed = res.is_err();
+                let _ = reply.send(res);
+                if failed {
+                    return;
+                }
+            }
+            WorkerRequest::PrepareCompare { expr, reply } => {
+                let res = catch_unwind(AssertUnwindSafe(|| engine.prepare_compare(&expr)))
                     .map_err(|p| panic_message(&p));
                 let failed = res.is_err();
                 let _ = reply.send(res);
@@ -135,6 +219,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::ListJobs { .. }
         | WorkerRequest::PrepareFix { .. }
+        | WorkerRequest::PrepareCompare { .. }
         | WorkerRequest::Shutdown { .. } => return false,
     };
     let failed = result.is_err();

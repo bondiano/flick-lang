@@ -228,6 +228,14 @@ impl Selected {
         Ok((Arc::new(package), choice))
     }
 
+    /// Loads the checkout's `flick/lua` component directly for REPL sessions
+    /// started outside a project.
+    #[cfg(feature = "wasm-backends")]
+    pub(crate) fn load_checkout_lua(host: &FsHost) -> Result<Self, Diagnostic> {
+        official::load_local(official::CHECKOUT_LUA, &host.cwd, None, None)
+            .map(|p| Self::Component(Arc::new(p)))
+    }
+
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn pin(&self) -> Option<flick_backend::BackendPin> {
         match self {

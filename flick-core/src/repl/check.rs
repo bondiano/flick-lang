@@ -1,14 +1,30 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::render::Layout;
-use super::{Files, Session};
+use super::{Files, ROOT, Session};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::Namespace;
-use crate::project::{Compilation, Host, compile_for, compile_with};
+use crate::project::{Compilation, Host, TargetOverride, compile_for, compile_with};
 use crate::source::{FileId, Span};
 use crate::types::Type;
 
 impl Session {
+    /// Creates a session configured to typecheck phrases against an explicit
+    /// [`TargetOverride`] (carrying backend descriptor tags and resolved options).
+    #[must_use]
+    pub fn with_target_override(target: TargetOverride) -> Self {
+        let mut session = Self::new();
+        session.target = Some(target);
+        session
+    }
+
+    /// Registers an auxiliary module source file at `rel_path` (e.g. `"Wow/Api.fl"`)
+    /// inside the in-memory session workspace so phrases can import it.
+    pub fn add_file(&mut self, rel_path: &str, text: impl Into<String>) {
+        let path = PathBuf::from(format!("{ROOT}/{rel_path}"));
+        self.files.insert(path, text.into());
+    }
+
     /// Checks and lowers the phrase module at `path` and what it imports.
     pub(super) fn check(&mut self, path: &Path, text: &str) -> (Vec<Diagnostic>, Compilation) {
         self.files.insert(path.to_owned(), text.to_owned());

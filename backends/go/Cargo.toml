@@ -34,7 +34,7 @@ component = [
 guest = ["component"]
 
 [dependencies]
-flick-backend = { path = "../../flick-backend", optional = true }
+flick-backend = { path = "../../flick-backend", features = ["session"], optional = true }
 flick-diagnostics = { path = "../../flick-diagnostics", optional = true }
 flick-ffi = { path = "../../flick-ffi", optional = true }
 ciborium = { version = "0.2.2", optional = true }

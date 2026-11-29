@@ -25,6 +25,7 @@ pub(super) struct TaskInfo {
     pub(super) ok_type: Type,
     pub(super) err_type: Option<Type>,
     pub(super) effects: Vec<String>,
+    pub(super) all_effects: Vec<String>,
 }
 
 /// Strips outer `forall` and capture qualifiers to inspect the head type.
@@ -131,12 +132,13 @@ pub(super) fn inspect_task(ty: &Type, handled: &[String], provided: &[String]) -
     let mut raw_effects = Vec::new();
     collect_row_names(services, &mut raw_effects);
     let effects = raw_effects
-        .into_iter()
+        .iter()
         .filter(|name| {
             !is_ambient_effect(name)
                 && !effect_covered(name, handled)
                 && !effect_covered(name, provided)
         })
+        .cloned()
         .collect();
     let mut err_names = Vec::new();
     collect_row_names(errors, &mut err_names);
@@ -145,6 +147,7 @@ pub(super) fn inspect_task(ty: &Type, handled: &[String], provided: &[String]) -
         ok_type: ok.clone(),
         err_type,
         effects,
+        all_effects: raw_effects,
     })
 }
 

@@ -8,11 +8,12 @@ use std::sync::atomic::AtomicBool;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::project::Compilation;
-use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, SearchLimit, Session};
+use flick_core::repl::{HandlerStyle, PrintOptions, PrintableValue, SearchLimit, Session};
 use flick_core::types::{Type, show_signature, show_type};
 use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
 
+use super::compare::ComparePlan;
+use super::compare::history::{CompareHistory, let_bang_binders_from_accepted};
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::{
     DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, format_repl_value, map_vm_outcome,
@@ -23,10 +24,12 @@ use crate::vm::lower;
 
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
 pub struct VmReplEngine {
-    session: Session,
-    vm: VmSession,
-    print_options: PrintOptions,
+    pub(super) session: Session,
+    pub(super) vm: VmSession,
+    pub(super) print_options: PrintOptions,
     max_value_bytes: usize,
+    pub(super) compare_history: CompareHistory,
+    pub(super) last_printable: Option<PrintableValue>,
 }
 
 impl Default for VmReplEngine {
@@ -46,6 +49,8 @@ impl VmReplEngine {
             vm: VmSession::new(),
             print_options,
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
+            compare_history: CompareHistory::default(),
+            last_printable: None,
         }
     }
 
@@ -55,7 +60,9 @@ impl VmReplEngine {
 }
 
 impl ReplEngine for VmReplEngine {
+    #[allow(clippy::too_many_lines)]
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.last_printable = None;
         let accepted = match self.session.enter(input) {
             Ok(accepted) => accepted,
             Err(diagnostics) => {
@@ -68,10 +75,17 @@ impl ReplEngine for VmReplEngine {
 
         let module = accepted.phrase.module.clone();
         if let Some(plan) = accepted.let_bang.clone() {
+            let binders = let_bang_binders_from_accepted(&accepted, &plan.binders);
+            let type_ctx = accepted.type_print_context();
             let compilation = accepted.compilation;
             let is_task = accepted.is_task;
             let err_type = accepted.err_type;
-            self.eval_let_bang(&module, &plan, &compilation, is_task, err_type, &interrupt)
+            let resp =
+                self.eval_let_bang(&module, &plan, &compilation, is_task, err_type, &interrupt);
+            if matches!(resp, EngineResponse::Output { .. }) {
+                self.record_vm_let_bang(module, &type_ctx, binders);
+            }
+            resp
         } else if accepted.expression {
             let entry = MemoryName::new(&module, "it");
             let show_entry = accepted
@@ -125,6 +139,7 @@ impl ReplEngine for VmReplEngine {
                 .map(|e| MemoryName::new(&module, &e.entity.name))
                 .collect();
             if entries.is_empty() {
+                self.compare_history.record_decl(module, input.to_owned());
                 return EngineResponse::Output {
                     stdout: String::new(),
                     result: None,
@@ -148,7 +163,11 @@ impl ReplEngine for VmReplEngine {
                 lowered.root.as_ref(),
                 Some(&interrupt),
             );
-            self.finish_declaration_outcome(outcome)
+            let resp = self.finish_declaration_outcome(outcome);
+            if matches!(resp, EngineResponse::Output { .. }) {
+                self.compare_history.record_decl(module, input.to_owned());
+            }
+            resp
         }
     }
 
@@ -162,7 +181,8 @@ impl ReplEngine for VmReplEngine {
                 };
             }
         };
-        let entry = MemoryName::new(&accepted.phrase.module, &accepted.global_name);
+        let module = accepted.phrase.module.clone();
+        let entry = MemoryName::new(&module, &accepted.global_name);
         let handled_effects = accepted.handled_effects.clone();
         let kind = match accepted.style {
             HandlerStyle::Thunk { returns_task } => HandlerKind::Thunk { returns_task },
@@ -188,6 +208,7 @@ impl ReplEngine for VmReplEngine {
         );
         match outcome {
             EvalOutcome::Declaration { stdout } => {
+                self.compare_history.record_handle(module, expr.to_owned());
                 let names: Vec<&str> = handled_effects
                     .iter()
                     .map(|e| e.rsplit('.').next().unwrap_or(e.as_str()))
@@ -219,7 +240,8 @@ impl ReplEngine for VmReplEngine {
                 };
             }
         };
-        let entry = MemoryName::new(&accepted.phrase.module, &accepted.global_name);
+        let module = accepted.phrase.module.clone();
+        let entry = MemoryName::new(&module, &accepted.global_name);
         let provided_services = accepted.provided_services.clone();
         let lowered = match lower::lower(&accepted.compilation, slice::from_ref(&entry), false) {
             Ok(lowered) => lowered,
@@ -240,6 +262,7 @@ impl ReplEngine for VmReplEngine {
         );
         match outcome {
             EvalOutcome::Declaration { stdout } => {
+                self.compare_history.record_provide(module, expr.to_owned());
                 let names: Vec<&str> = provided_services
                     .iter()
                     .map(|s| s.rsplit('.').next().unwrap_or(s.as_str()))
@@ -437,6 +460,14 @@ impl ReplEngine for VmReplEngine {
         self.max_value_bytes = max_bytes;
     }
 
+    fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        self.prepare_vm_compare(expr)
+    }
+
+    fn take_last_printable(&mut self) -> Option<PrintableValue> {
+        self.take_vm_last_printable()
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.vm.shutdown()
     }
@@ -457,6 +488,7 @@ impl VmReplEngine {
                     &self.print_options,
                     self.max_value_bytes,
                 );
+                self.last_printable = Some(value);
                 EngineResponse::Output {
                     stdout,
                     result: Some(result),
@@ -483,73 +515,6 @@ impl VmReplEngine {
                 stdout,
                 result: None,
             },
-            other => {
-                self.session.rollback_last();
-                map_vm_outcome(other)
-            }
-        }
-    }
-
-    fn eval_let_bang(
-        &mut self,
-        module: &str,
-        plan: &LetBang,
-        compilation: &Compilation,
-        is_task: bool,
-        err_type: Option<Type>,
-        interrupt: &Arc<AtomicBool>,
-    ) -> EngineResponse {
-        let rhs_entry = MemoryName::new(module, &plan.rhs_binding);
-        let val_entry = MemoryName::new(module, &plan.val_binding);
-        let binder_entries: Vec<MemoryName> = plan
-            .binders
-            .iter()
-            .map(|name| MemoryName::new(module, name))
-            .collect();
-        let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
-        lower_entries.push(rhs_entry.clone());
-        lower_entries.extend(binder_entries.iter().cloned());
-        let lowered = match lower::lower(compilation, &lower_entries, false) {
-            Ok(lowered) => lowered,
-            Err(err) => {
-                self.session.rollback_last();
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: format!("VM lowering failed: {err}"),
-                };
-            }
-        };
-        let outcome = self.vm.eval_let_bang(
-            &lowered.program,
-            module,
-            &rhs_entry,
-            &val_entry,
-            &binder_entries,
-            lowered.root.as_ref(),
-            is_task,
-            Some(interrupt),
-        );
-        self.finish_let_bang_outcome(outcome, err_type)
-    }
-
-    fn finish_let_bang_outcome(
-        &mut self,
-        outcome: EvalOutcome,
-        err_type: Option<Type>,
-    ) -> EngineResponse {
-        match outcome {
-            EvalOutcome::Declaration { stdout } => EngineResponse::Output {
-                stdout,
-                result: None,
-            },
-            EvalOutcome::TypedError { rendered, stdout } => {
-                self.session.rollback_last();
-                let message = match err_type {
-                    Some(ty) => format!("{rendered} : {}", show_type(&ty)),
-                    None => rendered,
-                };
-                EngineResponse::TypedError { stdout, message }
-            }
             other => {
                 self.session.rollback_last();
                 map_vm_outcome(other)

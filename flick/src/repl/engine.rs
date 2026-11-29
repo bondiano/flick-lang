@@ -7,9 +7,20 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, SearchLimit};
+use flick_core::repl::{PrintOptions, PrintableValue, SearchLimit};
 
+use super::compare::ComparePlan;
+use super::config::ReplayEffectsPolicy;
 use super::view::{CodeViewKind, CodeViewOptions};
+
+/// Wall-clock timing breakdown reported for the most recent evaluated phrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(clippy::struct_field_names)]
+pub struct PhraseTiming {
+    pub elapsed_ms: u64,
+    pub build_ms: Option<u64>,
+    pub run_ms: Option<u64>,
+}
 
 /// Structured outcome returned by a [`ReplEngine`] for one command or phrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +125,20 @@ pub trait ReplEngine {
     /// Updates the per-phrase evaluation timeout (`None` disables timeouts).
     fn set_timeout(&mut self, _timeout: Option<Duration>) {}
 
+    /// Updates the policy for re-executing non-serializable `let!` effects on replay backends.
+    fn set_replay_effects(&mut self, _policy: ReplayEffectsPolicy) {}
+
+    /// Notices emitted before/for the most recent phrase (e.g. non-data `let!` replay notices).
+    fn replay_notices(&self) -> &[String] {
+        &[]
+    }
+
+    /// Separate build and run timings reported for the most recent phrase, when available.
+    #[allow(dead_code)]
+    fn last_timing(&self) -> Option<PhraseTiming> {
+        None
+    }
+
     /// Reports the currently active backend name (`:backend` with no arguments).
     #[allow(clippy::unnecessary_literal_bound)]
     fn backend_name(&self) -> &str {
@@ -132,6 +157,24 @@ pub trait ReplEngine {
     /// (for example, when an unresponsive runner was killed after its grace period).
     fn interrupt_note(&self) -> Option<&str> {
         None
+    }
+
+    /// Probes `expr` against the active session and builds a [`ComparePlan`] for `:compare`.
+    fn prepare_compare(&mut self, _expr: &str) -> Result<ComparePlan, String> {
+        Err("`:compare` is not supported by this REPL engine".to_owned())
+    }
+
+    /// Takes the structured [`PrintableValue`] produced by the most recent expression evaluation.
+    fn take_last_printable(&mut self) -> Option<PrintableValue> {
+        None
+    }
+
+    /// Compares an expression across available or selected backends (`:compare`).
+    fn compare(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: "`:compare` is not supported by this REPL host".to_owned(),
+        }
     }
 
     /// Stops any running background jobs and verifies clean teardown.

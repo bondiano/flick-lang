@@ -115,7 +115,12 @@ impl<'a> Gen<'a> {
         ])
     }
 
-    fn item(&mut self, item: &Item, decls: &mut Decls<'a>, init: &mut Vec<Document<'a>>) {
+    pub(super) fn item(
+        &mut self,
+        item: &Item,
+        decls: &mut Decls<'a>,
+        init: &mut Vec<Document<'a>>,
+    ) {
         let a = self.a;
         // local names are unique only within a definition
         self.go_types.clear();

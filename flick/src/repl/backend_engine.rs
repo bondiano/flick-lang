@@ -9,49 +9,55 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_backend::session::protocol::{
-    EvalResult, HostMessage, PROTOCOL_VERSION, WirePrintLimits,
+    EvalResult, HostMessage, PROTOCOL_VERSION, ValueShape, WireValue,
 };
 use flick_backend::session::{
-    BackendSession, PhraseRequest, PriorPhrase, SessionCapability, SessionConfig, emit_phrase,
-    open_session,
+    BackendSession, PhraseOutput, PhraseRequest, PriorPhrase, SessionCapability, SessionConfig,
+    emit_phrase, open_session,
 };
-use flick_backend::{BackendPin, Environment, OptionValue, Profile};
+use flick_backend::{BackendPin, Environment, Failure, OptionValue, Profile};
 use flick_core::diagnostics::Diagnostic;
-use flick_core::repl::{PrintOptions, SearchLimit, Session};
-use flick_core::types::show_signature;
+use flick_core::repl::{PrintOptions, PrintableValue, Session};
 
-use super::backend_prepare::{build_phrase_program, link_runtime_package};
+use super::backend_prepare::{
+    build_phrase_program, format_backend_diagnostics, link_runtime_package, session_for_backend,
+};
+use super::backend_replay::{CommitParams, ReplayState, format_fault_message, wire_limits_for};
 use super::backend_session::{
     EvalWaitOutcome, SessionRunner, TempSessionDir, wire_value_to_printable,
 };
 use super::backend_types::{
-    PhraseExec, encode_interface_summary, exec_for_eval, exec_for_handle, exec_for_provide,
-    typed_error_response, unhandled_effect_response,
+    PhraseExec, encode_interface_summary, typed_error_response, unhandled_effect_response,
 };
-use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::compare::history::CompareHistory;
+use super::engine::{EngineResponse, PhraseTiming};
 use super::output::{DEFAULT_MAX_VALUE_BYTES, format_repl_value};
-use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use super::vm_errors;
 
 /// REPL engine that drives any backend exporting `flick:backend/session@0.1.0`.
 pub struct BackendReplEngine {
-    name: String,
+    pub(super) name: String,
     backend: Arc<dyn BackendSession + Send + Sync>,
     pin: BackendPin,
     capability: SessionCapability,
     options: Vec<OptionValue>,
-    session: Session,
-    print_options: PrintOptions,
-    max_value_bytes: usize,
-    prior_phrases: Vec<PriorPhrase>,
+    pub(super) session: Session,
+    pub(super) print_options: PrintOptions,
+    pub(super) max_value_bytes: usize,
+    pub(super) prior_phrases: Vec<PriorPhrase>,
     emitted_builtins: BTreeSet<String>,
+    pub(super) replay: ReplayState,
     chunk_seq: u64,
     session_dir: TempSessionDir,
-    runner: Option<SessionRunner>,
+    pub(super) runner: Option<SessionRunner>,
     verify_determinism: bool,
     last_interrupt_finalized: Option<bool>,
-    last_killed_after_grace: bool,
+    pub(super) last_killed_after_grace: bool,
     last_elapsed_ms: Option<u64>,
+    pub(super) last_timing: Option<PhraseTiming>,
+    pub(super) last_replay_notices: Vec<String>,
+    pub(super) compare_history: CompareHistory,
+    pub(super) last_printable: Option<PrintableValue>,
 }
 
 impl BackendReplEngine {
@@ -168,17 +174,19 @@ impl BackendReplEngine {
         session_dir: TempSessionDir,
         runner: SessionRunner,
     ) -> Self {
+        let session = session_for_backend(&backend.describe(), environment, &options);
         Self {
             name,
             backend,
             pin,
             capability,
             options,
-            session: Session::with_target(environment.backend),
+            session,
             print_options,
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
             prior_phrases: Vec::new(),
             emitted_builtins: BTreeSet::new(),
+            replay: ReplayState::default(),
             chunk_seq: 0,
             session_dir,
             runner: Some(runner),
@@ -186,6 +194,10 @@ impl BackendReplEngine {
             last_interrupt_finalized: None,
             last_killed_after_grace: false,
             last_elapsed_ms: None,
+            last_timing: None,
+            last_replay_notices: Vec::new(),
+            compare_history: CompareHistory::default(),
+            last_printable: None,
         }
     }
 
@@ -213,6 +225,11 @@ impl BackendReplEngine {
         self.session_dir.path()
     }
 
+    #[cfg(all(test, feature = "lua-repl-tests"))]
+    pub fn add_session_file(&mut self, rel_path: &str, text: impl Into<String>) {
+        self.session.add_file(rel_path, text);
+    }
+
     #[cfg(test)]
     pub fn ping(&mut self, seq: u64) -> Result<(), String> {
         let Some(runner) = self.runner.as_mut() else {
@@ -221,7 +238,7 @@ impl BackendReplEngine {
         runner.ping(seq)
     }
 
-    fn diag_error(&self, diagnostics: &[Diagnostic]) -> EngineResponse {
+    pub(super) fn diag_error(&self, diagnostics: &[Diagnostic]) -> EngineResponse {
         EngineResponse::Error {
             stdout: String::new(),
             message: vm_errors::render_diagnostics(
@@ -232,10 +249,13 @@ impl BackendReplEngine {
         }
     }
 
-    fn begin_eval(&mut self) -> Result<(), EngineResponse> {
+    pub(super) fn begin_eval(&mut self) -> Result<(), EngineResponse> {
         let was_killed = self.last_killed_after_grace;
         self.last_interrupt_finalized = None;
         self.last_killed_after_grace = false;
+        self.last_timing = None;
+        self.last_replay_notices.clear();
+        self.last_printable = None;
         if self.runner.as_ref().is_none_or(|r| !r.is_alive()) {
             let message = if was_killed {
                 "session runner was terminated after failing to respond to interrupt; \
@@ -253,29 +273,103 @@ impl BackendReplEngine {
         Ok(())
     }
 
+    fn rollback_error(&mut self, message: String) -> EngineResponse {
+        self.session.rollback_last();
+        EngineResponse::Error {
+            stdout: String::new(),
+            message,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_accepted(
+        &mut self,
+        is_replay: bool,
+        phrase_id: u32,
+        exec: &PhraseExec<'_>,
+        eval_entry: Option<String>,
+        cached_value: Option<WireValue>,
+        cached_shape: Option<ValueShape>,
+        own_modules: Vec<flick_ir::Module>,
+        output: &PhraseOutput,
+        commit: PriorPhrase,
+    ) {
+        let printable_for_history = cached_value.clone().map(wire_value_to_printable);
+        self.record_compare_commit(exec, printable_for_history);
+        if is_replay {
+            self.replay.commit_phrase(
+                CommitParams {
+                    phrase_id,
+                    module: &exec.module,
+                    kind: exec.kind,
+                    entry: eval_entry,
+                    is_task: exec.is_task,
+                    action: exec.action.clone(),
+                    all_effects: exec.all_effects.clone(),
+                    cached_value,
+                    cached_shape,
+                    own_modules,
+                    entry_artifact: &output.entry_artifact,
+                    artifacts: &output.artifacts,
+                },
+                &mut self.prior_phrases,
+                commit,
+            );
+        } else {
+            self.prior_phrases.push(commit);
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
-    fn execute_phrase(
+    pub(super) fn execute_phrase(
         &mut self,
         exec: PhraseExec<'_>,
         interrupt: &Arc<AtomicBool>,
     ) -> EngineResponse {
+        let is_replay = self.capability == SessionCapability::Replay;
+        if is_replay {
+            match self.replay.check_before_replay() {
+                Ok(notices) => self.last_replay_notices = notices,
+                Err(message) => return self.rollback_error(message),
+            }
+        }
         let phrase_id = u32::try_from(self.prior_phrases.len() + 1).unwrap_or(u32::MAX);
         self.chunk_seq = self.chunk_seq.saturating_add(1);
+        let empty = BTreeSet::new();
+        let extra_own = if is_replay {
+            self.replay.prior_modules()
+        } else {
+            Vec::new()
+        };
         let prepared = build_phrase_program(
             self.session.sources(),
             &exec.compilation,
             &exec.module,
             phrase_id,
             exec.user_input,
-            &self.emitted_builtins,
+            if is_replay {
+                &empty
+            } else {
+                &self.emitted_builtins
+            },
+            &extra_own,
         );
+        let own_modules = if is_replay {
+            exec.compilation
+                .modules
+                .iter()
+                .map(|m| (*m.ir).clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut req_options = self.options.clone();
         req_options.push(OptionValue {
             key: "session.chunk_seq".to_owned(),
             value: self.chunk_seq.to_string(),
         });
         req_options.extend(prepared.extra_options);
-        req_options.extend(exec.extra_options);
+        req_options.extend(exec.extra_options.clone());
 
         let interface_bytes = encode_interface_summary(&exec.module, &exec.exports);
         let request = PhraseRequest {
@@ -291,63 +385,47 @@ impl BackendReplEngine {
             prior_phrases: self.prior_phrases.clone(),
             options: req_options,
         };
-
         let output = match emit_phrase(&*self.backend, &request, self.verify_determinism) {
             Ok(out) => out,
+            Err(Failure::Rejected(d)) => {
+                return self.rollback_error(format_backend_diagnostics(&d));
+            }
             Err(err) => {
-                self.session.rollback_last();
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: format!("backend phrase emission failed: {err}"),
-                };
+                return self.rollback_error(format!("backend phrase emission failed: {err}"));
             }
         };
-
         if let Err(err) = self.session_dir.write_artifacts(&output.artifacts) {
-            self.session.rollback_last();
-            return EngineResponse::Error {
-                stdout: String::new(),
-                message: err,
-            };
+            return self.rollback_error(err);
         }
-        for artifact in &output.artifacts {
-            if let Some(stem) = artifact.path.strip_suffix(".js") {
-                let mod_name = stem.replace('/', ".");
-                if mod_name != exec.module {
-                    self.emitted_builtins.insert(mod_name);
+        if !is_replay {
+            for art in &output.artifacts {
+                if let Some(stem) = art.path.strip_suffix(".js") {
+                    let mod_name = stem.replace('/', ".");
+                    if mod_name != exec.module {
+                        self.emitted_builtins.insert(mod_name);
+                    }
                 }
             }
         }
-
         let Some(runner) = self.runner.as_mut() else {
-            self.session.rollback_last();
-            return EngineResponse::Error {
-                stdout: String::new(),
-                message: "session runner unavailable".to_owned(),
-            };
+            return self.rollback_error("session runner unavailable".to_owned());
         };
-
         if let Err(err) = runner.load(phrase_id, &exec.module, &output.entry_artifact) {
-            self.session.rollback_last();
-            return EngineResponse::Error {
-                stdout: String::new(),
-                message: err,
-            };
+            return self.rollback_error(err);
         }
 
+        let eval_limits = wire_limits_for(is_replay, exec.kind, self.print_options.limits);
+        let expected_shape = exec.expected_type.as_ref().and_then(|t| t.shape.clone());
+        let eval_entry = output.entry_symbol.clone().or_else(|| exec.entry.clone());
         let eval_msg = HostMessage::Eval {
             phrase_id,
             module: exec.module.clone(),
-            entry: output.entry_symbol.or(exec.entry),
+            entry: eval_entry.clone(),
             is_task: exec.is_task,
-            show_entry: exec.show_entry,
-            expected_type: exec.expected_type,
-            limits: Some(WirePrintLimits {
-                max_depth: self.print_options.limits.max_depth,
-                max_list_items: self.print_options.limits.max_list_items,
-                max_record_fields: self.print_options.limits.max_record_fields,
-            }),
-            action: exec.action,
+            show_entry: exec.show_entry.clone(),
+            expected_type: exec.expected_type.clone(),
+            limits: Some(eval_limits),
+            action: exec.action.clone(),
         };
 
         match runner.eval(phrase_id, &eval_msg, interrupt) {
@@ -355,19 +433,36 @@ impl BackendReplEngine {
                 outcome,
                 stdout,
                 elapsed_ms,
+                build_ms,
+                run_ms,
                 ..
             } => {
                 self.last_elapsed_ms = Some(elapsed_ms);
+                self.last_timing = Some(PhraseTiming {
+                    elapsed_ms,
+                    build_ms,
+                    run_ms,
+                });
                 let commit = PriorPhrase {
                     id: phrase_id,
-                    module: exec.module,
-                    exports: exec.exports,
-                    artifact_path: Some(output.entry_artifact),
+                    module: exec.module.clone(),
+                    exports: exec.exports.clone(),
+                    artifact_path: Some(output.entry_artifact.clone()),
                     interface: interface_bytes,
                 };
                 match outcome {
                     EvalResult::Value { value } => {
-                        self.prior_phrases.push(commit);
+                        self.commit_accepted(
+                            is_replay,
+                            phrase_id,
+                            &exec,
+                            eval_entry,
+                            Some(value.clone()),
+                            expected_shape,
+                            own_modules,
+                            &output,
+                            commit,
+                        );
                         let printable = wire_value_to_printable(value);
                         let formatted = format_repl_value(
                             &printable,
@@ -375,13 +470,24 @@ impl BackendReplEngine {
                             &self.print_options,
                             self.max_value_bytes,
                         );
+                        self.last_printable = Some(printable);
                         EngineResponse::Output {
                             stdout,
                             result: Some(formatted),
                         }
                     }
                     EvalResult::Declaration => {
-                        self.prior_phrases.push(commit);
+                        self.commit_accepted(
+                            is_replay,
+                            phrase_id,
+                            &exec,
+                            eval_entry,
+                            None,
+                            None,
+                            own_modules,
+                            &output,
+                            commit,
+                        );
                         EngineResponse::Output {
                             stdout,
                             result: exec.declaration_label,
@@ -402,7 +508,7 @@ impl BackendReplEngine {
                         self.session.rollback_last();
                         EngineResponse::Error {
                             stdout,
-                            message: format!("runtime error: {message}"),
+                            message: format_fault_message(message),
                         }
                     }
                 }
@@ -421,172 +527,8 @@ impl BackendReplEngine {
                 }
                 EngineResponse::Interrupted { stdout }
             }
-            EvalWaitOutcome::ProtocolError(message) => {
-                self.session.rollback_last();
-                EngineResponse::Error {
-                    stdout: String::new(),
-                    message,
-                }
-            }
+            EvalWaitOutcome::ProtocolError(message) => self.rollback_error(message),
         }
-    }
-}
-
-impl ReplEngine for BackendReplEngine {
-    fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        if let Err(resp) = self.begin_eval() {
-            return resp;
-        }
-        let exec = match self.session.enter(input) {
-            Ok(accepted) => exec_for_eval(accepted, input),
-            Err(diagnostics) => return self.diag_error(&diagnostics),
-        };
-        self.execute_phrase(exec, &interrupt)
-    }
-
-    fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        if let Err(resp) = self.begin_eval() {
-            return resp;
-        }
-        let exec = match self.session.enter_handle(expr) {
-            Ok(accepted) => exec_for_handle(accepted, expr),
-            Err(diagnostics) => return self.diag_error(&diagnostics),
-        };
-        self.execute_phrase(exec, &interrupt)
-    }
-
-    fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        if let Err(resp) = self.begin_eval() {
-            return resp;
-        }
-        let exec = match self.session.enter_provide(expr) {
-            Ok(accepted) => exec_for_provide(accepted, expr),
-            Err(diagnostics) => return self.diag_error(&diagnostics),
-        };
-        self.execute_phrase(exec, &interrupt)
-    }
-
-    fn spawn_bg(&mut self, _expr: &str) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("`:bg` is not supported yet on backend `{}`", self.name),
-        }
-    }
-
-    fn list_jobs(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    fn kill_job(&mut self, id: u64) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("no background job {id}"),
-        }
-    }
-
-    fn type_of(&mut self, expr: &str) -> EngineResponse {
-        match self.session.type_of_expr(expr) {
-            Ok(ty) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(show_signature(&ty)),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        match self.session.kind_of_type(ty) {
-            Ok(kind) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(kind.to_string()),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn info_of(&mut self, name: &str) -> EngineResponse {
-        match self.session.info_of(name) {
-            Ok(text) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(text),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn browse(&mut self, module: &str) -> EngineResponse {
-        match self.session.browse_module(module) {
-            Ok(text) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(text),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn doc_of(&mut self, name: &str) -> EngineResponse {
-        let options = self.print_options;
-        match self.session.doc_of(name, &options) {
-            Ok(text) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(text),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
-        match self.session.search_formatted(query, limit) {
-            Ok(text) => EngineResponse::Output {
-                stdout: String::new(),
-                result: Some(text),
-            },
-            Err(diagnostics) => self.diag_error(&diagnostics),
-        }
-    }
-
-    fn code_view(
-        &mut self,
-        kind: CodeViewKind,
-        expr: &str,
-        options: CodeViewOptions,
-    ) -> EngineResponse {
-        render_code_view(
-            &mut self.session,
-            kind,
-            expr,
-            options,
-            false,
-            self.print_options.color,
-        )
-    }
-
-    fn prepare_fix(&self) -> FixPreview {
-        vm_errors::prepare_fix(&self.session, self.print_options.color)
-    }
-
-    fn set_print_options(&mut self, options: PrintOptions) {
-        self.print_options = options;
-    }
-
-    fn set_max_value_bytes(&mut self, max_bytes: usize) {
-        self.max_value_bytes = max_bytes;
-    }
-
-    fn backend_name(&self) -> &str {
-        &self.name
-    }
-
-    fn interrupt_note(&self) -> Option<&str> {
-        self.last_killed_after_grace
-            .then_some("session runner terminated after grace period")
-    }
-
-    fn shutdown(&mut self) -> Result<(), String> {
-        if let Some(mut runner) = self.runner.take() {
-            runner.shutdown();
-        }
-        Ok(())
     }
 }
 

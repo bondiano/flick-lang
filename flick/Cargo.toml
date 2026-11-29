@@ -18,6 +18,8 @@ native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
 wasm-backends = ["dep:wasmtime", "flick-backend/host"]
+# Live Lua REPL conformance tests (requires Lua 5.1.5 and LuaJIT 2.1; run via `just lua-repl`)
+lua-repl-tests = ["wasm-backends"]
 # In-process virtual machine target (`--target vm`)
 vm = ["dep:flick-vm"]
 # Reserved VM capability sub-features for upcoming phases

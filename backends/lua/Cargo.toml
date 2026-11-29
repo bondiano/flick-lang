@@ -23,7 +23,7 @@ ir = { minimum = "0.19.0", maximum-exclusive = "0.20.0" }
 guest = []
 
 [dependencies]
-flick-backend = { path = "../../flick-backend" }
+flick-backend = { path = "../../flick-backend", features = ["session"] }
 flick-backend-support = { path = "../../flick-backend-support", default-features = false }
 flick-ir = { path = "../../flick-ir", features = ["cbor"] }
 flick-pretty = { path = "../../flick-pretty" }

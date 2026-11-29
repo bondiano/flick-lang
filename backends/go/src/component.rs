@@ -8,6 +8,7 @@ mod ffi;
 mod guest;
 mod optimize;
 mod packages;
+mod session;
 mod templates;
 mod value_abi;
 

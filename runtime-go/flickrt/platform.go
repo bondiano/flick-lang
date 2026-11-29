@@ -292,7 +292,7 @@ func flickFrames() string {
 	last := ""
 	for {
 		frame, more := frames.Next()
-		if strings.HasSuffix(frame.File, ".fl") {
+		if strings.HasSuffix(frame.File, ".fl") || strings.HasPrefix(frame.File, "<repl:") {
 			at := fmt.Sprintf("    at %s:%d\n", frame.File, frame.Line)
 			if at != last {
 				out.WriteString(at)

@@ -87,6 +87,8 @@ pub struct Accepted<'s> {
     pub value_type: Option<Type>,
     /// Unresolved user effects on `it`, if any.
     pub effects: Vec<String>,
+    /// All effects in the task row (including host/ambient effects), for replay notices.
+    pub all_effects: Vec<String>,
     /// Whether `it` has an `Eff r e a` task type that should be auto-awaited.
     pub is_task: bool,
     /// Result type `a` of `Eff r e a` when `is_task` is true.
@@ -313,9 +315,15 @@ impl Session {
         let task_info = value_type
             .as_ref()
             .and_then(|ty| inspect_task(ty, &self.handled_effects, &self.provided_services));
-        let (is_task, ok_type, err_type, effects) = match task_info {
-            Some(info) => (true, Some(info.ok_type), info.err_type, info.effects),
-            None => (false, None, None, Vec::new()),
+        let (is_task, ok_type, err_type, effects, all_effects) = match task_info {
+            Some(info) => (
+                true,
+                Some(info.ok_type),
+                info.err_type,
+                info.effects,
+                info.all_effects,
+            ),
+            None => (false, None, None, Vec::new(), Vec::new()),
         };
         let show_fn = if expression {
             let display_ty = if is_task {
@@ -352,6 +360,7 @@ impl Session {
             expression,
             value_type,
             effects,
+            all_effects,
             is_task,
             ok_type,
             err_type,

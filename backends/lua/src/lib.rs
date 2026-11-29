@@ -8,6 +8,7 @@ mod emit;
 mod kernel;
 mod profiles;
 mod reach;
+mod session;
 
 use flick_backend::{
     Backend, BackendId, BuildRequest, BuildResult, CHECK_TARGET_CAPABILITY, Capability, Descriptor,
@@ -325,6 +326,7 @@ mod guest {
     }
     export_component!(Component);
     flick_backend::export_commands!(Component, Lua);
+    flick_backend::export_session!(Component, Lua);
 }
 
 #[cfg(test)]

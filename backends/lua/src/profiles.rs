@@ -98,6 +98,15 @@ pub(crate) struct Dialect {
     pub call_slots: usize,
     /// Whether a `-0.0` literal keeps its sign (`negative-zero-literal`).
     pub negative_zero: bool,
+    /// Every global path the plain interpreter defines, one per line.
+    pub api: &'static str,
+}
+
+impl Dialect {
+    /// Whether the plain interpreter's API snapshot defines the global path `name`.
+    pub fn defines(&self, name: &str) -> bool {
+        self.api.lines().any(|line| line == name)
+    }
 }
 
 pub(crate) const DIALECTS: &[Dialect] = &[
@@ -112,6 +121,7 @@ pub(crate) const DIALECTS: &[Dialect] = &[
         max_registers: 250,
         call_slots: 1,
         negative_zero: false,
+        api: include_str!("../profiles/api/lua-5.1.txt"),
     },
     Dialect {
         tag: "luajit",
@@ -124,6 +134,7 @@ pub(crate) const DIALECTS: &[Dialect] = &[
         max_registers: 250,
         call_slots: 2,
         negative_zero: true,
+        api: include_str!("../profiles/api/luajit-2.1.txt"),
     },
 ];
 

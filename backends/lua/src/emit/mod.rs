@@ -9,19 +9,21 @@
 //! Every refusal is `P012` at the Flick source of what is refused; in a
 //! built-in module, at the project's expression that reached it.
 
-mod ast;
+pub(crate) mod ast;
 mod build;
-mod limits;
-mod lower;
-mod names;
-mod print;
+pub(crate) mod limits;
+pub(crate) mod lower;
+pub(crate) mod names;
+pub(crate) mod print;
 
 use flick_backend::{Diagnostic, Span as SourceSpan};
 use flick_ir::Span;
 
 use crate::profiles::Dialect;
 use crate::refusal;
-pub(crate) use build::{TEST_ENTRY, artifact_id, build};
+pub(crate) use build::{
+    KERNEL_CHUNKS, TEST_ENTRY, artifact, artifact_id, build, kernel_path, kernel_prologue, prologue,
+};
 #[cfg(test)]
 pub(crate) use build::{kernel_paths, kernel_sources};
 

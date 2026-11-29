@@ -14,12 +14,11 @@ use std::time::Duration;
 
 use flick_core::repl::{PrintOptions, SearchLimit};
 
+use super::compare::ComparePlan;
 use super::config::format_duration;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::view::{CodeViewKind, CodeViewOptions};
-
-mod runner;
-use runner::{format_panic_report, worker_main};
+use super::worker_loop::{WorkerRequest, format_panic_report, worker_main};
 
 /// Stack size for the dedicated REPL worker thread (16 MiB).
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
@@ -33,74 +32,6 @@ enum JournalEntry {
     Decl(String),
     Handle(String),
     Provide(String),
-}
-
-pub(super) enum WorkerRequest {
-    Eval {
-        input: String,
-        interrupt: Arc<AtomicBool>,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    Handle {
-        expr: String,
-        interrupt: Arc<AtomicBool>,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    Provide {
-        expr: String,
-        interrupt: Arc<AtomicBool>,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    SpawnBg {
-        expr: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    ListJobs {
-        reply: Sender<Result<Vec<String>, String>>,
-    },
-    KillJob {
-        id: u64,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    TypeOf {
-        expr: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    KindOf {
-        ty: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    InfoOf {
-        name: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    Browse {
-        module: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    DocOf {
-        name: String,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    Search {
-        query: String,
-        limit: SearchLimit,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    CodeView {
-        kind: CodeViewKind,
-        expr: String,
-        options: CodeViewOptions,
-        reply: Sender<Result<EngineResponse, String>>,
-    },
-    PrepareFix {
-        reply: Sender<Result<FixPreview, String>>,
-    },
-    SetPrintOptions(PrintOptions),
-    SetMaxValueBytes(usize),
-    Shutdown {
-        reply: Sender<Result<(), String>>,
-    },
 }
 
 /// [`ReplEngine`] wrapper isolating execution on a restartable worker thread.
@@ -455,6 +386,36 @@ where
             .ok()
             .and_then(Result::ok)
             .unwrap_or(FixPreview::NothingToFix)
+    }
+
+    fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        let Some(tx) = &self.tx else {
+            self.restart_and_replay();
+            return Err("REPL worker was unavailable and has been restarted".to_owned());
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::PrepareCompare {
+            expr: expr.to_owned(),
+            reply: reply_tx,
+        };
+        if tx.send(req).is_err() {
+            self.restart_and_replay();
+            return Err(format_panic_report(
+                expr,
+                "worker thread exited unexpectedly",
+            ));
+        }
+        match reply_rx.recv() {
+            Ok(Ok(plan)) => plan,
+            Ok(Err(panic_msg)) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, &panic_msg))
+            }
+            Err(_) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, "worker thread panicked"))
+            }
+        }
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {

@@ -22,7 +22,7 @@ pub struct Name(String);
 
 impl Name {
     /// A name the caller has checked: an identifier, not a keyword.
-    pub(super) fn new(text: String) -> Name {
+    pub(crate) fn new(text: String) -> Name {
         debug_assert!(super::names::is_identifier(&text), "{text}");
         Name(text)
     }

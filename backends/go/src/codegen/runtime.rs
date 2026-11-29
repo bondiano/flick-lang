@@ -20,6 +20,10 @@ pub struct Package {
 /// Every directory of `runtime-go` but `flickrt` (`build.rs`).
 pub const PACKAGES: &[Package] = include!(concat!(env!("OUT_DIR"), "/go_packages.rs"));
 
+/// Every `packages/*/src/go/*.txt` stdlib binding table (`build.rs`).
+pub const GO_BINDING_TABLES: &[(&str, &str)] =
+    include!(concat!(env!("OUT_DIR"), "/go_bindings.rs"));
+
 /// The runtime's `go.mod` and `go.sum`, which require and pin the modules
 /// of every package; a program's `go.mod` keeps those of its packages.
 pub const GO_MOD: &str = include_str!("../../../../runtime-go/go.mod");

@@ -52,6 +52,9 @@ fn command_expr_argument(trimmed: &str) -> Option<&str> {
         Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
         None => (trimmed, ""),
     };
+    if cmd == ":compare" {
+        return Some(super::compare::parse::expr_after_flags(rest));
+    }
     EXPR_COMMANDS.contains(&cmd).then_some(rest)
 }
 

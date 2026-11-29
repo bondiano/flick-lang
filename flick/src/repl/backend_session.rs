@@ -24,7 +24,7 @@ use flick_core::repl::PrintableValue;
 pub const DEFAULT_INTERRUPT_GRACE: Duration = Duration::from_millis(1500);
 
 /// Default timeout for startup handshake (`hello` -> `ready`).
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Default timeout for `load` and `ping` acknowledgements.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -67,6 +67,9 @@ impl TempSessionDir {
                     )
                 })?;
             }
+            if fs::read(&target).ok().as_deref() == Some(artifact.bytes.as_slice()) {
+                continue;
+            }
             fs::write(&target, &artifact.bytes).map_err(|e| {
                 format!("cannot write session artifact `{}`: {e}", target.display())
             })?;
@@ -90,6 +93,8 @@ pub enum EvalWaitOutcome {
         #[allow(dead_code)]
         stderr: String,
         elapsed_ms: u64,
+        build_ms: Option<u64>,
+        run_ms: Option<u64>,
     },
     Interrupted {
         finalized: bool,
@@ -328,6 +333,8 @@ impl SessionRunner {
                     stdout,
                     stderr,
                     elapsed_ms,
+                    build_ms,
+                    run_ms,
                     ..
                 })) => {
                     return EvalWaitOutcome::Result {
@@ -335,6 +342,8 @@ impl SessionRunner {
                         stdout,
                         stderr,
                         elapsed_ms,
+                        build_ms,
+                        run_ms,
                     };
                 }
                 Ok(Ok(RunnerMessage::Interrupted {

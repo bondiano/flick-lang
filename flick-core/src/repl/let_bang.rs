@@ -74,9 +74,15 @@ impl Session {
             parts.body_end,
             &shadowed,
         )?;
-        let (is_task, ok_type, err_type, effects) = match task_info {
-            Some(info) => (true, Some(info.ok_type), info.err_type, info.effects),
-            None => (false, None, None, Vec::new()),
+        let (is_task, ok_type, err_type, effects, all_effects) = match task_info {
+            Some(info) => (
+                true,
+                Some(info.ok_type),
+                info.err_type,
+                info.effects,
+                info.all_effects,
+            ),
+            None => (false, None, None, Vec::new(), Vec::new()),
         };
 
         let full_layout = Layout::let_bang_module(
@@ -126,6 +132,7 @@ impl Session {
             expression: false,
             value_type,
             effects,
+            all_effects,
             is_task,
             ok_type,
             err_type,
