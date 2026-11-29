@@ -92,6 +92,7 @@ mod schema_route_ops;
 mod schema_std_leaves;
 mod string_case;
 mod string_ops;
+mod utf16_record;
 
 pub(crate) use bigint_norm::bigint_pattern_eq;
 use bigint_norm::{bigint_order, bigint_text, normalize_bigint};

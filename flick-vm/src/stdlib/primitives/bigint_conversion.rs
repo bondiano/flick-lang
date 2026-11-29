@@ -51,6 +51,10 @@ pub(super) fn run(heap: &mut Heap, input: &Value, fuel: Fuel<'_>) -> Result<Valu
         Value::Object(token) => match &heap.object(token.id)?.data {
             Data::BigInt(_) => return heap.dup(input),
             Data::String(value) => string(value, fuel)?,
+            Data::Utf16(units) => {
+                charge(fuel, units.len())?;
+                return Err(Error::BigIntInvalidString);
+            }
             _ => {
                 return Err(unsupported(
                     "BigInt object conversion requires ToPrimitive support",

@@ -8,7 +8,9 @@ use super::json_patch_ops;
 use super::json_pointer_ops::{
     escape_token_op, format_uri_fragment_op, indent_json, parse_uri_fragment_op, unescape_token_op,
 };
-use super::record_ops::put_js_key;
+use super::utf16_record::{
+    UTF16_RECORD_TAG, alloc_utf16_record, drop_utf16_pairs, put_js_key_utf16, write_json_key,
+};
 use super::{Data, Error, Fuel, Heap, Value, charge, show_utf16_string};
 
 pub(super) fn run(
@@ -100,6 +102,20 @@ fn write_json(heap: &Heap, value: &Value, out: &mut String, fuel: Fuel<'_>) -> R
             Data::Tagged { tag, fields, .. } if tag == "$list" => {
                 write_json_list(heap, fields, out, fuel)?;
             }
+            Data::Tagged { tag, fields, .. }
+                if tag == UTF16_RECORD_TAG && fields.len().is_multiple_of(2) =>
+            {
+                out.push('{');
+                for (i, [key, val]) in fields.as_chunks::<2>().0.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_json_key(heap, key, out, fuel)?;
+                    out.push(':');
+                    write_json(heap, val, out, fuel)?;
+                }
+                out.push('}');
+            }
             Data::ListSlice { .. } => {
                 let (backing, offset, len) = heap.list_view(value)?;
                 let Data::Tagged { fields, .. } = &heap.object(backing)?.data else {
@@ -165,17 +181,17 @@ pub(super) fn schema_error_single(
 }
 
 fn parse_json(heap: &mut Heap, text_val: &Value, fuel: Fuel<'_>) -> Result<Value, Error> {
-    let text = heap.string_lossy(text_val)?;
-    charge(fuel, text.len())?;
+    let units = heap.utf16_units(text_val)?;
+    charge(fuel, units.len())?;
     let mut parser = JsonParser {
-        s: &text,
+        u: &units,
         i: 0,
         problem: None,
     };
     parser.space();
     if let Some(val) = parser.value(heap, fuel)? {
         parser.space();
-        if parser.i < parser.s.len() {
+        if parser.i < parser.u.len() {
             heap.drop_value(val)?;
             let at = parser.at();
             let msg = format!("not JSON: Unexpected non-whitespace character after JSON {at}");
@@ -190,18 +206,21 @@ fn parse_json(heap: &mut Heap, text_val: &Value, fuel: Fuel<'_>) -> Result<Value
 }
 
 struct JsonParser<'a> {
-    s: &'a str,
+    u: &'a [u16],
     i: usize,
     problem: Option<String>,
 }
 
 impl JsonParser<'_> {
     fn at(&self) -> String {
-        let before = &self.s[..self.i.min(self.s.len())];
-        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
-        let last_nl = before.rfind('\n').map_or(0, |p| p + 1);
-        let col = before[last_nl..].encode_utf16().count() + 1;
-        let pos = before.encode_utf16().count();
+        let before = &self.u[..self.i.min(self.u.len())];
+        let line = before.iter().filter(|&&c| c == u16::from(b'\n')).count() + 1;
+        let last_nl = before
+            .iter()
+            .rposition(|&c| c == u16::from(b'\n'))
+            .map_or(0, |p| p + 1);
+        let col = (before.len() - last_nl) + 1;
+        let pos = before.len();
         format!("at position {pos} (line {line} column {col})")
     }
 
@@ -213,43 +232,53 @@ impl JsonParser<'_> {
         if let Some(prob) = &self.problem {
             return prob.clone();
         }
-        if self.i >= self.s.len() {
+        if self.i >= self.u.len() {
             return "Unexpected end of JSON input".into();
         }
-        if matches!(self.s, "NaN" | "Infinity" | "undefined" | "[object Object]") {
-            return format!("\"{}\" is not valid JSON", self.s);
+        for special in ["NaN", "Infinity", "undefined", "[object Object]"] {
+            if self.u.len() == special.len()
+                && self
+                    .u
+                    .iter()
+                    .zip(special.bytes())
+                    .all(|(&unit, b)| unit == u16::from(b))
+            {
+                return format!("\"{special}\" is not valid JSON");
+            }
         }
-        let units: Vec<u16> = self.s.encode_utf16().collect();
-        let pos = self.s[..self.i].encode_utf16().count();
-        let slice_str = |a: usize, b: usize| String::from_utf16_lossy(&units[a..b]);
+        let pos = self.i;
+        let slice_str = |a: usize, b: usize| String::from_utf16_lossy(&self.u[a..b]);
         let ctx = 10_usize;
-        let source = if units.len() < 2 * ctx + 1 {
-            format!("\"{}\"", self.s)
+        let source = if self.u.len() < 2 * ctx + 1 {
+            format!("\"{}\"", slice_str(0, self.u.len()))
         } else if pos < ctx {
             format!("\"{}\"...", slice_str(0, pos + ctx))
-        } else if pos < units.len() - ctx {
+        } else if pos < self.u.len() - ctx {
             format!("...\"{}\"...", slice_str(pos - ctx, pos + ctx))
         } else {
-            format!("...\"{}\"", slice_str(pos - ctx, units.len()))
+            format!("...\"{}\"", slice_str(pos - ctx, self.u.len()))
         };
-        let tok = slice_str(pos, (pos + 1).min(units.len()));
+        let tok = slice_str(pos, (pos + 1).min(self.u.len()));
         format!("Unexpected token '{tok}', {source} is not valid JSON")
     }
 
     fn space(&mut self) {
-        let bytes = self.s.as_bytes();
-        while self.i < bytes.len() && matches!(bytes[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+        while self.i < self.u.len() && matches!(self.u[self.i], 0x20 | 0x09 | 0x0A | 0x0D) {
             self.i += 1;
         }
     }
 
     fn next_byte(&self) -> u8 {
-        self.s.as_bytes().get(self.i).copied().unwrap_or(0)
+        self.u
+            .get(self.i)
+            .and_then(|&c| u8::try_from(c).ok())
+            .filter(|&b| b < 0x80)
+            .unwrap_or(0)
     }
 
     fn value(&mut self, heap: &mut Heap, fuel: Fuel<'_>) -> Result<Option<Value>, Error> {
         charge(fuel, 1)?;
-        if self.i >= self.s.len() {
+        if self.i >= self.u.len() {
             return Ok(None);
         }
         match self.next_byte() {
@@ -271,7 +300,7 @@ impl JsonParser<'_> {
         let bytes = word.as_bytes();
         for &want in &bytes[1..] {
             self.i += 1;
-            if self.i >= self.s.len() {
+            if self.i >= self.u.len() {
                 return false;
             }
             let c = self.next_byte();
@@ -291,7 +320,6 @@ impl JsonParser<'_> {
 
     fn number(&mut self) -> Option<f64> {
         let start = self.i;
-        let bytes = self.s.as_bytes();
         if self.next_byte() == b'-' {
             self.i += 1;
         }
@@ -305,16 +333,16 @@ impl JsonParser<'_> {
             self.expect("No number after minus sign");
             return None;
         }
-        if self.i < bytes.len() && bytes[self.i] == b'.' {
+        if self.next_byte() == b'.' {
             self.i += 1;
             if self.eat_digits() == 0 {
                 self.expect("Unterminated fractional number");
                 return None;
             }
         }
-        if self.i < bytes.len() && matches!(bytes[self.i], b'e' | b'E') {
+        if matches!(self.next_byte(), b'e' | b'E') {
             self.i += 1;
-            if self.i < bytes.len() && matches!(bytes[self.i], b'+' | b'-') {
+            if matches!(self.next_byte(), b'+' | b'-') {
                 self.i += 1;
             }
             if self.eat_digits() == 0 {
@@ -322,13 +350,16 @@ impl JsonParser<'_> {
                 return None;
             }
         }
-        Some(self.s[start..self.i].parse::<f64>().unwrap_or(f64::NAN))
+        let ascii: String = self.u[start..self.i]
+            .iter()
+            .map(|&c| char::from(u8::try_from(c).expect("number token is ASCII")))
+            .collect();
+        Some(ascii.parse::<f64>().unwrap_or(f64::NAN))
     }
 
     fn eat_digits(&mut self) -> usize {
-        let bytes = self.s.as_bytes();
         let start = self.i;
-        while self.i < bytes.len() && bytes[self.i].is_ascii_digit() {
+        while self.next_byte().is_ascii_digit() {
             self.i += 1;
         }
         self.i - start
@@ -345,36 +376,35 @@ impl JsonParser<'_> {
     fn quoted_units(&mut self, fuel: Fuel<'_>) -> Result<Option<Vec<u16>>, Error> {
         self.i += 1;
         let mut units = Vec::new();
-        let bytes = self.s.as_bytes();
-        while self.i < bytes.len() {
+        while self.i < self.u.len() {
             charge(fuel, 1)?;
-            let c = bytes[self.i];
-            if c == b'"' {
+            let unit = self.u[self.i];
+            if unit == u16::from(b'"') {
                 self.i += 1;
                 return Ok(Some(units));
             }
-            if c < 0x20 {
+            if unit < 0x20 {
                 self.expect("Bad control character in string literal");
                 return Ok(None);
             }
-            if c == b'\\' {
-                if self.i + 1 >= bytes.len() {
+            if unit == u16::from(b'\\') {
+                if self.i + 1 >= self.u.len() {
                     self.problem = Some("Unexpected end of JSON input".into());
                     return Ok(None);
                 }
-                let esc = bytes[self.i + 1];
+                let esc = self.u[self.i + 1];
                 self.i += 2;
-                match esc {
-                    b'"' | b'\\' | b'/' => units.push(u16::from(esc)),
-                    b'b' => units.push(0x08),
-                    b'f' => units.push(0x0c),
-                    b'n' => units.push(u16::from(b'\n')),
-                    b'r' => units.push(u16::from(b'\r')),
-                    b't' => units.push(u16::from(b'\t')),
-                    b'u' => {
+                match u8::try_from(esc).ok() {
+                    Some(b'"' | b'\\' | b'/') => units.push(esc),
+                    Some(b'b') => units.push(0x08),
+                    Some(b'f') => units.push(0x0c),
+                    Some(b'n') => units.push(u16::from(b'\n')),
+                    Some(b'r') => units.push(u16::from(b'\r')),
+                    Some(b't') => units.push(u16::from(b'\t')),
+                    Some(b'u') => {
                         let mut code = 0_u16;
                         for _ in 0..4 {
-                            let Some(d) = hex_digit(bytes.get(self.i).copied()) else {
+                            let Some(d) = hex_digit(self.u.get(self.i).copied()) else {
                                 self.expect("Bad Unicode escape");
                                 return Ok(None);
                             };
@@ -390,10 +420,8 @@ impl JsonParser<'_> {
                     }
                 }
             } else {
-                let ch = self.s[self.i..].chars().next().expect("valid char");
-                let mut buf = [0_u16; 2];
-                units.extend_from_slice(ch.encode_utf16(&mut buf));
-                self.i += ch.len_utf8();
+                units.push(unit);
+                self.i += 1;
             }
         }
         Ok(None)
@@ -443,12 +471,12 @@ impl JsonParser<'_> {
             self.i += 1;
             return Ok(Some(heap.record(Vec::new())?));
         }
-        let mut fields: Vec<(String, Value)> = Vec::new();
+        let mut fields: Vec<(Vec<u16>, Value)> = Vec::new();
         let mut first = true;
         loop {
             self.space();
             if self.next_byte() != b'"' {
-                drop_pairs(heap, fields)?;
+                drop_utf16_pairs(heap, fields)?;
                 self.expect(if first {
                     "Expected property name or '}'"
                 } else {
@@ -458,19 +486,19 @@ impl JsonParser<'_> {
             }
             first = false;
             let key = match self.string_units(fuel) {
-                Ok(Some(u)) => String::from_utf16_lossy(&u),
+                Ok(Some(u)) => u,
                 Ok(None) => {
-                    drop_pairs(heap, fields)?;
+                    drop_utf16_pairs(heap, fields)?;
                     return Ok(None);
                 }
                 Err(err) => {
-                    drop_pairs(heap, fields)?;
+                    drop_utf16_pairs(heap, fields)?;
                     return Err(err);
                 }
             };
             self.space();
             if self.next_byte() != b':' {
-                drop_pairs(heap, fields)?;
+                drop_utf16_pairs(heap, fields)?;
                 self.expect("Expected ':' after property name");
                 return Ok(None);
             }
@@ -479,15 +507,15 @@ impl JsonParser<'_> {
             let val = match self.value(heap, fuel) {
                 Ok(Some(v)) => v,
                 Ok(None) => {
-                    drop_pairs(heap, fields)?;
+                    drop_utf16_pairs(heap, fields)?;
                     return Ok(None);
                 }
                 Err(err) => {
-                    drop_pairs(heap, fields)?;
+                    drop_utf16_pairs(heap, fields)?;
                     return Err(err);
                 }
             };
-            if let Some(old) = put_js_key(&mut fields, key, val) {
+            if let Some(old) = put_js_key_utf16(&mut fields, key, val) {
                 heap.drop_value(old)?;
             }
             self.space();
@@ -495,10 +523,10 @@ impl JsonParser<'_> {
                 b',' => self.i += 1,
                 b'}' => {
                     self.i += 1;
-                    return Ok(Some(heap.record(fields)?));
+                    return Ok(Some(alloc_utf16_record(heap, fields)?));
                 }
                 _ => {
-                    drop_pairs(heap, fields)?;
+                    drop_utf16_pairs(heap, fields)?;
                     self.expect("Expected ',' or '}' after property value");
                     return Ok(None);
                 }
@@ -507,15 +535,12 @@ impl JsonParser<'_> {
     }
 }
 
-fn drop_pairs(heap: &mut Heap, pairs: Vec<(String, Value)>) -> Result<(), Error> {
-    heap.drop_values(pairs.into_iter().map(|(_, v)| v).collect())
-}
-
-fn hex_digit(byte: Option<u8>) -> Option<u8> {
-    match byte? {
-        b'0'..=b'9' => Some(byte? - b'0'),
-        b'a'..=b'f' => Some(byte? - b'a' + 10),
-        b'A'..=b'F' => Some(byte? - b'A' + 10),
+fn hex_digit(unit: Option<u16>) -> Option<u8> {
+    let b = u8::try_from(unit?).ok()?;
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
     }
 }

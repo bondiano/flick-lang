@@ -3,7 +3,7 @@
 use flick_core::ir::Lit;
 use flick_core::ir::memory::IntIntrinsic;
 
-use super::{Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, charge};
 
 pub(super) fn run(
     heap: &mut Heap,
@@ -14,10 +14,22 @@ pub(super) fn run(
     charge(fuel, 1)?;
     match op {
         IntIntrinsic::Parse => {
-            let text = heap.string(&args[0])?;
-            charge(fuel, text.len())?;
-            let trimmed = text.trim_matches(super::bigint_conversion::js_space);
-            let parsed = parse_decimal_i32(trimmed);
+            heap.admit_ordinary(&args[0])?;
+            let Value::Object(token) = &args[0] else {
+                return Err(Error::ExpectedString);
+            };
+            let parsed = match &heap.object(token.id)?.data {
+                Data::String(text) => {
+                    charge(fuel, text.len())?;
+                    let trimmed = text.trim_matches(super::bigint_conversion::js_space);
+                    parse_decimal_i32(trimmed)
+                }
+                Data::Utf16(units) => {
+                    charge(fuel, units.len())?;
+                    None
+                }
+                _ => return Err(Error::ExpectedString),
+            };
             match parsed {
                 Some(n) => heap.construct("Prelude.Option.Some", vec![Value::Int(n)]),
                 None => heap.construct("Prelude.Option.None", vec![]),

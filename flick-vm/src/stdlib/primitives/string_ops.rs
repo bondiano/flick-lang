@@ -8,7 +8,11 @@ use super::string_case;
 use super::{Data, Error, Fuel, Heap, Value, charge};
 
 pub(super) fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
+    s.trim_matches(super::bigint_conversion::js_space)
+}
+
+fn is_js_space_u16(u: u16) -> bool {
+    char::from_u32(u32::from(u)).is_some_and(super::bigint_conversion::js_space)
 }
 
 pub(super) fn run(
@@ -85,16 +89,33 @@ fn run_unary(
         charge(fuel, units.len())?;
         return capitalize_utf16(heap, &units, op == StringIntrinsic::Capitalize);
     }
+    if matches!(
+        op,
+        StringIntrinsic::Trim | StringIntrinsic::TrimStart | StringIntrinsic::TrimEnd
+    ) {
+        let units = heap.utf16_units(arg)?;
+        charge(fuel, units.len())?;
+        let start = if op == StringIntrinsic::TrimEnd {
+            0
+        } else {
+            units
+                .iter()
+                .position(|&u| !is_js_space_u16(u))
+                .unwrap_or(units.len())
+        };
+        let end = if op == StringIntrinsic::TrimStart {
+            units.len()
+        } else {
+            units[start..]
+                .iter()
+                .rposition(|&u| !is_js_space_u16(u))
+                .map_or(start, |idx| start + idx + 1)
+        };
+        return Ok(heap.alloc_utf16(units[start..end].to_vec()));
+    }
     let text = heap.string_lossy(arg)?;
     charge(fuel, text.len())?;
     let out = match op {
-        StringIntrinsic::Trim => js_trim(&text).to_owned(),
-        StringIntrinsic::TrimStart => text
-            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
-            .to_owned(),
-        StringIntrinsic::TrimEnd => text
-            .trim_end_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
-            .to_owned(),
         StringIntrinsic::ToUpper => text.to_uppercase(),
         StringIntrinsic::ToLower => text.to_lowercase(),
         StringIntrinsic::Lines => return string_list(heap, lines_of(&text, false)),
@@ -208,9 +229,8 @@ fn run_binary(
             option_int(heap, found)
         }
         StringIntrinsic::Normalize => {
-            let subject = heap.string_lossy(second)?;
-            let out = normalize_unicode(heap, first, &subject)?;
-            heap.literal(&Lit::String(out))
+            let out = normalize_utf16(heap, first, &units)?;
+            Ok(heap.alloc_utf16(out))
         }
         StringIntrinsic::Repeat => {
             let count = usize::try_from(expect_int(first)?.max(0)).unwrap_or(0);
@@ -494,7 +514,15 @@ fn strip_margin(s: &str, margin: &str) -> String {
     out
 }
 
-fn normalize_unicode(heap: &Heap, form: &Value, subject: &str) -> Result<String, Error> {
+#[derive(Clone, Copy)]
+enum NormalForm {
+    Nfc,
+    Nfd,
+    Nfkc,
+    Nfkd,
+}
+
+fn parse_normal_form(heap: &Heap, form: &Value) -> Result<NormalForm, Error> {
     let Value::Object(tok) = form else {
         return Err(Error::ExpectedObject);
     };
@@ -502,12 +530,45 @@ fn normalize_unicode(heap: &Heap, form: &Value, subject: &str) -> Result<String,
         return Err(Error::ExpectedObject);
     };
     match tag.rsplit('.').next().unwrap_or(tag) {
-        "NFC" => Ok(subject.nfc().collect()),
-        "NFD" => Ok(subject.nfd().collect()),
-        "NFKC" => Ok(subject.nfkc().collect()),
-        "NFKD" => Ok(subject.nfkd().collect()),
+        "NFC" => Ok(NormalForm::Nfc),
+        "NFD" => Ok(NormalForm::Nfd),
+        "NFKC" => Ok(NormalForm::Nfkc),
+        "NFKD" => Ok(NormalForm::Nfkd),
         _ => Err(Error::RangeError(format!(
             "Invalid normalization form: {tag}"
         ))),
     }
+}
+
+fn push_normalized_segment(form: NormalForm, segment: &str, out: &mut Vec<u16>) {
+    let mut buf = [0_u16; 2];
+    let push_ch = |ch: char| out.extend_from_slice(ch.encode_utf16(&mut buf));
+    match form {
+        NormalForm::Nfc => segment.nfc().for_each(push_ch),
+        NormalForm::Nfd => segment.nfd().for_each(push_ch),
+        NormalForm::Nfkc => segment.nfkc().for_each(push_ch),
+        NormalForm::Nfkd => segment.nfkd().for_each(push_ch),
+    }
+}
+
+fn normalize_utf16(heap: &Heap, form: &Value, units: &[u16]) -> Result<Vec<u16>, Error> {
+    let form = parse_normal_form(heap, form)?;
+    let mut out = Vec::with_capacity(units.len());
+    let mut segment = String::new();
+    for decoded in char::decode_utf16(units.iter().copied()) {
+        match decoded {
+            Ok(ch) => segment.push(ch),
+            Err(unpaired) => {
+                if !segment.is_empty() {
+                    push_normalized_segment(form, &segment, &mut out);
+                    segment.clear();
+                }
+                out.push(unpaired.unpaired_surrogate());
+            }
+        }
+    }
+    if !segment.is_empty() {
+        push_normalized_segment(form, &segment, &mut out);
+    }
+    Ok(out)
 }

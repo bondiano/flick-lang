@@ -6,7 +6,7 @@ use flick_core::opt::{js_log, js_number};
 use num_bigint::BigInt;
 use num_traits::Zero;
 
-use super::{Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, charge};
 
 const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
 
@@ -58,16 +58,8 @@ pub(super) fn run(
             };
             heap.literal(&Lit::String(text))
         }
-        FloatIntrinsic::Parse => {
-            let text = heap.string(&args[0])?;
-            charge(fuel, text.len())?;
-            option_float(heap, parse_float(text))
-        }
-        FloatIntrinsic::StringToNumber => {
-            let text = heap.string(&args[0])?;
-            charge(fuel, text.len())?;
-            option_float(heap, parse_number(text))
-        }
+        FloatIntrinsic::Parse => parse_string_float(heap, &args[0], parse_float, fuel),
+        FloatIntrinsic::StringToNumber => parse_string_float(heap, &args[0], parse_number, fuel),
         FloatIntrinsic::Remainder => {
             // Curried subject-last: args = [divisor, self]
             let divisor = expect_f64(&args[0])?;
@@ -82,6 +74,30 @@ pub(super) fn run(
             Ok(Value::Float(js_math_round(self_val * factor) / factor))
         }
     }
+}
+
+fn parse_string_float(
+    heap: &mut Heap,
+    value: &Value,
+    parse: fn(&str) -> Option<f64>,
+    fuel: Fuel<'_>,
+) -> Result<Value, Error> {
+    heap.admit_ordinary(value)?;
+    let Value::Object(token) = value else {
+        return Err(Error::ExpectedString);
+    };
+    let parsed = match &heap.object(token.id)?.data {
+        Data::String(text) => {
+            charge(fuel, text.len())?;
+            parse(text)
+        }
+        Data::Utf16(units) => {
+            charge(fuel, units.len())?;
+            None
+        }
+        _ => return Err(Error::ExpectedString),
+    };
+    option_float(heap, parsed)
 }
 
 fn option_float(heap: &mut Heap, value: Option<f64>) -> Result<Value, Error> {
