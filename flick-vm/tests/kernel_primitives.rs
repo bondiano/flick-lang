@@ -502,3 +502,101 @@ fn utf16_string_indexing_lone_surrogates_and_utf8_boundaries() {
     );
     heap.finish().expect("zero heap leaks");
 }
+
+fn eval_string_unary(heap: &mut Heap, op: StringIntrinsic, input: Value, fuel: &mut u64) -> Value {
+    let out =
+        eval_prim(heap, Intrinsic::String(op), slice::from_ref(&input), fuel).expect("string op");
+    heap.drop_value(input).expect("drop input");
+    out
+}
+
+#[test]
+fn string_capitalize_cases_first_code_point() {
+    let mut heap = Heap::new();
+    let mut fuel = 10_000;
+
+    for (op, input, want) in [
+        (StringIntrinsic::Capitalize, "", ""),
+        (StringIntrinsic::Capitalize, "abc", "Abc"),
+        (StringIntrinsic::Capitalize, "élan", "Élan"),
+        (StringIntrinsic::Capitalize, "ßx", "SSx"),
+        (StringIntrinsic::Capitalize, "\u{10428}x", "\u{10400}x"),
+        (StringIntrinsic::Uncapitalize, "", ""),
+        (StringIntrinsic::Uncapitalize, "ABC", "aBC"),
+        (StringIntrinsic::Uncapitalize, "Élan", "élan"),
+        (StringIntrinsic::Uncapitalize, "ΣΣ", "σΣ"),
+        (StringIntrinsic::Uncapitalize, "\u{10400}X", "\u{10428}X"),
+    ] {
+        let src = heap.literal(&Lit::String(input.into())).expect("lit");
+        let got = eval_string_unary(&mut heap, op, src, &mut fuel);
+        let expected = heap.literal(&Lit::String(want.into())).expect("lit");
+        assert_eq!(
+            eval_bin(&mut heap, BinOp::Eq, &got, &expected, &mut fuel),
+            Ok(Value::Bool(true)),
+            "{op:?}({input:?}) got {}",
+            show_str(&mut heap, &got)
+        );
+        drop_all(&mut heap, [got, expected]);
+    }
+    heap.finish().expect("zero heap leaks");
+}
+
+#[test]
+fn string_capitalize_leaves_lone_surrogates_unchanged() {
+    let mut heap = Heap::new();
+    let mut fuel = 10_000;
+    let pair = heap
+        .literal(&Lit::String("\u{10428}".into()))
+        .expect("pair");
+    let slice_high = [Value::Int(0), Value::Int(1), heap.dup(&pair).expect("dup")];
+    let high = eval_prim(
+        &mut heap,
+        Intrinsic::String(StringIntrinsic::Slice),
+        &slice_high,
+        &mut fuel,
+    )
+    .expect("high");
+    drop_all(&mut heap, slice_high);
+    let slice_low = [Value::Int(1), Value::Int(2), pair];
+    let low = eval_prim(
+        &mut heap,
+        Intrinsic::String(StringIntrinsic::Slice),
+        &slice_low,
+        &mut fuel,
+    )
+    .expect("low");
+    drop_all(&mut heap, slice_low);
+
+    let lower_x = heap.literal(&Lit::String("x".into())).expect("x");
+    let upper_x = heap.literal(&Lit::String("X".into())).expect("X");
+    let high_x = eval_bin(&mut heap, BinOp::Concat, &high, &lower_x, &mut fuel).expect("concat");
+    let high_big_x =
+        eval_bin(&mut heap, BinOp::Concat, &high, &upper_x, &mut fuel).expect("concat");
+    let low_x = eval_bin(&mut heap, BinOp::Concat, &low, &lower_x, &mut fuel).expect("concat");
+    let low_big_x = eval_bin(&mut heap, BinOp::Concat, &low, &upper_x, &mut fuel).expect("concat");
+
+    for (op, sample) in [
+        (StringIntrinsic::Capitalize, &high_x),
+        (StringIntrinsic::Uncapitalize, &high_big_x),
+        (StringIntrinsic::Capitalize, &high),
+        (StringIntrinsic::Capitalize, &low_x),
+        (StringIntrinsic::Uncapitalize, &low_big_x),
+    ] {
+        let duped = heap.dup(sample).expect("dup");
+        let got = eval_string_unary(&mut heap, op, duped, &mut fuel);
+        assert_eq!(
+            eval_bin(&mut heap, BinOp::Eq, &got, sample, &mut fuel),
+            Ok(Value::Bool(true)),
+            "{op:?} altered lone surrogate"
+        );
+        heap.drop_value(got).expect("drop got");
+    }
+
+    drop_all(
+        &mut heap,
+        [
+            high, low, lower_x, upper_x, high_x, high_big_x, low_x, low_big_x,
+        ],
+    );
+    heap.finish().expect("zero heap leaks");
+}

@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { capitalize, uncapitalize } from "../src/core/String.ts";
 import { bigintDivide, bigintRemainder, intParse } from "../src/core/text.ts";
 import { genConstant, testProperty } from "../src/core/testing.ts";
 import { equals, hash, none, some } from "../src/core/data.ts";
@@ -193,6 +194,27 @@ test("the compiler's RT export map names real runtime exports", async () => {
     return [spec, await exportsOf(path)] as const;
   })));
   for (const { spec, name } of entries) assert.ok(exported.get(spec)?.has(name), `${spec} ${name}`);
+});
+
+test("String.capitalize and uncapitalize case the first Unicode code point", () => {
+  const high = "\u{10428}".slice(0, 1);
+  const low = "\u{10428}".slice(1, 2);
+
+  assert.equal(capitalize(""), "");
+  assert.equal(uncapitalize(""), "");
+  assert.equal(capitalize("abc"), "Abc");
+  assert.equal(uncapitalize("ABC"), "aBC");
+  assert.equal(capitalize("élan"), "Élan");
+  assert.equal(uncapitalize("Élan"), "élan");
+  assert.equal(capitalize("ßx"), "SSx");
+  assert.equal(uncapitalize("ΣΣ"), "σΣ");
+  assert.equal(capitalize("\u{10428}x"), "\u{10400}x");
+  assert.equal(uncapitalize("\u{10400}X"), "\u{10428}X");
+  assert.equal(capitalize(`${high}x`), `${high}x`);
+  assert.equal(uncapitalize(`${high}X`), `${high}X`);
+  assert.equal(capitalize(high), high);
+  assert.equal(capitalize(`${low}x`), `${low}x`);
+  assert.equal(uncapitalize(`${low}X`), `${low}X`);
 });
 
 test("no module of core imports Effect", () => {

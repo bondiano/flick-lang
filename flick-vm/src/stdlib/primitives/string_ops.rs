@@ -390,19 +390,27 @@ fn capitalize_utf16(heap: &mut Heap, units: &[u16], upper: bool) -> Result<Value
     let Some(&first) = units.first() else {
         return heap.literal(&Lit::String(String::new()));
     };
-    let mut out = if (0xD800..=0xDFFF).contains(&first) {
-        vec![first]
-    } else if let Some(ch) = char::from_u32(u32::from(first)) {
-        let mapped = if upper {
-            ch.to_uppercase().to_string()
-        } else {
-            ch.to_lowercase().to_string()
-        };
-        mapped.encode_utf16().collect()
+    let (ch, rest) = if (0xD800..=0xDBFF).contains(&first)
+        && let Some(&second) = units.get(1)
+        && (0xDC00..=0xDFFF).contains(&second)
+    {
+        let cp = 0x10000 + ((u32::from(first) - 0xD800) << 10) + (u32::from(second) - 0xDC00);
+        (char::from_u32(cp), &units[2..])
     } else {
-        vec![first]
+        (char::from_u32(u32::from(first)), &units[1..])
     };
-    out.extend_from_slice(&units[1..]);
+    let mut out: Vec<u16> = match ch {
+        Some(c) => {
+            let mapped = if upper {
+                c.to_uppercase().to_string()
+            } else {
+                c.to_lowercase().to_string()
+            };
+            mapped.encode_utf16().collect()
+        }
+        None => units[..units.len() - rest.len()].to_vec(),
+    };
+    out.extend_from_slice(rest);
     Ok(heap.alloc_utf16(out))
 }
 

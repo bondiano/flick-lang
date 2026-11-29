@@ -293,7 +293,7 @@ func ToLowerCase(s Value) Value {
 	return mapCase(s.(string), unicodeData().lower, finalSigma)
 }
 
-// Capitalize upper-cases the first code unit.
+// Capitalize upper-cases the first code point; a leading lone surrogate stays unchanged.
 func Capitalize(s Value) Value { return mapFirst(s.(string), unicodeData().upper) }
 func Uncapitalize(s Value) Value {
 	return mapFirst(s.(string), unicodeData().lower)
@@ -304,7 +304,7 @@ func mapFirst(s string, table map[rune][]rune) string {
 		return s
 	}
 	r, n := decode(s)
-	if r >= 0x10000 || r >= 0xD800 && r <= 0xDFFF {
+	if r >= 0xD800 && r <= 0xDFFF {
 		return s
 	}
 	if m, ok := table[r]; ok {

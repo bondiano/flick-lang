@@ -63,7 +63,35 @@ let tests = [
     ),
     Test.test "final sigma" (fun () -> Test.equal "σς" (String.to_lower (concat "Σ" "Σ"))),
     Test.test "ligature" (fun () -> Test.equal "FFI" (String.to_upper (concat "" "\u{FB03}"))),
-    Test.test "capitalize" (fun () -> Test.equal "Élan" (String.capitalize (concat "é" "lan"))),
+    Test.test "capitalize" (fun () ->
+      Test.all [
+        Test.equal "" (String.capitalize (concat "" "")),
+        Test.equal "Abc" (String.capitalize (concat "a" "bc")),
+        Test.equal "Élan" (String.capitalize (concat "é" "lan")),
+        Test.equal "SSx" (String.capitalize (concat "ß" "x")),
+        Test.equal "\u{10400}x" (String.capitalize (concat "\u{10428}" "x")),
+      ]
+    ),
+    Test.test "uncapitalize" (fun () ->
+      Test.all [
+        Test.equal "" (String.uncapitalize (concat "" "")),
+        Test.equal "aBC" (String.uncapitalize (concat "A" "BC")),
+        Test.equal "élan" (String.uncapitalize (concat "É" "lan")),
+        Test.equal "σΣ" (String.uncapitalize (concat "Σ" "Σ")),
+        Test.equal "\u{10428}X" (String.uncapitalize (concat "\u{10400}" "X")),
+      ]
+    ),
+    Test.test "capitalize leaves leading lone surrogate unchanged" (fun () ->
+      let high = String.slice 0 1 "\u{10428}"
+      let low = String.slice 1 2 "\u{10428}"
+      Test.all [
+        Test.equal (concat high "x") (String.capitalize (concat high "x")),
+        Test.equal (concat high "X") (String.uncapitalize (concat high "X")),
+        Test.equal high (String.capitalize high),
+        Test.equal (concat low "x") (String.capitalize (concat low "x")),
+        Test.equal (concat low "X") (String.uncapitalize (concat low "X")),
+      ]
+    ),
     Test.test "outside the BMP" (fun () ->
       Test.equal "\u{10428}" (String.to_lower (concat "" "\u{10400}"))
     ),
