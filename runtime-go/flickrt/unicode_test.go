@@ -50,3 +50,40 @@ func TestUnicodeIsJSs(t *testing.T) {
 		}
 	}
 }
+
+func TestCapitalizeFirstCodePoint(t *testing.T) {
+	high := Slice(int32(0), int32(1), "\U00010428").(string)
+	low := Slice(int32(1), int32(2), "\U00010428").(string)
+
+	capCases := [][2]string{
+		{"", ""},
+		{"abc", "Abc"},
+		{"élan", "Élan"},
+		{"ßx", "SSx"},
+		{"\U00010428x", "\U00010400x"},
+		{high + "x", high + "x"},
+		{high, high},
+		{low + "x", low + "x"},
+	}
+	for _, tc := range capCases {
+		if got := Capitalize(tc[0]).(string); got != tc[1] {
+			t.Errorf("Capitalize(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+
+	uncapCases := [][2]string{
+		{"", ""},
+		{"ABC", "aBC"},
+		{"Élan", "élan"},
+		{"ΣΣ", "σΣ"},
+		{"\U00010400X", "\U00010428X"},
+		{high + "X", high + "X"},
+		{high, high},
+		{low + "X", low + "X"},
+	}
+	for _, tc := range uncapCases {
+		if got := Uncapitalize(tc[0]).(string); got != tc[1] {
+			t.Errorf("Uncapitalize(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+}

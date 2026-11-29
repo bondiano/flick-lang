@@ -33,10 +33,28 @@ export const toLowerCase = (self: string): string => self.toLowerCase();
 export const toLocaleUpperCase = (locale: string) => (self: string) => self.toLocaleUpperCase(locale);
 export const toLocaleLowerCase = (locale: string) => (self: string) => self.toLocaleLowerCase(locale);
 
-/** The first code unit, not code point. */
-export const capitalize = (self: string): string => (self.length === 0 ? self : self.charAt(0).toUpperCase() + self.slice(1));
-export const uncapitalize = (self: string): string =>
-  self.length === 0 ? self : self.charAt(0).toLowerCase() + self.slice(1);
+const firstWidth = (s: string): number => {
+  const c = s.charCodeAt(0);
+  if (c >= 0xd800 && c <= 0xdbff && s.length > 1) {
+    const d = s.charCodeAt(1);
+    if (d >= 0xdc00 && d <= 0xdfff) return 2;
+  }
+  return 1;
+};
+
+/** The first code point in upper case; a leading lone surrogate stays unchanged. */
+export const capitalize = (self: string): string => {
+  if (self.length === 0) return self;
+  const n = firstWidth(self);
+  return self.slice(0, n).toUpperCase() + self.slice(n);
+};
+
+/** The first code point in lower case; a leading lone surrogate stays unchanged. */
+export const uncapitalize = (self: string): string => {
+  if (self.length === 0) return self;
+  const n = firstWidth(self);
+  return self.slice(0, n).toLowerCase() + self.slice(n);
+};
 
 export const slice = (start: number, end: number) => (self: string) => self.slice(start, end);
 export const substring = (start: number, end: number) => (self: string) => self.substring(start, end);

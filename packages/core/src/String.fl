@@ -148,14 +148,18 @@ to_locale_lower : String -> String -> String
 foreign pure to_locale_lower from "flick:String" "toLocaleLowerCase"
   arity 1
 
-/// The first character in upper case.
+/// The first code point in upper case; a leading lone surrogate stays unchanged.
 capitalize : String -> String
-let capitalize s = String.Case.upper (slice 0 1 s) ++ slice 1 (length s) s
+let capitalize s =
+  let (_, width) = String.Text.point_at s 0
+  if width == 0 then "" else String.Case.upper (slice 0 width s) ++ slice width (length s) s
   @native "flick:String" "capitalize" when js || go
 
-/// The first character in lower case.
+/// The first code point in lower case; a leading lone surrogate stays unchanged.
 uncapitalize : String -> String
-let uncapitalize s = String.Case.lower (slice 0 1 s) ++ slice 1 (length s) s
+let uncapitalize s =
+  let (_, width) = String.Text.point_at s 0
+  if width == 0 then "" else String.Case.lower (slice 0 width s) ++ slice width (length s) s
   @native "flick:String" "uncapitalize" when js || go
 
 /// The code units from `start` up to `end`, as JS `slice`: negative

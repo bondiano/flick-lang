@@ -74,6 +74,7 @@ change needs.
 | [Live VM hot swap and atomic typed state migrations](#live-vm-hot-swap-and-atomic-typed-state-migrations) | no | — |
 | [VM Tier 1 is the default for `--target vm`](#vm-tier-1-is-the-default-for---target-vm) | no | — |
 | [Plugin protocol `0.6.0`: extensible `@attributes`](#plugin-protocol-060-extensible-attributes) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044`, `FLICK-S014` |
+| [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1008,3 +1009,14 @@ The `flick:plugin` component protocol moves from `0.5.0` to `0.6.0`:
 - WASM plugin components built for `flick:plugin@0.5.0` are rejected with
   `FLICK-P035` until rebuilt against `flick-plugin` (`0.6.0`). Existing Flick
   programs require no source changes.
+
+## `String.capitalize` and `String.uncapitalize` case the first code point
+
+`String.capitalize` and `String.uncapitalize` now case the first **Unicode code point**
+on every target (JS `rt`, JS `effect`, Go, VM, and Lua), including characters outside
+the Basic Multilingual Plane such as Deseret (`"\u{10428}x"` → `"\u{10400}x"`,
+`"\u{10400}X"` → `"\u{10428}X"`). Previously only the JS `effect` runtime cased
+astral leading letters while JS `rt`, Go, VM, and Lua operated on the first UTF-16
+code unit and left them unchanged. A leading lone surrogate continues to remain
+unchanged on every target. Existing Flick sources require no edits unless they
+depended on leaving astral leading characters unchanged.
