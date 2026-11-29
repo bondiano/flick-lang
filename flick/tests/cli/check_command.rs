@@ -353,3 +353,135 @@ fn check_validates_standalone_fln_files() {
         "{stderr}"
     );
 }
+
+#[test]
+fn t051_fix_does_not_eagerly_evaluate_field_receiver_fallback() {
+    let text = r#"module App.Main exposing (main)
+
+fallback : Ref Int ->{} { value : Int }
+let fallback calls =
+  Ref.update calls (fun n -> n + 1)
+  { value = 2 }
+
+pick : Ref Int -> Option Int ->{} Int
+let pick calls opt =
+  match opt with
+  | Some x -> x
+  | None -> (fallback calls).value
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let calls = Ref.make 0
+  let a = pick calls (Some 1)
+  let after_some = Ref.get calls
+  let b = pick calls None
+  let after_none = Ref.get calls
+  Platform.stdout_line (show a ++ "," ++ show after_some ++ "," ++ show b ++ "," ++ show after_none)
+"#;
+    let files = [("flick.toml", common::APP), ("src/App/Main.fl", text)];
+    let dir = common::project("check_fix_t051_lazy_fallback", &files);
+    let fixed_out = common::flick_in(&dir, &["check", "--fix", "--only", "T051"]);
+    assert_eq!(fixed_out.status.code(), Some(0), "{fixed_out:?}");
+    let after = fs::read_to_string(dir.join("src/App/Main.fl")).expect("source");
+    assert_eq!(
+        after, text,
+        "T051 must not rewrite `(fallback calls).value` to eager `Option.with_default`"
+    );
+
+    let run = common::flick_in(&dir, &["run", "--target", "vm"]);
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "1,0,2,1\n",
+        "fallback must run 0 times on Some and 1 time on None"
+    );
+}
+
+#[test]
+fn t047_fix_does_not_short_circuit_partial_filter_predicate() {
+    let text = r#"module App.Main exposing (main)
+
+only_first : Option Int -> Bool
+let only_first item =
+  let assert Some n = item as "missing"
+  n == 1
+
+first : List (Option Int) -> Option (Option Int)
+let first items = List.head (List.filter only_first items)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (first [Some 1, None]))
+"#;
+    let files = [("flick.toml", common::APP), ("src/App/Main.fl", text)];
+    let dir = common::project("check_fix_t047_partial_pred", &files);
+    let fixed_out = common::flick_in(&dir, &["check", "--fix", "--only", "T047"]);
+    assert_eq!(fixed_out.status.code(), Some(0), "{fixed_out:?}");
+    let stderr = String::from_utf8_lossy(&fixed_out.stderr);
+    assert!(
+        stderr.contains("FLICK-T047"),
+        "T047 warning should still be reported: {stderr}"
+    );
+    let after = fs::read_to_string(dir.join("src/App/Main.fl")).expect("source");
+    assert_eq!(
+        after, text,
+        "T047 must not auto-rewrite `List.head (List.filter only_first items)`"
+    );
+
+    let run = common::flick_in(&dir, &["run", "--target", "vm"]);
+    assert!(
+        !run.status.success(),
+        "running `first [Some 1, None]` must still abort on `None`: {run:?}"
+    );
+    let run_err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run_err.contains("missing"),
+        "expected assertion message `missing`, got: {run_err}"
+    );
+}
+
+#[test]
+fn t051_fix_parenthesizes_application_scrutinee_and_rechecks_cleanly() {
+    let text = "\
+module Identity exposing (pick)
+
+get_value : Int -> Option Int
+let get_value n = Some (n + 1)
+
+pick : Int -> Int
+let pick n =
+  match get_value n with
+  | Some x -> x
+  | None -> 0
+";
+    let want = "\
+module Identity exposing (pick)
+
+get_value : Int -> Option Int
+let get_value n = Some (n + 1)
+
+pick : Int -> Int
+let pick n =
+  Option.with_default 0 (get_value n)
+";
+    let files = [
+        (
+            "flick.toml",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n",
+        ),
+        ("src/Identity.fl", text),
+    ];
+    let dir = common::project("check_fix_t051_app_scrutinee", &files);
+    let fixed_out = common::flick_in(&dir, &["check", "--fix", "--only", "T051"]);
+    assert_eq!(fixed_out.status.code(), Some(0), "{fixed_out:?}");
+    let after = fs::read_to_string(dir.join("src/Identity.fl")).expect("source");
+    assert_eq!(after, want);
+
+    let recheck = common::flick_in(&dir, &["check", "--color", "never"]);
+    assert_eq!(recheck.status.code(), Some(0), "{recheck:?}");
+    assert!(
+        recheck.stderr.is_empty(),
+        "recheck after T051 fix must emit zero diagnostics: {}",
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}

@@ -7,12 +7,13 @@
 
 mod collections;
 mod conditions;
+mod const_eval;
 mod hygiene;
 mod scope;
 mod structure;
 
 use super::Checker;
-use crate::consteval::{self, Const};
+use super::typing::{Range, Ref};
 use crate::diagnostics::{Code, Diagnostic, Edit, Severity};
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -72,11 +73,164 @@ impl Checker<'_> {
         }
     }
 
-    /// The value of a condition known before the program runs.
-    fn known_bool(&self, node: &Node) -> Option<bool> {
-        match consteval::eval(node, self.text)? {
-            Const::Bool(b) => Some(b),
-            _ => None,
+    fn has_purity_overlay(&self, range: Range) -> bool {
+        self.typing.mutable_reads.contains(&range)
+            || self.typing.coercions.contains_key(&range)
+            || self.typing.lifts.contains_key(&range)
+            || self.typing.dicts.contains_key(&range)
+            || self.typing.givens.contains_key(&range)
+            || self.typing.siblings.contains_key(&range)
+            || self.typing.through.contains_key(&range)
+            || self.typing.runtime.contains(&range)
+            || self.typing.sync.contains(&range)
+    }
+
+    /// Whether `node` can be evaluated eagerly and moved before another
+    /// expression without running effects, calls, coercions, or mutable reads.
+    pub(super) fn is_pure_value(&self, node: &Node) -> bool {
+        let range = node.range();
+        if self.has_purity_overlay(range) {
+            return false;
+        }
+        match node.kind {
+            K::ParenExpr => node
+                .nodes()
+                .next()
+                .is_some_and(|inner| self.is_pure_value(inner)),
+            K::Literal => !self.typing.generic_numeric.contains(&range),
+            K::NameExpr => matches!(
+                self.typing.names.get(&range),
+                Some(
+                    Ref::Local
+                        | Ref::PackedField { .. }
+                        | Ref::Value { .. }
+                        | Ref::Constructor(_)
+                        | Ref::ServiceTag(_)
+                )
+            ),
+            K::FieldExpr => {
+                let mut children = node.nodes();
+                children
+                    .next()
+                    .is_some_and(|receiver| self.is_pure_value(receiver))
+                    && children.next().is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `node` is a unary predicate provably free of effects, calls to
+    /// unknown code, assertions, panics, or non-termination, so short-circuiting
+    /// it preserves program behavior.
+    pub(super) fn is_total_predicate(&self, node: &Node) -> bool {
+        let range = node.range();
+        if self.has_purity_overlay(range) {
+            return false;
+        }
+        match node.kind {
+            K::ParenExpr => node
+                .nodes()
+                .next()
+                .is_some_and(|inner| self.is_total_predicate(inner)),
+            K::AccessorExpr => node
+                .nodes()
+                .all(|step| !self.has_purity_overlay(step.range())),
+            K::FunExpr => {
+                let parts: Vec<&Node> = node.nodes().collect();
+                let [param, body] = parts[..] else {
+                    return false;
+                };
+                matches!(param.kind, K::VarPat | K::WildcardPat)
+                    && single(body).is_some_and(|expr| self.is_total_pure_expr(expr))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_total_pure_expr(&self, node: &Node) -> bool {
+        let range = node.range();
+        if self.has_purity_overlay(range)
+            || self.typing.generic_numeric.contains(&range)
+            || self.typing.generic_ordered.contains(&range)
+            || self.typing.generic_eq.contains(&range)
+        {
+            return false;
+        }
+        match node.kind {
+            K::ParenExpr => node
+                .nodes()
+                .next()
+                .is_some_and(|inner| self.is_total_pure_expr(inner)),
+            K::Block => single(node).is_some_and(|only| self.is_total_pure_expr(only)),
+            K::Literal | K::UnitExpr => true,
+            K::NameExpr => self.is_pure_value(node),
+            K::FieldExpr => {
+                let mut children = node.nodes();
+                children
+                    .next()
+                    .is_some_and(|receiver| self.is_total_pure_expr(receiver))
+                    && children.next().is_none()
+            }
+            K::PrefixExpr => {
+                let Some(op) = node.child_tokens().next().map(|t| t.kind) else {
+                    return false;
+                };
+                let ok = match op {
+                    K::NotKw => true,
+                    K::Minus => self.typing.numeric.contains_key(&range),
+                    _ => false,
+                };
+                ok && node
+                    .nodes()
+                    .next()
+                    .is_some_and(|operand| self.is_total_pure_expr(operand))
+            }
+            K::BinExpr => {
+                let Some(op) = node
+                    .child_tokens()
+                    .find(|t| t.kind.is_binary_op())
+                    .map(|t| t.kind)
+                else {
+                    return false;
+                };
+                let ok = match op {
+                    K::AndAnd
+                    | K::OrOr
+                    | K::EqEq
+                    | K::NotEq
+                    | K::Lt
+                    | K::Le
+                    | K::Gt
+                    | K::Ge
+                    | K::PlusPlus
+                    | K::OrElse => true,
+                    // Exclude `**` because `BigInt` negative exponents throw.
+                    K::Plus | K::Minus | K::Star | K::Slash | K::Percent => {
+                        self.typing.numeric.contains_key(&range)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return false;
+                }
+                let parts: Vec<&Node> = node.nodes().collect();
+                matches!(
+                    parts[..],
+                    [lhs, rhs] if self.is_total_pure_expr(lhs) && self.is_total_pure_expr(rhs)
+                )
+            }
+            K::IfExpr => {
+                let parts: Vec<&Node> = node.nodes().collect();
+                matches!(
+                    parts[..],
+                    [c, t, e]
+                        if self.is_total_pure_expr(c)
+                            && self.is_total_pure_expr(t)
+                            && self.is_total_pure_expr(e)
+                )
+            }
+            K::TupleExpr => node.nodes().all(|c| self.is_total_pure_expr(c)),
+            _ => false,
         }
     }
 
@@ -95,18 +249,21 @@ fn single(node: &Node) -> Option<&Node> {
     (statements.next().is_none() && !matches!(only.kind, K::LetDecl | K::Signature)).then_some(only)
 }
 
-/// Whether `node` stays one operand wherever it is written.
+/// Whether `node` stays one argument/operand wherever it is written (so a
+/// function application `f x` is excluded: it splits in argument position,
+/// and a field access inherits the atomicity of its receiver).
 fn atomic(node: &Node) -> bool {
-    matches!(
-        node.kind,
+    match node.kind {
         K::NameExpr
-            | K::FieldExpr
-            | K::ParenExpr
-            | K::Literal
-            | K::TupleExpr
-            | K::UnitExpr
-            | K::ListExpr
-            | K::RecordExpr
-            | K::AppExpr
-    )
+        | K::ParenExpr
+        | K::AnnotExpr
+        | K::Literal
+        | K::TupleExpr
+        | K::UnitExpr
+        | K::ListExpr
+        | K::RecordExpr
+        | K::RecordUpdate => true,
+        K::FieldExpr => node.nodes().next().is_some_and(atomic),
+        _ => false,
+    }
 }

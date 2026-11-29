@@ -59,12 +59,13 @@ impl Checker<'_> {
                     at,
                     |this| {
                         let replacement = this.source_of(condition).trim();
-                        let replacement =
-                            if super::atomic(unparen(condition)) || condition.kind == K::BinExpr {
-                                replacement.to_owned()
-                            } else {
-                                format!("({replacement})")
-                            };
+                        let replacement = if super::atomic(condition)
+                            || matches!(unparen(condition).kind, K::BinExpr | K::AppExpr)
+                        {
+                            replacement.to_owned()
+                        } else {
+                            format!("({replacement})")
+                        };
                         (
                             "write the condition",
                             vec![this.replace(node, &replacement)],
