@@ -301,7 +301,7 @@ impl Ide<'_> {
                 ),
                 None => (qualifier, Some(&m.interface)),
             };
-            let companions = interface.map(|i| companions(i, owner)).unwrap_or_default();
+            let companions = interface.map_or_default(|i| companions(i, owner));
             if !companions.is_empty() {
                 return companions;
             }

@@ -264,9 +264,8 @@ fn pure_tests_run_cases_match_tier0_and_checked_in_stdout() {
             continue;
         };
         let expected_stdout = fs::read_to_string(path.with_extension("stdout")).ok();
-        let expects_nonzero = fs::read_to_string(path.with_extension("exit"))
-            .ok()
-            .is_some_and(|s| s.trim() != "0");
+        let expects_nonzero =
+            fs::read_to_string(path.with_extension("exit")).is_ok_and(|s| s.trim() != "0");
         let must_match_expected = REQUIRED.contains(&rel.as_str());
 
         for release in [false, true] {

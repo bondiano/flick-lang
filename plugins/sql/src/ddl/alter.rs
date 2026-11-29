@@ -22,7 +22,7 @@ impl Schema {
         let lowered = lower(action);
         let word = |i: usize| lowered.get(i).map_or("", String::as_str);
         let skip = usize::from(word(1) == "column");
-        let named = |i: usize| action.get(i).map(ident).unwrap_or_default();
+        let named = |i: usize| action.get(i).map_or_default(ident);
         match word(0) {
             "add" if word(1) != "constraint" => {
                 let mut at = 1 + skip;

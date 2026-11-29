@@ -199,7 +199,7 @@ fn cli_semantic_tokens_distinguish_clauses_parameters_and_handler_locals() {
     let data = reply["result"]["data"].as_array().expect("tokens");
     let mut decoded = Vec::new();
     let (mut line, mut column) = (0, 0);
-    for token in data.chunks_exact(5) {
+    for token in data.as_chunks::<5>().0 {
         let delta = token[0].as_u64().expect("line delta");
         line += delta;
         column = if delta == 0 { column } else { 0 } + token[1].as_u64().expect("column delta");

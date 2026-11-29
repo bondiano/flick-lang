@@ -44,7 +44,7 @@ mod workspace;
 fn watch_paths(command: &impl Command, global: &GlobalArguments, paths: &[PathBuf]) -> ExitCode {
     loop {
         let before = commands::settled_snapshot(paths);
-        run_command(command, global);
+        let _ = run_command(command, global);
         timings::report(global);
         // once a build has used a backend, a signal cancels it instead of ending `flick`
         while !child::interrupted() && commands::watch_snapshot(paths) == before {

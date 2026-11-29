@@ -272,8 +272,7 @@ fn extract_backend_options(
             }
             let vals: Vec<String> = sub_matches
                 .get_many::<String>(&id)
-                .map(|vs| vs.cloned().collect())
-                .unwrap_or_default();
+                .map_or_default(|vs| vs.cloned().collect());
             if !vals.is_empty() {
                 backend_options.insert(name.clone(), vals);
             }

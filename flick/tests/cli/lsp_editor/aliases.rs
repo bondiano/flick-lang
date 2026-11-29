@@ -45,7 +45,7 @@ fn assert_type_tokens(lsp: &mut Lsp, file: &Path, source: &str, name: &str) {
     assert!(data.len().is_multiple_of(5), "{tokens}");
     let mut decoded = Vec::new();
     let (mut line, mut column) = (0, 0);
-    for token in data.chunks_exact(5) {
+    for token in data.as_chunks::<5>().0 {
         let delta_line = token[0].as_u64().expect("line delta");
         line += delta_line;
         column =

@@ -51,11 +51,7 @@ pub fn split(stmts: &mut Vec<Stmt>, result: &mut Expr) -> bool {
             .iter()
             .map(|(part, value)| {
                 let n = local(part);
-                let bt = value
-                    .ty
-                    .clone()
-                    .map(|t| vec![(n.clone(), t)])
-                    .unwrap_or_default();
+                let bt = value.ty.clone().map_or_default(|t| vec![(n.clone(), t)]);
                 Stmt::let_typed(Pat::Bind(n), bt, value.clone())
             })
             .collect();

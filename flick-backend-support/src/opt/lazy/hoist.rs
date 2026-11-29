@@ -244,7 +244,7 @@ fn collect_expr(
         let ty = e.ty.clone();
         let replacement = Expr::with_ty(ExprKind::Local(name.clone()), span, ty.clone());
         let cell = mem::replace(e, replacement);
-        let bt = ty.map(|t| vec![(name.clone(), t)]).unwrap_or_default();
+        let bt = ty.map_or_default(|t| vec![(name.clone(), t)]);
         hoisted.push(Stmt::let_typed(Pat::Bind(name), bt, cell));
         return;
     }

@@ -63,8 +63,7 @@ pub(in crate::check) fn add_live(r: &Row, c: &Caps) -> Row {
     let mine = out
         .elems
         .get(&live_service())
-        .map(|a| arg_caps(&a[0]))
-        .unwrap_or_default();
+        .map_or_default(|a| arg_caps(&a[0]));
     out.elems
         .insert(live_service(), Rc::from([live_arg(mine.union(c))]));
     out

@@ -41,7 +41,7 @@ pub(crate) struct SessionRunSpec<'a> {
 /// Allocates a unique execution id shared by all phrases in one live session.
 pub(crate) fn allocate_execution_id() -> usize {
     NEXT_EXECUTION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("fewer than usize::MAX model executions")
 }
 

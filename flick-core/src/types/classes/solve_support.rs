@@ -189,7 +189,7 @@ impl Checker<'_> {
         if stuck {
             return Outcome::Stuck;
         }
-        let class = split(c).map(|((_, n), _)| n.to_owned()).unwrap_or_default();
+        let class = split(c).map_or_default(|((_, n), _)| n.to_owned());
         Outcome::Solved(Dict::Structural { class, fields })
     }
 }

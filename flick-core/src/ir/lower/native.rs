@@ -214,11 +214,10 @@ fn condition(decl: &Node, range: Range, text: &str) -> String {
     (decl.nodes())
         .find(|n| n.kind == K::NativeOverride && n.range() == range)
         .and_then(|ov| ov.nodes().find(|n| n.kind == K::WhenCond))
-        .map(|cond| {
+        .map_or_default(|cond| {
             let (start, end) = cond.range();
             text[start as usize..end as usize].trim().to_owned()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

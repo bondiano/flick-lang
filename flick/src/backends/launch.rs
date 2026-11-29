@@ -145,14 +145,13 @@ pub(super) fn run_paths(files: &[Artifact], pin: &BackendPin) -> Vec<(String, St
         .iter()
         .find(|f| f.path == FILE)
         .and_then(|file| read(&file.contents, pin).ok())
-        .map(|m| {
+        .map_or_default(|m| {
             m.launches
                 .into_iter()
                 .filter(|l| l.kind == LaunchKind::Run)
                 .map(|l| (l.name, l.path))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn load_manifest(root: &Path, pin: &BackendPin) -> Result<Manifest, String> {

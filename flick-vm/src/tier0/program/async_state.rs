@@ -382,7 +382,7 @@ fn execute_with_host_and_args(
         }
     };
     let execution = NEXT_EXECUTION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("fewer than usize::MAX model executions");
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, main_stage);
     machine.host_mode = host_mode;
@@ -419,7 +419,7 @@ fn execute_with_host_and_bridge(
         }
     };
     let execution = NEXT_EXECUTION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("fewer than usize::MAX model executions");
     let mut machine = Machine::new(heap, program, execution, arguments, fuel, main_stage);
     machine.host_mode = host_mode;

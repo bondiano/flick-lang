@@ -296,11 +296,7 @@ impl Checker<'_> {
     pub(super) fn local_place(&self, row: &Type) -> Written {
         match self.store.resolve(row) {
             Type::Row(r) => {
-                let tail = r
-                    .tail
-                    .as_ref()
-                    .map(|t| self.local_place(t))
-                    .unwrap_or_default();
+                let tail = r.tail.as_ref().map_or_default(|t| self.local_place(t));
                 if tail.0.is_some() {
                     tail
                 } else {
@@ -318,8 +314,7 @@ impl Checker<'_> {
                 let tail = r
                     .tail
                     .as_ref()
-                    .map(|t| self.local_place_at(t, at))
-                    .unwrap_or_default();
+                    .map_or_default(|t| self.local_place_at(t, at));
                 if tail.0.is_some() {
                     tail
                 } else {

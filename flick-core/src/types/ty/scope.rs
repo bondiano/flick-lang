@@ -34,7 +34,7 @@ impl Default for Scope {
 
 fn allocate(counter: &AtomicUsize) -> ScopeId {
     let identity = counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(1)
         })
         .expect("lexical scope identity space exhausted");

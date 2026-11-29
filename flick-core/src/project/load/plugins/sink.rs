@@ -70,8 +70,7 @@ impl Sink<'_> {
                 .plugins
                 .get(package)
                 .and_then(|p| p.as_ref().ok())
-                .map(|p| p.id().to_owned())
-                .unwrap_or_default();
+                .map_or_default(|p| p.id().to_owned());
             self.found.push(Found {
                 module: i,
                 node: node.clone(),

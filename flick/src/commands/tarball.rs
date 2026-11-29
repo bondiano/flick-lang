@@ -64,8 +64,7 @@ pub fn write(
         let path = entry?.path();
         let upper = path
             .file_name()
-            .map(|n| n.to_string_lossy().to_uppercase())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().to_uppercase());
         if (upper.starts_with("README") || upper.starts_with("LICENSE"))
             && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() || m.file_type().is_symlink())
             && path.is_file()
@@ -144,9 +143,7 @@ impl SkipSet {
         if self.paths.contains(&norm) {
             return true;
         }
-        fs::canonicalize(&norm)
-            .ok()
-            .is_some_and(|canon| self.canonical.contains(&canon))
+        fs::canonicalize(&norm).is_ok_and(|canon| self.canonical.contains(&canon))
     }
 }
 

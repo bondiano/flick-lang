@@ -108,8 +108,8 @@ fn write_view_methods(
         go,
         "\nfunc (r {ty}) At(i int) flickrt.Value {{\n\tswitch i {{"
     )?;
-    for i in 0..quoted.len() {
-        let val = view_field_expr(i, &shape.fields[i].1);
+    for (i, (_, field_ty)) in shape.fields.iter().take(quoted.len()).enumerate() {
+        let val = view_field_expr(i, field_ty);
         writeln!(go, "\tcase {i}:\n\t\treturn {val}")?;
     }
     writeln!(go, "\t}}\n\treturn nil\n}}")

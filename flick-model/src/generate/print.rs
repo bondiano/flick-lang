@@ -179,8 +179,7 @@ fn cases(arms: &[Arm], col: usize) -> String {
         let guard = a
             .guard
             .as_ref()
-            .map(|g| format!(" when {}", expr(g, col + 2)))
-            .unwrap_or_default();
+            .map_or_default(|g| format!(" when {}", expr(g, col + 2)));
         let _ = write!(
             out,
             "\n{bar}| {}{guard} ->\n{}",

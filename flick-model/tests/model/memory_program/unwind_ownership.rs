@@ -121,7 +121,7 @@ fn zero_fuel_and_invalid_entry_release_accepted_owned_arguments() {
         let entry = Name::new("Main", if missing { "missing" } else { "main" });
         let error =
             execute_program(&mut heap, &p, &entry, vec![argument], 0).expect_err("not executed");
-        assert!(matches!(error, Error::UnknownGlobal(_)) == missing);
+        assert_eq!(matches!(error, Error::UnknownGlobal(_)), missing);
         if !missing {
             assert_eq!(error, Error::OutOfFuel);
         }

@@ -346,14 +346,17 @@ impl Config {
     /// or target option table (so `flick check` and IDE runs perform
     /// reachable-use environment preflight).
     pub fn has_selected_target(&self) -> bool {
-        if self.build.environment.is_some() {
-            return true;
-        }
         #[cfg(feature = "native-project")]
-        if self.build.target.is_some() || self.build.backend.is_some() || !self.targets.is_empty() {
-            return true;
+        {
+            self.build.environment.is_some()
+                || self.build.target.is_some()
+                || self.build.backend.is_some()
+                || !self.targets.is_empty()
         }
-        false
+        #[cfg(not(feature = "native-project"))]
+        {
+            self.build.environment.is_some()
+        }
     }
 }
 

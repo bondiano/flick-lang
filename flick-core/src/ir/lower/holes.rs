@@ -46,10 +46,7 @@ impl Lower<'_> {
             .copied()
             .unwrap_or(Stage::Pure);
         let ty = self.ir_type(hole.range());
-        let binder_types = ty
-            .clone()
-            .map(|t| vec![(param_name.clone(), t)])
-            .unwrap_or_default();
+        let binder_types = ty.clone().map_or_default(|t| vec![(param_name.clone(), t)]);
         let params = vec![Param {
             pat: Pat::Bind(param_name),
             stage,

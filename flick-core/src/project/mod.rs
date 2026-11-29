@@ -248,7 +248,7 @@ pub fn discover(
             return Err(diagnostic);
         }
         let mut config = config::parse(&sources.get(file).text, file)?;
-        let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let root = path.parent().map_or_default(Path::to_path_buf);
         let workspace = inherit::around(host, sources, &root)?;
         if let Some((manifest, plugins)) = &workspace {
             let at = manifest.parent().unwrap_or(Path::new("/"));

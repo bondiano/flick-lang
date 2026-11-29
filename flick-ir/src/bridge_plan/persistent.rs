@@ -32,7 +32,7 @@ impl<V: Copy + Eq> Index<V> {
         Self {
             nodes: vec![Node::Empty],
             keys,
-            bits: usize::BITS - keys.saturating_sub(1).leading_zeros(),
+            bits: keys.saturating_sub(1).bit_width(),
         }
     }
     fn push(&mut self, node: Node<V>) -> usize {

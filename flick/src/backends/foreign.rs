@@ -108,9 +108,7 @@ pub(crate) fn foreign_suffixes_for(
     project: &Project,
     target_override: Option<&str>,
 ) -> Vec<String> {
-    options::descriptor_for_target(project, target_override)
-        .map(|d| d.foreign_suffixes)
-        .unwrap_or_default()
+    options::descriptor_for_target(project, target_override).map_or_default(|d| d.foreign_suffixes)
 }
 
 /// The files a build of `project` depends on through its backend's
@@ -169,7 +167,7 @@ pub(crate) fn package_inputs(
             let mut sources = Vec::new();
             cache::files_under(&dir, &mut sources);
             files.extend(sources.into_iter().filter(|p| {
-                p.strip_prefix(&dir).ok().is_some_and(|rel| {
+                p.strip_prefix(&dir).is_ok_and(|rel| {
                     rel.components()
                         .all(|c| !c.as_os_str().to_str().is_some_and(|s| s.starts_with('.')))
                 })

@@ -28,17 +28,14 @@ impl Checker<'_> {
         tail: Option<Tail<'_, Self>>,
     ) -> Type {
         let parts = let_parts(decl, self.text);
-        let pattern_binders: Vec<(String, Span)> = parts
-            .pattern
-            .map(|p| {
-                let mut tokens = Vec::new();
-                patterns::binders(p, &mut tokens);
-                tokens
-                    .into_iter()
-                    .map(|t| (t.text(self.text).to_owned(), self.token_span(t)))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let pattern_binders: Vec<(String, Span)> = parts.pattern.map_or_default(|p| {
+            let mut tokens = Vec::new();
+            patterns::binders(p, &mut tokens);
+            tokens
+                .into_iter()
+                .map(|t| (t.text(self.text).to_owned(), self.token_span(t)))
+                .collect()
+        });
 
         let since_init = self.diagnostics.len();
         let scrutinee = parts.body.map_or(Type::Error, |b| self.infer(b));

@@ -354,14 +354,10 @@ impl LowerCtx<'_, '_> {
                 }
         ) && !matches!(head.rep, ValueRep::Boxed);
 
-        let head_param_tys: Vec<TypeRef> = head
-            .ty
-            .as_ref()
-            .map(|t| {
-                let (params, _) = t.fun_stages();
-                params.into_iter().map(|(p, _)| p.clone()).collect()
-            })
-            .unwrap_or_default();
+        let head_param_tys: Vec<TypeRef> = head.ty.as_ref().map_or_default(|t| {
+            let (params, _) = t.fun_stages();
+            params.into_iter().map(|(p, _)| p.clone()).collect()
+        });
 
         let gadt_boxed_fields: Option<Vec<usize>> = match &head.kind {
             SpecExprKind::Construct {

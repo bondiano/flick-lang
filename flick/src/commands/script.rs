@@ -53,7 +53,7 @@ fn manifests(
         Some(path) => {
             let path = project::normalize(&host.cwd.join(path));
             if path.extension().is_some_and(|e| e == "toml") {
-                path.parent().map(Path::to_path_buf).unwrap_or_default()
+                path.parent().map_or_default(Path::to_path_buf)
             } else {
                 path
             }

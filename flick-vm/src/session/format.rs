@@ -322,9 +322,7 @@ fn extract_tagged(
         return Ok(PrintableValue::Tuple(out));
     }
     let short = tag.rsplit('.').next().unwrap_or(tag).to_owned();
-    let field_tys = ty
-        .map(|t| ctx.constructor_field_types(t, tag))
-        .unwrap_or_default();
+    let field_tys = ty.map_or_default(|t| ctx.constructor_field_types(t, tag));
     let mut out = Vec::with_capacity(fields.len());
     for (i, field) in fields.iter().enumerate() {
         let field_ty = field_tys.get(i).and_then(Option::as_ref);

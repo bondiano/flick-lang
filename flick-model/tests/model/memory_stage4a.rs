@@ -14,9 +14,8 @@ use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_main_program_o
 fn check_fixture(path: &Path, label: &str, fuel: u64) -> Result<(), String> {
     let expected = fs::read_to_string(path.with_extension("stdout"))
         .map_err(|e| format!("{label}: missing .stdout: {e}"))?;
-    let expects_nonzero = fs::read_to_string(path.with_extension("exit"))
-        .ok()
-        .is_some_and(|code| code.trim() != "0");
+    let expects_nonzero =
+        fs::read_to_string(path.with_extension("exit")).is_ok_and(|code| code.trim() != "0");
     let modules = run::compile(path).map_err(|e| format!("{label}: compile error:\n{e}"))?;
     let main = run::main_of(&modules).map_err(|e| format!("{label}: main error: {e}"))?;
     for release in [false, true] {

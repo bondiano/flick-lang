@@ -126,8 +126,8 @@ pub(super) fn split_kv_decode(
     for pair in pairs {
         let parsed = if kv.is_empty() {
             let mut chars = pair.chars();
-            let k = chars.next().map(|c| c.to_string()).unwrap_or_default();
-            let v = chars.next().map(|c| c.to_string()).unwrap_or_default();
+            let k = chars.next().map_or_default(|c| c.to_string());
+            let v = chars.next().map_or_default(|c| c.to_string());
             (!k.is_empty() && !v.is_empty()).then_some((k, v))
         } else {
             pair.split_once(&kv)

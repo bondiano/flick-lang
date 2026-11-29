@@ -116,8 +116,7 @@ pub(crate) fn decode_fiber_float(val: &Value) -> Result<u64, Error> {
 /// Reads an optional boolean record field, defaulting to `false` when absent.
 pub(crate) fn record_bool_field(heap: &Heap, rec: &Value, name: &str) -> bool {
     heap.named_field(rec, name)
-        .ok()
-        .is_some_and(|v| matches!(v, Value::Bool(true)))
+        .is_ok_and(|v| matches!(v, Value::Bool(true)))
 }
 
 /// Wraps a host context handle in a single-entry `Data::Context` map.

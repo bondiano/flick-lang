@@ -42,8 +42,7 @@ impl Loader<'_> {
         }
         (types::builtin_sources().iter())
             .find(|(name, _)| *name == module)
-            .map(|(_, text)| declared(&parse(text, FileId::default()).tree, text))
-            .unwrap_or_default()
+            .map_or_default(|(_, text)| declared(&parse(text, FileId::default()).tree, text))
     }
 }
 

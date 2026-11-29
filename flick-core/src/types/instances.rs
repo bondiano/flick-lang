@@ -257,7 +257,7 @@ impl Checker<'_> {
             };
             let info = self.class_info(&module, &class);
             let methods = info.as_ref().map(|i| i.methods.clone());
-            let signed = info.map(|i| i.default_sigs).unwrap_or_default();
+            let signed = info.map_or_default(|i| i.default_sigs);
             let defaults = super::class_members::class_defaults(decl, self.text);
             for (name, _) in signed
                 .iter()

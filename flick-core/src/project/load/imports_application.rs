@@ -16,7 +16,7 @@ impl Loader<'_> {
         let exposed = header
             .exposing
             .as_ref()
-            .map(|items| {
+            .map_or_default(|items| {
                 let list = items
                     .iter()
                     .map(|item| match item.kind {
@@ -27,8 +27,7 @@ impl Loader<'_> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(" exposing ({list})")
-            })
-            .unwrap_or_default();
+            });
         let visibility = self.expression_visibility(parent, Some(&application.name));
         let result = header
             .result

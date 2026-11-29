@@ -274,8 +274,7 @@ fn run_in(
     #[cfg(feature = "native-project")]
     let precompiled = project
         .zip(saved)
-        .map(|(p, saved)| Precompiled::new(&packages, p, saved, stages_by_class))
-        .unwrap_or_default();
+        .map_or_default(|(p, saved)| Precompiled::new(&packages, p, saved, stages_by_class));
     #[cfg(not(feature = "native-project"))]
     let precompiled = Precompiled::default();
     #[cfg(feature = "native-project")]

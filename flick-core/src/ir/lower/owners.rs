@@ -46,10 +46,7 @@ impl Lower<'_> {
             } else {
                 let name = this.hidden("$operand");
                 let ty = value.ty.clone();
-                let binders = ty
-                    .clone()
-                    .map(|t| vec![(name.clone(), t)])
-                    .unwrap_or_default();
+                let binders = ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
                 stmts.push(Stmt::let_typed(Pat::Bind(name.clone()), binders, value));
                 Expr::with_ty(ExprKind::Local(name), span, ty)
             }

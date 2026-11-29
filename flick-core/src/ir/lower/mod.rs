@@ -42,12 +42,11 @@ mod types;
 mod wire;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::iter;
 use std::mem;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::TypeRef;
-use super::{Expr, ExprKind, Item, ItemKind, Lit, Module, Param, Stage};
+use super::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 use crate::diagnostics::{Diagnostic, codes};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::LocalScheme;
@@ -98,8 +97,7 @@ fn lower_inner<'a>(
                 .tree
                 .nodes()
                 .find(|n| n.kind == K::InstanceDecl && n.range() == info.span)
-                .map(|decl| lower.methods(decl, &info.name))
-                .unwrap_or_default(),
+                .map_or_default(|decl| lower.methods(decl, &info.name)),
         };
         items.push(Item {
             kind: ItemKind::Instance {
@@ -383,8 +381,7 @@ impl Lower<'_> {
                         .typing
                         .foreigns
                         .get(&decl.range())
-                        .map(|i| i.scoped_stages.clone())
-                        .unwrap_or_default();
+                        .map_or_default(|i| i.scoped_stages.clone());
                     if scoped.iter().any(|&s| s)
                         || self
                             .typing
@@ -458,78 +455,6 @@ impl Lower<'_> {
         }
         let stages = self.typing.stages.get(&decl.range()).cloned();
         self.function(&parts.params, body, stages, span)
-    }
-
-    fn function(
-        &mut self,
-        params: &[&Node],
-        body: &Node,
-        stages: Option<Vec<Stage>>,
-        span: Span,
-    ) -> Expr {
-        self.function_with(params, |l| l.expr(body), stages, span)
-    }
-
-    /// [`Self::function`] whose body `body` lowers, with the parameters in
-    /// scope.
-    fn function_with(
-        &mut self,
-        params: &[&Node],
-        body: impl FnOnce(&mut Self) -> Expr,
-        stages: Option<Vec<Stage>>,
-        span: Span,
-    ) -> Expr {
-        let mark = self.scope.len();
-        let stages = stages.unwrap_or_default();
-        let key = (span.start, span.end);
-        for index in 0..params.len() {
-            self.register_owner_entry(StageKey::Arrow { node: key, index });
-        }
-        let params: Vec<_> = params
-            .iter()
-            .zip(stages.iter().copied().chain(iter::repeat(Stage::Pure)))
-            .map(|(p, stage)| {
-                let (pat, binder_types) = self.pattern_typed(p);
-                Param {
-                    pat,
-                    stage,
-                    ty: self.ir_type(p.range()),
-                    binder_types,
-                }
-            })
-            .collect();
-        let mut body = body(self);
-        self.scope.truncate(mark);
-        let entries = (0..params.len()).any(|index| {
-            self.entry_owners
-                .contains_key(&StageKey::Arrow { node: key, index })
-        });
-        if entries {
-            for (index, param) in params.into_iter().enumerate().rev() {
-                body = self.owner_entry(StageKey::Arrow { node: key, index }, body);
-                let single = vec![param];
-                let ty = types::lambda_type(&single, &body);
-                body = Expr::with_ty(
-                    ExprKind::Lambda {
-                        params: single,
-                        body: Box::new(body),
-                    },
-                    span,
-                    ty,
-                );
-            }
-            body
-        } else {
-            let ty = types::lambda_type(&params, &body);
-            Expr::with_ty(
-                ExprKind::Lambda {
-                    params,
-                    body: Box::new(body),
-                },
-                span,
-                ty,
-            )
-        }
     }
 
     /// The methods an instance defines.

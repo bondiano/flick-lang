@@ -281,7 +281,7 @@ impl Lower<'_> {
         let arms = vec![
             Arm {
                 pat: some_pat,
-                binder_types: inner_ty.map(|t| vec![(value_name, t)]).unwrap_or_default(),
+                binder_types: inner_ty.map_or_default(|t| vec![(value_name, t)]),
                 guard: None,
                 body: value,
             },
@@ -330,7 +330,7 @@ impl Lower<'_> {
                 let name = self.hidden("$f");
                 let at = value.span;
                 let ty = value.ty.clone();
-                let binders = ty.clone().map(|t| vec![(name.clone(), t)]).unwrap_or_default();
+                let binders = ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
                 stmts.push(Stmt::let_typed(Pat::Bind(name.clone()), binders, value));
                 functions.push(Expr::with_ty(ExprKind::Local(name), at, ty));
             }
@@ -358,7 +358,7 @@ impl Lower<'_> {
             .stages
             .get(&node.range())
             .and_then(|s| s.first());
-        let x_binders = x_ty.clone().map(|t| vec![(x.clone(), t)]).unwrap_or_default();
+        let x_binders = x_ty.clone().map_or_default(|t| vec![(x.clone(), t)]);
         let params = vec![Param {
             pat: Pat::Bind(x),
             stage: stage.copied().unwrap_or(Stage::Pure),

@@ -74,8 +74,7 @@ impl Lower<'_> {
         let missed_binders = value
             .ty
             .clone()
-            .map(|t| vec![(missed.clone(), t)])
-            .unwrap_or_default();
+            .map_or_default(|t| vec![(missed.clone(), t)]);
         let arms = vec![
             Arm {
                 pat,

@@ -228,8 +228,7 @@ fn lets(binds: Vec<(String, Expr)>, binder_types: &[(String, TypeRef)]) -> Vec<S
                 .find(|(n, _)| n == &x)
                 .map(|(_, t)| t.clone())
                 .or_else(|| v.ty.clone())
-                .map(|t| vec![(x.clone(), t)])
-                .unwrap_or_default();
+                .map_or_default(|t| vec![(x.clone(), t)]);
             Stmt::let_typed(Pat::Bind(x), bt, v)
         })
         .collect()

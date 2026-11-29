@@ -16,7 +16,7 @@ fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_wri
             other
                 .register_existential_scope(scope, &own)
                 .expect("failed foreign attempt left no scope or namespace writes");
-            assert!(other.store.witness_context().len() == 0);
+            assert_eq!(other.store.witness_context().len(), 0);
         });
         let scope = Scope::default();
         let original = checker
@@ -36,7 +36,7 @@ fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_wri
         );
         checker.env.module = module;
         assert!(checker.register_existential_scope(scope, &witness).is_err());
-        assert!(checker.store.witness_context().len() == 0);
+        assert_eq!(checker.store.witness_context().len(), 0);
         assert_eq!(
             checker
                 .env

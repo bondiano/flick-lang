@@ -227,11 +227,7 @@ impl Lower<'_> {
             adapter: value.adapter.clone(),
             arg_hints,
             result_hint,
-            remaining_stages: value
-                .stages
-                .get(taken..)
-                .map(<[bool]>::to_vec)
-                .unwrap_or_default(),
+            remaining_stages: value.stages.get(taken..).map_or_default(<[bool]>::to_vec),
         };
         let total = value
             .dicts

@@ -274,8 +274,7 @@ fn the_bindings_only_the_adapter_has_only_go_down() {
         }
     }
     let listed: BTreeSet<String> = fs::read_dir(&dir)
-        .map(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
-        .unwrap_or_default()
+        .map_or_default(|entries| entries.flatten().map(|e| e.path()).collect::<Vec<_>>())
         .iter()
         .flat_map(|path| {
             fs::read_to_string(path)

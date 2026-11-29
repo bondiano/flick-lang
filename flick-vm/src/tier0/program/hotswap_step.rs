@@ -80,8 +80,7 @@ impl SuspendedTier0 {
     pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
         self.state
             .as_deref()
-            .map(SuspendedSessionEval::pinned_codes)
-            .unwrap_or_default()
+            .map_or_default(SuspendedSessionEval::pinned_codes)
     }
 }
 

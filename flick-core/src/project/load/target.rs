@@ -44,15 +44,13 @@ pub(super) fn check_environment(
     let entries: Vec<(String, String, Option<Span>)> = if library_target {
         Vec::new()
     } else {
-        project
-            .map(|p| {
-                p.config
-                    .entries
-                    .iter()
-                    .map(|e| (e.name.clone(), e.module.clone(), Some(e.span)))
-                    .collect()
-            })
-            .unwrap_or_default()
+        project.map_or_default(|p| {
+            p.config
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), e.module.clone(), Some(e.span)))
+                .collect()
+        })
     };
     let runners: Vec<RunnerRef> = if library_target {
         Vec::new()

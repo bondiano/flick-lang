@@ -267,7 +267,7 @@ fn typed_ir_carries_decl_fields_binders_and_type_args() {
                         Stmt::Var { name, ty, .. } => {
                             var_binders.push((
                                 name.as_str(),
-                                ty.as_ref().map(ToString::to_string).unwrap_or_default(),
+                                ty.as_ref().map_or_default(ToString::to_string),
                             ));
                         }
                         _ => {}

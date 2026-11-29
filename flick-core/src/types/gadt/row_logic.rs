@@ -55,9 +55,9 @@ impl Theory {
             let mut changed = false;
             for rule in &self.rules {
                 if rule.right.iter().all(|v| absent.contains(v)) {
-                    match rule.left {
-                        Some(v) => changed |= absent.insert(v),
-                        None => return None,
+                    {
+                        let v = rule.left?;
+                        changed |= absent.insert(v);
                     }
                 }
             }

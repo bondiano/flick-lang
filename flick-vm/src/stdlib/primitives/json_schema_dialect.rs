@@ -438,8 +438,7 @@ fn to_openapi_3_1(multi: &JNode) -> Result<JNode, Error> {
         let local_keys: BTreeSet<String> = schema
             .get("$defs")
             .and_then(JNode::as_obj)
-            .map(|e| e.iter().map(|(k, _)| k.clone()).collect())
-            .unwrap_or_default();
+            .map_or_default(|e| e.iter().map(|(k, _)| k.clone()).collect());
         transform_schema(schema, &mut |s, in_embedded| {
             reject_collisions(s, OPENAPI_31_COLLISIONS, "OpenAPI 3.1", "Draft 2020-12")?;
             for kw in ["$ref", "$dynamicRef"] {

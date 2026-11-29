@@ -171,11 +171,7 @@ fn facade(
     let facade_module = format!("{module}.promise");
     let projection =
         Projection::for_runtime(&facade_module, interfaces, package, rt).shipping(foreign);
-    let summaries = built
-        .abi
-        .as_ref()
-        .map(|a| a.values.clone())
-        .unwrap_or_default();
+    let summaries = built.abi.as_ref().map_or_default(|a| a.values.clone());
     let facades: Vec<Facade> = built
         .exports
         .iter()

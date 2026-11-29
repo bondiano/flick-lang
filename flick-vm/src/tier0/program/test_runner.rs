@@ -132,7 +132,7 @@ fn execute_tests_program_inner(
         None => MainStage::Done,
     };
     let execution = NEXT_EXECUTION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .expect("fewer than usize::MAX model executions");
     let mut machine = Machine::new(heap, program, execution, vec![], fuel_per_test, main_stage);
     machine.host_mode = host_mode;

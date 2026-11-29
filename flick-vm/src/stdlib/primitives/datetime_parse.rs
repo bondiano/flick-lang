@@ -55,10 +55,9 @@ pub(super) fn make_zoned_from_string(s: &str) -> Option<DateTimeData> {
     {
         let z = zone_from_string(&inner[open + 1..])?;
         (&inner[..open], z)
-    } else if let Some(off) = parse_offset(s) {
-        (s, TimeZoneData::Offset(off))
     } else {
-        return None;
+        let off = parse_offset(s)?;
+        (s, TimeZoneData::Offset(off))
     };
     let d = parse_instant(iso)?;
     make_zoned(&d, zone, false, "").ok()

@@ -192,9 +192,8 @@ impl Projections<'_> {
         let v = format!("$elem{fresh}");
         let local = Expr::with_ty(ExprKind::Local(v.clone()), span, elem_ty.clone());
         let read = reads(local, &labels, res_ty);
-        let binder_types: Vec<(String, TypeRef)> = (elem_ty.clone())
-            .map(|t| vec![(v.clone(), t)])
-            .unwrap_or_default();
+        let binder_types: Vec<(String, TypeRef)> =
+            (elem_ty.clone()).map_or_default(|t| vec![(v.clone(), t)]);
         if over_for {
             let param = Param {
                 pat: Pat::Bind(v),

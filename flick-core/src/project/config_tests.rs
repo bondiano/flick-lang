@@ -443,11 +443,12 @@ fn a_project_grants_a_plugin_files_hosts_and_variables() {
     assert_eq!(sql.env, ["SQL_TOKEN"]);
     let empty = with("").expect("valid").plugins["sql"].clone();
     assert!(empty.span.is_some());
-    assert!(
+    assert_eq!(
         Grants {
             span: None,
             ..empty
-        } == Grants::default()
+        },
+        Grants::default()
     );
     let disabled = with("disable = [\"sql\", \"Cli.Value\"]").expect("valid");
     assert_eq!(disabled.plugins["sql"].disable, ["sql", "Cli.Value"]);

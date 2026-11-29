@@ -278,8 +278,7 @@ fn moved(
             let bt = bound_ty
                 .cloned()
                 .or_else(|| whole.ty.clone())
-                .map(|t| vec![(name.to_owned(), t)])
-                .unwrap_or_default();
+                .map_or_default(|t| vec![(name.to_owned(), t)]);
             stmts.push(Stmt::let_typed(Pat::Bind(name.to_owned()), bt, whole));
         }
         let taken = Expr::with_ty(
@@ -342,7 +341,7 @@ fn name_part(part: &mut Expr, fresh: &mut usize, parts: &mut Vec<Stmt>) {
     let name = format!("$p{fresh}");
     let ty = part.ty.clone();
     let local = Expr::with_ty(ExprKind::Local(name.clone()), part.span, ty.clone());
-    let bt = ty.map(|t| vec![(name.clone(), t)]).unwrap_or_default();
+    let bt = ty.map_or_default(|t| vec![(name.clone(), t)]);
     parts.push(Stmt::let_typed(
         Pat::Bind(name),
         bt,

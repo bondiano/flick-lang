@@ -309,8 +309,8 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
                     .child_tokens()
                     .find(|t| t.kind == K::Con)
                     .map(|t| t.text(text).to_owned()),
-                exposing: exposing.map(|e| items(e, text, file)).unwrap_or_default(),
-                plugins: exposing.map(|e| plugins(e, text, file)).unwrap_or_default(),
+                exposing: exposing.map_or_default(|e| items(e, text, file)),
+                plugins: exposing.map_or_default(|e| plugins(e, text, file)),
             }),
             _ => {}
         }

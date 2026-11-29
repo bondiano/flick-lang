@@ -47,9 +47,7 @@ fn is_image_path(cwd: &Path, name: &str) -> bool {
     if !candidate.is_file() {
         return false;
     }
-    fs::read(&candidate)
-        .ok()
-        .is_some_and(|bytes| bytes.starts_with(IMAGE_MAGIC))
+    fs::read(&candidate).is_ok_and(|bytes| bytes.starts_with(IMAGE_MAGIC))
 }
 
 fn is_standalone_path(cwd: &Path, name: &str) -> bool {

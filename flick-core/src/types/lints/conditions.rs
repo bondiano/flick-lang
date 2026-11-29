@@ -41,8 +41,7 @@ impl Checker<'_> {
                 |this| {
                     let edits = single(kept)
                         .filter(|k| this.one_line(k))
-                        .map(|k| vec![this.replace(node, &this.operand(k))])
-                        .unwrap_or_default();
+                        .map_or_default(|k| vec![this.replace(node, &this.operand(k))]);
                     ("keep the branch that runs", edits, false)
                 },
             );

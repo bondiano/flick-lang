@@ -285,14 +285,10 @@ impl<'d> Gen<'_, 'd> {
     /// A self tail call to the member `j` with `args`: the loop variables
     /// take the arguments, and the loop goes on.
     fn jump(&mut self, j: usize, args: &[&Expr]) {
-        let (vars, binds, state, offsets) = self
-            .tail
-            .as_ref()
-            .map(|t| {
-                let state = t.state.clone().filter(|_| j != t.current);
-                (t.vars.clone(), t.binds.clone(), state, t.offsets.clone())
-            })
-            .unwrap_or_default();
+        let (vars, binds, state, offsets) = self.tail.as_ref().map_or_default(|t| {
+            let state = t.state.clone().filter(|_| j != t.current);
+            (t.vars.clone(), t.binds.clone(), state, t.offsets.clone())
+        });
         let offset = |i: usize| offsets.get(i).cloned().flatten();
         // the rest of a walked list passed on at its own position moves its offset
         let moves: Vec<(usize, String)> = (0..args.len())
