@@ -596,6 +596,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
             sandbox: SandboxRuntime::default(),
+            trace: None,
         }
     }
 }

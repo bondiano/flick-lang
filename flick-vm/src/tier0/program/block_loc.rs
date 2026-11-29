@@ -352,6 +352,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
             sandbox: s.sandbox,
+            trace: None,
         };
         (machine, s.phase, s.rollback_module, s.prev_alloc_module)
     }

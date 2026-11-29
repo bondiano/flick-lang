@@ -18,6 +18,11 @@ use regex_automata::meta::Regex;
 
 pub(crate) mod causes;
 pub use causes::{CauseToken, DefectClass, DefectCode, DefectSpec, LanguageExit, Reason};
+pub mod lean_rules;
+pub use lean_rules::{
+    ExecutionTrace, LeanRule, TraceEvent, lean_rule_for_exit, lean_rule_for_instruction,
+    lean_rule_for_intrinsic, lean_rule_for_operation,
+};
 
 pub use crate::sandbox::{Capability, LimitKind};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -34,9 +39,10 @@ pub use program::{
     TestRunOptions, TestRunOutcome, discover_tests_program_with_host, execute_main_program,
     execute_main_program_outcome, execute_main_program_outcome_with_args,
     execute_main_program_outcome_with_host, execute_main_program_outcome_with_sink,
-    execute_program, execute_program_outcome, execute_rooted_main_program_outcome,
-    execute_rooted_main_program_outcome_with_args, execute_rooted_main_program_outcome_with_host,
-    execute_rooted_main_program_outcome_with_sink, execute_sandboxed_main_program_outcome,
+    execute_main_program_traced, execute_program, execute_program_outcome, execute_program_traced,
+    execute_rooted_main_program_outcome, execute_rooted_main_program_outcome_with_args,
+    execute_rooted_main_program_outcome_with_host, execute_rooted_main_program_outcome_with_sink,
+    execute_rooted_main_program_traced, execute_sandboxed_main_program_outcome,
     execute_sandboxed_program_outcome, execute_tests_program, execute_tests_program_with_host,
     execute_tests_program_with_options, format_forbid_only,
 };

@@ -524,9 +524,11 @@ struct Machine<'p, 'h> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     test_wall_deadline: Option<Instant>,
     sandbox: SandboxRuntime,
+    trace: Option<TraceRecorder>,
 }
 
 include!("program/async_state.rs");
+include!("program/tracing.rs");
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 include!("program/foreign.rs");
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]

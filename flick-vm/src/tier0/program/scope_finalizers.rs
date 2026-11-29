@@ -290,6 +290,7 @@ impl Machine<'_, '_> {
             return res;
         }
         self.owners[owner].finalizers.push(finalizer);
+        self.trace_register_finalizer(owner, LeanRule::IntrinsicScopeAddFinalizer);
         self.store(binding, Value::Unit)
     }
 
@@ -340,6 +341,8 @@ impl Machine<'_, '_> {
             self.close_mirrored_owner(owner)?;
             self.close_owner(owner)?;
             self.current_owner = previous;
+            let resuming_unwind = matches!(outcome, ScopeOutcome::Failure(_));
+            self.trace_retire_owner(owner, previous, resuming_unwind);
             return self.complete_scope_outcome(outcome, None, elect_on_fail);
         }
         self.owners[owner].phase = OwnerPhase::Closing;

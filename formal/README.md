@@ -141,10 +141,31 @@ signature and golden certificates.
   `closeLifecycle_selected`), re-closing a closed owner is idempotent
   (`closeLifecycle_idempotent`), and closed owners/arenas reject admission
   (`closed_rejects_make/alloc/get`) across success, failure, and cancellation
-  outcomes. `Formal/Axioms.lean` pins all main `MemoryPass`, `MemoryInsert`,
-  `MemoryReuse`, `MemoryAggregate`, `MemoryArena`, `MemoryScopes`, and
-  `MemorySoundness` theorems using `#guard_msgs` (standard Lean axioms
-  `propext`, `Classical.choice`, `Quot.sound` only; zero `sorry`).
+  outcomes. `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,
+  UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,
+  Properties,Trace}.lean`) mechanizes the full operational semantics of
+  `flick_ir::memory` (`#979`): all 49 `Operation` variants, `Dup`/`Drop`,
+  `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control`
+  effect handlers (with `ResumeTwice` defect and discontinuation),
+  `raise`/`try`/unwind, C0–C6 owner/arena close, cooperative task/fiber
+  scheduling, and an explicit `HostOracle` relation. It proves single- and
+  multi-step determinism given a deterministic host oracle (`step_deterministic`,
+  `multiStep_deterministic`), progress/no-stuck for `Validated` programs outside
+  defined errors/defects/faults (`progress_validated`), exactly-once LIFO
+  finalization strictly before arena retirement across all four exit paths
+  (`closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`),
+  one-shot continuation defect/discontinuation (`control_resume_twice_defects`,
+  `control_discontinue_triggers_discard`), exhaustive op/instruction rule
+  coverage (`every_memOp_has_rule`, `every_instr_has_rule`, cross-checked in
+  Rust by `flick-vm/tests/lean_rules_coverage.rs`), sound trace replay
+  (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces
+  (`corrupted_*_rejected`); `just model-certs` checks emitted Tier 0 traces
+  across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated
+  programs, and corrupted negative traces in Lean. `Formal/Axioms.lean` pins
+  all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
+  `MemoryArena`, `MemoryScopes`, `MemorySoundness`, and `MemoryMachine`
+  theorems using `#guard_msgs` (standard Lean axioms `propext`,
+  `Classical.choice`, `Quot.sound` only; zero `sorry`).
   **Implementation-proof boundary:** these are abstract model theorems; they do
   NOT certify the Rust compiler (`flick-core`), the Rust tier-0 VM (`flick-vm`),
   or the JS/Effect-TS/Go/future native runtimes, nor machine-counter overflow,

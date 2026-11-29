@@ -3,14 +3,37 @@
 impl Machine<'_, '_> {
     /// Each suspended-frame crossing consumes one ordinary VM step.
     fn unwind(&mut self) -> Result<(), Error> {
+        let snap = self.trace_snap();
         let mut frame = self.frames.pop().expect("raised frame");
         self.restore_evidence();
         let destination = mem::replace(&mut frame.destination, Destination::DiscardFinalizer);
+        let unwind_kind = match &destination {
+            Destination::Catch { .. } => LeanRule::UnwindCatch,
+            Destination::CatchDefect { .. } => LeanRule::UnwindCatchDefect,
+            Destination::CaptureExit { .. } => LeanRule::UnwindCaptureExit,
+            Destination::Handle { .. } => LeanRule::UnwindHandlerError,
+            Destination::CloseScope { .. } | Destination::LayerRun { .. } => LeanRule::UnwindScope,
+            Destination::Discontinue { .. } => LeanRule::UnwindDiscontinue,
+            _ => LeanRule::UnwindFrame,
+        };
         self.heap
             .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         self.fail_destination(destination)?;
         self.queue_discard_frames(gen_frames);
+        let rule = if self.failure.is_some()
+            && matches!(
+                unwind_kind,
+                LeanRule::UnwindCatch
+                    | LeanRule::UnwindCatchDefect
+                    | LeanRule::UnwindCaptureExit
+                    | LeanRule::UnwindHandlerError
+            ) {
+            LeanRule::UnwindFrame
+        } else {
+            unwind_kind
+        };
+        self.trace_finish_step(rule, snap);
         Ok(())
     }
 
