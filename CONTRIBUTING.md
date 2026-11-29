@@ -45,16 +45,23 @@ errors and time-zone names differently.
 
 | Crate | Purpose |
 | - | - |
-| [`flick-core`](./flick-core/) | Shared compiler and language-server core |
+| [`flick-core`](./flick-core/) | Shared compiler, proof/contract solver and language-server core (`L0`–`L6` internal layer DAG) |
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
+| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.19.0`), ownership/memory IR, binary/JSON codecs and structural validator |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
-| [`flick-backend-js`](./backends/js/) | JavaScript/TypeScript emitter over portable IR and plain projections |
-| [`flick-backend-support`](./flick-backend-support/) | Helpers actually shared by emitters and frontend projections |
-| [`flick`](./flick/) | The `flick` command-line tool |
-| [`flick-wasm`](./flick-wasm/) | The same compiler core, built for the browser |
-| [`flick-model`](./flick-model/) | Reference checker and interpreter of the core calculus in [`docs/formal/core.md`](./docs/formal/core.md) |
-| [`flick-pretty`](./flick-pretty/) | The pretty printer of the formatter and the code generators |
+| [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
+| [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.6.0` WIT world for compiler and IDE plugins |
+| [`flick-backend`](./flick-backend/) | `flick:backend@0.1.0` and `flick:command@0.1.0` component contracts, manifests and CBOR wire payloads |
+| [`flick-backend-support`](./flick-backend-support/) | Portable release optimizer, constant folder, layout engine, specialization, decision trees and `flick.kernel` tables shared by emitters |
+| [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
+| [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
+| [`flick-backend-lua`](./backends/lua/) | Sandboxed `flick/lua` preview component emitter (plain Lua, Luau, LuaJIT and embedded dialects) |
+| [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: `tier1` register bytecode VM, `tier0` reference-counted oracle, shared `stdlib` kernel and live hot swap |
+| [`flick-vm-wasm`](./flick-vm-wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
+| [`flick`](./flick/) | The `flick` CLI, language server, REPL driver and Wasmtime component host |
+| [`flick-wasm`](./flick-wasm/) | The compiler and IDE core built for the in-browser playground |
+| [`flick-model`](./flick-model/) | Reference checker and interpreter of the core and runtime calculi in [`docs/formal/`](./docs/formal/) |
 
 Crate extraction decisions and rebuild measurements live in
 [docs/architecture/crate-splits.md](./docs/architecture/crate-splits.md).

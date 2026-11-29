@@ -328,3 +328,35 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 /* A course's progress, which a Flick widget writes above its contents. */
 .course-progress p { margin: 0.25rem 0; }
 .course-progress a { color: var(--sl-color-text-accent); }
+
+/* Architecture and transit diagrams inside documentation pages. */
+.arch-figure { margin: 1.75rem 0 2rem; border: 1px solid var(--sl-color-hairline); background: var(--flick-panel); }
+.arch-scroll { overflow-x: auto; padding: 1.1rem 1.15rem 0.85rem; }
+.arch-figure svg { display: block; width: 100%; min-width: 42rem; height: auto; }
+.arch-figure figcaption { margin: 0; padding: 0.65rem 1.15rem 0.7rem; border-top: 1px solid var(--sl-color-hairline); background: var(--sl-color-gray-7); font-size: 0.86rem; line-height: 1.48; color: var(--sl-color-gray-2); }
+.arch-figure figcaption b { color: var(--sl-color-white); font-weight: 700; }
+.arch-box { fill: var(--sl-color-bg); stroke: var(--sl-color-hairline-shade); stroke-width: 1.25; }
+.arch-box-panel { fill: var(--flick-panel); stroke: var(--sl-color-hairline-shade); stroke-width: 1.25; }
+.arch-box-hub { fill: var(--flick-focus); stroke: var(--flick-line-violet); stroke-width: 2.25; }
+.arch-box-sandbox { fill: var(--sl-color-bg); stroke: var(--flick-line-coral); stroke-width: 1.75; stroke-dasharray: 5 4; }
+.arch-rail { fill: none; stroke-width: 3.25; stroke-linejoin: round; stroke-linecap: round; }
+.arch-rail-thin { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.arch-rail-dash { fill: none; stroke-width: 2.25; stroke-dasharray: 6 4; stroke-linejoin: round; stroke-linecap: round; }
+.arch-violet { stroke: var(--flick-line-violet); }
+.arch-cobalt { stroke: var(--flick-line-cobalt); }
+.arch-green { stroke: var(--flick-line-green); }
+.arch-amber { stroke: var(--flick-line-amber-rail); }
+.arch-coral { stroke: var(--flick-line-coral); }
+.arch-bar-violet { fill: var(--flick-line-violet); }
+.arch-bar-cobalt { fill: var(--flick-line-cobalt); }
+.arch-bar-green { fill: var(--flick-line-green); }
+.arch-bar-amber { fill: var(--flick-line-amber-rail); }
+.arch-bar-coral { fill: var(--flick-line-coral); }
+.arch-station { fill: var(--flick-panel); stroke: var(--sl-color-white); stroke-width: 2.75; }
+.arch-title { font-family: var(--sl-font); font-size: 13px; font-weight: 800; fill: var(--sl-color-white); }
+.arch-mono { font-family: var(--sl-font-mono); font-size: 11.25px; font-weight: 600; fill: var(--sl-color-white); font-variant-ligatures: none; }
+.arch-layer-mods { font-family: var(--sl-font-mono); font-size: 10.4px; font-weight: 500; fill: var(--sl-color-white); font-variant-ligatures: none; }
+.arch-sub { font-family: var(--sl-font); font-size: 11.25px; font-weight: 400; fill: var(--sl-color-gray-2); }
+.arch-muted { font-family: var(--sl-font-mono); font-size: 10.25px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
+.arch-sign { fill: var(--flick-sign); }
+.arch-badge { font-family: var(--sl-font-mono); font-size: 10px; font-weight: 700; fill: var(--flick-sign-ink); font-variant-ligatures: none; }
