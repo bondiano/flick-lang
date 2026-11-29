@@ -6,6 +6,7 @@
 import { Graph, Option, Result, Schema } from "effect";
 
 import type { Tagged } from "../data.ts";
+import { graphAstar } from "../graphAstar.ts";
 import type { AnySchema } from "../schema/schemas.ts";
 import { tag } from "@flick-lang/runtime/tags";
 import { fallible } from "./Schema.ts";
@@ -230,7 +231,7 @@ export interface FlickAstarConfig<E, N> {
 
 export const flickAstar = <N, E, T extends K>(o: FlickAstarConfig<E, N>, g: G<N, E, T>): Out<Option.Option<Graph.PathResult<E>>> =>
   attempt(() =>
-    Graph.astar(g, { source: o.source, target: o.target, cost: o.cost, heuristic: (a: N, b: N) => o.heuristic(a)(b) }),
+    graphAstar(g, { source: o.source, target: o.target, cost: o.cost, heuristic: (a: N, b: N) => o.heuristic(a)(b) }),
   );
 export const flickFloydWarshall = <N, E, T extends K>(cost: (e: E) => number, g: G<N, E, T>) =>
   attempt(() => {

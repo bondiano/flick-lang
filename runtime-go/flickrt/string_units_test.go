@@ -2,6 +2,7 @@ package flickrt
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -86,6 +87,71 @@ func TestTheHashOfAStringIsOfItsUtf16Units(t *testing.T) {
 		}
 		if got := hashString(s); got != optimize(h) {
 			t.Errorf("hash of %q: %d, want %d", s, got, optimize(h))
+		}
+	}
+}
+
+func TestStringSearchesMatchUtf16Reference(t *testing.T) {
+	refIndex := func(hay, needle []uint16, last bool) int {
+		n := len(hay) - len(needle)
+		for i := 0; i <= n; i++ {
+			k := i
+			if last {
+				k = n - i
+			}
+			if slices.Equal(hay[k:k+len(needle)], needle) {
+				return k
+			}
+		}
+		return -1
+	}
+	for _, s := range unitStrings {
+		su := unitsOf(s)
+		for _, p := range unitStrings {
+			pu := unitsOf(p)
+			wantIdx := refIndex(su, pu, false)
+			if got := Includes(p, s); got != (wantIdx >= 0) {
+				t.Errorf("Includes(%q, %q) = %v, want %v", p, s, got, wantIdx >= 0)
+			}
+			wantStart := len(su) >= len(pu) && slices.Equal(su[:len(pu)], pu)
+			if got := StartsWith(p, s); got != wantStart {
+				t.Errorf("StartsWith(%q, %q) = %v, want %v", p, s, got, wantStart)
+			}
+			wantEnd := len(su) >= len(pu) && slices.Equal(su[len(su)-len(pu):], pu)
+			if got := EndsWith(p, s); got != wantEnd {
+				t.Errorf("EndsWith(%q, %q) = %v, want %v", p, s, got, wantEnd)
+			}
+			if len(pu) > 0 {
+				var wantSplit []Value
+				start := 0
+				for i := 0; i <= len(su)-len(pu); {
+					if slices.Equal(su[i:i+len(pu)], pu) {
+						wantSplit = append(wantSplit, fromUnits(su[start:i]))
+						i += len(pu)
+						start = i
+						continue
+					}
+					i++
+				}
+				wantSplit = append(wantSplit, fromUnits(su[start:]))
+				if got := Split(p, s); !reflect.DeepEqual(got, wantSplit) {
+					t.Errorf("Split(%q, %q) = %q, want %q", p, s, got, wantSplit)
+				}
+				var wantRep []uint16
+				repl := unitsOf("\xED\xA0\xBD")
+				for i := 0; i < len(su); {
+					if i+len(pu) <= len(su) && slices.Equal(su[i:i+len(pu)], pu) {
+						wantRep = append(wantRep, repl...)
+						i += len(pu)
+						continue
+					}
+					wantRep = append(wantRep, su[i])
+					i++
+				}
+				if got, want := StringReplaceAll(p, "\xED\xA0\xBD", s), fromUnits(wantRep); got != want {
+					t.Errorf("StringReplaceAll(%q, hi, %q) = %q, want %q", p, s, got, want)
+				}
+			}
 		}
 	}
 }

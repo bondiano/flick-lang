@@ -214,24 +214,21 @@ func GraphAstar(fb *Fiber, config, v Value) Value {
 			return Some(pathResult([]int{g.nodes[source].index}, []int{}, 0, []Value{}))
 		}
 		n := len(g.nodes)
-		scores, previousNode, previousEdge, visited := infinities(n), filled(n, -1), filled(n, -1), make([]bool, n)
+		scores, previousNode, previousEdge, closed := infinities(n), filled(n, -1), filled(n, -1), make([]bool, n)
 		scores[source] = 0
 		open, sequence := newMinHeap(n, false), 0
 		open.push(source, heuristic(g.nodes[source].data), sequence)
 		sequence++
 		for len(open.nodes) > 0 {
 			current, _ := open.pop()
-			if visited[current] {
+			if closed[current] {
 				continue
 			}
-			visited[current] = true
+			closed[current] = true
 			if current == target {
 				break
 			}
 			for k, next := range outgoing[current] {
-				if visited[next] {
-					continue
-				}
 				e := edgeRows[current][k]
 				score := scores[current] + weights[e]
 				if overflows(weights[e], score) {
@@ -239,6 +236,7 @@ func GraphAstar(fb *Fiber, config, v Value) Value {
 				}
 				if score < scores[next] {
 					scores[next], previousNode[next], previousEdge[next] = score, current, e
+					closed[next] = false
 					priority := score + heuristic(g.nodes[next].data)
 					if !finite(priority) {
 						graphFail("A* priority calculation exceeded the finite number range")

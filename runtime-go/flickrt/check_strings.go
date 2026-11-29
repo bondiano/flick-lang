@@ -120,9 +120,8 @@ func regExpEscape(s string) string {
 // `anchor` puts the escaped literal in its pattern.
 //
 // shortcut: the JS target drops a lone surrogate at the cut end of the
-// literal from the JSON Schema pattern and tests UTF-16 units; here the
-// pattern keeps it and the test is on bytes, the same unless the literal
-// holds a lone surrogate; port the cut if a program checks one
+// literal from the JSON Schema pattern; here the pattern keeps it, while the
+// predicate tests UTF-16 units
 func literalCheck(what, literal string, test func(s string) bool, anchor func(string) string) *check {
 	source := regExpSource(anchor(regExpEscape(literal)))
 	return &check{
@@ -140,19 +139,19 @@ func literalCheck(what, literal string, test func(s string) bool, anchor func(st
 
 func CheckStartsWith(prefix Value) Value {
 	p := prefix.(string)
-	return literalCheck("starting with", p, func(s string) bool { return strings.HasPrefix(s, p) },
+	return literalCheck("starting with", p, func(s string) bool { return stringStartsWith(s, p) },
 		func(e string) string { return "^" + e })
 }
 
 func CheckEndsWith(suffix Value) Value {
 	p := suffix.(string)
-	return literalCheck("ending with", p, func(s string) bool { return strings.HasSuffix(s, p) },
+	return literalCheck("ending with", p, func(s string) bool { return stringEndsWith(s, p) },
 		func(e string) string { return e + "$" })
 }
 
 func CheckIncludes(text Value) Value {
 	p := text.(string)
-	return literalCheck("including", p, func(s string) bool { return strings.Contains(s, p) },
+	return literalCheck("including", p, func(s string) bool { return stringContains(s, p) },
 		func(e string) string { return e })
 }
 

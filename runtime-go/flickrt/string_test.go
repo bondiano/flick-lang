@@ -1,6 +1,7 @@
 package flickrt
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +49,94 @@ func TestStringsCountUTF16CodeUnits(t *testing.T) {
 	}
 	if len(Chars(s).([]Value)) != 3 {
 		t.Error("chars are code points")
+	}
+}
+
+// String searches, splits, replacements, checks, and codecs must match UTF-16
+// code units, including lone surrogate halves inside surrogate pairs (#1202).
+func TestStringSearchesFindLoneSurrogates(t *testing.T) {
+	emoji := "\U0001F600"
+	s := "a" + emoji + "b"
+	high := Slice(int32(1), int32(2), s).(string)
+	low := Slice(int32(2), int32(3), s).(string)
+	lowHigh := ConcatString(low, high)
+	twoEmoji := ConcatString(emoji, emoji)
+
+	if Includes(high, s) != true || Includes(low, s) != true {
+		t.Errorf("Includes missed lone half: high=%v low=%v", Includes(high, s), Includes(low, s))
+	}
+	if Includes(ConcatString("a", high), s) != true || Includes(ConcatString(low, "b"), s) != true {
+		t.Error("Includes missed multi-unit needle with lone half")
+	}
+	if Includes(lowHigh, twoEmoji) != true || Includes(high, "\U0001F30D") != false {
+		t.Error("Includes across pair boundary or mismatched pair")
+	}
+	if StartsWith(high, emoji) != true || StartsWith(low, emoji) != false {
+		t.Errorf("StartsWith: high=%v low=%v", StartsWith(high, emoji), StartsWith(low, emoji))
+	}
+	if StartsWith(ConcatString("a", high), s) != true || StartsWith(ConcatString(high, "b"), emoji+"b") != false {
+		t.Error("StartsWith multi-unit with lone half")
+	}
+	if EndsWith(low, emoji) != true || EndsWith(high, emoji) != false {
+		t.Errorf("EndsWith: low=%v high=%v", EndsWith(low, emoji), EndsWith(high, emoji))
+	}
+	if EndsWith(ConcatString(low, "b"), s) != true || EndsWith(ConcatString("a", low), "a"+emoji) != false {
+		t.Error("EndsWith multi-unit with lone half")
+	}
+	if IndexOf(high, s).(*Data).Fields()[0] != int32(1) || IndexOf(low, s).(*Data).Fields()[0] != int32(2) {
+		t.Error("IndexOf lone half")
+	}
+	if IndexOf(lowHigh, twoEmoji).(*Data).Fields()[0] != int32(1) {
+		t.Error("IndexOf low+high across two pairs")
+	}
+	if LastIndexOf(high, ConcatString(s, s)).(*Data).Fields()[0] != int32(5) ||
+		LastIndexOf(low, ConcatString(s, s)).(*Data).Fields()[0] != int32(6) {
+		t.Error("LastIndexOf lone half")
+	}
+	if got, want := Split(high, s), []Value{"a", ConcatString(low, "b")}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Split high: got %q, want %q", got, want)
+	}
+	if got, want := Split(low, s), []Value{ConcatString("a", high), "b"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Split low: got %q, want %q", got, want)
+	}
+	if got, want := Split(lowHigh, twoEmoji), []Value{high, low}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Split low+high: got %q, want %q", got, want)
+	}
+	if got, want := StringReplaceAll(high, "X", s), ConcatString("aX", ConcatString(low, "b")); got != want {
+		t.Errorf("StringReplaceAll high: got %q, want %q", got, want)
+	}
+	if got, want := StringReplaceAll(low, "X", s), ConcatString(ConcatString("a", high), "Xb"); got != want {
+		t.Errorf("StringReplaceAll low: got %q, want %q", got, want)
+	}
+	if got := StringReplaceAll(lowHigh, "", twoEmoji); got != emoji {
+		t.Errorf("StringReplaceAll joining pairs: got %q, want %q", got, emoji)
+	}
+	if got, want := StringReplaceAll("x", lowHigh, "xx"), ConcatString(ConcatString(low, emoji), high); got != want {
+		t.Errorf("StringReplaceAll replacement joining pairs: got %q, want %q", got, want)
+	}
+	if got, want := Repeat(int32(2), lowHigh), ConcatString(ConcatString(low, emoji), high); got != want {
+		t.Errorf("Repeat joining pairs: got %q, want %q", got, want)
+	}
+	if !CheckIncludes(high).(*check).test(nil, s) {
+		t.Error("CheckIncludes missed lone high half")
+	}
+	if !CheckStartsWith(high).(*check).test(nil, emoji) || CheckStartsWith(low).(*check).test(nil, emoji) {
+		t.Error("CheckStartsWith lone surrogate half")
+	}
+	if !CheckEndsWith(low).(*check).test(nil, emoji) || CheckEndsWith(high).(*check).test(nil, emoji) {
+		t.Error("CheckEndsWith lone surrogate half")
+	}
+	kv := codecOf(CodecSplitKeyValue(",", high))
+	decoded, issues := kv.decode(nil, s)
+	if issues != nil {
+		t.Fatalf("CodecSplitKeyValue decode failed: %v", issues)
+	}
+	wantEntries := []Value{[]Value{"a", ConcatString(low, "b")}}
+	if !reflect.DeepEqual(decoded, wantEntries) {
+		t.Errorf("CodecSplitKeyValue decode: got %#v, want %#v", decoded, wantEntries)
+	}
+	if encoded, encIssues := kv.encode(nil, wantEntries); encIssues != nil || encoded != s {
+		t.Errorf("CodecSplitKeyValue encode: got (%q, %v), want (%q, nil)", encoded, encIssues, s)
 	}
 }
 
