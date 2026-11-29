@@ -12,7 +12,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-host = ["dep:wasmtime"]
+session = []
+host = ["dep:wasmtime", "session"]
 
 [dependencies]
 caseless = "0.2.2"

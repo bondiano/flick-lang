@@ -1,12 +1,21 @@
 //! Backend-neutral REPL loop (`BufRead` + `Write` + interrupt flag),
 //! `--eval` runner, and shared command dispatch.
 
+pub mod backend_engine;
+mod backend_prepare;
+pub mod backend_session;
+pub mod backend_switch;
+mod backend_types;
 pub mod config;
+#[cfg(test)]
+mod conformance_tests;
 mod dispatch;
 pub mod editor;
 pub mod engine;
 pub mod highlighter;
 pub mod history;
+#[cfg(all(test, feature = "wasm-backends"))]
+mod js_conformance_tests;
 pub mod output;
 pub mod validator;
 #[cfg(feature = "vm")]

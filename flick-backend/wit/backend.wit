@@ -387,3 +387,70 @@ world backend {
     export packages: func(files: list<project-file>, dependencies: list<dependency>, options: list<option-value>) -> packages;
     export flick:command/command@0.1.0;
 }
+
+/// Optional interactive REPL session interface (`flick:backend/session@0.1.0`).
+/// Components implementing only `world backend` report `session-capability.none`.
+interface session {
+    use types.{artifact, backend-pin, diagnostic, environment, option-value, profile, runtime-dependency, toolchain};
+
+    enum session-capability { live, replay, none }
+
+    record session-config {
+        backend: backend-pin,
+        environment: environment,
+        tags: list<string>,
+        profile: profile,
+        options: list<option-value>,
+        toolchains: list<toolchain>,
+        runtime-dependencies: list<runtime-dependency>,
+        protocol-version: u32,
+    }
+
+    record session-plan {
+        command: string,
+        args: list<string>,
+        env: list<option-value>,
+        protocol-version: u32,
+        bootstrap: list<artifact>,
+    }
+
+    record prior-phrase {
+        id: u32,
+        module: string,
+        exports: list<string>,
+        artifact-path: option<string>,
+        %interface: list<u8>,
+    }
+
+    enum phrase-kind { expression, declaration, let-bang }
+
+    record phrase-request {
+        backend: backend-pin,
+        phrase-id: u32,
+        module: string,
+        kind: phrase-kind,
+        entry: option<string>,
+        is-task: bool,
+        show-entry: option<string>,
+        exports: list<string>,
+        program: list<u8>,
+        prior-phrases: list<prior-phrase>,
+        options: list<option-value>,
+    }
+
+    record phrase-output {
+        artifacts: list<artifact>,
+        entry-artifact: string,
+        entry-symbol: option<string>,
+        diagnostics: list<diagnostic>,
+    }
+
+    capability: func() -> session-capability;
+    open: func(config: session-config) -> result<session-plan, list<diagnostic>>;
+    emit-phrase: func(request: phrase-request) -> result<phrase-output, list<diagnostic>>;
+}
+
+/// Optional world exported alongside `world backend` by backends supporting REPL sessions.
+world repl-session {
+    export session;
+}

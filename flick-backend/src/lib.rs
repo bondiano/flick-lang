@@ -310,3 +310,6 @@ pub fn cache_key(request: &BuildRequest) -> String {
         out
     })
 }
+
+#[cfg(feature = "session")]
+pub mod session;

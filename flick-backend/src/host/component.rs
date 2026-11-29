@@ -6,8 +6,12 @@ use wasmtime::{Engine, Error, Store};
 
 use super::command as commands;
 use super::runtime::{Cancellation, MemoryLimits, memory_limits, prepare, why};
+use super::session as host_session;
 use crate::command;
 use crate::request::validate_size;
+use crate::session::{
+    BackendSession, PhraseOutput, PhraseRequest, SessionCapability, SessionConfig, SessionPlan,
+};
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Inputs,
     Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport, sha256,
@@ -43,17 +47,17 @@ impl Default for Budget {
     }
 }
 
-struct State {
+pub(super) struct State {
     inputs: DeclaredInputs,
     sizes: BTreeMap<String, u64>,
     remaining: u64,
     calls: usize,
-    violation: Option<String>,
-    limits: MemoryLimits,
+    pub(super) violation: Option<String>,
+    pub(super) limits: MemoryLimits,
 }
 
 impl State {
-    fn new(
+    pub(super) fn new(
         request: Option<&BuildRequest>,
         inputs: &mut dyn Inputs,
         budget: Budget,
@@ -137,6 +141,7 @@ struct Image {
     sha256: String,
     component: Component,
     linker: Linker<State>,
+    session_linker: Option<Linker<State>>,
 }
 
 impl Image {
@@ -173,10 +178,12 @@ impl Image {
             .map_err(|e| e.to_string())?;
         bindings::Backend::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
             .map_err(|e| e.to_string())?;
+        let session_linker = host_session::build_linker(engine, &component)?;
         let image = Arc::new(Self {
             sha256: digest.into(),
             component,
             linker,
+            session_linker,
         });
         let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         let image = find(&mut images).unwrap_or(image);
@@ -522,5 +529,41 @@ impl Backend for WasmBackend {
             Ok(Err(diagnostics)) => Err(convert::diagnostics(diagnostics)),
             Err(error) => Err(self.failure("generation", &error)),
         }
+    }
+}
+
+impl BackendSession for WasmBackend {
+    fn session_capability(&self) -> SessionCapability {
+        host_session::call_capability(
+            &self.image.component,
+            self.image.session_linker.as_ref(),
+            self.budget,
+            &self.cancellation,
+        )
+    }
+
+    fn session_open(&self, config: &SessionConfig) -> Result<SessionPlan, Vec<Diagnostic>> {
+        host_session::call_open(
+            &self.image.component,
+            self.image.session_linker.as_ref(),
+            &self.pin,
+            self.budget,
+            &self.cancellation,
+            config,
+        )
+    }
+
+    fn session_emit_phrase(
+        &self,
+        request: &PhraseRequest,
+    ) -> Result<PhraseOutput, Vec<Diagnostic>> {
+        host_session::call_emit_phrase(
+            &self.image.component,
+            self.image.session_linker.as_ref(),
+            &self.pin,
+            self.budget,
+            &self.cancellation,
+            request,
+        )
     }
 }

@@ -29,7 +29,6 @@ mod package_cache;
 mod plugins;
 mod progress;
 mod publish;
-#[cfg(feature = "vm")]
 mod repl;
 mod report;
 mod saved;

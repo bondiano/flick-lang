@@ -14,6 +14,7 @@ mod mapper;
 mod optimize;
 mod pack;
 mod packages;
+mod session;
 mod templates;
 mod value_abi;
 

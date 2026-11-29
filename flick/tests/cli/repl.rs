@@ -544,4 +544,5 @@ fn repl_respects_columns_width_40_and_120() {
     );
 }
 
+mod backend_session;
 mod inspect;
