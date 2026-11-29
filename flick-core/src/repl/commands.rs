@@ -1,6 +1,6 @@
 //! Session command checking (`:handle`, `:provide`, `:bg`) for [`Session`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::analysis::{HandlerStyle, format_type, inspect_handler, inspect_layer, inspect_task};
@@ -59,7 +59,7 @@ impl Session {
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
         let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
-        let file = self.sources.add(format!("repl:{n}"), trimmed);
+        let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, HANDLER_BINDING.to_owned()));
         let head = self.command_head(&module, &own);
@@ -118,6 +118,7 @@ impl Session {
             input: file,
             names: Vec::new(),
             interface,
+            def_spans: BTreeMap::new(),
         });
         Ok(AcceptedHandle {
             phrase: self.phrases.last().expect("the handle phrase just entered"),
@@ -135,7 +136,7 @@ impl Session {
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
         let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
-        let file = self.sources.add(format!("repl:{n}"), trimmed);
+        let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, LAYER_BINDING.to_owned()));
         let head = self.command_head(&module, &own);
@@ -179,6 +180,7 @@ impl Session {
             input: file,
             names: Vec::new(),
             interface,
+            def_spans: BTreeMap::new(),
         });
         Ok(AcceptedProvide {
             phrase: self
@@ -198,7 +200,7 @@ impl Session {
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
         let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
-        let file = self.sources.add(format!("repl:{n}"), trimmed);
+        let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, BG_BINDING.to_owned()));
         let head = self.command_head(&module, &own);
@@ -245,6 +247,7 @@ impl Session {
             input: file,
             names: Vec::new(),
             interface,
+            def_spans: BTreeMap::new(),
         });
         Ok(AcceptedBg {
             phrase: self.phrases.last().expect("the bg phrase just entered"),

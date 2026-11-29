@@ -107,15 +107,17 @@ impl Session {
                 None => {}
             }
             d.related.retain_mut(|r| {
-                if r.span.file != module {
-                    return true;
-                }
-                layout.place(r.span, input).map(|s| r.span = s).is_some()
+                self.place_span_any(r.span, module, layout, input)
+                    .map(|s| r.span = s)
+                    .is_some()
             });
             d.fixes.retain_mut(|f| {
                 f.edits.iter_mut().all(|e| {
-                    e.span.file != module
-                        || layout.place(e.span, input).map(|s| e.span = s).is_some()
+                    if e.span.file == module {
+                        layout.place(e.span, input).map(|s| e.span = s).is_some()
+                    } else {
+                        e.span.file == input
+                    }
                 })
             });
             placed.push(d);

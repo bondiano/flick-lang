@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::analysis::{TaskInfo, inspect_task};
+use super::errors::collect_def_spans;
 use super::render::{Layout, Name, Space};
 use super::{Accepted, Session};
 
@@ -93,9 +94,11 @@ impl Session {
             is_task,
         );
         let (layout, diagnostics, compilation) = self.check_and_sign(path, full_layout);
-        let placed = self.place(diagnostics, path, &layout, file);
+        let mut placed = self.place(diagnostics, path, &layout, file);
+        self.attach_definition_labels(&mut placed, input, file, false);
         if placed.iter().any(|d| d.severity == Severity::Error) {
             self.files.remove(path);
+            self.record_failed(input, file, &placed);
             return Err(placed);
         }
 
@@ -105,7 +108,17 @@ impl Session {
             Self::binding_scheme(&compilation, &module, LET_BANG_VAL)
         };
 
-        self.commit_phrase(path, module, file, &compilation, &[], Vec::new());
+        let def_spans = collect_def_spans(tree, input, file, false);
+        self.commit_phrase(
+            path,
+            module,
+            file,
+            &layout,
+            &compilation,
+            &[],
+            Vec::new(),
+            def_spans,
+        );
         Ok(Accepted {
             phrase: self.phrases.last().expect("the let! phrase just entered"),
             compilation,
@@ -248,9 +261,11 @@ impl Session {
             );
             (probe_layout, probe_diags, probe_comp) = self.check_and_sign(path, task_rhs_layout);
         }
-        let placed_probe = self.place(probe_diags, path, &probe_layout, file);
+        let mut placed_probe = self.place(probe_diags, path, &probe_layout, file);
+        self.attach_definition_labels(&mut placed_probe, input, file, false);
         if placed_probe.iter().any(|d| d.severity == Severity::Error) {
             self.files.remove(path);
+            self.record_failed(input, file, &placed_probe);
             return Err(placed_probe);
         }
         let rhs_scheme = Self::binding_scheme(&probe_comp, module, LET_BANG_RHS);

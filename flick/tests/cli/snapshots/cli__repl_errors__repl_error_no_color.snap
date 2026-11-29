@@ -1,0 +1,9 @@
+---
+source: flick/tests/cli/repl_errors.rs
+expression: plain_err
+---
+error[FLICK-T003]: expected `Int`, found `String`
+ --> <repl:1>:1:5
+  |
+1 | 1 + "a"
+  |     ^^^
