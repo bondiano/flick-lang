@@ -9,11 +9,14 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
-use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, Session, format_value};
+use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, Session};
 use flick_core::types::{Type, show_signature, show_type};
 use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
 
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::output::{
+    DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, format_repl_value, map_vm_outcome,
+};
 use super::vm_errors;
 use crate::vm::lower;
 
@@ -22,6 +25,7 @@ pub struct VmReplEngine {
     session: Session,
     vm: VmSession,
     print_options: PrintOptions,
+    max_value_bytes: usize,
 }
 
 impl Default for VmReplEngine {
@@ -40,6 +44,7 @@ impl VmReplEngine {
             session: Session::with_target("vm"),
             vm: VmSession::new(),
             print_options,
+            max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
         }
     }
 
@@ -76,7 +81,7 @@ impl ReplEngine for VmReplEngine {
             if let Some(show_name) = show_entry.as_ref() {
                 lower_entries.push(show_name.clone());
             }
-            let lowered = match lower::lower(&accepted.compilation, &lower_entries, false) {
+            let mut lowered = match lower::lower(&accepted.compilation, &lower_entries, false) {
                 Ok(lowered) => lowered,
                 Err(err) => {
                     self.session.rollback_last();
@@ -86,6 +91,7 @@ impl ReplEngine for VmReplEngine {
                     };
                 }
             };
+            accelerate_list_range(&mut lowered.program);
             let is_task = accepted.is_task;
             let display_ty = if is_task {
                 accepted
@@ -123,7 +129,7 @@ impl ReplEngine for VmReplEngine {
                     result: None,
                 };
             }
-            let lowered = match lower::lower(&accepted.compilation, &entries, false) {
+            let mut lowered = match lower::lower(&accepted.compilation, &entries, false) {
                 Ok(lowered) => lowered,
                 Err(err) => {
                     self.session.rollback_last();
@@ -133,6 +139,7 @@ impl ReplEngine for VmReplEngine {
                     };
                 }
             };
+            accelerate_list_range(&mut lowered.program);
             let outcome = self.vm.eval_declarations(
                 &lowered.program,
                 &module,
@@ -196,7 +203,7 @@ impl ReplEngine for VmReplEngine {
             }
             other => {
                 self.session.rollback_last();
-                Self::map_error_outcome(other)
+                map_vm_outcome(other)
             }
         }
     }
@@ -248,7 +255,7 @@ impl ReplEngine for VmReplEngine {
             }
             other => {
                 self.session.rollback_last();
-                Self::map_error_outcome(other)
+                map_vm_outcome(other)
             }
         }
     }
@@ -392,6 +399,14 @@ impl ReplEngine for VmReplEngine {
         vm_errors::prepare_fix(&self.session, self.print_options.color)
     }
 
+    fn set_print_options(&mut self, options: PrintOptions) {
+        self.print_options = options;
+    }
+
+    fn set_max_value_bytes(&mut self, max_bytes: usize) {
+        self.max_value_bytes = max_bytes;
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.vm.shutdown()
     }
@@ -406,7 +421,12 @@ impl VmReplEngine {
     ) -> EngineResponse {
         match outcome {
             PrintableEvalOutcome::Value { value, stdout } => {
-                let result = format_value(&value, display_ty, &self.print_options);
+                let result = format_repl_value(
+                    &value,
+                    display_ty,
+                    &self.print_options,
+                    self.max_value_bytes,
+                );
                 EngineResponse::Output {
                     stdout,
                     result: Some(result),
@@ -422,7 +442,7 @@ impl VmReplEngine {
             }
             PrintableEvalOutcome::Other(other) => {
                 self.session.rollback_last();
-                Self::map_error_outcome(other)
+                map_vm_outcome(other)
             }
         }
     }
@@ -435,7 +455,7 @@ impl VmReplEngine {
             },
             other => {
                 self.session.rollback_last();
-                Self::map_error_outcome(other)
+                map_vm_outcome(other)
             }
         }
     }
@@ -502,12 +522,8 @@ impl VmReplEngine {
             }
             other => {
                 self.session.rollback_last();
-                Self::map_error_outcome(other)
+                map_vm_outcome(other)
             }
         }
-    }
-
-    fn map_error_outcome(outcome: EvalOutcome) -> EngineResponse {
-        vm_errors::map_error_outcome(outcome)
     }
 }

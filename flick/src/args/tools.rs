@@ -95,6 +95,14 @@ pub struct ReplArguments {
     /// VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL).
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
+
+    /// Evaluate a phrase non-interactively (repeatable; defaults to a 60s per-phrase timeout).
+    #[arg(long = "eval", value_name = "PHRASE")]
+    pub eval: Vec<String>,
+
+    /// Continue evaluating remaining phrases after an error in non-interactive mode (still exits 1).
+    #[arg(long = "keep-going")]
+    pub keep_going: bool,
 }
 
 #[derive(Args)]

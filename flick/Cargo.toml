@@ -39,6 +39,7 @@ flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-plugin = { path = "../flick-plugin" }
 flick-vm = { path = "../flick-vm", optional = true }
 fln = { workspace = true }
+reedline = "=0.53.0"
 wasmtime = { workspace = true, optional = true }
 serde_json = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }

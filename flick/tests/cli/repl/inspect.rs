@@ -1,4 +1,4 @@
-use super::{run_repl_piped, stderr, stdout};
+use super::{run_repl_piped, run_repl_piped_args, stderr, stdout};
 
 #[test]
 fn repl_type_and_kind_commands_never_evaluate() {
@@ -105,10 +105,11 @@ let my_value = 99
 :i my_valeu
 :quit
 ";
-    let out = run_repl_piped(script);
-    assert!(
-        out.status.success(),
-        "repl failed: status={:?}\nstdout={}\nstderr={}",
+    let out = run_repl_piped_args(&["--keep-going"], script);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 after unknown-name inspection under --keep-going: status={:?}\nstdout={}\nstderr={}",
         out.status,
         stdout(&out),
         stderr(&out)
