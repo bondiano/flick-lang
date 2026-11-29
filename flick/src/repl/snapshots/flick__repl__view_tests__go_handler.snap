@@ -1,0 +1,40 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: handler
+---
+… 6 lines of session code
+var V_Repl_View__it flickrt.Value
+
+var K_Repl_View__0 = flickrt.NewOp("Repl.P1.Ask", "ask")
+
+func init_Repl_View() {
+	{
+		V_Repl_View__it = flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
+//line ../../../Repl/View.fl:5
+			var t1 flickrt.Value = flickrt.Fn(
+				func(fb *flickrt.Fiber, l__x24_arg flickrt.Value) flickrt.Value {
+					return flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
+//line ../../../Repl/View.fl:5
+						return int32(41)
+						return flickrt.NoMatch()
+					})
+				},
+			)
+			return flickrt.Handle(
+				fb,
+				[]flickrt.Install{
+					{Key: "Repl.P1.Ask", Arms: flickrt.Rec("ask", t1), Aborts: []string{}, Controls: []flickrt.Control{}},
+				},
+				flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
+//line ../../../Repl/View.fl:5
+					return flickrt.AddInt(
+						flickrt.AsInt(flickrt.Perform(fb, K_Repl_View__0, flickrt.Unit)),
+						int32(1),
+					)
+				}),
+				nil,
+				nil,
+			)
+		})
+	}
+}

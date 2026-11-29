@@ -17,7 +17,7 @@ use flick_backend::session::{
 };
 use flick_backend::{BackendPin, Environment, OptionValue, Profile};
 use flick_core::diagnostics::Diagnostic;
-use flick_core::repl::{PrintOptions, Session};
+use flick_core::repl::{PrintOptions, SearchLimit, Session};
 use flick_core::types::show_signature;
 
 use super::backend_prepare::{build_phrase_program, link_runtime_package};
@@ -30,6 +30,7 @@ use super::backend_types::{
 };
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::{DEFAULT_MAX_VALUE_BYTES, format_repl_value};
+use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use super::vm_errors;
 
 /// REPL engine that drives any backend exporting `flick:backend/session@0.1.0`.
@@ -534,6 +535,32 @@ impl ReplEngine for BackendReplEngine {
         }
     }
 
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        match self.session.search_formatted(query, limit) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => self.diag_error(&diagnostics),
+        }
+    }
+
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        options: CodeViewOptions,
+    ) -> EngineResponse {
+        render_code_view(
+            &mut self.session,
+            kind,
+            expr,
+            options,
+            false,
+            self.print_options.color,
+        )
+    }
+
     fn prepare_fix(&self) -> FixPreview {
         vm_errors::prepare_fix(&self.session, self.print_options.color)
     }
@@ -563,10 +590,4 @@ impl ReplEngine for BackendReplEngine {
     }
 }
 
-pub fn capability_label(cap: SessionCapability) -> &'static str {
-    match cap {
-        SessionCapability::Live => "live",
-        SessionCapability::Replay => "replay",
-        SessionCapability::None => "none",
-    }
-}
+pub use super::backend_types::capability_label;

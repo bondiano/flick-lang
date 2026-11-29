@@ -9,7 +9,7 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
-use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, Session};
+use flick_core::repl::{HandlerStyle, LetBang, PrintOptions, SearchLimit, Session};
 use flick_core::types::{Type, show_signature, show_type};
 use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
 
@@ -17,6 +17,7 @@ use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::{
     DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, format_repl_value, map_vm_outcome,
 };
+use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use super::vm_errors;
 use crate::vm::lower;
 
@@ -393,6 +394,35 @@ impl ReplEngine for VmReplEngine {
                 message: self.render_diagnostics(&diagnostics),
             },
         }
+    }
+
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        match self.session.search_formatted(query, limit) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        options: CodeViewOptions,
+    ) -> EngineResponse {
+        render_code_view(
+            &mut self.session,
+            kind,
+            expr,
+            options,
+            false,
+            self.print_options.color,
+        )
     }
 
     fn prepare_fix(&self) -> FixPreview {

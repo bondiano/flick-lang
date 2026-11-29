@@ -1,0 +1,19 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: closure
+---
+… 6 lines of session code
+var V_Repl_View__it flickrt.Value
+
+func init_Repl_View() {
+	{
+		V_Repl_View__it = F_List__map(
+			nil,
+			flickrt.Fn(func(fb *flickrt.Fiber, l_x flickrt.Value) flickrt.Value {
+//line ../../../Repl/View.fl:3
+				return flickrt.AddInt(flickrt.AsInt(l_x), int32(1))
+			}),
+			[]flickrt.Value{int32(1), int32(2)},
+		)
+	}
+}

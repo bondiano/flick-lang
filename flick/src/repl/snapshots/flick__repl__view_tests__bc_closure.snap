@@ -1,0 +1,20 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: closure
+---
+… 502 lines of session code
+
+fn f0 <Repl.View.it>() [slots=7] ; [native-region: candidate]
+  0000: global r0, List.map
+  0001: closure r1, f3 []
+  0002: apply r2, r0(r1)
+  0003: lit r3, 1
+  0004: lit r4, 2
+  0005: construct r5, $list(r3, r4)
+  0006: tail_apply r6, r2(r5) ; [fused: tail-apply]
+  0007: return r6
+
+fn f3(r0, r1) [slots=4] ; [native-region: candidate]
+  0000: drop r0
+  0001: compute r3, +, r1, 1 ; [fused: compute]
+  0002: return r3

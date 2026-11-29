@@ -6,18 +6,20 @@
 //! prints a concise diagnostic report, restarts with a fresh engine, and
 //! replays previously accepted declarations and session handlers/layers.
 
-use std::any::Any;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, SearchLimit};
 
 use super::config::format_duration;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::view::{CodeViewKind, CodeViewOptions};
+
+mod runner;
+use runner::{format_panic_report, worker_main};
 
 /// Stack size for the dedicated REPL worker thread (16 MiB).
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
@@ -33,7 +35,7 @@ enum JournalEntry {
     Provide(String),
 }
 
-enum WorkerRequest {
+pub(super) enum WorkerRequest {
     Eval {
         input: String,
         interrupt: Arc<AtomicBool>,
@@ -78,6 +80,17 @@ enum WorkerRequest {
     },
     DocOf {
         name: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Search {
+        query: String,
+        limit: SearchLimit,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    CodeView {
+        kind: CodeViewKind,
+        expr: String,
+        options: CodeViewOptions,
         reply: Sender<Result<EngineResponse, String>>,
     },
     PrepareFix {
@@ -400,6 +413,32 @@ where
         self.send_with_timeout(&format!(":doc {name}"), req, &reply_rx, None)
     }
 
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::Search {
+            query: query.to_owned(),
+            limit,
+            reply: reply_tx,
+        };
+        self.send_with_timeout(&format!(":search {query}"), req, &reply_rx, None)
+    }
+
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        options: CodeViewOptions,
+    ) -> EngineResponse {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::CodeView {
+            kind,
+            expr: expr.to_owned(),
+            options,
+            reply: reply_tx,
+        };
+        self.send_with_timeout(&format!("{} {expr}", kind.command()), req, &reply_rx, None)
+    }
+
     fn prepare_fix(&self) -> FixPreview {
         let Some(tx) = &self.tx else {
             return FixPreview::NothingToFix;
@@ -451,146 +490,6 @@ where
         }
         res
     }
-}
-
-fn worker_main<E, F>(
-    factory: &F,
-    print_options: PrintOptions,
-    max_value_bytes: usize,
-    rx: &Receiver<WorkerRequest>,
-) where
-    E: ReplEngine,
-    F: Fn() -> E,
-{
-    let mut engine = factory();
-    engine.set_print_options(print_options);
-    engine.set_max_value_bytes(max_value_bytes);
-
-    while let Ok(request) = rx.recv() {
-        match request {
-            WorkerRequest::SetPrintOptions(opts) => engine.set_print_options(opts),
-            WorkerRequest::SetMaxValueBytes(max_bytes) => engine.set_max_value_bytes(max_bytes),
-            WorkerRequest::Shutdown { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.shutdown()))
-                    .unwrap_or_else(|p| Err(panic_message(&p)));
-                let _ = reply.send(res);
-                return;
-            }
-            WorkerRequest::ListJobs { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.list_jobs()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
-                    return;
-                }
-            }
-            WorkerRequest::PrepareFix { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.prepare_fix()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
-                    return;
-                }
-            }
-            other => {
-                let failed = dispatch_guarded(&mut engine, other);
-                if failed {
-                    return;
-                }
-            }
-        }
-    }
-}
-
-fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bool {
-    let (reply, result) = match request {
-        WorkerRequest::Eval {
-            input,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.eval(&input, interrupt))),
-        ),
-        WorkerRequest::Handle {
-            expr,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.handle(&expr, interrupt))),
-        ),
-        WorkerRequest::Provide {
-            expr,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.provide(&expr, interrupt))),
-        ),
-        WorkerRequest::SpawnBg { expr, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.spawn_bg(&expr))),
-        ),
-        WorkerRequest::KillJob { id, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.kill_job(id))),
-        ),
-        WorkerRequest::TypeOf { expr, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.type_of(&expr))),
-        ),
-        WorkerRequest::KindOf { ty, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.kind_of(&ty))),
-        ),
-        WorkerRequest::InfoOf { name, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.info_of(&name))),
-        ),
-        WorkerRequest::Browse { module, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.browse(&module))),
-        ),
-        WorkerRequest::DocOf { name, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.doc_of(&name))),
-        ),
-        WorkerRequest::SetPrintOptions(_)
-        | WorkerRequest::SetMaxValueBytes(_)
-        | WorkerRequest::ListJobs { .. }
-        | WorkerRequest::PrepareFix { .. }
-        | WorkerRequest::Shutdown { .. } => return false,
-    };
-    let failed = result.is_err();
-    let _ = reply.send(result.map_err(|p| panic_message(&p)));
-    failed
-}
-
-fn panic_message(payload: &Box<dyn Any + Send>) -> String {
-    if let Some(msg) = payload.downcast_ref::<&str>() {
-        (*msg).to_owned()
-    } else if let Some(msg) = payload.downcast_ref::<String>() {
-        msg.clone()
-    } else {
-        "unknown panic payload".to_owned()
-    }
-}
-
-fn format_panic_report(phrase: &str, panic_msg: &str) -> String {
-    let snippet: String = phrase
-        .lines()
-        .next()
-        .unwrap_or(phrase)
-        .chars()
-        .take(60)
-        .collect();
-    format!(
-        "internal REPL error while evaluating `{snippet}`: {panic_msg}\n\
-         session restarted and previous declarations restored (run with RUST_BACKTRACE=1 for a backtrace)"
-    )
 }
 
 #[cfg(test)]

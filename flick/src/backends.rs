@@ -175,6 +175,32 @@ impl Selected {
         }
     }
 
+    /// Loads a code-view target (`"js"`, `"go"`, or `"lua"`) without requiring a
+    /// project manifest (`flick.toml`).
+    #[cfg(feature = "wasm-backends")]
+    pub(crate) fn load_view_target(
+        host: &FsHost,
+        project: Option<&Project>,
+        short: &str,
+    ) -> Result<(Self, options::TargetChoice), Diagnostic> {
+        let (id, short_static) = match short {
+            "js" => (official::JS, "js"),
+            "go" => (official::GO, "go"),
+            "lua" => (official::CHECKOUT_LUA, "lua"),
+            other => {
+                return Err(failure(format!("unknown code-view target `{other}`")));
+            }
+        };
+        let root = project.map_or(host.cwd.as_path(), |p| p.root.as_path());
+        let tools = project.map(|p| &p.config.tools);
+        let package = official::by_id(id, root, project, tools)?;
+        let choice = options::TargetChoice::Official {
+            id,
+            short: short_static,
+        };
+        Ok((Self::Component(Arc::new(package)), choice))
+    }
+
     /// Loads the selected backend locally without reaching the network (for `flick doctor`).
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn load_target_local(

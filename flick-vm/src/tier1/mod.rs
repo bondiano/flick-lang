@@ -11,6 +11,8 @@
 //! fails [`prepare`] with a structured [`PrepareError`] naming the operation
 //! and its source span, with no silent fallback to tier 0.
 
+mod disasm;
+mod disasm_instr;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;
@@ -63,6 +65,7 @@ use flick_core::ir::memory::{Name, Program};
 pub use crate::tier0::{
     DiscoveredTest, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome, format_forbid_only,
 };
+pub use disasm::{DisasmScope, disassemble};
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
 pub use test_runner::{

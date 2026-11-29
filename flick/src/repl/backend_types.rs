@@ -2,8 +2,8 @@
 //! helpers for [`super::backend_engine`].
 
 use flick_backend::OptionValue;
-use flick_backend::session::PhraseKind;
 use flick_backend::session::protocol::{TypeDescriptor, ValueShape};
+use flick_backend::session::{PhraseKind, SessionCapability};
 use flick_core::iface::Namespace;
 use flick_core::project::Compilation;
 use flick_core::repl::{Accepted, AcceptedHandle, AcceptedProvide, HandlerStyle, TypePrintContext};
@@ -290,5 +290,13 @@ pub(super) fn unhandled_effect_response(stdout: String, effect: &str, op: &str) 
         stdout,
         effect: short,
         hint,
+    }
+}
+
+pub fn capability_label(cap: SessionCapability) -> &'static str {
+    match cap {
+        SessionCapability::Live => "live",
+        SessionCapability::Replay => "replay",
+        SessionCapability::None => "none",
     }
 }

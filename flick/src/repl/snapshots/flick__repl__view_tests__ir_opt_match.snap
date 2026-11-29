@@ -1,0 +1,6 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched_opt
+---
+module Repl.View
+let it = 42

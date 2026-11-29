@@ -5,9 +5,12 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use flick_core::repl::SearchLimit;
+
 use super::config;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::OutputBuffer;
+use super::view::{CodeViewKind, parse_view_args};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
 #[derive(Clone, Copy)]
@@ -82,8 +85,10 @@ where
             Ok(DispatchOutcome::Continue)
         }
         ":set" => dispatch_set_command(engine, rest, state, stdout, stderr),
-        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc" => {
-            dispatch_inspect_command(engine, cmd, rest, state, stdout, stderr)
+        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc"
+        | ":search" => dispatch_inspect_command(engine, cmd, rest, state, stdout, stderr),
+        ":js" | ":go" | ":lua" | ":ir" | ":bc" => {
+            dispatch_view_command(engine, cmd, rest, state, stdout, stderr)
         }
         ":fix" => dispatch_fix_command(
             engine,
@@ -228,6 +233,12 @@ fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :i <name>        inspect a name, its definition, and instances in scope\n  \
          :browse [Mod]    list exports of a module (or the current session)\n  \
          :doc <name>      render documentation for a name or module\n  \
+         :search [--all] <q> search functions by type signature or name\n  \
+         :js [flags] <p>  show emitted JavaScript for a phrase (`--all`, `--debug`, `--release`)\n  \
+         :go [flags] <p>  show emitted Go for a phrase (`--all`, `--debug`, `--release`)\n  \
+         :lua [flags] <p> show emitted Lua for a phrase (`--all`, `--debug`, `--release`)\n  \
+         :ir [flags] <p>  show portable IR (`--opt` for optimized IR, `--all`)\n  \
+         :bc [flags] <p>  show prepared VM bytecode (`--all`, `--debug`, `--release`)\n  \
          :fix             preview safe fixes for the last failed phrase and confirm\n  \
          :fix!            apply safe fixes for the last failed phrase immediately\n  \
          :handle <expr>   install a session-wide effect handler\n  \
@@ -344,8 +355,59 @@ where
             }
             engine.doc_of(rest)
         }
+        ":search" => {
+            let (query, limit) = parse_search_args(rest);
+            if query.is_empty() {
+                writeln!(stderr, "usage: :search [--all] <type-or-name>")?;
+                return Ok(record_error(state));
+            }
+            engine.search(query, limit)
+        }
         _ => return Ok(DispatchOutcome::Continue),
     };
+    finish_response(outcome, None, state, stdout, stderr)
+}
+
+fn parse_search_args(rest: &str) -> (&str, SearchLimit) {
+    let trimmed = rest.trim();
+    if let Some(after) = trimmed.strip_prefix("--all")
+        && (after.is_empty() || after.starts_with(char::is_whitespace))
+    {
+        return (after.trim(), SearchLimit::All);
+    }
+    if let Some(before) = trimmed.strip_suffix("--all")
+        && (before.is_empty() || before.ends_with(char::is_whitespace))
+    {
+        return (before.trim(), SearchLimit::All);
+    }
+    (trimmed, SearchLimit::Default)
+}
+
+fn dispatch_view_command<E, WOut, WErr>(
+    engine: &mut E,
+    cmd: &str,
+    rest: &str,
+    state: &mut DispatchState,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    let Some(kind) = CodeViewKind::from_command(cmd) else {
+        return Ok(DispatchOutcome::Continue);
+    };
+    let (expr, options) = match parse_view_args(kind, rest) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            writeln!(stderr, "{message}")?;
+            stderr.flush()?;
+            return Ok(record_error(state));
+        }
+    };
+    let outcome = engine.code_view(kind, expr, options);
     finish_response(outcome, None, state, stdout, stderr)
 }
 

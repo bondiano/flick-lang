@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, SearchLimit};
 
 use super::SessionWorker;
 use crate::repl::engine::{EngineResponse, ReplEngine};
@@ -109,6 +109,13 @@ impl ReplEngine for MockEngine {
     }
 
     fn doc_of(&mut self, _name: &str) -> EngineResponse {
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: None,
+        }
+    }
+
+    fn search(&mut self, _query: &str, _limit: SearchLimit) -> EngineResponse {
         EngineResponse::Output {
             stdout: String::new(),
             result: None,

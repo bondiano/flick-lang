@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::repl::PrintOptions;
+use flick_core::repl::{PrintOptions, SearchLimit};
+
+use super::view::{CodeViewKind, CodeViewOptions};
 
 /// Structured outcome returned by a [`ReplEngine`] for one command or phrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,26 @@ pub trait ReplEngine {
 
     /// Renders documentation for `name` (`:doc <name>`).
     fn doc_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Searches visible interfaces by type signature or fuzzy name (`:search [--all] <query>`).
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse;
+
+    /// Renders generated code or IR/bytecode for a phrase without committing it
+    /// (`:js`, `:go`, `:lua`, `:ir`, `:bc`).
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        _options: CodeViewOptions,
+    ) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!(
+                "`{}` is not supported by this REPL engine (phrase `{expr}`)",
+                kind.command()
+            ),
+        }
+    }
 
     /// Computes a safe-fix preview for the most recent failed phrase (`:fix` / `:fix!`).
     fn prepare_fix(&self) -> FixPreview {

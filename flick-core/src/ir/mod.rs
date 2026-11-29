@@ -31,7 +31,7 @@ pub use lower::native::{NativeAlternative, native_alternatives, select_native};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lower::proofs::observe_proofs;
 pub use lower::proofs::{LoweredProof, Proven, Run, check_proofs, laws_of, lower_proofs};
-pub use print::print;
+pub use print::{pat as print_pat, print};
 
 use flick_ir::Namespace as IrNamespace;
 

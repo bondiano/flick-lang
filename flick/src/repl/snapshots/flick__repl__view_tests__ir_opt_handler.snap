@@ -1,0 +1,7 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: handler_opt
+---
+… 2 lines of session code
+module Repl.View
+let it = (task (handle [Repl.P1.Ask.ask Tail (fun $arg! -> (match $arg | () -> 41))] ((Repl.P1.Ask.ask ())! + 1) ))

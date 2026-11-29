@@ -3,8 +3,10 @@ use std::path::Path;
 use super::render::Layout;
 use super::{Files, Session};
 use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::iface::Namespace;
 use crate::project::{Compilation, Host, compile_for, compile_with};
 use crate::source::{FileId, Span};
+use crate::types::Type;
 
 impl Session {
     /// Checks and lowers the phrase module at `path` and what it imports.
@@ -123,5 +125,53 @@ impl Session {
             placed.push(d);
         }
         placed
+    }
+
+    pub(super) fn binding_scheme(
+        compilation: &Compilation,
+        module: &str,
+        name: &str,
+    ) -> Option<Type> {
+        compilation
+            .modules
+            .iter()
+            .find(|m| m.name == module)?
+            .interface
+            .exports
+            .iter()
+            .find(|e| e.entity.name == name && e.entity.namespace == Namespace::Value)
+            .and_then(|e| e.scheme.clone())
+    }
+
+    pub(super) fn input_error(&self, file: FileId, message: String) -> Diagnostic {
+        let whole = Span::new(
+            file,
+            0,
+            u32::try_from(self.sources.get(file).text.len()).unwrap_or(0),
+        );
+        Diagnostic::error(codes::T002, message, whole)
+    }
+
+    pub(super) fn has_pure_init_error(&self, path: &Path, diagnostics: &[Diagnostic]) -> bool {
+        let Some(module) = self.file_of(path) else {
+            return false;
+        };
+        diagnostics
+            .iter()
+            .any(|d| d.code == codes::E001 && d.span.is_some_and(|s| s.file == module))
+    }
+
+    pub(super) fn check_and_sign(
+        &mut self,
+        path: &Path,
+        mut layout: Layout,
+    ) -> (Layout, Vec<Diagnostic>, Compilation) {
+        let (mut diagnostics, mut compilation) = self.check(path, &layout.text);
+        // a function needs a signature: the one the checker inferred is written
+        if let Some(signed) = self.signed(&layout, path, &diagnostics) {
+            layout = signed;
+            (diagnostics, compilation) = self.check(path, &layout.text);
+        }
+        (layout, diagnostics, compilation)
     }
 }

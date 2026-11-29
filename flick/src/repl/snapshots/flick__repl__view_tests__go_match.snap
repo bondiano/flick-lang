@@ -1,0 +1,27 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched
+---
+… 6 lines of session code
+var V_Repl_View__it flickrt.Value
+
+func init_Repl_View() {
+	{
+		var t1 flickrt.Opt[int32] = flickrt.Opt[int32]{Val: int32(41), Ok: true}
+		var t2 int32
+		for {
+			if t1.Ok {
+				var l_n int32 = t1.Val
+				_ = l_n
+				t2 = flickrt.AddInt(l_n, int32(1))
+				break
+			}
+			if !t1.Ok {
+				t2 = int32(0)
+				break
+			}
+			flickrt.NoMatch()
+		}
+		V_Repl_View__it = t2
+	}
+}

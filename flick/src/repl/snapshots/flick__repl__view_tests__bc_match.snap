@@ -1,0 +1,36 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: matched
+---
+… 300 lines of session code
+
+fn f0 <Repl.View.it>() [slots=3] ; [native-region: candidate]
+  0000: lit r0, 41
+  0001: construct r1, Prelude.Option.Some(r0)
+  0002: tail_call r2, f2(r1) ; [fused: tail-call]
+  0003: return r2
+
+fn f2(r0) [slots=7] ; [native-region: candidate]
+  0000: match r1, r0, (Some n)
+  0001: project r2, r1.0
+  0002: branch r2, -> 0003, else 0007
+  0003: drop r0
+  0004: project_owned r3, r1.1 ; [fused: project-owned]
+  0005: compute r5, +, r3, 1 ; [fused: compute]
+  0006: return r5
+  0007: drop r1
+  0008: tail_call r6, f6(r0) ; [fused: tail-call]
+  0009: return r6
+
+fn f6(r0) [slots=5] ; [native-region: candidate]
+  0000: match_branch r0, None, -> 0001, else 0004 ; [fused: match-branch]
+  0001: drop r0
+  0002: lit r3, 0
+  0003: return r3
+  0004: tail_call r4, f12(r0) ; [fused: tail-call]
+  0005: return r4
+
+fn f12(r0) [slots=2] ; [native-region: candidate]
+  0000: drop r0
+  0001: match_fail
+  0002: return r1

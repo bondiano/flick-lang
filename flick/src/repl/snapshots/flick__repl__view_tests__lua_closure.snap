@@ -1,0 +1,8 @@
+---
+source: flick/src/repl/view_tests.rs
+expression: closure
+---
+… 4 lines of session code
+M.it = ns.List.map(function(x)
+  return K.add32(x, 1)
+end)({1, 2})

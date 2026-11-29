@@ -20,9 +20,11 @@ mod inspect;
 mod let_bang;
 mod pretty;
 mod render;
+pub mod search;
 #[cfg(test)]
 mod tests;
 mod value;
+mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
@@ -39,10 +41,15 @@ pub use let_bang::LetBang;
 use let_bang::{has_top_let_bang, is_internal_binding};
 pub use pretty::{escape_flick_string, format_printable, format_value};
 use render::{Layout, Name, Scope, Space, imported, name_of, starts_declaration};
+pub use search::{
+    DEFAULT_SEARCH_LIMIT, InterfaceSource, MatchDistance, MatchKind, ModuleOrigin, SearchCache,
+    SearchHit, SearchHitKind, SearchIndex, SearchLimit, SearchOutcome, format_search_outcome,
+};
 pub use value::{PrintLimits, PrintOptions, PrintableValue, TypePrintContext};
+pub use view::{CheckedView, VIEW_MODULE};
 
-use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::iface::{Export, Interface, Namespace};
+use crate::diagnostics::{Diagnostic, Severity};
+use crate::iface::{Export, Interface};
 use crate::project::config::Config;
 use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
 use crate::resolve::{Import, declarations, module_syntax};
@@ -135,6 +142,8 @@ pub struct Session {
     last_failed: Option<FailedPhrase>,
     last_undo: Option<UndoState>,
     query_counter: usize,
+    extra_interfaces: Vec<(Interface, ModuleOrigin)>,
+    search_cache: SearchCache,
 }
 
 impl Default for Session {
@@ -190,6 +199,8 @@ impl Session {
             last_failed: None,
             last_undo: None,
             query_counter: 0,
+            extra_interfaces: Vec::new(),
+            search_cache: SearchCache::default(),
         }
     }
 
@@ -217,6 +228,11 @@ impl Session {
     /// The inputs and phrase modules, for rendering diagnostics.
     pub fn sources(&self) -> &SourceMap {
         &self.sources
+    }
+
+    /// Mutable access to the session's source map for backend emission views.
+    pub fn sources_mut(&mut self) -> &mut SourceMap {
+        &mut self.sources
     }
 
     pub fn phrases(&self) -> &[Phrase] {
@@ -504,49 +520,5 @@ impl Session {
             prev_handled_len: self.handled_effects.len(),
             prev_provided_len: self.provided_services.len(),
         });
-    }
-
-    fn binding_scheme(compilation: &Compilation, module: &str, name: &str) -> Option<Type> {
-        compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)?
-            .interface
-            .exports
-            .iter()
-            .find(|e| e.entity.name == name && e.entity.namespace == Namespace::Value)
-            .and_then(|e| e.scheme.clone())
-    }
-
-    fn input_error(&self, file: FileId, message: String) -> Diagnostic {
-        let whole = Span::new(
-            file,
-            0,
-            u32::try_from(self.sources.get(file).text.len()).unwrap_or(0),
-        );
-        Diagnostic::error(codes::T002, message, whole)
-    }
-
-    fn has_pure_init_error(&self, path: &Path, diagnostics: &[Diagnostic]) -> bool {
-        let Some(module) = self.file_of(path) else {
-            return false;
-        };
-        diagnostics
-            .iter()
-            .any(|d| d.code == codes::E001 && d.span.is_some_and(|s| s.file == module))
-    }
-
-    fn check_and_sign(
-        &mut self,
-        path: &Path,
-        mut layout: Layout,
-    ) -> (Layout, Vec<Diagnostic>, Compilation) {
-        let (mut diagnostics, mut compilation) = self.check(path, &layout.text);
-        // a function needs a signature: the one the checker inferred is written
-        if let Some(signed) = self.signed(&layout, path, &diagnostics) {
-            layout = signed;
-            (diagnostics, compilation) = self.check(path, &layout.text);
-        }
-        (layout, diagnostics, compilation)
     }
 }
