@@ -346,6 +346,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             bridge: None,
             host_callbacks,
+            console_sink: None,
             foreign: s.foreign,
             external_interrupt: s.external_interrupt,
             sandbox: s.sandbox,

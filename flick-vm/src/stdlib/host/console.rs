@@ -8,9 +8,9 @@ pub(super) fn stderr_line(
     value: &Value,
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
-    let text = heap.string_lossy(value)?;
+    let mut text = heap.string_lossy(value)?;
+    text.push('\n');
     hooks.write_stderr(&text);
-    hooks.write_stderr("\n");
     Ok(Value::Unit)
 }
 

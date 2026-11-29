@@ -16,6 +16,7 @@ pub(crate) fn execute_main_with_persistent_state(
     fuel: u64,
     host_mode: HostMode,
     program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     if let Err(error) = memory::validate_program(program) {
         let _ = shutdown_persistent_state(heap, &mut persistent);
@@ -55,6 +56,7 @@ pub(crate) fn execute_main_with_persistent_state(
     let mut machine = Machine::new(heap, program, execution, vec![], fuel, main_stage);
     machine.host_mode = host_mode;
     machine.program_args = program_args;
+    machine.console_sink = console_sink;
     machine.load_persistent(&mut persistent);
     let result = machine.global(start_entry, None).and_then(|()| machine.run());
     let outcome = machine.finish(result);

@@ -358,8 +358,9 @@ pub(crate) fn intrinsic_with_hooks(
     heap.admit_ordinary(value)?;
     match kind {
         Intrinsic::PrintLine => {
-            hooks.write_stdout(&heap.string_lossy(value)?);
-            hooks.write_stdout("\n");
+            let mut text = heap.string_lossy(value)?;
+            text.push('\n');
+            hooks.write_stdout(&text);
             Ok(Value::Unit)
         }
         Intrinsic::Show => {

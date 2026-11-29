@@ -10,13 +10,32 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_vm::image::{IMAGE_MAGIC, VmImage, execute_image_main_with_args};
-use flick_vm::stdlib::{format_uncaught_cause, format_uncaught_raised};
+use flick_vm::image::{IMAGE_MAGIC, VmImage, execute_image_main_with_sink};
+use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use flick_vm::tier0::{
-    ExecutionReport, Heap, HostMode, ProgramOutcome, execute_main_program_outcome_with_args,
-    execute_rooted_main_program_outcome_with_args,
+    ExecutionReport, Heap, HostMode, ProgramOutcome, execute_main_program_outcome_with_sink,
+    execute_rooted_main_program_outcome_with_sink,
 };
 use flick_vm::tier1;
+
+/// Streams VM console events directly to the process stdout/stderr in execution
+/// order, flushing each write so piped and merged streams stay ordered and live.
+#[derive(Debug, Default)]
+struct StdioConsoleSink;
+
+impl ConsoleSink for StdioConsoleSink {
+    fn write_stdout(&mut self, text: &str) {
+        let mut stdout = io::stdout().lock();
+        let _ = stdout.write_all(text.as_bytes());
+        let _ = stdout.flush();
+    }
+
+    fn write_stderr(&mut self, text: &str) {
+        let mut stderr = io::stderr().lock();
+        let _ = stderr.write_all(text.as_bytes());
+        let _ = stderr.flush();
+    }
+}
 
 use super::{VmTier, lower, resolve_tier, target_override};
 use crate::args::{GlobalArguments, RunArguments};
@@ -287,15 +306,17 @@ fn run_image(
         return ExitCode::from(1);
     };
     let mut heap = Heap::new();
+    let mut console_sink = StdioConsoleSink;
     match tier {
         VmTier::Tier0 => {
-            let report = match execute_image_main_with_args(
+            let report = match execute_image_main_with_sink(
                 &mut heap,
                 &image,
                 &entry,
                 u64::MAX,
                 HostMode::LiveOs,
                 options.args.clone(),
+                &mut console_sink,
             ) {
                 Ok(report) => report,
                 Err(err) => {
@@ -335,8 +356,9 @@ fn execute_image_tier1(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     }
+    let mut console_sink = StdioConsoleSink;
     let result = match image.root_layer() {
-        Some(root) => tier1::execute_rooted_main_program_outcome_with_args(
+        Some(root) => tier1::execute_rooted_main_program_outcome_with_sink(
             heap,
             image.program(),
             entry,
@@ -344,14 +366,16 @@ fn execute_image_tier1(
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
-        None => tier1::execute_main_program_outcome_with_args(
+        None => tier1::execute_main_program_outcome_with_sink(
             heap,
             image.program(),
             entry,
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
     };
     let report = match result {
@@ -408,8 +432,9 @@ fn execute_tier0(
     program_args: Vec<String>,
 ) -> ExitCode {
     let mut heap = Heap::new();
+    let mut console_sink = StdioConsoleSink;
     let report = match &lowered.root {
-        Some(root) => execute_rooted_main_program_outcome_with_args(
+        Some(root) => execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -417,14 +442,16 @@ fn execute_tier0(
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
-        None => execute_main_program_outcome_with_args(
+        None => execute_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
     };
     finish_report(&mut heap, report)
@@ -438,8 +465,9 @@ fn execute_tier1(
     global: &GlobalArguments,
 ) -> ExitCode {
     let mut heap = Heap::new();
+    let mut console_sink = StdioConsoleSink;
     let result = match &lowered.root {
-        Some(root) => tier1::execute_rooted_main_program_outcome_with_args(
+        Some(root) => tier1::execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -447,14 +475,16 @@ fn execute_tier1(
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
-        None => tier1::execute_main_program_outcome_with_args(
+        None => tier1::execute_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
             u64::MAX,
             HostMode::LiveOs,
             program_args,
+            &mut console_sink,
         ),
     };
     let report = match result {

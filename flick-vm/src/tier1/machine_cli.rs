@@ -22,6 +22,9 @@ impl Machine<'_, '_> {
                 .with_stderr(&mut self.stderr)
                 .with_program_args(&self.program_args)
                 .with_host_services(&mut self.host_services);
+            if let Some(sink) = self.console_sink.as_deref_mut() {
+                hooks = hooks.with_console_sink(sink);
+            }
             let step = cli::eval_run_version(self.heap, &self.scratch, &mut hooks)?;
             self.release_operands()?;
             return self.drive_cli_step(step, dst);
@@ -46,6 +49,9 @@ impl Machine<'_, '_> {
             .with_stderr(&mut self.stderr)
             .with_program_args(&self.program_args)
             .with_host_services(&mut self.host_services);
+        if let Some(sink) = self.console_sink.as_deref_mut() {
+            hooks = hooks.with_console_sink(sink);
+        }
         let step = cli::resume_run(state, self.heap, returned, &mut hooks)?;
         self.drive_cli_step(step, dst)
     }

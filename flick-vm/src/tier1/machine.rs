@@ -5,11 +5,13 @@ use std::collections::{BTreeMap, VecDeque};
 use flick_core::ir::memory::MemorySpan;
 
 use crate::stdlib::primitives::IsaacRng;
-use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
+use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
+#[cfg(test)]
+use crate::tier0::ExecutionReport;
 use crate::tier0::causes::StepFailure;
 use crate::tier0::{
-    CauseToken, Data, Error, ExecutionReport, Heap, HostMode, LanguageExit, ObjectId,
-    ProgramOutcome, Value, program as tier0_program,
+    CauseToken, Data, Error, Heap, HostMode, LanguageExit, ObjectId, Value,
+    program as tier0_program,
 };
 
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
@@ -76,6 +78,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) stderr: String,
     pub(super) program_args: Vec<String>,
     pub(super) host_services: HostServices,
+    pub(super) console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
     pub(super) fuel: u64,
     pub(super) host_mode: HostMode,
     // Cooperative single-threaded scheduler & async state.
@@ -116,48 +119,6 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) seeded_random: Option<usize>,
     pub(super) root_defects: Vec<CauseToken>,
     pub(super) runtime_fibers_started: u64,
-}
-
-pub(super) fn execute_prepared(
-    heap: &mut Heap,
-    image: &Prepared,
-    arguments: Vec<Value>,
-    fuel: u64,
-    host_mode: HostMode,
-    program_args: Vec<String>,
-    main_protocol: bool,
-) -> ExecutionReport {
-    if let Err(error) = heap.ensure_owned(&arguments) {
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(error),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-    }
-    if let Err(error) = heap.admit_values(&arguments) {
-        let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(error),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-    }
-    let mut machine = Machine::new(
-        heap,
-        image,
-        arguments,
-        fuel,
-        host_mode,
-        program_args,
-        main_protocol,
-    );
-    let result = machine.start_entry().and_then(|()| machine.run());
-    let outcome = machine.finish(result);
-    ExecutionReport {
-        outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
-    }
 }
 
 #[cfg(test)]
@@ -257,6 +218,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             stderr: String::new(),
             program_args,
             host_services: HostServices::new(),
+            console_sink: None,
             fuel,
             host_mode,
             active_fiber: 1,

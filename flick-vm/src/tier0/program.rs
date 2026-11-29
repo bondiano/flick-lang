@@ -26,8 +26,8 @@ use crate::stdlib::cli::{CliRunState, CliStep};
 use crate::stdlib::runtime::coop::HOST_CTX_KEY;
 use crate::stdlib::runtime::coop::MEMO_REF_KEY;
 use crate::stdlib::{
-    self, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, FuelCounter, HostCallbacks, HostContext,
-    QUANTUM_VIRTUAL_NS, primitives,
+    self, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, FuelCounter, HostCallbacks,
+    HostContext, QUANTUM_VIRTUAL_NS, primitives,
 };
 
 #[path = "dictionaries.rs"]
@@ -518,6 +518,7 @@ struct Machine<'p, 'h> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     bridge: Option<&'h mut HostBridge>,
     host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
+    console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
     foreign: ForeignState,
     external_interrupt: Option<Arc<AtomicBool>>,
     sandbox: SandboxRuntime,

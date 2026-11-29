@@ -1,6 +1,30 @@
 // Cooperative scheduler loop, timers, TestClock stepping, child completion, and async cleanup.
 
+/// Maximum single OS sleep slice while waiting on a live host timer so
+/// external interrupts, sandbox wall deadlines, and bridge events wake
+/// the scheduler promptly.
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+const LIVE_TIMER_POLL_SLICE_NS: u64 = 1_000_000;
+
 impl Machine<'_, '_> {
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    fn uses_live_clock(&self) -> bool {
+        self.host_mode == HostMode::LiveOs && !self.test_clock_mode
+    }
+
+    fn sync_live_clock(&mut self) -> u64 {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        if self.uses_live_clock() {
+            let elapsed_ns = u64::try_from(self.host_services.monotonic_start.elapsed().as_nanos())
+                .unwrap_or(u64::MAX);
+            let live_ns = DEFAULT_VIRTUAL_NOW_NS.saturating_add(elapsed_ns);
+            if live_ns > self.virtual_now_ns {
+                self.virtual_now_ns = live_ns;
+            }
+        }
+        self.virtual_now_ns
+    }
+
     fn schedule_next(&mut self, active_finished: bool) -> Result<(), Error> {
         if self.foreign.sync_task_fiber.is_some() {
             return Ok(());
@@ -111,7 +135,16 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         if !self.test_clock_mode && !self.timers.is_empty() {
-            self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            if self.uses_live_clock() {
+                self.sync_live_clock();
+            } else {
+                self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
+            }
+            #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+            {
+                self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
+            }
             self.fire_due_timers()?;
             if self.check_active_interrupt()? {
                 return Ok(());
@@ -128,7 +161,8 @@ impl Machine<'_, '_> {
     fn register_timer(&mut self, delay_ns: u64, action: TimerAction) -> usize {
         let id = self.next_timer;
         self.next_timer = self.next_timer.checked_add(1).expect("timer id overflow");
-        let deadline_ns = self.virtual_now_ns.saturating_add(delay_ns);
+        let now_ns = self.sync_live_clock();
+        let deadline_ns = now_ns.saturating_add(delay_ns);
         self.timers.insert(
             (deadline_ns, id),
             TimerEntry {
@@ -165,6 +199,10 @@ impl Machine<'_, '_> {
     }
 
     fn fire_next_timer(&mut self) -> Result<bool, Error> {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        if self.uses_live_clock() {
+            return self.wait_and_fire_live_timer();
+        }
         let Some((_, entry)) = self.timers.pop_first() else {
             return Ok(false);
         };
@@ -174,6 +212,40 @@ impl Machine<'_, '_> {
         self.dispatch_timer(&entry)?;
         self.fire_due_timers()?;
         Ok(true)
+    }
+
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    fn wait_and_fire_live_timer(&mut self) -> Result<bool, Error> {
+        use std::thread;
+
+        loop {
+            self.poll_external_interrupt()?;
+            if !self.run_queue.is_empty() {
+                return Ok(true);
+            }
+            if self.sandbox.abort.is_none()
+                && self
+                    .sandbox
+                    .wall_deadline
+                    .as_ref()
+                    .is_some_and(WallDeadline::is_expired)
+            {
+                return Err(Error::LimitExceeded(LimitKind::WallTime));
+            }
+            if self.try_poll_bridge_nonblocking()? {
+                return Ok(true);
+            }
+            let Some((&(deadline_ns, _), _)) = self.timers.first_key_value() else {
+                return Ok(false);
+            };
+            let now_ns = self.sync_live_clock();
+            if now_ns >= deadline_ns {
+                return self.fire_due_timers();
+            }
+            let remaining_ns = deadline_ns - now_ns;
+            let sleep_ns = remaining_ns.min(LIVE_TIMER_POLL_SLICE_NS);
+            thread::sleep(Duration::from_nanos(sleep_ns));
+        }
     }
 
     fn dispatch_timer(&mut self, entry: &TimerEntry) -> Result<(), Error> {

@@ -5,7 +5,7 @@ use crate::sandbox::CapabilitySet;
 use crate::tier0::{Error, Heap};
 
 use super::host::{HostMode, HostServices};
-use super::host_callbacks::{HostCallbacks, HostFetchRequest, HostFetchResponse};
+use super::host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 use super::primitives::IsaacRng;
 
 /// Fuel and allocation accounting hook supplied by any VM tier calling into
@@ -203,6 +203,7 @@ pub struct HostContext<'a> {
     seeded_rng: Option<&'a mut IsaacRng>,
     host_services: Option<&'a mut HostServices>,
     host_callbacks: Option<&'a mut (dyn HostCallbacks + 'static)>,
+    console_sink: Option<&'a mut (dyn ConsoleSink + 'static)>,
     capabilities: CapabilitySet,
 }
 
@@ -218,6 +219,7 @@ impl<'a> HostContext<'a> {
             seeded_rng: None,
             host_services: None,
             host_callbacks: None,
+            console_sink: None,
             capabilities: CapabilitySet::all(),
         }
     }
@@ -225,6 +227,12 @@ impl<'a> HostContext<'a> {
     #[must_use]
     pub fn with_host_callbacks(mut self, callbacks: &'a mut (dyn HostCallbacks + 'static)) -> Self {
         self.host_callbacks = Some(callbacks);
+        self
+    }
+
+    #[must_use]
+    pub fn with_console_sink(mut self, sink: &'a mut (dyn ConsoleSink + 'static)) -> Self {
+        self.console_sink = Some(sink);
         self
     }
 
@@ -276,14 +284,20 @@ impl HostEnv for HostContext<'_> {
     }
 
     fn write_stdout(&mut self, text: &str) {
-        self.stdout.push_str(text);
+        if let Some(sink) = self.console_sink.as_deref_mut() {
+            sink.write_stdout(text);
+        } else {
+            self.stdout.push_str(text);
+        }
         if let Some(cb) = self.host_callbacks.as_deref_mut() {
             cb.write_stdout(text);
         }
     }
 
     fn write_stderr(&mut self, text: &str) {
-        if let Some(stderr) = self.stderr.as_deref_mut() {
+        if let Some(sink) = self.console_sink.as_deref_mut() {
+            sink.write_stderr(text);
+        } else if let Some(stderr) = self.stderr.as_deref_mut() {
             stderr.push_str(text);
         }
         if let Some(cb) = self.host_callbacks.as_deref_mut() {
