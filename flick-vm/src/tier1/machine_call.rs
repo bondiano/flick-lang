@@ -276,8 +276,10 @@ impl Machine<'_, '_> {
             }
             End::Global { id, dst } => {
                 let reg = self.pending.take().expect("global value");
-                let cached = self.dup_reg(&reg)?;
-                self.globals[id] = GlobalState::Ready(cached);
+                if !matches!(self.globals[id], GlobalState::Ready(_)) {
+                    let cached = self.dup_reg(&reg)?;
+                    self.globals[id] = GlobalState::Ready(cached);
+                }
                 if dst == usize::MAX {
                     self.top = Some(reg);
                 } else {

@@ -472,5 +472,58 @@ mod tests {
         assert!(check_migration_scheme(&valid, &int_ty(), &pair_ty, &[], built).is_ok());
         assert!(check_migration_scheme(&effectful, &int_ty(), &pair_ty, &[], built).is_err());
         assert!(check_migration_scheme(&wrong_ret, &int_ty(), &pair_ty, &[], built).is_err());
+
+        // Polymorphic pure identity `forall a. a -> a` is a valid pure migration for `Int -> Int`.
+        let poly_id = Type::Forall {
+            vars: vec![Binder {
+                name: "a".to_owned(),
+                kind: Kind::Type,
+            }],
+            constraints: Vec::new(),
+            body: Box::new(pure_fun(
+                Type::Var("a".to_owned()),
+                Type::Var("a".to_owned()),
+            )),
+        };
+        assert!(check_migration_scheme(&poly_id, &int_ty(), &int_ty(), &[], built).is_ok());
+
+        // Even an empty runtime effect row `Int ->{} Int` is rejected for pure migrations.
+        let rt_empty = rt_fun(int_ty(), Type::empty_row(), Type::empty_row(), int_ty());
+        assert!(check_migration_scheme(&rt_empty, &int_ty(), &int_ty(), &[], built).is_err());
+    }
+
+    #[test]
+    fn enforces_class_constraint_subsumption() {
+        let built = builtins();
+        let unconstrained = Type::Forall {
+            vars: vec![Binder {
+                name: "a".to_owned(),
+                kind: Kind::Type,
+            }],
+            constraints: Vec::new(),
+            body: Box::new(pure_fun(
+                Type::Var("a".to_owned()),
+                Type::Var("a".to_owned()),
+            )),
+        };
+        let eq_constrained = Type::Forall {
+            vars: vec![Binder {
+                name: "a".to_owned(),
+                kind: Kind::Type,
+            }],
+            constraints: vec![Type::app(
+                Type::con("Prelude", "Eq"),
+                Type::Var("a".to_owned()),
+            )],
+            body: Box::new(pure_fun(
+                Type::Var("a".to_owned()),
+                Type::Var("a".to_owned()),
+            )),
+        };
+
+        // Dropping a class constraint generalizes the scheme (accepted):
+        assert!(check_scheme_subsumes(&unconstrained, &eq_constrained, &[], built).is_ok());
+        // Adding a class constraint narrows the scheme (rejected):
+        assert!(check_scheme_subsumes(&eq_constrained, &unconstrained, &[], built).is_err());
     }
 }

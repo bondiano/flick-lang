@@ -14,6 +14,7 @@ use super::program::{SessionProgram, collect_block_codes};
 /// Staged replacement functions added to [`SessionProgram`] awaiting atomic commit.
 pub(crate) struct StagedProgramSwap {
     pub(crate) added_codes: Vec<CodeId>,
+    pub(crate) added_globals: Vec<Name>,
     pub(crate) new_initializers: BTreeMap<Name, CodeId>,
     pub(crate) temp_globals: Vec<Name>,
 }
@@ -86,8 +87,14 @@ impl SessionProgram {
         incoming: &Program,
         targets: &[Name],
     ) -> Result<StagedProgramSwap, HotSwapError> {
-        memory::validate_program(incoming).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+        let mut seen_targets = BTreeSet::new();
         for target in targets {
+            if !seen_targets.insert(target) {
+                return Err(HotSwapError::InvalidIr(format!(
+                    "duplicate swap target `{}.{}`",
+                    target.module, target.name
+                )));
+            }
             if !self.has_global(target) {
                 return Err(HotSwapError::UnknownBinding(target.clone()));
             }
@@ -95,13 +102,30 @@ impl SessionProgram {
                 return Err(HotSwapError::UnknownBinding(target.clone()));
             }
         }
+        let needs_merged_validation = self.prevalidate_incoming(incoming)?;
 
         let mut incoming_clean = incoming.clone();
-        // Keep globals list empty during code-only load so live globals are untouched.
+        // Keep globals list empty during code-only load so existing live globals stay untouched.
         let incoming_globals = mem::take(&mut incoming_clean.globals);
         let explicit_owners = infer_owners_from(&incoming_clean, &incoming_globals);
         let id_map = self.load_with_owners(&incoming_clean, Some(&explicit_owners));
         let added_codes: Vec<CodeId> = id_map.values().copied().collect();
+
+        // Stage any newly introduced helper or dictionary globals not yet in this session.
+        let mut added_globals = Vec::new();
+        for global in &incoming_globals {
+            if !self.has_global(&global.name) {
+                let mapped_init = id_map
+                    .get(&global.initializer)
+                    .copied()
+                    .unwrap_or(global.initializer);
+                self.push_temp_global(Global {
+                    name: global.name.clone(),
+                    initializer: mapped_init,
+                });
+                added_globals.push(global.name.clone());
+            }
+        }
 
         let mut new_initializers = BTreeMap::new();
         let mut temp_globals = Vec::new();
@@ -124,11 +148,17 @@ impl SessionProgram {
             temp_globals.push(temp_name);
         }
 
-        Ok(StagedProgramSwap {
+        let staged = StagedProgramSwap {
             added_codes,
+            added_globals,
             new_initializers,
             temp_globals,
-        })
+        };
+        if needs_merged_validation && let Err(err) = memory::validate_program(&self.program) {
+            self.rollback_staged_swap(&staged);
+            return Err(HotSwapError::InvalidIr(err.to_string()));
+        }
+        Ok(staged)
     }
 
     /// Atomically commits a [`StagedProgramSwap`]: updates each target global's
@@ -141,9 +171,10 @@ impl SessionProgram {
     }
 
     /// Rolls back a [`StagedProgramSwap`], removing every added function, span,
-    /// owner entry, and temporary global without affecting live state.
+    /// owner entry, added helper global, and temporary global without affecting live state.
     pub(crate) fn rollback_staged_swap(&mut self, staged: &StagedProgramSwap) {
         self.remove_temp_globals(&staged.temp_globals);
+        self.remove_temp_globals(&staged.added_globals);
         self.remove_added_codes(&staged.added_codes);
     }
 
@@ -156,13 +187,13 @@ impl SessionProgram {
         entry: &Name,
         tag: &str,
     ) -> Result<(Name, StagedTempProgram), HotSwapError> {
-        memory::validate_program(incoming).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
         let entry_init = incoming
             .globals
             .iter()
             .find(|g| &g.name == entry)
             .map(|g| g.initializer)
             .ok_or_else(|| HotSwapError::UnknownBinding(entry.clone()))?;
+        let needs_merged_validation = self.prevalidate_incoming(incoming)?;
 
         let mut code_only = incoming.clone();
         let incoming_globals = mem::take(&mut code_only.globals);
@@ -170,25 +201,78 @@ impl SessionProgram {
         let id_map = self.load_with_owners(&code_only, Some(&explicit_owners));
         let added_codes: Vec<CodeId> = id_map.values().copied().collect();
 
+        let mut added_globals = Vec::new();
+        for global in &incoming_globals {
+            if &global.name != entry && !self.has_global(&global.name) {
+                let mapped_init = id_map
+                    .get(&global.initializer)
+                    .copied()
+                    .unwrap_or(global.initializer);
+                self.push_temp_global(Global {
+                    name: global.name.clone(),
+                    initializer: mapped_init,
+                });
+                added_globals.push(global.name.clone());
+            }
+        }
+
         let mapped_entry_init = id_map.get(&entry_init).copied().unwrap_or(entry_init);
         let temp_name = Name::new("$hotswap_migrate", &format!("{tag}_{}", entry.name));
         self.push_temp_global(Global {
             name: temp_name.clone(),
             initializer: mapped_entry_init,
         });
-        Ok((
-            temp_name.clone(),
-            StagedTempProgram {
-                added_codes,
-                added_globals: vec![temp_name],
-            },
-        ))
+        added_globals.push(temp_name.clone());
+
+        let staged = StagedTempProgram {
+            added_codes,
+            added_globals,
+        };
+        if needs_merged_validation && let Err(err) = memory::validate_program(&self.program) {
+            self.cleanup_temp_program(&staged, &BTreeSet::new());
+            return Err(HotSwapError::InvalidIr(err.to_string()));
+        }
+        Ok((temp_name, staged))
     }
 
-    /// Removes temporary functions and globals added by [`Self::stage_temp_program`].
-    pub(crate) fn cleanup_temp_program(&mut self, staged: &StagedTempProgram) {
+    /// Removes temporary globals added by [`Self::stage_temp_program`], reclaiming
+    /// unreferenced temporary codes while retiring any code still pinned on the heap.
+    pub(crate) fn cleanup_temp_program(
+        &mut self,
+        staged: &StagedTempProgram,
+        pinned_codes: &BTreeSet<CodeId>,
+    ) {
         self.remove_temp_globals(&staged.added_globals);
-        self.remove_added_codes(&staged.added_codes);
+        let mut removable = Vec::new();
+        let mut retire_later = Vec::new();
+        for &id in &staged.added_codes {
+            if pinned_codes.contains(&id) {
+                retire_later.push(id);
+            } else {
+                removable.push(id);
+            }
+        }
+        self.remove_added_codes(&removable);
+        if !retire_later.is_empty() {
+            self.retired_codes
+                .entry("$hotswap_migrate".to_owned())
+                .or_default()
+                .extend(retire_later);
+        }
+    }
+
+    fn prevalidate_incoming(&self, incoming: &Program) -> Result<bool, HotSwapError> {
+        match memory::validate_program(incoming) {
+            Ok(()) => Ok(false),
+            Err(memory::Error::InCode { error, .. }) if matches!(error.as_ref(), memory::Error::UnknownGlobal(name) if self.has_global(name)) =>
+            {
+                for func in incoming.functions.values() {
+                    memory::validate(func).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+                }
+                Ok(true)
+            }
+            Err(err) => Err(HotSwapError::InvalidIr(err.to_string())),
+        }
     }
 
     fn push_temp_global(&mut self, global: Global) {
@@ -252,9 +336,14 @@ impl SessionProgram {
     }
 }
 
-/// Verifies that a migration `Program` contains no disallowed side effects
-/// (effect `Perform`, `ForeignCall`, `RefSet`/`RefModify`, or host service ops).
-pub(crate) fn check_migration_purity(program: &Program, entry: &Name) -> Result<(), String> {
+/// Verifies that a migration `Program` (and any session globals it calls
+/// transitively) contains no disallowed side effects: `Perform`, `ForeignCall`,
+/// `Ref` creation/mutation, `LazyForce`, host/IO/CLI/async/layer/scope/arena ops.
+pub(crate) fn check_migration_purity(
+    program: &Program,
+    entry: &Name,
+    session_program: &Program,
+) -> Result<(), String> {
     let Some(init) = program
         .globals
         .iter()
@@ -266,19 +355,42 @@ pub(crate) fn check_migration_purity(program: &Program, entry: &Name) -> Result<
             entry.module, entry.name
         ));
     };
-    let mut visited = BTreeSet::new();
-    let mut work = vec![init];
-    while let Some(code) = work.pop() {
-        if !visited.insert(code) {
+    let mig_globals: BTreeMap<&Name, CodeId> = program
+        .globals
+        .iter()
+        .map(|g| (&g.name, g.initializer))
+        .collect();
+    let sess_globals: BTreeMap<&Name, CodeId> = session_program
+        .globals
+        .iter()
+        .map(|g| (&g.name, g.initializer))
+        .collect();
+
+    let mut visited: BTreeSet<(bool, CodeId)> = BTreeSet::new();
+    let mut work: Vec<(bool, CodeId)> = vec![(true, init)];
+    while let Some((in_mig, code)) = work.pop() {
+        if !visited.insert((in_mig, code)) {
             continue;
         }
-        let Some(func) = program.functions.get(&code) else {
+        let owner_prog = if in_mig { program } else { session_program };
+        let Some(func) = owner_prog.functions.get(&code) else {
             continue;
         };
         check_block_purity(&func.body)?;
         let mut refs = BTreeSet::new();
         collect_block_codes(&func.body, &mut refs);
-        work.extend(refs);
+        for target in refs {
+            work.push((in_mig, target));
+        }
+        let mut globals = BTreeSet::new();
+        collect_block_global_names(&func.body, &mut globals);
+        for gname in globals {
+            if in_mig && let Some(&gid) = mig_globals.get(&gname) {
+                work.push((true, gid));
+            } else if let Some(&gid) = sess_globals.get(&gname) {
+                work.push((false, gid));
+            }
+        }
     }
     Ok(())
 }
@@ -302,9 +414,34 @@ fn check_block_purity(block: &Block) -> Result<(), String> {
                 Intrinsic::RefSet | Intrinsic::RefModify | Intrinsic::RefMake => {
                     return Err("migration cannot mutate Ref cells".to_owned());
                 }
-                Intrinsic::Host(_) | Intrinsic::HostService(_) | Intrinsic::PrintLine => {
+                Intrinsic::LazyForce => {
+                    return Err("migration cannot force lazy thunks".to_owned());
+                }
+                Intrinsic::Host(_)
+                | Intrinsic::HostService(_)
+                | Intrinsic::PrintLine
+                | Intrinsic::Cli(_) => {
                     return Err(format!(
                         "migration cannot invoke host/IO intrinsic `{kind:?}`"
+                    ));
+                }
+                Intrinsic::Async(_)
+                | Intrinsic::Layer(_)
+                | Intrinsic::LayerRun
+                | Intrinsic::LayerSucceed
+                | Intrinsic::LayerMerge
+                | Intrinsic::ArenaMake
+                | Intrinsic::ArenaAlloc
+                | Intrinsic::ScopeRun
+                | Intrinsic::ScopeCurrent
+                | Intrinsic::ScopeAddFinalizer
+                | Intrinsic::ScopeAddFinalizerExit
+                | Intrinsic::ScopeAddClose
+                | Intrinsic::AcquireRelease
+                | Intrinsic::Bracket
+                | Intrinsic::Uninterruptible => {
+                    return Err(format!(
+                        "migration cannot invoke runtime/effect intrinsic `{kind:?}`"
                     ));
                 }
                 _ => {}

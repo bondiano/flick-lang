@@ -146,6 +146,10 @@ impl VmSession {
                 | EvalOutcome::Fault { .. }
         ) {
             self.rollback_module(&entry.module);
+            self.tier1_cache.retain(|(cached_entry, _), cached| {
+                cached_entry.module != entry.module
+                    && !cached.deps.iter().any(|d| d.module == entry.module)
+            });
         }
         outcome
     }
@@ -335,10 +339,14 @@ impl VmSession {
         root: Option<&Name>,
     ) -> Result<Arc<Prepared>, HotSwapError> {
         let key = (entry.clone(), root.cloned());
-        if let Some(cached) = self.tier1_cache.get(&key) {
+        let extra_codes = self.all_pinned_codes();
+        if let Some(cached) = self.tier1_cache.get(&key)
+            && extra_codes
+                .iter()
+                .all(|code| cached.image.code_indices.contains_key(code))
+        {
             return Ok(Arc::clone(&cached.image));
         }
-        let extra_codes = self.all_pinned_codes();
         let prepared = prepare_verified_tier1(self.program.program(), entry, root, &extra_codes)?;
         let deps: BTreeSet<Name> = prepared.global_names.iter().cloned().collect();
         let arc = Arc::new(prepared);
