@@ -232,6 +232,55 @@ fn assert_outcome_matches_oracle(
 }
 
 #[test]
+fn hot_swap_vm_tier0_and_tier1_match_model_oracle_on_duplicate_cell_batch_rollback() {
+    use flick_model::hotswap::{CellMigration, MigrationBatch, MigrationKind};
+    use flick_model::syntax::{Lit, Path, Term};
+    use flick_model::types::Type as ModelType;
+
+    GEN.with(|(decls, program)| {
+        let mut scenario = generate_session(&[1, 2, 3, 4]);
+        let counter = Path::new("Hot", "counter");
+        let int_ty = ModelType::con("Prelude", "Int");
+        let id_fn = Term::lam("n", Term::Var("n".into()));
+        scenario.actions = vec![
+            SessionAction::Step { steps: 10 },
+            SessionAction::Migrate {
+                batch: MigrationBatch {
+                    migrations: vec![
+                        CellMigration {
+                            cell: counter.clone(),
+                            old_ty: int_ty.clone(),
+                            new_ty: int_ty.clone(),
+                            migrate_fn: id_fn.clone(),
+                        },
+                        CellMigration {
+                            cell: counter.clone(),
+                            old_ty: int_ty.clone(),
+                            new_ty: int_ty,
+                            migrate_fn: id_fn,
+                        },
+                    ],
+                    fuel: 500,
+                },
+                kind: MigrationKind::PartialBatchFailure,
+            },
+            SessionAction::ReadState { cell: counter },
+            SessionAction::Call {
+                expr: Term::app(
+                    Term::Global(Path::new("Hot", "compute")),
+                    Term::Lit(Lit::Int(10)),
+                ),
+                expected_ty: ModelType::con("Prelude", "Int"),
+            },
+        ];
+        let oracle = run_session_oracle(decls, program, &scenario)
+            .expect("oracle must roll back duplicate-cell batch cleanly");
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier0);
+        replay_on_vm(&scenario, &oracle, ExecutionTier::Tier1);
+    });
+}
+
+#[test]
 fn hot_swap_vm_tier0_and_tier1_match_model_oracle_across_deterministic_seeds() {
     GEN.with(|(decls, program)| {
         for seed in 0u32..48 {

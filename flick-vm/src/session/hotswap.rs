@@ -160,7 +160,7 @@ impl VmSession {
                 Err(err) => {
                     self.drop_staged_migrations(staged_migrations);
                     if let Some(staged) = &staged_swap {
-                        self.program.rollback_staged_swap(staged);
+                        self.rollback_staged_swap_and_globals(staged);
                     }
                     return Err(err);
                 }
@@ -170,21 +170,18 @@ impl VmSession {
         };
 
         // Phase 6: Stage extended Tier-1 Prepared images for paused Tier-1 tasks.
-        let staged_tier1_extensions = if let Some(staged) = &staged_swap {
-            match self.stage_tier1_task_extensions(staged, &target_names) {
+        let staged_tier1_extensions =
+            match self.stage_tier1_task_extensions(staged_swap.as_ref(), &target_names) {
                 Ok(exts) => exts,
                 Err(err) => {
                     self.drop_staged_swap_values(staged_swap_values);
                     self.drop_staged_migrations(staged_migrations);
                     if let Some(staged) = &staged_swap {
-                        self.program.rollback_staged_swap(staged);
+                        self.rollback_staged_swap_and_globals(staged);
                     }
                     return Err(err);
                 }
-            }
-        } else {
-            Vec::new()
-        };
+            };
 
         // Phase 7: ATOMIC COMMIT.
         if let Some(staged) = &staged_swap {
@@ -379,19 +376,29 @@ impl VmSession {
 
     fn stage_tier1_task_extensions(
         &self,
-        staged: &StagedProgramSwap,
+        staged: Option<&StagedProgramSwap>,
         target_names: &[Name],
     ) -> Result<Vec<(super::StepTaskId, Prepared)>, HotSwapError> {
+        let extra_codes = self.all_pinned_codes();
+        let has_t1 = self.step_tasks.values().any(|task| {
+            matches!(task, SuspendedTask::Tier1(t1) if staged.is_some() || t1.needs_code_extension(&extra_codes))
+        });
+        if !has_t1 {
+            return Ok(Vec::new());
+        }
         let mut candidate_program = self.program.program().clone();
-        for global in &mut candidate_program.globals {
-            if let Some(&new_init) = staged.new_initializers.get(&global.name) {
-                global.initializer = new_init;
+        if let Some(staged) = staged {
+            for global in &mut candidate_program.globals {
+                if let Some(&new_init) = staged.new_initializers.get(&global.name) {
+                    global.initializer = new_init;
+                }
             }
         }
-        let extra_codes = self.all_pinned_codes();
         let mut extensions = Vec::new();
         for (&task_id, task) in &self.step_tasks {
-            if let SuspendedTask::Tier1(t1) = task {
+            if let SuspendedTask::Tier1(t1) = task
+                && (staged.is_some() || t1.needs_code_extension(&extra_codes))
+            {
                 let ext = t1
                     .stage_hot_swap(&candidate_program, target_names, &extra_codes)
                     .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
@@ -399,6 +406,15 @@ impl VmSession {
             }
         }
         Ok(extensions)
+    }
+
+    fn rollback_staged_swap_and_globals(&mut self, staged: &StagedProgramSwap) {
+        for gname in &staged.added_globals {
+            if let Some(val) = self.persistent.globals.remove(gname) {
+                let _ = self.heap.drop_value(val);
+            }
+        }
+        self.program.rollback_staged_swap(staged);
     }
 
     fn initialize_staged_swaps(

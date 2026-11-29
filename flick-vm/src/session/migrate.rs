@@ -1,6 +1,7 @@
 //! Declared state-cell registry and atomic pure `Old -> New` migration staging
 //! on [`super::VmSession`].
 
+use std::collections::BTreeSet;
 use std::slice;
 
 use flick_core::iface::Interface;
@@ -97,7 +98,14 @@ impl VmSession {
         interfaces: &[Interface],
         built: &[Interface],
     ) -> Result<(), HotSwapError> {
+        let mut seen_cells = BTreeSet::new();
         for mig in &batch.migrations {
+            if !seen_cells.insert(&mig.cell) {
+                return Err(HotSwapError::MigrationFailed {
+                    cell: mig.cell.clone(),
+                    reason: "duplicate state cell in migration batch".to_owned(),
+                });
+            }
             let Some(rec) = self.state_cells.get(&mig.cell) else {
                 return Err(HotSwapError::UnknownStateCell(mig.cell.clone()));
             };
@@ -135,7 +143,11 @@ impl VmSession {
                     other => HotSwapError::InvalidIr(other.to_string()),
                 });
             }
-            if let Err(reason) = check_migration_purity(&mig.migrate_program, &mig.migrate_entry) {
+            if let Err(reason) = check_migration_purity(
+                &mig.migrate_program,
+                &mig.migrate_entry,
+                self.program.program(),
+            ) {
                 return Err(HotSwapError::MigrationFailed {
                     cell: mig.cell.clone(),
                     reason,
@@ -276,10 +288,13 @@ impl VmSession {
             self.host_mode,
             sandbox,
         );
-        if let Some(cached) = self.persistent.globals.remove(&temp_entry) {
-            let _ = self.heap.drop_value(cached);
+        for gname in &temp_prog.added_globals {
+            if let Some(cached) = self.persistent.globals.remove(gname) {
+                let _ = self.heap.drop_value(cached);
+            }
         }
-        self.program.cleanup_temp_program(&temp_prog);
+        let pinned = self.all_pinned_codes();
+        self.program.cleanup_temp_program(&temp_prog, &pinned);
         match report.outcome {
             ProgramOutcome::Returned(val) => Ok(val),
             other => Err(HotSwapError::MigrationFailed {

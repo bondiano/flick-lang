@@ -54,6 +54,7 @@ mod prepare_ops_data;
 mod prepare_ops_handlers;
 pub(crate) mod session;
 pub(crate) mod stepper;
+mod stepper_pins;
 mod stepper_state;
 mod test_runner;
 

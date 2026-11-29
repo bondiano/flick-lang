@@ -18,11 +18,21 @@ use crate::tier0::{
 
 use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
 use super::machine_fibers::FiberOutcome;
-use super::machine_generators::GeneratorRun;
 use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
 use super::opcode::{PrepareError, Prepared};
 use super::session::{extend_prepared, load_persistent_into_machine, save_persistent_from_machine};
+use super::stepper_pins::collect_pinned_codes;
 use super::stepper_state::Tier1State;
+
+fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
+    machine
+        .globals
+        .iter()
+        .enumerate()
+        .filter(|(_, state)| matches!(state, GlobalState::Initializing))
+        .map(|(idx, _)| machine.image.global_names[idx].clone())
+        .collect()
+}
 
 /// Result of advancing a [`SuspendedTier1`] execution by up to `max_steps`.
 #[derive(Debug)]
@@ -41,6 +51,7 @@ pub(super) enum StepLoopExit {
 pub(crate) struct SuspendedTier1 {
     image: Prepared,
     execution: usize,
+    initializing_globals: Vec<Name>,
     state: Tier1State,
 }
 
@@ -60,7 +71,7 @@ impl SuspendedTier1 {
             .iter()
             .position(|n| n == entry)
             .ok_or_else(|| Error::UnknownGlobal(entry.clone()))?;
-        let state = {
+        let (state, initializing_globals) = {
             let mut machine =
                 Machine::new(heap, &image, Vec::new(), fuel, host_mode, Vec::new(), false);
             machine.execution = execution;
@@ -70,12 +81,14 @@ impl SuspendedTier1 {
                 let _ = machine.cleanup();
                 return Err(err);
             }
+            let init_globals = take_initializing_globals(&machine);
             save_persistent_from_machine(&mut machine, persistent);
-            Tier1State::from_machine(&mut machine)
+            (Tier1State::from_machine(&mut machine), init_globals)
         };
         Ok(Self {
             image,
             execution,
+            initializing_globals,
             state,
         })
     }
@@ -101,9 +114,17 @@ impl SuspendedTier1 {
         machine.execution = self.execution;
         state.restore(&mut machine);
         load_persistent_into_machine(&mut machine, persistent);
+        for name in mem::take(&mut self.initializing_globals) {
+            if let Some(idx) = image.global_names.iter().position(|n| n == &name)
+                && matches!(machine.globals[idx], GlobalState::Empty)
+            {
+                machine.globals[idx] = GlobalState::Initializing;
+            }
+        }
         let res = machine.run_steps(max_steps);
         match res {
             Ok(StepLoopExit::Paused(steps_taken)) => {
+                self.initializing_globals = take_initializing_globals(&machine);
                 save_persistent_from_machine(&mut machine, persistent);
                 state.capture(&mut machine);
                 Tier1StepResult::Running { steps_taken }
@@ -138,6 +159,14 @@ impl SuspendedTier1 {
         }
     }
 
+    /// Returns `true` when any live `CodeId` in `extra_codes` is not yet compiled
+    /// into this task's [`Prepared`] image.
+    pub(crate) fn needs_code_extension(&self, extra_codes: &BTreeSet<CodeId>) -> bool {
+        extra_codes
+            .iter()
+            .any(|code| !self.image.code_indices.contains_key(code))
+    }
+
     /// Prepares a candidate extended [`Prepared`] image for a hot swap without
     /// mutating this task yet, so commit stays atomic.
     pub(crate) fn stage_hot_swap(
@@ -151,46 +180,20 @@ impl SuspendedTier1 {
         Ok(candidate)
     }
 
-    /// Commits a pre-verified extended [`Prepared`] image onto this paused task.
+    /// Commits a pre-verified extended [`Prepared`] image onto this paused task
+    /// and invalidates its per-task effect-handler lookup cache.
     pub(crate) fn commit_hot_swap(&mut self, extended: Prepared) {
         self.image = extended;
+        self.state.handler_cache.clear();
+        self.state.handler_epoch = self.state.next_handler_epoch;
+        self.state.next_handler_epoch = self.state.next_handler_epoch.wrapping_add(1);
     }
 
-    /// Returns all IR `CodeId`s currently pinned by suspended frames,
-    /// continuations, or generators so retirement never reclaims active code.
+    /// Returns all IR `CodeId`s currently pinned by suspended frames, unboxed
+    /// static closures, handlers, continuations, generators, scopes, or parked
+    /// fibers so retirement never reclaims active code.
     pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
-        let mut out = BTreeSet::new();
-        for frame in &self.state.frames {
-            if let Some(&ir) = self.image.ir_codes.get(frame.code) {
-                out.insert(ir);
-            }
-        }
-        for seg in self.state.segments.values() {
-            for frame in &seg.frames.frames {
-                if let Some(&ir) = self.image.ir_codes.get(frame.code) {
-                    out.insert(ir);
-                }
-            }
-        }
-        for slot in self.state.continuations.values() {
-            if let Some(captured) = &slot.continuation {
-                for frame in &captured.frames.frames {
-                    if let Some(&ir) = self.image.ir_codes.get(frame.code) {
-                        out.insert(ir);
-                    }
-                }
-            }
-        }
-        for gen_slot in self.state.generators.values() {
-            if let GeneratorRun::Suspended { frames, .. } = &gen_slot.run {
-                for frame in &frames.frames {
-                    if let Some(&ir) = self.image.ir_codes.get(frame.code) {
-                        out.insert(ir);
-                    }
-                }
-            }
-        }
-        out
+        collect_pinned_codes(&self.image, &self.state)
     }
 
     /// Aborts this suspended computation and releases all owned heap roots.

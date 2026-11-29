@@ -969,15 +969,20 @@ migrations on `VmSession` across both tier 0 and tier 1:
   are refused atomically with `HotSwapError::Incompatible` listing every
   transitively dependent `(module, binding)` pair.
 - **Two-version execution and invalidation**: swapping updates global cells at
-  safe points while active frames and pre-swap closures finish on their old
-  code. Replacement bytecode is verified before commit, cached fused tier-1
-  bytecode is invalidated for all affected bindings, and pluggable
+  safe points while active frames, running handlers, parked fibers, and pre-swap
+  closures finish on their old code (with full `CodeId` pinning including
+  unboxed tier-1 static closures). Replacement bytecode is verified before
+  commit, cached fused tier-1 bytecode, dictionary pools, newly introduced
+  helper globals, and per-task effect-handler caches are invalidated or
+  extended monotonically for all affected bindings, and pluggable
   `RegionInvalidator` hooks receive the same invalidation set (native-region
   invalidation awaits native-region compilation in `#982`/`#983`).
 - **Atomic state migrations**: `declare_state_cell`, `migrate_state_cells`, and
-  `swap_with_migration` run pure `Old -> New` migration functions under pure
-  capabilities and bounded fuel/resource limits, preserving two-version `Ref`
-  cells on commit and rolling back atomically with zero heap leaks on failure.
+  `swap_with_migration` run pure `Old -> New` migration functions over declared
+  `Ref` or direct-value state cells under pure capabilities, transitive purity
+  checking across session globals, duplicate-cell batch rejection, and bounded
+  fuel/resource limits, preserving two-version `Ref` cells on commit and rolling
+  back atomically with zero heap leaks on failure.
 
 Existing Flick sources require no changes.
 
