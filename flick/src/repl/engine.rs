@@ -92,7 +92,22 @@ pub trait ReplEngine {
     /// Updates the per-phrase evaluation timeout (`None` disables timeouts).
     fn set_timeout(&mut self, _timeout: Option<Duration>) {}
 
-    /// Optional diagnostic detail for the most recent [`EngineResponse::Interrupted`].
+    /// Reports the currently active backend name (`:backend` with no arguments).
+    #[allow(clippy::unnecessary_literal_bound)]
+    fn backend_name(&self) -> &str {
+        "vm"
+    }
+
+    /// Switches the active execution backend (`:backend <name>`).
+    fn switch_backend(&mut self, name: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("switching to backend `{name}` is not supported by this REPL host"),
+        }
+    }
+
+    /// Optional diagnostic detail for the most recent [`EngineResponse::Interrupted`]
+    /// (for example, when an unresponsive runner was killed after its grace period).
     fn interrupt_note(&self) -> Option<&str> {
         None
     }

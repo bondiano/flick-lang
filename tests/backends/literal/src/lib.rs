@@ -10,6 +10,7 @@ mod launches;
 mod layout_specialize;
 mod options;
 mod packages;
+pub mod session;
 mod steps;
 mod tests;
 mod typed_ir;

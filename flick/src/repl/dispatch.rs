@@ -103,7 +103,7 @@ where
             stderr,
             interrupt,
         ),
-        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" => {
+        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
         other => {
@@ -206,6 +206,15 @@ where
             writeln!(stderr, "usage: :kill <job-id>")?;
             Ok(record_error(state))
         }
+        ":backend" => {
+            if rest.is_empty() {
+                writeln!(stdout, "{}", engine.backend_name())?;
+                stdout.flush()?;
+                return Ok(DispatchOutcome::Continue);
+            }
+            let outcome = engine.switch_backend(rest);
+            finish_response(outcome, None, state, stdout, stderr)
+        }
         _ => Ok(DispatchOutcome::Continue),
     }
 }
@@ -226,6 +235,7 @@ fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :bg <expr>       run a task in the background\n  \
          :jobs            list background jobs\n  \
          :kill <n>        stop background job <n> with finalization\n  \
+         :backend [name]  show or switch the active REPL execution backend\n  \
          :output          show full stdout buffered from the last truncated phrase\n  \
          :paste           read raw lines until Ctrl-D or `:end` and evaluate together\n  \
          :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`\n  \

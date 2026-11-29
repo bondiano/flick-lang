@@ -522,6 +522,64 @@ failures carry the backend id, version and digest in a `P013` diagnostic;
 guest diagnostics are subject to the same source-span validation as native
 results.
 
+## Optional REPL session interface
+
+Backends that support interactive REPL execution may additionally export
+`flick:backend/session@0.1.0` via `world repl-session` alongside `world backend`
+within the same `0.1.0` package version. The host probes the component's actual
+exports dynamically (`WasmBackend`); components that implement only
+`world backend` report `SessionCapability::None`, are rejected cleanly by
+`:backend <name>` in `flick repl`, and continue building unchanged.
+
+The `session` interface defines three pure guest operations (with `inputs.read`
+remaining the only host import):
+
+- `capability() -> session-capability` (`live`, `replay`, or `none`).
+- `open(config: session-config) -> result<session-plan, list<diagnostic>>`:
+  returns the launcher plan (`command`, `args`, `env`, `protocol-version`, and
+  optional relative `bootstrap` artifacts) materialized in a host-managed
+  temporary session directory.
+- `emit-phrase(request: phrase-request) -> result<phrase-output, list<diagnostic>>`:
+  receives portable `flick_ir::Program` CBOR and earlier committed phrase
+  interfaces (`prior-phrases`), emitting incremental chunk artifacts (`live`) or
+  a whole-session program (`replay`). The host validates all output paths and
+  verifies determinism by repeating `emit-phrase` and rejecting non-identical
+  outputs (`Failure::Unstable`).
+
+### Framed CBOR stdio launcher protocol
+
+The host spawns the runner from `session-plan` with `current_dir` set to the
+session directory and exchanges length-prefixed CBOR frames (4-byte big-endian
+`u32` length `1..=64 MiB` followed by RFC 8949 CBOR payload) over stdin/stdout
+(`flick_backend::session::protocol`, current `PROTOCOL_VERSION = 1`):
+
+- **Host -> Runner:** `hello` (`protocol_version`, `mode`), `load`
+  (`phrase_id`, `module`, relative `path`), `eval` (`phrase_id`, `module`,
+  `entry`, `is_task`, `show_entry`, `expected_type` with optional recursive
+  `ValueShape`, `limits`, optional `action`), `interrupt`, `ping`, `shutdown`.
+- **Runner -> Host:** `ready` (`protocol_version`), `loaded`, `result`
+  (`outcome`: typed `WireValue` matching `flick_core::repl::PrintableValue`
+  including `<function>` and opaque `<TypeName>` handles, `declaration`,
+  `typed_error`, `unhandled_effect`, or `fault`; plus captured `stdout`/`stderr`
+  and `elapsed_ms`), `pong`, `interrupted` (`finalized` flag + captured output),
+  `error`.
+
+Any protocol-version mismatch (either in `session-plan.protocol-version` or in
+the runner's `ready` frame) terminates startup immediately with an error naming
+both host and runner versions. During evaluation, host `SIGINT` / Ctrl-C relays
+an `interrupt` frame to the runner; if the runner does not respond within the
+host grace period, the host kills the child process and returns control to the
+REPL prompt.
+
+The official `flick/js` component implements `flick:backend/session@0.1.0` with
+`SessionCapability::Live`, launching a persistent Node.js (`--enable-source-maps`)
+runner on `@flick-lang/runtime/rt/repl_session` that dynamically imports
+incremental ES module phrase chunks (`Repl/P<n>_c<seq>.js` with V3 source maps
+pointing to `<repl:N>`), runs `let!` bindings once into live ESM bindings,
+handles `:handle` and `:provide`, and relays `interrupt` to the active `rt`
+fiber so `Scope` finalizers execute cleanly. `flick/go` and `flick/lua` do not
+export `session` yet and continue reporting `SessionCapability::None`.
+
 ## Contract checks
 
 Run `cargo test -p flick-backend` and `just wasm-backends`. The latter builds

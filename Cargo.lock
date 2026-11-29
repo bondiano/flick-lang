@@ -724,6 +724,7 @@ dependencies = [
  "flick-ir",
  "flick-model",
  "flick-plugin",
+ "flick-test-backend",
  "flick-test-support",
  "flick-vm",
  "flick-wasm",
@@ -1020,9 +1021,11 @@ dependencies = [
 name = "flick-test-backend"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "flick-backend",
  "flick-backend-support",
  "flick-ir",
+ "serde",
  "serde_json",
 ]
 

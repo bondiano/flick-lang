@@ -5,6 +5,8 @@ mod common;
 mod modes;
 #[path = "component_host/preparation.rs"]
 mod preparation;
+#[path = "component_host/session.rs"]
+mod session;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;

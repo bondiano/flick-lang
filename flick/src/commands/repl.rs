@@ -1,76 +1,32 @@
 //! `flick repl`: interactive REPL session driven by a backend-neutral [`ReplEngine`].
 
-#[cfg(feature = "vm")]
-use std::io;
+use std::env;
+use std::io::{self, IsTerminal as _};
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
+use signal_hook::consts::SIGINT;
+use signal_hook::flag;
 
-#[cfg(feature = "vm")]
-use crate::args::Color;
-use crate::args::{GlobalArguments, ReplArguments};
-#[cfg(feature = "vm")]
-use crate::repl::{self, vm_engine::VmReplEngine};
+use crate::args::{Color, GlobalArguments, ReplArguments};
+use crate::repl::LoopOptions;
+use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+use crate::repl::output::current_terminal_width;
+use crate::repl::{self};
 use crate::report;
 use crate::vm;
 
+const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Runs `flick repl`.
 pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
-    if let Some(target) = options.target.as_deref()
-        && target != "vm"
-    {
-        let diag = Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            format!(
-                "`flick repl --target {target}` is not supported yet; use `--target vm` (default)"
-            ),
-        );
-        report::render(global, &SourceMap::default(), &[diag]);
-        return ExitCode::from(2);
-    }
-
-    #[cfg(not(feature = "vm"))]
-    {
-        let _ = options;
-        let diag = vm::disabled_diagnostic();
-        report::render(global, &SourceMap::default(), &[diag]);
-        ExitCode::from(2)
-    }
-
-    #[cfg(feature = "vm")]
-    {
-        run_vm_repl(options, global)
-    }
-}
-
-#[cfg(feature = "vm")]
-fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
-    use std::env;
-    use std::io::IsTerminal as _;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::time::Duration;
-
-    use flick_core::repl::PrintOptions;
-    use signal_hook::consts::SIGINT;
-    use signal_hook::flag;
-
-    use crate::repl::LoopOptions;
-    use crate::repl::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
-    use crate::repl::worker::SessionWorker;
-
-    const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
-
-    if let Some(code) = check_repl_tier(options, global) {
-        return code;
-    }
-
-    let interrupt = Arc::new(AtomicBool::new(false));
-    let _ = flag::register(SIGINT, Arc::clone(&interrupt));
-
+    let target = options.target.as_deref().unwrap_or("vm");
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
     let interactive = !eval_mode && stdin.is_terminal();
@@ -80,11 +36,29 @@ fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     let print_options = PrintOptions::plain()
         .with_width(current_terminal_width())
         .with_color(color);
-    let mut worker = SessionWorker::new(
-        move || VmReplEngine::with_print_options(print_options),
-        print_options,
-        DEFAULT_MAX_VALUE_BYTES,
-    );
+
+    let mut engine = if target == "vm" {
+        match start_vm_engine(options, global, print_options) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        }
+    } else {
+        match resolve_cli_backend(target, print_options) {
+            Ok(backend_engine) => SwitchingReplEngine::new_backend(
+                backend_engine,
+                print_options,
+                Box::new(resolve_cli_backend),
+            ),
+            Err(message) => {
+                let diag = Diagnostic::new(codes::P012, Severity::Error, message);
+                report::render(global, &SourceMap::default(), &[diag]);
+                return ExitCode::from(2);
+            }
+        }
+    };
+
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let _ = flag::register(SIGINT, Arc::clone(&interrupt));
 
     if eval_mode {
         let loop_opts = LoopOptions {
@@ -94,7 +68,7 @@ fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
             timeout: Some(DEFAULT_EVAL_TIMEOUT),
         };
         return finish_repl_summary(repl::run_eval_phrases(
-            &mut worker,
+            &mut engine,
             &options.eval,
             &mut stdout,
             &mut stderr,
@@ -117,7 +91,7 @@ fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
             color,
         };
         return match repl::editor::run_interactive_loop(
-            &mut worker,
+            &mut engine,
             &mut stdout,
             &mut stderr,
             &interrupt,
@@ -138,7 +112,7 @@ fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         timeout: None,
     };
     finish_repl_summary(repl::run_loop(
-        &mut worker,
+        &mut engine,
         stdin.lock(),
         &mut stdout,
         &mut stderr,
@@ -147,30 +121,45 @@ fn run_vm_repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     ))
 }
 
-#[cfg(feature = "vm")]
-fn check_repl_tier(options: &ReplArguments, global: &GlobalArguments) -> Option<ExitCode> {
-    match vm::resolve_tier(options.vm_tier.as_deref().or(Some("0")), None) {
-        Ok(vm::VmTier::Tier0) => None,
-        Ok(vm::VmTier::Tier1) => {
-            let diag = Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                "`flick repl --vm-tier 1` is not supported yet; use `--vm-tier 0`",
-            );
-            report::render(global, &SourceMap::default(), &[diag]);
-            Some(ExitCode::from(2))
+fn start_vm_engine(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    print_options: PrintOptions,
+) -> Result<SwitchingReplEngine, ExitCode> {
+    #[cfg(not(feature = "vm"))]
+    {
+        let _ = (options, print_options);
+        let diag = vm::disabled_diagnostic();
+        report::render(global, &SourceMap::default(), &[diag]);
+        Err(ExitCode::from(2))
+    }
+
+    #[cfg(feature = "vm")]
+    {
+        match vm::resolve_tier(options.vm_tier.as_deref().or(Some("0")), None) {
+            Ok(vm::VmTier::Tier0) => {}
+            Ok(vm::VmTier::Tier1) => {
+                let diag = Diagnostic::new(
+                    codes::P012,
+                    Severity::Error,
+                    "`flick repl --vm-tier 1` is not supported yet; use `--vm-tier 0`",
+                );
+                report::render(global, &SourceMap::default(), &[diag]);
+                return Err(ExitCode::from(2));
+            }
+            Err(diagnostics) => {
+                report::render(global, &SourceMap::default(), &diagnostics);
+                return Err(report::exit_code(&diagnostics));
+            }
         }
-        Err(diagnostics) => {
-            report::render(global, &SourceMap::default(), &diagnostics);
-            Some(report::exit_code(&diagnostics))
-        }
+        Ok(SwitchingReplEngine::new_vm(
+            print_options,
+            Box::new(resolve_cli_backend),
+        ))
     }
 }
 
-#[cfg(feature = "vm")]
 fn resolve_repl_color(color: Color, interactive: bool, stdout_tty: bool) -> bool {
-    use std::env;
-
     match color {
         Color::Always => true,
         Color::Never => false,
@@ -183,7 +172,6 @@ fn resolve_repl_color(color: Color, interactive: bool, stdout_tty: bool) -> bool
     }
 }
 
-#[cfg(feature = "vm")]
 fn finish_repl_summary(outcome: io::Result<repl::RunSummary>) -> ExitCode {
     match outcome {
         Ok(summary) if summary.had_error => ExitCode::from(1),

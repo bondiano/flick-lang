@@ -54,6 +54,8 @@ use crate::sources::FsHost;
 #[cfg(feature = "wasm-backends")]
 use flick_backend::BackendPin;
 #[cfg(feature = "wasm-backends")]
+use flick_backend::host::WasmBackend;
+#[cfg(feature = "wasm-backends")]
 use flick_backend::host::runtime::Cancellation;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "wasm-backends")]
@@ -207,6 +209,11 @@ impl Selected {
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => Some(package.pin()),
         }
+    }
+
+    #[cfg(feature = "wasm-backends")]
+    pub(crate) fn wasm_backend(&self) -> Option<Arc<WasmBackend>> {
+        self.pin().and_then(|pin| runtimes::find(&pin))
     }
 
     pub(crate) fn run_paths(&self, files: &[Artifact]) -> Vec<(String, String)> {

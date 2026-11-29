@@ -486,6 +486,76 @@ interface inputs {
   read: func(id: string) -> result<list<u8>, input-error>;
 }
 
+interface session {
+  use types.{artifact, backend-pin, diagnostic, environment, option-value, profile, runtime-dependency, toolchain};
+
+  enum session-capability {
+    live,
+    replay,
+    none,
+  }
+
+  record session-config {
+    backend: backend-pin,
+    environment: environment,
+    tags: list<string>,
+    profile: profile,
+    options: list<option-value>,
+    toolchains: list<toolchain>,
+    runtime-dependencies: list<runtime-dependency>,
+    protocol-version: u32,
+  }
+
+  record session-plan {
+    command: string,
+    args: list<string>,
+    env: list<option-value>,
+    protocol-version: u32,
+    bootstrap: list<artifact>,
+  }
+
+  record prior-phrase {
+    id: u32,
+    module: string,
+    exports: list<string>,
+    artifact-path: option<string>,
+    %interface: list<u8>,
+  }
+
+  enum phrase-kind {
+    expression,
+    declaration,
+    let-bang,
+  }
+
+  record phrase-request {
+    backend: backend-pin,
+    phrase-id: u32,
+    module: string,
+    kind: phrase-kind,
+    entry: option<string>,
+    is-task: bool,
+    show-entry: option<string>,
+    exports: list<string>,
+    program: list<u8>,
+    prior-phrases: list<prior-phrase>,
+    options: list<option-value>,
+  }
+
+  record phrase-output {
+    artifacts: list<artifact>,
+    entry-artifact: string,
+    entry-symbol: option<string>,
+    diagnostics: list<diagnostic>,
+  }
+
+  capability: func() -> session-capability;
+
+  open: func(config: session-config) -> result<session-plan, list<diagnostic>>;
+
+  emit-phrase: func(request: phrase-request) -> result<phrase-output, list<diagnostic>>;
+}
+
 world backend {
   import flick:command/types@0.1.0;
   import types;
@@ -499,4 +569,10 @@ world backend {
   export package-files: func() -> list<string>;
   export packages: func(files: list<project-file>, dependencies: list<dependency>, options: list<option-value>) -> packages;
   export flick:command/command@0.1.0;
+}
+world repl-session {
+  import flick:command/types@0.1.0;
+  import types;
+
+  export session;
 }
