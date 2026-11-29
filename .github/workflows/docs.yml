@@ -1,22 +1,26 @@
 name: Docs
 
-# CI checks and builds the site on every pull request and push (`just e2e-js`:
-# translations, the site, its links and a browser; `just unit`: the examples).
-# A push to main whose CI passed keeps the site CI built, and this workflow
-# deploys it: nothing is published with a translation behind, a broken
-# example or a dead link, and the site is built once. To redeploy, re-run
-# a run of this workflow
+# Builds, checks and deploys the documentation site directly from `main` (and
+# on manual `workflow_dispatch`), independent of unrelated CI jobs. Nothing is
+# published with a translation behind (`parity.mjs`), a broken documentation
+# or stdlib example (`docs_examples_check`, `flick doc --check-examples`), a
+# type error (`pnpm -C docs typecheck`), a dead link (`links.mjs`) or a blown
+# bundle budget (`just docs-wasm`, `chunks.mjs`).
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
+    paths-ignore:
+      - 'backends/go/**'
+      - 'backends/lua/**'
+      - 'benches/**'
+      - 'flick-model/**'
+      - 'formal/**'
+      - 'fuzz/**'
+      - 'runtime-go/**'
+  workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
-  pages: write
-  id-token: write
 
 # one deployment at a time; a newer push supersedes a queued one
 concurrency:
@@ -24,22 +28,73 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    env:
+      FLICK_STD_PATH: ${{ github.workspace }}/packages/std
+      FLICK_WASMTIME_CACHE_DIR: ${{ github.workspace }}/target/tmp/wasmtime-cache
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # share the optimized `e2e` compiler cache with CI so Wasmtime compiles
+      # backend components quickly during `pnpm -C docs build`
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      # version comes from `packageManager` in package.json
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - run: node docs/scripts/parity.mjs
+      # the wasm-bindgen CLI `just docs-wasm` installs
+      - uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - run: pnpm install --frozen-lockfile
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build playground WASM and compiler
+        run: |
+          just docs-wasm
+          just e2e-compiler
+          pnpm -C runtime build
+          pnpm -C packages/effect-ts build
+      - name: Check documentation examples and build site
+        env:
+          FLICK_BIN: ${{ github.workspace }}/target/e2e/flick
+        run: |
+          cargo test --profile e2e -p flick-core --test corpus docs_examples_check
+          pnpm -C docs typecheck
+          pnpm -C docs build
+          node docs/scripts/links.mjs
+          node docs/scripts/chunks.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/dist
+
   deploy:
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: site
-          path: docs/dist
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: docs/dist
       - id: deployment
         uses: actions/deploy-pages@v5

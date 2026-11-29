@@ -200,3 +200,38 @@ fn the_nightly_cancels_an_older_run_and_reports_what_failed() {
         "a failing fuzz run must leave its log as an artifact"
     );
 }
+
+#[test]
+fn docs_deploys_independently_on_push_and_dispatch() {
+    let text = workflow("docs.yml");
+    assert!(
+        text.contains("  push:") && text.contains("  workflow_dispatch:"),
+        "`docs.yml` must deploy on `main` pushes and manual `workflow_dispatch`"
+    );
+    assert!(
+        !text.contains("workflow_run:"),
+        "`docs.yml` must not wait on the full CI workflow via `workflow_run`"
+    );
+    let jobs = jobs(&text);
+    let build = jobs.get("build").expect("a `build` job").join("\n");
+    for gate in [
+        "docs/scripts/parity.mjs",
+        "just docs-wasm",
+        "docs_examples_check",
+        "pnpm -C docs typecheck",
+        "pnpm -C docs build",
+        "docs/scripts/links.mjs",
+        "docs/scripts/chunks.mjs",
+        "actions/upload-pages-artifact",
+    ] {
+        assert!(
+            build.contains(gate),
+            "`docs.yml` `build` must run `{gate}` before uploading the Pages artifact"
+        );
+    }
+    let deploy = jobs.get("deploy").expect("a `deploy` job").join("\n");
+    assert!(
+        deploy.contains("needs: build") && deploy.contains("actions/deploy-pages"),
+        "`docs.yml` `deploy` must deploy the artifact built by `build`"
+    );
+}
