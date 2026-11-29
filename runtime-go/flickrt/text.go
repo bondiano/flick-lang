@@ -3,6 +3,7 @@ package flickrt
 import (
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,15 +26,42 @@ func TrimEnd(s Value) Value   { return strings.TrimRightFunc(s.(string), isJSSpa
 
 func IsNonEmpty(s Value) Value { return s.(string) != "" }
 
-// hasSurrogate tells whether a string holds a lone surrogate, which a
-// byte-level operation could split or fail to join.
-func hasSurrogate(s string) bool {
-	for i := 0; i+1 < len(s); i++ {
-		if s[i] == 0xED && s[i+1] >= 0xA0 {
-			return true
-		}
+// stringContains, stringStartsWith, stringEndsWith and stringCut compare
+// UTF-16 code units, taking the byte fast path when `part` has no lone
+// surrogate (valid WTF-8 never leaves a surrogate pair split).
+func stringContains(s, part string) bool {
+	if !lone(part) {
+		return strings.Contains(s, part)
 	}
-	return false
+	return unitIndexOf(utf16Units(s), utf16Units(part), false) >= 0
+}
+
+func stringStartsWith(s, part string) bool {
+	if !lone(part) {
+		return strings.HasPrefix(s, part)
+	}
+	units, want := utf16Units(s), utf16Units(part)
+	return len(units) >= len(want) && slices.Equal(units[:len(want)], want)
+}
+
+func stringEndsWith(s, part string) bool {
+	if !lone(part) {
+		return strings.HasSuffix(s, part)
+	}
+	units, want := utf16Units(s), utf16Units(part)
+	return len(units) >= len(want) && slices.Equal(units[len(units)-len(want):], want)
+}
+
+func stringCut(s, sep string) (string, string, bool) {
+	if !lone(sep) {
+		return strings.Cut(s, sep)
+	}
+	units, want := utf16Units(s), utf16Units(sep)
+	at := unitIndexOf(units, want, false)
+	if at < 0 {
+		return s, "", false
+	}
+	return fromUnits(units[:at]), fromUnits(units[at+len(want):]), true
 }
 
 // Split is JS `s.split(separator)`, never empty: the empty separator
@@ -51,6 +79,22 @@ func Split(separator, s Value) Value {
 		}
 		return out
 	}
+	if lone(sep) {
+		units, want := utf16Units(text), utf16Units(sep)
+		out := []Value{}
+		start := 0
+		for i := 0; i <= len(units)-len(want); {
+			if slices.Equal(units[i:i+len(want)], want) {
+				out = append(out, fromUnits(units[start:i]))
+				i += len(want)
+				start = i
+				continue
+			}
+			i++
+		}
+		out = append(out, fromUnits(units[start:]))
+		return out
+	}
 	parts := strings.Split(text, sep)
 	out := make([]Value, len(parts))
 	for i, p := range parts {
@@ -64,10 +108,10 @@ func Split(separator, s Value) Value {
 func StringJoin(separator, parts Value) Value {
 	sep, in := separator.(string), List(parts)
 	strs := make([]string, len(in))
-	split := hasSurrogate(sep)
+	split := lone(sep)
 	for i, p := range in {
 		strs[i] = p.(string)
-		split = split || hasSurrogate(strs[i])
+		split = split || lone(strs[i])
 	}
 	if !split {
 		return strings.Join(strs, sep)
@@ -82,10 +126,9 @@ func StringJoin(separator, parts Value) Value {
 	return fromUnits(units)
 }
 
-// shortcut: byte search on WTF-8 can find half of a pair inside a whole one; exact once strings are code units
-func Includes(part, s Value) Value   { return strings.Contains(s.(string), part.(string)) }
-func StartsWith(part, s Value) Value { return strings.HasPrefix(s.(string), part.(string)) }
-func EndsWith(part, s Value) Value   { return strings.HasSuffix(s.(string), part.(string)) }
+func Includes(part, s Value) Value   { return stringContains(s.(string), part.(string)) }
+func StartsWith(part, s Value) Value { return stringStartsWith(s.(string), part.(string)) }
+func EndsWith(part, s Value) Value   { return stringEndsWith(s.(string), part.(string)) }
 
 func count(n Value) int { return max(0, int(n.(int32))) }
 
@@ -107,8 +150,15 @@ func TakeRight(n, s Value) Value {
 	return fromUnits(units[len(units)-min(count(n), len(units)):])
 }
 
-// Repeat repeats a string; a negative count is 0.
-func Repeat(n, s Value) Value { return strings.Repeat(s.(string), count(n)) }
+// Repeat repeats a string; a negative count is 0, and surrogate halves at
+// repeated boundaries join into pairs.
+func Repeat(n, s Value) Value {
+	text, c := s.(string), count(n)
+	if c > 1 && lone(text) {
+		return fromUnits(utf16Units(strings.Repeat(text, c)))
+	}
+	return strings.Repeat(text, c)
+}
 
 func pad(n, fill, s Value, start bool) Value {
 	if text, with := s.(string), fill.(string); ascii(text) && ascii(with) {
@@ -145,9 +195,6 @@ func PadEnd(n, fill, s Value) Value   { return pad(n, fill, s, false) }
 // the empty pattern goes between code units.
 func StringReplaceAll(pattern, replacement, s Value) Value {
 	p, r, text := pattern.(string), replacement.(string), s.(string)
-	if p != "" && !hasSurrogate(text) {
-		return strings.ReplaceAll(text, p, r)
-	}
 	if p == "" {
 		units := utf16Units(text)
 		var out []uint16
@@ -156,6 +203,23 @@ func StringReplaceAll(pattern, replacement, s Value) Value {
 			out = append(append(out, with...), u)
 		}
 		return fromUnits(append(out, with...))
+	}
+	if lone(p) {
+		units, want, with := utf16Units(text), utf16Units(p), utf16Units(r)
+		out := make([]uint16, 0, len(units))
+		for i := 0; i < len(units); {
+			if i+len(want) <= len(units) && slices.Equal(units[i:i+len(want)], want) {
+				out = append(out, with...)
+				i += len(want)
+				continue
+			}
+			out = append(out, units[i])
+			i++
+		}
+		return fromUnits(out)
+	}
+	if !lone(r) && !lone(text) {
+		return strings.ReplaceAll(text, p, r)
 	}
 	return fromUnits(utf16Units(strings.ReplaceAll(text, p, r)))
 }

@@ -73,6 +73,21 @@ let main () =
     heuristic = fun s t -> if s == t then 0 else 1
   }
   Platform.stdout_line ("astar: " ++ path (Graph.astar guided roads))
+  let reopen : Graph.DirectedGraph String Float =
+    build ["S", "A", "B", "T"] [(0, 1, 3), (0, 2, 1), (2, 1, 1), (1, 3, 3)] (Graph.directed ())
+  let reopen_dijkstra = path (Graph.dijkstra { source = 0; target = 3; cost = fun w -> w } reopen)
+  let reopen_astar =
+    path
+      (Graph.astar
+        {
+          source = 0
+          target = 3
+          cost = fun w -> w
+          heuristic = fun n _ -> if n == "B" then 4 else 0
+        }
+        reopen)
+  Platform.stdout_line
+    ("astar, reopen: " ++ reopen_astar ++ " match=" ++ show (reopen_astar == reopen_dijkstra))
   let signed : Graph.BellmanFordConfig Float = { source = 0; target = 3; cost = fun w -> w - 2 }
   Platform.stdout_line ("bellman_ford: " ++ path (Graph.bellman_ford signed roads))
   let looped = edge 3 0 1 roads

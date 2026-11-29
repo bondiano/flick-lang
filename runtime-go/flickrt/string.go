@@ -403,10 +403,9 @@ func lone(s string) bool {
 	return false
 }
 
-// unitIndex is the unit position of the first, or with `last` the last,
-// `part` in `s`, comparing UTF-16 code units.
-func unitIndex(s, part string, last bool) Value {
-	units, want := utf16Units(s), utf16Units(part)
+// unitIndexOf is the unit index of the first, or with `last` the last,
+// occurrence of `want` in `units`, or -1 when absent.
+func unitIndexOf(units, want []uint16, last bool) int {
 	n := len(units) - len(want)
 	for i := 0; i <= n; i++ {
 		k := i
@@ -414,8 +413,17 @@ func unitIndex(s, part string, last bool) Value {
 			k = n - i
 		}
 		if slices.Equal(units[k:k+len(want)], want) {
-			return Some(int32(k))
+			return k
 		}
+	}
+	return -1
+}
+
+// unitIndex is the unit position of the first, or with `last` the last,
+// `part` in `s`, comparing UTF-16 code units.
+func unitIndex(s, part string, last bool) Value {
+	if k := unitIndexOf(utf16Units(s), utf16Units(part), last); k >= 0 {
+		return Some(int32(k))
 	}
 	return None
 }

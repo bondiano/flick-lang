@@ -89,6 +89,43 @@ let tests = [
     Test.test "contains" (fun () ->
       Test.equal [true, false] [String.contains "\u{1F30D}" earth, String.contains "c" earth]
     ),
+    Test.test "lone surrogate halves" (fun () ->
+      let smiley = "a\u{1F600}b"
+      let high = String.slice 1 2 smiley
+      let low = String.slice 2 3 smiley
+      let low_high = concat low high
+      let pair = concat "\u{1F600}" "\u{1F600}"
+      Test.all [
+        Test.equal [true, true, false] [
+          String.contains high smiley,
+          String.contains low smiley,
+          String.contains high earth,
+        ],
+        Test.equal [true, false] [
+          String.starts_with high "\u{1F600}",
+          String.starts_with low "\u{1F600}",
+        ],
+        Test.equal [true, false] [
+          String.ends_with low "\u{1F600}",
+          String.ends_with high "\u{1F600}",
+        ],
+        Test.equal [Some 1, Some 2, Some 5, Some 6] [
+          String.index_of high smiley,
+          String.index_of low smiley,
+          String.last_index_of high (concat smiley smiley),
+          String.last_index_of low (concat smiley smiley),
+        ],
+        Test.equal (["a", concat low "b"], [concat "a" high, "b"]) (
+          String.split high smiley,
+          String.split low smiley,
+        ),
+        Test.equal (concat "aX" (concat low "b"), concat "a" (concat high "Xb"), "\u{1F600}") (
+          String.replace_all high "X" smiley,
+          String.replace_all low "X" smiley,
+          String.replace_all low_high "" pair,
+        ),
+      ]
+    ),
     Test.test "lines" (fun () ->
       Test.equal ["a", "b", "", "c"] (String.lines (concat "a\r\nb\n" "\nc"))
     ),

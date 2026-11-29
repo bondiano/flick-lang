@@ -335,7 +335,7 @@ pub(super) fn astar(
             let mut scores = vec![f64::INFINITY; n];
             let mut prev_node = vec![None; n];
             let mut prev_edge = vec![None; n];
-            let mut visited = vec![false; n];
+            let mut closed = vec![false; n];
             scores[source] = 0.0;
             let mut open = MinHeap::new(n, false);
             let mut seq = 0usize;
@@ -346,17 +346,14 @@ pub(super) fn astar(
             open.push(source, h0, seq);
             seq += 1;
             while let Some((cur, _)) = open.pop() {
-                if visited[cur] {
+                if closed[cur] {
                     continue;
                 }
-                visited[cur] = true;
+                closed[cur] = true;
                 if cur == target {
                     break;
                 }
                 for (k, &next) in outgoing[cur].iter().enumerate() {
-                    if visited[next] {
-                        continue;
-                    }
                     let e = edge_rows[cur][k];
                     let score = scores[cur] + weights[e];
                     if overflows(weights[e], score) {
@@ -369,6 +366,7 @@ pub(super) fn astar(
                         scores[next] = score;
                         prev_node[next] = Some(cur);
                         prev_edge[next] = Some(e);
+                        closed[next] = false;
                         let h = match check_h(next) {
                             Ok(h) => h,
                             Err(msg) => return graph_err(heap, msg),

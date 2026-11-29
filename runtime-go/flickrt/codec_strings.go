@@ -244,7 +244,7 @@ func CodecSplitKeyValue(separator, keyValue Value) Value {
 		pure(func(v Value) Value {
 			out := newRecord(0)
 			for _, pair := range List(Split(sep, v)) {
-				key, val, found := strings.Cut(pair.(string), kv)
+				key, val, found := stringCut(pair.(string), kv)
 				if kv == "" {
 					parts := List(Split("", pair))
 					key, val, found = parts[0].(string), "", len(parts) > 1
@@ -259,12 +259,13 @@ func CodecSplitKeyValue(separator, keyValue Value) Value {
 			return entriesOf(out)
 		}),
 		pure(func(v Value) Value {
-			parts := []string{}
-			for _, e := range List(v) {
+			entries := List(v)
+			parts := make([]Value, len(entries))
+			for i, e := range entries {
 				pair := List(e)
-				parts = append(parts, pair[0].(string)+kv+pair[1].(string))
+				parts[i] = ConcatString(ConcatString(pair[0].(string), kv), pair[1].(string))
 			}
-			return strings.Join(parts, sep)
+			return StringJoin(sep, parts)
 		}),
 	}}
 }
