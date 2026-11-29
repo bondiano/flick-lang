@@ -233,6 +233,25 @@ fn check_inert(heap: &mut Heap, root: &Value, fuel: Fuel<'_>) -> Result<Value, E
                 let err = make_schema_error(heap, &path, "a cycle in the input")?;
                 return heap.construct("Prelude.Option.Some", vec![err]);
             }
+            Data::Tagged { tag, fields, .. }
+                if tag == super::utf16_record::UTF16_RECORD_TAG
+                    && fields.len().is_multiple_of(2) =>
+            {
+                if !active.insert(id) {
+                    let err = make_schema_error(heap, &path, "a cycle in the input")?;
+                    return heap.construct("Prelude.Option.Some", vec![err]);
+                }
+                stack.push((val, String::new(), true));
+                for [key, val] in fields.as_chunks::<2>().0.iter().rev() {
+                    let k = heap.string_lossy(key)?;
+                    let next = if path.is_empty() {
+                        k
+                    } else {
+                        format!("{path}.{k}")
+                    };
+                    stack.push((val.representation(), next, false));
+                }
+            }
             Data::Record(fields) => {
                 if !active.insert(id) {
                     let err = make_schema_error(heap, &path, "a cycle in the input")?;

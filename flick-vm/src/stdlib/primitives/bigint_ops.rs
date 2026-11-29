@@ -5,7 +5,7 @@ use flick_core::ir::memory::BigIntIntrinsic;
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive, Zero};
 
-use super::{Error, Fuel, Heap, Value, charge, normalize_bigint};
+use super::{Data, Error, Fuel, Heap, Value, charge, normalize_bigint};
 
 pub(super) fn run(
     heap: &mut Heap,
@@ -138,10 +138,33 @@ fn parse_bigint(
     allow_radix: bool,
     fuel: Fuel<'_>,
 ) -> Result<Value, Error> {
-    let text = heap.string(value)?;
-    charge(fuel, text.len())?;
+    heap.admit_ordinary(value)?;
+    let Value::Object(token) = value else {
+        return Err(Error::ExpectedString);
+    };
+    let parsed = match &heap.object(token.id)?.data {
+        Data::String(text) => {
+            charge(fuel, text.len())?;
+            parse_bigint_str(text, allow_radix)
+        }
+        Data::Utf16(units) => {
+            charge(fuel, units.len())?;
+            None
+        }
+        _ => return Err(Error::ExpectedString),
+    };
+    match parsed {
+        Some(big) => {
+            let val = heap.literal(&Lit::BigInt(big.to_str_radix(10)))?;
+            heap.construct("Prelude.Option.Some", vec![val])
+        }
+        None => heap.construct("Prelude.Option.None", vec![]),
+    }
+}
+
+fn parse_bigint_str(text: &str, allow_radix: bool) -> Option<BigInt> {
     let trimmed = super::string_ops::js_trim(text);
-    let parsed = if trimmed.is_empty() {
+    if trimmed.is_empty() {
         None
     } else if allow_radix
         && let Some(rest) = trimmed
@@ -171,13 +194,6 @@ fn parse_bigint(
         } else {
             None
         }
-    };
-    match parsed {
-        Some(big) => {
-            let val = heap.literal(&Lit::BigInt(big.to_str_radix(10)))?;
-            heap.construct("Prelude.Option.Some", vec![val])
-        }
-        None => heap.construct("Prelude.Option.None", vec![]),
     }
 }
 

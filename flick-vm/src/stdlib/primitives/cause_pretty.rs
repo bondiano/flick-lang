@@ -44,7 +44,7 @@ fn format_json(heap: &Heap, val: &Value) -> Result<String, Error> {
         Value::Float(f) => Ok(js_number(*f)),
         Value::Object(tok) => match &heap.object(tok.id)?.data {
             Data::String(s) => Ok(json_string(s)),
-            Data::Utf16(u) => Ok(json_string(&String::from_utf16_lossy(u))),
+            Data::Utf16(u) => Ok(super::show_utf16_string(u)),
             Data::JsonNull => Ok("null".into()),
             Data::BigInt(s) => Ok(format!("{s}n")),
             Data::ListSlice { .. } => {
@@ -68,6 +68,14 @@ fn format_json(heap: &Heap, val: &Value) -> Result<String, Error> {
                         parts.push(format_json(heap, f)?);
                     }
                     return Ok(format!("[{}]", parts.join(",")));
+                }
+                if tag == super::utf16_record::UTF16_RECORD_TAG && fields.len().is_multiple_of(2) {
+                    let mut parts = Vec::with_capacity(fields.len() / 2);
+                    for [key, val] in fields.as_chunks::<2>().0 {
+                        let k = super::utf16_record::format_json_key_str(heap, key)?;
+                        parts.push(format!("{k}:{}", format_json(heap, val)?));
+                    }
+                    return Ok(format!("{{{}}}", parts.join(",")));
                 }
                 if tag == "Prelude.Option.None" {
                     return Ok(r#"{"_id":"Option","_tag":"None"}"#.into());

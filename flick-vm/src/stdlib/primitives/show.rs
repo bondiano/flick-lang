@@ -253,6 +253,24 @@ fn preview_tagged(heap: &Heap, tag: &str, fields: &[Value]) -> Result<Option<Str
     if tag == "$list" || tag == "$tuple" {
         return preview_array(heap, fields);
     }
+    if tag == utf16_record::UTF16_RECORD_TAG && fields.len().is_multiple_of(2) {
+        let mut out = String::from("{");
+        let mut first = true;
+        for [key, val] in fields.as_chunks::<2>().0 {
+            let Some(rendered) = preview_property_json(heap, val)? else {
+                continue;
+            };
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push_str(&utf16_record::format_json_key_str(heap, key)?);
+            out.push(':');
+            out.push_str(&rendered);
+        }
+        out.push('}');
+        return Ok(Some(out));
+    }
     let short = tag.rsplit('.').next().unwrap_or(tag);
     match (short, fields) {
         ("None", []) => Ok(Some(r#"{"_id":"Option","_tag":"None"}"#.to_owned())),

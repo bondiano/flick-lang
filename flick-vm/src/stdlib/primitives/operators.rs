@@ -336,7 +336,9 @@ fn equal_objects<'a>(
         ) => {
             tagged_boundary(a_tag, *a_count, a.len())?;
             tagged_boundary(b_tag, *b_count, b.len())?;
-            if a_tag == b_tag && a_count == b_count {
+            if a_tag == utf16_record::UTF16_RECORD_TAG && b_tag == utf16_record::UTF16_RECORD_TAG {
+                utf16_record::equal_utf16_records(heap, &a[..*a_count], &b[..*b_count], pending)
+            } else if a_tag == b_tag && a_count == b_count {
                 pending.extend(a[..*a_count].iter().zip(&b[..*b_count]));
                 Ok(true)
             } else {

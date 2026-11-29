@@ -6,8 +6,11 @@ use flick_core::ir::Lit;
 
 use super::json_patch_ops::{PatchOp, apply_one, collect_diff, drop_ops, record_reps};
 use super::list_ops::{dup_reps, slice_reps};
-use super::record_ops::put_js_key;
 use super::schema_ops::{is_json_null, js_string_value};
+use super::utf16_record::{
+    UTF16_RECORD_TAG, alloc_utf16_record, drop_utf16_pairs, lookup_utf16_key_opt, put_js_key_utf16,
+    record_utf16_pairs,
+};
 use super::{Data, Error, Fuel, Heap, Value, charge};
 
 pub(super) fn tag_of(heap: &mut Heap, val: &Value) -> Result<Value, Error> {
@@ -81,26 +84,13 @@ pub(super) fn construct_adt(
 }
 
 pub(super) fn record_entries(heap: &mut Heap, val: &Value, fuel: Fuel<'_>) -> Result<Value, Error> {
-    let Value::Object(tok) = val else {
+    let Some(pairs) = record_utf16_pairs(heap, val)? else {
         return heap.construct("Prelude.Option.None", vec![]);
-    };
-    let pairs: Vec<(String, Value)> = match &heap.object(tok.id)?.data {
-        Data::Record(fields) => fields
-            .iter()
-            .map(|(k, v)| (k.clone(), v.representation()))
-            .collect(),
-        _ => return heap.construct("Prelude.Option.None", vec![]),
     };
     charge(fuel, pairs.len())?;
     let mut out = Vec::with_capacity(pairs.len());
     for (k, v) in pairs {
-        let kv = match heap.literal(&Lit::String(k)) {
-            Ok(x) => x,
-            Err(err) => {
-                heap.drop_values(out)?;
-                return Err(err);
-            }
-        };
+        let kv = heap.alloc_utf16(k);
         let vv = match heap.dup(&v) {
             Ok(x) => x,
             Err(err) => {
@@ -129,25 +119,25 @@ pub(super) fn record_from_entries(
 ) -> Result<Value, Error> {
     let reps = slice_reps(heap, entries_val)?;
     charge(fuel, reps.len())?;
-    let mut fields: Vec<(String, Value)> = Vec::with_capacity(reps.len());
+    let mut fields: Vec<(Vec<u16>, Value)> = Vec::with_capacity(reps.len());
     for rep in &reps {
         let Value::Object(tok) = rep else {
-            heap.drop_values(fields.into_iter().map(|(_, v)| v).collect())?;
+            drop_utf16_pairs(heap, fields)?;
             return Err(Error::PatternKind("tuple"));
         };
         let (k, v_rep) = match &heap.object(tok.id)?.data {
             Data::Tagged { fields: f, .. } if f.len() == 2 => {
-                (heap.string_lossy(&f[0])?, f[1].representation())
+                (heap.utf16_units(&f[0])?, f[1].representation())
             }
             _ => {
-                heap.drop_values(fields.into_iter().map(|(_, v)| v).collect())?;
+                drop_utf16_pairs(heap, fields)?;
                 return Err(Error::PatternKind("tuple"));
             }
         };
         let v = match heap.dup(&v_rep) {
             Ok(x) => x,
             Err(err) => {
-                heap.drop_values(fields.into_iter().map(|(_, v)| v).collect())?;
+                drop_utf16_pairs(heap, fields)?;
                 return Err(err);
             }
         };
@@ -158,14 +148,14 @@ pub(super) fn record_from_entries(
             } else {
                 fields.push((k, v));
             }
-        } else if let Some(old) = put_js_key(&mut fields, k, v) {
+        } else if let Some(old) = put_js_key_utf16(&mut fields, k, v) {
             heap.drop_value(old)?;
         }
     }
     if sorted {
-        fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    heap.record(fields)
+    alloc_utf16_record(heap, fields)
 }
 
 pub(super) fn record_lookup(
@@ -174,19 +164,9 @@ pub(super) fn record_lookup(
     key_val: &Value,
     fuel: Fuel<'_>,
 ) -> Result<Value, Error> {
-    let key = heap.string_lossy(key_val)?;
+    let key = heap.utf16_units(key_val)?;
     charge(fuel, key.len())?;
-    let Value::Object(tok) = obj else {
-        return heap.construct("Prelude.Option.None", vec![]);
-    };
-    let found = match &heap.object(tok.id)?.data {
-        Data::Record(fields) => fields
-            .iter()
-            .find(|(k, _)| k == &key)
-            .map(|(_, v)| v.representation()),
-        _ => None,
-    };
-    match found {
+    match lookup_utf16_key_opt(heap, obj, &key)? {
         Some(v) => {
             let duped = heap.dup(&v)?;
             heap.construct("Prelude.Option.Some", vec![duped])
@@ -361,6 +341,26 @@ fn xml_node(
             }
             Data::Tagged { tag, fields, .. } if tag == "$list" => {
                 return write_xml_list(heap, lines, &indent, &safe, &attrs, fields, depth, fuel);
+            }
+            Data::Tagged { tag, fields, .. }
+                if tag == UTF16_RECORD_TAG && fields.len().is_multiple_of(2) =>
+            {
+                if fields.is_empty() {
+                    lines.push(format!("{indent}<{safe}{attrs}/>"));
+                    return Ok(());
+                }
+                lines.push(format!("{indent}<{safe}{attrs}>"));
+                let mut sorted: Vec<(Vec<u16>, Value)> = Vec::with_capacity(fields.len() / 2);
+                for [key, val] in fields.as_chunks::<2>().0 {
+                    sorted.push((heap.utf16_units(key)?, val.representation()));
+                }
+                sorted.sort_by(|a, b| a.0.cmp(&b.0));
+                for (k, v) in &sorted {
+                    let ks = String::from_utf16_lossy(k);
+                    xml_node(heap, lines, &xml_name(&ks), v, depth + 1, &ks, fuel)?;
+                }
+                lines.push(format!("{indent}</{safe}>"));
+                return Ok(());
             }
             Data::Record(fields) => {
                 if fields.is_empty() {
