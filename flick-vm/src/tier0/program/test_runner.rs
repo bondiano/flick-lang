@@ -1,6 +1,11 @@
 // Counted test-tree executor for `List Test.Test` suites.
-// Runs pure, effectful (each in its own lexical `Scope` owner), and seeded
-// 100-case property tests through the real counted `Machine` without leaking.
+// Discovers case metadata before executing any pure, effectful (each in its
+// own lexical `Scope` owner), virtual-clock, or seeded 100-case property test
+// through the real counted `Machine` without leaking.
+
+pub use test_helpers::{
+    DiscoveredTest, OnlyMode, TestRunOptions, TestRunOutcome, format_forbid_only,
+};
 
 /// Outcome of one leaf test executed by [`execute_tests_program`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,9 +17,10 @@ pub struct TestCaseResult {
 }
 
 /// Evaluates `entry` (typically `Language.<Suite>.tests`) with optional root
-/// layer `root` (`Host.live`), walks the resulting `Test.$*` tree, executes
-/// every test case under `fuel_per_test`, and releases all machine roots.
-/// Caller verifies `heap.finish()` for zero leaks.
+/// layer `root` (`Host.live`), discovers the resulting `Test.$*` tree, applies
+/// `Test.only` / `Test.skip` selection, executes selected cases under
+/// `fuel_per_test`, and releases all machine roots. Caller verifies
+/// `heap.finish()` for zero leaks.
 pub fn execute_tests_program(
     heap: &mut Heap,
     program: &Program,
@@ -48,33 +54,94 @@ pub fn execute_tests_program_with_host(
     skip_groups: &[&str],
     host_mode: HostMode,
 ) -> Result<Vec<TestCaseResult>, Error> {
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-    {
-        execute_tests_program_inner(
-            heap,
-            program,
-            entry,
-            root,
-            seed,
-            fuel_per_test,
-            skip_groups,
-            host_mode,
-            None,
-        )
+    let options = TestRunOptions {
+        skip_groups,
+        ..TestRunOptions::default()
+    };
+    match execute_tests_program_with_options(
+        heap,
+        program,
+        entry,
+        root,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+    )? {
+        TestRunOutcome::Completed(results) => Ok(results),
+        TestRunOutcome::ForbiddenOnly(_) => unreachable!("OnlyMode::Auto never forbids only"),
     }
-    #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-    {
-        execute_tests_program_inner(
-            heap,
-            program,
-            entry,
-            root,
-            seed,
-            fuel_per_test,
-            skip_groups,
-            host_mode,
-        )
-    }
+}
+
+/// Evaluates `entry` and discovers leaf test metadata without running any test bodies.
+///
+/// Caller verifies `heap.finish()` for zero leaks.
+///
+/// # Errors
+/// Returns [`Error`] on invalid program, unknown entry, suite initialization failure,
+/// or unsupported test node tags.
+#[expect(clippy::too_many_arguments, reason = "explicit host-mode discovery")]
+pub fn discover_tests_program_with_host(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    default_timeout_ms: Option<f64>,
+    host_mode: HostMode,
+) -> Result<Vec<DiscoveredTest>, Error> {
+    with_initialized_suite(
+        heap,
+        program,
+        entry,
+        root,
+        fuel_per_test,
+        host_mode,
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        None,
+        |machine, tests_val| {
+            test_helpers::discover_test_list(
+                machine.heap,
+                &entry.module,
+                tests_val,
+                skip_groups,
+                default_timeout_ms,
+            )
+            .map(|nodes| nodes.into_iter().map(|n| n.meta).collect())
+        },
+    )
+}
+
+/// Evaluates `entry`, applies [`TestRunOptions`] before running any test bodies,
+/// executes selected cases, and releases all machine roots.
+///
+/// # Errors
+/// Returns [`Error`] on invalid program, unknown entry, suite init failure,
+/// unsupported test nodes, or fuel exhaustion.
+#[expect(clippy::too_many_arguments, reason = "explicit options test runner")]
+pub fn execute_tests_program_with_options(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+) -> Result<TestRunOutcome, Error> {
+    execute_tests_program_inner(
+        heap,
+        program,
+        entry,
+        root,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        None,
+    )
 }
 
 /// Evaluates and runs a `List Test.Test` suite with an explicit [`HostMode`]
@@ -92,31 +159,40 @@ pub fn execute_tests_program_with_bridge(
     host_mode: HostMode,
     bridge: &mut HostBridge,
 ) -> Result<Vec<TestCaseResult>, Error> {
-    execute_tests_program_inner(
+    let options = TestRunOptions {
+        skip_groups,
+        ..TestRunOptions::default()
+    };
+    match execute_tests_program_inner(
         heap,
         program,
         entry,
         root,
         seed,
         fuel_per_test,
-        skip_groups,
+        options,
         host_mode,
         Some(bridge),
-    )
+    )? {
+        TestRunOutcome::Completed(results) => Ok(results),
+        TestRunOutcome::ForbiddenOnly(_) => unreachable!("OnlyMode::Auto never forbids only"),
+    }
 }
 
-#[expect(clippy::too_many_arguments, reason = "shared test-suite executor")]
-fn execute_tests_program_inner(
+#[cfg_attr(
+    all(feature = "native-host", not(target_arch = "wasm32")),
+    expect(clippy::too_many_arguments, reason = "shared test-suite machine setup")
+)]
+fn with_initialized_suite<T>(
     heap: &mut Heap,
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
-    seed: i32,
     fuel_per_test: u64,
-    skip_groups: &[&str],
     host_mode: HostMode,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
-) -> Result<Vec<TestCaseResult>, Error> {
+    run: impl FnOnce(&mut Machine<'_, '_>, &Value) -> Result<T, Error>,
+) -> Result<T, Error> {
     if let Err(err) = memory::validate_program(program) {
         return Err(Error::InvalidProgram(err));
     }
@@ -162,155 +238,189 @@ fn execute_tests_program_inner(
             }
         }
     };
-
-    let mut results = Vec::new();
-    let walk_res = machine.run_test_list(
-        &entry.module,
-        &tests_val,
-        seed,
-        fuel_per_test,
-        skip_groups,
-        false,
-        &mut results,
-    );
+    let body_res = run(&mut machine, &tests_val);
     let drop_res = machine.heap.drop_value(tests_val);
-    let final_res = walk_res
-        .and(drop_res)
-        .map(|()| LanguageExit::Success(Value::Unit));
+    let (result_val, final_res) = match body_res {
+        Ok(val) => (Some(val), drop_res.map(|()| LanguageExit::Success(Value::Unit))),
+        Err(err) => {
+            let _ = drop_res;
+            (None, Err(err))
+        }
+    };
     let outcome = machine.finish(final_res);
     match outcome {
         ProgramOutcome::Fault(err) => Err(err),
         other => {
             other.release(heap)?;
-            Ok(results)
+            Ok(result_val.expect("suite result present when no fault occurred"))
         }
     }
 }
 
-impl Machine<'_, '_> {
-    #[expect(clippy::too_many_arguments, reason = "recursive test tree walk")]
-    fn run_test_list(
-        &mut self,
-        prefix: &str,
-        list_val: &Value,
-        seed: i32,
-        fuel_per_test: u64,
-        skip_groups: &[&str],
-        skipped: bool,
-        out: &mut Vec<TestCaseResult>,
-    ) -> Result<(), Error> {
-        let items = self.list_reps(list_val)?;
-        for item in &items {
-            self.run_test_node(prefix, item, seed, fuel_per_test, skip_groups, skipped, out)?;
-        }
-        Ok(())
-    }
+#[expect(clippy::too_many_arguments, reason = "shared test-suite executor")]
+fn execute_tests_program_inner(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
+) -> Result<TestRunOutcome, Error> {
+    with_initialized_suite(
+        heap,
+        program,
+        entry,
+        root,
+        fuel_per_test,
+        host_mode,
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        bridge,
+        |machine, tests_val| {
+            let nodes = test_helpers::discover_test_list(
+                machine.heap,
+                &entry.module,
+                tests_val,
+                options.skip_groups,
+                options.default_timeout_ms,
+            )?;
+            match test_helpers::plan_test_selection(nodes, options) {
+                test_helpers::SelectionPlan::ForbiddenOnly(marked) => {
+                    Ok(TestRunOutcome::ForbiddenOnly(marked))
+                }
+                test_helpers::SelectionPlan::Run(planned) => {
+                    let mut results = Vec::with_capacity(planned.len());
+                    for item in planned {
+                        match item {
+                            test_helpers::PlannedCase::Skip(name) => {
+                                results.push(test_helpers::skipped_case(name));
+                            }
+                            test_helpers::PlannedCase::Run(node) => {
+                                results.push(machine.run_discovered_node(node, seed, fuel_per_test)?);
+                            }
+                        }
+                    }
+                    Ok(TestRunOutcome::Completed(results))
+                }
+            }
+        },
+    )
+}
 
-    #[expect(clippy::too_many_arguments, reason = "recursive test tree walk")]
-    fn run_test_node(
+impl Machine<'_, '_> {
+    fn run_discovered_node(
         &mut self,
-        prefix: &str,
-        node: &Value,
+        discovered: test_helpers::DiscoveredNode,
         seed: i32,
         fuel_per_test: u64,
-        skip_groups: &[&str],
-        skipped: bool,
-        out: &mut Vec<TestCaseResult>,
-    ) -> Result<(), Error> {
-        let tag = self.heap.tag(node)?.to_owned();
-        match tag.as_str() {
-            "Test.Test.$Group" => {
-                let name = self.string_field(node, 0)?;
-                let children = self.heap.field(node, 1)?.representation();
-                let full = format!("{prefix} > {name}");
-                let skip_here = skipped || skip_groups.contains(&name.as_str());
-                self.run_test_list(
-                    &full,
-                    &children,
-                    seed,
-                    fuel_per_test,
-                    skip_groups,
-                    skip_here,
-                    out,
-                )
-            }
-            "Test.Test.$Skip" => {
-                let inner = self.heap.field(node, 0)?.representation();
-                self.run_test_node(prefix, &inner, seed, fuel_per_test, skip_groups, true, out)
-            }
-            "Test.Test.$Only" | "Test.Test.$Serial" => {
-                let inner = self.heap.field(node, 0)?.representation();
-                self.run_test_node(prefix, &inner, seed, fuel_per_test, skip_groups, skipped, out)
-            }
-            "Test.Test.$Timeout" => {
-                let inner = self.heap.field(node, 1)?.representation();
-                self.run_test_node(prefix, &inner, seed, fuel_per_test, skip_groups, skipped, out)
-            }
-            "Test.Test.$Pure" => {
-                let name = format!("{prefix} > {}", self.string_field(node, 0)?);
-                if skipped {
-                    out.push(TestCaseResult {
-                        name,
-                        passed: true,
-                        skipped: true,
-                        message: None,
-                    });
-                    return Ok(());
-                }
+    ) -> Result<TestCaseResult, Error> {
+        let name = discovered.meta.name;
+        let timeout_ms = discovered.meta.timeout_ms;
+        let node = &discovered.node;
+        match discovered.kind {
+            test_helpers::LeafKind::Pure => {
                 let body = self.heap.project(node, 1)?;
-                let res = self.exec_pure_test(name, body, fuel_per_test)?;
-                out.push(res);
-                Ok(())
+                self.exec_pure_test(name, body, fuel_per_test, timeout_ms)
             }
-            "Test.Test.$Effect" | "Test.Test.$Clock" => {
-                let is_clock = tag == "Test.Test.$Clock";
-                let name = format!("{prefix} > {}", self.string_field(node, 0)?);
-                if skipped {
-                    out.push(TestCaseResult {
-                        name,
-                        passed: true,
-                        skipped: true,
-                        message: None,
-                    });
-                    return Ok(());
-                }
+            test_helpers::LeafKind::Effect => {
                 let task = self.heap.project(node, 1)?;
-                let res = self.exec_effect_test(name, task, fuel_per_test, is_clock)?;
-                out.push(res);
-                Ok(())
+                self.exec_effect_test(name, task, fuel_per_test, false, timeout_ms)
             }
-            "Test.Test.$Property" => {
-                let name = format!("{prefix} > {}", self.string_field(node, 0)?);
-                if skipped {
-                    out.push(TestCaseResult {
-                        name,
-                        passed: true,
-                        skipped: true,
-                        message: None,
-                    });
-                    return Ok(());
-                }
+            test_helpers::LeafKind::Clock => {
+                let task = self.heap.project(node, 1)?;
+                self.exec_effect_test(name, task, fuel_per_test, true, timeout_ms)
+            }
+            test_helpers::LeafKind::Property => {
                 let gen_fn = self.heap.project(node, 1)?;
                 let check_fn = self.heap.project(node, 2)?;
-                let res = self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test)?;
-                out.push(res);
-                Ok(())
+                self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test, timeout_ms)
             }
-            "Test.Test.$Suite"
-            | "Test.Test.$BeforeAll"
-            | "Test.Test.$BeforeEach"
-            | "Test.Test.$AfterEach"
-            | "Test.Test.$AfterAll"
-            | "Test.Test.$Share" => {
-                if skipped {
-                    return Ok(());
-                }
-                Err(Error::UnsupportedOperation(
-                    "unsupported test node kind in Stage 3 runner",
-                ))
-            }
-            _ => Err(Error::UnsupportedOperation("unknown test node tag")),
         }
+    }
+
+    fn host_monotonic_ns(&mut self) -> Option<u128> {
+        self.host_callbacks
+            .as_mut()
+            .and_then(|cb| cb.monotonic_time_nanos())
+    }
+
+    fn run_with_timeout(
+        &mut self,
+        deadline: Option<test_helpers::TestDeadline>,
+    ) -> Result<test_helpers::RunWithTimeout, Error> {
+        let Some(deadline) = deadline else {
+            return self.run().map(test_helpers::RunWithTimeout::Finished);
+        };
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let prev_wall_deadline =
+            mem::replace(&mut self.test_wall_deadline, deadline.wall_deadline());
+        let slice = test_helpers::TEST_TIMEOUT_SLICE_STEPS as u64;
+        let mut timed_out = false;
+        let mut unwind_steps = 0_u64;
+        let result = loop {
+            let host_now_ns = self
+                .host_callbacks
+                .as_mut()
+                .and_then(|cb| cb.monotonic_time_nanos());
+            if !timed_out && deadline.is_expired_with_host(self.virtual_now_ns, host_now_ns) {
+                timed_out = true;
+                if let Err(err) = self.interrupt_active_fiber() {
+                    break Err(err);
+                }
+            }
+            let slice_res = self.run_slice(slice);
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            if self.test_wall_deadline.is_none() && deadline.wall_deadline().is_some() {
+                timed_out = true;
+            }
+            match slice_res {
+                Ok(SliceExit::Completed(exit)) => {
+                    let host_now_ns = self
+                        .host_callbacks
+                        .as_mut()
+                        .and_then(|cb| cb.monotonic_time_nanos());
+                    match exit {
+                        LanguageExit::Success(val)
+                            if timed_out
+                                || deadline
+                                    .is_expired_with_host(self.virtual_now_ns, host_now_ns) =>
+                        {
+                            if let Err(err) = self.heap.drop_value(val) {
+                                break Err(err);
+                            }
+                            break Ok(test_helpers::RunWithTimeout::TimedOut(deadline.timeout_ms()));
+                        }
+                        LanguageExit::Failure(cause) if timed_out => {
+                            if let Err(err) = self.heap.drop_cause(cause) {
+                                break Err(err);
+                            }
+                            break Ok(test_helpers::RunWithTimeout::TimedOut(deadline.timeout_ms()));
+                        }
+                        other => break Ok(test_helpers::RunWithTimeout::Finished(other)),
+                    }
+                }
+                Ok(SliceExit::Yielded) => {
+                    if timed_out {
+                        unwind_steps = unwind_steps.saturating_add(slice);
+                        if unwind_steps >= test_helpers::TEST_TIMEOUT_UNWIND_GRACE_STEPS {
+                            self.mask_depth = 0;
+                            self.interrupt_requested = Some(0);
+                        }
+                        if let Err(err) = self.interrupt_active_fiber() {
+                            break Err(err);
+                        }
+                    }
+                }
+                Err(err) => break Err(err),
+            }
+        };
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.test_wall_deadline = prev_wall_deadline;
+        }
+        result
     }
 
     fn exec_pure_test(
@@ -318,12 +428,22 @@ impl Machine<'_, '_> {
         name: String,
         body: Value,
         fuel: u64,
+        timeout_ms: Option<f64>,
     ) -> Result<TestCaseResult, Error> {
         self.reset_test_state(fuel);
+        let host_start = self
+            .host_callbacks
+            .as_mut()
+            .and_then(|cb| cb.monotonic_time_nanos());
+        let deadline = test_helpers::TestDeadline::start_with_host(timeout_ms, None, host_start);
         self.scratch.extend([body, Value::Unit]);
         self.apply_fresh(Destination::Top)?;
-        let exit = self.run()?;
-        self.collect_assertion_outcome(name, exit)
+        match self.run_with_timeout(deadline)? {
+            test_helpers::RunWithTimeout::Finished(exit) => {
+                self.collect_assertion_outcome(name, exit)
+            }
+            test_helpers::RunWithTimeout::TimedOut(ms) => Ok(test_helpers::timeout_case(name, ms)),
+        }
     }
 
     fn exec_effect_test(
@@ -332,6 +452,7 @@ impl Machine<'_, '_> {
         task: Value,
         fuel: u64,
         clock_mode: bool,
+        timeout_ms: Option<f64>,
     ) -> Result<TestCaseResult, Error> {
         self.reset_test_state(fuel);
         self.test_clock_mode = clock_mode;
@@ -340,6 +461,13 @@ impl Machine<'_, '_> {
         } else {
             DEFAULT_VIRTUAL_NOW_NS
         };
+        let virtual_start = (!clock_mode).then_some(self.virtual_now_ns);
+        let host_start = self
+            .host_callbacks
+            .as_mut()
+            .and_then(|cb| cb.monotonic_time_nanos());
+        let deadline =
+            test_helpers::TestDeadline::start_with_host(timeout_ms, virtual_start, host_start);
         let previous = self.current_owner;
         let owner = self.owners.len();
         self.owners.push(OwnerState::default());
@@ -352,11 +480,12 @@ impl Machine<'_, '_> {
             previous,
             binding: None,
         })?;
-        let run_res = self.run();
+        let run_res = self.run_with_timeout(deadline);
         self.current_evidence = saved_evidence;
         self.test_clock_mode = false;
         match run_res? {
-            LanguageExit::Success(val) => {
+            test_helpers::RunWithTimeout::TimedOut(ms) => Ok(test_helpers::timeout_case(name, ms)),
+            test_helpers::RunWithTimeout::Finished(LanguageExit::Success(val)) => {
                 self.heap.drop_value(val)?;
                 Ok(TestCaseResult {
                     name,
@@ -365,7 +494,7 @@ impl Machine<'_, '_> {
                     message: None,
                 })
             }
-            LanguageExit::Failure(cause) => {
+            test_helpers::RunWithTimeout::Finished(LanguageExit::Failure(cause)) => {
                 let msg = self.describe_test_failure(&cause)?;
                 self.heap.drop_cause(cause)?;
                 Ok(TestCaseResult {
@@ -376,103 +505,6 @@ impl Machine<'_, '_> {
                 })
             }
         }
-    }
-
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "exact 32-bit seed stride matching JS/Go property runner"
-    )]
-    fn exec_property_test(
-        &mut self,
-        name: String,
-        gen_fn: Value,
-        check_fn: Value,
-        seed: i32,
-        fuel: u64,
-    ) -> Result<TestCaseResult, Error> {
-        let mut failure_msg = None;
-        for case_idx in 0_i32..100 {
-            let case_seed = seed.wrapping_add(case_idx.wrapping_mul(0x9e37_79b9_u32 as i32));
-            let g = self.heap.dup(&gen_fn)?;
-            self.reset_test_state(fuel);
-            self.scratch.extend([g, Value::Int(case_seed)]);
-            self.apply_fresh(Destination::Top)?;
-            let gen_exit = match self.run() {
-                Ok(exit) => exit,
-                Err(err) => {
-                    self.heap.drop_values(vec![gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            let pair = match gen_exit {
-                LanguageExit::Success(val) => val,
-                LanguageExit::Failure(cause) => {
-                    let msg = self.describe_test_failure(&cause)?;
-                    self.heap.drop_cause(cause)?;
-                    failure_msg = Some(format!("generator failed at case {case_idx}: {msg}"));
-                    break;
-                }
-            };
-            let drawn = match self.heap.project(&pair, 1) {
-                Ok(v) => v,
-                Err(err) => {
-                    self.heap.drop_values(vec![pair, gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            self.heap.drop_value(pair)?;
-
-            let drawn_copy = match self.heap.dup(&drawn) {
-                Ok(v) => v,
-                Err(err) => {
-                    self.heap.drop_values(vec![drawn, gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            let c = match self.heap.dup(&check_fn) {
-                Ok(v) => v,
-                Err(err) => {
-                    self.heap
-                        .drop_values(vec![drawn, drawn_copy, gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            self.reset_test_state(fuel);
-            self.scratch.extend([c, drawn]);
-            self.apply_fresh(Destination::Top)?;
-            let check_exit = match self.run() {
-                Ok(exit) => exit,
-                Err(err) => {
-                    self.heap.drop_values(vec![drawn_copy, gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            let case_outcome = match self.collect_assertion_outcome(name.clone(), check_exit) {
-                Ok(outcome) => outcome,
-                Err(err) => {
-                    self.heap.drop_values(vec![drawn_copy, gen_fn, check_fn])?;
-                    return Err(err);
-                }
-            };
-            if !case_outcome.passed {
-                let shown = primitives::preview_property_value(self.heap, &drawn_copy);
-                self.heap.drop_value(drawn_copy)?;
-                let shown = shown?;
-                failure_msg = Some(format!(
-                    "{} (case {case_idx}: {shown})",
-                    case_outcome.message.unwrap_or_default()
-                ));
-                break;
-            }
-            self.heap.drop_value(drawn_copy)?;
-        }
-        self.heap.drop_values(vec![gen_fn, check_fn])?;
-        Ok(TestCaseResult {
-            name,
-            passed: failure_msg.is_none(),
-            skipped: false,
-            message: failure_msg,
-        })
     }
 
     fn reset_test_state(&mut self, fuel: u64) {
@@ -501,12 +533,6 @@ impl Machine<'_, '_> {
     fn describe_test_failure(&self, cause: &CauseToken) -> Result<String, Error> {
         test_helpers::describe_test_failure(self.heap, cause)
     }
-
-    fn string_field(&self, val: &Value, index: usize) -> Result<String, Error> {
-        test_helpers::string_field(self.heap, val, index)
-    }
-
-    fn list_reps(&self, val: &Value) -> Result<Vec<Value>, Error> {
-        test_helpers::list_reps(self.heap, val)
-    }
 }
+
+include!("test_runner_property.rs");

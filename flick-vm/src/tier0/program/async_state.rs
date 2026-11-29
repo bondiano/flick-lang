@@ -593,6 +593,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             console_sink: None,
             foreign: ForeignState::default(),
             external_interrupt: None,
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            test_wall_deadline: None,
             sandbox: SandboxRuntime::default(),
         }
     }

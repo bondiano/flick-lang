@@ -521,6 +521,8 @@ struct Machine<'p, 'h> {
     console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
     foreign: ForeignState,
     external_interrupt: Option<Arc<AtomicBool>>,
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    test_wall_deadline: Option<Instant>,
     sandbox: SandboxRuntime,
 }
 

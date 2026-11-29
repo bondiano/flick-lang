@@ -223,6 +223,14 @@ impl Machine<'_, '_> {
             if !self.run_queue.is_empty() {
                 return Ok(true);
             }
+            if self
+                .test_wall_deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                self.test_wall_deadline = None;
+                self.interrupt_active_fiber()?;
+                return Ok(!self.run_queue.is_empty());
+            }
             if self.sandbox.abort.is_none()
                 && self
                     .sandbox

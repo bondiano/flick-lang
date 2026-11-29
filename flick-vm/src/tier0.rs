@@ -30,13 +30,15 @@ pub(crate) mod patterns;
 pub(crate) mod program;
 mod record_update;
 pub use program::{
-    Executed, ExecutionReport, ProgramOutcome, TestCaseResult, execute_main_program,
+    DiscoveredTest, Executed, ExecutionReport, OnlyMode, ProgramOutcome, TestCaseResult,
+    TestRunOptions, TestRunOutcome, discover_tests_program_with_host, execute_main_program,
     execute_main_program_outcome, execute_main_program_outcome_with_args,
     execute_main_program_outcome_with_host, execute_main_program_outcome_with_sink,
     execute_program, execute_program_outcome, execute_rooted_main_program_outcome,
     execute_rooted_main_program_outcome_with_args, execute_rooted_main_program_outcome_with_host,
     execute_rooted_main_program_outcome_with_sink, execute_sandboxed_main_program_outcome,
     execute_sandboxed_program_outcome, execute_tests_program, execute_tests_program_with_host,
+    execute_tests_program_with_options, format_forbid_only,
 };
 pub(crate) use program::{
     SessionHandlerKind, SessionPersistentState, SessionRunSpec, SessionStepStatus,

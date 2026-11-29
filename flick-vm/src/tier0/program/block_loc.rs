@@ -349,6 +349,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             console_sink: None,
             foreign: s.foreign,
             external_interrupt: s.external_interrupt,
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            test_wall_deadline: None,
             sandbox: s.sandbox,
         };
         (machine, s.phase, s.rollback_module, s.prev_alloc_module)
