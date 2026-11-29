@@ -56,10 +56,13 @@ impl Checker<'_> {
         };
         self.lint(code, message.to_owned(), self.span(node), |this| {
             let replacement = format!("List.{function} {} {}", this.operand(f), this.operand(xs));
+            // `List.find` short-circuits, so rewriting `List.head (List.filter f xs)`
+            // is only safe when `f` is provably total and side-effect-free.
+            let safe = code != codes::T047 || this.is_total_predicate(f);
             (
                 format!("use `List.{function}`"),
                 vec![this.replace(node, &replacement)],
-                true,
+                safe,
             )
         });
     }
@@ -148,13 +151,9 @@ impl Checker<'_> {
             _ => return,
         };
         // `with_default` takes the default as a value, made before the match:
-        // a call there could fail or do work the `match` skipped
-        if self.contains_mutable(default)
-            || !matches!(
-                unparen(default).kind,
-                K::Literal | K::NameExpr | K::FieldExpr
-            )
-        {
+        // a call, coercion, effect, or mutable read there could fail or do work
+        // the `match` skipped.
+        if !self.is_pure_value(default) {
             return;
         }
         self.lint(

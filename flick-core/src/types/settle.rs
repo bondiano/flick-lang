@@ -329,7 +329,11 @@ impl Checker<'_> {
         let num = match ty.spine().0 {
             Type::Error => return,
             Type::Meta(_) => {
-                let num = default_num(literal.fractional);
+                let fractional = literal.fractional
+                    || ty
+                        .inference_meta_root()
+                        .is_some_and(|m| self.store.is_fractional(m));
+                let num = default_num(fractional);
                 let _ = self.unify(&ty, &Type::lang(num.lang()));
                 num
             }
