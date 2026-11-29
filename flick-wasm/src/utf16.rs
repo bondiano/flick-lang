@@ -1,5 +1,6 @@
 //! UTF-8 to UTF-16 offset conversion for browser editor diagnostics and queries.
 
+use flick_core::source::SourceMap;
 use serde_json::{Value, json};
 
 use crate::DISPLAYED;
@@ -13,27 +14,70 @@ pub fn positions(text: &str, events: &mut Value) {
         return;
     };
     for event in events {
-        let start = convert(text, event);
+        let start = convert(DISPLAYED, text, event);
         if let Some(start) = start {
             event["at"] = Value::String(line_column(text, start));
         }
         for key in ["related", "fixes"] {
             for item in event[key].as_array_mut().into_iter().flatten() {
-                convert(text, item);
+                convert(DISPLAYED, text, item);
                 for edit in item["edits"].as_array_mut().into_iter().flatten() {
-                    convert(text, edit);
+                    convert(DISPLAYED, text, edit);
                 }
             }
         }
     }
 }
 
+/// Rewrites each UTF-8 `range` of REPL diagnostic events whose `path` resolves
+/// to a source in `sources` (including `<repl:N>` and query files) to UTF-16
+/// offsets `from`, `to`, and `at` (`line:column` from 1).
+pub(crate) fn positions_in_sources(sources: &SourceMap, events: &mut Value) {
+    let Some(events) = events.as_array_mut() else {
+        return;
+    };
+    let lookup = |path: &str| -> Option<&str> {
+        sources
+            .files()
+            .filter(|f| f.path == path)
+            .last()
+            .map(|f| f.text.as_str())
+    };
+    for event in events {
+        if let Some((text, start)) = convert_with_lookup(&lookup, event) {
+            event["at"] = Value::String(line_column(text, start));
+        }
+        for key in ["related", "fixes"] {
+            for item in event[key].as_array_mut().into_iter().flatten() {
+                let _ = convert_with_lookup(&lookup, item);
+                for edit in item["edits"].as_array_mut().into_iter().flatten() {
+                    let _ = convert_with_lookup(&lookup, edit);
+                }
+            }
+        }
+    }
+}
+
+fn convert_with_lookup<'a>(
+    lookup: &impl Fn(&str) -> Option<&'a str>,
+    located: &mut Value,
+) -> Option<(&'a str, u32)> {
+    let path = located["path"].as_str()?;
+    let text = lookup(path)?;
+    let start = convert_in_text(text, located)?;
+    Some((text, start))
+}
+
 /// [`positions`] for one object with `path` and `range`; the UTF-8 start of
 /// its range when it is in the module.
-fn convert(text: &str, located: &mut Value) -> Option<u32> {
-    if located["path"].as_str() != Some(DISPLAYED) {
+fn convert(expected_path: &str, text: &str, located: &mut Value) -> Option<u32> {
+    if located["path"].as_str() != Some(expected_path) {
         return None;
     }
+    convert_in_text(text, located)
+}
+
+fn convert_in_text(text: &str, located: &mut Value) -> Option<u32> {
     let range = located.get("range")?;
     let start = u32::try_from(range["start"].as_u64()?).ok()?;
     let end = u32::try_from(range["end"].as_u64()?).ok()?;

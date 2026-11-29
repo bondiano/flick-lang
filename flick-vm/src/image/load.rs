@@ -274,6 +274,23 @@ fn image_capability_roots(image: &VmImage) -> Option<Vec<Name>> {
     if let Some(entry) = &image.manifest.entry {
         return Some(vec![entry.clone()]);
     }
+    // REPL session snapshots saved via `SaveSelection::WholeSession` carry
+    // transitive `std` / `Host.live` helper modules (`ChildProcess`, `File`, ...)
+    // in `image.interfaces` even when user phrases never call them. Checking
+    // from `Repl.*` globals still rejects any capability reachable from user
+    // phrases while allowing pure/Ref REPL images to reload under sandboxing.
+    if image.manifest.root_layer.is_some() {
+        let repl_roots: Vec<Name> = image
+            .program
+            .globals
+            .iter()
+            .filter(|g| g.name.module.starts_with("Repl."))
+            .map(|g| g.name.clone())
+            .collect();
+        if !repl_roots.is_empty() {
+            return Some(repl_roots);
+        }
+    }
     if !image.interfaces.is_empty() {
         let user_modules: BTreeSet<&str> = image
             .interfaces

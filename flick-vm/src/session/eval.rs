@@ -416,7 +416,7 @@ impl VmSession {
         report
     }
 
-    fn run_apply(
+    pub(super) fn run_apply(
         &mut self,
         fn_entry: &Name,
         arg: Value,

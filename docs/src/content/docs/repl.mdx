@@ -1,0 +1,26 @@
+---
+title: REPL
+description: Explore Flick interactively one phrase at a time in a live sandboxed WebAssembly VM or JS rt worker.
+tableOfContents: false
+template: splash
+editUrl: false
+---
+
+import Repl from "../../components/Repl.astro";
+
+<Repl locale="en" />
+
+Each phrase checks incrementally against earlier definitions inside the browser
+WebAssembly compiler (`ReplSession`) and runs against a live heap in a dedicated
+VM worker (`flick-vm-wasm`) with fuel, memory, and wall-time limits. Effects
+auto-run against a browser host (console, clock, random; `fetch` disabled by
+default; no file system or C ABI). Switch to the live `rt` JavaScript worker
+with `:backend js` or the toolbar toggle — plain-data `let!` bindings transfer
+as literals without re-running effects, while closures, `Ref` cells, and handles
+are reported as lost by name.
+
+Click any earlier cell to edit and re-submit it as a new phrase without mutating
+previous cells. Click any type name in `value : Type` or `:t` output to run
+`:doc`, or apply safe fixes with `:fix` buttons. The console UI itself is
+written in Flick with the [`ui` DSL](../reference/ui/); TypeScript only mounts
+CodeMirror and bridges messages to the workers.

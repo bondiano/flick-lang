@@ -18,6 +18,7 @@ mod let_bang;
 mod migrate;
 pub(crate) mod program;
 mod program_swap;
+mod repl_step;
 mod step;
 mod stepper;
 #[cfg(test)]
@@ -38,6 +39,7 @@ pub use hotswap_types::{
     SwapDefinitionsRequest, SwapReport,
 };
 pub use jobs::{JobId, JobInfo, JobStatus, KillOutcome};
+pub use repl_step::ReplStepOutcome;
 pub use step::StepOutcome;
 
 use jobs::JobTable;

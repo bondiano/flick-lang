@@ -18,9 +18,11 @@ const notFound = route?.entry.id === "404";
 const english = `${base}${notFound ? "/" : unlocalized}`;
 const russian = notFound ? `${base}/ru/` : `${base}/ru${unlocalized === "/" ? "/" : unlocalized}`;
 const playground = unlocalized.startsWith("/play/");
+const repl = unlocalized.startsWith("/repl/");
 const links = [
-  { label: ru ? "Документация" : "Docs", href: "/start/", current: unlocalized !== "/" && !playground && !notFound },
+  { label: ru ? "Документация" : "Docs", href: "/start/", current: unlocalized !== "/" && !playground && !repl && !notFound },
   { label: ru ? "Песочница" : "Playground", href: "/play/", current: playground },
+  { label: "REPL", href: "/repl/", current: repl },
 ];
 const install = ru ? "Установить" : "Install";
 const installHref = `${prefix}/start/getting-started/#${ru ? "установка" : "install"}`;

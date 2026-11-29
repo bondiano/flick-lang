@@ -1,0 +1,28 @@
+---
+import "../styles/repl.css";
+import "../styles/hover.css";
+import { runPromise } from "@flick-lang/runtime/rt";
+import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
+import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
+import { renderToString } from "react-dom/server";
+import { initial_view } from "../repl/Repl.fl";
+
+interface Props {
+  locale: "en" | "ru";
+}
+
+const { locale } = Astro.props;
+const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view({ locale }))));
+---
+
+<div id="flick-repl" class="not-content flick-repl-shell" data-locale={locale} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
+<noscript>
+  <p class="fr-welcome">{locale === "ru" ? "Для работы интерактивного REPL в браузере нужен JavaScript." : "The interactive browser REPL requires JavaScript."}</p>
+</noscript>
+
+<script>
+  import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { main } from "../repl/Repl.fl";
+
+  void run(main);
+</script>

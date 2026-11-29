@@ -16,13 +16,18 @@ mod fix;
 mod holes;
 mod holes_scan;
 mod holes_unify;
+#[cfg(feature = "ide")]
+pub mod ide;
 mod inspect;
 mod let_bang;
+pub mod links;
+pub mod memory_lower;
 mod pretty;
 mod render;
 pub mod search;
 #[cfg(test)]
 mod tests;
+pub mod validate;
 mod value;
 mod view;
 
@@ -31,20 +36,25 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 pub use analysis::HandlerStyle;
-use analysis::{has_explicit_show, inspect_task};
+use analysis::inspect_task;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use doc_render::render_doc_markdown;
 use errors::collect_def_spans;
 pub use errors::{collapse_repeated_notes, render_diagnostics};
 pub use fix::{FailedPhrase, FixPlan, UnsafeFixNote, format_fix_diff, format_fix_report};
+#[cfg(feature = "ide")]
+pub use ide::{REPL_TOKEN_TYPES, ReplCompletion};
 pub use let_bang::LetBang;
-use let_bang::{has_top_let_bang, is_internal_binding};
-pub use pretty::{escape_flick_string, format_printable, format_value};
-use render::{Layout, Name, Scope, Space, imported, name_of, starts_declaration};
+use let_bang::has_top_let_bang;
+pub use links::{DocLink, DocLinkKind};
+pub use memory_lower::{LoweredProgram, lower_compilation};
+pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
+use render::{Layout, Name, Scope, Space, imported, starts_declaration};
 pub use search::{
     DEFAULT_SEARCH_LIMIT, InterfaceSource, MatchDistance, MatchKind, ModuleOrigin, SearchCache,
     SearchHit, SearchHitKind, SearchIndex, SearchLimit, SearchOutcome, format_search_outcome,
 };
+pub use validate::{PhraseCompleteness, classify_phrase, continuation_indent};
 pub use value::{PrintLimits, PrintOptions, PrintableValue, TypePrintContext};
 pub use view::{CheckedView, VIEW_MODULE};
 
@@ -119,9 +129,11 @@ struct PhraseOwn {
     brought: Vec<(Name, String, Option<Export>)>,
 }
 
-/// Snapshot enabling [`Session::rollback_last`] after a runtime abort/interrupt.
+/// Snapshot enabling [`Session::rollback_last`] after a runtime abort/interrupt
+/// or an explicit `drop_last` request.
 struct UndoState {
     path: PathBuf,
+    mod_file: Option<FileId>,
     prev_scope: Scope,
     prev_handled_len: usize,
     prev_provided_len: usize,
@@ -142,7 +154,7 @@ pub struct Session {
     /// Maps each committed phrase module `FileId` to `(input_file, layout)`.
     module_layouts: BTreeMap<FileId, (FileId, Layout)>,
     last_failed: Option<FailedPhrase>,
-    last_undo: Option<UndoState>,
+    undo_stack: Vec<UndoState>,
     query_counter: usize,
     extra_interfaces: Vec<(Interface, ModuleOrigin)>,
     search_cache: SearchCache,
@@ -199,7 +211,7 @@ impl Session {
             provided_services: Vec::new(),
             module_layouts: BTreeMap::new(),
             last_failed: None,
-            last_undo: None,
+            undo_stack: Vec::new(),
             query_counter: 0,
             extra_interfaces: Vec::new(),
             search_cache: SearchCache::default(),
@@ -261,14 +273,18 @@ impl Session {
     /// Reverts the most recently accepted phrase or session command, restoring
     /// `phrases`, `scope`, `files`, and installed effect/service records.
     pub fn rollback_last(&mut self) -> bool {
-        let Some(undo) = self.last_undo.take() else {
+        let Some(undo) = self.undo_stack.pop() else {
             return false;
         };
         self.files.remove(&undo.path);
+        if let Some(mod_file) = undo.mod_file {
+            self.module_layouts.remove(&mod_file);
+        }
         self.phrases.pop();
         self.scope = undo.prev_scope;
         self.handled_effects.truncate(undo.prev_handled_len);
         self.provided_services.truncate(undo.prev_provided_len);
+        self.clear_failed();
         true
     }
 
@@ -444,87 +460,10 @@ impl Session {
         }
     }
 
-    fn try_compile_explicit_show(
-        &mut self,
-        path: &Path,
-        module: &str,
-        layout: &Layout,
-        display_ty: Option<&Type>,
-        is_task: bool,
-        compilation: &mut Compilation,
-    ) -> Option<String> {
-        const SHOW_HELPER: &str = "__repl_show_helper";
-        const SHOW_FN: &str = "__repl_show_fn";
-        let ty = display_ty?;
-        let type_ctx = TypePrintContext::from_compilation(compilation, module);
-        if !has_explicit_show(compilation, &type_ctx, ty) {
-            return None;
-        }
-        let show_layout = layout.with_show_fn(SHOW_HELPER, SHOW_FN, is_task);
-        let (_, show_diags, show_comp) = self.check_and_sign(path, show_layout);
-        if show_diags.iter().any(|d| d.severity == Severity::Error) {
-            self.files.insert(path.to_owned(), layout.text.clone());
-            None
-        } else {
-            *compilation = show_comp;
-            Some(SHOW_FN.to_owned())
-        }
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "phrase commit metadata fields")]
-    fn commit_phrase(
-        &mut self,
-        path: &Path,
-        module: String,
-        input: FileId,
-        layout: &Layout,
-        compilation: &Compilation,
-        imports: &[Import],
-        brought: Vec<(Name, String, Option<Export>)>,
-        def_spans: BTreeMap<Name, Span>,
-    ) {
-        let interface = compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)
-            .map_or_default(|m| m.interface.clone());
-        let mut names: Vec<Export> = interface
-            .exports
-            .iter()
-            .filter(|e| !is_internal_binding(&e.entity.name))
-            .cloned()
-            .collect();
-        self.save_undo(path);
-        self.clear_failed();
-        if let Some(mod_file) = self.file_of(path) {
-            self.module_layouts
-                .insert(mod_file, (input, layout.clone()));
-        }
-        let index = self.phrases.len();
-        for export in &names {
-            (self.scope.names).insert(name_of(export), (index, module.clone()));
-        }
-        for import in imports {
-            self.scope
-                .modules
-                .insert(import.module.clone(), import.alias.clone());
-        }
-        for (name, from, export) in brought {
-            names.extend(export);
-            self.scope.names.insert(name, (index, from));
-        }
-        self.phrases.push(Phrase {
-            module,
-            input,
-            names,
-            interface,
-            def_spans,
-        });
-    }
-
     fn save_undo(&mut self, path: &Path) {
-        self.last_undo = Some(UndoState {
+        self.undo_stack.push(UndoState {
             path: path.to_owned(),
+            mod_file: self.file_of(path),
             prev_scope: self.scope.clone(),
             prev_handled_len: self.handled_effects.len(),
             prev_provided_len: self.provided_services.len(),

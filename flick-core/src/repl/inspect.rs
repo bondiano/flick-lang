@@ -211,7 +211,7 @@ impl Session {
             .or_else(|| builtins().iter().find(|i| i.module == module))
     }
 
-    fn resolve_module_name(&self, name: &str) -> String {
+    pub(super) fn resolve_module_name(&self, name: &str) -> String {
         for (module, alias) in &self.scope.modules {
             if alias.as_deref() == Some(name) {
                 return module.clone();
@@ -220,7 +220,7 @@ impl Session {
         name.to_owned()
     }
 
-    fn resolve_symbol(&self, query: &str) -> Option<ResolvedSymbol> {
+    pub(super) fn resolve_symbol(&self, query: &str) -> Option<ResolvedSymbol> {
         if let Some((qualifier, member)) = query.rsplit_once('.') {
             return self.resolve_qualified(query, qualifier, member);
         }

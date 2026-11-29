@@ -60,15 +60,34 @@ export const facade = (key: string, namespace: Namespace): string => {
   return lines.join("\n");
 };
 
+/** Persistent URL cache for incremental multi-phrase module linking (web REPL). */
+export interface LinkCache {
+  readonly linked: Map<string, string>;
+  readonly external: Map<string, string>;
+}
+
+/** Creates an empty {@link LinkCache} for an incremental REPL session. */
+export const createLinkCache = (): LinkCache => ({
+  linked: new Map(),
+  external: new Map(),
+});
+
 /**
  * The URL of `entry` with every module it reaches linked: `url` turns module
  * text into a URL (a blob URL in a browser, a `data:` URL in Node), and the
  * namespaces of the packages are already in `globalThis.__flickPackages`.
+ * When `cache` is provided, already-linked modules keep their prior URLs so
+ * stateful modules (such as earlier REPL phrases) are not re-instantiated.
  */
-export const link = (files: Files, entry: string, url: (code: string) => string): string => {
+export const link = (
+  files: Files,
+  entry: string,
+  url: (code: string) => string,
+  cache?: LinkCache,
+): string => {
   const store = (globalThis as { __flickPackages?: Record<string, Namespace> }).__flickPackages ?? {};
-  const linked = new Map<string, string>();
-  const external = new Map<string, string>();
+  const linked = cache?.linked ?? new Map<string, string>();
+  const external = cache?.external ?? new Map<string, string>();
   const packageUrl = (spec: string): string => {
     let found = external.get(spec);
     if (found === undefined) {

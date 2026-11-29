@@ -1,0 +1,405 @@
+// Thin CodeMirror 6 mounting and IDE wiring for the web REPL input (#1030).
+// Reuses the playground's highlighter (`highlight.ts`) and Markdown tooltip
+// renderer (`markdown.ts`) while routing semantic tokens, hover, completion,
+// signature help, and multi-line classification to `ReplSession` (#1027).
+
+import {
+  acceptCompletion,
+  autocompletion,
+  completionKeymap,
+  completionStatus,
+  startCompletion,
+  type CompletionContext,
+  type CompletionResult,
+} from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, type Range } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  type PluginValue,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+  hoverTooltip,
+  keymap,
+} from "@codemirror/view";
+
+import { highlight } from "../playground/highlight.ts";
+import { renderMarkdown } from "../playground/markdown.ts";
+import type { ReplSessionHost } from "./session-host.ts";
+
+interface TokenSpan {
+  readonly from: number;
+  readonly to: number;
+  readonly type: string;
+}
+
+interface TokensPayload {
+  readonly types: ReadonlyArray<string>;
+  readonly tokens: ReadonlyArray<TokenSpan>;
+}
+
+interface HoverPayload {
+  readonly text: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+interface CompletionItem {
+  readonly label: string;
+  readonly kind: string;
+  readonly detail: string | null;
+}
+
+interface SignaturePayload {
+  readonly label: string;
+}
+
+export interface ReplEditorCallbacks {
+  readonly onChange: () => void;
+  readonly onSubmit: () => void;
+  readonly onHistoryUp: () => void;
+  readonly onHistoryDown: () => void;
+  readonly onInterrupt: () => void;
+}
+
+const external = Annotation.define<boolean>();
+const lexMarks = new Map<string, Decoration>();
+const semMarks = new Map<string, Decoration>();
+
+const semanticMark = (kind: string): Decoration => {
+  let found = semMarks.get(kind);
+  if (found === undefined) {
+    found = Decoration.mark({ class: `fp-ide-token fp-ide-${kind}` });
+    semMarks.set(kind, found);
+  }
+  return found;
+};
+
+const paintLexical = (text: string): DecorationSet => {
+  const builder = new RangeSetBuilder<Decoration>();
+  let at = 0;
+  try {
+    for (const token of highlight(text, "flick")) {
+      const end = at + token.text.length;
+      if (token.class_name !== "") {
+        let mark = lexMarks.get(token.class_name);
+        if (mark === undefined) {
+          mark = Decoration.mark({ class: token.class_name });
+          lexMarks.set(token.class_name, mark);
+        }
+        builder.add(at, end, mark);
+      }
+      at = end;
+    }
+  } catch {
+    // Lexical highlighting is optional; semantic tokens still decorate the input.
+  }
+  return builder.finish();
+};
+
+class LexColors {
+  decorations: DecorationSet;
+  constructor(view: EditorView) {
+    this.decorations = paintLexical(view.state.doc.toString());
+  }
+  update(update: ViewUpdate): void {
+    if (update.docChanged) this.decorations = paintLexical(update.state.doc.toString());
+  }
+}
+
+const lexColors = ViewPlugin.fromClass(LexColors, { decorations: (p) => p.decorations });
+
+class SignatureLabel extends WidgetType {
+  readonly text: string;
+  constructor(text: string) {
+    super();
+    this.text = text;
+  }
+  eq(other: SignatureLabel): boolean {
+    return other.text === this.text;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "fp-ide-signature";
+    span.textContent = this.text;
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+const showTokens = StateEffect.define<{ readonly text: string; readonly tokens: TokensPayload }>();
+const showSignature = StateEffect.define<{ readonly text: string; readonly at: number; readonly help: SignaturePayload | null }>();
+
+const clamp = (at: number, len: number): number => Math.max(0, Math.min(at, len));
+
+const buildSemanticDecorations = (doc: string, payload: TokensPayload): DecorationSet => {
+  const ranges: Array<Range<Decoration>> = [];
+  for (const tok of payload.tokens) {
+    const from = clamp(tok.from, doc.length);
+    const to = clamp(tok.to, doc.length);
+    if (to > from) ranges.push(semanticMark(tok.type).range(from, to));
+  }
+  return Decoration.set(ranges, true);
+};
+
+const semanticField = StateField.define<{ readonly text: string; readonly decorations: DecorationSet }>({
+  create: () => ({ text: "", decorations: Decoration.none }),
+  update(value, tr) {
+    if (tr.docChanged) return { text: "", decorations: Decoration.none };
+    let next = value;
+    for (const eff of tr.effects) {
+      if (eff.is(showTokens) && eff.value.text === tr.state.doc.toString()) {
+        next = { text: eff.value.text, decorations: buildSemanticDecorations(eff.value.text, eff.value.tokens) };
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.decorations),
+});
+
+const signatureField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    if (tr.docChanged) return Decoration.none;
+    let next = value;
+    for (const eff of tr.effects) {
+      if (eff.is(showSignature)) {
+        const { text, at, help } = eff.value;
+        next = text !== tr.state.doc.toString() || help === null
+          ? Decoration.none
+          : Decoration.set([
+              Decoration.widget({ widget: new SignatureLabel(help.label), side: 1 }).range(
+                clamp(at, tr.state.doc.length),
+              ),
+            ]);
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const KINDS: Readonly<Record<string, string>> = {
+  local: "variable",
+  value: "function",
+  constructor: "enum",
+  type: "type",
+  module: "namespace",
+  field: "property",
+  operation: "method",
+  keyword: "keyword",
+  command: "keyword",
+};
+
+const WORD_OR_CMD = /(?::[\p{L}\p{N}_!-]*|[\p{L}\p{N}_']+)/u;
+
+/** Creates the CodeMirror 6 input editor wired to `host` (`ReplSession`). */
+export const createReplEditor = (
+  parent: HTMLElement,
+  initialText: string,
+  label: string,
+  host: ReplSessionHost,
+  callbacks: ReplEditorCallbacks,
+): EditorView => {
+  const replHover = hoverTooltip(async (view, at) => {
+    const doc = view.state.doc.toString();
+    if (doc.trim().length === 0) return null;
+    const shown = (await host.hover(doc, at).catch(() => null)) as HoverPayload | null;
+    if (shown === null || view.state.doc.toString() !== doc) return null;
+    return {
+      pos: clamp(shown.from, doc.length),
+      end: clamp(shown.to, doc.length),
+      above: true,
+      create: () => ({ dom: renderMarkdown(shown.text, view.dom.ownerDocument) }),
+    };
+  });
+
+  const replCompletions = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const word = context.matchBefore(WORD_OR_CMD);
+    const from = word?.from ?? context.pos;
+    const optional = context.state.sliceDoc(Math.max(0, from - 2), from) === ".?";
+    const dotted = optional || context.state.sliceDoc(Math.max(0, from - 1), from) === ".";
+    if (word === null && !dotted && !context.explicit) return null;
+    const at = optional ? from - 2 : dotted ? from - 1 : from;
+    const items = (await host.complete(context.state.doc.toString(), at, dotted).catch(() => null)) as
+      | ReadonlyArray<CompletionItem>
+      | null;
+    if (items === null || items.length === 0) return null;
+    return {
+      from,
+      options: items.map((it) => ({
+        label: it.label,
+        type: KINDS[it.kind] ?? "text",
+        detail: it.detail ?? undefined,
+      })),
+      validFor: /^(?::[\p{L}\p{N}_!-]*|[\p{L}\p{N}_']*)$/u,
+    };
+  };
+
+  class ReplIdePlugin implements PluginValue {
+    private timer: number | undefined;
+    private generation = 0;
+    private destroyed = false;
+    readonly view: EditorView;
+
+    constructor(view: EditorView) {
+      this.view = view;
+      this.schedule();
+    }
+
+    update(update: ViewUpdate): void {
+      if (update.docChanged || update.selectionSet) this.schedule();
+    }
+
+    destroy(): void {
+      this.destroyed = true;
+      if (this.timer !== undefined) clearTimeout(this.timer);
+    }
+
+    private schedule(): void {
+      if (this.timer !== undefined) clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => {
+        this.timer = undefined;
+        void this.load();
+      }, 90);
+    }
+
+    private async load(): Promise<void> {
+      const source = this.view.state.doc.toString();
+      if (source.trim().length === 0) return;
+      const at = this.view.state.selection.main.head;
+      const before = at > 0 ? source.slice(at - 1, at) : "";
+      const gen = ++this.generation;
+      const [toks, sig] = await Promise.all([
+        host.semanticTokens(source).catch(() => null),
+        before === "(" || before === "," || before === " "
+          ? host.signatureHelp(source, at).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (this.destroyed || gen !== this.generation || this.view.state.doc.toString() !== source) return;
+      if (toks !== null) {
+        this.view.dispatch({ effects: showTokens.of({ text: source, tokens: toks as TokensPayload }) });
+      }
+      this.view.dispatch({
+        effects: showSignature.of({ text: source, at, help: sig as SignaturePayload | null }),
+      });
+    }
+  }
+
+  const handleEnter = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") {
+      return acceptCompletion(view);
+    }
+    const text = view.state.doc.toString();
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return true;
+    if (trimmed.startsWith(":")) {
+      callbacks.onSubmit();
+      return true;
+    }
+    void host
+      .classify(text)
+      .then((res) => {
+        if (view.state.doc.toString() !== text) return;
+        if (res.status === "incomplete") {
+          const pos = view.state.selection.main.head;
+          const insert = `\n${res.indent}`;
+          view.dispatch({
+            changes: { from: pos, to: pos, insert },
+            selection: { anchor: pos + insert.length },
+          });
+        } else {
+          callbacks.onSubmit();
+        }
+      })
+      .catch(() => callbacks.onSubmit());
+    return true;
+  };
+
+  const handleShiftEnter = (view: EditorView): boolean => {
+    const pos = view.state.selection.main.head;
+    view.dispatch({ changes: { from: pos, to: pos, insert: "\n" }, selection: { anchor: pos + 1 } });
+    return true;
+  };
+
+  const handleTab = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") {
+      return acceptCompletion(view);
+    }
+    return startCompletion(view);
+  };
+
+  const handleUp = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") return false;
+    const head = view.state.selection.main.head;
+    if (view.state.doc.lineAt(head).number !== 1) return false;
+    callbacks.onHistoryUp();
+    return true;
+  };
+
+  const handleDown = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") return false;
+    const head = view.state.selection.main.head;
+    if (view.state.doc.lineAt(head).number !== view.state.doc.lines) return false;
+    callbacks.onHistoryDown();
+    return true;
+  };
+
+  const handleCtrlC = (view: EditorView): boolean => {
+    if (!view.state.selection.main.empty) return false;
+    callbacks.onInterrupt();
+    return true;
+  };
+
+  return new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: initialText,
+      extensions: [
+        history(),
+        lexColors,
+        semanticField,
+        signatureField,
+        replHover,
+        ViewPlugin.fromClass(ReplIdePlugin),
+        autocompletion({ override: [replCompletions] }),
+        keymap.of([
+          { key: "Enter", run: handleEnter },
+          { key: "Shift-Enter", run: handleShiftEnter },
+          { key: "Tab", run: handleTab },
+          { key: "ArrowUp", run: handleUp },
+          { key: "ArrowDown", run: handleDown },
+          { key: "Ctrl-c", run: handleCtrlC },
+          ...completionKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        EditorView.contentAttributes.of({
+          "aria-label": label,
+          autocapitalize: "off",
+          autocorrect: "off",
+          spellcheck: "false",
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && !update.transactions.some((t) => t.annotation(external) === true)) {
+            callbacks.onChange();
+          }
+        }),
+      ],
+    }),
+  });
+};
+
+export const replaceReplEditorText = (view: EditorView, text: string): void => {
+  if (view.state.doc.toString() === text) return;
+  view.dispatch({
+    changes: { from: 0, to: view.state.doc.length, insert: text },
+    selection: { anchor: text.length },
+    annotations: external.of(true),
+  });
+};

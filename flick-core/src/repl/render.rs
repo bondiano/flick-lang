@@ -206,6 +206,25 @@ impl Layout {
         Self::named_expression(head, "it", input, previous)
     }
 
+    /// Like [`Layout::expression`], but keeps a zero-length input run when
+    /// `input` is empty so pending IDE queries map offset 0 into the body.
+    #[cfg(feature = "ide")]
+    pub(super) fn pending_expression(head: &str, input: &str, previous: Option<&str>) -> Self {
+        if input.is_empty() {
+            let mut layout = Layout::default();
+            layout.generated(head);
+            layout.generated("let it =\n");
+            if let Some(previous) = previous {
+                layout.generated(&format!("  let it = {previous}.it\n"));
+            }
+            layout.generated("  ");
+            layout.input("", 0);
+            layout.generated("\n");
+            return layout;
+        }
+        Self::expression(head, input, previous)
+    }
+
     /// The expression `input` bound to `name`, optionally exposing `previous.it`.
     pub(super) fn named_expression(
         head: &str,
@@ -413,6 +432,14 @@ impl Layout {
         (self.runs.iter())
             .find(|&&(at, _, len)| pos >= at && (pos < at + len || (end && pos == at + len)))
             .map(|&(at, from, _)| from + pos - at)
+    }
+
+    /// The module offset corresponding to `input_pos` in the user's input.
+    #[cfg(feature = "ide")]
+    pub(super) fn to_module(&self, input_pos: u32) -> Option<u32> {
+        (self.runs.iter())
+            .find(|&&(_, from, len)| input_pos >= from && input_pos <= from + len)
+            .map(|&(at, from, _)| at + (input_pos - from))
     }
 
     /// `span` of the module placed in `input`; `None` when it starts in a

@@ -1,0 +1,221 @@
+module Render exposing (render_cell_output, render_linked_text)
+
+import Actions exposing (apply_safe_fix, run_doc_target, toggle_fold)
+import Bridge exposing (attributes)
+import State exposing (
+  Cell,
+  CellOutput,
+  DiagExcerptLine,
+  DiagFix,
+  DiagnosticView,
+  DocLink,
+  Locale(..),
+  Model,
+  is_expanded,
+  tr,
+)
+
+/// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.
+render_linked_text : Atom.Writable Model -> String -> List DocLink -> List Ui
+let render_linked_text model source links =
+  let total = String.length source
+  go : Int -> List DocLink -> List Ui -> List Ui
+  let rec go cursor rest acc =
+    match rest with
+    | [] ->
+      if cursor < total then
+        acc ++ [Ui.text (String.slice cursor total source)]
+      else
+        acc
+    | [link, ...tail] ->
+      if link.start < cursor || link.end <= link.start || link.end > total then
+        go cursor tail acc
+      else
+        let before =
+          if link.start > cursor then
+            [Ui.text (String.slice cursor link.start source)]
+          else
+            []
+        let label = String.slice link.start link.end source
+        let btn =
+          Ui.with_host
+            {
+              Ui.host with
+              class_name = Some "fr-type-link"
+              aria_label = Some (":doc " ++ link.target)
+            }
+            (Ui.button
+              {
+                disabled = false
+                on_click = Ui.Event.exhaust (fun _ -> task { run_doc_target model link.target })
+              }
+              [Ui.text label])
+        go link.end tail (acc ++ before ++ [btn])
+  go 0 links []
+
+excerpt_line : DiagExcerptLine -> Ui
+let excerpt_line line = ui {
+  div { class_name = "fr-excerpt-row" }
+    span { class_name = "fr-excerpt-gutter" } (text line.line_no)
+    span { class_name = "fr-excerpt-code" } (text line.text)
+  if line.caret != "" then
+    div { class_name = "fr-excerpt-row fr-excerpt-caret-row" }
+      span { class_name = "fr-excerpt-gutter" } (text "")
+      span { class_name = "fr-excerpt-caret" } (text line.caret)
+  else
+    empty
+}
+
+fix_button : Atom.Writable Model -> Locale -> DiagFix -> Ui
+let fix_button model locale fix =
+  if fix.safe && fix.rewritten != "" then
+    Ui.with_host
+      { Ui.host with class_name = Some "fr-fix-btn" }
+      (Ui.button
+        {
+          disabled = false
+          on_click = Ui.Event.exhaust (fun _ -> task { apply_safe_fix model fix.rewritten })
+        }
+        [Ui.text (":fix · " ++ fix.message)])
+  else
+    ui {
+      span { class_name = "fr-fix-hint" }
+        (text (tr locale "hint: " "подсказка: " ++ fix.message))
+    }
+
+render_diagnostic : Atom.Writable Model -> Locale -> DiagnosticView -> Ui
+let render_diagnostic model locale diag =
+  let sev_cls = if diag.severity == "warning" then "fr-diag-warn" else "fr-diag-err"
+  ui {
+    div { class_name = "fr-diag " ++ sev_cls }
+      div { class_name = "fr-diag-head" }
+        span { class_name = "fr-diag-code" } (text (diag.severity ++ "[" ++ diag.code ++ "]"))
+        span { class_name = "fr-diag-msg" } (text (": " ++ diag.message))
+      if diag.at != "" then
+        div { class_name = "fr-diag-loc" } (text ("  --> " ++ diag.at))
+      else
+        empty
+      if List.is_empty diag.lines then
+        empty
+      else
+        div { class_name = "fr-excerpt" } (List.map excerpt_line diag.lines)
+      if List.is_empty diag.fixes then
+        empty
+      else
+        div { class_name = "fr-diag-fixes" } (List.map (fix_button model locale) diag.fixes)
+  }
+
+render_streams : String -> String -> Ui
+let render_streams stdout stderr = ui {
+  if stdout != "" then
+    pre { class_name = "fr-stdout" } (text stdout)
+  else
+    empty
+  if stderr != "" then
+    pre { class_name = "fr-stderr" } (text stderr)
+  else
+    empty
+}
+
+render_value_body : Atom.Writable Model -> Model -> Cell -> Ui
+let render_value_body model m cell =
+  let out = cell.output
+  let expanded = is_expanded cell.id m.expanded_cells
+  let val_shown =
+    if out.foldable then
+      if expanded then out.fold_full else out.fold_summary
+    else
+      out.value_text
+  ui {
+    div { class_name = "fr-value-line" }
+      if out.foldable then
+        attributes
+          [("aria-expanded", if expanded then "true" else "false")]
+          (Ui.with_host
+            { Ui.host with class_name = Some "fr-fold-btn" }
+            (button
+              {
+                disabled = false
+                on_click = Ui.Event.latest (fun _ -> task { toggle_fold model cell.id })
+              }
+              (text (if expanded then "▾" else "▸"))))
+      else
+        empty
+      pre { class_name = "fr-value-code" }
+        span { class_name = "fr-value-expr" } (text val_shown)
+        if out.display_type != "" then
+          span { class_name = "fr-value-type" }
+            (text " : ")
+            (Ui.fragment (render_linked_text model out.display_type out.type_links))
+        else
+          empty
+  }
+
+render_diagnostics_body : Atom.Writable Model -> Model -> CellOutput -> Ui
+let render_diagnostics_body model m out = ui {
+  div { class_name = "fr-diag-list" }
+    (Ui.fragment (List.map (render_diagnostic model m.locale) out.diagnostics))
+    if out.safe_fix_rewritten != "" then
+      div { class_name = "fr-safe-fix-bar" }
+        if out.safe_fix_diff != "" then
+          pre { class_name = "fr-fix-diff" } (text out.safe_fix_diff)
+        else
+          empty
+        Ui.with_host
+          { Ui.host with class_name = Some "fr-fix-btn" }
+          (button
+            {
+              disabled = m.running
+              on_click = Ui.Event.exhaust (fun _ -> task { apply_safe_fix model out.safe_fix_rewritten })
+            }
+            (text (tr m.locale "Apply safe :fix & run" "Применить :fix и выполнить")))
+    else
+      empty
+}
+
+runtime_error_view : String -> String -> Ui
+let runtime_error_view tag_text body = ui {
+  div { class_name = "fr-runtime-err" }
+    span { class_name = "fr-err-tag" } (text tag_text)
+    span { class_name = "fr-err-body" } (text body)
+}
+
+render_runtime_outcome : Locale -> CellOutput -> Ui
+let render_runtime_outcome locale out =
+  match out.tag with
+  | "typed_error" -> runtime_error_view (tr locale "error: " "ошибка: ") out.message
+  | "unhandled_effect" ->
+    runtime_error_view (tr locale "unhandled effect: " "необработанный эффект: ") out.message
+  | "capability_denied" ->
+    runtime_error_view (tr locale "sandbox capability denied: " "доступ запрещён песочницей: ") out.message
+  | "limit_exceeded" ->
+    runtime_error_view (tr locale "sandbox limit: " "лимит песочницы: ") out.message
+  | "interrupted" -> ui { div { class_name = "fr-note" } (text (tr locale "Interrupted." "Прервано.")) }
+  | _ -> ui { div { class_name = "fr-runtime-err" } (text out.message) }
+
+render_note_if_present : String -> Ui
+let render_note_if_present msg =
+  if msg != "" then ui { div { class_name = "fr-note" } (text msg) } else Ui.fragment []
+
+render_cell_output : Atom.Writable Model -> Model -> Cell -> Ui
+let render_cell_output model m cell =
+  let out = cell.output
+  let body =
+    match out.tag with
+    | "value" -> render_value_body model m cell
+    | "inspect" ->
+      ui {
+        pre { class_name = "fr-inspect" }
+          (Ui.fragment (render_linked_text model out.formatted out.type_links))
+      }
+    | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
+    | "declaration" -> render_note_if_present out.message
+    | "let_bang" -> render_note_if_present out.message
+    | "info" -> render_note_if_present out.message
+    | "diagnostics" -> render_diagnostics_body model m out
+    | _ -> render_runtime_outcome m.locale out
+  ui {
+    div { class_name = "fr-cell-output" }
+      render_streams out.stdout out.stderr
+      body
+  }

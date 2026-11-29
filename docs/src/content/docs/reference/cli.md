@@ -406,3 +406,4 @@ Runs compiled Flick programs and test suites directly in process on the built-in
 - **Current scope**: `flick dev --target vm` and `flick inspect --emit output --target vm` are not supported yet and exit with `FLICK-P012`.
 - **Environment checks (`doctor`)**: reports the built-in VM availability and active tier without checking Node.js or Go.
 - **Cargo feature**: enabled by default in `flick` (`vm` feature); builds compiled with `--no-default-features` exclude the VM and report `FLICK-P013` when `--target vm` is selected.
+- **Browser REPL (`/repl`)**: runs the same incremental REPL session in the browser using `flick-wasm` (`ReplSession`) and `flick-vm-wasm` (`ReplVmSession`) in a dedicated VM worker with browser sandbox defaults (console, clock, random; `fetch` off by default; `fs`/`env`/`process`/C ABI denied), plus a live `rt` JS worker selectable via `:backend js` sharing the same `value : Type` printer and `#1016` plain-data `let!` transfer policy.

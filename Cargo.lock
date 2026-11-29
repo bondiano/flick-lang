@@ -1069,6 +1069,7 @@ name = "flick-vm-wasm"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ciborium",
  "flick-core",
  "flick-vm",
  "serde",
