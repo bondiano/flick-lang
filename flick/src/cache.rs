@@ -180,6 +180,11 @@ fn input_files_for(
             ResolvedOptions::to_wire,
         );
         files.extend(backends::package_inputs(project, target_override, &wire));
+        files.extend(backends::path_option_files(
+            project,
+            target_override,
+            backend_options,
+        ));
     }
     #[cfg(not(feature = "wasm-backends"))]
     let _ = (target_override, backend_options);

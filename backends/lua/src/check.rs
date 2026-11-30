@@ -10,6 +10,7 @@ use flick_backend::{BuildRequest, Diagnostic, ModuleRole, Span};
 use flick_backend_support::Known;
 use flick_ir::{AdapterArg, Binding, Foreign, ForeignMode, IrType, Lang, Program};
 
+use crate::emit::love_bundle;
 use crate::emit::names::is_identifier;
 use crate::emit::sync_analysis::SyncAnalysis;
 use crate::emit::wow;
@@ -66,6 +67,9 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
         && let Err(wow_errors) = wow::parse_wow_options(request)
     {
         errors.extend(wow_errors);
+    }
+    if let Err(opt_errors) = love_bundle::parse_options(request) {
+        errors.extend(opt_errors);
     }
     if !errors.is_empty() {
         return Err(errors);

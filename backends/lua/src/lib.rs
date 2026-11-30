@@ -66,23 +66,39 @@ fn option(
 }
 
 fn multi_option(name: &str, help: &str) -> OptionDescriptor {
+    optional_option(
+        name,
+        ValueKind::Text,
+        true,
+        &[Verb::Build, Verb::Run, Verb::Dev, Verb::Test, Verb::Inspect],
+        help,
+    )
+}
+
+fn optional_option(
+    name: &str,
+    kind: ValueKind,
+    multiple: bool,
+    verbs: &[Verb],
+    help: &str,
+) -> OptionDescriptor {
     OptionDescriptor {
         parameter: Parameter {
             name: name.into(),
-            kind: ValueKind::Text,
-            multiple: true,
+            kind,
+            multiple,
             required: false,
             help: help.into(),
         },
         default: None,
         implicit_value: None,
         choices: vec![],
-        verbs: vec![Verb::Build, Verb::Run, Verb::Dev, Verb::Test, Verb::Inspect],
+        verbs: verbs.to_vec(),
     }
 }
 
 fn lua_options() -> Vec<OptionDescriptor> {
-    vec![
+    let mut options = vec![
         option(
             "dialect",
             ValueKind::Text,
@@ -113,6 +129,14 @@ fn lua_options() -> Vec<OptionDescriptor> {
             &["library"],
             "Artifact kind: a host library (library), which World of Warcraft or LÖVE loads and calls.",
         ),
+    ];
+    options.extend(wow_options());
+    options.extend(love_options());
+    options
+}
+
+fn wow_options() -> Vec<OptionDescriptor> {
+    vec![
         option(
             "addon-name",
             ValueKind::Text,
@@ -167,6 +191,81 @@ fn lua_options() -> Vec<OptionDescriptor> {
         multi_option(
             "addon-assets",
             "Static WoW addon asset paths (`.xml` files are appended to `.toc`; others are recorded in `## X-Flick-Assets:`).",
+        ),
+    ]
+}
+
+fn love_options() -> Vec<OptionDescriptor> {
+    vec![
+        option(
+            "format",
+            ValueKind::Text,
+            "chunks",
+            &["chunks", "love"],
+            "Output layout: raw Lua chunks (chunks) or a LÖVE game bundle with conf.lua, assets, and a deterministic .love archive (love).",
+        ),
+        optional_option(
+            "archive",
+            ValueKind::Text,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Filename of the deterministic .love archive emitted when `format = \"love\"` (defaults to `<identity>.love`).",
+        ),
+        optional_option(
+            "conf",
+            ValueKind::Path,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Project-relative custom LÖVE `conf.lua` file copied into the bundle and .love archive.",
+        ),
+        optional_option(
+            "assets",
+            ValueKind::Path,
+            true,
+            &[Verb::Build, Verb::Inspect],
+            "Project-relative asset files or directories packaged with exact case-correct paths into the LÖVE bundle and .love archive.",
+        ),
+        optional_option(
+            "title",
+            ValueKind::Text,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Window title for generated LÖVE `conf.lua`.",
+        ),
+        optional_option(
+            "identity",
+            ValueKind::Text,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Save-directory identity for generated LÖVE `conf.lua`.",
+        ),
+        optional_option(
+            "width",
+            ValueKind::Text,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Window width in pixels for generated LÖVE `conf.lua`.",
+        ),
+        optional_option(
+            "height",
+            ValueKind::Text,
+            false,
+            &[Verb::Build, Verb::Inspect],
+            "Window height in pixels for generated LÖVE `conf.lua`.",
+        ),
+        option(
+            "resizable",
+            ValueKind::Flag,
+            "true",
+            &[],
+            "Whether the window in generated LÖVE `conf.lua` is resizable.",
+        ),
+        option(
+            "headless",
+            ValueKind::Flag,
+            "false",
+            &[],
+            "Generate LÖVE `conf.lua` with `t.window = false` for headless execution.",
         ),
     ]
 }

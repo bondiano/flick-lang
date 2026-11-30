@@ -44,12 +44,14 @@ mod javascript;
 mod javascript_facts;
 #[cfg(test)]
 mod projection_tests;
+mod resources;
 mod target;
 #[cfg(test)]
 mod tests;
 
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
+pub(crate) use resources::path_option_files;
 pub(super) use target::runtime_abis;
 use target::target;
 
@@ -209,14 +211,17 @@ impl Prepared {
                 line_starts: file.line_starts().to_vec(),
             });
         }
-        match data.modules(
-            host,
-            compilation,
-            project,
-            package.as_deref(),
-            output,
-            descriptor,
-        ) {
+        match data
+            .modules(
+                host,
+                compilation,
+                project,
+                package.as_deref(),
+                output,
+                descriptor,
+            )
+            .and_then(|()| data.path_option_resources(project, output, descriptor))
+        {
             Ok(()) => data.fill_environment_facts(descriptor, package.as_deref()),
             Err(error) => {
                 data.shared.clear();

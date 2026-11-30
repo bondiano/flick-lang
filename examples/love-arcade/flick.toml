@@ -1,0 +1,21 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "Arcade.Main"
+
+[dependencies]
+love = { path = "../../packages/love" }
+
+[build]
+environment = "lua/love"
+
+[target.lua]
+format = "love"
+archive = "love-arcade.love"
+identity = "flick_love_arcade"
+title = "Flick LÖVE Arcade"
+width = "800"
+height = "600"
+resizable = true
+assets = ["assets"]

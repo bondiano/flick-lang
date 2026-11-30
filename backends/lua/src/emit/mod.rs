@@ -13,6 +13,8 @@ mod artifacts;
 pub(crate) mod ast;
 mod build;
 pub(crate) mod limits;
+pub(crate) mod love_bundle;
+pub(crate) mod love_zip;
 pub(crate) mod lower;
 pub(crate) mod names;
 pub(crate) mod print;

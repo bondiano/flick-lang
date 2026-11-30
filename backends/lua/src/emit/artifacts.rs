@@ -2,6 +2,7 @@
 //! version-3 source maps for generated Lua chunks.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use flick_backend::{Artifact, ArtifactKind, BuildRequest, Diagnostic, Inputs};
 use flick_backend_support::sourcemap;
@@ -165,6 +166,30 @@ pub(super) fn love_main(paths: &[String]) -> String {
     }
     block.end(LastKind::Return(Expr::name(&ns, span)), span);
     print::chunk(&block).code
+}
+
+/// LÖVE game `main.lua` (`kind = "love"`): loads every chunk in order, then
+/// invokes the primary entry module's `main(true)` when it is a function so
+/// `love.load` / `love.update` / `love.draw` / `love.quit` are installed
+/// before LÖVE's `love.run` starts the main loop.
+pub(super) fn love_game_main(paths: &[String], entry: Option<(&str, &str)>) -> String {
+    let mut code = String::from("local ns = {}\n");
+    for path in paths {
+        code.push_str("assert(love.filesystem.load(\"");
+        code.push_str(path);
+        code.push_str("\"))(nil, ns)\n");
+    }
+    if let Some((module, symbol)) = entry {
+        let _ = writeln!(code, "local entry = ns[{module:?}]");
+        let _ = writeln!(
+            code,
+            "if entry and type(entry[{symbol:?}]) == \"function\" then"
+        );
+        let _ = writeln!(code, "  entry[{symbol:?}](true)");
+        code.push_str("end\n");
+    }
+    code.push_str("return ns\n");
+    code
 }
 
 /// The source map of `printed`, written to `file`.
