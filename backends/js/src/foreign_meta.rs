@@ -142,6 +142,7 @@ pub fn validate_foreign(
                     }
                 }
             }
+            "reviewed" => {}
             other => diagnostics.push(err(
                 "S011",
                 format!("unknown foreign metadata `{other}`"),

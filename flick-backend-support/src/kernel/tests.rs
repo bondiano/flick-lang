@@ -53,12 +53,29 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every binding of `packages/*/src`, with how many declarations name it.
+/// Whether `package_dir` is a backend-specific host package (such as `wow`,
+/// `love`, or `vm-host`) whose foreign bindings target a specific host rather
+/// than the portable `flick.kernel` std manifest.
+fn is_host_package(package_dir: &Path) -> bool {
+    let Ok(manifest) = fs::read_to_string(package_dir.join("flick.toml")) else {
+        return false;
+    };
+    manifest.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed == "[host]" || trimmed.starts_with("when = \"lua")
+    })
+}
+
+/// Every binding of portable `packages/*/src`, with how many declarations name it.
 fn std_bindings() -> BTreeMap<(String, String), usize> {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let mut files = Vec::new();
     for entry in fs::read_dir(&packages).expect("packages/") {
-        let src = entry.expect("a package").path().join("src");
+        let package_dir = entry.expect("a package").path();
+        if is_host_package(&package_dir) {
+            continue;
+        }
+        let src = package_dir.join("src");
         if src.is_dir() {
             sources(&src, &mut files);
         }
