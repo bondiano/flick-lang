@@ -105,8 +105,9 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
 
 #[test]
 fn repl_lua_unsupported_phrase_reports_clean_target_diagnostic() {
+    // Lazy sequence generation remains outside the Lua target's supported subset.
     let script = "\
-:lua [for x <- [1, 2, 3] yield x + 1]
+:lua for x <- [1, 2, 3] yield x + 1
 40 + 2
 :quit
 ";
@@ -122,7 +123,7 @@ fn repl_lua_unsupported_phrase_reports_clean_target_diagnostic() {
         "expected clean target diagnostic on stderr for unsupported Lua phrase:\nstdout={out_text}"
     );
     assert!(
-        err_text.contains("FLICK-P012") || err_text.contains("lua"),
+        err_text.contains("FLICK-P012") && err_text.contains("generator"),
         "expected Lua target diagnostic on stderr, got:\n{err_text}"
     );
 }
