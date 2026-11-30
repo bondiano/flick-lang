@@ -411,29 +411,35 @@ fn go_replay_interrupt_runs_finalizer_and_preserves_earlier_bindings() {
 
     let interrupt = Arc::new(AtomicBool::new(false));
     let trigger = Arc::clone(&interrupt);
-    let bin_path = go.session_dir().join(if cfg!(windows) {
-        "bin/session_p3.exe"
-    } else {
-        "bin/session_p3"
-    });
+    let ready_path = go.session_dir().join("interrupt-ready");
+    let ready_literal =
+        serde_json::to_string(&ready_path.to_string_lossy()).expect("quote readiness path");
     let flipper = thread::spawn(move || {
-        // Wait until `go build` finishes writing `session_p3` and the binary enters `Effect.sleep`.
+        // The phrase witnesses registration; an executable may still be linking or starting.
+        let mut ready = false;
         for _ in 0..400 {
-            if bin_path.exists() {
+            if fs::read_to_string(&ready_path).is_ok_and(|contents| contents == "ready") {
+                ready = true;
                 break;
             }
             thread::sleep(Duration::from_millis(25));
         }
-        thread::sleep(Duration::from_millis(300));
         trigger.store(true, Ordering::Release);
+        ready
     });
-    let sleep_phrase = "\
-scope {
-  Scope.add_finalizer (task { Platform.stdout_line \"finalizer ran\" })
+    let sleep_phrase = format!(
+        "\
+scope {{
+  Scope.add_finalizer (task {{ Platform.stdout_line \"finalizer ran\" }})
+  File.node_write_file {ready_literal} \"ready\"
   Effect.sleep (Result.with_default Duration.zero (Duration.seconds 30))
-}";
-    let resp = go.eval(sleep_phrase, Arc::clone(&interrupt));
-    flipper.join().expect("join flipper");
+}}"
+    );
+    let resp = go.eval(&sleep_phrase, Arc::clone(&interrupt));
+    assert!(
+        flipper.join().expect("join flipper"),
+        "phrase did not register its finalizer before the readiness deadline: {resp:?}"
+    );
 
     match resp {
         EngineResponse::Interrupted { stdout } => {
