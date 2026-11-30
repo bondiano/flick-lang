@@ -438,3 +438,7 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 
 /* Inline code in the welcome text. */
 .fr-code { padding: 0.08em 0.3em; background: var(--sl-color-bg-inline-code); color: var(--sl-color-white); font-family: var(--sl-font-mono); font-size: 0.9em; white-space: nowrap; }
+
+/* The phrase being evaluated, until its result arrives. */
+.fr-pending { border: 1px solid var(--fr-rule); background: var(--sl-color-bg); }
+.fr-cell-pending-input { flex: 1 1 auto; margin: 0; padding: 0.15rem 0.75rem; background: transparent; border: 0; color: var(--sl-color-white); font-family: var(--sl-font-mono); font-size: 0.875rem; white-space: pre-wrap; }

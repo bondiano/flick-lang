@@ -220,7 +220,7 @@ let view model m = ui {
     else
       empty
     div { class_name = "fr-transcript" }
-      if List.is_empty m.cells then
+      if List.is_empty m.cells && m.in_flight == "" then
         div { class_name = "fr-welcome" }
           paragraph
             text
@@ -236,6 +236,15 @@ let view model m = ui {
             text "."
       else
         Ui.fragment (List.map (cell_view model m) m.cells)
+      if m.in_flight != "" then
+        div { class_name = "fr-pending" }
+          div { class_name = "fr-cell-input-row" }
+            span { class_name = "fr-prompt-badge" } (text ("[" ++ show m.next_id ++ "]"))
+            pre { class_name = "fr-cell-pending-input" } (text m.in_flight)
+          div { class_name = "fr-cell-output" }
+            div { class_name = "fr-note" } (text (tr m.locale "Running…" "Выполняется…"))
+      else
+        empty
       if m.running && (m.live_stdout != "" || m.live_stderr != "") then
         div { class_name = "fr-live-stream" }
           if m.live_stdout != "" then pre { class_name = "fr-stdout" } (text m.live_stdout) else empty

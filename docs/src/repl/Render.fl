@@ -209,7 +209,14 @@ let render_cell_output model m cell =
           (Ui.fragment (render_linked_text model out.formatted out.type_links))
       }
     | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
-    | "declaration" -> render_note_if_present out.message
+    | "declaration" ->
+      render_note_if_present
+        (
+          if out.message != "" then
+            out.message
+          else
+            tr m.locale "Added to the session; :t <name> shows its type." "Добавлено в сессию; :t <имя> покажет тип."
+        )
     | "let_bang" -> render_note_if_present out.message
     | "info" -> render_note_if_present out.message
     | "diagnostics" -> render_diagnostics_body model m out
