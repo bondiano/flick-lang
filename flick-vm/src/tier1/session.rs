@@ -13,7 +13,7 @@ use crate::tier0::{
 
 use super::machine::{GlobalState, Machine, RegVal};
 use super::opcode::{PrepareError, Prepared, PreparedOp};
-use super::prepare::{Interner, Lowering};
+use super::prepare::{Interner, Lowering, Slots};
 
 fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
     ops.into_iter()
@@ -74,6 +74,7 @@ pub(crate) fn prepare_session(
         return Err(PrepareError::UnknownEntry(root_name.clone()));
     }
     let mut lowering = Lowering {
+        record_read_sites: Slots::default(),
         program,
         initializers,
         codes: Interner::default(),
@@ -102,6 +103,7 @@ pub(crate) fn prepare_session(
         .collect();
     Ok(Prepared {
         functions,
+        record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
@@ -151,6 +153,9 @@ pub(crate) fn extend_prepared(
         .map(|op| (op.effect.clone(), op.op.clone()))
         .collect();
     let mut lowering = Lowering {
+        record_read_sites: Slots {
+            count: prepared.record_read_sites,
+        },
         program,
         initializers,
         codes: interner_from_vec(prepared.ir_codes.clone()),
@@ -186,6 +191,7 @@ pub(crate) fn extend_prepared(
 
     let candidate = Prepared {
         functions,
+        record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,

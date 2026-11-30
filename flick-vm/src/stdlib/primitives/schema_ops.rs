@@ -336,13 +336,13 @@ fn extract_issues(heap: &Heap, err: &Value) -> Result<Vec<(String, String)>, Err
         };
         let msg = rfields
             .iter()
-            .find(|(k, _)| k == "message")
+            .find(|(k, _)| k.as_str() == "message")
             .map(|(_, v)| heap.string_lossy(v))
             .transpose()?
             .unwrap_or_default();
         let path = rfields
             .iter()
-            .find(|(k, _)| k == "path")
+            .find(|(k, _)| k.as_str() == "path")
             .map(|(_, v)| heap.string_lossy(v))
             .transpose()?
             .unwrap_or_default();

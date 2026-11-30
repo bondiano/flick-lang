@@ -33,8 +33,20 @@ pub struct Tier1Metrics {
     pub record_slot_reads: u64,
     /// Indexed reads whose guarded slot was unavailable.
     pub record_slot_fallbacks: u64,
-    /// Named projections, including the name path taken on a slot mismatch.
+    /// Named projections that needed a lookup, including indexed or cache misses.
     pub record_name_reads: u64,
+    /// Label equality checks in linear searches and static-slot guards.
+    pub record_label_comparisons: u64,
+    /// Per-instruction shape probes that reused a known slot.
+    pub record_cache_hits: u64,
+    /// Per-instruction shape probes that needed a name lookup.
+    pub record_cache_misses: u64,
+    /// Populated (shape, slot) entries at the end of the run.
+    pub record_cache_entries: u64,
+    /// Bytes reserved by the inline cache backing vector, excluding allocator headers.
+    pub record_cache_bytes: u64,
+    /// Backing vector allocations and growths during the run.
+    pub record_cache_allocations: u64,
 }
 
 /// Source-mapped identity of one profiled tier-1 bytecode function.
@@ -90,10 +102,8 @@ impl Instrumentation {
 
     pub(super) fn on_dispatch(&mut self, frames: &[Frame], instr: &Instr) {
         self.metrics.dispatches += 1;
-        match instr {
-            Instr::FieldSlot { .. } => self.metrics.record_slot_reads += 1,
-            Instr::Field { .. } => self.metrics.record_name_reads += 1,
-            _ => {}
+        if matches!(instr, Instr::FieldSlot { .. }) {
+            self.metrics.record_slot_reads += 1;
         }
         if let Some(interval) = self.sample_interval
             && self.metrics.dispatches >= self.next_sample
@@ -361,10 +371,11 @@ pub(crate) fn execute_session_prepared_measured(
         outcome
     };
 
-    let inst = machine
+    let mut inst = machine
         .instrumentation
         .take()
         .expect("instrumented machine carries instrumentation");
+    machine.record_reads.snapshot(&mut inst.metrics);
     let metrics = inst.metrics;
     let profile = sample_interval.map(|_| inst.into_profile(image));
     (

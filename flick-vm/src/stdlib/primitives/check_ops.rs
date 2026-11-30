@@ -46,7 +46,7 @@ pub(super) fn rec_field(heap: &Heap, rec: &Value, name: &str) -> Result<Value, E
     };
     fields
         .iter()
-        .find(|(k, _)| k == name)
+        .find(|(k, _)| k.as_str() == name)
         .map(|(_, v)| v.representation())
         .ok_or_else(|| Error::MissingNamedField(name.into()))
 }

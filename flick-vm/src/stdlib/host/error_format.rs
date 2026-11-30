@@ -18,7 +18,7 @@ pub(super) fn record_field<'a>(
     };
     fields
         .iter()
-        .find(|(k, _)| k == name)
+        .find(|(k, _)| k.as_str() == name)
         .map(|(_, v)| v)
         .ok_or_else(|| Error::MissingNamedField(name.to_owned()))
 }

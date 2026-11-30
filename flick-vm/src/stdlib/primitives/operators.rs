@@ -351,7 +351,7 @@ fn equal_objects<'a>(
         }
         (Data::Record(a), Data::Record(b)) if a.len() == b.len() => {
             for (name, left) in a {
-                let Some((_, right)) = b.iter().find(|(other, _)| other == name) else {
+                let Some((_, right)) = b.iter().find(|(other, _)| *other == name) else {
                     return Ok(false);
                 };
                 pending.push((left, right));

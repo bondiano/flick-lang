@@ -114,7 +114,9 @@ fn format_data_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
             format!("project_owned r{dst}, r{object}.{field} ; [fused: project-owned]")
         }
         Instr::Record { dst, fields } => format!("record r{dst}, {{{}}}", fmt_named(fields)),
-        Instr::Field { dst, object, field } => format!("field r{dst}, r{object}.{field}"),
+        Instr::Field {
+            dst, object, field, ..
+        } => format!("field r{dst}, r{object}.{field}"),
         Instr::FieldSlot {
             dst,
             object,

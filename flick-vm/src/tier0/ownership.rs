@@ -484,7 +484,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
             pending.extend(entries.into_iter().map(|(_, entry)| entry.into_value()));
         }
         Data::Record(fields) => {
-            pending.extend(fields.into_iter().map(|(_, value)| value));
+            fields.drain_values(pending);
         }
         Data::Layer(layer) => release_layer_data(layer, pending),
         Data::Context(entries) => pending.extend(entries.into_values()),

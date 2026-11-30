@@ -3,7 +3,7 @@
 //!
 //! Canonical invariant (mirroring `Data::String` vs `Data::Utf16`):
 //! - Objects whose keys are all valid UTF-16 (no lone surrogates) are stored as
-//!   `Data::Record(Vec<(String, Value)>)`.
+//!   `Data::Record` with UTF-8 field names.
 //! - Objects with at least one lone-surrogate key are stored as
 //!   `Data::Tagged { tag: "$utf16_record", fields: [k0, v0, k1, v1, ...] }`
 //!   where each `k_i` is allocated via `heap.alloc_utf16`.
@@ -216,7 +216,7 @@ pub(super) fn lookup_utf16_key_opt(
             };
             Ok(fields
                 .iter()
-                .find(|(k, _)| k == &key_str)
+                .find(|(k, _)| *k == &key_str)
                 .map(|(_, v)| v.representation()))
         }
         Data::Tagged { tag, fields, .. }

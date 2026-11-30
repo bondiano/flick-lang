@@ -74,7 +74,7 @@ impl Restorer<'_, '_> {
                 }
             }
         }
-        Ok(Data::Record(out))
+        Ok(self.heap.record_data(out))
     }
 
     pub(super) fn build_dictionary(

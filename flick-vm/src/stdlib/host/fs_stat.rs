@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use flick_core::ir::Lit;
 
-use crate::tier0::{Data, Error, Heap, Value};
+use crate::tier0::{Error, Heap, Value};
 
 use super::error_map::{opt_none, opt_some};
 
@@ -177,7 +177,7 @@ pub(super) fn stat_info_from_metadata(heap: &mut Heap, meta: &Metadata) -> Resul
         )
     };
 
-    Ok(heap.allocate(Data::Record(vec![
+    Ok(heap.allocate_record(vec![
         ("atime".into(), atime_v),
         ("birthtime".into(), birth_v),
         ("blksize".into(), blksize_v),
@@ -192,5 +192,5 @@ pub(super) fn stat_info_from_metadata(heap: &mut Heap, meta: &Metadata) -> Resul
         ("size".into(), size_v),
         ("type_".into(), type_v),
         ("uid".into(), uid_v),
-    ])))
+    ]))
 }
