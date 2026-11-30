@@ -55,7 +55,7 @@
   --sl-color-hairline-light: #dde0e5;
   --sl-color-hairline-shade: #c7ccd3;
   --sl-sidebar-width: 17.5rem;
-  --sl-content-width: 46rem;
+  --sl-content-width: 56rem;
   --sl-nav-height: 3.75rem;
   --sl-mobile-toc-height: 2.75rem;
   --sl-text-body: 1.0625rem;
@@ -230,7 +230,10 @@ code, pre, kbd { font-variant-ligatures: none; }
 .doc-section + h1#_top { margin-top: 0.5rem; }
 
 /* Reading comes first: quiet type, one measure, no decoration between the reader and the text. */
-[data-has-sidebar] .main-pane { --sl-content-margin-inline: 0; }
+/* One measure for text and code: the column fills the main pane up to --sl-content-width and stands in its middle.
+   Past 1440px the type grows to 18px, and the page with it, so a wide screen keeps the proportions. */
+[data-has-sidebar] .main-pane { --sl-content-margin-inline: auto; }
+:root[data-has-sidebar] { font-size: clamp(16px, 10px + 0.4vw, 18px); }
 .content-panel { padding-block: 1.5rem; }
 .content-panel + .content-panel { border-top: 0; padding-top: 0; }
 [data-has-sidebar] .content-panel:first-of-type { padding-top: 2.5rem; }
@@ -240,9 +243,6 @@ h1#_top code, .sl-markdown-content :is(h2, h3, h4) code { font-family: var(--sl-
 h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code); color: var(--sl-color-white); }
 .doc-nav-list code { font-family: var(--sl-font-mono); font-size: 0.92em; background: none; padding: 0; color: inherit; font-variant-ligatures: none; }
 .sl-markdown-content { line-height: 1.65; }
-/* About 75 characters of Overpass; code and tables keep the full column. */
-.sl-markdown-content > :is(p, ul, ol, dl, blockquote) { max-width: 36rem; }
-.sl-markdown-content > :is(h2, h3, h4) { max-width: 40rem; }
 .sl-markdown-content :is(h2, h3, h4) { color: var(--sl-color-white); font-weight: 800; line-height: 1.2; text-wrap: balance; }
 .sl-markdown-content :is(h3, h4) { font-weight: 600; }
 .sl-markdown-content h2 { margin-top: 2.75em; }
