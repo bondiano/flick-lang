@@ -301,6 +301,9 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
   gap: 0.5rem;
 }
 
+/* The run button is as tall as a one-line editor (its 2.25rem plus the border) and stays so as the editor grows. */
+.fr-prompt-row > .fr-primary { min-height: calc(2.25rem + 2px); }
+
 .fr-prompt-glyph {
   font-family: var(--sl-font-mono);
   font-weight: 700;
