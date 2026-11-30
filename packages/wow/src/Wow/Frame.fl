@@ -11,6 +11,7 @@ module Wow.Frame exposing (
   Frame,
   clear_all_points,
   clear_on_event,
+  clear_on_update,
   create_font_string,
   create_frame,
   get_text,
@@ -19,7 +20,9 @@ module Wow.Frame exposing (
   is_protected,
   is_shown,
   register_event,
+  register_unit_event,
   set_on_event,
+  set_on_update,
   set_point,
   set_point_safe,
   set_size,
@@ -27,6 +30,7 @@ module Wow.Frame exposing (
   set_text,
   show,
   show_safe,
+  supports_unit_events,
   ui_parent,
   unregister_all_events,
   unregister_event,
@@ -55,6 +59,26 @@ end
 local function wow_clear_on_event(frame)
   frame:SetScript("OnEvent", nil)
 end
+local function wow_set_on_update(frame, cb)
+  frame:SetScript("OnUpdate", function(self, elapsed)
+    cb(self, elapsed or 0.0)
+  end)
+end
+local function wow_clear_on_update(frame)
+  frame:SetScript("OnUpdate", nil)
+end
+local function wow_supports_unit_events(frame)
+  return type(frame.RegisterUnitEvent) == "function"
+end
+local function wow_register_unit_event(frame, event, unit1, unit2)
+  if type(frame.RegisterUnitEvent) == "function" then
+    if unit2 ~= nil then
+      return frame:RegisterUnitEvent(event, unit1, unit2) == true
+    end
+    return frame:RegisterUnitEvent(event, unit1) == true
+  end
+  return frame:RegisterEvent(event) == true
+end
 local function wow_is_protected(frame)
   if type(frame.IsProtected) == "function" then
     local explicit, effective = frame:IsProtected()
@@ -82,6 +106,18 @@ register_event : Frame -> String ->{} Bool
 foreign register_event from global "RegisterEvent"
   arity 2
   this
+
+/// Registers a unit-filtered WoW event on `frame` (`Frame:RegisterUnitEvent`),
+/// falling back to `RegisterEvent` only if the host frame lacks it.
+register_unit_event : Frame -> String -> String -> Option String ->{} Bool
+foreign register_unit_event from inline "wow_register_unit_event"
+  arity 4
+  optional 3
+
+/// Returns `true` when `frame` natively supports `Frame:RegisterUnitEvent`.
+supports_unit_events : Frame ->{} Bool
+foreign supports_unit_events from inline "wow_supports_unit_events"
+  arity 1
 
 /// Unregisters a single WoW event name on `frame`.
 unregister_event : Frame -> String ->{} Bool
@@ -166,6 +202,16 @@ foreign set_on_event from inline "wow_set_on_event"
 /// Clears the `OnEvent` handler on `frame`.
 clear_on_event : Frame ->{} Unit
 foreign clear_on_event from inline "wow_clear_on_event"
+  arity 1
+
+/// Installs a native host UI `OnUpdate` handler on `frame`.
+set_on_update : Frame -> (Frame -> Float ->{} Unit) ->{} Unit
+foreign set_on_update from inline "wow_set_on_update"
+  arity 2
+
+/// Clears the `OnUpdate` handler on `frame` so idle frames consume zero update CPU.
+clear_on_update : Frame ->{} Unit
+foreign clear_on_update from inline "wow_clear_on_update"
   arity 1
 
 /// Shows `frame`, failing with `CombatLockdownError` if `frame` is protected

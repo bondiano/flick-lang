@@ -7,22 +7,32 @@
 /// - `Wow.Errors` embedded source-mapped error reporting without `debug`/`io`
 module StatusAddon.Main exposing (
   active_listeners,
+  cleanup_perf_harness,
   cleanup_reentrant_test,
   get_status,
   init_addon,
   main,
+  read_perf_metrics,
   read_player_name,
   read_reentrant_log,
+  run_reentrant_pool_probe,
   run_scoped_probe,
+  run_secret_protected_probe,
   save_now,
+  setup_burst_baseline,
+  setup_burst_optimized,
+  setup_idle_baseline,
+  setup_idle_optimized,
   setup_reentrant_test,
   toggle_tracking,
+  trigger_coalesced_burst,
   trigger_mapped_error,
   try_protected_show,
   validate_saved_vars,
 )
 
 import Ref
+import StatusAddon.PerfBench
 import StatusAddon.Settings
 import Wow.Client
 import Wow.Errors
@@ -349,6 +359,42 @@ let trigger_mapped_error () =
   match Wow.Errors.guard_call fault_site with
   | Ok v -> "unexpected:" ++ v
   | Err mapped -> mapped
+
+@export "setup_idle_baseline"
+setup_idle_baseline : Unit ->{} String
+let setup_idle_baseline () = StatusAddon.PerfBench.setup_idle_baseline ()
+
+@export "setup_idle_optimized"
+setup_idle_optimized : Unit ->{} String
+let setup_idle_optimized () = StatusAddon.PerfBench.setup_idle_optimized ()
+
+@export "setup_burst_baseline"
+setup_burst_baseline : Unit ->{} String
+let setup_burst_baseline () = StatusAddon.PerfBench.setup_burst_baseline ()
+
+@export "setup_burst_optimized"
+setup_burst_optimized : Unit ->{} String
+let setup_burst_optimized () = StatusAddon.PerfBench.setup_burst_optimized ()
+
+@export "trigger_coalesced_burst"
+trigger_coalesced_burst : Int ->{} String
+let trigger_coalesced_burst n = StatusAddon.PerfBench.trigger_coalesced_burst n
+
+@export "read_perf_metrics"
+read_perf_metrics : Unit ->{} String
+let read_perf_metrics () = StatusAddon.PerfBench.read_perf_metrics ()
+
+@export "cleanup_perf_harness"
+cleanup_perf_harness : Unit ->{} Unit
+let cleanup_perf_harness () = StatusAddon.PerfBench.cleanup_perf_harness ()
+
+@export "run_reentrant_pool_probe"
+run_reentrant_pool_probe : Unit ->{} String
+let run_reentrant_pool_probe () = StatusAddon.PerfBench.run_reentrant_pool_probe ()
+
+@export "run_secret_protected_probe"
+run_secret_protected_probe : Unit ->{} String
+let run_secret_protected_probe () = StatusAddon.PerfBench.run_secret_protected_probe ()
 
 main : Unit ->{} Unit
 let main () =

@@ -92,7 +92,7 @@ a run. A Lua error names its chunk and line; the harness maps the line
 through the chunk's `.map` to the Flick file and line and compares that.
 Output goes through `foreign pure … from global "print"`.
 
-Results of 2026-11-30 (189 of 189 checks):
+Results of 2026-11-30 (288 of 288 checks):
 
 | Fixture | Shows | `love`: Lua 5.1, LuaJIT on and off, LÖVE | `love` with `luajit`: LuaJIT on and off, LÖVE | WoW Retail and Forever: `luac -p`, Lua 5.1 |
 | - | - | - | - | - |
@@ -111,6 +111,11 @@ Results of 2026-11-30 (189 of 189 checks):
 | `ffi_dynamic_meta` | debug & release: dynamic host global replacement (`lookup dynamic` default), `lookup snapshot`, release-only `lookup stable` captured alias, and exact observable `__index`/`__eq` counters | pass (debug & release) | pass (debug & release) | pass (debug & release) |
 | `ffi_caller_context` | debug & release: `caller sensitive` direct `pcall` error/taint barrier without extra closure thunks, `caller intrinsic` saturated direct emission, `combat runtime_check` ordering across eligible pure inlining | pass (debug & release) | pass (debug & release) | pass (debug & release) |
 | `ffi_secrets` | debug & release: `@lua "secret"` values flowing untouched through `Option`, tuples, `List`, and cold `task`s into `secret_sink` / `secret_arg` sinks under a strict poison-metatable simulator | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `opt_workers_traces` | debug & release: `#836` direct uncurried workers, partial-application/staged order, static direct instance methods, `@lang` `List.map`/`List.filter` loop projections, metamethod-barrier fusion decline, and self-tail loops | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `alloc_zero_steady` | debug & release: `#837` GC-stopped steady-state loop allocation audit proving 0.0000 KB/iter across 10,000 iterations for non-escaping records, tuples, `Option`, multi-return workers, and hoisted loop-invariant closures | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `alloc_escape_edges` | debug & release: `#837` ABI materialization preservation across generic, foreign, secret, opaque-metatable, GADT, retained-callback, reentrant, persistence, and mutable-capture boundaries (incl. `Some None` and trailing `nil`) | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `limits_reuse_guards` | debug & release: `#838` lexical liveness local-slot reuse across >200 sequential locals while preserving distinct lexical closure upvalues and caller-sensitive/finalizer/mutable outlining guards | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `limits_workload` | debug & release: `#838` deep-expression flattening, guarded outlining, and multi-chunk module partitioning under Lua 5.1 and LuaJIT VM limits | pass (debug & release) | pass (debug & release) | pass (debug & release) |
 
 ## LÖVE 11.5 host package, `.love` export, and acceptance game (`#835`)
 
@@ -313,6 +318,24 @@ these contracts conservatively:
   checks still require a retail/classic World of Warcraft client binary (absent
   from this Linux environment).
 
+## Release optimization, escape scalarization, and VM cost model (#836, #837, #838)
+
+In `--profile release`, `flick/lua` runs a three-stage semantics-preserving pipeline (`backends/lua/src/optimize.rs`, `backends/lua/src/opt/`, and `backends/lua/src/emit/{cost,liveness,outline,cache}.rs`):
+
+- **Shared IR optimization, direct workers, and `@lang` list projections (#836):**
+  - Wires Flick's portable optimizer (`flick_backend_support::opt::optimize_with_eval`) with Lua-audited `ReviewedPrimitives` strictly filtered by `backends/lua/kernel.txt` and `LuaObservations`, preserving dynamic lookup, opaque `__index`/`__eq` metamethods, caller-sensitive barriers, combat checks, and secret value flows.
+  - Emits direct uncurried workers (`M.<name>__w(a, b)`) for pure-prefix multi-argument functions while preserving curried partial application and staged evaluation order; emits static direct instance methods (`M.__dm_<inst>__<method>`) only for resolved `Dict::Instance` evidence (never dynamic/local/structural dicts); lowers `@lang list_map`/`list_filter` to strict index loops with metamethod-barrier-preserving fusion; lowers uncaptured self-tail-recursive functions to flat `while true do` loops.
+- **Escape-bounded scalarization, multi-return workers, and closure hoisting (#837):**
+  - Analyzes every local record, tuple, single-constructor ADT, `@lang` `Option`, multi-return candidate, and loop-embedded closure with explicit source-attributed `EscapeReason` classification (`generic-boundary`, `retained-callback`, `persistence`, `foreign-boundary`, `host-table-or-metatable`, `secret-payload`, `unknown-callee`, `aliased-or-history`, `reentrant-callback`, `gadt-evidence`, `captured-mutable-env`, `local-pressure-cap`).
+  - Scalarizes proved non-escaping temporaries into plain Lua locals and private multi-return workers (`M.<name>__mr`), encoding `Option` as `(is_some, payload)` with `None = (false, false)` so `Some None` and trailing `nil` stay exact, and hoists loop-invariant pure closures without merging distinct mutable or loop-variant captures.
+  - Any value crossing a generic, foreign, secret, opaque-metatable, GADT, callback, reentrant, or local-pressure boundary keeps its canonical Lua ABI representation.
+- **Lua VM cost model, limit protection, and deterministic optimization cache (#838):**
+  - `ProfileBudget` and `CostEngine` enforce dialect-specific limits (`max_locals`, `max_upvalues`, `max_constants`, `max_registers`, `max_instructions`), bounded trial/specialization/code-growth caps, and recursion/semantic guards.
+  - `emit::cost::bridge` feeds `#838`'s per-function local/register headroom (`soft_locals` / `soft_registers` minus baseline live locals) into `#837`'s `CostBudget`, backing off scalarization and closure hoisting cleanly with `local-pressure-cap` when a function approaches VM limits, and merges `#836`/`#837` decisions (`live_local_delta`, direct workers, direct methods, projections, escape reasons) into `#838`'s structured `OptimizationReport` (`to_summary_lines()` / `to_json()`).
+  - Before final `limits::analyze` verification, release builds run deep-expression flattening (`emit/liveness/flatten.rs`), lexical-liveness safe local-slot reuse (`emit/liveness/reuse.rs`, never aliasing captured upvalues), guarded outlining (`emit/outline/mod.rs`, respecting caller-sensitive, finalizer, and captured-mutable guards), and multi-chunk module partitioning (`emit/outline/partition.rs`, skipping preamble-bearing modules).
+  - `OptimizationCache` (`emit/cache.rs`) wraps both IR optimization and module finalization under a domain-separated SHA-256 `CacheKey` committing to own IR bodies, reached imported bodies, resolved typeclass/instance dictionaries, backend/IR/kernel/ABI versions, dialect, host profile, host API snapshot digest, build profile, numeric policy (`negative_zero`, `ffi`, `jit`), and relevant options, with bounded failure retries.
+  - Benchmark reporting separates cold vs warm compile/startup timings and LuaJIT JIT-on vs `-joff` measurements (`just lua-bench` and `alloc_zero_steady`).
+
 ## The kernel and `flick test`
 
 The kernel is portable Lua 5.1, `backends/lua/kernel/*.lua`, without the
@@ -346,9 +369,16 @@ representation of the program. Generated code calls `K` for:
   count UTF-16 code units; the other string functions are Flick bodies over
   them, `to_upper` and `to_lower` by the tables of `String.CaseData`, which
   `tools/unicode-case/gen.mjs` writes from Node, a final sigma included;
-- `++` of lists, `List.length`, `List.get` and `List.initialize`, and the
-  hooks `equals`, `compare`, `hash` (that of the JS and Go runtimes, bit for
-  bit) and `show` (JS spelling, `-0` kept) of the primitive values;
+- `++` of lists, `List.length`, `List.get`, `List.initialize`, the full
+  `Seq` kernel (`backends/lua/kernel/lists.lua`, all 33 `seq*` bindings plus
+  `NonEmpty`/effect helpers), and the full `List` / `flick:Array` /
+  `flick:Iterable` kernel (`backends/lua/kernel/arrays.lua`); `Instances`
+  (`map_list`/`fold_list`/`flat_map_list`/`map2_*`) and lazy
+  `HashMap`/`HashSet` `from_seq`/`to_seq`/`to_seq_held` functions execute their
+  portable Flick bodies on Lua while keeping byte-identical `@native ... when js || go || vm`
+  bindings on JS, Go, and VM; and the hooks `equals`, `compare`, `hash` (that of
+  the JS and Go runtimes, bit for bit) and `show` (JS spelling, `-0` kept) of the
+  primitive values;
 - the instances of `Eq`, `Ord`, `Hash` and `Show` for records and tuples,
   `K.structural` over the instances of the fields, a record's by its labels
   in UTF-16 order, as the JS runtime's `structural` derives them;
@@ -404,6 +434,7 @@ The CI `lua-probes` job runs it.
 | `Language.Assertions` | pass (0 pure tests; 4 effect tests skipped by name) |
 | `Language.BigInts` | pass (17 of 17), the same report as JS |
 | `Language.Bytes` | pass (7 of 7), the same report as JS |
+| `Language.ClassVariance` | pass (1 of 1), the same report as JS |
 | `Language.Defects` | pass (0 pure tests; 3 effect tests skipped by name) |
 | `Language.Effects` | pass (0 pure tests; 25 effect tests skipped by name) |
 | `Language.Equality` | pass (21 of 21), the same report as JS |
@@ -414,21 +445,26 @@ The CI `lua-probes` job runs it.
 | `Language.GadtRows` | pass (0 pure tests; 7 effect tests skipped by name) |
 | `Language.HashTries` | pass (22 of 22), the same report as JS |
 | `Language.Ints` | pass (48 of 48 pure tests), the same report as JS; 1 effect test skipped |
+| `Language.Lists` | pass (12 of 12), the same report as JS |
 | `Language.Mutation` | pass (8 of 8 pure tests), the same report as JS; 3 effect tests skipped |
 | `Language.NumericBoundaries` | pass (10 of 10 pure tests), the same report as JS; 2 effect tests skipped |
+| `Language.PriorityQueuePaths` | pass (3 of 3), the same report as JS |
 | `Language.Recursion` | pass (8 of 8), the same report as JS |
+| `Language.Seqs` | pass (12 of 12), the same report as JS |
 | `Language.Show` | pass (19 of 19 pure tests), the same report as JS; 1 effect test skipped |
 | `Language.Strings` | pass (43 of 43), the same report as JS |
+
+Modules in `tests/language/lua.txt` cover every pure `Seq`, `List`, `HashMap`, and `HashSet` suite without stdlib refusals; the remaining commented modules document their exact remaining compiler/runtime blockers (`Ir::Generator` `for` comprehensions and `Test.property`/`Gen.*`).
 
 ## Versioned WoW host package (`packages/wow`) and addon packaging
 
 `packages/wow` (`0.1.0`, gated by `[package] when = "lua && (wow-retail || wow-forever)"`) provides curated, versioned World of Warcraft host bindings backed by `packages/wow/api-snapshot.json` (retaining exact `wow-retail` 12.1.5.70961 / interface `120105` and `wow-forever` 1.60.1.71037 / interface `16001` provenance and combat/secret annotations):
 
-- **Typed host modules:** `Wow.Frame` (opaque `Frame`/`FontString` handles, `CreateFrame`, `C_UI.GetUIParent`, colon methods, combat-guarded `show_safe`/`hide_safe`/`set_size_safe`/`set_point_safe`), `Wow.Events` (reference-counted, reentrancy-safe `EventBus` with idempotent `unsubscribe` and `Scope`-owned `subscribe_scoped` producing zero duplicate callbacks or leaked listeners), `Wow.Timer` (`C_Timer.After`/`NewTimer`/`NewTicker` + `Scope` cancellation), `Wow.Slash` (`SlashCmdList` registration + `Scope` cleanup), `Wow.Client` (`GetBuildInfo`, zone/realm queries, addon metadata, and `SecretValue`-wrapped `UnitName`/`UnitAffectingCombat`), `Wow.Ui` (`StatusPanel`), `Wow.Security` (`C_RestrictedActions.InCombatLockdown`, Midnight `issecretvalue`/`canaccessvalue`/`issecrettable` predicates, explicit `unwrap_accessible_*` checks), and `Wow.Errors` (addon namespace and source-mapped `guard_call`).
+- **Typed host modules:** `Wow.Frame` (opaque `Frame`/`FontString` handles, `CreateFrame`, `C_UI.GetUIParent`, colon methods, `RegisterUnitEvent`/`UnregisterEvent`, combat-guarded `show_safe`/`hide_safe`/`set_size_safe`/`set_point_safe`), `Wow.Events` (reference-counted, reentrancy-safe `EventBus` with `subscribe_scoped`, `subscribe_unit_scoped` for explicit WoW unit-filtered events, and idempotent `unsubscribe` producing zero duplicate callbacks or leaked listeners), `Wow.Timer` (`C_Timer.After`/`NewTimer`/`NewTicker`, `Scope`-owned cancellation, plus bounded/coalescing `schedule_bounded` and `coalesce_after` helpers), `Wow.Batch` (explicit frame-scheduled dirty-bit and latest-per-frame coalescing combinators `DirtyBatcher` / `LatestPerFrame`), `Wow.Pool` (opt-in, reentrancy-safe `FramePool` and `ScratchPool` with explicit `reset`/`release` and bounded reuse), `Wow.Perf` (accessible-only change guards `if_accessible_changed_*` that skip redundant UI writes on plain values while passing `@lua "secret"` values untouched to sinks without ever calling `collectgarbage` or tuning global WoW GC), `Wow.Slash` (`SlashCmdList` registration + `Scope` cleanup), `Wow.Client` (`GetBuildInfo`, zone/realm queries, addon metadata, and `SecretValue`-wrapped `UnitName`/`UnitAffectingCombat`), `Wow.Ui` (`StatusPanel`), `Wow.Security` (`C_RestrictedActions.InCombatLockdown`, Midnight `issecretvalue`/`canaccessvalue`/`issecrettable` predicates, explicit `unwrap_accessible_*` checks), and `Wow.Errors` (addon namespace and source-mapped `guard_call`).
 - **Flavor gating & security boundaries:** `Wow.Retail` (`@when "lua && wow-retail"`) and `Wow.Forever` (`@when "lua && wow-forever"`) fail predictably when imported on the wrong flavor or on `lua/love`. `flick/lua` explicitly refuses Blizzard restricted-environment snippet APIs (`SecureHandlerExecute`, `SecureHandlerWrapScript`, `RegisterStateDriver`, `RestrictedEnvironment`, etc.) with `P012`: ordinary generated Flick Lua is never accepted as a secure restricted snippet.
 - **`SavedVariables` schema & migrations (`Wow.SavedVars`):** Persists only explicit plain-data `SavedValue` trees (`SavedNull`, `SavedBool`, `SavedInt`, `SavedFloat`, `SavedString`, `SavedList`, `SavedObject`) with integer `schema_version` step migrations (`load_and_migrate`, `save_versioned`). The boundary validator rejects closures, userdata, threads, non-finite floats, cyclic tables, metatables, Midnight secret values/tables, and private Flick `_tag` / `$` dictionary layouts.
 - **`.toc` layout and no-debug source maps:** On `lua/wow-retail` and `lua/wow-forever`, `flick/lua` reads `[target.lua]` addon options (`addon-name`, `addon-title`, `addon-notes`, `addon-author`, `addon-version`, `saved-variables`, `saved-variables-per-character`, `dependencies`, `optional-deps`, `addon-assets`) and emits `<AddonName>.toc` (pinned `## Interface:`, `SavedVariables`, `.xml` assets, provenance headers, and deterministic Lua chunk order) alongside `_flick/sourcemap.lua` (which embeds compact chunk-to-Flick line maps and `ns.__flick_source_map.pcall`/`rewrite` using only portable Lua 5.1 globals — zero `require`, `loadfile`, `io`, or `debug.getinfo`).
-- **Loadable settings/status addon fixture (`examples/wow-status-addon/`):** `node examples/wow-status-addon/verify.mjs` audits `packages/wow/api-snapshot.json` against `wow-retail.txt` and `wow-forever.txt`, builds the addon for both `lua/wow-retail` (`120105`) and `lua/wow-forever` (`16001`), runs `luac -p` over every `.toc` chunk, exercises v1 -> v2 `SavedVariables` migration, simulated `/reload`, 10x repeated feature toggles, `Scope` cleanup, reentrant event dispatch, slash commands, combat lockdown & secret-value guards, unsafe `SavedVariables` rejection, and embedded no-debug source-mapped errors inside a stripped PUC-Rio Lua 5.1.5 simulator (`wow_sim.lua`, with `io`/`os`/`debug`/`package`/`require`/`dofile`/`loadfile` removed), and verifies all negative wrong-flavor/restricted-snippet checks. **This simulator harness is not a live Blizzard WoW client run**; live-client execution remains a release blocker above.
+- **Loadable settings/status addon fixture (`examples/wow-status-addon/`):** `node examples/wow-status-addon/verify.mjs` audits `packages/wow/api-snapshot.json` against `wow-retail.txt` and `wow-forever.txt`, builds the addon for both `lua/wow-retail` (`120105`) and `lua/wow-forever` (`16001`), runs `luac -p` over every `.toc` chunk, exercises v1 -> v2 `SavedVariables` migration, simulated `/reload`, 10x repeated feature toggles, `Scope` cleanup, reentrant event dispatch, slash commands, combat lockdown & secret-value guards, unsafe `SavedVariables` rejection, embedded no-debug source-mapped errors (`wow_sim.lua`), AND `#842` idle/burst/reentrancy/pool/secret/protected-action benchmarks (`wow_perf_sim.lua`, verifying zero-idle `OnUpdate` cost, unit-event filtering, bounded coalescing timers, dirty/latest-per-frame batching, pool reuse without leaks, and untouched secret-value forwarding) inside a stripped PUC-Rio Lua 5.1.5 simulator (with `io`/`os`/`debug`/`package`/`require`/`dofile`/`loadfile` removed), plus all negative wrong-flavor/restricted-snippet checks. **This simulator harness is not a live Blizzard WoW client run**; live-client execution remains a release blocker above.
 
 ## The synchronous WoW slice
 
