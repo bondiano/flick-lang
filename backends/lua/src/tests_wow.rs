@@ -2,6 +2,8 @@
 //! assets, embedded no-debug `_flick/sourcemap.lua`, restricted-snippet
 //! refusal, and synchronous `@export`).
 
+use std::fs;
+use std::path::Path;
 use std::str;
 
 use flick_backend::{
@@ -405,4 +407,43 @@ fn cross_module_inline_foreign_calls_go_through_module_namespace() {
         !app.contains("local_helper_fn"),
         "caller must not inline another module's local helper: {app}"
     );
+}
+
+#[test]
+fn wow_perf_package_sources_exist_stay_under_budget_and_never_tune_global_gc() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let wow_dir = manifest_dir.join("../../packages/wow/src");
+    let modules_txt = fs::read_to_string(wow_dir.join("modules.txt")).expect("modules.txt");
+    for required in [
+        "Wow.Pool",
+        "Wow.Batch",
+        "Wow.Perf",
+        "Wow.Events",
+        "Wow.Timer",
+    ] {
+        assert!(
+            modules_txt.lines().any(|l| l.trim() == required),
+            "modules.txt missing {required}"
+        );
+    }
+    for file in [
+        "Frame.fl",
+        "Events.fl",
+        "Timer.fl",
+        "Pool.fl",
+        "Batch.fl",
+        "Perf.fl",
+    ] {
+        let path = wow_dir.join("Wow").join(file);
+        let text = fs::read_to_string(&path).expect(file);
+        assert!(
+            text.len() <= 20_000,
+            "{file} exceeded 20 KB budget: {} bytes",
+            text.len()
+        );
+        assert!(
+            !text.contains("collectgarbage("),
+            "{file} must not silently tune global Lua GC"
+        );
+    }
 }
