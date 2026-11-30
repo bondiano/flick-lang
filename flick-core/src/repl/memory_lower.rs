@@ -58,10 +58,15 @@ pub fn lower_compilation(
     });
     let root = has_root.then_some(root_layer);
     let roots: Vec<&MemoryName> = entries.iter().chain(&root).collect();
-    let program = perceus::lower_roots_with_declarations(
+    let policy = perceus::AggregatePolicy {
+        specialize_record_reads: release,
+        ..Default::default()
+    };
+    let program = perceus::lower_roots_with_aggregates(
         ir.iter().map(AsRef::as_ref),
         declarations.iter().map(AsRef::as_ref),
         &roots,
+        policy,
     )
     .map_err(|error| error.to_string())?;
     Ok(LoweredProgram { program, root })

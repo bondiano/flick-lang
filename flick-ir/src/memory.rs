@@ -3,7 +3,7 @@
 //! This is an ANF memory IR, not an annotation on syntax-tree sharing. A
 //! local owns one token; `Dup` creates another and `Drop` consumes one.
 //! Operations consume their operands except for the explicitly borrowed
-//! receivers of `Project`, `Field` and `Match`. Only the selected branch executes.
+//! receivers reported by [`Operation::borrowed`]. Only the selected branch executes.
 //!
 //! Source-to-memory lowering is separate from this representation. In
 //! particular, a serialized typed [`crate::Program`] does not yet contain
@@ -451,6 +451,13 @@ pub enum Operation {
     ForeignCall {
         spec: Box<ForeignCallSpec>,
         args: Vec<Local>,
+    },
+    /// Borrows the receiver and returns the owned value of `field`, as in [`Self::Field`].
+    /// `slot` is a logical index hint. Use it only when the stored label matches.
+    FieldSlot {
+        object: Local,
+        field: String,
+        slot: usize,
     },
 }
 

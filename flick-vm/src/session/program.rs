@@ -461,6 +461,7 @@ fn remap_operation(op: &Operation, map: &BTreeMap<CodeId, CodeId>) -> Operation 
         | Operation::Project { .. }
         | Operation::Record { .. }
         | Operation::Field { .. }
+        | Operation::FieldSlot { .. }
         | Operation::Match { .. }
         | Operation::Update { .. }
         | Operation::Await(_)

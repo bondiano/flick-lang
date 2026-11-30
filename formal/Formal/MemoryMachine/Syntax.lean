@@ -2,7 +2,7 @@
 # Full Memory IR Syntax and Rule Names (#979)
 
 Defines the Lean syntax of `flick_ir::memory` covering every `Operation`
-(all 49 variants), `Instruction` (`Let`, `Dup`, `Drop`), `Exit` (`Return`,
+(all variants), `Instruction` (`Let`, `Dup`, `Drop`), `Exit` (`Return`,
 `Branch`), and `Intrinsic` semantic class, together with the canonical
 `RuleName` table shared one-to-one with `flick-vm`'s Tier 0 stepper.
 -/
@@ -116,7 +116,7 @@ inductive IntrinsicKind where
   | pure (tag : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
-/-- Complete operational AST for all 49 `flick_ir::memory::Operation` variants. -/
+/-- Complete operational AST for each `flick_ir::memory::Operation` variant. -/
 inductive MemOp where
   | literal (val : LitVal)
   | construct (tag : Nat) (fields : List Local) (rep : ValueRep) (layout : Option CellLayout)
@@ -170,6 +170,7 @@ inductive MemOp where
   | seqNext (iter : Local)
   | label (name : Nat)
   | foreignCall (specId : Nat) (args : List Local)
+  | fieldSlot (obj : Local) (label slot : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Memory IR instruction, matching `flick_ir::memory::Instruction`. -/
@@ -224,7 +225,7 @@ inductive RuleName where
   | exit_return
   | exit_branch_true
   | exit_branch_false
-  -- All 49 Operation variants
+  -- Memory operation rules
   | op_literal
   | op_construct
   | op_construct_with_dicts
@@ -386,14 +387,14 @@ def IntrinsicKind.ruleName : IntrinsicKind → RuleName
   | .hostPrint | .hostPrimitive _ | .hostService _ | .cli _ => .host_call
   | .pure _ => .intrinsic_pure
 
-/-- Canonical top-level rule name for each of the 49 `MemOp` variants. -/
+/-- Canonical top-level rule name for each `MemOp` variant. -/
 def MemOp.ruleName : MemOp → RuleName
   | .literal _ => .op_literal
   | .construct .. => .op_construct
   | .constructWithDicts .. => .op_construct_with_dicts
   | .project .. => .op_project
   | .record .. => .op_record
-  | .field .. => .op_field
+  | .field .. | .fieldSlot .. => .op_field
   | .match_ .. => .op_match
   | .update .. => .op_update
   | .closure .. => .op_closure

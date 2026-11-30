@@ -56,18 +56,24 @@ fn cannot_rebind_a_consumed_local() {
 
 #[test]
 fn projection_requires_a_live_receiver_and_returns_an_owned_token() {
-    let projection = Instruction::Let {
-        binding: 1,
-        value: Operation::Project {
+    for value in [
+        Operation::Project {
             object: 0,
             field: 0,
             rep: ValueRep::Cell,
         },
-    };
-    let mut f = function(vec![projection.clone(), Instruction::Drop(1)]);
-    assert_eq!(validate(&f), Ok(()));
-    f.body.instructions = vec![Instruction::Drop(0), projection];
-    assert_eq!(validate(&f), Err(Error::NoToken(0)));
+        Operation::FieldSlot {
+            object: 0,
+            field: "x".into(),
+            slot: 2,
+        },
+    ] {
+        let projection = Instruction::Let { binding: 1, value };
+        let mut f = function(vec![projection.clone(), Instruction::Drop(1)]);
+        assert_eq!(validate(&f), Ok(()));
+        f.body.instructions = vec![Instruction::Drop(0), projection];
+        assert_eq!(validate(&f), Err(Error::NoToken(0)));
+    }
 }
 
 fn forwarding_program() -> Program {

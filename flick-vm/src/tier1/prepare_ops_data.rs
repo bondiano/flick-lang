@@ -85,6 +85,21 @@ impl Lowering<'_> {
         }
     }
 
+    pub(super) fn translate_field_slot(
+        object: Local,
+        field: &str,
+        slot: usize,
+        dst: usize,
+        tokens: &Tokens,
+    ) -> Instr {
+        Instr::FieldSlot {
+            dst,
+            object: tokens.peek(object),
+            field: field.to_owned(),
+            slot,
+        }
+    }
+
     pub(super) fn translate_match(
         object: Local,
         pattern: &Pat,

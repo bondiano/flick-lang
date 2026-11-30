@@ -76,6 +76,8 @@ impl FallbackTarget {
 /// `BoxAggregate` / `UnboxBorrow` / `UnboxConsume` emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AggregatePolicy {
+    /// Select closed-row field offsets while lowering ordinary release VM code.
+    pub specialize_record_reads: bool,
     /// Fully qualified type names (`"Module.Type"`) whose constructors lower as
     /// unboxed `ValueRep::Aggregate` values (explicit override API).
     pub types: BTreeSet<String>,

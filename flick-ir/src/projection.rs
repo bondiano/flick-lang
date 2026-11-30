@@ -57,7 +57,7 @@ pub fn projection_path(params: &[Param], body: &Expr) -> Option<Vec<String>> {
         if labels.len() == PROJECTION_DEPTH {
             return None;
         }
-        labels.push(label.clone());
+        labels.push(label.label.clone());
         at = inner;
     }
     let reads_param = matches!(&at.kind, ExprKind::Local(l) if l == x);

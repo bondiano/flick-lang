@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use flick_ir::{Constructor, Dict, Foreign, IrType, Program, TypeInterner, TypeRef};
+use flick_ir::{Constructor, Dict, Foreign, Program, TypeInterner, TypeRef};
 
 use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout, TypeRepr};
 
@@ -155,20 +155,18 @@ impl Specializer<'_> {
         rec_ty: &TypeRef,
         label: &str,
     ) -> Result<Option<(usize, u64, u64)>, SpecializeError> {
-        if !matches!(&**rec_ty, IrType::Record { tail: None, .. })
-            || !is_concrete_layout_type(rec_ty, &self.index)
-        {
+        let Some(slot) = rec_ty.record_field_slot(label) else {
+            return Ok(None);
+        };
+        if !is_concrete_layout_type(rec_ty, &self.index) {
             return Ok(None);
         }
         let layout = self.ensure_layout(rec_ty)?;
         let TypeRepr::Record(rec) = &layout.repr else {
             return Ok(None);
         };
-        Ok(rec
-            .fields
-            .iter()
-            .find(|f| f.label == label)
-            .map(|f| (f.field.index, f.field.offset, f.field.size)))
+        let field = &rec.fields[slot].field;
+        Ok(Some((slot, field.offset, field.size)))
     }
 
     /// Returns which field indices of `ctor` must be stored as boxed cells.

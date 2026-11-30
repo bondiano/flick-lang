@@ -41,11 +41,8 @@ fn parse_lean_inductive_ctors(source: &str, type_name: &str) -> BTreeSet<String>
     ctors
 }
 
-/// Exhaustive sample list of all 49 `flick_ir::memory::Operation` variants.
-#[expect(
-    clippy::too_many_lines,
-    reason = "constructs all 49 Operation variants"
-)]
+/// Exhaustive sample list of all `flick_ir::memory::Operation` variants.
+#[expect(clippy::too_many_lines, reason = "constructs every Operation variant")]
 fn all_operation_samples() -> Vec<Operation> {
     let dummy_spec = Box::new(ForeignCallSpec {
         module: "M".into(),
@@ -87,6 +84,11 @@ fn all_operation_samples() -> Vec<Operation> {
         Operation::Field {
             object: 0,
             field: "x".into(),
+        },
+        Operation::FieldSlot {
+            object: 0,
+            field: "x".into(),
+            slot: 0,
         },
         Operation::Match {
             object: 0,
@@ -238,6 +240,7 @@ fn assert_exhaustive_operation_variant(op: &Operation) -> &'static str {
         | Operation::Project { .. }
         | Operation::Record { .. }
         | Operation::Field { .. }
+        | Operation::FieldSlot { .. }
         | Operation::Match { .. }
         | Operation::Update { .. }
         | Operation::Closure { .. }

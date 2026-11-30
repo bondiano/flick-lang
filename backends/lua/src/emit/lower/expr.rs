@@ -65,7 +65,7 @@ impl Lowering<'_> {
             Ir::Field(record, label) => {
                 if let Ir::Local(n) | Ir::Var(n) = &record.kind
                     && let Some(ScalarSlots::Record(slots)) = self.opt.scalar_env.get(n)
-                    && let Some((_, slot)) = slots.iter().find(|(l, _)| l == label)
+                    && let Some((_, slot)) = slots.iter().find(|(l, _)| l == &label.label)
                 {
                     return Expr::name(slot, span);
                 }

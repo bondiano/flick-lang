@@ -29,6 +29,12 @@ pub struct Tier1Metrics {
     pub dispatches: u64,
     pub frames: u64,
     pub native_region_entries: u64,
+    /// Indexed record reads, including ones that fall back to a name lookup.
+    pub record_slot_reads: u64,
+    /// Indexed reads whose guarded slot was unavailable.
+    pub record_slot_fallbacks: u64,
+    /// Named projections, including the name path taken on a slot mismatch.
+    pub record_name_reads: u64,
 }
 
 /// Source-mapped identity of one profiled tier-1 bytecode function.
@@ -82,8 +88,13 @@ impl Instrumentation {
         }
     }
 
-    pub(super) fn on_dispatch(&mut self, frames: &[Frame]) {
+    pub(super) fn on_dispatch(&mut self, frames: &[Frame], instr: &Instr) {
         self.metrics.dispatches += 1;
+        match instr {
+            Instr::FieldSlot { .. } => self.metrics.record_slot_reads += 1,
+            Instr::Field { .. } => self.metrics.record_name_reads += 1,
+            _ => {}
+        }
         if let Some(interval) = self.sample_interval
             && self.metrics.dispatches >= self.next_sample
         {

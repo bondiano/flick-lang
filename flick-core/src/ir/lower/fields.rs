@@ -35,11 +35,15 @@ impl Lower<'_> {
     /// the dictionaries its instance needs there, keyed by that node.
     fn read_field(&self, record: Expr, label: &Node, span: Span) -> Expr {
         let name = self.token_text(label, K::Ident).unwrap_or_default();
-        let field = Expr::new(ExprKind::Field(Box::new(record), name), span);
-        let dicts = (self.typing.dicts.get(&label.range()))
-            .cloned()
-            .unwrap_or_default();
-        with_dicts(field, dicts)
+        if let Some(dicts) = self.typing.dicts.get(&label.range())
+            && !dicts.is_empty()
+        {
+            // The enclosing Dicts receives the instantiated type from the checker.
+            // The declared field scheme can still contain an erased error row.
+            let field = Expr::new(ExprKind::Field(Box::new(record), name.into()), span);
+            return with_dicts(field, dicts.clone());
+        }
+        record.read_field(name, span)
     }
 
     /// What `steps` read from `value`, spanned by `at`. Up to the first
@@ -92,7 +96,8 @@ impl Lower<'_> {
         };
         self.register_owner_entry(entry);
         let x = self.hidden("$x");
-        let value = Expr::new(ExprKind::Local(x.clone()), span);
+        let ty = self.ir_type(param);
+        let value = Expr::with_ty(ExprKind::Local(x.clone()), span, ty.clone());
         let steps: Vec<&Node> = node.nodes().collect();
         // as the span of `x.a.b` is that of the whole path so far
         let at = |step: &Node| Span::new(span.file, node.range().0, step.range().1);
@@ -111,11 +116,10 @@ impl Lower<'_> {
             .get(&node.range())
             .and_then(|s| s.first());
         // the last read has the type of the accessor's result
-        if value.ty.is_none() {
+        if result_ty.is_some() {
             value.ty = result_ty;
         }
         let body = self.adapted(result, value);
-        let ty = self.ir_type(param);
         let binder_types = (ty.clone()).map_or_default(|t| vec![(x.clone(), t)]);
         let lambda = ExprKind::Lambda {
             params: vec![Param {

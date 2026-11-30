@@ -283,7 +283,7 @@ impl Lower<'_> {
                     .to_owned();
                 ExprKind::Field(
                     Box::new(Expr::new(ExprKind::Local(local), span)),
-                    field.clone(),
+                    field.clone().into(),
                 )
             }
             Ref::Value { module, name } if lang::is(Lang::RecordLabel, module, name) => {

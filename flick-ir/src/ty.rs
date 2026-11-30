@@ -149,6 +149,36 @@ pub enum IrType {
 }
 
 impl IrType {
+    /// Declared type of a known field in an open or closed record.
+    pub fn record_field_type(&self, label: &str) -> Option<&TypeRef> {
+        let Self::Record { fields, .. } = self else {
+            return None;
+        };
+        fields
+            .iter()
+            .find(|(name, _)| name == label)
+            .map(|(_, ty)| ty)
+    }
+
+    /// Logical field index in the canonical UTF-16 order of a closed record.
+    pub fn record_field_slot(&self, label: &str) -> Option<usize> {
+        let Self::Record { fields, tail: None } = self else {
+            return None;
+        };
+        // TypeInterner orders checked rows. Manually constructed or decoded rows
+        // still use LayoutEngine's canonical order regardless of storage order.
+        let mut slot = 0;
+        let mut present = false;
+        for (name, _) in fields {
+            match crate::cmp_utf16(name, label) {
+                Ordering::Less => slot += 1,
+                Ordering::Equal => present = true,
+                Ordering::Greater => {}
+            }
+        }
+        present.then_some(slot)
+    }
+
     /// `(module, name)` when this is a bare named type constructor with no
     /// type arguments (`Int`, `Float`, `Bool`, `String`, …).
     pub fn as_bare_con(&self) -> Option<(&str, &str)> {

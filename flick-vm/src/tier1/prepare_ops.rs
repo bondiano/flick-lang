@@ -55,6 +55,13 @@ impl Lowering<'_> {
             Operation::Field { object, field } => {
                 Ok(Self::translate_field(*object, field, dst, tokens))
             }
+            Operation::FieldSlot {
+                object,
+                field,
+                slot,
+            } => Ok(Self::translate_field_slot(
+                *object, field, *slot, dst, tokens,
+            )),
             Operation::Match {
                 object, pattern, ..
             } => Ok(Self::translate_match(*object, pattern, dst, tokens)),

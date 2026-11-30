@@ -173,6 +173,62 @@ let get_x row = row.x
 }
 
 #[test]
+fn nested_accessor_receivers_keep_their_checked_record_types() {
+    let source = "module App exposing (..)
+
+read : { nested : { a : Int; x : Int }; z : Int } -> Int
+let read = .nested.x
+";
+    let module = lower_text("App", source).expect("lowers");
+    let body = find_body(&module, "read");
+    let mut exprs = vec![];
+    collect_exprs(body, &mut exprs);
+    let reads: Vec<_> = exprs
+        .into_iter()
+        .filter_map(|expr| {
+            let ExprKind::Field(record, field) = &expr.kind else {
+                return None;
+            };
+            Some((
+                field.label.as_str(),
+                record
+                    .ty
+                    .as_ref()
+                    .and_then(|ty| ty.record_field_slot(field)),
+            ))
+        })
+        .collect();
+    assert_eq!(reads, [("x", Some(1)), ("nested", Some(0))]);
+}
+
+#[test]
+fn constrained_record_field_uses_the_checked_dictionary_instance_type() {
+    let source = r#"module App exposing (..)
+
+import Test exposing (expect, to)
+
+type error NotFound = NotFound String
+  deriving Eq, Show
+
+find : String ->{; NotFound} Int
+let find name = if name == "ada" then 1 else Fail.fail (NotFound name)
+
+check : Unit ->{; Test.AssertionFailed} Unit
+let check () = expect (task { find "grace" }) |> to.fail_with (NotFound "grace")
+"#;
+    let module = lower_text("App", source).expect("lowers");
+    let body = find_body(&module, "check");
+    let mut exprs = vec![];
+    collect_exprs(body, &mut exprs);
+    assert!(exprs.iter().any(|expr| matches!(
+        &expr.kind,
+        ExprKind::Dicts(inner, _) if matches!(&inner.kind, ExprKind::Field(_, field) if field.label == "fail_with")
+    )));
+    let problems = validate_module(&module);
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
 fn local_generalization_and_eval_folding_preserve_valid_types() {
     let src = "\
 module App exposing (..)

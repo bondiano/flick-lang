@@ -70,7 +70,7 @@ pub(super) fn dictionary(value: &Dict, span: Span) -> Result<Expr, LowerError> {
         Dict::Field(name) => ExprKind::Local(name.clone()),
         Dict::Opened { binder, field } => ExprKind::Field(
             Box::new(Expr::new(ExprKind::Local(binder.clone()), span)),
-            field.clone(),
+            field.clone().into(),
         ),
         Dict::Value { module, name } => ExprKind::Global {
             module: module.clone(),

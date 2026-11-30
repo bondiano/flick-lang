@@ -288,6 +288,12 @@ pub(crate) enum Instr {
         object: usize,
         field: String,
     },
+    FieldSlot {
+        dst: usize,
+        object: usize,
+        field: String,
+        slot: usize,
+    },
     Update {
         dst: usize,
         object: usize,
