@@ -29,7 +29,13 @@ fn binding(line: &str) -> Option<Result<(String, String), String>> {
         };
         return Some(parsed.ok_or_else(|| format!("cannot read the binding of `{line}`")));
     }
-    if !line.starts_with("foreign ") {
+    if !line.starts_with("foreign ") || line.starts_with("foreign module inline") {
+        return None;
+    }
+    let Some((_, tail)) = line.rsplit_once(" from ") else {
+        return Some(Err(format!("cannot read the binding of `{line}`")));
+    };
+    if tail.starts_with("inline ") {
         return None;
     }
     let parsed = line.rsplit_once(" from ").and_then(|(_, from)| {

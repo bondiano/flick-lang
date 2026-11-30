@@ -303,3 +303,24 @@ fn a_late_constructor_kind_is_checked_without_defaulting_or_dropping_metadata() 
         assert!(typing.foreigns.contains_key(&foreign(tree).range()));
     });
 }
+
+#[test]
+fn reviewed_metadata_enters_adapter_words_only_for_lua_backend() {
+    const REVIEWED: &str = "module Probe exposing ()\ndelayed : Int -> Int\nforeign pure delayed from \"host\"\n  reviewed \"pkg@1.0.0 sha256:00\"\n";
+    with_source(REVIEWED, |checker, tree| {
+        checker.module(tree);
+        let typing = checker.finish_typing();
+        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
+        let words = &typing.foreigns[&foreign(tree).range()].adapter.words;
+        assert!(words.is_empty());
+    });
+    with_source(REVIEWED, |checker, tree| {
+        checker.options.foreign_backend.backend_id = "flick/lua".into();
+        checker.module(tree);
+        let typing = checker.finish_typing();
+        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
+        let words = &typing.foreigns[&foreign(tree).range()].adapter.words;
+        assert_eq!(words.len(), 1);
+        assert_eq!(words[0].name, "reviewed");
+    });
+}
