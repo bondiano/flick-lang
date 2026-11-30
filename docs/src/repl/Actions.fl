@@ -57,7 +57,13 @@ let update model f = Atom.update model f
 report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
 let report model failure =
   let message = RawCause.describe (Failure.inspect failure)
-  update model (fun m -> { ...m; status_note = message; running = false; loading = false })
+  update model (fun m -> {
+    ...m
+    status_note = message
+    running = false
+    in_flight = ""
+    loading = false
+  })
   Platform.stderr_line message
 
 boot : Atom.Writable Model ->{Atom.Write, Async} Unit
@@ -95,7 +101,7 @@ let drain_streams model =
   let chunk = take_live_streams ()
   if chunk.stdout != "" || chunk.stderr != "" then
     update model (fun m -> {
-      ...m;
+      ...m
       live_stdout = m.live_stdout ++ chunk.stdout
       live_stderr = m.live_stderr ++ chunk.stderr
     })
@@ -105,9 +111,10 @@ let append_cell model input output =
   update model (fun m ->
     let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
     {
-      ...m;
+      ...m
       cells = m.cells ++ [cell]
       next_id = m.next_id + 1
+      in_flight = ""
       live_stdout = ""
       live_stderr = ""
     }
@@ -135,7 +142,8 @@ let drop_prefix prefix text =
 
 run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
 let run_inspect model raw command arg =
-  update model (fun m -> { ...m; running = true; status_note = "" })
+  update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
+  scroll_transcript ()
   let output =
     try inspect_query command arg with
     | JsError err -> info_output "fault" err.message
@@ -144,7 +152,8 @@ let run_inspect model raw command arg =
 
 run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_fix_preview model raw =
-  update model (fun cur -> { ...cur; running = true; status_note = "" })
+  update model (fun cur -> { ...cur; running = true; in_flight = raw; status_note = "" })
+  scroll_transcript ()
   let output =
     try preview_last_fix () with
     | JsError err -> info_output "fault" err.message
@@ -154,12 +163,14 @@ let run_fix_preview model raw =
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
-    ...cur;
+    ...cur
     running = true
+    in_flight = raw
     live_stdout = ""
     live_stderr = ""
     status_note = ""
   })
+  scroll_transcript ()
   let output =
     try eval_phrase raw with
     | JsError err -> info_output "fault" err.message
@@ -294,7 +305,7 @@ let reset_session model =
     | JsError e -> e.message
   set_editor_text ""
   update model (fun cur -> {
-    ...cur;
+    ...cur
     cells = []
     next_id = 1
     pending = ""
@@ -306,6 +317,7 @@ let reset_session model =
     editing_text = ""
     expanded_cells = []
     running = false
+    in_flight = ""
     live_stdout = ""
     live_stderr = ""
     status_note = if err != "" then err else tr m.locale "Session reset" "Сессия сброшена"

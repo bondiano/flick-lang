@@ -8,6 +8,13 @@
   src: url('/fonts/overpass-cyrillic.woff2') format('woff2');
   unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
 }
+/* Overpass draws the middle dot against the next letter, so " · " reads as " ·next";
+   the mono font's dot is centred. Declared last, this face wins for U+00B7. */
+@font-face {
+  font-family: Overpass; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+00B7;
+}
 @font-face {
   font-family: 'JetBrains Mono'; font-style: normal; font-weight: 100 800; font-display: swap;
   src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
@@ -164,7 +171,7 @@ code, pre, kbd { font-variant-ligatures: none; }
 .search-control button { gap: 0.6rem; color: var(--sl-color-gray-3); box-shadow: inset 0 0 0 1px var(--sl-color-gray-5); min-width: 9.5rem; justify-content: flex-start; padding: 0.45rem 0.7rem; }
 .search-shortcut { margin-left: auto; padding-left: 0.5rem; font-size: 0.75rem; }
 .locale-switch { display: flex; gap: 0.3rem; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
-.locale-switch a { display: inline-flex; align-items: center; min-height: 44px; color: var(--sl-color-gray-3); text-decoration: none; }
+.locale-switch a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 0.6rem; margin-inline: -0.6rem; color: var(--sl-color-gray-3); text-decoration: none; }
 .locale-switch a:hover { color: var(--sl-color-accent-high); }
 .locale-switch span { display: inline-flex; align-items: center; }
 .locale-switch [aria-current] { color: var(--sl-color-white); }
@@ -250,6 +257,8 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .sl-markdown-content table { font-size: 0.95rem; line-height: 1.5; font-variant-numeric: tabular-nums; border-collapse: collapse; }
 .sl-markdown-content :is(th, td) { padding: 0.55rem 0.9rem 0.45rem 0; background: transparent; border: 0; border-bottom: 1px solid var(--sl-color-hairline); }
 .sl-markdown-content th { color: var(--sl-color-white); font-weight: 600; border-bottom: 2px solid var(--sl-color-white); }
+/* Short code in a table cell stays whole (`table-code.mjs` marks it); a wide table scrolls inside itself. */
+.sl-markdown-content td code.nowrap { white-space: nowrap; }
 .sl-markdown-content pre { font-variant-ligatures: none; }
 .starlight-aside { padding: 0.85rem 1rem 0.7rem; background: var(--flick-panel); border: 1px solid var(--sl-color-hairline); color: var(--sl-color-text); }
 .starlight-aside__title { color: var(--sl-color-white); font-size: 1rem; font-weight: 600; }
@@ -258,13 +267,23 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .pagination-links a:hover { border-color: var(--sl-color-white); }
 .flick-toc { padding: 2.5rem 0 1rem; }
 .flick-toc h2 { font-size: 0.9rem; font-weight: 600; margin: 0 0 0.75rem; color: var(--sl-color-white); }
-.flick-toc-list { list-style: none; margin: 0; padding: 0; }
+.flick-toc-list { --toc-indent: 0rem; list-style: none; margin: 0; padding: 0; }
 .flick-toc-list li { margin-bottom: 0.5rem; }
-.flick-toc-list .flick-toc-list { padding-left: 0.9rem; margin-top: 0.5rem; }
-.flick-toc-list a { font-size: 0.85rem; line-height: 1.35; text-decoration: none; color: var(--sl-color-gray-3); }
+.flick-toc-list .flick-toc-list { --toc-indent: 0.9rem; padding-left: 0.9rem; margin-top: 0.5rem; }
+.flick-toc-list a { position: relative; display: block; font-size: 0.85rem; line-height: 1.35; text-decoration: none; color: var(--sl-color-gray-3); transition: color 120ms ease-out; }
 .flick-toc-list a:hover { color: var(--sl-color-accent-high); }
-.flick-mobile-toc { display: flex; gap: 1.2rem; position: fixed; top: var(--sl-nav-height); right: 0; left: 0; z-index: 15; background: var(--sl-color-bg); border-bottom: 1px solid var(--sl-color-hairline); height: var(--sl-mobile-toc-height); overflow: auto; align-items: center; padding: 0 1rem; }
-.flick-mobile-toc a { color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
+.flick-toc-list a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; }
+.flick-toc-list a[aria-current='true']:hover { color: var(--sl-color-accent-high); }
+.flick-toc-list a[aria-current='true']::before { content: ''; position: absolute; top: 0.1rem; bottom: 0.1rem; left: calc(-1 * var(--sl-sidebar-pad-x, 1rem) - var(--toc-indent)); width: 3px; background: var(--sl-color-accent); }
+.flick-mobile-toc { display: flex; gap: 1.2rem; position: fixed; top: var(--sl-nav-height); right: 0; left: 0; z-index: 15; background: var(--sl-color-bg); border-bottom: 1px solid var(--sl-color-hairline); height: var(--sl-mobile-toc-height); overflow: auto hidden; scrollbar-width: none; align-items: center; padding: 0 1rem; }
+.flick-mobile-toc::-webkit-scrollbar { display: none; }
+/* The strip scrolls sideways without a scrollbar, which looked like the underline of an active tab;
+   the fade says more links follow (`toc.ts` sets `data-more`). */
+.flick-mobile-toc::after { content: ''; flex: none; align-self: stretch; position: sticky; right: -1rem; width: 3rem; margin-left: -3rem; margin-right: -1rem; pointer-events: none; }
+.flick-mobile-toc[data-more]::after { background: linear-gradient(to right, transparent, var(--sl-color-bg) 85%); }
+.flick-mobile-toc a { display: inline-flex; align-items: center; height: 100%; color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
+.flick-mobile-toc a:hover { color: var(--sl-color-accent-high); }
+.flick-mobile-toc a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; box-shadow: inset 0 -3px 0 var(--sl-color-accent); }
 .expressive-code { position: relative; }
 .flick-code-copy { position: absolute; top: 0.2rem; right: 0.3rem; z-index: 2; }
 .flick-code-copy button { min-width: 40px; min-height: 40px; padding: 0.5rem; color: var(--sl-color-gray-3); background: var(--flick-editor-bg); }
@@ -295,6 +314,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .sl-markdown-content:has(.flick-playground-shell) > p { max-width: 75ch; }
 
 @media (min-width: 50rem) { [data-has-sidebar] .site-main-frame { margin-left: var(--sl-sidebar-width); } }
+@media (min-width: 50rem) and (max-width: 71.99rem) { [data-has-sidebar] .flick-mobile-toc { left: var(--sl-sidebar-width); } }
 @media (min-width: 72rem) { .flick-mobile-toc { display: none; } }
 @media (max-width: 79rem) {
   .site-header { gap: 1rem; }
@@ -322,7 +342,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
   .search-widget { padding: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .doc-nav-token, .sl-markdown-content .sl-anchor-link { transition: none; }
+  .doc-nav-token, .sl-markdown-content .sl-anchor-link, .flick-toc-list a { transition: none; }
 }
 
 /* A course's progress, which a Flick widget writes above its contents. */
@@ -360,3 +380,6 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .arch-muted { font-family: var(--sl-font-mono); font-size: 10.25px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
 .arch-sign { fill: var(--flick-sign); }
 .arch-badge { font-family: var(--sl-font-mono); font-size: 10px; font-weight: 700; fill: var(--flick-sign-ink); font-variant-ligatures: none; }
+
+/* The words a search found, in a result's title and excerpt. */
+.search-hit { background: var(--sl-color-accent-low); color: var(--sl-color-white); border-radius: 2px; padding: 0 0.1em; }

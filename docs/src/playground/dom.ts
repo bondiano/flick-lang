@@ -50,3 +50,19 @@ export const sourceValue = (): string => {
 export const notify = (id: string): void => {
   queueMicrotask(() => document.getElementById(id)?.click());
 };
+
+/**
+ * After Run, bring the result pane into view when it lies below the editor, as on a phone, where
+ * the output would otherwise appear off screen. Side by side, its top is already visible.
+ */
+export const revealOutput = (): void => {
+  requestAnimationFrame(() => {
+    const result = document.querySelector<HTMLElement>(".fp-result");
+    if (result === null) return;
+    const top = result.getBoundingClientRect().top;
+    if (top < innerHeight * 0.6) return;
+    const header = document.querySelector<HTMLElement>(".site-header")?.offsetHeight ?? 0;
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scrollTo({ top: scrollY + top - header - 8, behavior: smooth ? "smooth" : "auto" });
+  });
+};

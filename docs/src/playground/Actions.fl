@@ -392,6 +392,10 @@ complete_lesson : Unit ->{} Unit
 foreign complete_lesson from "./dom.ts" "completeLesson"
   arity 0
 
+reveal_output : Unit ->{} Unit
+foreign reveal_output from "./dom.ts" "revealOutput"
+  arity 0
+
 /// Checks the answer to the question first, then the code.
 check_lesson : Atom.Writable Model ->{Async, Atom.Write} Unit
 let check_lesson model =
@@ -523,6 +527,7 @@ let run_program model =
       ran_source = m.source
       ran_profile = m.profile
     })
+    reveal_output ()
     let execution =
       try
         let prepared =

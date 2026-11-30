@@ -79,3 +79,47 @@ test("a narrow tour stacks its text and editor without horizontal overflow", asy
   expect(editor.y).toBeGreaterThanOrEqual(prose.y + prose.height);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("table of contents highlights the section being read across scroll, clicks, and mobile viewports", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/flick-lang/ru/reference/gadts/");
+  const currentDesktop = page.locator(".flick-toc a[aria-current='true']");
+  await expect(currentDesktop).toHaveCount(1);
+  await expect(currentDesktop).toHaveAttribute("href", "#_top");
+
+  await page.locator("#равноправие, #равенство-типов").first().scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    const target = document.getElementById("равенство-типов");
+    if (target) window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - 80);
+  });
+  await expect(currentDesktop).toHaveAttribute("href", "#равенство-типов");
+
+  // Clicking the final TOC entry highlights it even when the section is shorter than the viewport.
+  await page.locator(".flick-toc a[href='#ограничения']").click();
+  await expect(currentDesktop).toHaveAttribute("href", "#ограничения");
+
+  // Interrupt a fresh anchor jump at hashchange, before its pin settles.
+  // Scrolling back to the top must return the highlight to Overview (`#_top`).
+  await page.evaluate(() => {
+    history.replaceState(null, "", location.pathname);
+    window.addEventListener("hashchange", () => window.scrollTo(0, 0), { once: true });
+  });
+  await page.locator(".flick-toc a[href='#ограничения']").click();
+  await expect(currentDesktop).toHaveAttribute("href", "#_top");
+
+  // Mobile TOC highlights the parent H2 even when reading a nested H3 subsection.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/flick-lang/ru/api/action/");
+  const currentMobile = page.locator(".flick-mobile-toc a[aria-current='true']");
+  await expect(currentMobile).toHaveAttribute("href", "#_top");
+  const nested = await page.evaluate(() => {
+    const subLink = document.querySelector<HTMLAnchorElement>(".flick-toc-list .flick-toc-list a[href^='#']");
+    const topLink = subLink?.closest(".flick-toc > .flick-toc-list > li")?.querySelector<HTMLAnchorElement>(":scope > a[href^='#']");
+    const target = subLink ? document.getElementById(decodeURIComponent(subLink.getAttribute("href")?.slice(1) ?? "")) : null;
+    if (!target || !topLink) return null;
+    window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - 120);
+    return topLink.getAttribute("href");
+  });
+  expect(nested).toBe("#types");
+  await expect(currentMobile).toHaveAttribute("href", "#types");
+});

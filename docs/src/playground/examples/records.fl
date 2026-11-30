@@ -1,4 +1,4 @@
-// Records have named fields, `with` makes a changed copy, `[for …]` builds a
+// Records have named fields, `...` makes a changed copy, `[for …]` builds a
 // list, and `.title` is the function that reads a field.
 module Main exposing (main)
 

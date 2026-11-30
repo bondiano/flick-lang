@@ -1,0 +1,67 @@
+/// Active-heading policy for the page table of contents ("On this page").
+module Toc exposing (Heading, Snapshot, PinCheck, margin, active_heading, release_pin, settle_pin)
+
+type alias Heading = { id : String; top : Int }
+
+type alias Snapshot = {
+  headings : List Heading
+  line : Int
+  viewport_height : Int
+  at_bottom : Bool
+  pinned : String
+}
+
+type alias PinCheck = { jumping : Bool; pinned_y : Int; scroll_y : Int }
+
+/// Pixels past `scroll-padding-top` where a heading counts as being read.
+margin : Int
+let margin = 24
+
+last_matching : (Heading -> Bool) -> List Heading -> Option String
+let last_matching predicate headings =
+  List.fold_left
+    (fun found heading -> if predicate heading then Some heading.id else found)
+    None
+    headings
+
+/// Whether a scroll to `scroll_y` clears a click or hash pin recorded at `pinned_y`.
+release_pin : PinCheck -> Bool
+let release_pin check = not check.jumping && Int.abs (check.scroll_y - check.pinned_y) > 2
+
+/// Slug of the section currently being read, or `""` when the page has no headings.
+active_heading : Snapshot -> String
+let active_heading snapshot =
+  match snapshot.headings with
+  | [] -> ""
+  | [first, ..._] ->
+    if snapshot.pinned != ""
+      && List.any (fun heading -> heading.id == snapshot.pinned) snapshot.headings then
+      snapshot.pinned
+    else if snapshot.at_bottom then
+      match
+        last_matching (fun heading -> heading.top < snapshot.viewport_height) snapshot.headings
+      with
+      | Some slug -> slug
+      | None ->
+        match List.last snapshot.headings with
+        | Some last -> last.id
+        | None -> first.id
+    else
+      Option.with_default
+        first.id
+        (last_matching (fun heading -> heading.top <= snapshot.line) snapshot.headings)
+
+/// Keep a settled anchor only where it landed, including short sections at the page bottom.
+settle_pin : Snapshot -> String
+let settle_pin snapshot =
+  let reading = active_heading { ...snapshot; pinned = "" }
+  let visible_at_bottom =
+    snapshot.at_bottom
+      && List.any
+        (fun heading ->
+          heading.id == snapshot.pinned
+            && heading.top >= 0
+            && heading.top < snapshot.viewport_height
+        )
+        snapshot.headings
+  if snapshot.pinned == reading || visible_at_bottom then snapshot.pinned else ""
