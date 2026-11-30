@@ -161,6 +161,8 @@ code, pre, kbd { font-variant-ligatures: none; }
 .site-links a:hover { color: var(--sl-color-accent-high); }
 .site-links a[aria-current] { box-shadow: inset 0 -3px 0 var(--sl-color-accent); }
 .site-header-right { display: flex; align-items: center; gap: 0.9rem; }
+/* `Elements.icon` comes wrapped in a div; an inline svg sat on that div's line box, 5px above the centre of its button. */
+.flick-icon { display: block; }
 .site-controls { display: flex; align-items: center; gap: 0.25rem; }
 .site-controls button, .search-heading button, .flick-code-copy button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; color: var(--sl-color-white); background: transparent; border: 0; cursor: pointer; }
 .site-controls button { min-width: 44px; min-height: 44px; padding: 0.6rem; }
@@ -301,8 +303,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .flick-code-actions { display: flex; align-items: center; gap: 0.125rem; padding-right: 0.35rem; margin-left: auto; }
 .flick-code-actions button { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; padding: 0; margin: 0; border: 0; background: transparent; color: var(--sl-color-gray-3); cursor: pointer; }
 .flick-code-actions button:hover { color: var(--sl-color-white); background: var(--sl-color-gray-6); }
-/* `Elements.icon` wraps the svg in a div; an inline svg sat on its line box, 4px above the button centre. */
-.flick-code-actions svg { display: block; width: 16px; height: 16px; }
+.flick-code-actions svg { width: 16px; height: 16px; }
 .flick-code-example .expressive-code { margin: 0; }
 .flick-code-example .expressive-code .frame { border: 0; box-shadow: none; }
 .flick-code-example .expressive-code pre { border: 0 !important; margin: 0; }
