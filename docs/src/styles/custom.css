@@ -258,13 +258,18 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .pagination-links a:hover { border-color: var(--sl-color-white); }
 .flick-toc { padding: 2.5rem 0 1rem; }
 .flick-toc h2 { font-size: 0.9rem; font-weight: 600; margin: 0 0 0.75rem; color: var(--sl-color-white); }
-.flick-toc-list { list-style: none; margin: 0; padding: 0; }
+.flick-toc-list { --toc-indent: 0rem; list-style: none; margin: 0; padding: 0; }
 .flick-toc-list li { margin-bottom: 0.5rem; }
-.flick-toc-list .flick-toc-list { padding-left: 0.9rem; margin-top: 0.5rem; }
-.flick-toc-list a { font-size: 0.85rem; line-height: 1.35; text-decoration: none; color: var(--sl-color-gray-3); }
+.flick-toc-list .flick-toc-list { --toc-indent: 0.9rem; padding-left: 0.9rem; margin-top: 0.5rem; }
+.flick-toc-list a { position: relative; display: block; font-size: 0.85rem; line-height: 1.35; text-decoration: none; color: var(--sl-color-gray-3); transition: color 120ms ease-out; }
 .flick-toc-list a:hover { color: var(--sl-color-accent-high); }
+.flick-toc-list a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; }
+.flick-toc-list a[aria-current='true']:hover { color: var(--sl-color-accent-high); }
+.flick-toc-list a[aria-current='true']::before { content: ''; position: absolute; top: 0.1rem; bottom: 0.1rem; left: calc(-1 * var(--sl-sidebar-pad-x, 1rem) - var(--toc-indent)); width: 3px; background: var(--sl-color-accent); }
 .flick-mobile-toc { display: flex; gap: 1.2rem; position: fixed; top: var(--sl-nav-height); right: 0; left: 0; z-index: 15; background: var(--sl-color-bg); border-bottom: 1px solid var(--sl-color-hairline); height: var(--sl-mobile-toc-height); overflow: auto; align-items: center; padding: 0 1rem; }
-.flick-mobile-toc a { color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
+.flick-mobile-toc a { display: inline-flex; align-items: center; height: 100%; color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
+.flick-mobile-toc a:hover { color: var(--sl-color-accent-high); }
+.flick-mobile-toc a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; box-shadow: inset 0 -3px 0 var(--sl-color-accent); }
 .expressive-code { position: relative; }
 .flick-code-copy { position: absolute; top: 0.2rem; right: 0.3rem; z-index: 2; }
 .flick-code-copy button { min-width: 40px; min-height: 40px; padding: 0.5rem; color: var(--sl-color-gray-3); background: var(--flick-editor-bg); }
@@ -322,7 +327,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
   .search-widget { padding: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .doc-nav-token, .sl-markdown-content .sl-anchor-link { transition: none; }
+  .doc-nav-token, .sl-markdown-content .sl-anchor-link, .flick-toc-list a { transition: none; }
 }
 
 /* A course's progress, which a Flick widget writes above its contents. */

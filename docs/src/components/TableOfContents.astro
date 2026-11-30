@@ -5,3 +5,9 @@ const { toc, lang } = Astro.locals.starlightRoute;
 {toc && <nav class="flick-toc" aria-label={lang === "ru" ? "На этой странице" : "On this page"}>
   <h2>{lang === "ru" ? "На этой странице" : "On this page"}</h2><TocList items={toc.items} />
 </nav>}
+
+<script>
+  import { watchToc } from "../widgets/toc.ts";
+
+  watchToc();
+</script>
