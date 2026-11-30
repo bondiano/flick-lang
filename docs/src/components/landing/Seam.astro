@@ -1,0 +1,27 @@
+---
+// A fork on the line: one station hands over to two. Where there is room it is a small map; on a
+// phone the map would shrink its captions to about 9px, so the same stations are a list there,
+// in the page's own type.
+interface Branch { name: string; note: string[] }
+interface Props { label: string; from: string; to: [Branch, Branch] }
+const { label, from, to } = Astro.props;
+const [top, bottom] = to;
+---
+<svg class="seam-map" viewBox="0 0 460 170" role="img" aria-label={label}>
+  <path d="M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300" />
+  <path d="M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300" />
+  <circle class="map-station" cx="28" cy="85" r="20" />
+  <circle class="map-station" cx="300" cy="29" r="17" />
+  <circle class="map-station" cx="300" cy="141" r="17" />
+  <text x="8" y="130">{from}</text>
+  <text x="328" y="27">{top.name}</text>
+  {top.note.map((line, i) => <text class="map-prose" x="328" y={47 + 18 * i}>{line}</text>)}
+  <text x="328" y="139">{bottom.name}</text>
+  {bottom.note.map((line, i) => <text class="map-prose" x="328" y={159 + 18 * i}>{line}</text>)}
+</svg>
+<div class="seam-list" role="group" aria-label={label}>
+  <p class="seam-from">{from}</p>
+  <ul>
+    {to.map(({ name, note }) => <li><b>{name}</b> <span>{note.join(" ")}</span></li>)}
+  </ul>
+</div>
