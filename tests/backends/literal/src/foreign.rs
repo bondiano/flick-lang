@@ -200,6 +200,7 @@ fn validate_foreign(foreign: &Foreign, diagnostics: &mut Vec<Diagnostic>) {
                     }
                 }
             }
+            "reviewed" => {}
             other => {
                 diagnostics.push(foreign_error(
                     "S011",
