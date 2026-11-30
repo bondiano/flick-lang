@@ -2,6 +2,8 @@
 
 With 32-field records, slot reads at the middle and last positions took 15.6% and 26.6% less time in the median matched run. All seven runs favored the slot at both positions. First-field reads on both widths and the four-field middle and last reads had smaller changes with mixed signs. The two-round projection workload favored slots in four of seven matched runs.
 
+The follow-up measures open-field reads, record construction and structural edits on shared layouts. [Shared record shapes and Tier 1 field caches](vm-record-shapes.md)
+
 The baseline for #1338 is `3e66eaad8d81d55b5ab4718f45c912f29d620385`. The candidate was built from that revision with the closed-record slot changes in this patch. Both CLI executables used Rust 1.100.1 and the optimized Cargo `e2e` profile on an Apple M4 Max with 64 GiB, macOS 26.6.2 arm64. Each compiler built its own release-mode VM images. Node 26.13.1 ran the harness. Timed executions used Tier 1 with counters off.
 
 | Measured executable | SHA-256 |
