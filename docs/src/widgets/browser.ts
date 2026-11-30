@@ -36,6 +36,36 @@ interface SearchModule {
 }
 let index: Promise<SearchIndex> | undefined;
 
+/** A run of a search result's text; `hit` marks a word the query found. */
+interface Part { text: string; hit: boolean }
+
+/** Pagefind's excerpt is HTML with the found words in `<mark>`; keep those marks as parts. */
+const excerptParts = (html: string): Part[] =>
+  [...new DOMParser().parseFromString(html, "text/html").body.childNodes].map((node) => ({
+    text: node.textContent ?? "",
+    hit: node.nodeName === "MARK",
+  })).filter((part) => part.text !== "");
+
+/** A title carries no marks, so mark the query's words in it, ignoring case. */
+const titleParts = (title: string, query: string): Part[] => {
+  const words = query.toLowerCase().split(/\s+/).filter((word) => word.length > 1);
+  const lower = title.toLowerCase();
+  const parts: Part[] = [];
+  let from = 0;
+  while (from < title.length) {
+    const found = words
+      .map((word) => ({ at: lower.indexOf(word, from), length: word.length }))
+      .filter((match) => match.at >= 0)
+      .sort((a, b) => a.at - b.at || b.length - a.length)[0];
+    if (found === undefined) break;
+    if (found.at > from) parts.push({ text: title.slice(from, found.at), hit: false });
+    parts.push({ text: title.slice(found.at, found.at + found.length), hit: true });
+    from = found.at + found.length;
+  }
+  if (from < title.length) parts.push({ text: title.slice(from), hit: false });
+  return parts;
+};
+
 export const search = async (query: string) => {
   // The production-only Pagefind module does not exist in source, so a static import cannot resolve it.
   const path = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/pagefind/pagefind.js`;
@@ -50,8 +80,8 @@ export const search = async (query: string) => {
   return Promise.all(results.results.slice(0, 12).map(async (hit) => {
     const data = await hit.data();
     return {
-      title: data.meta.title ?? data.url,
-      excerpt: new DOMParser().parseFromString(data.excerpt, "text/html").body.textContent ?? "",
+      title: titleParts(data.meta.title ?? data.url, query),
+      excerpt: excerptParts(data.excerpt),
       url: data.url,
     };
   }));

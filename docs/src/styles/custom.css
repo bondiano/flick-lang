@@ -371,3 +371,6 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .arch-muted { font-family: var(--sl-font-mono); font-size: 10.25px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
 .arch-sign { fill: var(--flick-sign); }
 .arch-badge { font-family: var(--sl-font-mono); font-size: 10px; font-weight: 700; fill: var(--flick-sign-ink); font-variant-ligatures: none; }
+
+/* The words a search found, in a result's title and excerpt. */
+.search-hit { background: var(--sl-color-accent-low); color: var(--sl-color-white); border-radius: 2px; padding: 0 0.1em; }
