@@ -594,6 +594,7 @@ impl Code {
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");
+include!("source/record_overlay.rs");
 include!("source/owner_lowering.rs");
 include!("source/constructor_lowering.rs");
 include!("source/branch_lowering.rs");

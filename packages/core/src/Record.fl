@@ -30,6 +30,10 @@ class Project r out
 /// `a` and `b` have no label in common, and `out` has the fields of both.
 class UnionDisjoint a b out | a b -> out
 
+@lang overlay
+/// `out` combines both records; a field of `b` replaces the same field of `a`.
+class Overlay a b out | a b -> out
+
 @lang map_fields
 /// `out` has the labels of `r`, each field of type `t` becoming `f t`.
 class Map (f : Type -> Type) r out | f r -> out

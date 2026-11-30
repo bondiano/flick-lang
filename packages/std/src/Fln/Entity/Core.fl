@@ -56,12 +56,11 @@ let component tag schema =
 
 /// Sets the current schema version of a component definition.
 with_version : Int -> ComponentDef a -> ComponentDef a
-let with_version ver (ComponentDef def) = ComponentDef { def with version = ver }
+let with_version ver (ComponentDef def) = ComponentDef { ...def; version = ver }
 
 /// Adds raw FLN default field values used when decoding records with omitted fields.
 with_defaults : List (String, Fln.Value) -> ComponentDef a -> ComponentDef a
-let with_defaults defs (ComponentDef def) =
-  ComponentDef { def with defaults = def.defaults ++ defs }
+let with_defaults defs (ComponentDef def) = ComponentDef { ...def; defaults = def.defaults ++ defs }
 
 /// Derives typed default record fields from `default_val` using the component's schema.
 with_default_value : a -> ComponentDef a -> ComponentDef a
@@ -70,19 +69,19 @@ let with_default_value default_val (ComponentDef def) =
     match Codec.encode_result (Codec.fln def.schema) default_val with
     | Ok (Fln.Record fields) -> fields
     | _ -> []
-  ComponentDef { def with defaults = def.defaults ++ extra }
+  ComponentDef { ...def; defaults = def.defaults ++ extra }
 
 /// Overrides the unknown-field policy for this component.
 with_unknown_fields : Fln.Codec.UnknownFields -> ComponentDef a -> ComponentDef a
 let with_unknown_fields policy (ComponentDef def) =
-  ComponentDef { def with unknown_fields = Some policy }
+  ComponentDef { ...def; unknown_fields = Some policy }
 
 /// Registers a versioned migration step from `from_ver` to `to_ver`.
 with_migration :
   Int -> Int -> (Fln.Value -> Result String Fln.Value) -> ComponentDef a -> ComponentDef a
 let with_migration from_ver to_ver f (ComponentDef def) =
   let step = { from_version = from_ver; to_version = to_ver; migrate = f }
-  ComponentDef { def with migrations = def.migrations ++ [step] }
+  ComponentDef { ...def; migrations = def.migrations ++ [step] }
 
 /// The runtime payload stored inside a `Component`.
 type ComponentPayload =
@@ -219,23 +218,23 @@ let entity id =
 
 /// Sets an entity's display name.
 with_name : String -> Entity -> Entity
-let with_name name (Entity e) = Entity { e with name = Some name }
+let with_name name (Entity e) = Entity { ...e; name = Some name }
 
 /// Sets an entity's tag list.
 with_tags : List String -> Entity -> Entity
-let with_tags ts (Entity e) = Entity { e with tags = ts }
+let with_tags ts (Entity e) = Entity { ...e; tags = ts }
 
 /// Attaches or replaces a typed component on an entity.
 with_component : ComponentDef a -> a -> Entity -> Entity
-let with_component def val (Entity e) = Entity { e with components = set def val e.components }
+let with_component def val (Entity e) = Entity { ...e; components = set def val e.components }
 
 /// Appends a child entity.
 with_child : Entity -> Entity -> Entity
-let with_child child (Entity e) = Entity { e with children = e.children ++ [child] }
+let with_child child (Entity e) = Entity { ...e; children = e.children ++ [child] }
 
 /// Sets an entity's children list.
 with_children : List Entity -> Entity -> Entity
-let with_children kids (Entity e) = Entity { e with children = kids }
+let with_children kids (Entity e) = Entity { ...e; children = kids }
 
 /// Looks up a typed component on an entity.
 entity_get : ComponentDef a -> Entity -> Option a

@@ -55,6 +55,7 @@ pub(super) fn map_type_children(
         Type::Ref(a) => Type::Ref(Rc::new(on_ty(a))),
         Type::Layer(i, e, o) => Type::Layer(row(i), row(e), row(o)),
         Type::Record(f) => Type::Record(Fields {
+            excluded: f.excluded.clone(),
             fields: f
                 .fields
                 .iter()
@@ -69,6 +70,7 @@ pub(super) fn map_type_children(
         Type::Tag(r) => Type::Tag(row(r)),
         Type::Env(r) => Type::Env(row(r)),
         Type::Forall(s) => Type::Forall(Rc::new(Scheme {
+            overlays: s.map_overlays(on_ty),
             vars: s.vars.clone(),
             body: on_ty(&s.body),
             outlives: s
@@ -95,6 +97,7 @@ pub(super) fn substitute_contract_scheme(
         return scheme.clone();
     }
     Scheme {
+        overlays: scheme.map_overlays(|t| substitute_contract_type(t, abstract_map)),
         vars: scheme.vars.clone(),
         body: substitute_contract_type(&scheme.body, abstract_map),
         outlives: scheme
@@ -229,7 +232,10 @@ pub(super) fn has_naked_witness(t: &Type, w: u32) -> bool {
         Type::Record(f) => f.fields.values().any(|x| has_naked_witness(x, w)),
         Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(|x| has_naked_witness(x, w)),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r),
-        Type::Forall(s) => has_naked_witness(&s.body, w),
+        Type::Forall(s) => {
+            has_naked_witness(&s.body, w)
+                || s.overlays.iter().flatten().any(|t| has_naked_witness(t, w))
+        }
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => has_naked_witness(b, w),
     }
 }
@@ -331,7 +337,12 @@ pub(super) fn find_witness(t: &Type, pred: &dyn Fn(u32) -> bool, out: &mut Optio
         Type::Record(f) => f.fields.values().for_each(|x| find_witness(x, pred, out)),
         Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().for_each(|x| find_witness(x, pred, out)),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
-        Type::Forall(s) => find_witness(&s.body, pred, out),
+        Type::Forall(s) => {
+            find_witness(&s.body, pred, out);
+            for t in s.overlays.iter().flatten() {
+                find_witness(t, pred, out);
+            }
+        }
         Type::Exists(_, _, b) => find_witness(b, pred, out),
     }
 }
@@ -351,6 +362,7 @@ pub(super) fn is_projected(x: &Name, e: &Term) -> bool {
         | Term::WithOwnerEvidence(a, b)
         | Term::ActivateOwner(a, b)
         | Term::Update(a, _, b)
+        | Term::Overlay(a, b)
         | Term::Provide(a, b)
         | Term::Join(a, b) => is_projected(x, a) || is_projected(x, b),
         Term::Task(a)

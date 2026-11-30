@@ -107,6 +107,9 @@ pub(crate) fn caps(c: &Caps, env: &Env) -> Result<String, String> {
 /// start with the scheme's: each `Outlives C s` as `Facts.single`, and each
 /// value bound `a^c` on a variable as `Facts.bnd`, rule 1.
 pub(crate) fn scheme_facts(s: &Scheme, env: &Env) -> Result<(String, String), String> {
+    if !s.overlays.is_empty() {
+        return Err("a polymorphic record-overlay premise".into());
+    }
     let bounds = Rc::new(RefCell::new(Vec::new()));
     let env = Env {
         bounds: Some(bounds.clone()),

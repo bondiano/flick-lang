@@ -89,4 +89,6 @@ export const recordProject = (labels: ReadonlyArray<string>, record: Fields): Fi
   canonicalRecord(labels.map((label) => [label, record[label]] as const));
 export const recordMergeDisjoint = (_union: Erased, a: Fields, b: Fields): Fields =>
   canonicalRecord([...Object.entries(a), ...Object.entries(b)]);
+export { recordOverlay } from "../core/data.ts";
+
 export const recordLabels = (_labels: Erased, record: Fields): Array<string> => Object.keys(record).toSorted();

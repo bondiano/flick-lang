@@ -1,7 +1,7 @@
 //! Fields in a certificate: (Proj) and (Update) of a record, (Rec) of a
 //! record literal, and (Dproj) of a dictionary, a method or a superclass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::syntax::{Name, Term};
 use crate::types::{Fields, Type, Var};
@@ -171,6 +171,7 @@ impl Cx<'_> {
         let pad = format!("\n{}", " ".repeat(col + 2));
         let mut proof = ".rnil".to_owned();
         let mut rest = Fields {
+            excluded: BTreeSet::new(),
             fields: BTreeMap::new(),
             tail: None,
         };
@@ -206,6 +207,7 @@ impl Cx<'_> {
         indexed.sort_by(|a, b| a.1.encode_utf16().cmp(b.1.encode_utf16()));
         let mut proof = ".rnil".to_owned();
         let mut rest = Fields {
+            excluded: BTreeSet::new(),
             fields: BTreeMap::new(),
             tail: None,
         };

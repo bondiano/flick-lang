@@ -4,7 +4,8 @@
 use std::fmt::Write;
 
 use super::{
-    Arm, Binding, Expr, ExprKind, ForeignMode, Handler, ItemKind, Lit, Module, Pat, Stage, Stmt,
+    Arm, Binding, Expr, ExprKind, ForeignMode, Handler, ItemKind, Lit, Module, Param, Pat, Stage,
+    Stmt,
 };
 use crate::types::{Dict, Lift};
 
@@ -142,6 +143,14 @@ fn fields(fields: &[(String, Expr)]) -> String {
         .join("; ")
 }
 
+fn lambda(params: &[Param], body: &Expr) -> String {
+    let params: Vec<String> = params
+        .iter()
+        .map(|p| format!("{}{}", pat(&p.pat), mark(p.stage)))
+        .collect();
+    format!("(fun {} -> {})", params.join(" "), expr(body))
+}
+
 pub fn expr(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Lit(l) => lit(l),
@@ -175,13 +184,7 @@ pub fn expr(e: &Expr) -> String {
                 format!("({} {}){bang}", expr(func), expr(arg))
             }
         }
-        ExprKind::Lambda { params, body } => {
-            let params: Vec<String> = params
-                .iter()
-                .map(|p| format!("{}{}", pat(&p.pat), mark(p.stage)))
-                .collect();
-            format!("(fun {} -> {})", params.join(" "), expr(body))
-        }
+        ExprKind::Lambda { params, body } => lambda(params, body),
         ExprKind::Block(stmts, result) => {
             let mut parts: Vec<String> = stmts.iter().map(stmt).collect();
             parts.push(expr(result));
@@ -193,7 +196,10 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::List(items) => format!("[{}]", exprs(items)),
         ExprKind::Record(f) => format!("{{{}}}", fields(f)),
         ExprKind::Dictionary(f) => format!("dictionary {{{}}}", fields(f)),
-        ExprKind::Update(r, f) => format!("{{{} with {}}}", expr(r), fields(f)),
+        ExprKind::Update(r, f) => format!("{{...{}; {}}}", expr(r), fields(f)),
+        ExprKind::RecordOverlay(left, right) => {
+            format!("{{...{}; ...{}}}", expr(left), expr(right))
+        }
         ExprKind::Field(r, l) => format!("{}.{l}", expr(r)),
         ExprKind::Binary(op, l, r) => format!("({} {} {})", expr(l), op.symbol(), expr(r)),
         ExprKind::Unwrap(e) => format!("{}?", expr(e)),

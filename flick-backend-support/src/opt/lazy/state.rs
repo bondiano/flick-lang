@@ -104,6 +104,7 @@ fn once(e: &Expr, x: &str) -> bool {
         | ExprKind::List(_)
         | ExprKind::Record(_)
         | ExprKind::Update(..)
+        | ExprKind::RecordOverlay(..)
         | ExprKind::Field(..) => {
             let mut ok = true;
             e.each_child(&mut |c| {

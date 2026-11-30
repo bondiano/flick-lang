@@ -50,6 +50,8 @@ mod predict;
 mod record;
 mod record_emit;
 mod record_expr;
+#[cfg(test)]
+mod record_overlay_tests;
 mod runtime;
 pub mod session;
 mod session_main;

@@ -10,7 +10,7 @@ let project_name value = { name = value.name }
 type alias User = { id : Float; name : String; email : String }
 
 rename : User -> User
-let rename user = { user with name = "Ada" }
+let rename user = { ...user; name = "Ada" }
 
 // field order is not part of the type
 type alias Point = { x : Float; y : Float }

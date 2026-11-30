@@ -6,13 +6,13 @@ This document records the explicit stability decision for the
 `1.0.0` freeze, the plain-data fact inventory across backend consumers, and the
 separation between binary build outputs / tool DAGs and the text plugin ABI.
 
-## 1. Decision: `flick:backend@0.1.0` and IR `0.19.0` remain `0.x`
+## 1. Decision: `flick:backend@0.1.0` and IR `0.20.0` remain `0.x`
 
 - **`flick:backend` stays at `0.1.0`.** The WIT package version in
   `flick-backend/wit/backend.wit` and `flick_backend::VERSION` MUST remain
   `0.1.0` until the semantic prerequisites below are resolved and explicitly
   promoted.
-- **`flick-ir` stays at `0.19.0`.** `flick_ir::VERSION` MUST remain `0.x` and
+- **`flick-ir` stays at `0.20.0`.** `flick_ir::VERSION` MUST remain `0.x` and
   MUST NOT silently advance to `1.0.0`.
 - **Independent version axes.** `flick:backend` (component ABI), `flick-ir`
   (portable IR schema), language version, runtime ABIs (`flickrt`,
@@ -21,7 +21,7 @@ separation between binary build outputs / tool DAGs and the text plugin ABI.
   `flick.go@0.1.0`) are versioned independently and checked in the static
   handshake (`flick_backend::handshake`) before `check-target` or `generate`.
 - **0.x compatibility rule.** Before `1.0.0`, any IR change that an older reader
-  could misread bumps `flick-ir` minor (`0.19.0` -> `0.20.0`), and descriptors
+  could misread bumps `flick-ir` minor (`0.20.0` -> `0.21.0`), and descriptors
   declare explicit half-open `[minimum, maximum_exclusive)` semver ranges
   (never implicitly accepting prereleases). Any breaking WIT change bumps
   `flick:backend` minor (`0.1.0` -> `0.2.0`).
@@ -48,13 +48,13 @@ components are never silently broken:
    - Because `BuildRequest.program` carries CBOR bytes whose header names
      `ir_version` (validated equal to `TargetRequest.ir_version`), adding
      ownership/unboxed-aggregate nodes or required semantic fields to `Program`
-     bumps `flick-ir` minor (`0.19.0` -> `0.20.0`, etc.).
+     bumps `flick-ir` minor (`0.20.0` -> `0.21.0`, etc.).
    - `flick:backend@0.1.0` does **not** need a WIT bump when `Program` evolves:
      the handshake checks `Descriptor.ir` against `TargetRequest.ir_version`
      before `check-target` or `generate` runs, cleanly refusing components built
      for an older IR version.
    - `flick-backend-support::layout` already derives monomorphic data, record
-     and tuple layouts from `IrType` in IR `0.19.0` + a target `PrimitiveTable`;
+     and tuple layouts from `IrType` in IR `0.20.0` + a target `PrimitiveTable`;
      once unboxed aggregate hints or Perceus ownership IR become portable inputs
      for Wasm/Native backends, they can either ship as a coordinated `flick-ir`
      minor bump or as a side input (below) depending on whether every consumer
@@ -77,11 +77,11 @@ or `Settings` or invoke checker callbacks.
 
 | Consumer | Versioned snapshot / schema IDs | Roots & compilation mode | Interfaces & foreign inputs | Source origins & provenance |
 | --- | --- | --- | --- | --- |
-| **JS / TS (`flick/js`)** | `flick-ir` `0.19.0`; `flick.javascript@0.1.0`; `flick.typescript@0.2.0` (when `typescript = true`); `flick.javascript-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (`module_root = none`; entries, `test_roots`, `exports`) and `PerModule` (`module_root = some(own_module)`; emits owned module + needed builtins, never sibling own or external outputs) | `ModuleInput.interface` (`InputKind::Interface`) for `External` modules; `BuildRequest.foreign` + `InputKind::Foreign` shipped library files; `BuildRequest.inline_foreign`; `BuildRequest.declared_dependencies` | `BuildRequest.sources` aligned 1:1 with `Program.files` (own + remapped built-in lowering texts) and `line_starts`; UTF-16 source-map columns computed in guest from declared UTF-8 bytes |
-| **Go (`flick/go`)** | `flick-ir` `0.19.0`; `flick.go@0.1.0`; `flick.go-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (one Go module per entry or test suite) and `inspect` (`inspect.module` / `module_root`) | `BuildRequest.foreign` (`flick.go-ffi@0.1.0` companion `.go` inputs); `InputKind::Resource` binding tables under `go/bindings/`; `[target.go.dependencies]` via `packages` | `BuildRequest.sources` + `go-projection.line-path` for `//line` directives; `line_starts` for diagnostics and line mapping |
-| **Lua preview (`flick/lua`)** | `flick-ir` `0.19.0`; `flick.check-target@0.1.0` descriptor capability; pinned host profiles (`backends/lua/profiles/`) | `WholeProgram` (`entries`, `test_roots`, `exports`, or library exports) | `foreign` global/module declarations validated against pinned API snapshots (`api/*.txt`); `backends/lua/kernel.txt` | `BuildRequest.sources` + `line_starts` for v3 `.map` source maps and `FLICK-P012` use-site spans (including built-in reachability notes) |
-| **Memory / native / Wasm consumers (M1–M4)** | `flick-ir` `0.19.0` (`IrType` + `Module.types` + `flick-backend-support::{layout, specialize}`); future coordinated `flick-ir` `0.20+` or versioned memory-IR side input for Perceus RC / `Arena` / FBIP / unboxed aggregates | `WholeProgram` (required by `specialize`) or `PerModule` with explicit `ModuleRole` ownership and closed module graph | Explicit `ModuleInput.interface` for external modules; `descriptor.value-abi` (`FLICK-F013`/`FLICK-F014`) + `Retention` (`call`/`owner`) for foreign handles | `BuildRequest.sources` + `Span` validated against declared UTF-8 source bytes |
-| **Portable UI consumers (SW1)** | `flick-ir` `0.19.0` + future versioned `flick.ui@0.x` `Projection` (`InputKind::TargetFacts`) | Root entries / client targets (`target = "client"`) and reachable UI component graph | Explicit host environment tags (`js/browser`, custom `[host]` packages) and `root_handlers` | `BuildRequest.sources` + exact component/template spans |
+| **JS / TS (`flick/js`)** | `flick-ir` `0.20.0`; `flick.javascript@0.1.0`; `flick.typescript@0.2.0` (when `typescript = true`); `flick.javascript-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (`module_root = none`; entries, `test_roots`, `exports`) and `PerModule` (`module_root = some(own_module)`; emits owned module + needed builtins, never sibling own or external outputs) | `ModuleInput.interface` (`InputKind::Interface`) for `External` modules; `BuildRequest.foreign` + `InputKind::Foreign` shipped library files; `BuildRequest.inline_foreign`; `BuildRequest.declared_dependencies` | `BuildRequest.sources` aligned 1:1 with `Program.files` (own + remapped built-in lowering texts) and `line_starts`; UTF-16 source-map columns computed in guest from declared UTF-8 bytes |
+| **Go (`flick/go`)** | `flick-ir` `0.20.0`; `flick.go@0.1.0`; `flick.go-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (one Go module per entry or test suite) and `inspect` (`inspect.module` / `module_root`) | `BuildRequest.foreign` (`flick.go-ffi@0.1.0` companion `.go` inputs); `InputKind::Resource` binding tables under `go/bindings/`; `[target.go.dependencies]` via `packages` | `BuildRequest.sources` + `go-projection.line-path` for `//line` directives; `line_starts` for diagnostics and line mapping |
+| **Lua preview (`flick/lua`)** | `flick-ir` `0.20.0`; `flick.check-target@0.1.0` descriptor capability; pinned host profiles (`backends/lua/profiles/`) | `WholeProgram` (`entries`, `test_roots`, `exports`, or library exports) | `foreign` global/module declarations validated against pinned API snapshots (`api/*.txt`); `backends/lua/kernel.txt` | `BuildRequest.sources` + `line_starts` for v3 `.map` source maps and `FLICK-P012` use-site spans (including built-in reachability notes) |
+| **Memory / native / Wasm consumers (M1–M4)** | `flick-ir` `0.20.0` (`IrType` + `Module.types` + `flick-backend-support::{layout, specialize}`); future coordinated `flick-ir` `0.20+` or versioned memory-IR side input for Perceus RC / `Arena` / FBIP / unboxed aggregates | `WholeProgram` (required by `specialize`) or `PerModule` with explicit `ModuleRole` ownership and closed module graph | Explicit `ModuleInput.interface` for external modules; `descriptor.value-abi` (`FLICK-F013`/`FLICK-F014`) + `Retention` (`call`/`owner`) for foreign handles | `BuildRequest.sources` + `Span` validated against declared UTF-8 source bytes |
+| **Portable UI consumers (SW1)** | `flick-ir` `0.20.0` + future versioned `flick.ui@0.x` `Projection` (`InputKind::TargetFacts`) | Root entries / client targets (`target = "client"`) and reachable UI component graph | Explicit host environment tags (`js/browser`, custom `[host]` packages) and `root_handlers` | `BuildRequest.sources` + exact component/template spans |
 
 ### Compilation mode invariants
 

@@ -36,7 +36,7 @@ read_x : Point -> Float
 let read_x p = p.x
 
 bump : Point -> Point
-let bump p = { p with x = p.x + 1.0 }
+let bump p = { ...p; x = p.x + 1.0 }
 
 dot : Point -> Float
 let dot { x; y } = x * x + y * y
@@ -150,7 +150,7 @@ type alias Acc = { n : Int; total : Float }
 sum_loop : Acc -> Float
 let rec sum_loop acc =
   if acc.n <= 0 then acc.total
-  else sum_loop { acc with n = acc.n - 1; total = acc.total + 1.5 }
+  else sum_loop { ...acc; n = acc.n - 1; total = acc.total + 1.5 }
 
 open_n : { n : Int | r } -> Int
 let open_n r = r.n
@@ -161,7 +161,7 @@ let with_alias r = r.id
 main : Unit ->{Host.Console} Unit
 let main () =
   let mut cur = { n = 3; total = 0.0 }
-  cur = { cur with total = 1.0 }
+  cur = { ...cur; total = 1.0 }
   let a : { id : UserId } = { id = 5 }
   Platform.stdout_line (show (sum_loop cur, open_n cur, with_alias a))
 ",
@@ -201,7 +201,7 @@ let make_record x y = { x = x; y = y }
 
 step : Int -> Point -> Point
 let rec step n p =
-  if n <= 0 then p else step (n - 1) { p with x = p.x + 1.0 }
+  if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1.0 }
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =

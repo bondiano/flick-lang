@@ -14,7 +14,7 @@ import Conduit.Client.Session as Session
 
 /// `node` with the classes `classes`.
 classed : String -> Ui -> Ui
-let classed classes node = ui { with_host { host with class_name = Some classes } node }
+let classed classes node = ui { with_host { ...host; class_name = Some classes } node }
 
 /// A link to `target` with the classes `classes`.
 anchor : String -> Page -> List Ui -> Ui

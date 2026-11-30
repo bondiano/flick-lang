@@ -40,9 +40,9 @@ let round_trip name serialization =
   let result =
     try
       scope s {
-        let server = Rpc.listen { Rpc.defaults with serialization = serialization } group handlers
+        let server = Rpc.listen { ...Rpc.defaults; serialization = serialization } group handlers
         let url = "http://127.0.0.1:" ++ show (Rpc.port server) ++ "/rpc"
-        let options = { Rpc.call_defaults with serialization = serialization }
+        let options = { ...Rpc.call_defaults; serialization = serialization }
         let doubled = Rpc.call_with options url double 21
         let refused =
           try show (Rpc.call_with options url double (0 - 1)) with

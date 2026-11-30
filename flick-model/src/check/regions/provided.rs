@@ -234,12 +234,17 @@ impl Checker<'_> {
         self.regions.nest.pop();
     }
 
-    pub(in crate::check) fn givens(&self) -> (usize, usize) {
-        (self.regions.givens.len(), self.regions.bounds.len())
+    pub(in crate::check) fn givens(&self) -> (usize, usize, usize) {
+        (
+            self.regions.givens.len(),
+            self.regions.bounds.len(),
+            self.overlay_givens.len(),
+        )
     }
 
-    pub(in crate::check) fn forget_givens(&mut self, from: (usize, usize)) {
+    pub(in crate::check) fn forget_givens(&mut self, from: (usize, usize, usize)) {
         self.regions.givens.truncate(from.0);
         self.regions.bounds.truncate(from.1);
+        self.overlay_givens.truncate(from.2);
     }
 }

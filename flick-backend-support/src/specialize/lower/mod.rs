@@ -209,6 +209,17 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             ExprKind::Record(fields) => self.lower_record(fields, span, ty),
             ExprKind::Dictionary(fields) => self.lower_dictionary(fields, span, ty),
             ExprKind::Update(rec, fields) => self.lower_update(rec, fields, span, ty),
+            ExprKind::RecordOverlay(left, right) => {
+                let rep = self.rep_for_ty(ty.as_ref());
+                let left = self.lower_as(left, &ValueRep::Boxed)?;
+                let right = self.lower_as(right, &ValueRep::Boxed)?;
+                let union = SpecExpr::boxed(
+                    SpecExprKind::RecordOverlay(Box::new(left), Box::new(right)),
+                    span,
+                    ty,
+                );
+                Ok(coerce(union, &rep, span))
+            }
             ExprKind::Field(rec, label) => self.lower_field(rec, label, span, ty),
             ExprKind::Binary(op, lhs, rhs) => self.lower_binary(*op, lhs, rhs, span, ty),
             ExprKind::Handle(h) => self.lower_handle(h, span, ty),

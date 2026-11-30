@@ -247,7 +247,7 @@ module Comments exposing (thread) =
           "card comment-form"
           form { on_submit = Action.with post props.slug }
             div { class_name = "card-block" }
-              with_host { host with class_name = Some "form-control"; name = Some "comment" }
+              with_host { ...host; class_name = Some "form-control"; name = Some "comment" }
                 field_area { bind = draft; placeholder = "Write a comment..."; on_input = None }
             div { class_name = "card-footer" }
               View.avatar "comment-author-img" me.image

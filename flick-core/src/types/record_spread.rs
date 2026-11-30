@@ -1,0 +1,264 @@
+//! Right-biased composition of structural records.
+
+use super::Checker;
+use super::lang::Lang;
+use super::ty::{Row, Type, without};
+use crate::diagnostics::codes;
+use crate::iface::Namespace;
+use crate::source::Span;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::types::Elem;
+
+impl Checker<'_> {
+    /// The exact result when the right-hand side has no unknown labels.
+    #[inline(never)]
+    pub(in crate::types) fn known_record_overlay(&self, left: &Type, right: &Type) -> Option<Type> {
+        let original_right = right;
+        let (left, left_captures) = self.whnf_captured(left);
+        let (right, right_captures) = self.whnf_captured(right);
+        let (Type::Record(left), Type::Record(right)) = (left, right) else {
+            return None;
+        };
+        let right = self.store.zonk_row(&right);
+        if right.tail.is_some() {
+            if left.entries.is_empty() && left.tail.is_none() {
+                return Some(original_right.clone());
+            }
+            return None;
+        }
+        let left = self.store.zonk_row(&left);
+        let mut labels = Vec::with_capacity(right.entries.len());
+        for (label, _) in &right.entries {
+            if left.get(label).is_none() {
+                labels.push(label.clone());
+            }
+        }
+        let mut entries = Vec::with_capacity(left.entries.len() + right.entries.len());
+        for (label, ty) in left.entries {
+            if right.get(&label).is_some() {
+                continue;
+            }
+            let ty = match left_captures.as_ref() {
+                Some(captures) => self.data_field(&ty, captures),
+                None => ty,
+            };
+            entries.push((label, ty));
+        }
+        for (label, ty) in right.entries {
+            let ty = match right_captures.as_ref() {
+                Some(captures) => self.data_field(&ty, captures),
+                None => ty,
+            };
+            entries.push((label, ty));
+        }
+        Row::sort_entries(&mut entries);
+        let record = Type::Record(Row {
+            entries,
+            // An explicit left label is already outside its remaining row.
+            tail: left.tail.map(|tail| {
+                if labels.is_empty() {
+                    tail
+                } else {
+                    Box::new(without(*tail, &labels))
+                }
+            }),
+            ..Row::default()
+        });
+        if matches!(&record, Type::Record(row) if row.tail.is_some())
+            && let Some(captures) = left_captures
+        {
+            return Some(Type::Bounded {
+                ty: Box::new(record),
+                captures: Box::new(captures),
+            });
+        }
+        Some(record)
+    }
+
+    fn overlay_type(&mut self, left: Type, right: Type, span: Span) -> Type {
+        if let Some(known) = self.known_record_overlay(&left, &right) {
+            return known;
+        }
+        let out = self.fresh();
+        let mut captures = self.captures_of(&left);
+        let right_captures = self.captures_of(&right);
+        captures.entries.extend(right_captures.entries);
+        captures.tails.extend(right_captures.tails);
+        self.want(
+            Type::apps(Type::lang(Lang::Overlay), [left, right, out.clone()]),
+            span,
+        );
+        self.data_value(&out, captures)
+    }
+
+    fn spread_operand(&mut self, node: &Node) -> Type {
+        let value = self.infer(node);
+        let bare = self.whnf(&value);
+        if matches!(
+            bare,
+            Type::Record(_) | Type::Var(_) | Type::Skolem(_) | Type::Meta(_) | Type::Error
+        ) {
+            value
+        } else {
+            self.error(
+                codes::T003,
+                self.span(node),
+                format!(
+                    "record spread requires a structural record, found `{}`",
+                    self.show(&value)
+                ),
+            );
+            Type::Error
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn spread_record(&mut self, node: &Node, expected: Option<&Row>) -> Type {
+        let items: Vec<&Node> = node.nodes().collect();
+        let mut result = None;
+        let mut seen = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let next = if item.kind == K::RecordSpread {
+                item.nodes()
+                    .next()
+                    .map_or(Type::Error, |operand| self.spread_operand(operand))
+            } else if item.kind == K::RecordField {
+                let Some(label) = item
+                    .child_tokens()
+                    .find(|t| matches!(t.kind, K::Ident | K::Con))
+                else {
+                    continue;
+                };
+                let name = label.text(self.text).to_owned();
+                if seen.contains(&name) {
+                    self.duplicate_label(&name, self.token_span(label));
+                }
+                seen.push(name.clone());
+                let Some(value) = item.nodes().next() else {
+                    continue;
+                };
+                let overridden = items[index + 1..].iter().any(|later| {
+                    later.kind == K::RecordSpread
+                        && later
+                            .nodes()
+                            .next()
+                            .is_none_or(|operand| self.spread_may_supply(operand, &name))
+                });
+                let contextual = (!overridden)
+                    .then(|| expected.and_then(|row| row.get(&name)))
+                    .flatten();
+                let ty = if let Some(expected) = contextual {
+                    self.field_path.push(name.clone());
+                    let actual = self.check_value(value, expected);
+                    self.field_path.pop();
+                    actual
+                } else {
+                    self.infer(value)
+                };
+                #[cfg(feature = "ide")]
+                self.note_field(
+                    self.token_span(label),
+                    &Type::Record(Row::closed(vec![(Elem::Named(name.clone()), ty.clone())])),
+                );
+                Type::Record(Row::closed(vec![(Elem::Named(name), ty)]))
+            } else {
+                continue;
+            };
+            result = Some(match result {
+                Some(previous) => self.overlay_type(previous, next, self.span(item)),
+                None => next,
+            });
+        }
+        let mut result = result.unwrap_or_else(|| Type::Record(Row::default()));
+        if items.len() == 1 && items[0].kind == K::RecordSpread {
+            result = self.overlay_type(Type::Record(Row::default()), result, self.span(node));
+        }
+        self.solve_classes(false);
+        let result = self.zonk(&result);
+        if expected.is_some() {
+            result
+        } else {
+            let captures = self.captures_of(&result);
+            self.data_value(&self.whnf(&result), captures)
+        }
+    }
+
+    /// Proves field absence without registering a use or inferring an operand early.
+    pub(super) fn spread_may_supply(&self, node: &Node, name: &str) -> bool {
+        if let Some(ty) = self.known_spread_type(node) {
+            let mut head = self.whnf(&ty);
+            while let Type::Forall { body, .. } = head {
+                head = self.whnf(&body);
+            }
+            if let Type::Record(row) = head {
+                let row = self.store.zonk_row(&row);
+                return row.get(name).is_some() || row.tail.is_some();
+            }
+        }
+        if node.kind == K::ParenExpr {
+            return node
+                .nodes()
+                .next()
+                .is_none_or(|inner| self.spread_may_supply(inner, name));
+        }
+        if node.kind != K::RecordExpr {
+            return true;
+        }
+        node.nodes().any(|item| match item.kind {
+            K::RecordSpread => item
+                .nodes()
+                .next()
+                .is_none_or(|inner| self.spread_may_supply(inner, name)),
+            K::RecordField => item
+                .child_tokens()
+                .find(|t| matches!(t.kind, K::Ident | K::Con))
+                .is_none_or(|label| label.text(self.text) == name),
+            _ => false,
+        })
+    }
+
+    fn known_spread_type(&self, node: &Node) -> Option<Type> {
+        if node.kind == K::ParenExpr {
+            return self.known_spread_type(node.nodes().next()?);
+        }
+        if node.kind == K::FieldExpr {
+            let base = self.known_spread_type(node.nodes().next()?)?;
+            let Type::Record(row) = self.whnf(&base) else {
+                return None;
+            };
+            let label = node
+                .child_tokens()
+                .find(|t| matches!(t.kind, K::Ident | K::Con))?;
+            return self
+                .store
+                .zonk_row(&row)
+                .get(label.text(self.text))
+                .cloned();
+        }
+        if node.kind != K::NameExpr {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for token in node.child_tokens() {
+            if token.kind != K::Dot {
+                parts.push(token.text(self.text));
+            }
+        }
+        let (&name, qualifier) = parts.split_last()?;
+        if qualifier.is_empty() {
+            if let Some(local) = self.cx.locals.iter().rev().find(|local| {
+                local.name == name && local.generated == (node.range().0 >= self.generated)
+            }) {
+                return Some(local.ty.clone());
+            }
+            let super::env::Found::Entity(entity) = self.env.find(Namespace::Value, name) else {
+                return None;
+            };
+            return self.env.value(&entity).cloned();
+        }
+        let qualifier = qualifier.join(".");
+        let (_, interface) = self.env.qualified_module(&qualifier)?;
+        interface?.find(Namespace::Value, name)?.scheme.clone()
+    }
+}

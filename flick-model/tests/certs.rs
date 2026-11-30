@@ -6,7 +6,7 @@
 //! formal-certs`); the forms the certificates do not write yet, over a fixed
 //! run of programs, are `cert_gaps.txt`, and the list may only shrink.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::{env, fs};
@@ -219,4 +219,51 @@ fn certificates_of_generated_programs() {
             lines.join("\n")
         );
     }
+}
+
+#[test]
+fn closed_record_spread_has_a_core_certificate() {
+    use flick_model::types::Fields;
+    let decls = decls();
+    let sig = Sig::of(&decls);
+    let result = Type::Record(Fields {
+        fields: BTreeMap::from([
+            (Name::from("keep"), Type::con("Prelude", "Int")),
+            (Name::from("value"), Type::con("Prelude", "String")),
+        ]),
+        tail: None,
+        excluded: BTreeSet::new(),
+    });
+    let base = Term::Record(Rc::from([
+        (Name::from("value"), Term::Lit(Lit::Int(1))),
+        (Name::from("keep"), Term::Lit(Lit::Int(2))),
+    ]));
+    let right = Term::Record(Rc::from([(
+        Name::from("value"),
+        Term::string("replacement"),
+    )]));
+    let program = Program {
+        scheme: Scheme::new(Vec::new(), result),
+        term: Term::Let(
+            "base".into(),
+            None,
+            Rc::new(base),
+            Rc::new(Term::Overlay(
+                Rc::new(Term::Var("base".into())),
+                Rc::new(right),
+            )),
+        ),
+    };
+    let proof = certify(&decls, &sig, "closed_record_spread", &program)
+        .expect("closed record spread elaborates to certified lets and projections");
+    assert!(proof.contains("(.let_"), "{proof}");
+    assert!(proof.contains("(.proj"), "{proof}");
+    assert!(
+        !proof.contains("Overlay"),
+        "the core uses the proved elaboration"
+    );
+    let target = repo().join("target/certs/RecordSpread.lean");
+    fs::create_dir_all(target.parent().expect("certificate directory"))
+        .expect("create certificate directory");
+    fs::write(target, file("", &proof)).expect("write closed record spread certificate");
 }

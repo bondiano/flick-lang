@@ -177,9 +177,9 @@ are unchanged. Outside `ui`, use `Ui.component badge props`.
 `auto_capitalize`, `auto_correct` and `wrap`, and a form field's `name` and
 `input_type` (`TextInput`, `PasswordInput`, `EmailInput`, its `type`). Each is
 typed and optional:
-`with_host { host with role = Some "status" } (span { class_name = "s" } […])`.
+`with_host { ...host; role = Some "status" } (span { class_name = "s" } […])`.
 It gives every element its classes the same way, those whose props have no
-`class_name` included: `with_host { host with class_name = Some "nav-link" } (route_link …)`.
+`class_name` included: `with_host { ...host; class_name = Some "nav-link" } (route_link …)`.
 
 `route_link { route; url; to } children` is a link inside the app to the page
 `to` of a route state, `route = Atom.route url fallback`. Its `href` is

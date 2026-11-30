@@ -28,10 +28,7 @@ pub fn lower(node: &Node, src: &str, instead: &dyn Fn(&Node) -> Option<Ast>) -> 
         .filter(|(_, c)| !trivia(c))
         .collect();
     // in records `;` and a line break are the same separator
-    let record = matches!(
-        node.kind,
-        K::RecordExpr | K::RecordUpdate | K::RecordType | K::RecordPat
-    );
+    let record = matches!(node.kind, K::RecordExpr | K::RecordType | K::RecordPat);
     // a plugin block holds its tokens unparsed: a `;` ending one of its
     // lines is that separator in the code of its holes
     let plugin = matches!(

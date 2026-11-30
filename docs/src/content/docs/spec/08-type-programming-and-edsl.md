@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: 8efc55b40d919e0e
+source_hash: 8810cd3050775c64
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
@@ -12,7 +12,7 @@ Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `compon
 | Kinds `Type`, `Row k`, `Symbol`, `Constraint`, `Region`, `CaptureRow`, `ServiceRow`, `ErrorRow` | Data, fields, labels, constraints and lifetime | Different row kinds are not mixed |
 | User-defined finite kinds (`kind`) | Closed indices such as nullability or phase | Only nullary constructors; no general promotion of values |
 | Exact structural records and row polymorphism | Known fields and an open tail | No implicit width subtyping |
-| Row primitives `HasField`, `Lacks`, `Remove`, `Project`, `UnionDisjoint`, `Map`, `Labels` | Access, absence, removal, projection, disjoint merge, mapping every field type, canonical labels | Solved by the compiler from known records; a program cannot declare instances of them |
+| Row primitives `HasField`, `Lacks`, `Remove`, `Project`, `UnionDisjoint`, `Overlay`, `Map`, `Labels` | Access, absence, removal, projection, disjoint or right-biased merge, mapping every field type, canonical labels | Solved by the compiler from known records; a program cannot declare instances of them |
 | Multiparameter classes, superclasses, functional dependencies | Relations between an AST, its projections and its parameters | Coverage, non-overlap and a solver budget |
 | Opaque indexed types | Scope, phase, nullability and a checked query | No public constructor to bypass them |
 | GADTs and `TypeEq` | Typed ASTs and interpreters, evidence that two types are one | Refinement only in a `match` branch under a complete signature; indices are types, finite kinds and `Symbol` |

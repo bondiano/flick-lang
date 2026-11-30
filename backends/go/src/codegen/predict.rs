@@ -88,6 +88,9 @@ impl Gen<'_> {
                 })
                 .filter(|s| s.matches_update(fields))
                 .map(GoType::Record),
+            ExprKind::RecordOverlay(_, _) => {
+                self.record_shape_of(e.ty.as_deref()).map(GoType::Record)
+            }
             ExprKind::Field(record, label) => match self.predict_go_type(record, extra) {
                 Some(GoType::Record(shape)) => {
                     shape.index_of(label).and_then(|i| shape.field_go_type(i))

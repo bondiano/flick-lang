@@ -138,7 +138,7 @@ fn the_labels_of_a_record_literal_are_placed_once() {
     let go = app("module App exposing (main)\n\n\
          pair_rev : a -> a -> { x : a; y : a }\nlet pair_rev a b = { y = a; x = b }\n\n\
          swap : { x : a; y : a } -> { x : a; y : a }\nlet swap p = { x = p.y; y = p.x }\n\n\
-         replace_y : a -> { x : a; y : a } -> { x : a; y : a }\nlet replace_y v p = { p with y = v }\n\n\
+         replace_y : a -> { x : a; y : a } -> { x : a; y : a }\nlet replace_y v p = { ...p; y = v }\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () = Platform.stdout_line (show (replace_y 3 (swap (pair_rev 1 2))).x)\n");
     // Polymorphic records stay erased; two literals of the same labels in opposite

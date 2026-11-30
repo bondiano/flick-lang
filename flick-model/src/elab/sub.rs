@@ -256,6 +256,7 @@ pub fn subst_type(decls: &Decls, t: &Type, sigma: &TypeSubst) -> Type {
             subst_row(decls, o, sigma),
         ),
         Type::Record(f) => Type::Record(Fields {
+            excluded: f.excluded.clone(),
             fields: f
                 .fields
                 .iter()
@@ -279,6 +280,7 @@ pub fn subst_type(decls: &Decls, t: &Type, sigma: &TypeSubst) -> Type {
                 inner.remove(v);
             }
             Type::Forall(Rc::new(Scheme {
+                overlays: s.map_overlays(|t| subst_type(decls, t, &inner)),
                 vars: s.vars.clone(),
                 body: subst_type(decls, &s.body, &inner),
                 outlives: s

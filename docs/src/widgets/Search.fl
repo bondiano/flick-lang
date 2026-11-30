@@ -27,7 +27,7 @@ find : Atom.Writable Model -> String ->{Async, Atom.Write} Unit
 let find model query =
   let m = Atom.current model
   if String.trim query == "" then
-    Atom.set model { m with query = query; hits = []; problem = "" }
+    Atom.set model { ...m; query = query; hits = []; problem = "" }
   else
     let found =
       try Ok (search query) with
@@ -42,8 +42,8 @@ let find model query =
             ++ " "
             ++ failure.message)
     match found with
-    | Ok hits -> Atom.set model { m with query = query; hits = hits; problem = "" }
-    | Err problem -> Atom.set model { m with query = query; hits = []; problem = problem }
+    | Ok hits -> Atom.set model { ...m; query = query; hits = hits; problem = "" }
+    | Err problem -> Atom.set model { ...m; query = query; hits = []; problem = problem }
 
 hit : Hit -> Ui
 let hit result = ui {

@@ -55,6 +55,7 @@ impl Intrinsic {
             | Self::RecordRemove
             | Self::RecordProject
             | Self::RecordMergeDisjoint
+            | Self::RecordOverlay
             | Self::EffectCatchDefect => 2,
             Self::Bracket | Self::RecordExtend => 3,
             Self::Int(op) => op.arity(),

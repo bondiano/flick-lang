@@ -50,7 +50,7 @@ let main () =
   }
   Platform.stdout_line ("mut: " ++ show from_mut ++ " counter=" ++ show counter)
   // Base and replacement expressions in a record update run in source order.
-  let upd = { trace_base () with z = trace "upd:z" 10; a = trace "upd:a" 20 }
+  let upd = { ...trace_base (); z = trace "upd:z" 10; a = trace "upd:a" 20 }
   Platform.stdout_line ("upd: " ++ show upd)
   // Constructors declared over closed records with reversed field orders.
   let bz = BoxZ { a = 2; z = 1 }

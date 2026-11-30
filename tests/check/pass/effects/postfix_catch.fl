@@ -199,7 +199,7 @@ let identity x = x
 record_positions : Handler -> Int
 let record_positions h =
   let created = { catch = h.catch }
-  let updated = { created with catch = fun n -> n + 1 }
+  let updated = { ...created; catch = fun n -> n + 1 }
   let { catch = run } = updated
   run ((identity updated).catch 1)
 

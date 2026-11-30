@@ -203,7 +203,7 @@ and [ffi.md](../ffi/).
 | `if` `then` `else` | a conditional expression; without `else` it is `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | pattern matching | `match shape with \| Circle r -> r` |
 | `when` | a guard on a match arm | `\| Rect w h when w == h -> "square"` |
-| `with` | also the handlers of `try` and a record update | `{ user with name = "Ada" }` |
+| `with` | introduces the handlers of `try` | `try find id with \| NotFound _ -> None` |
 | `try` | handles the expected errors and effect operations of its body | `try find id with \| NotFound _ -> None` |
 | `catch` | postfix handler for typed errors only (reserved in expressions and binders; still allowed as record field label, `.catch`, renamed record pattern `{ catch = f }` and foreign metadata) | `find id catch \| NotFound _ -> None` |
 | `result` | contextual: before `{`, runs its block eagerly and catches its typed errors as `Result (Errors e) a`; a name elsewhere | `result { find id }` |
@@ -700,8 +700,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" expr "," expr { "," expr } ")" | "[" [expr { "," expr } [","]] "]"
-            | "{" "}" | "{" field "=" block { ";" | line break … } "}"
-            | "{" expr "with" field "=" block { … } "}"
+            | "{" [record_entry { (";" | line break) record_entry } [";"]] "}"
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
@@ -710,6 +709,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
                                             // a head an import exposes as `plugin head`, with an
                                             // argument or a body; `cli` with its body
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
+record_entry = field "=" block | "..." expr
 accessor    = step { step }                     // no space inside
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -848,7 +848,7 @@ load_twice : UserId ->{Users; NotFound} (User, User)
 let load_twice id =
   let request = task { Users.get id }
   let first = await request
-  let renamed = { first with name = "Ada" }
+  let renamed = { ...first; name = "Ada" }
   (renamed, await request)
 
 find_optional : UserId ->{Users; DbUnavailable} Option User

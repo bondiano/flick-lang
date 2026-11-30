@@ -38,7 +38,7 @@ let handlers = {
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  let options = { Rpc.call_defaults with transport = Rpc.tcp }
+  let options = { ...Rpc.call_defaults; transport = Rpc.tcp }
   let result =
     try
       scope s {
@@ -64,7 +64,7 @@ let main () =
   let unframed =
     try
       scope s {
-        let _ = Rpc.listen_tcp { Rpc.defaults with serialization = Rpc.json } group handlers
+        let _ = Rpc.listen_tcp { ...Rpc.defaults; serialization = Rpc.json } group handlers
         "listening"
       }
     with

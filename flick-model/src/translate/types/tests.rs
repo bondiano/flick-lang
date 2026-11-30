@@ -58,3 +58,24 @@ fn unrestricted_row_union_clears_exclusions_in_both_orders() {
         }
     }
 }
+
+#[test]
+fn record_tail_subtraction_retains_the_tail_and_removed_labels() {
+    let params = HashMap::new();
+    let types = Types::new(&params);
+    let row = fc::Row {
+        entries: vec![(fc::Elem::named("old"), fc::Type::con("Prelude", "String"))],
+        tail: Some(Box::new(fc::Type::Without {
+            row: Box::new(fc::Type::Var("r".into())),
+            gone: vec![fc::Elem::named("old"), fc::Elem::named("removed")],
+        })),
+        ..fc::Row::default()
+    };
+    let translated = types.fields(&row);
+    assert_eq!(translated.tail, Some(Var::Named("r".into())));
+    assert_eq!(
+        translated.excluded,
+        BTreeSet::from(["old".into(), "removed".into()])
+    );
+    assert_eq!(translated.fields["old"], Type::con("Prelude", "String"));
+}

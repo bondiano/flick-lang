@@ -410,3 +410,16 @@ func TestTxHashMapOverwritesKeyUnconditionallyAndPreservesNegZero(t *testing.T) 
 		t.Errorf("TxHashMapSet conflated -0.0 with 0.0: got %#v", UnwrapSome(gotTx))
 	}
 }
+
+func TestRecordOverlayReplacesTypesAndPreservesSources(t *testing.T) {
+	shared := &struct{ N int }{N: 3}
+	left := Rec("z", shared, "x", int32(1))
+	right := Rec("a", true, "x", "right")
+	got := record(RecordOverlay(left, right))
+	if !reflect.DeepEqual(got.keys, []string{"a", "x", "z"}) || got.Get("x") != "right" || got.Get("z") != shared {
+		t.Fatalf("overlay = %v %v", got.keys, got.vals)
+	}
+	if AsRecord(left).Get("x") != int32(1) || AsRecord(right).Get("x") != "right" {
+		t.Fatal("overlay mutated its sources")
+	}
+}

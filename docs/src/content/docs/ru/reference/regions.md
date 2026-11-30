@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: 24ca1b54a88154df
+source_hash: d7f3af3e441f3634
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -270,7 +270,7 @@ let break_self_cycle () =
 preserve_shared_record : Unit -> (Int, Int)
 let preserve_shared_record () =
   let base = { x = 1; y = 2 }
-  let updated = { base with x = 10 }
+  let updated = { ...base; x = 10 }
   (base.x, updated.x)
 ```
 

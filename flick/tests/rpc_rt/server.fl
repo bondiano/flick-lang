@@ -47,7 +47,7 @@ let main () =
   try
     scope s {
       let lines = Rpc.listen Rpc.defaults users handlers
-      let json = Rpc.listen { Rpc.defaults with serialization = Rpc.json } users handlers
+      let json = Rpc.listen { ...Rpc.defaults; serialization = Rpc.json } users handlers
       Platform.stdout_line ("listening " ++ show (Rpc.port lines) ++ " " ++ show (Rpc.port json))
       Effect.sleep minute
     }

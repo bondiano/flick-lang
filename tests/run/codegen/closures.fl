@@ -41,7 +41,7 @@ let main () =
   let rec count_down n acc = if n == 0 then acc else count_down (n - 1) (acc ++ [n])
   Platform.stdout_line (show (count_down 3 []))
   let point = { x = 1; y = 2; name = "p" }
-  let moved = { point with x = 10 }
+  let moved = { ...point; x = 10 }
   Platform.stdout_line (show moved.x ++ " " ++ show point.x ++ " " ++ moved.name)
   let results = [safe_div 10 2, safe_div 1 0]
   let shown =

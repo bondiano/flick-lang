@@ -105,16 +105,16 @@ let compressions = (
 )
 
 options : Http.ClientRequest.Options
-let options = { Http.ClientRequest.defaults with hash = Some "h" }
+let options = { ...Http.ClientRequest.defaults; hash = Some "h" }
 
 zip : Http.Middleware.CompressionOptions
 let zip = { algorithms = []; minSize = None; levels = [] }
 
 routing : Http.Router.RouterConfig
-let routing = { Http.Router.config with ignoreTrailingSlash = Some true }
+let routing = { ...Http.Router.config; ignoreTrailingSlash = Some true }
 
 limits : Http.Multipart.Limits
-let limits = { Http.Multipart.limits with maxFileSize = ByteSize.bytes 10 }
+let limits = { ...Http.Multipart.limits; maxFileSize = ByteSize.bytes 10 }
 
 fields : Http.Body.FormDataInput
 let fields = [("a", "1")]
@@ -261,7 +261,7 @@ let main () =
         static : ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse
         let static =
           Http.StaticServer.make {
-            (Http.StaticServer.static_options dir) with
+            ...(Http.StaticServer.static_options dir)
             index = Some "a.html"
           }
         let index =

@@ -163,7 +163,7 @@ let main () =
     ("with_span " ++ run_all (RequestResolver.with_span "users" trace_options batched) [1])
   // the requests of one span make one link
   let spanned =
-    RequestResolver.with_span "users" { trace_options with attributes = [("cache", "cold")] } traced
+    RequestResolver.with_span "users" { ...trace_options; attributes = [("cache", "cold")] } traced
   let linked = Tracer.with_span "caller" trace_options (task { run_all spanned [1, 2] })
   Platform.stdout_line ("with_span linked " ++ linked)
   let cached =

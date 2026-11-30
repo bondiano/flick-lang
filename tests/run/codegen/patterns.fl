@@ -63,5 +63,5 @@ let main () =
   let words = ["a"] ++ ["b", "c"]
   Platform.stdout_line (show words)
   let r = { x = 1; y = 2 }
-  let moved = { r with x = 10 }
+  let moved = { ...r; x = 10 }
   Platform.stdout_line (show (moved.x + moved.y + r.x))

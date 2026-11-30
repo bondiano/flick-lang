@@ -95,6 +95,8 @@ pub enum Intrinsic {
     RecordRemove,
     RecordProject,
     RecordMergeDisjoint,
+    /// Shallow right-biased structural record union.
+    RecordOverlay,
     RecordLabels,
     /// Wraps a list/slice as a replayable `Seq`.
     SeqOfList,

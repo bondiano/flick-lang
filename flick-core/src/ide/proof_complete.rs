@@ -482,9 +482,7 @@ fn add_scaffold<'a>(
 }
 
 fn law_record<'a>(path: &[&'a Node], text: &'a str) -> Option<(&'a Node, Vec<&'a str>)> {
-    let last = path
-        .iter()
-        .rposition(|node| matches!(node.kind, K::RecordExpr | K::RecordUpdate))?;
+    let last = path.iter().rposition(|node| node.kind == K::RecordExpr)?;
     let names = path[..last]
         .iter()
         .filter_map(|node| field_name(node, text))

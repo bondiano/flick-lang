@@ -2,7 +2,7 @@
 //! by Maranget's usefulness of a wildcard: `Π` covers `τ` when no value
 //! is left that a wildcard after `Π` would be the first to match.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::rc::Rc;
 use std::slice;
@@ -147,6 +147,7 @@ impl Checker<'_> {
                 let types: BTreeMap<Name, Type> =
                     fs.iter().map(|(l, _)| (l.clone(), self.fresh())).collect();
                 let open = Fields {
+                    excluded: BTreeSet::new(),
                     fields: types.clone(),
                     tail: Some(Var::Meta(self.meta())),
                 };

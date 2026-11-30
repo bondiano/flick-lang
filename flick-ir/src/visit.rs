@@ -105,13 +105,9 @@ impl Expr {
                 arg_first,
                 ..
             } => {
-                if *arg_first {
-                    f(arg);
-                    f(func);
-                } else {
-                    f(func);
-                    f(arg);
-                }
+                let (first, second) = if *arg_first { (arg, func) } else { (func, arg) };
+                f(first);
+                f(second);
             }
             ExprKind::Block(stmts, result) => {
                 for stmt in stmts {
@@ -155,7 +151,9 @@ impl Expr {
                     f(v);
                 }
             }
-            ExprKind::Binary(_, l, r) | ExprKind::WithOwnerEvidence(l, r) => {
+            ExprKind::Binary(_, l, r)
+            | ExprKind::RecordOverlay(l, r)
+            | ExprKind::WithOwnerEvidence(l, r) => {
                 f(l);
                 f(r);
             }
@@ -254,13 +252,9 @@ impl Expr {
                 arg_first,
                 ..
             } => {
-                if *arg_first {
-                    f(arg);
-                    f(func);
-                } else {
-                    f(func);
-                    f(arg);
-                }
+                let (first, second) = if *arg_first { (arg, func) } else { (func, arg) };
+                f(first);
+                f(second);
             }
             ExprKind::Block(stmts, result) => {
                 for stmt in stmts {
@@ -304,7 +298,9 @@ impl Expr {
                     f(v);
                 }
             }
-            ExprKind::Binary(_, l, r) | ExprKind::WithOwnerEvidence(l, r) => {
+            ExprKind::Binary(_, l, r)
+            | ExprKind::RecordOverlay(l, r)
+            | ExprKind::WithOwnerEvidence(l, r) => {
                 f(l);
                 f(r);
             }
@@ -503,5 +499,31 @@ mod tests {
         );
         assert_eq!(expression.uses("shared"), 2);
         assert_eq!(expression.uses("absent"), 0);
+    }
+
+    #[test]
+    fn record_overlay_visitors_preserve_operand_order() {
+        let span = Span::new(FileId::new(0), 0, 1);
+        let operand = |value| Box::new(Expr::new(ExprKind::Lit(Lit::Int(value)), span));
+        let mut overlay = Expr::new(ExprKind::RecordOverlay(operand(1), operand(2)), span);
+        let mut seen = Vec::new();
+        overlay.each_child(&mut |child| {
+            if let ExprKind::Lit(Lit::Int(value)) = child.kind {
+                seen.push(value);
+            }
+        });
+        assert_eq!(seen, [1, 2]);
+        let mut next = 3;
+        overlay.each_child_mut(&mut |child| {
+            child.kind = ExprKind::Lit(Lit::Int(next));
+            next += 1;
+        });
+        seen.clear();
+        overlay.each_child(&mut |child| {
+            if let ExprKind::Lit(Lit::Int(value)) = child.kind {
+                seen.push(value);
+            }
+        });
+        assert_eq!(seen, [3, 4]);
     }
 }

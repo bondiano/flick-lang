@@ -4,6 +4,7 @@
 //! layer's record through `w`. `Layer.effect S task` builds it once, before
 //! the body: `⟦L⟧ = await ⟦task⟧`.
 
+use std::collections::BTreeSet;
 use std::iter;
 use std::rc::Rc;
 
@@ -149,6 +150,7 @@ impl Cx<'_> {
             return Err("an operation of no arrow".into());
         };
         let record = Type::Record(Fields {
+            excluded: BTreeSet::new(),
             fields: [(op.name.clone(), at_op.clone())].into(),
             tail: None,
         });

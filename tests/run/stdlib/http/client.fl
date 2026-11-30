@@ -38,7 +38,7 @@ let answer request url =
       ++ show (Http.Body.to_text (Http.ClientRequest.body request))
   let response =
     if String.contains "/missing" path then
-      Http.ServerResponse.text "gone" { ok with status = Some 404 }
+      Http.ServerResponse.text "gone" { ...ok; status = Some 404 }
     else if String.contains "/old" path then
       Http.ServerResponse.redirect "http://fake/new" ok
     else if String.contains "/login" path then
@@ -47,7 +47,7 @@ let answer request url =
         (Http.ServerResponse.text "in" ok)
     else if String.contains "/item" path then
       Http.ServerResponse.text "{\"label\":\"pen\",\"size\":2}" {
-        ok with
+        ...ok
         contentType = Some "application/json"
       }
     else if String.contains "/form" path then
@@ -72,7 +72,7 @@ requests : Unit ->{Host.Console} Unit
 let requests () =
   let base =
     Http.ClientRequest.make Http.Method.POST "/a" {
-      Http.ClientRequest.defaults with
+      ...Http.ClientRequest.defaults
       acceptJson = true
       urlParams = Some [("q", "1")]
     }
@@ -115,7 +115,7 @@ let requests () =
     ("modify: "
       ++ (show
         (Http.ClientRequest.modify
-          { Http.ClientRequest.defaults with headers = Some [("x-m", "1")] }
+          { ...Http.ClientRequest.defaults; headers = Some [("x-m", "1")] }
           r)))
   let made =
     Http.ClientRequest.make_with
@@ -332,7 +332,7 @@ let combinators () =
       if Ref.get attempts < 3 then
         Http.ServerResponse.to_client_response
           request
-          (Http.ServerResponse.text "no" { ok with status = Some 500 })
+          (Http.ServerResponse.text "no" { ...ok; status = Some 500 })
       else
         answer request url
     )
@@ -349,7 +349,7 @@ let combinators () =
       let status = if Ref.get attempts < 2 then 503 else 200
       Http.ServerResponse.to_client_response
         request
-        (Http.ServerResponse.text "t" { ok with status = Some status })
+        (Http.ServerResponse.text "t" { ...ok; status = Some status })
     )
   let after =
     Http.Client.execute_with

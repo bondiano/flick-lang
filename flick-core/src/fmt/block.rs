@@ -22,7 +22,6 @@ pub(super) fn hugs(n: &Node) -> bool {
     matches!(
         n.kind,
         K::RecordExpr
-            | K::RecordUpdate
             | K::RecordType
             | K::ListExpr
             | K::TupleExpr

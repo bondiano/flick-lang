@@ -6,6 +6,13 @@ break programs.
 
 ## Unreleased
 
+- **Breaking: full record spread.** Replace `{ r with x = value }` with
+  `{ ...r; x = value }`. Spreads compose structural records in source order;
+  the rightmost field wins, including its type. Repeated explicit field names
+  remain errors. Local polymorphic merge helpers infer `Record.Overlay`
+  constraints. Portable IR is `0.20.0`; precompiled interfaces and backend
+  components must be rebuilt.
+
 - **Plugin protocol `0.6.0`: extensible plugin-declared `@attributes` on
   declarations, variants, and record fields.** Plugins can declare checked plain
   (`@rename`) or namespaced (`@pkg.prefix`) custom attributes with allowed

@@ -138,10 +138,12 @@ name : forall fields. { name : String | fields } -> String
 let name value = value.name
 ```
 
-`{ r with f = v }` replaces existing fields by values of the same type. A
-label given twice in a record type, literal, update or pattern is
-`FLICK-T014`. Field expressions in record literals and updates evaluate in
-source order.
+`{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
+including its type. Multiple spreads may appear anywhere; the rightmost entry
+for a label wins. A label explicitly written twice in a literal, or repeated
+in a record type or pattern, is `FLICK-T014`. Entries evaluate once in source
+order, including values that a later entry overwrites. Generic spread uses
+`Record.Overlay a b out`; local functions infer this constraint.
 
 An accessor `.name` is the function `fun r -> r.name` (see
 [Syntax](../syntax/#expressions)), and its type is that of the explicit

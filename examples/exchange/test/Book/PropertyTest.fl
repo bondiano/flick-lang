@@ -133,7 +133,7 @@ type alias Account = { qty : Int; seen : Int }
 type alias Accounts = HashMap EqHash.Canonical Int Account
 
 credit : Int -> Int -> Accounts -> Accounts
-let credit id n accounts = HashMap.modify id (fun a -> { a with seen = a.seen + n }) accounts
+let credit id n accounts = HashMap.modify id (fun a -> { ...a; seen = a.seen + n }) accounts
 
 /// The accounts after the events of one step: what filled on either side,
 /// dropped or was cancelled.

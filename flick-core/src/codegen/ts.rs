@@ -146,6 +146,7 @@ impl Projection<'_> {
             }
             scope.insert(binder.name.clone(), ts);
         }
+        self.overlay_variables(constraints, &mut scope, &mut generics)?;
         let body = uncaptured(body, &scope)?;
         let function = matches!(body, Type::Fun { .. }) || !constraints.is_empty();
         if !function {
@@ -467,6 +468,7 @@ include!("ts/helpers.rs");
 mod imports;
 mod lang_forms;
 mod native;
+mod overlay;
 mod projections;
 mod typed;
 pub use typed::{Typed, Typing};

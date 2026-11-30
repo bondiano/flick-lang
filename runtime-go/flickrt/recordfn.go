@@ -59,6 +59,19 @@ func RecordMergeDisjoint(_, a, b Value) Value {
 	return out
 }
 
+// RecordOverlay is a shallow right-biased union in canonical label order.
+func RecordOverlay(a, b Value) Value {
+	x, y := AsRecord(a), AsRecord(b)
+	out := newRecord(x.Len() + y.Len())
+	for i, k := range x.Keys() {
+		out.putCanonical(k, x.At(i))
+	}
+	for i, k := range y.Keys() {
+		out.putCanonical(k, y.At(i))
+	}
+	return out
+}
+
 // RecordProject is the fields of `r` the dictionary's labels name, in
 // canonical label order.
 func RecordProject(labels, r Value) Value {

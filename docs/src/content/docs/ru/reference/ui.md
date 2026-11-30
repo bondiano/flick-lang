@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: 83b16fbe3300ff41
+source_hash: c333e34afa758729
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -193,9 +193,9 @@ let example = ui { div { class_name = "badges" } (badge { label = "new" }) }
 текста `auto_capitalize`, `auto_correct` и `wrap`, а также `name` поля формы и
 `input_type` (`TextInput`, `PasswordInput`, `EmailInput`, его `type`). Каждый
 атрибут типизирован и необязателен:
-`with_host { host with role = Some "status" } (span { class_name = "s" } […])`.
+`with_host { ...host; role = Some "status" } (span { class_name = "s" } […])`.
 Так же любой элемент получает классы, в том числе тот, у пропсов которого нет
-`class_name`: `with_host { host with class_name = Some "nav-link" } (route_link …)`.
+`class_name`: `with_host { ...host; class_name = Some "nav-link" } (route_link …)`.
 
 `route_link { route; url; to } children` — ссылка внутри приложения на
 страницу `to` состояния маршрута `route = Atom.route url fallback`. Её `href` —

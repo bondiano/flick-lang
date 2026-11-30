@@ -42,7 +42,7 @@ let main () =
   let json = Option.with_default "" (Platform.env "RPC_JSON")
   try
     calls lines Rpc.call_defaults
-    calls json { Rpc.call_defaults with serialization = Rpc.json }
+    calls json { ...Rpc.call_defaults; serialization = Rpc.json }
     let gone =
       try show (Rpc.call "http://127.0.0.1:9/rpc" boom 1) with
       | Rpc.ClientError _ -> "no server"

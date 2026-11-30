@@ -12,12 +12,12 @@ fn braces_after_then_and_else_hold_statements() {
         Vec::<String>::new()
     );
     // a record there is in parentheses
-    assert!(sexp("let f r = if c then ({ r with a = 1 }) else r\n").contains("RecordUpdate"));
-    // the old form of a record update stays a record, which the checker explains
-    let old = sexp("let f r = if c then { r with a = 1 } else r\n");
-    assert!(old.contains("RecordUpdate"), "{old}");
+    assert!(sexp("let f r = if c then ({ ...r; a = 1 }) else r\n").contains("RecordExpr"));
+    // a record spread stays a record, which the checker explains
+    let spread = sexp("let f r = if c then { ...r; a = 1 } else r\n");
+    assert!(spread.contains("RecordExpr"), "{spread}");
     assert_eq!(
-        errors("let f r = if c then { r with a = 1 } else r\n"),
+        errors("let f r = if c then { ...r; a = 1 } else r\n"),
         Vec::<String>::new()
     );
     // the `with` of a `match` in a statement is no record update
@@ -25,9 +25,16 @@ fn braces_after_then_and_else_hold_statements() {
         errors("let f () = if true then { while match false with | _ -> false do () } else ()\n"),
         Vec::<String>::new()
     );
-    // any expression may be the base of the old form
+    // any expression may be spread
     assert!(
-        sexp("let f () = if c then { { x = 0 } with x = 1 } else ({ x = 2 })\n")
-            .contains("RecordUpdate")
+        sexp("let f () = if c then { ...{ x = 0 }; x = 1 } else ({ x = 2 })\n")
+            .contains("RecordExpr")
     );
+}
+
+#[test]
+fn a_spread_after_fields_preserves_the_whole_branch_record() {
+    let tree = sexp("let f r = if c then { x = 1; ...r } else r\n");
+    assert!(tree.contains("RecordSpread"), "{tree}");
+    assert!(!tree.contains("AssignStmt"), "{tree}");
 }

@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: f5eba15a603bb3f7
+source_hash: 2756aaa67cbf421f
 ---
 
 ## Архитектура компилятора
@@ -65,7 +65,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-box" x="448" y="152" width="358" height="70"/>
   <rect class="arch-bar-cobalt" x="448" y="152" width="4" height="70"/>
   <text class="arch-title" x="460" y="172">Интерфейсы и TypeScript</text>
-  <text class="arch-sub" x="460" y="191">.iface v34: типы, шаблоны, ABI данных и словарей</text>
+  <text class="arch-sub" x="460" y="191">.iface v35: типы, шаблоны, ABI данных и словарей</text>
   <text class="arch-sub" x="460" y="209">codegen/ts: строгий .d.ts, --typescript, фасады</text>
   <rect class="arch-box" x="72" y="234" width="358" height="70"/>
   <rect class="arch-bar-amber" x="72" y="234" width="4" height="70"/>
@@ -79,7 +79,7 @@ Go проверяет лишь проекции и целевые артефак
   <text class="arch-sub" x="460" y="291">flick-wasm (/play/): embedded-std, ide и воркеры</text>
   <rect class="arch-box" x="72" y="318" width="252" height="88"/>
   <rect class="arch-bar-violet" x="72" y="318" width="4" height="88"/>
-  <text class="arch-title" x="84" y="338">Переносимый IR 0.19 и opt</text>
+  <text class="arch-title" x="84" y="338">Переносимый IR 0.20 и opt</text>
   <text class="arch-sub" x="84" y="357">ir/lower и пул типов IrType</text>
   <text class="arch-sub" x="84" y="374">opt: inline, fuse, SRA, lazy</text>
   <text class="arch-mono" x="84" y="392">decision, layout, specialize</text>
@@ -113,7 +113,7 @@ Go проверяет лишь проекции и целевые артефак
   <circle class="arch-station" cx="36" cy="456" r="4.5"/>
 </svg>
 </div>
-<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v34 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.19.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
+<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v35 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.20.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
 </figure>
 
 | Компонент | Где | Ответственность |
@@ -124,12 +124,12 @@ Go проверяет лишь проекции и целевые артефак
 | Загрузчик проекта и модули | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | рабочие области, `flick.lock`, предварительная проверка таргета, параллельная поуровневая проверка DAG модулей на нативных хостах, кеши `PackageCache` и `ModuleStore`, инстанциация параметризованных и высокоуровневых модулей, видимость компаньонов (`Foo.test.fl`) и предупреждения о неиспользуемом коде |
 | Проверка типов, эффектов и регионов | `flick-core/src/types` | кинды и явная/выводимая вариантность; двунаправленный вывод с высшими рангами; открытые строки записей и эффектов; сервисы и время жизни провайдеров `Layer.run` (`FLICK-G003`); классы, функциональные зависимости, `deriving` и GADT; проверка уточнений `T.prove`; множества захватов и лексические регионы |
 | Доказательства и контракты | `flick-core/src/logic` | завершимое ядро `PureTotalV1` для объявлений `proof … where …`, `law` и `lawful` (стираются до кодогенерации); `PureTotalV2`, решатель линейной целочисленной арифметики `omega` и проверка сертификатов `ContractCert` для контрактов `where require … ensure …` в `flick prove` (см. [Доказательства](../../reference/proofs/)) |
-| Переносимый IR (`0.19.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
+| Переносимый IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
 | Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go,lua}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и превью `flick/lua` (см. [Бэкенды](../../reference/backends/)) |
 | Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ `tier1` (по умолчанию для `run`/`test --target vm`) и счётный оракул `tier0` (по умолчанию для `flick repl`) поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
-| TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 34`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
+| TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 35`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
 | FFI и инспекция внешних пакетов | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` по `.d.ts` через TypeScript и `go:ffi import` / `go:ffi check` через встроенный инспектор `go/types`; адаптеры `foreign-adapters`, таблицы `value-abi` (`FLICK-F013`/`FLICK-F014`), переопределения `@native` и атрибуты `@ts` / `@go` (см. [FFI](../../reference/ffi/)) |
 | Редактор, LSP и песочница | `flick-core/src/{ide,projection.rs}`, `flick/src/lsp`, `backends/js/src/component/mapper.rs`, `flick-wasm/` | инкрементальный `flick lsp --stdio` с фоновым потоком анализа; карты позиций `.d.fl.ts` для TypeScript через `js:content-mapper`; `flick-wasm` и `backend.worker.ts`, запускающие компилятор и штатный компонент `flick/js` прямо в браузере (см. [Редакторы](../../reference/editor/)) |
 
@@ -228,7 +228,7 @@ Go проверяет лишь проекции и целевые артефак
   <text class="arch-muted" x="428" y="413">.d.ts и review</text>
   <rect class="arch-box" x="548" y="374" width="122" height="54"/>
   <text class="arch-mono" x="558" y="395">flick-ir</text>
-  <text class="arch-muted" x="558" y="413">IR 0.19 + mem</text>
+  <text class="arch-muted" x="558" y="413">IR 0.20 + mem</text>
   <rect class="arch-box" x="680" y="374" width="126" height="54"/>
   <text class="arch-mono" x="690" y="395">flick-plugin</text>
   <text class="arch-muted" x="690" y="413">SDK + WIT 0.6</text>
@@ -268,7 +268,7 @@ Go проверяет лишь проекции и целевые артефак
   <path class="arch-rail-thin arch-cobalt" d="M 134 149 L 139 155 L 144 149 M 405 149 L 410 155 L 415 149 M 676 149 L 681 155 L 686 149"/>
   <rect class="arch-box" x="14" y="18" width="250" height="102"/>
   <rect class="arch-bar-violet" x="14" y="18" width="4" height="102"/>
-  <text class="arch-title" x="26" y="38">Статические модули (.iface v34)</text>
+  <text class="arch-title" x="26" y="38">Статические модули (.iface v35)</text>
   <text class="arch-sub" x="26" y="57">Контракты type module и функторы</text>
   <text class="arch-sub" x="26" y="74">Генеративные и упакованные типы</text>
   <text class="arch-mono" x="26" y="92">ModuleTemplate внутри .iface</text>
@@ -383,7 +383,7 @@ WASI-доступа к файловой системе, сети, часам, г
   <rect class="arch-box" x="218" y="20" width="182" height="182"/>
   <rect class="arch-bar-violet" x="218" y="20" width="4" height="182"/>
   <text class="arch-title" x="230" y="40">2. BuildRequest</text>
-  <text class="arch-mono" x="230" y="61">CBOR Program 0.19.0</text>
+  <text class="arch-mono" x="230" y="61">CBOR Program 0.20.0</text>
   <text class="arch-sub" x="230" y="78">Пул IrType и роли lang</text>
   <text class="arch-sub" x="230" y="95">ABI flick.kernel 0.1.0</text>
   <text class="arch-mono" x="230" y="121">Манифест входов</text>
@@ -577,7 +577,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | pnpm | Версия закреплена через `packageManager` (`pnpm@12.16.1`) в шаблонах `backends/js` и сверяется в `flick js:doctor`. Команды управления зависимостями отключают автозагрузку Corepack и перезапись поля менеджера до запуска pnpm, поэтому отказ установки с `--frozen-lockfile` не меняет `package.json` и `pnpm-lock.yaml` |
 | Effect | Точная версия `4.1.2`, коммит `506eef143bcc1750ce58920aac1e45da7265d103`, закреплённая в `packages/effect-ts/package.json` (см. [Сложный Cause](../../spec/05-errors-and-concurrency/#сложный-cause-что-обещает-строка-ошибок), [Архитектура компилятора](#архитектура-компилятора) и [Версия Effect](../../reference/runtime/#версия-effect)) |
 | Покрытие Effect API | Каждый экспорт `effect`, `effect/cli`, `effect/http` и `effect/http-api` классифицирован в `flick-effect-surface`; тест-линтер в `cargo test` падает при появлении неклассифицированного, устаревшего или сменившего сигнатуру экспорта (см. [Покрытие Effect](../../reference/runtime/#покрытие-effect)) |
-| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` — превью-компонент; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir-0190)) |
+| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` — превью-компонент; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir-0200)) |
 | Числа фиксированной и произвольной ширины | Переносимый IR сохраняет точные значения литералов (`Int`, `Float`, `BigInt`, а также `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) и исполняет арифметику и преобразования по единой спецификации `flick.kernel@0.1.0` в JS, Go и ВМ (см. [Ядро примитивов](../../reference/kernel/)) |
 | Платформа Node для Effect | Серверный HTTP и `Terminal`/`FileSystem`/`Path` в режиме Effect приходят из `@effect/platform-node`, закреплённого на `4.1.2` вместе с Effect в `@flick-lang/effect-ts`; штатная среда `rt`, Go и ВМ используют собственные реализации сервисов хоста |
 | Драйвер PostgreSQL | `pg` (`node-postgres`) на JS (необязательная peer-зависимость `@flick-lang/effect-ts`, привязанная в `Database.pg`) и нативный стек `database/sql` с протоколом PostgreSQL на Go для одних и тех же проверенных блоков `sql { … }` |
@@ -610,7 +610,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | Bool и `if` | У `Bool` литералы `true` и `false` (допустимы и в образцах); `if c then a else b` — выражение, в котором ветвь `else` можно опустить при типе `Unit`; поддерживаются цепочки `else if` и многострочная запись по отступам (см. [Правила отступов](../../reference/syntax/#правила-отступов) и [Выражения](../../reference/syntax/#выражения)) |
 | Числовые литералы | Грамматика JS `NumericLiteral`: десятичные числа, экспонента `1e-3`, `0x`/`0o`/`0b`, одиночные внутренние разделители `_` и суффикс `n` для `BigInt`; восьмеричная запись `010`, ведущий ноль `09`, а также `.5` и `5.` запрещены, чтобы точка однозначно читалась как доступ к полю; числа фиксированной ширины поддерживают проверяемые литералы и конверсии `Int8`…`UInt64` / `Float32` (см. [Числовые литералы](../../reference/syntax/#числовые-литералы)) |
 | Нотация `.fln` | Штатный типизированный формат конфигураций и фикстур (`.fln` — Flick Literal Notation), проверяемый и форматируемый командами `flick check` / `flick fmt` / `flick lsp` (`flick/src/fln_files.rs` поверх `fln`) и разбираемый из программ через чистые модули `Fln` в `packages/std` |
-| Параметризованные модули и модули высшего порядка | Структурные контракты модулей (`type module`), параметризованные модули, генеративные результирующие типы и упакованные экзистенциальные модули раскрываются статически, а шаблон `ModuleTemplate` сохраняется в `.iface` v34 для автономной межпакетной инстанциации (см. [Контракты модулей и параметризованные модули](../../reference/modules/#контракты-модулей-и-параметризованные-модули)) |
+| Параметризованные модули и модули высшего порядка | Структурные контракты модулей (`type module`), параметризованные модули, генеративные результирующие типы и упакованные экзистенциальные модули раскрываются статически, а шаблон `ModuleTemplate` сохраняется в `.iface` v35 для автономной межпакетной инстанциации (см. [Контракты модулей и параметризованные модули](../../reference/modules/#контракты-модулей-и-параметризованные-модули)) |
 | Тесты и модули-компаньоны | Декларативные блоки `suite "…" { … }` и `test "…" { … }` (встроенный плагин `plugins/test`) с матчерами `expect … \|> to.equal …`, хуками жизненного цикла, фикстурами и `test.each`, наряду со списком `tests : List Test.Test`, `Test.property` и генераторами `Gen.*`. Модуль-компаньон `src/Foo.test.fl` видит приватные объявления `src/Foo.fl`, не расширяя его публичный `.iface` (см. [Тестирование](../../reference/testing/) и [Тесты в stdlib](../../reference/stdlib/#тесты)) |
 | Сервисы хоста и платформы | Взаимодействие с окружением выражено явными сервисами `Host.*` (`Host.Console`, `Host.Clock`, `Host.Random`, `Host.Environment`, `Host.Arguments`, `Host.Process`, `Host.Live`, `Host.BrowserLive`) рядом со вспомогательным модулем `Platform`, что даёт детерминированную подмену в тестах и контроль возможностей в JS, Go и ВМ (см. [Модули](../../reference/stdlib/#модули)) |
 | `AppError` | Тип Prelude `type error AppError = AppError { message : String; details : Option String }` и `App.fail : String ->{; AppError} a`; средство запуска входа безопасно печатает `error: <message>` и завершает процесс с кодом `1` (см. [Средство запуска точки входа](../../reference/runtime/#средство-запуска-точки-входа)) |

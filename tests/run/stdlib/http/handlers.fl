@@ -196,7 +196,7 @@ let routes () =
   | SchemaError _ -> Platform.stdout_line ("not found: " ++ "schema")
   strict : ServerRequest ->{; HttpServerError} ServerResponse
   let strict =
-    Http.Router.router { Http.Router.config with caseSensitive = Some true } [
+    Http.Router.router { ...Http.Router.config; caseSensitive = Some true } [
       Http.Router.route (Some Http.Method.GET) "/A" (fun r -> hello r),
     ]
   try
@@ -210,13 +210,13 @@ let routes () =
 responses :
   Unit ->{Host.Console; Http.Body.HttpBodyError, SchemaError, Http.Cookies.CookiesError} Unit
 let responses () =
-  let attrs = { Http.Cookies.attributes with secure = true }
+  let attrs = { ...Http.Cookies.attributes; secure = true }
   let made = [
     Http.ServerResponse.empty ok,
     Http.ServerResponse.redirect "/next" ok,
     Http.ServerResponse.uint8_array [1, 2] ok,
     Http.ServerResponse.text "t" {
-      ok with
+      ...ok
       status = Some 202
       statusText = Some "Fine"
       headers = Some [("x-a", "1")]
@@ -344,7 +344,7 @@ let middlewares () =
   cors : Http.Middleware.Handler none none
   let cors =
     Http.Middleware.cors
-      { Http.Middleware.cors_options with allowedOrigins = ["https://a.example"]; maxAge = Some 60 }
+      { ...Http.Middleware.cors_options; allowedOrigins = ["https://a.example"]; maxAge = Some 60 }
       hello
   let preflight =
     Http.ClientRequest.options "http://example.com/m"

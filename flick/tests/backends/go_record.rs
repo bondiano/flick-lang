@@ -20,7 +20,7 @@ read_x : Point -> Float
 let read_x p = p.x
 
 bump_x : Point -> Point
-let bump_x p = { p with x = p.x + 1.0 }
+let bump_x p = { ...p; x = p.x + 1.0 }
 
 keep : a -> Int
 foreign pure keep from inline "func(_ *flickrt.Fiber, _ flickrt.Value) flickrt.Value { return int32(0) }"
@@ -176,7 +176,7 @@ open_x : { x : Float | r } -> Float
 let open_x r = r.x
 
 open_bump_x : { x : Float | r } -> { x : Float | r }
-let open_bump_x r = { r with x = r.x + 10.0 }
+let open_bump_x r = { ...r; x = r.x + 10.0 }
 
 eval_order_literal : Unit -> (Point, String)
 let eval_order_literal () =
@@ -218,7 +218,7 @@ grow_box : Shape -> Shape
 let grow_box s =
   match s with
   | Dot -> Dot
-  | Box b -> Box { b with h = b.h + 1 }
+  | Box b -> Box { ...b; h = b.h + 1 }
 
 read_wrap : Wrap String -> String
 let read_wrap w =
@@ -276,7 +276,7 @@ main : Unit ->{Async, Host.Console} Unit
 let main () =
   let lit : Point = { x = 1.5; y = 2.5 }
   let rev : Point = { y = 2.5; x = 1.5 }
-  let upd : Point = { lit with x = 3.5 }
+  let upd : Point = { ...lit; x = 3.5 }
   let rt_rec : Point = go_make_point 1.5 2.5
   let codec = Codec.json Point.schema
   let encoded =

@@ -88,6 +88,7 @@ pub(super) fn pure_body(
         | ExprKind::Record(_)
         | ExprKind::Dictionary(_)
         | ExprKind::Update(..)
+        | ExprKind::RecordOverlay(..)
         | ExprKind::Loop { .. }
         | ExprKind::Each { .. } => {
             let mut ok = true;

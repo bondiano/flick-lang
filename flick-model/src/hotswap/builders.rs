@@ -1,6 +1,6 @@
 //! Term and type builders shared by the hot-swap session generator.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use flick_core::numeric::{Arith, Num};
@@ -134,7 +134,11 @@ pub(super) fn unit_thunk_ty(caps: Caps) -> Type {
 pub(super) fn thunk_record_ty(caps: Caps) -> Type {
     let mut fields = BTreeMap::new();
     fields.insert("run".into(), unit_thunk_ty(caps));
-    Type::Record(Fields { fields, tail: None })
+    Type::Record(Fields {
+        excluded: BTreeSet::new(),
+        fields,
+        tail: None,
+    })
 }
 
 pub(super) fn thunk_record_val() -> Term {

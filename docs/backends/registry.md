@@ -137,7 +137,7 @@ the [dependency inventory](baseline.md) and the
 Projects without an explicit pin use the distributed `flick/js` component for
 JS/TS and the distributed `flick/go` component for Go. The browser component
 loader remains separate integration work, and `flick:backend@0.1.0` and IR
-`0.19.0` remain `0.x` ([stability.md](stability.md)).
+`0.20.0` remain `0.x` ([stability.md](stability.md)).
 
 DevTools and schema-AOT integrations run through the same contract: DevTools
 uses policy-checked launch `runtime-arguments` and `environment`, and schema

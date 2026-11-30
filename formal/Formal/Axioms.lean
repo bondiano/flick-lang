@@ -24,6 +24,7 @@ import Formal.RT.LazyCell
 import Formal.Equiv.Context
 import Formal.Equiv.All
 import Formal.RecordOrder
+import Formal.RecordSpread
 import Formal.Axioms.Memory
 import Formal.HotSwap
 
@@ -374,3 +375,27 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.HotSwap.hotSwap_progress_unaffected' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.HotSwap.hotSwap_progress_unaffected
+
+/-- info: 'Flick.RecordSpread.lookup_overlay' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.lookup_overlay
+
+/-- info: 'Flick.RecordSpread.overlay_congr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.overlay_congr
+
+/-- info: 'Flick.RecordSpread.overlay_assoc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.overlay_assoc
+
+/-- info: 'Flick.RecordSpread.overlay_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.overlay_unique
+
+/-- info: 'Flick.RecordSpread.overlay_record_typ' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.overlay_record_typ
+
+/-- info: 'Flick.RecordSpread.elabOverwritten_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordSpread.elabOverwritten_result

@@ -4,6 +4,8 @@
 //! it; functional dependencies improve unknown types on the way. Every step
 //! counts against the budget of the definition being checked.
 
+mod overlay;
+
 use super::assumes;
 use crate::diagnostics::codes;
 use std::mem;
@@ -82,7 +84,7 @@ impl Checker<'_> {
         }
         loop {
             let mut left = Vec::new();
-            let mut progress = false;
+            let mut progress = self.improve_pending_overlays(&pending);
             for mut w in pending {
                 // under the equalities of the GADT branches it is from
                 let outcome = self.under(&w.givens, |this| {

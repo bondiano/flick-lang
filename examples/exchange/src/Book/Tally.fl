@@ -49,13 +49,13 @@ let code event =
 /// The tally after one event; the checksum wraps as `Int` does.
 count : Tally -> Event -> Tally
 let count tally event =
-  let tally = { tally with checksum = tally.checksum * 31 + code event }
+  let tally = { ...tally; checksum = tally.checksum * 31 + code event }
   match event with
-  | Traded trade -> { tally with trades = tally.trades + 1; volume = tally.volume + trade.qty }
-  | Rested _ -> { tally with rested = tally.rested + 1 }
-  | Dropped _ _ -> { tally with dropped = tally.dropped + 1 }
-  | Cancelled _ _ -> { tally with cancelled = tally.cancelled + 1 }
-  | Refused _ _ -> { tally with refused = tally.refused + 1 }
+  | Traded trade -> { ...tally; trades = tally.trades + 1; volume = tally.volume + trade.qty }
+  | Rested _ -> { ...tally; rested = tally.rested + 1 }
+  | Dropped _ _ -> { ...tally; dropped = tally.dropped + 1 }
+  | Cancelled _ _ -> { ...tally; cancelled = tally.cancelled + 1 }
+  | Refused _ _ -> { ...tally; refused = tally.refused + 1 }
 
 /// The tally after the events of one command.
 add : List Event -> Tally -> Tally
@@ -63,7 +63,7 @@ let add events tally = List.fold_left count tally events
 
 /// The tally after a line that was not a command.
 malformed : Tally -> Tally
-let malformed tally = { tally with malformed = tally.malformed + 1 }
+let malformed tally = { ...tally; malformed = tally.malformed + 1 }
 
 /// The tally as lines of text.
 lines : Tally -> List String

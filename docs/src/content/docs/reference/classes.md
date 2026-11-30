@@ -239,7 +239,9 @@ incomparable product heads such as `(Unit ->{Async} Unit, Unit -> Unit)` and
 `(Unit -> Unit, Unit ->{Async} Unit)` — are rejected with `FLICK-C003` in
 either declaration or import order. Constraints are solved when the definition
 is checked; a value that is generalized keeps the variables of unsolved
-constraints monomorphic.
+constraints monomorphic. Compiler-owned `Record.Overlay` constraints are the
+exception: eligible local bindings generalize them with their input and result
+types; the constraint carries no runtime dictionary.
 
 | Failure | Code |
 | - | - |
@@ -273,6 +275,7 @@ type level is a string: `"name"`, of kind `Symbol`.
 | `Remove l r out` | `out` is `r` without field `l` (`l r -> out`) |
 | `Project r out` | every field of `out` is a field of `r` of the same type |
 | `UnionDisjoint a b out` | no label is in both, `out` has the fields of both (`a b -> out`) |
+| `Overlay a b out` | `out` combines both records; right fields replace left fields, including types (`a b -> out`) |
 | `Map f r out` | `out` has the labels of `r`, each field type `t` becoming `f t` (`f r -> out`) |
 | `Labels r` | the labels of `r` are known |
 

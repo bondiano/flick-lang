@@ -68,7 +68,7 @@ press : Atom.Writable Model ->{Async, Atom.Write} Unit
 let press model =
   let m = Atom.current model
   let lying = not m.lying
-  Atom.set model { m with lying = lying; answer = Asking }
+  Atom.set model { ...m; lying = lying; answer = Asking }
   notify "flick-hero-refresh"
   let answer =
     try
@@ -84,11 +84,11 @@ let press model =
   match answer with
   | Caught _ ->
     show_break true
-    Atom.set model { current with lying = lying; answer = answer }
-  | Unavailable -> Atom.set model { current with lying = m.lying; answer = answer }
+    Atom.set model { ...current; lying = lying; answer = answer }
+  | Unavailable -> Atom.set model { ...current; lying = m.lying; answer = answer }
   | Untested | Asking | Holds ->
     show_break false
-    Atom.set model { current with lying = lying; answer = answer }
+    Atom.set model { ...current; lying = lying; answer = answer }
 
 part : String -> String -> Ui
 let part class_name value = ui { span { class_name = class_name } (text value) }
@@ -221,5 +221,5 @@ let main () =
       // the first render, synchronous, shows the server's markup; ready renders again
       ignore (parallel
         (task { ignore (Ui.Dom.mount root report app) })
-        (task { Atom.set model { initial with ready = true } }))
+        (task { Atom.set model { ...initial; ready = true } }))
     }

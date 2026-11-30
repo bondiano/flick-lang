@@ -109,7 +109,7 @@ let add3 a b c = a + b + c
 area : Shape -> Float
 let area shape =
   let base = add3 1 2 3
-  match shape with
+  match ...shape;
   | Circle r -> r * base
   | Square s -> s * s
 
@@ -200,7 +200,7 @@ fn outline_tokens_folding_hints_and_signature_help() {
 
     let typedef = lsp.request(
         "textDocument/typeDefinition",
-        &json!({ "textDocument": doc, "position": at(SOURCE, "shape with") }),
+        &json!({ "textDocument": doc, "position": at(SOURCE, "...shape;") }),
     );
     assert_eq!(typedef["result"]["range"]["start"]["line"], 2, "{typedef}");
     lsp.close();

@@ -148,7 +148,7 @@ let tests = [
           ]
     ),
     Test.test "None and Err round-trip as FLN constructors" (fun () ->
-      let v = { sample with maybe = None; outcome = Err "boom"; shape = Dot }
+      let v = { ...sample; maybe = None; outcome = Err "boom"; shape = Dot }
       match Codec.encode_fln Bundle.schema v with
       | Ok text ->
         Test.all [
@@ -253,7 +253,7 @@ let tests = [
               opts
               (fun nums ->
                 let f32 = Float32.from_float (Float32.to_float nums.f32)
-                let norm = { nums with f32 = f32 }
+                let norm = { ...nums; f32 = f32 }
                 if not (Float32.is_finite f32 && Float.is_finite norm.f64) then
                   true
                 else
@@ -415,8 +415,8 @@ let tests = [
       ),
     Test.test "enforces configurable resource limits during Fln.Codec.decode_with" (fun () ->
       let deep_opts = {
-        Fln.Codec.default_options with
-        limits = { Fln.default_limits with max_depth = 3 }
+        ...Fln.Codec.default_options
+        limits = { ...Fln.default_limits; max_depth = 3 }
       }
       let too_deep = "Neg (Neg (Neg (Neg (Lit 1))))"
       let ok_depth = "Neg (Lit 1)"

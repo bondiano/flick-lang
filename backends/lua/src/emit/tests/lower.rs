@@ -668,3 +668,20 @@ fn emission_is_deterministic() {
     };
     assert_eq!(lua(items()), lua(items()));
 }
+
+#[test]
+fn record_overlay_copies_left_then_right_without_mutating_sources() {
+    let overlay = ex(ExprKind::RecordOverlay(
+        Box::new(local("left")),
+        Box::new(local("right")),
+    ));
+    let code = lua(vec![value("merge", lambda(&["left", "right"], overlay))]);
+    let left = code.find("pairs(left)").expect("copy left record");
+    let right = code.find("pairs(right)").expect("copy right record");
+    assert!(left < right, "{code}");
+    assert_eq!(code.matches(" = {}").count(), 1, "one result: {code}");
+    assert!(
+        !code.contains("left[") && !code.contains("right["),
+        "sources are immutable: {code}"
+    );
+}

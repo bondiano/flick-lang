@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use super::Checker;
 use super::elem::Elem;
-use super::ty::{Norm, Row, Type, Written};
+use super::ty::{Norm, Row, Type, Written, without};
 use super::unify::{Mismatch, Unified};
 
 impl Checker<'_> {
@@ -121,6 +121,12 @@ impl Checker<'_> {
                 self.bind_inference(a, &extended(only_right, vec![rest.clone()]))?;
                 self.bind_inference(b, &extended(only_left, vec![rest]))
             }
+            ([Type::Without { row, gone }], [b]) if row.as_ref() == b => {
+                self.unify_self_omission(row, gone, only_left, &only_right, true)
+            }
+            ([a], [Type::Without { row, gone }]) if a == row.as_ref() => {
+                self.unify_self_omission(row, gone, only_right, &only_left, false)
+            }
             ([Type::Without { row, gone }], [b])
                 if row.inference_meta_root().is_some()
                     && b.inference_meta_root().is_some()
@@ -206,6 +212,11 @@ impl Checker<'_> {
             ([a], [b]) => {
                 missing(&only_left, true)?;
                 missing(&only_right, false)?;
+                // An irreducible omission is already normalized. Calling
+                // `unify` on this pair would enter this same branch forever.
+                if matches!(a, Type::Without { .. }) || matches!(b, Type::Without { .. }) {
+                    return Err(Mismatch::Types(left.into_type(), right.into_type()));
+                }
                 let (a, b) = (a.clone(), b.clone());
                 self.unify(&a, &b)
             }
@@ -219,6 +230,43 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// `fields + (r - gone) = r` refines `r`, rather than giving it a cycle.
+    fn unify_self_omission(
+        &mut self,
+        row: &Type,
+        gone: &[Elem],
+        fields: Vec<(Elem, Type)>,
+        opposite: &[(Elem, Type)],
+        left: bool,
+    ) -> Unified {
+        if let Some((label, _)) = opposite.first() {
+            return Err(Mismatch::Label {
+                label: label.clone(),
+                left: !left,
+            });
+        }
+        if let Some((label, _)) = fields
+            .iter()
+            .find(|(label, _)| !super::elem::gone_excludes(gone, label))
+        {
+            return Err(Mismatch::Label {
+                label: label.clone(),
+                left,
+            });
+        }
+        let Some(root) = row.inference_meta_root() else {
+            return Err(Mismatch::Types(
+                extended(fields, vec![without(row.clone(), gone)]),
+                row.clone(),
+            ));
+        };
+        let rest = self
+            .store
+            .fresh_shared_row(row, root)
+            .expect("validated inference row");
+        self.bind_inference(row, &extended(fields, vec![without(rest, gone)]))
+    }
+
     /// A closed row whose one unmatched element is a type variable, `{t}`
     /// against `{NotFound}`: the variable is that element.
     fn pair_variable(

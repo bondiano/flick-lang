@@ -61,6 +61,7 @@ fn task_holds_a_type_variable() {
     let lam = Term::lam("x", body);
     let caps = Caps::var(c);
     let bounded = Scheme {
+        overlays: Vec::new(),
         vars: vec![("a".into(), Kind::Type), ("c".into(), Kind::Captures)],
         body: Type::fun(
             Type::Bounded(Rc::new(a()), caps.clone()),
@@ -82,6 +83,7 @@ fn an_error_row_variable_is_substituted_in_a_qualifier() {
     let unit_to_unit = Type::fun(ty("Unit"), Stage::Pure, ty("Unit"));
     let errors = |v: &str| Type::Errors(Row::var(Var::Named(v.into())));
     let keep = Scheme {
+        overlays: Vec::new(),
         vars: vec![("e".into(), Kind::Errors)],
         body: Type::fun(
             errors("e"),
@@ -98,7 +100,7 @@ fn an_error_row_variable_is_substituted_in_a_qualifier() {
     let run = record(&[("run", Term::app(var("keep"), var("y")))]);
     let use_ = Term::lam("y", let_sig("keep", keep, body, run));
     let field = |param: Type| {
-        let fields = Fields {
+        let fields = Fields { excluded: BTreeSet::new(),
             fields: [("run".into(), unit_to_unit.clone())].into(),
             tail: None,
         };
@@ -107,6 +109,7 @@ fn an_error_row_variable_is_substituted_in_a_qualifier() {
     let errors_a = field(Type::Errors(Row::one(Path::new(T, "A"))));
     assert!(check(&use_, &mono(errors_a)).is_ok());
     let errors_f = Scheme {
+        overlays: Vec::new(),
         vars: vec![("f".into(), Kind::Errors)],
         body: field(errors("f")),
         outlives: Vec::new(),

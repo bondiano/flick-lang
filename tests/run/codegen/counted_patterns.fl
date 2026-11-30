@@ -84,7 +84,7 @@ let main () =
   say (select (input ()))
   say (pick [0, 2, 9] ++ ", " ++ pick [0, 1] ++ ", " ++ pick [0, 1, 8, 7])
   let original = base ()
-  let changed = { original with right = noted "right" "next"; left = noted "left" "new" }
+  let changed = { ...original; right = noted "right" "next"; left = noted "left" "new" }
   say (original.left ++ "/" ++ original.right ++ ", " ++ changed.left ++ "/" ++ changed.right)
   complete : Int -> Packed
   let complete = Packed "ok"

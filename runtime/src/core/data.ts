@@ -27,6 +27,19 @@ const isObject = (a: unknown): a is Readonly<Record<PropertyKey, unknown>> => ty
 const has = Object.hasOwn;
 const keys = Object.keys;
 
+type RecordFields = Readonly<Record<string, unknown>>;
+
+/** A shallow record union: the right value wins, with canonical output labels. */
+export const recordOverlay = (left: RecordFields, right: RecordFields): RecordFields => {
+  const entries = [...Object.entries(left), ...Object.entries(right)]
+    .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const out: Record<string, unknown> = {};
+  for (const [label, value] of entries) {
+    Object.defineProperty(out, label, { value, enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+};
+
 /** A key `$0`, `$1` …: a dictionary a value of a GADT holds, which `==` and `hash` leave out. */
 const ownKeys = (value: Readonly<Record<PropertyKey, unknown>>): Array<string> =>
   keys(value).filter((k) => k.charCodeAt(0) !== 36);

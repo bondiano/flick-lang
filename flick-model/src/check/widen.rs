@@ -36,6 +36,7 @@ impl Checker<'_> {
             Type::Layer(i, e, o) => Type::Layer(self.widen_row(&i), self.widen_row(&e), o),
             Type::Tuple(xs) => Type::Tuple(xs.iter().map(|x| self.widen_for_meta(x)).collect()),
             Type::Record(f) if f.tail.is_none() => Type::Record(Fields {
+                excluded: f.excluded.clone(),
                 fields: f
                     .fields
                     .iter()

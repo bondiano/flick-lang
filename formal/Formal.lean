@@ -216,4 +216,5 @@ import Formal.MemoryArena
 import Formal.MemoryScopes
 import Formal.MemoryMachine
 import Formal.RecordOrder
+import Formal.RecordSpread
 import Formal.HotSwap

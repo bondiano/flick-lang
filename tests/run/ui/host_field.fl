@@ -8,8 +8,8 @@ let name = Atom.make "Ann"
 form : Ui
 let form =
   let field = Ui.field { bind = name; placeholder = "Name"; on_input = None }
-  let hinted = Ui.with_host { Ui.host with id = Some "name"; aria_describedby = Some "hint" } field
-  Ui.with_host { Ui.host with aria_label = Some "Your name" } hinted
+  let hinted = Ui.with_host { ...Ui.host; id = Some "name"; aria_describedby = Some "hint" } field
+  Ui.with_host { ...Ui.host; aria_label = Some "Your name" } hinted
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (Ui.Server.to_html form)

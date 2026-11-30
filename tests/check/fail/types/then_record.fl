@@ -5,7 +5,7 @@ module App.ThenRecord exposing (..)
 type alias Item = { title : String; done : Bool }
 
 finish : Item -> Item
-let finish item = if item.done then item else { item with done = true }
+let finish item = if item.done then item else { ...item; done = true }
 
 first : Bool -> { id : Int; name : String }
 let first yes = if yes then { id = 1; name = "Ada" } else ({ id = 2; name = "Bo" })
@@ -18,7 +18,7 @@ let named id name yes = if yes then { id = id; name = name } else ({ id = 0; nam
 reset : Int -> Bool -> Unit
 let reset id yes = if yes then { id = 0 }
 
-//~ FLICK-T074 @8:47-8:72 braces after `then` or `else` hold statements, so a record there goes in parentheses
+//~ FLICK-T074 @8:47-8:71 braces after `then` or `else` hold statements, so a record there goes in parentheses
 //~ FLICK-T074 @11:29-11:53 braces after `then` or `else` hold statements, so a record there goes in parentheses
 //~ FLICK-T074 @15:37-15:61 braces after `then` or `else` hold statements, so a record there goes in parentheses
 //~ FLICK-T069 @19:34-19:36 `id` is not `let mut`

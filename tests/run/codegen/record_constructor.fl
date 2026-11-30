@@ -35,14 +35,14 @@ wider : Shape -> Shape
 let wider shape =
   match shape with
   | Dot -> Dot
-  | Box box -> Box { box with w = box.w + 1 }
+  | Box box -> Box { ...box; w = box.w + 1 }
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   // the values of a literal are evaluated as written, not as declared
   let a = Box { name = "a"; h = noted "h" 2; w = noted "w" 3 }
   let r = { w = 1; h = 1; name = "r" }
-  let shapes = [Dot, a, wider a, Box r, Box { r with name = "s"; h = noted "s" 5 }]
+  let shapes = [Dot, a, wider a, Box r, Box { ...r; name = "s"; h = noted "s" 5 }]
   Platform.stdout_line (show (List.map area shapes))
   Platform.stdout_line (show (List.map name_of shapes))
   Platform.stdout_line (show shapes)

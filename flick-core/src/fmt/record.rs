@@ -1,8 +1,6 @@
 //! Lists, tuples, `exposing (…)` and records of every kind: on one line, or
 //! one item per line, a bracket's ending with `,` and a record's with none.
 
-use std::ptr;
-
 use flick_pretty::docvec;
 
 use super::block::Value;
@@ -128,7 +126,7 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// `{ a = 1; b = 2 }`, `{ r with a = 1 }`, `{ a : T | r }`, `{ a; b = p }`.
+    /// `{ a = 1; b = 2 }`, `{ ...r; a = 1 }`, `{ a : T | r }`, `{ a; b = p }`.
     /// Broken, one field per line with no `;`, as statements are.
     pub fn record(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
         let (Some(open), (_, Some(close))) = (position(n, K::LBrace), last_two(n)) else {
@@ -144,12 +142,6 @@ impl<'a> Printer<'a> {
             self.text[opener.end as usize..first.range().0 as usize].contains('\n')
         });
         let opener = self.tok(opener);
-        let update = n.kind == K::RecordUpdate;
-        let base = if update { items.first().copied() } else { None };
-        let with = n.children.iter().find_map(|c| match c {
-            Element::Token(t) if t.kind == K::WithKw => Some(*t),
-            _ => None,
-        });
         let has_field_attr = n.kind == K::RecordType
             && items
                 .iter()
@@ -166,14 +158,6 @@ impl<'a> Printer<'a> {
         self.seq(opener, &items, close, suffix, &mut shape, &mut |p, item| {
             let i = index;
             index += 1;
-            if base.is_some_and(|b| ptr::eq(b, item)) {
-                let doc = p.node(item);
-                let with = with.map_or(p.a.empty(), |w| {
-                    let w = p.tok(w);
-                    docvec![p.a, " ", w]
-                });
-                return (docvec![p.a, doc, with], ("", " "));
-            }
             let doc = p.node(item);
             let sep = if tails[i] || tails.get(i + 1).copied().unwrap_or(false) {
                 ("", " ")

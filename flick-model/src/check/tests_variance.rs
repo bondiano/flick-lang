@@ -2,7 +2,7 @@
 //! from its constructors, and subtyping of data by it, of records and of
 //! tuples field by field.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::Checker;
@@ -35,6 +35,7 @@ fn rt() -> Stage {
 
 fn record(t: Type) -> Type {
     Type::Record(Fields {
+        excluded: BTreeSet::new(),
         fields: BTreeMap::from([("f".into(), t)]),
         tail: None,
     })

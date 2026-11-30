@@ -112,6 +112,7 @@ impl Checker<'_> {
             Type::Dict(c, ts) => Type::Dict(c, ts.iter().map(|t| self.zonk(t)).collect()),
             Type::Env(r) => Type::Env(self.zonk_row(&r)),
             Type::Forall(s) => Type::Forall(Rc::new(Scheme {
+                overlays: s.map_overlays(|t| self.zonk(t)),
                 vars: s.vars.clone(),
                 body: self.zonk(&s.body),
                 outlives: s.outlives.clone(),
@@ -155,15 +156,26 @@ impl Checker<'_> {
             .map(|(l, t)| (l.clone(), self.zonk(t)))
             .collect();
         let mut tail = f.tail.clone();
+        let mut excluded = f.excluded.clone();
         while let Some(v) = &tail
             && let Some(Solved::Fields(more)) = self.solution(v)
         {
             for (l, t) in &more.fields {
-                fields.insert(l.clone(), self.zonk(t));
+                if !excluded.contains(l) {
+                    fields.entry(l.clone()).or_insert_with(|| self.zonk(t));
+                }
             }
+            excluded.extend(more.excluded.iter().cloned());
             tail = more.tail.clone();
         }
-        Fields { fields, tail }
+        if tail.is_none() {
+            excluded.clear();
+        }
+        Fields {
+            fields,
+            tail,
+            excluded,
+        }
     }
 
     /// An opaque alias of the module being checked, applied to all its

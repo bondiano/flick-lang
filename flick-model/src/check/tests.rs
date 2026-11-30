@@ -1,5 +1,6 @@
 //! Unit tests of the rules: one accepted and one rejected program each.
 
+use std::collections::BTreeSet;
 mod disagreements;
 mod modules;
 mod runtime;
@@ -36,6 +37,7 @@ fn let_sig(x: &str, s: Scheme, e1: Term, e2: Term) -> Term {
 
 fn mono(body: Type) -> Scheme {
     Scheme {
+        overlays: Vec::new(),
         vars: Vec::new(),
         body,
         outlives: Vec::new(),
@@ -45,6 +47,7 @@ fn mono(body: Type) -> Scheme {
 /// `∀a. body`.
 fn poly(body: Type) -> Scheme {
     Scheme {
+        overlays: Vec::new(),
         vars: vec![("a".into(), Kind::Type)],
         body,
         outlives: Vec::new(),

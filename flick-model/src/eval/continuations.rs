@@ -47,17 +47,12 @@ impl Machine<'_> {
                 self.push(Frame::UpdateValue(v, l));
                 Control::Eval((*e).clone())
             }
-            Frame::UpdateValue(record, l) => match record {
-                Term::Record(fs) => {
-                    let mut out: Vec<_> = fs
-                        .iter()
-                        .map(|(m, x)| (m.clone(), if *m == l { v.clone() } else { x.clone() }))
-                        .collect();
-                    out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-                    Control::Ret(Term::Record(out.into()))
-                }
-                other => return Err(stuck(format!("`with` on {other:?}"))),
-            },
+            Frame::OverlayLeft(right) => {
+                self.push(Frame::OverlayRight(v));
+                Control::Eval((*right).clone())
+            }
+            Frame::OverlayRight(left) => return Self::overlay(left, v),
+            Frame::UpdateValue(record, l) => return Self::update(record, &l, &v),
             // `await` runs the body again each time: a task is not a cache
             Frame::Await => match v {
                 Term::Task(e) => Control::Eval((*e).clone()),
@@ -105,6 +100,33 @@ impl Machine<'_> {
             // what a child or a finalizer gives is dropped
             Frame::Close(pi, s, ended) => self.close(pi, s, ended),
         })
+    }
+
+    fn update(record: Term, label: &Name, value: &Term) -> Step {
+        match record {
+            Term::Record(fields) => {
+                let mut out: Vec<_> = fields.iter()
+                    .map(|(name, field)| (name.clone(), if name == label { value.clone() } else { field.clone() }))
+                    .collect();
+                out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+                Ok(Control::Ret(Term::Record(out.into())))
+            }
+            other => Err(stuck(format!("`with` on {other:?}"))),
+        }
+    }
+
+    fn overlay(left: Term, right: Term) -> Step {
+        match (left, right) {
+            (Term::Record(left), Term::Record(right)) => {
+                let mut out: Vec<_> = left.iter()
+                    .filter(|(label, _)| !right.iter().any(|(other, _)| label == other))
+                    .cloned().collect();
+                out.extend(right.iter().cloned());
+                out.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+                Ok(Control::Ret(Term::Record(out.into())))
+            }
+            (left, right) => Err(stuck(format!("record spread of {left:?} and {right:?}"))),
+        }
     }
 
     /// The initializer of the lazy cell `l` ended with `ended`, which goes

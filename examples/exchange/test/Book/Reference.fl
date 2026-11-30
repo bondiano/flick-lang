@@ -30,7 +30,7 @@ let rec fill taker good qty side events =
     if filled == maker.qty then
       fill taker good (qty - filled) others events
     else
-      (0, [{ maker with qty = maker.qty - filled }] ++ others, events)
+      (0, [{ ...maker; qty = maker.qty - filled }] ++ others, events)
   | _ -> (qty, side, events)
 
 holds : Int -> Model -> Option Entry

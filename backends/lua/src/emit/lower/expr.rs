@@ -51,6 +51,7 @@ impl Lowering<'_> {
             }
             Ir::Record(fields) | Ir::Dictionary(fields) => self.record(fields, span),
             Ir::Update(base, fields) => self.update(base, fields, span),
+            Ir::RecordOverlay(left, right) => self.record_overlay(left, right, span),
             Ir::Field(record, label) => self.expr(record).field(label),
             Ir::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span),
             Ir::Not(inner) => {

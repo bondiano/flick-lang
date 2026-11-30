@@ -242,7 +242,10 @@ pub enum ExprKind {
     Record(Vec<(String, Expr)>),
     /// A class dictionary assembled from explicit methods and superclasses.
     Dictionary(Vec<(String, Expr)>),
+    /// Internal update of existing fields without changing the record type.
     Update(Box<Expr>, Vec<(String, Expr)>),
+    /// Shallow right-biased record union; evaluates the left operand before the right.
+    RecordOverlay(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),

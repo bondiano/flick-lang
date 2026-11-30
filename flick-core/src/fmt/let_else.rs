@@ -16,7 +16,6 @@ fn has_layout_branch(n: &Node) -> bool {
         | K::TupleExpr
         | K::ListExpr
         | K::RecordExpr
-        | K::RecordUpdate
         | K::TaskExpr
         | K::LazyExpr
         | K::ScopeExpr

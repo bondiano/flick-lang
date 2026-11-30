@@ -56,7 +56,7 @@ let typed = Action.latest (fun _ -> task { () })
 
 /// `node` with the classes `classes`.
 classed : String -> Ui -> Ui
-let classed classes node = Ui.with_host { Ui.host with class_name = Some classes } node
+let classed classes node = Ui.with_host { ...Ui.host; class_name = Some classes } node
 
 to : Page -> List Ui -> Ui
 let to target children = Ui.route_link { route = page; url = Page.url; to = target } children
@@ -77,7 +77,7 @@ let view =
     text (show (Atom.value page) ++ ", submits " ++ show (Atom.value submits))
     form { on_submit = saved }
       fieldset { class_name = "form-group" }
-        Ui.with_host { Ui.host with name = Some "password"; input_type = Some Ui.PasswordInput }
+        Ui.with_host { ...Ui.host; name = Some "password"; input_type = Some Ui.PasswordInput }
           input {
             value = ""
             placeholder = "Password"

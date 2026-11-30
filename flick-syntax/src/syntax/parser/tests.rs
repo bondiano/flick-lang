@@ -471,3 +471,21 @@ fn a_contextual_while_stops_at_the_current_expression() {
 }
 
 mod let_bang;
+
+#[test]
+fn record_spreads_preserve_entry_order_and_reject_legacy_updates() {
+    let tree = sexp("let r = { left = 1; ...base; right = 2; ...next () }\n");
+    assert_eq!(tree.matches("RecordSpread").count(), 2, "{tree}");
+    assert!(
+        tree.contains("(RecordSpread ... (NameExpr base))"),
+        "{tree}"
+    );
+    assert!(
+        tree.contains("(RecordSpread ... (AppExpr (NameExpr next) (UnitExpr ( ))))"),
+        "{tree}"
+    );
+    assert!(!tree.contains("RecordUpdate"), "{tree}");
+    assert!(!errors("let r = { base with left = 1 }\n").is_empty());
+    assert!(!errors("let r = { ... }\n").is_empty());
+    assert!(errors("let r = {\n  ...base\n  left = 1\n  ...next ()\n}\n").is_empty());
+}

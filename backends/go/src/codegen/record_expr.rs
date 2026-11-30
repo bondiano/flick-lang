@@ -97,7 +97,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Emits `{ base with … }`: stack value copy + direct field assignments when
+    /// Emits an internal same-shape update: stack copy and direct field assignments when
     /// the record's closed shape is known, preserving source evaluation order.
     pub(super) fn update_typed(
         &mut self,
@@ -153,6 +153,88 @@ impl<'a> Gen<'a> {
         Typed {
             code: self.code(t),
             ty: Some(GoType::Record(shape)),
+        }
+    }
+
+    /// Emits a right-biased record union, preserving closed Go record layouts.
+    pub(super) fn record_overlay(&mut self, expr: &Expr, left: &Expr, right: &Expr) -> Typed<'a> {
+        let shapes = (
+            self.record_shape_of(expr.ty.as_deref()),
+            self.record_shape_of(left.ty.as_deref()).or_else(|| {
+                match self.predict_go_type(left, &[]) {
+                    Some(GoType::Record(shape)) => Some(shape),
+                    _ => None,
+                }
+            }),
+            self.record_shape_of(right.ty.as_deref()).or_else(|| {
+                match self.predict_go_type(right, &[]) {
+                    Some(GoType::Record(shape)) => Some(shape),
+                    _ => None,
+                }
+            }),
+        );
+        let (Some(result), Some(left_shape), Some(right_shape)) = shapes else {
+            let values = self.ordered(&[left, right]);
+            return Typed {
+                code: call(
+                    self.a,
+                    "flickrt.RecordOverlay",
+                    values.into_iter().map(|v| v.doc),
+                )
+                .into(),
+                ty: None,
+            };
+        };
+        self.register_shape(&result);
+        let wants = [
+            Some(GoType::Record(left_shape.clone())),
+            Some(GoType::Record(right_shape.clone())),
+        ];
+        let values = self.ordered_into(&[left, right], &wants);
+        // Output labels may reorder fields across operands, so save both operands first.
+        let values: Vec<_> = values
+            .into_iter()
+            .zip(wants)
+            .map(|(code, ty)| self.spill_typed(Typed { code, ty }).code)
+            .collect();
+        let a = self.a;
+        let mut fields = Vec::with_capacity(result.fields.len());
+        let mut selected = [false; 2];
+        for (index, (label, _)) in result.fields.iter().enumerate() {
+            let (operand, shape, position) = match right_shape.index_of(label) {
+                Some(position) => (1, &right_shape, position),
+                None => (
+                    0,
+                    &left_shape,
+                    left_shape
+                        .index_of(label)
+                        .expect("checked record union contains field"),
+                ),
+            };
+            selected[operand] = true;
+            let code = Code {
+                doc: docvec![a, values[operand].doc, ".f", position],
+                atomic: true,
+            };
+            let value = self.coerce(
+                Typed {
+                    code,
+                    ty: shape.field_go_type(position),
+                },
+                result.field_go_type(index).as_ref(),
+            );
+            fields.push(docvec![a, "f", index, ": ", value.doc]);
+        }
+        // Even a fully overwritten operand must run; consume its saved value explicitly.
+        for (operand, value) in values.iter().enumerate() {
+            if !selected[operand] {
+                self.emit(docvec![a, "_ = ", value.doc]);
+            }
+        }
+        let name = a.alloc_str(&result.go_type());
+        Typed {
+            code: list(a, docvec![a, name, "{"], fields, "}").into(),
+            ty: Some(GoType::Record(result)),
         }
     }
 

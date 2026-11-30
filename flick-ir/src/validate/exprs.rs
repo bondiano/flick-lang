@@ -222,6 +222,7 @@ impl Validator<'_> {
                     }
                 }
             }
+            ExprKind::RecordOverlay(left, right) => self.check_record_overlay(e, left, right),
             ExprKind::Record(fields) => {
                 if let Some(ty) = &e.ty
                     && let IrType::Record {

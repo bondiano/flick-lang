@@ -9,6 +9,195 @@ fn check(text: &str) -> Vec<Diagnostic> {
     crate::check(&sources, file)
 }
 
+#[test]
+fn spreads_add_fields_and_take_the_rightmost_type() {
+    let text = r#"module Probe exposing (result)
+result : { x : String; y : Bool; z : Int }
+let result = { x = 0; ...{ x = "last"; y = true }; z = 3 }
+"#;
+    assert!(check(text).is_empty(), "{:?}", check(text));
+}
+
+#[test]
+fn local_spread_helpers_generalize_through_aliases_and_multiple_inputs() {
+    let text = r#"module Probe exposing (result)
+result : Unit -> ({ x : String; y : Bool }, { z : Int })
+let result () =
+  let merge a b = { ...a; ...b }
+  let alias = merge
+  let merge3 a b c = alias (merge a b) c
+  (merge3 { x = 1 } { y = true } { x = "last" }, alias {} { z = 2 })
+"#;
+    assert!(check(text).is_empty(), "{:?}", check(text));
+}
+
+#[test]
+fn spreads_reject_non_records_and_duplicate_explicit_fields() {
+    let scalar =
+        "module Probe exposing (result)\nresult : { x : Int }\nlet result = { ...1; x = 2 }\n";
+    assert!(check(scalar).iter().any(|d| d.severity == Severity::Error));
+    let duplicate = "module Probe exposing (result)\nresult : { x : Int }\nlet result = { x = 1; ...{}; x = 2 }\n";
+    assert!(check(duplicate).iter().any(|d| d.code == codes::T014));
+}
+
+#[test]
+fn a_signed_generic_spread_uses_its_overlay_constraint() {
+    let text = r"module Probe exposing (merge)
+merge : Record.Overlay a b out => a -> b -> out
+let merge a b = { ...a; ...b }
+";
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_spread_keeps_polymorphic_fields() {
+    let text = r#"module Probe exposing (use)
+type alias Poly = { id : forall a. a -> a }
+use : Poly -> (Int, String)
+let use poly =
+  let copied = { ...poly; flag = true }
+  (copied.id 1, copied.id "s")
+"#;
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_local_spread_can_capture_one_record_and_vary_the_other() {
+    let text = r#"module Probe exposing (combine)
+combine : { x : Int } -> ({ x : String }, { x : Int; y : Bool })
+let combine base =
+  let merge other = { ...base; ...other }
+  (merge { x = "s" }, merge { y = true })
+"#;
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_later_open_record_may_replace_a_known_left_field() {
+    let text = r#"module Probe exposing (combine, result)
+combine : Record.Overlay { x : Int | r } b out => { x : Int | r } -> b -> out
+let combine base other = { ...base; ...other }
+result : { x : String; y : Bool }
+let result = combine { x = 1; y = true } { x = "s" }
+"#;
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_generic_spread_still_requires_a_structural_record_at_its_call() {
+    let text = r"module Probe exposing (result)
+result : Int
+let result =
+  let copy value = { ...value }
+  copy 1
+";
+    assert!(check(text).iter().any(|d| d.severity == Severity::Error));
+}
+
+#[test]
+fn a_spread_releases_an_overwritten_scoped_field_but_keeps_retained_captures() {
+    let definitions = r"module Probe exposing (result)
+type Handle (s : Region) = Handle
+read_handle : Handle s ->{} Int
+let read_handle _ = 1
+";
+    let replaced = format!(
+        "{definitions}\nresult : Handle s -> {{ run : Unit ->{{}} Int }}\nlet result handle =\n  let base = {{ run = fun () -> read_handle handle }}\n  let cleaned = {{ ...base; run = fun () -> 0 }}\n  cleaned\n"
+    );
+    let diagnostics = check(&replaced);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let retained = replaced.replace("{ ...base; run = fun () -> 0 }", "{ ...base }");
+    let diagnostics = check(&retained);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| matches!(d.code, codes::G001 | codes::G002)),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_known_empty_spread_preserves_contextual_polymorphic_fields() {
+    for text in [
+        r"module Probe exposing (make)
+type alias Poly = { id : forall a. a -> a }
+make : {} -> Poly
+let make empty = { id = fun x -> x; ...empty }
+",
+        r"module Probe exposing (make)
+type alias Poly = { id : forall a. a -> a }
+make : Unit -> Poly
+let make () =
+  let empty = {}
+  { id = fun x -> x; ...empty }
+",
+    ] {
+        let diagnostics = check(text);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn spread_replacement_preserves_the_remaining_open_row() {
+    let text = r#"module Probe exposing (replace, values)
+replace : { old : Int | r } -> { old : String | r }
+let replace value = { ...value; old = "changed" }
+values : Unit -> (Int, Bool, String)
+let values () =
+  let add value = { ...value; added = "new" }
+  let first = add { kept = 42 }
+  let second = add { other = true; added = 1 }
+  let replaced = replace { old = 1; untouched = "kept" }
+  (first.kept, second.other, replaced.untouched)
+"#;
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn a_conditional_spread_refines_its_input_record() {
+    let text = r"module Probe exposing (finish)
+type alias Book = { title : String; pages : Int; read : Bool }
+finish : String -> List Book -> List Book
+let finish title books =
+  List.map (fun book -> if book.title == title then ({ ...book; read = true }) else book) books
+";
+    for branch in [
+        "if book.title == title then ({ ...book; read = true }) else book",
+        "if book.title == title then book else ({ ...book; read = true })",
+    ] {
+        let source = text.replace(
+            "if book.title == title then ({ ...book; read = true }) else book",
+            branch,
+        );
+        let diagnostics = check(&source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+    let changed_type = text.replace("read = true", "read = 1");
+    assert!(
+        check(&changed_type)
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    );
+}
+
+#[test]
+fn spread_extension_cannot_promise_to_preserve_an_overlapping_open_tail() {
+    let text = r#"module Probe exposing (extend)
+extend : { old : Int | r } -> { old : Int; added : String | r }
+let extend value = { ...value; added = "new" }
+"#;
+    let diagnostics = check(text);
+    assert!(
+        diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
 /// A local accessor is generic over the other fields of a record as well,
 /// as an explicit `fun` is (`tests/check/pass/types/accessors.fl` runs it
 /// through the model), and a record without the field is still rejected.

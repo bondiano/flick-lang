@@ -17,7 +17,7 @@ let id () = Option.with_default "none" (Http.Router.param "id")
 
 html_options : Http.ServerResponse.Options
 let html_options = {
-  Http.ServerResponse.defaults with
+  ...Http.ServerResponse.defaults
   contentType = Some "text/html; charset=utf-8"
 }
 

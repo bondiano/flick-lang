@@ -192,6 +192,30 @@ impl<'a> Machine<'a, '_> {
                     Ok(Control::Return(out))
                 }
             }
+            FrameKind::OverlayLeft { right } => {
+                let Value::Record(left) = value else {
+                    return Err(StopReason::UnsafeContext);
+                };
+                self.push_frame(FrameKind::OverlayRight { left }, Env::default())?;
+                Ok(Control::Eval { expr: right, env })
+            }
+            FrameKind::OverlayRight { left } => {
+                let Value::Record(right) = value else {
+                    return Err(StopReason::UnsafeContext);
+                };
+                let fields =
+                    u32::try_from(left.len().saturating_add(right.len())).unwrap_or(u32::MAX);
+                self.budget
+                    .charge_bytes(fields.saturating_mul(FIELD_BYTES))?;
+                self.budget.charge_steps(fields)?;
+                let mut fields = Vec::with_capacity(left.len() + right.len());
+                fields.extend_from_slice(&right);
+                fields.extend_from_slice(&left);
+                // Stable sorting keeps the right operand first for each label.
+                flick_ir::sort_by_utf16(&mut fields, |(label, _)| label);
+                fields.dedup_by(|(label, _), (previous, _)| label == previous);
+                Ok(Control::Return(Value::Record(Rc::new(fields))))
+            }
             FrameKind::UpdateBase { fields } => {
                 let Value::Record(base) = value else {
                     return Err(StopReason::UnsafeContext);

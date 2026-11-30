@@ -1,7 +1,7 @@
 //! Unit tests for hot-swap scheme compatibility and global-cell swap
 //! semantics (`docs/formal/hot-swap.md`, `formal/Formal/HotSwap.lean`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use flick_core::numeric::{Arith, Num};
@@ -184,7 +184,11 @@ fn compatibility_checks_region_and_capture_qualifiers() {
         let thunk_rec = |caps: Caps| {
             let mut fields = BTreeMap::new();
             fields.insert("run".into(), unit_thunk(caps));
-            Type::Record(Fields { fields, tail: None })
+            Type::Record(Fields {
+                excluded: BTreeSet::new(),
+                fields,
+                tail: None,
+            })
         };
         let ret_empty = Scheme::new(
             vec![("s".into(), Kind::Region)],

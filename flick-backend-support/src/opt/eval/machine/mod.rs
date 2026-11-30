@@ -273,6 +273,9 @@ impl<'a, 'b> Machine<'a, 'b> {
                     true,
                 )
             }
+            ExprKind::RecordOverlay(left, right) => {
+                (FrameKind::OverlayLeft { right }, left.as_ref(), true)
+            }
             ExprKind::Update(base, fields) => {
                 (FrameKind::UpdateBase { fields }, base.as_ref(), true)
             }

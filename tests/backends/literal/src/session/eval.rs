@@ -358,6 +358,18 @@ impl EvalCtx<'_> {
                 }
                 Ok(Val::Record(fields))
             }
+            ExprKind::RecordOverlay(left, right) => {
+                let left = self.eval_expr(module, left, env)?;
+                let right = self.eval_expr(module, right, env)?;
+                let (Val::Record(left), Val::Record(right)) = (left, right) else {
+                    return Err(Signal::Fault("record spread on non-record".to_owned()));
+                };
+                let mut fields: BTreeMap<_, _> = left.into_iter().collect();
+                fields.extend(right);
+                let mut fields: Vec<_> = fields.into_iter().collect();
+                flick_ir::sort_by_utf16(&mut fields, |field| &field.0);
+                Ok(Val::Record(fields))
+            }
             ExprKind::Field(base, name) => match self.eval_expr(module, base, env)? {
                 Val::Record(fields) => fields
                     .into_iter()

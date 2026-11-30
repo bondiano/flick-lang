@@ -1,7 +1,7 @@
 ---
 title: "Переносимый контракт UI и рендеринга"
 description: "Проект MVU в каждом компоненте, хранилищ как сервисов, компилируемых шаблонов, интерфейса хоста и метаданных для нативных целей."
-source_hash: 5fcac00194fba192
+source_hash: 1eb3e90cfabcc067
 ---
 
 **Проект архитектуры.** [Руководство по UI](../../reference/ui/) описывает доступный API. Этот проект заменяет решения, записанные для [#473](https://github.com/bondiano/flick-lang/issues/473): атомы как модель состояния, рендерер, получающий дерево целиком, и адаптер DOM на React. Он задаёт интерфейсы и поведение для работы в [эпике #385](https://github.com/bondiano/flick-lang/issues/385) и метаданные для нативных целей из [#496](https://github.com/bondiano/flick-lang/issues/496).
@@ -31,8 +31,8 @@ command reset_after (delay : Duration) : {Clock} Unit   // policy: exhaust
 component counter (start : Int) =
   init = { count = start, pending = false }
   update model msg = match msg
-    | Increment  -> { model with count = model.count + 1 }
-    | ResetLater -> ({ model with pending = true }, [reset_after 1s |> done ResetDone])
+    | Increment  -> { ...model; count = model.count + 1 }
+    | ResetLater -> ({ ...model; pending = true }, [reset_after 1s |> done ResetDone])
     | ResetDone  -> { count = 0, pending = false }
   view model = ui {
     stack { gap = Space.s }
@@ -55,7 +55,7 @@ component counter (start : Int) =
 store Cart =
   init = { items = [] }
   update model msg = match msg
-    | Added item -> { model with items = item :: model.items }
+    | Added item -> { ...model; items = item :: model.items }
 
 Cart.count : () ->{Cart.Read} Int      // read in a view; holes track it
 Cart.send  : Cart.Msg ->{Cart.Write} Unit   // used inside commands

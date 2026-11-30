@@ -25,9 +25,10 @@ const metadata = (bytes) => JSON.stringify(WebAssembly.Module.customSections(
 const before = readFileSync(file);
 const temporary = `${file}.${process.pid}.dedup`;
 try {
+  // Merge similar bodies before local optimization obscures their shared structure.
   execFileSync("wasm-opt", [
     file,
-    "--duplicate-function-elimination", "--converge", "-Oz",
+    "--duplicate-function-elimination", "--merge-similar-functions", "--converge", "-Oz",
     "--strip-debug", "--strip-producers",
     "-o", temporary,
   ], { stdio: "inherit" });

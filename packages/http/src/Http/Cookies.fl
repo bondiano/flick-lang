@@ -35,7 +35,7 @@ type alias Attributes = {
   sameSite : Option SameSite
 }
 
-/// No attribute set: `{ Http.Cookies.attributes with secure = true }`.
+/// No attribute set: `{ ...Http.Cookies.attributes; secure = true }`.
 attributes : Attributes
 let attributes = {
   domain = None

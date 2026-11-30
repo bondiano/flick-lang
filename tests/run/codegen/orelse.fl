@@ -202,7 +202,7 @@ let main () =
   // 9. Record field label `orelse`
   let box : Box = { orelse = Some 41 }
   let { orelse = raw } = box
-  let box2 = { box with orelse = None }
+  let box2 = { ...box; orelse = None }
   let v1 = box.orelse orelse 0
   let v2 = box2.orelse orelse (raw orelse 0)
   say ("rec=" ++ show [v1, v2])

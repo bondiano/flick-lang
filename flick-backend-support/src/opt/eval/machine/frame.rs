@@ -73,6 +73,10 @@ pub(super) enum FrameKind<'a> {
         rest: &'a [(String, Expr)],
         target: RecordTarget<'a>,
     },
+    /// Evaluate the right operand only after the left record is complete.
+    OverlayLeft { right: &'a Expr },
+    /// Both records are now evaluated; the right one replaces shared fields.
+    OverlayRight { left: Rc<Vec<(Rc<str>, Value<'a>)>> },
     /// Evaluating base of `ExprKind::Update`.
     UpdateBase { fields: &'a [(String, Expr)] },
     /// Resuming a `Block` after evaluating a `Let`, non-recursive `Fun`, or `Expr` statement.

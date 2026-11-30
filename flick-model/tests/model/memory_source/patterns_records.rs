@@ -84,7 +84,7 @@ let noted label value =
 answer : Unit ->{} String
 let answer () =
   let original = base ()
-  let changed = { original with right = noted "right" "next"; left = noted "left" "new" }
+  let changed = { ...original; right = noted "right" "next"; left = noted "left" "new" }
   original.left ++ "/" ++ original.right ++ ", " ++ changed.left ++ "/" ++ changed.right
 "#;
     let entry = Name::new("App.RecordUpdate", "answer");

@@ -85,6 +85,7 @@ impl Gen<'_> {
             2 => option(self.data(depth - 1)),
             3 => Type::Tuple(Rc::from([self.data(depth - 1), self.data(depth - 1)])),
             _ => Type::Record(Fields {
+                excluded: BTreeSet::new(),
                 fields: BTreeMap::from([
                     (Name::from("a"), self.data(depth - 1)),
                     (Name::from("b"), self.data(depth - 1)),
@@ -233,7 +234,11 @@ impl Gen<'_> {
                 let other = self.data(0);
                 let fields =
                     BTreeMap::from([(Name::from("a"), t.clone()), (Name::from("b"), other)]);
-                let rec = Type::Record(Fields { fields, tail: None });
+                let rec = Type::Record(Fields {
+                    excluded: BTreeSet::new(),
+                    fields,
+                    tail: None,
+                });
                 let r = self.term(cx, &rec, budget, s, false);
                 Term::Field(Rc::new(r), "a".into())
             }

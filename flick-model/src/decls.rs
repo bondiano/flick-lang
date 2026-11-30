@@ -259,6 +259,7 @@ impl Decls {
                 body = Type::fun(tr.constraint(c), Stage::Pure, body);
             }
             let s = Scheme {
+                overlays: Vec::new(),
                 vars: binders(&i.vars),
                 body,
                 outlives: Vec::new(),
@@ -324,6 +325,7 @@ impl Decls {
         Some((
             params,
             Scheme {
+                overlays: Vec::new(),
                 vars: own,
                 body: (**rest).clone(),
                 outlives: Vec::new(),

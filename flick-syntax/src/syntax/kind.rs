@@ -336,7 +336,8 @@ syntax_kinds! {
         ListExpr,
         RecordExpr,
         RecordField,
-        RecordUpdate,
+        /// `...record` in a record literal.
+        RecordSpread,
         FunExpr,
         MatchExpr,
         MatchArm,

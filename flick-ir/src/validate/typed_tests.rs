@@ -435,3 +435,5 @@ fn func_ref_agrees_only_with_the_function_it_refers_to() {
     assert!(check(int_fn, func_ref.clone()).is_empty());
     assert!(!check(func_ref, str_fn).is_empty());
 }
+
+mod record_overlay;

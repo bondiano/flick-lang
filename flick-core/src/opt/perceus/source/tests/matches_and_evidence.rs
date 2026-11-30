@@ -4,7 +4,7 @@ fn match_and_update_reach_owned_source_lowering() {
 answer : Bool -> Int
 let answer choose =
   let base = { left = 1; right = 2 }
-  let changed = { base with right = 3; left = 4 }
+  let changed = { ...base; right = 3; left = 4 }
   match choose with
   | true -> changed.left
   | false -> base.right
@@ -342,11 +342,25 @@ let answer () = Packed "payload" 42
         memory::Instruction::Let { value: memory::Operation::Construct { tag, fields, .. }, .. } if tag == "App.Plain.Plain.Plain" && fields.len() == 1)));
     // Partial constructor application still lowers through a curried closure adapter.
     let partial_mod = lower_text("App.PartialCon", "module App.PartialCon exposing (answer)\ntype Pair = Pair Int Int\nanswer : Int -> Pair\nlet answer = Pair 1\n").expect("partial constructor source");
-    let partial_prog = lower([&partial_mod], &memory::Name::new("App.PartialCon", "answer"))
-        .expect("partial constructor lowering");
+    let partial_prog = lower(
+        [&partial_mod],
+        &memory::Name::new("App.PartialCon", "answer"),
+    )
+    .expect("partial constructor lowering");
     assert_eq!(memory::validate_program(&partial_prog), Ok(()));
-    assert!(partial_prog.functions.values().flat_map(|f| &f.body.instructions).any(|i| matches!(i,
-        memory::Instruction::Let { value: memory::Operation::Closure { .. }, .. })));
+    assert!(
+        partial_prog
+            .functions
+            .values()
+            .flat_map(|f| &f.body.instructions)
+            .any(|i| matches!(
+                i,
+                memory::Instruction::Let {
+                    value: memory::Operation::Closure { .. },
+                    ..
+                }
+            ))
+    );
     assert!(
         !program
             .functions
@@ -361,4 +375,55 @@ let answer () = Packed "payload" 42
                 }
             ))
     );
+}
+
+#[test]
+fn record_spread_with_changed_shape_type_or_open_tail_keeps_general_overlay() {
+    for (signature, replacement) in [
+        (
+            "{ value : Int } -> { value : String }",
+            "value = \"changed\"",
+        ),
+        (
+            "{ value : Int } -> { value : Int; added : String }",
+            "added = \"new\"",
+        ),
+        ("{ value : Int | r } -> { value : Int | r }", "value = 2"),
+    ] {
+        let text = format!(
+            "module App.SpreadFallback exposing (answer)\nanswer : {signature}\nlet answer base = {{ ...base; {replacement} }}\n"
+        );
+        let module = lower_text("App.SpreadFallback", &text).expect("checked spread source");
+        let program = lower(
+            [&module],
+            &memory::Name::new("App.SpreadFallback", "answer"),
+        )
+        .expect("general overlay lowers");
+        assert_eq!(memory::validate_program(&program), Ok(()));
+        let operations: Vec<_> = program
+            .functions
+            .values()
+            .flat_map(|function| &function.body.instructions)
+            .filter_map(|instruction| match instruction {
+                memory::Instruction::Let { value, .. } => Some(value),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            operations.iter().any(|operation| matches!(
+                operation,
+                memory::Operation::Intrinsic {
+                    kind: memory::Intrinsic::RecordOverlay,
+                    ..
+                }
+            )),
+            "{signature}: expected the general overlay"
+        );
+        assert!(
+            !operations
+                .iter()
+                .any(|operation| matches!(operation, memory::Operation::Update { .. })),
+            "{signature}: update requires a stable closed record layout"
+        );
+    }
 }

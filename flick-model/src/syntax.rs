@@ -255,6 +255,8 @@ pub enum Term {
     Record(Rc<[(Name, Term)]>),
     Field(Rc<Term>, Name),
     Update(Rc<Term>, Name, Rc<Term>),
+    /// A shallow right-biased union, evaluating the left operand first.
+    Overlay(Rc<Term>, Rc<Term>),
     Task(Rc<Term>),
     Await(Rc<Term>),
     Try(Rc<Term>, Rc<[Arm]>),

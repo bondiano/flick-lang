@@ -160,7 +160,7 @@ impl<'a> Printer<'a> {
             K::ListExpr | K::TupleExpr | K::ListPat | K::TuplePat | K::TupleType | K::Exposing => {
                 self.bracket(n, &[])
             }
-            K::RecordExpr | K::RecordUpdate | K::RecordType | K::RecordPat => self.record(n, &[]),
+            K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, &[]),
             K::RecordField => self.field(n),
             K::RecordTypeField => self.record_type_field(n),
             K::ArrowType => self.arrow(n),

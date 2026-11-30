@@ -10,7 +10,7 @@ boundaries. The [numeric review](numeric-policy.md) confirms the existing
 ordinary/checked/unsafe policy and identifies its independent boundary tests.
 The [GADT row contract](../formal/gadt-rows.md) records the E10 transition
 on top of E11 type congruence. The [ABI and IR stability decision](stability.md)
-records why `flick:backend@0.1.0` and IR `0.19.0` remain `0.x` and lists every
+records why `flick:backend@0.1.0` and IR `0.20.0` remain `0.x` and lists every
 remaining semantic obligation before a `1.0.0` freeze.
 
 ## Data used by the existing build
@@ -61,7 +61,7 @@ declarations remain in the frontend. The native source-map adapter supplies
 plain UTF-16 positions to the emitter. This source move does not establish
 the production WIT component path or the browser component loader.
 
-`Program` (IR 0.19.0) carries host-named exports (`Module.exports.host`), fixed-width numeric types, inline foreign bindings and module preambles, the `retention` of each foreign binding, and layout-relevant types — `Module.types` data and
+`Program` (IR 0.20.0) carries host-named exports (`Module.exports.host`), fixed-width numeric types, inline foreign bindings and module preambles, the `retention` of each foreign binding, and layout-relevant types — `Module.types` data and
 constructor declarations, constructor field types, binder/expression types and
 instantiation `type_args` — shared via `Arc` and interned on the wire, while
 leaving out effect, service and region rows as well as the checker's UI

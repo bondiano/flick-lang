@@ -111,6 +111,8 @@ pub enum SpecExprKind {
         record: Box<SpecExpr>,
         fields: Vec<(String, SpecExpr)>,
     },
+    /// Shallow right-biased union, with boxed operands at the generic boundary.
+    RecordOverlay(Box<SpecExpr>, Box<SpecExpr>),
     /// Constructor value/function, tagged with whether its fields are unboxed
     /// (with concrete layout) or uniform boxed cells.
     Construct {
@@ -382,7 +384,7 @@ pub(crate) fn count_expr(expr: &SpecExpr, out: &mut ExprCounts) {
                 count_expr(v, out);
             }
         }
-        SpecExprKind::App { func, arg, .. } => {
+        SpecExprKind::RecordOverlay(func, arg) | SpecExprKind::App { func, arg, .. } => {
             count_expr(func, out);
             count_expr(arg, out);
         }

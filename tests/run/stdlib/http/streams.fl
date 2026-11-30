@@ -60,7 +60,7 @@ let files () = provide FileSystem.node {
       FileSystem.make_temp_directory_scoped { directory = None; prefix = Some "flick-streams" }
     let path = dir ++ "/f.txt"
     FileSystem.write_file_string { flag = None; mode = None } path "file body"
-    let part = { Http.Body.file_options with offset = ByteSize.bytes 5 }
+    let part = { ...Http.Body.file_options; offset = ByteSize.bytes 5 }
     Platform.stdout_line ("file: " ++ show (Http.Body.content_length (Http.Body.file part path)))
     let whole = Http.Body.file_from_info Http.Body.file_options path (FileSystem.stat path)
     Platform.stdout_line ("file_from_info: " ++ show (Http.Body.content_length whole))

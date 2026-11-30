@@ -37,8 +37,8 @@ create :
   ServerResponse
 let create request =
   let created = Http.ServerRequest.schema_body_json item request
-  Http.ServerResponse.schema_json item { created with size = created.size + 1 } {
-    ok with
+  Http.ServerResponse.schema_json item { ...created; size = created.size + 1 } {
+    ...ok
     status = Some 201
   }
 

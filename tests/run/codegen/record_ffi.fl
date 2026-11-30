@@ -36,8 +36,8 @@ let main () =
   Platform.stdout_line ("lit_az: " ++ keys_of { a = 2; z = 1 })
   // Record update written in opposite orders
   let base = { z = 1; a = 2 }
-  Platform.stdout_line ("upd_za: " ++ keys_of { base with z = 10; a = 20 })
-  Platform.stdout_line ("upd_az: " ++ keys_of { base with a = 20; z = 10 })
+  Platform.stdout_line ("upd_za: " ++ keys_of { ...base; z = 10; a = 20 })
+  Platform.stdout_line ("upd_az: " ++ keys_of { ...base; a = 20; z = 10 })
   // Row primitives: extend, merge_disjoint, project, remove
   let ext_a = Record.extend (Record.label : Record.Label "a") 2 { z = 1 }
   let ext_z = Record.extend (Record.label : Record.Label "z") 1 { a = 2 }

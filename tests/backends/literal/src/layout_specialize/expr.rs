@@ -352,6 +352,9 @@ pub(super) fn emit_expr(expr: &SpecExpr) -> String {
             let _ = write!(s, "return {{ ...$base, {} }}; }})()", entries.join(", "));
             s
         }
+        SpecExprKind::RecordOverlay(left, right) => {
+            format!("$overlay({}, {})", emit_expr(left), emit_expr(right))
+        }
         SpecExprKind::Binary(op, l, r) => emit_binary(*op, l, r),
         SpecExprKind::Neg(Num::Int, inner) => format!("((-({})) | 0)", emit_expr(inner)),
         SpecExprKind::Neg(_, inner) => format!("(-({}))", emit_expr(inner)),

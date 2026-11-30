@@ -13,7 +13,7 @@ type alias Point3 = { x : Int; y : Int; z : Int }
 step_update : Int -> Point ->{} Point
 let rec step_update n p =
   if n <= 0 then p
-  else step_update (n - 1) { p with x = p.x + 1; y = p.y + 2 }
+  else step_update (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
 
 step_rebuild_pat : Int -> Point ->{} Point
 let rec step_rebuild_pat n p =
@@ -46,20 +46,20 @@ let main () =
   Platform.stdout_line ("mat=" ++ show p3.x ++ "," ++ show p3.y)
 
   let orig = { x = 10; y = 20 }
-  let updated_shared = { orig with x = 99 }
+  let updated_shared = { ...orig; x = 99 }
   let rebuilt_shared =
     match orig with
     | { x; y } -> { x = x + 5; y = y + 5 }
   let rcell = Ref.make { x = 1; y = 2 }
   let from_ref = Ref.get rcell
-  let mod_ref = { from_ref with x = 77 }
+  let mod_ref = { ...from_ref; x = 77 }
   let from_ref_after = Ref.get rcell
   let arena_out =
     scope {
       let a = Arena.make ()
       let v = Arena.alloc a { x = 3; y = 4 }
       let got = Arena.get v
-      let mod_a = { got with y = 88 }
+      let mod_a = { ...got; y = 88 }
       let got_after = Arena.get v
       show got_after.x ++ "," ++ show got_after.y ++ "/" ++ show mod_a.x ++ "," ++ show mod_a.y
     }

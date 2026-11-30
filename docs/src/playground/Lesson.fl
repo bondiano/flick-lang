@@ -20,7 +20,7 @@ let question_view model m =
     let choice index label =
       Ui.with_host
         {
-          Ui.host with
+          ...Ui.host
           class_name = Some (if m.lesson_choice == index then "fp-choice fp-on" else "fp-choice")
           aria_pressed = Some (m.lesson_choice == index)
         }
@@ -33,7 +33,7 @@ let question_view model m =
     ui {
       Ui.with_host
         {
-          Ui.host with
+          ...Ui.host
           role = Some "group"
           aria_label = Some (tr m.locale m.lesson_question m.lesson_question_ru)
         }
@@ -73,7 +73,7 @@ let goal_view m =
     let label = tr m.locale "Goal" "Цель"
     ui {
       Ui.with_host
-        { Ui.host with role = Some "group"; aria_label = Some label }
+        { ...Ui.host; role = Some "group"; aria_label = Some label }
         div { class_name = "fp-goal" }
           heading_at H3 (text label)
           (goal_row
@@ -126,7 +126,7 @@ check_button : Atom.Writable Model -> Model -> Ui
 let check_button model m =
   Ui.with_host
     // Ctrl+Enter in the editor presses it
-    { Ui.host with id = Some "fp-check" }
+    { ...Ui.host; id = Some "fp-check" }
     (Ui.button
       {
         disabled = m.lesson_checking || m.loading
@@ -166,7 +166,7 @@ let view model m = ui {
     hints_view m
     if m.lesson_result != "" then
       Ui.with_host
-        { Ui.host with role = Some "status"; aria_live = Some Ui.Polite }
+        { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
         paragraph (text m.lesson_result)
     else if m.lesson_done then
       paragraph (text (tr m.locale "Lesson completed." "Урок пройден."))

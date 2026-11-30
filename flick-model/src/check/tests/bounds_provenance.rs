@@ -229,6 +229,7 @@ fn generalization_keeps_an_owner_with_an_open_outlives_obligation_monomorphic() 
     row.elems
         .insert(Path::new("Prelude", "Scope"), Rc::from([owner.clone()]));
     let signature = Scheme {
+        overlays: Vec::new(),
         vars: vec![("s".into(), Kind::Region), ("c".into(), Kind::Captures)],
         body: Type::fun(
             ty("Unit"),

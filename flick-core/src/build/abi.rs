@@ -287,6 +287,7 @@ impl Totality<'_> {
                 fields.iter().any(|(_, v)| partial(v))
             }
             ExprKind::Update(r, fields) => partial(r) || fields.iter().any(|(_, v)| partial(v)),
+            ExprKind::RecordOverlay(left, right) => partial(left) || partial(right),
             ExprKind::If(c, t, f) => partial(c) || partial(t) || partial(f),
             ExprKind::Match(s, arms) => {
                 partial(s)

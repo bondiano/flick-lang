@@ -153,7 +153,7 @@ let main () = Platform.stdout_line (show (tcount (fill 40 Leaf)))
 module App.Main exposing (main)
 type alias Point = { x : Int; y : Int }
 step : Int -> Point ->{} Point
-let rec step n p = if n <= 0 then p else step (n - 1) { p with x = p.x + 1; y = p.y + 2 }
+let rec step n p = if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
 main : Unit ->{Host.Console} Unit
 let main () =
   let p = step 100 { x = 0; y = 0 }
@@ -225,7 +225,7 @@ bump_shared : Int -> Point -> Int ->{} Int
 let rec bump_shared n orig acc =
   if n <= 0 then acc
   else
-    let next = { orig with x = orig.x + n; y = orig.y + 1 }
+    let next = { ...orig; x = orig.x + n; y = orig.y + 1 }
     bump_shared (n - 1) orig (acc + next.x + next.y)
 main : Unit ->{Host.Console} Unit
 let main () =

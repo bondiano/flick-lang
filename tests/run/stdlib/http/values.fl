@@ -76,7 +76,7 @@ let urls () =
 cookies : Unit ->{Host.Console; Http.Cookies.CookiesError} Unit
 let cookies () =
   let attributes : Http.Cookies.Attributes = {
-    Http.Cookies.attributes with
+    ...Http.Cookies.attributes
     path = Some "/"
     httpOnly = true
     secure = true
@@ -117,7 +117,7 @@ let cookies () =
   expiring : Option DateTime.DateTime ->{; Http.Cookies.CookiesError} Http.Cookies.Cookie
   let expiring at =
     Http.Cookies.make_cookie "until" (Redacted.make "1") {
-      Http.Cookies.attributes with
+      ...Http.Cookies.attributes
       expires = at
     }
   Platform.stdout_line
@@ -162,7 +162,7 @@ let cookies () =
   try
     let _ =
       Http.Cookies.make_cookie "n" (Redacted.make "v") {
-        Http.Cookies.attributes with
+        ...Http.Cookies.attributes
         domain = Some "bad;domain"
       }
     Platform.stdout_line ("invalid domain: " ++ "accepted")
@@ -171,7 +171,7 @@ let cookies () =
   try
     let _ =
       Http.Cookies.make_cookie "n" (Redacted.make "v") {
-        Http.Cookies.attributes with
+        ...Http.Cookies.attributes
         maxAge = Some Duration.infinity
       }
     Platform.stdout_line ("infinite max age: " ++ "accepted")

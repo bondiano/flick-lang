@@ -60,7 +60,7 @@ let errors () =
   let response =
     Http.ServerResponse.to_client_response
       request
-      (Http.ServerResponse.text "not json" { Http.ServerResponse.defaults with status = Some 400 })
+      (Http.ServerResponse.text "not json" { ...Http.ServerResponse.defaults; status = Some 400 })
   let status =
     Http.UrlParams.with_redacted_names
       ["private_key"]

@@ -159,6 +159,7 @@ fn narrow(s: &Scheme, k: usize) -> Scheme {
     }
     let mut k = k % total;
     Scheme {
+        overlays: s.overlays.clone(),
         vars: s.vars.clone(),
         body: narrow_type(&s.body, &mut k),
         outlives: s.outlives.clone(),
@@ -348,6 +349,7 @@ fn rewrite(e: &Term, at: &mut usize, block: bool, g: &mut Gen, change: &mut Chan
         Term::Field(r, l) => Term::Field(go(r, false), l.clone()),
         // the record of `with` stays a leaf (`holes.rs` `update`)
         Term::Update(r, l, v) => Term::Update(r.clone(), l.clone(), go(v, false)),
+        Term::Overlay(a, b) => Term::Overlay(go(a, false), go(b, false)),
         Term::List(xs) => Term::List(xs.iter().map(|x| (*go(x, false)).clone()).collect()),
         Term::Task(b) => Term::Task(go(b, true)),
         Term::Scope(s, b) => Term::Scope(s.clone(), go(b, true)),

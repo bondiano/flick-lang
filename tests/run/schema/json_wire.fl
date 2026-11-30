@@ -47,7 +47,7 @@ let main () =
     outcome = Ok 7
   }
   say (encoded Bag.schema bag)
-  say (encoded Bag.schema { bag with outcome = Err "bad" })
+  say (encoded Bag.schema { ...bag; outcome = Err "bad" })
   say (encoded Point.schema { x = 1; y = -2; label = None })
   say (encoded Schema.number (0 / 0))
   say (encoded Schema.number 1e21)

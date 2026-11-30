@@ -295,7 +295,11 @@ fn join_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
             for (k, x) in &f.fields {
                 fields.insert(k.clone(), join_ty(decls, x, &g.fields[k])?);
             }
-            Type::Record(Fields { fields, tail: None })
+            Type::Record(Fields {
+                excluded: BTreeSet::new(),
+                fields,
+                tail: None,
+            })
         }
         (Type::App(..), Type::App(..)) => {
             let (Some((p1, xs)), Some((p2, ys))) = (spine(ba), spine(bb)) else {
@@ -384,7 +388,11 @@ fn meet_ty(decls: &Decls, a: &Type, b: &Type) -> Option<Type> {
             for (k, x) in &f.fields {
                 fields.insert(k.clone(), meet_ty(decls, x, &g.fields[k])?);
             }
-            Type::Record(Fields { fields, tail: None })
+            Type::Record(Fields {
+                excluded: BTreeSet::new(),
+                fields,
+                tail: None,
+            })
         }
         (Type::App(..), Type::App(..)) => {
             let (Some((p1, xs)), Some((p2, ys))) = (spine(ba), spine(bb)) else {

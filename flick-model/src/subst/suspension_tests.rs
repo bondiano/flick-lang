@@ -6,6 +6,7 @@ mod suspension_tests {
     use crate::eval::{Machine, Outcome, Program};
     use crate::syntax::{Arm, Con, Head, Lit, Name, Pat, Path, Term};
     use crate::types::{Fields, Kind, Row, Scheme, Stage, Type, Var};
+    use std::collections::BTreeSet;
     use std::rc::Rc;
 
     fn inline(value: &Term, body: &Term) -> Option<Term> {
@@ -316,7 +317,7 @@ mod suspension_tests {
             },
         )));
         let parameter = if record {
-            Type::Record(Fields {
+            Type::Record(Fields { excluded: BTreeSet::new(),
                 fields: [("lookup".into(), parameter)].into_iter().collect(),
                 tail: None,
             })

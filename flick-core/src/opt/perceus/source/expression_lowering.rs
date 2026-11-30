@@ -18,9 +18,7 @@ impl Lower<'_> {
                 let option = self.expr(operand, env, block)?;
                 block.emit(Operation::UnwrapOption(option), span)
             }
-            ExprKind::Loop { condition, body } => {
-                self.loop_expr(condition, body, env, block, span)
-            }
+            ExprKind::Loop { condition, body } => self.loop_expr(condition, body, env, block, span),
             ExprKind::ControlLoop {
                 id,
                 condition,
@@ -164,6 +162,9 @@ impl Lower<'_> {
                     })
                     .collect::<Result<_, LowerError>>()?;
                 block.emit(Operation::Dictionary { entries }, span)
+            }
+            ExprKind::RecordOverlay(left, right) => {
+                self.record_overlay(left, right, env, block, span)
             }
             ExprKind::Update(object, fields) => {
                 let object = self.expr(object, env, block)?;

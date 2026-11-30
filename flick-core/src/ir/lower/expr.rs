@@ -1,5 +1,7 @@
 //! Expressions, blocks and match arms.
 
+use std::mem;
+
 use super::Lower;
 use super::numeric::{apply, arith_of};
 use super::types::{app_result_type, apply_lift_type};
@@ -173,11 +175,7 @@ impl Lower<'_> {
             K::QuestionExpr => return self.question(node, children[0]),
             K::FieldExpr => return self.field(node, children[0]),
             K::AccessorExpr => return self.accessor(node),
-            K::RecordExpr => ExprKind::Record(self.fields(node)),
-            K::RecordUpdate => {
-                let record = self.boxed(children[0]);
-                ExprKind::Update(record, self.fields(node))
-            }
+            K::RecordExpr => return self.record_expr(node),
             K::AppExpr => return self.app_expr(node, children.as_slice(), span),
             K::HoleExpr => return self.hole_expr(node, span),
             K::BinExpr => return self.binary(node, &children),
@@ -409,6 +407,7 @@ impl Lower<'_> {
 
 include!("block.rs");
 include!("expr_tail.rs");
+include!("record_expr.rs");
 
 pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
     if dicts.is_empty() {

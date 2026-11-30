@@ -84,7 +84,7 @@ let make_config port = {
 read_config : Config -> Int
 let read_config cfg =
   let { orelse = port } = cfg
-  let updated = { cfg with orelse = port }
+  let updated = { ...cfg; orelse = port }
   let from_call = (make_config updated.orelse).orelse
   let from_lit = { orelse = from_call }.orelse
   from_lit orelse 8080

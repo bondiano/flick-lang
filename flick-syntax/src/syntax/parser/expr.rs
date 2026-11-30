@@ -476,7 +476,7 @@ fn paren(p: &mut Parser) -> K {
     kind
 }
 
-/// `{ f = v; … }` or `{ base with f = v; … }`; returns the node kind.
+/// `{ f = v; ...base; … }`; returns the node kind.
 fn record(p: &mut Parser) -> K {
     let opener = p.raw();
     p.bump();
@@ -485,22 +485,21 @@ fn record(p: &mut Parser) -> K {
         return K::RecordExpr;
     }
     p.push_aligned_here();
-    let kind =
-        if (matches!(p.current(), K::Ident | K::Con) || p.at_record_label()) && p.nth(1) == K::Eq {
-            p.items(record_field, true, Parser::at_aligned_catch);
-            K::RecordExpr
-        } else {
-            expr(p);
-            if p.expect(K::WithKw) {
-                p.push_aligned_here();
-                p.items(record_field, true, Parser::at_aligned_catch);
-                p.pop();
-            }
-            K::RecordUpdate
-        };
+    p.items(record_entry, true, Parser::at_aligned_catch);
     p.pop();
     p.expect_closer(K::RBrace, opener);
-    kind
+    K::RecordExpr
+}
+
+fn record_entry(p: &mut Parser) {
+    if p.at(K::DotDotDot) {
+        let m = p.start();
+        p.bump();
+        expr(p);
+        p.complete(m, K::RecordSpread);
+    } else {
+        record_field(p);
+    }
 }
 
 fn record_field(p: &mut Parser) {

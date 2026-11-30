@@ -289,7 +289,7 @@ let main () =
       ++ show defaults.builtIns
       ++ " "
       ++ show (Cli.builtins == defaults.builtIns))
-  try Cli.run_with { defaults with version = "9.9.9" } deploy ["--version"] with
+  try Cli.run_with { ...defaults; version = "9.9.9" } deploy ["--version"] with
   | Cli.CliError message -> Platform.stdout_line message
   let doc = Cli.help_doc ["deploy"] tool
   Platform.stdout_line ("help_doc " ++ show_help doc)

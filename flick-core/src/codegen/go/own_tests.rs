@@ -117,7 +117,7 @@ fn a_record_under_a_constructor_lies_in_its_value() {
          area : Shape -> Int\n\
          let area shape =\n  match shape with\n  | Dot -> 0\n  | Box { w; h } -> w * h\n  | Group _ -> 0\n\n\
          wider : Shape -> Shape\n\
-         let wider shape =\n  match shape with\n  | Dot -> Dot\n  | Box box -> Box { box with h = box.h + 1 }\n  | Group xs -> Group xs\n\n\
+         let wider shape =\n  match shape with\n  | Dot -> Dot\n  | Box box -> Box { ...box; h = box.h + 1 }\n  | Group xs -> Group xs\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () =\n  let r = { w = 1; h = 1; name = \"r\" }\n  \
          Platform.stdout_line (show (area (wider (Box { name = \"a\"; h = 2; w = 3 })), area (Box r)))\n",
@@ -177,7 +177,7 @@ fn a_record_under_a_constructor_lies_in_its_value() {
             && go.contains("{f1: \"a\", f0: int32(2), f2: int32(3)}"),
         "{go}"
     );
-    // `{ box with h = box.h + 1 }` copies the struct on stack, updates `.f0` directly,
+    // `{ ...box; h = box.h + 1 }` copies the struct on stack, updates `.f0` directly,
     // and constructs `New_T_App__Box` with no flickrt.With or flickrt.FieldAt.
     assert!(go.contains("l_box.f0"), "{go}");
     assert!(!go.contains("flickrt.With("), "{go}");

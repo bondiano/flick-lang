@@ -3,13 +3,13 @@
     "id": "flick/lua",
     "version": "0.1.0"
   },
-  "sha256": "64fc4da2330008c3ec059dc2e896fe8dae4e0f8a0c83c419aacf474b4d7019b6",
+  "sha256": "cd8d5d451c60ecadceea50c4ded7eeab86ace7eb8209c90a7028788cfcd42595",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
   },
   "ir": {
-    "minimum": "0.19.0",
-    "maximum_exclusive": "0.20.0"
+    "minimum": "0.20.0",
+    "maximum_exclusive": "0.21.0"
   }
 }

@@ -22,7 +22,7 @@ let router files =
   let client =
     match files with
     | Some dir -> [
-      Http.StaticServer.route { Http.StaticServer.static_options dir with spa = true } "",
+      Http.StaticServer.route { ...Http.StaticServer.static_options dir; spa = true } "",
     ]
     | None -> []
   Http.Middleware.cors

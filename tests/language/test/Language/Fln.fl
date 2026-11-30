@@ -217,14 +217,14 @@ let tests = [
   ],
   Test.group "configurable resource limits and canonicalization" [
     Test.test "enforces max_input_size" (fun () ->
-      let lim = { Fln.default_limits with max_input_size = 8 }
+      let lim = { ...Fln.default_limits; max_input_size = 8 }
       Test.all [
         Test.is_true "accepts within limit" (Result.is_ok (Fln.parse_with lim "[1, 2]")),
         Test.is_true "rejects oversized input" (Result.is_err (Fln.parse_with lim "[1, 2, 3, 4]")),
       ]
     ),
     Test.test "enforces max_depth on containers and nested block comments" (fun () ->
-      let lim = { Fln.default_limits with max_depth = 2 }
+      let lim = { ...Fln.default_limits; max_depth = 2 }
       Test.all [
         Test.is_true "accepts depth 2" (Result.is_ok (Fln.parse_with lim "[[1]]")),
         Test.is_true "rejects depth 3 list" (Result.is_err (Fln.parse_with lim "[[[1]]]")),
@@ -234,14 +234,14 @@ let tests = [
       ]
     ),
     Test.test "enforces max_nodes" (fun () ->
-      let lim = { Fln.default_limits with max_nodes = 4 }
+      let lim = { ...Fln.default_limits; max_nodes = 4 }
       Test.all [
         Test.is_true "accepts 4 nodes" (Result.is_ok (Fln.parse_with lim "[1, 2, 3]")),
         Test.is_true "rejects 5 nodes" (Result.is_err (Fln.parse_with lim "[1, 2, 3, 4]")),
       ]
     ),
     Test.test "enforces max_collection_len on lists, tuples, records, and constructors" (fun () ->
-      let lim = { Fln.default_limits with max_collection_len = 2 }
+      let lim = { ...Fln.default_limits; max_collection_len = 2 }
       Test.all [
         Test.is_true "accepts 2-item list" (Result.is_ok (Fln.parse_with lim "[1, 2]")),
         Test.is_true "rejects 3-item list" (Result.is_err (Fln.parse_with lim "[1, 2, 3]")),

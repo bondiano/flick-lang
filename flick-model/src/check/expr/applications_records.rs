@@ -161,7 +161,7 @@ impl Checker<'_> {
                 return error("Rec", format!("field `{l}` is given more than once"));
             }
         }
-        Ok(Type::Record(Fields {
+        Ok(Type::Record(Fields { excluded: BTreeSet::new(),
             fields: out,
             tail: None,
         }))
@@ -175,10 +175,13 @@ impl Checker<'_> {
                 if let Some(part) = f.fields.get(l) {
                     return Ok(self.project_part(t, part.clone()));
                 }
+                if f.excluded.contains(l) {
+                    return error("Field", format!("field `{l}` was removed from the record tail"));
+                }
                 match f.tail {
                     Some(Var::Meta(_)) => {
                         let t = self.fresh();
-                        let more = Fields {
+                        let more = Fields { excluded: BTreeSet::new(),
                             fields: BTreeMap::from([(l.clone(), t.clone())]),
                             tail: Some(Var::Meta(self.meta())),
                         };
@@ -190,7 +193,7 @@ impl Checker<'_> {
             }
             m @ Type::Var(Var::Meta(_)) => {
                 let t = self.fresh();
-                let open = Fields {
+                let open = Fields { excluded: BTreeSet::new(),
                     fields: BTreeMap::from([(l.clone(), t.clone())]),
                     tail: Some(Var::Meta(self.meta())),
                 };

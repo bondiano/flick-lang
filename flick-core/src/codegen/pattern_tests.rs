@@ -135,7 +135,7 @@ foreign effect next from "./bindings.mjs" "next"
 
 update : Unit ->{} { left : String; right : String }
 let update () =
-  { base () with right = next "right-effect" "r"; left = next "left-effect" "l" }
+  { ...base (); right = next "right-effect" "r"; left = next "left-effect" "l" }
 "#;
     for release in [false, true] {
         for typescript in [false, true] {

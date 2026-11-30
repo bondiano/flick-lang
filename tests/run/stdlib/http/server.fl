@@ -58,11 +58,11 @@ create :
 let create request =
   let created = Http.ServerRequest.schema_body_json item request
   let response =
-    Http.ServerResponse.schema_json item { created with size = created.size + 1 } {
-      ok with
+    Http.ServerResponse.schema_json item { ...created; size = created.size + 1 } {
+      ...ok
       status = Some 201
     }
-  let attributes = { Http.Cookies.attributes with httpOnly = true; path = Some "/" }
+  let attributes = { ...Http.Cookies.attributes; httpOnly = true; path = Some "/" }
   let with_cookie =
     Http.ServerResponse.set_cookie "session" (Redacted.make "s3cret") attributes response
   Log.info ("response " ++ show with_cookie)
@@ -119,7 +119,7 @@ let upload request = scope {
 upload_one : ServerRequest ->{Async; Http.Multipart.MultipartError} ServerResponse
 let upload_one request =
   Http.Multipart.with_limits
-    { Http.Multipart.limits with maxParts = Some 1 }
+    { ...Http.Multipart.limits; maxParts = Some 1 }
     (task { upload request })
 
 /// Holds the request until the scope of the server closes; its finalizer

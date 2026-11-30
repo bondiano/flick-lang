@@ -53,7 +53,7 @@ let main () =
         let sockets = Rpc.listen_websocket Rpc.defaults group handlers
         let ws_url = "ws://127.0.0.1:" ++ show (Rpc.port sockets) ++ "/rpc"
         Platform.stdout_line
-          ("websocket: " ++ attempt { Rpc.call_defaults with transport = Rpc.websocket } ws_url)
+          ("websocket: " ++ attempt { ...Rpc.call_defaults; transport = Rpc.websocket } ws_url)
       }
     with
     | Rpc.ServeError message -> Platform.stdout_line ("serve: " ++ message)

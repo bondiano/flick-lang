@@ -37,6 +37,14 @@ impl Checker<'_> {
                 Ok(list(t))
             }
             Term::Record(fields) => self.record(fields),
+            Term::Overlay(left, right) => {
+                let left = self.infer(left)?;
+                let right = self.infer(right)?;
+                let result = self.fresh();
+                self.need_overlay([left, right, result.clone()]);
+                self.solve_overlays(false)?;
+                Ok(result)
+            }
             Term::Field(e, l) => {
                 let t = self.infer(e)?;
                 self.field(&t, l)

@@ -59,6 +59,7 @@ impl Checker<'_> {
             Inst::Tail(v) => Inst::Tail(v.clone()),
         };
         let scheme = |s: &Scheme| Scheme {
+            overlays: s.map_overlays(|t| self.zonk(t)),
             body: self.zonk(&s.body),
             ..s.clone()
         };

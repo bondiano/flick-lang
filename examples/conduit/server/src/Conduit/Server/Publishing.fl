@@ -72,7 +72,7 @@ list_articles : Request Unit ListQuery Unit ->{...Authorized | r} ArticlesBody
 let list_articles request =
   let q = request.query
   listed
-    { Articles.everything with tag = q.tag; author = q.author; favorited = q.favorited }
+    { ...Articles.everything; tag = q.tag; author = q.author; favorited = q.favorited }
     q.limit
     q.offset
 
@@ -80,7 +80,7 @@ let list_articles request =
 feed : Request Unit Page Unit ->{...Authorized | r} ArticlesBody
 let feed request =
   let me = (Auth.signed_in ()).account.id
-  listed { Articles.everything with feed = Some me } request.query.limit request.query.offset
+  listed { ...Articles.everything; feed = Some me } request.query.limit request.query.offset
 
 /// The article of `:slug`.
 get_article : Request ArticlePath Unit Unit ->{...Reading | r} ArticleBody

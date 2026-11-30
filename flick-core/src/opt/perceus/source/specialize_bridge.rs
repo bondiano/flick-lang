@@ -220,6 +220,10 @@ pub(super) fn spec_expr_to_ir(expr: &SpecExpr, sym_map: &SymbolMap) -> Expr {
                 .map(|(l, v)| (l.clone(), spec_expr_to_ir(v, sym_map)))
                 .collect(),
         ),
+        SpecExprKind::RecordOverlay(left, right) => ExprKind::RecordOverlay(
+            Box::new(spec_expr_to_ir(left, sym_map)),
+            Box::new(spec_expr_to_ir(right, sym_map)),
+        ),
         SpecExprKind::Construct { ctor, dicts, .. } => {
             let base = Expr {
                 kind: ExprKind::Con(ctor.clone()),

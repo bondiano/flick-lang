@@ -36,7 +36,7 @@ let main () =
       options
       (task {
         let inner =
-          Tracer.with_span "inner" { options with kind_ = Tracer.server } (task { names () })
+          Tracer.with_span "inner" { ...options; kind_ = Tracer.server } (task { names () })
         let span = Option.with_default remote (Tracer.parent_span ())
         (inner, Tracer.span_kind span, Tracer.attributes span, Tracer.sampled span, span)
       })
@@ -56,7 +56,7 @@ let main () =
   let child =
     Tracer.with_span
       "child"
-      { options with parent = Some remote; links = [linked]; kind_ = Tracer.client }
+      { ...options; parent = Some remote; links = [linked]; kind_ = Tracer.client }
       (task {
         match Tracer.parent_span () with
         | Some s ->
@@ -88,7 +88,7 @@ let main () =
     Tracer.with_span
       "outer"
       options
-      (task { Tracer.with_span "root" { options with root = true } (task { names () }) })
+      (task { Tracer.with_span "root" { ...options; root = true } (task { names () }) })
   Platform.stdout_line ("root " ++ rooted)
   let native = Tracer.native_tracer
   let traced =
@@ -100,7 +100,7 @@ let main () =
       (task {
         Tracer.with_span
           "debug span"
-          { options with level = Some LogLevel.Debug }
+          { ...options; level = Some LogLevel.Debug }
           (task { names () })
       })
   Platform.stdout_line ("with_minimum_trace_level " ++ filtered)
@@ -120,7 +120,7 @@ let main () =
       (task {
         Tracer.with_span
           "detached"
-          { options with disablePropagation = true }
+          { ...options; disablePropagation = true }
           (task { Tracer.with_span "child" options (task { names () }) })
       })
   Platform.stdout_line ("disablePropagation " ++ unpropagated)

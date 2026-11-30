@@ -4,6 +4,8 @@
 //! types are and they reach the same captures (`regions.md` §2.2); a meta
 //! never takes a region of a `scope` deeper than itself (§2.3 (Scope)).
 
+mod fields;
+
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::slice;
@@ -104,7 +106,12 @@ impl Checker<'_> {
                 .for_each(|t| self.metas_zonked(t, skip_vacuous_bounds, out)),
             Type::Caps(c) => caps(c, out),
             Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
-            Type::Forall(s) => self.metas_zonked(&s.body, skip_vacuous_bounds, out),
+            Type::Forall(s) => {
+                self.metas_zonked(&s.body, skip_vacuous_bounds, out);
+                for part in s.overlays.iter().flatten() {
+                    self.metas_zonked(part, skip_vacuous_bounds, out);
+                }
+            }
             Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => {
                 self.metas_zonked(b, skip_vacuous_bounds, out);
             }
@@ -255,6 +262,7 @@ impl Checker<'_> {
                 .zip(&t.vars)
                 .all(|((_, k1), (_, k2))| k1 == k2)
             && s.outlives.len() == t.outlives.len()
+            && s.overlays.len() == t.overlays.len()
         {
             self.unify_forall(s, t)
         } else {
@@ -284,6 +292,15 @@ impl Checker<'_> {
             let rt = substitute(rt, &map_t);
             self.unify_caps(&cs, &ct)?;
             self.unify(&rs, &rt)?;
+        }
+        for (a, b) in s
+            .map_overlays(|x| substitute(x, &map_s))
+            .iter()
+            .zip(t.map_overlays(|x| substitute(x, &map_t)))
+        {
+            for (a, b) in a.iter().zip(&b) {
+                self.unify(a, b)?;
+            }
         }
         let x = substitute_all(&s.body, &s.vars, &names);
         let y = substitute_all(&t.body, &t.vars, &names);
@@ -335,73 +352,6 @@ impl Checker<'_> {
         }
         self.within(&a, &b)?;
         self.within(&b, &a)
-    }
-
-    fn unify_fields(&mut self, a: &Fields, b: &Fields) -> Check<()> {
-        let (a, b) = (self.zonk_fields(a), self.zonk_fields(b));
-        for (l, t) in &a.fields {
-            if let Some(u) = b.fields.get(l) {
-                self.unify(t, u)?;
-            }
-        }
-        let only = |x: &Fields, y: &Fields| Fields {
-            fields: x
-                .fields
-                .iter()
-                .filter(|(l, _)| !y.fields.contains_key(*l))
-                .map(|(l, t)| (l.clone(), t.clone()))
-                .collect(),
-            tail: None,
-        };
-        let (a_only, b_only) = (only(&a, &b), only(&b, &a));
-        let missing = |f: &Fields| f.fields.keys().next().cloned();
-        match (&a.tail, &b.tail) {
-            (Some(Var::Meta(m)), Some(Var::Meta(n))) if m == n => {
-                match missing(&a_only).or(missing(&b_only)) {
-                    None => Ok(()),
-                    Some(l) => error("Rec", format!("field `{l}` is in one record only")),
-                }
-            }
-            (Some(Var::Meta(m)), Some(Var::Meta(n))) => {
-                let tail = Var::Meta(self.meta());
-                self.bind_fields(
-                    *m,
-                    Fields {
-                        tail: Some(tail.clone()),
-                        ..b_only
-                    },
-                )?;
-                self.bind_fields(
-                    *n,
-                    Fields {
-                        tail: Some(tail),
-                        ..a_only
-                    },
-                )
-            }
-            (Some(Var::Meta(m)), tail) if a_only.fields.is_empty() => self.bind_fields(
-                *m,
-                Fields {
-                    tail: tail.clone(),
-                    ..b_only
-                },
-            ),
-            (tail, Some(Var::Meta(n))) if b_only.fields.is_empty() => self.bind_fields(
-                *n,
-                Fields {
-                    tail: tail.clone(),
-                    ..a_only
-                },
-            ),
-            (x, y) if x == y => match missing(&a_only).or(missing(&b_only)) {
-                None => Ok(()),
-                Some(l) => error(
-                    "Rec",
-                    format!("field `{l}` is in one record only: records are exact"),
-                ),
-            },
-            _ => self.mismatch(&Type::Record(a.clone()), &Type::Record(b.clone())),
-        }
     }
 
     /// `Errors ρ ≡ τ` for `τ` not a row projection: `Errors {E} ≡ E`,

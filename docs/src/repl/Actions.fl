@@ -57,7 +57,7 @@ let update model f = Atom.update model f
 report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
 let report model failure =
   let message = RawCause.describe (Failure.inspect failure)
-  update model (fun m -> { m with status_note = message; running = false; loading = false })
+  update model (fun m -> { ...m; status_note = message; running = false; loading = false })
   Platform.stderr_line message
 
 boot : Atom.Writable Model ->{Atom.Write, Async} Unit
@@ -71,31 +71,31 @@ let boot model =
     with
     | JsError _ -> false
   if editor_ok then
-    update model (fun cur -> { cur with editor_open = true })
+    update model (fun cur -> { ...cur; editor_open = true })
     ignore (focus_editor ())
   try
     boot_runtime ()
-    update model (fun cur -> { cur with loading = false; load_error = "" })
+    update model (fun cur -> { ...cur; loading = false; load_error = "" })
     ignore (focus_editor ())
   with
-  | JsError err -> update model (fun cur -> { cur with loading = false; load_error = err.message })
+  | JsError err -> update model (fun cur -> { ...cur; loading = false; load_error = err.message })
 
 sync_from_editor : Atom.Writable Model ->{Atom.Write} Unit
 let sync_from_editor model =
   let text = editor_text ()
-  update model (fun m -> { m with pending = text; history_index = -1 })
+  update model (fun m -> { ...m; pending = text; history_index = -1 })
 
 set_pending : Atom.Writable Model -> String ->{Atom.Write} Unit
 let set_pending model text =
   set_editor_text text
-  update model (fun m -> { m with pending = text; history_index = -1 })
+  update model (fun m -> { ...m; pending = text; history_index = -1 })
 
 drain_streams : Atom.Writable Model ->{Atom.Write} Unit
 let drain_streams model =
   let chunk = take_live_streams ()
   if chunk.stdout != "" || chunk.stderr != "" then
     update model (fun m -> {
-      m with
+      ...m;
       live_stdout = m.live_stdout ++ chunk.stdout
       live_stderr = m.live_stderr ++ chunk.stderr
     })
@@ -105,7 +105,7 @@ let append_cell model input output =
   update model (fun m ->
     let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
     {
-      m with
+      ...m;
       cells = m.cells ++ [cell]
       next_id = m.next_id + 1
       live_stdout = ""
@@ -121,13 +121,13 @@ let push_history model trimmed =
       match List.last m.history with
       | Some prev -> if prev == trimmed then m.history else m.history ++ [trimmed]
       | None -> [trimmed]
-    { m with history = next_hist; history_index = -1; history_draft = "" }
+    { ...m; history = next_hist; history_index = -1; history_draft = "" }
   )
 
 clear_pending : Atom.Writable Model ->{Atom.Write} Unit
 let clear_pending model =
   set_editor_text ""
-  update model (fun m -> { m with pending = ""; revision = m.revision + 1 })
+  update model (fun m -> { ...m; pending = ""; revision = m.revision + 1 })
 
 drop_prefix : String -> String -> String
 let drop_prefix prefix text =
@@ -135,26 +135,26 @@ let drop_prefix prefix text =
 
 run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
 let run_inspect model raw command arg =
-  update model (fun m -> { m with running = true; status_note = "" })
+  update model (fun m -> { ...m; running = true; status_note = "" })
   let output =
     try inspect_query command arg with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun m -> { m with running = false })
+  update model (fun m -> { ...m; running = false })
 
 run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_fix_preview model raw =
-  update model (fun cur -> { cur with running = true; status_note = "" })
+  update model (fun cur -> { ...cur; running = true; status_note = "" })
   let output =
     try preview_last_fix () with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })
 
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
-    cur with
+    ...cur;
     running = true
     live_stdout = ""
     live_stderr = ""
@@ -164,7 +164,7 @@ let run_eval model raw =
     try eval_phrase raw with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })
 
 inspect_pair : String -> Option (String, String)
 let inspect_pair trimmed =
@@ -225,19 +225,19 @@ let submit_input model raw =
 
 start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write} Unit
 let start_edit_cell model cell =
-  update model (fun m -> { m with editing_cell = cell.id; editing_text = cell.input })
+  update model (fun m -> { ...m; editing_cell = cell.id; editing_text = cell.input })
 
 cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
-let cancel_edit_cell model = update model (fun m -> { m with editing_cell = -1; editing_text = "" })
+let cancel_edit_cell model = update model (fun m -> { ...m; editing_cell = -1; editing_text = "" })
 
 update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
-let update_edit_text model text = update model (fun m -> { m with editing_text = text })
+let update_edit_text model text = update model (fun m -> { ...m; editing_text = text })
 
 resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
 let resubmit_edited_cell model =
   let m = Atom.current model
   let text = String.trim m.editing_text
-  update model (fun cur -> { cur with editing_cell = -1; editing_text = "" })
+  update model (fun cur -> { ...cur; editing_cell = -1; editing_text = "" })
   if text != "" then submit_input model text
 
 apply_safe_fix : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
@@ -250,7 +250,7 @@ let run_doc_target model target =
 
 toggle_fold : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let toggle_fold model cell_id =
-  update model (fun m -> { m with expanded_cells = toggle_expanded cell_id m.expanded_cells })
+  update model (fun m -> { ...m; expanded_cells = toggle_expanded cell_id m.expanded_cells })
 
 history_up : Atom.Writable Model ->{Atom.Write} Unit
 let history_up model =
@@ -280,12 +280,12 @@ let stop_running model =
           tr m.locale "Stopped and replayed declarations" "Остановлено; объявления восстановлены"
       else
         tr m.locale "Stopped" "Остановлено"
-    update model (fun cur -> { cur with running = false; status_note = note })
+    update model (fun cur -> { ...cur; running = false; status_note = note })
 
 reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
   let m = Atom.current model
-  update model (fun cur -> { cur with running = true })
+  update model (fun cur -> { ...cur; running = true })
   let err =
     try
       reset_engine ()
@@ -294,7 +294,7 @@ let reset_session model =
     | JsError e -> e.message
   set_editor_text ""
   update model (fun cur -> {
-    cur with
+    ...cur;
     cells = []
     next_id = 1
     pending = ""
@@ -316,7 +316,7 @@ switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit
 let switch_backend model target =
   let m = Atom.current model
   let name = backend_name target
-  update model (fun cur -> { cur with running = true; status_note = "" })
+  update model (fun cur -> { ...cur; running = true; status_note = "" })
   let report_out =
     try
       let res = switch_engine name
@@ -339,9 +339,9 @@ let switch_backend model target =
         else
           ""
       let msg = base ++ restored_note ++ lost_note
-      update model (fun cur -> { cur with backend = target; status_note = msg })
+      update model (fun cur -> { ...cur; backend = target; status_note = msg })
       info_output "info" msg
     with
     | JsError err -> info_output "fault" err.message
   append_cell model (":backend " ++ name) report_out
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })

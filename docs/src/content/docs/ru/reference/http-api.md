@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: b62d223260dd122f
+source_hash: 9e7411440d93cf4b
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -263,11 +263,11 @@ let server = HttpApi.listen options api { users = { get_user = find_user } }
 # import App.Notes exposing (api, handlers, options)
 #
 # let example = task {
-let files = Http.StaticServer.route { Http.StaticServer.static_options "dist" with spa = true } ""
+let files = Http.StaticServer.route { ...Http.StaticServer.static_options "dist"; spa = true } ""
 # app : Http.Middleware.Handler {Async} {Http.ServerError.HttpServerError}
 let app =
   Http.Middleware.cors
-    { Http.Middleware.cors_options with allowedOrigins = ["http://localhost:5173"] }
+    { ...Http.Middleware.cors_options; allowedOrigins = ["http://localhost:5173"] }
     (Http.Router.router Http.Router.config [HttpApi.route "/api/*" api handlers, files])
 let server = Http.Server.serve options app
 # ()

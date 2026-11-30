@@ -13,7 +13,7 @@ let rewrite text =
   let json = Result.bind (Codec.decode_result (Codec.json Profile.schema)) (Json.parse text)
   Result.bind
     (fun profile ->
-      let updated = { profile with tags = profile.tags ++ ["verified"] }
+      let updated = { ...profile; tags = profile.tags ++ ["verified"] }
       Result.map Json.stringify (Codec.encode_result (Codec.json Profile.schema) updated)
     )
     json
