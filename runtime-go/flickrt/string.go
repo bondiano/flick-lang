@@ -60,8 +60,7 @@ func fromUnits(units []uint16) string {
 }
 
 // Length is the number of UTF-16 code units of a string.
-func Length(v Value) Value {
-	s := v.(string)
+func Length(s string) int32 {
 	n := int32(0)
 	for i := 0; i < len(s); i++ {
 		switch b := s[i]; {
@@ -229,18 +228,18 @@ func position(i int32, n int, fromEnd bool) int {
 }
 
 // Slice is JS `s.slice(start, end)`.
-func Slice(start, end, v Value) Value {
-	if s := v.(string); ascii(s) {
-		from := position(start.(int32), len(s), true)
-		to := position(end.(int32), len(s), true)
+func Slice(start, end int32, s string) string {
+	if ascii(s) {
+		from := position(start, len(s), true)
+		to := position(end, len(s), true)
 		if from >= to {
 			return ""
 		}
 		return s[from:to]
 	}
-	units := utf16Units(v.(string))
-	from := position(start.(int32), len(units), true)
-	to := position(end.(int32), len(units), true)
+	units := utf16Units(s)
+	from := position(start, len(units), true)
+	to := position(end, len(units), true)
 	if from >= to {
 		return ""
 	}
@@ -249,18 +248,18 @@ func Slice(start, end, v Value) Value {
 
 // Substring is JS `s.substring(start, end)`: negative is 0, and the bounds
 // are swapped when out of order.
-func Substring(start, end, v Value) Value {
-	if s := v.(string); ascii(s) {
-		from := position(start.(int32), len(s), false)
-		to := position(end.(int32), len(s), false)
+func Substring(start, end int32, s string) string {
+	if ascii(s) {
+		from := position(start, len(s), false)
+		to := position(end, len(s), false)
 		if from > to {
 			from, to = to, from
 		}
 		return s[from:to]
 	}
-	units := utf16Units(v.(string))
-	from := position(start.(int32), len(units), false)
-	to := position(end.(int32), len(units), false)
+	units := utf16Units(s)
+	from := position(start, len(units), false)
+	to := position(end, len(units), false)
 	if from > to {
 		from, to = to, from
 	}
@@ -268,17 +267,16 @@ func Substring(start, end, v Value) Value {
 }
 
 // CharCodeAt is the code unit at `i`, if any.
-func CharCodeAt(i, v Value) Value {
-	s := v.(string)
-	k := int(i.(int32))
+func CharCodeAt(i int32, s string) Opt[int32] {
+	k := int(i)
 	if k < 0 {
-		return None
+		return Opt[int32]{}
 	}
 	// walks to the unit without a copy of the string in UTF-16
 	for n := 0; len(s) > 0; {
 		if s[0] < 0x80 {
 			if n == k {
-				return Some(int32(s[0]))
+				return Opt[int32]{Val: int32(s[0]), Ok: true}
 			}
 			n, s = n+1, s[1:]
 			continue
@@ -287,109 +285,107 @@ func CharCodeAt(i, v Value) Value {
 		s = s[size:]
 		if r < 0x10000 {
 			if n == k {
-				return Some(int32(r))
+				return Opt[int32]{Val: int32(r), Ok: true}
 			}
 			n++
 			continue
 		}
 		r -= 0x10000
 		if n == k {
-			return Some(int32(0xD800 + (r >> 10)))
+			return Opt[int32]{Val: int32(0xD800 + (r >> 10)), Ok: true}
 		}
 		if n+1 == k {
-			return Some(int32(0xDC00 + r&0x3FF))
+			return Opt[int32]{Val: int32(0xDC00 + r&0x3FF), Ok: true}
 		}
 		n += 2
 	}
-	return None
+	return Opt[int32]{}
 }
 
 // CharAt is the one-unit string at `i`, if any.
-func CharAt(i, v Value) Value {
-	if s := v.(string); ascii(s) {
-		if k := int(i.(int32)); k >= 0 && k < len(s) {
-			return Some(s[k : k+1])
+func CharAt(i int32, s string) Opt[string] {
+	if ascii(s) {
+		if k := int(i); k >= 0 && k < len(s) {
+			return Opt[string]{Val: s[k : k+1], Ok: true}
 		}
-		return None
+		return Opt[string]{}
 	}
-	units := utf16Units(v.(string))
-	k := int(i.(int32))
+	units := utf16Units(s)
+	k := int(i)
 	if k < 0 || k >= len(units) {
-		return None
+		return Opt[string]{}
 	}
-	return Some(fromUnits(units[k : k+1]))
+	return Opt[string]{Val: fromUnits(units[k : k+1]), Ok: true}
 }
 
 // StringAt is the one-unit string at `i`, negative counting from the end.
-func StringAt(i, v Value) Value {
-	if s := v.(string); ascii(s) {
-		k := int(i.(int32))
+func StringAt(i int32, s string) Opt[string] {
+	if ascii(s) {
+		k := int(i)
 		if k < 0 {
 			k += len(s)
 		}
 		if k < 0 || k >= len(s) {
-			return None
+			return Opt[string]{}
 		}
-		return Some(s[k : k+1])
+		return Opt[string]{Val: s[k : k+1], Ok: true}
 	}
-	units := utf16Units(v.(string))
-	k := int(i.(int32))
+	units := utf16Units(s)
+	k := int(i)
 	if k < 0 {
 		k += len(units)
 	}
 	if k < 0 || k >= len(units) {
-		return None
+		return Opt[string]{}
 	}
-	return Some(fromUnits(units[k : k+1]))
+	return Opt[string]{Val: fromUnits(units[k : k+1]), Ok: true}
 }
 
 // CodePointAt is the code point starting at unit `i`, if any.
-func CodePointAt(i, v Value) Value {
-	if s := v.(string); ascii(s) {
-		if k := int(i.(int32)); k >= 0 && k < len(s) {
-			return Some(int32(s[k]))
+func CodePointAt(i int32, s string) Opt[int32] {
+	if ascii(s) {
+		if k := int(i); k >= 0 && k < len(s) {
+			return Opt[int32]{Val: int32(s[k]), Ok: true}
 		}
-		return None
+		return Opt[int32]{}
 	}
-	units := utf16Units(v.(string))
-	k := int(i.(int32))
+	units := utf16Units(s)
+	k := int(i)
 	if k < 0 || k >= len(units) {
-		return None
+		return Opt[int32]{}
 	}
 	u := rune(units[k])
 	if u >= 0xD800 && u <= 0xDBFF && k+1 < len(units) && units[k+1] >= 0xDC00 && units[k+1] <= 0xDFFF {
 		u = 0x10000 + (u-0xD800)<<10 + rune(units[k+1]) - 0xDC00
 	}
-	return Some(int32(u))
+	return Opt[int32]{Val: int32(u), Ok: true}
 }
 
 // indexUnits is the unit index of the byte offset `b` of `s`.
-func indexUnits(s string, b int) int32 { return Length(s[:b]).(int32) }
+func indexUnits(s string, b int) int32 { return Length(s[:b]) }
 
 // IndexOf is the unit position of the first `part` in `s`, if any.
-func IndexOf(part, v Value) Value {
-	s, p := v.(string), part.(string)
+func IndexOf(p, s string) Opt[int32] {
 	if lone(p) {
 		return unitIndex(s, p, false)
 	}
 	b := strings.Index(s, p)
 	if b < 0 {
-		return None
+		return Opt[int32]{}
 	}
-	return Some(indexUnits(s, b))
+	return Opt[int32]{Val: indexUnits(s, b), Ok: true}
 }
 
 // LastIndexOf is the unit position of the last `part` in `s`, if any.
-func LastIndexOf(part, v Value) Value {
-	s, p := v.(string), part.(string)
+func LastIndexOf(p, s string) Opt[int32] {
 	if lone(p) {
 		return unitIndex(s, p, true)
 	}
 	b := strings.LastIndex(s, p)
 	if b < 0 {
-		return None
+		return Opt[int32]{}
 	}
-	return Some(indexUnits(s, b))
+	return Opt[int32]{Val: indexUnits(s, b), Ok: true}
 }
 
 // lone is whether `s` holds a lone surrogate: its WTF-8 bytes are not in
@@ -421,11 +417,11 @@ func unitIndexOf(units, want []uint16, last bool) int {
 
 // unitIndex is the unit position of the first, or with `last` the last,
 // `part` in `s`, comparing UTF-16 code units.
-func unitIndex(s, part string, last bool) Value {
+func unitIndex(s, part string, last bool) Opt[int32] {
 	if k := unitIndexOf(utf16Units(s), utf16Units(part), last); k >= 0 {
-		return Some(int32(k))
+		return Opt[int32]{Val: int32(k), Ok: true}
 	}
-	return None
+	return Opt[int32]{}
 }
 
 // Chars is the code points of a string, each a string.
@@ -438,8 +434,7 @@ var asciiChars = func() (chars [128]Value) {
 	return chars
 }()
 
-func Chars(v Value) Value {
-	s := v.(string)
+func Chars(s string) Value {
 	count := 0
 	for i := 0; i < len(s); i++ {
 		if s[i]&0xC0 != 0x80 {

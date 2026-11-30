@@ -20,13 +20,13 @@ flickBase64UrlDecode CryptoBase64UrlDecode
 
 [flick:rt]
 bytesEmpty BytesEmpty
-bytesLength BytesLength
-bytesGet BytesGet
+bytesLength BytesLength(flickrt.Value) int32
+bytesGet BytesGet(int32, flickrt.Value) flickrt.Opt[int32]
 bytesSlice BytesSlice
 bytesFromList BytesFromList
 bytesToList BytesToList
 bytesEncodeUtf8 BytesEncodeUtf8
-bytesDecodeUtf8 BytesDecodeUtf8
+bytesDecodeUtf8 BytesDecodeUtf8(flickrt.Value) flickrt.Opt[string]
 bytesEncodeBase64Url BytesEncodeBase64URL
 bytesDecodeBase64Url BytesDecodeBase64URL
 bytesEqualConstantTime BytesEqualConstantTime

@@ -5,36 +5,27 @@
 
 use std::collections::HashMap;
 
+use flick_backend_support::Known;
 use flick_backend_support::opt::eval::NativePrimitive;
 use flick_pretty::{Document, Documentable, docvec};
 
-use super::arith::Native;
-use super::go_type::GoType;
+use super::foreign_sig::{
+    ParsedSig, check_foreign_sig, expected_primitive_binding, parse_typed_sig,
+};
+use super::go_type::{GoType, TypeDecls};
 use super::layout::{call, closure, list, signature, single, typed_signature};
 use super::shape::Types;
 use super::{Gen, names};
 use flick_ir::Span;
 use flick_ir::{Binding as IrBinding, Foreign, ForeignMode};
 
-/// What a table says of a Go function written `Name(float64, int32) bool`:
-/// its name, and the Go types it takes and gives where a binding without
-/// them takes and gives values.
-fn typed(go: &str) -> (&str, Types) {
-    let Some((name, rest)) = go.split_once('(') else {
-        return (go, Types::default());
-    };
-    let (params, result) = rest
-        .split_once(')')
-        .expect("the result after the parameters");
-    let native = |ty: &str| Some(Native::named(ty.trim()).expect("a Go type of a scalar"));
-    let params: Vec<Option<Native>> = params.split(',').map(native).collect();
-    (name, Types::of_natives(native(result), &params))
-}
-
 /// The Go functions of `flickrt` that the tables of the implicit packages
 /// bind JS exports to, and the Go types each takes and gives.
-struct Binding {
+pub(super) struct Binding {
+    pub(super) entry: String,
+    pub(super) raw_sig: String,
     target: String,
+    pub(super) sig: Option<ParsedSig>,
     types: Types,
     /// An opt-in Go function returning the remaining Flick stages as Fn.
     stages: Option<usize>,
@@ -45,8 +36,9 @@ pub struct Bindings(HashMap<(String, String), Binding>);
 impl Bindings {
     /// The tables `texts`, by area: under `[module]` (or `[global Module]`
     /// for a JS global, which may mean different things for different
-    /// types), an export (or binding name) and its function of `flickrt`.
-    /// `*` passes Fiber first; `@N` keeps N stages and returns Fn for the rest.
+    /// types), an export (or `Module.binding` override) and its function of
+    /// `flickrt`. `*` passes Fiber first; `@N` keeps N stages and returns Fn
+    /// for the rest.
     pub fn parse<'t>(texts: impl IntoIterator<Item = &'t str>) -> Bindings {
         let mut out = HashMap::new();
         for text in texts {
@@ -59,22 +51,32 @@ impl Bindings {
                     module = section;
                     continue;
                 }
-                let (export, go) = line.split_once(' ').expect("an export and a Go function");
-                let (go, stages) = match go.rsplit_once('@') {
+                let (export, raw_go) = line.split_once(' ').expect("an export and a Go function");
+                let (go, stages) = match raw_go.rsplit_once('@') {
                     Some((go, count)) => {
                         (go, Some(count.parse::<usize>().expect("a staged Go arity")))
                     }
-                    None => (go, None),
+                    None => (raw_go, None),
                 };
-                let (go, types) = typed(go);
+                let (go, sig, types) = parse_typed_sig(go);
                 let go = match go.strip_prefix('*') {
                     Some(go) => format!("*flickrt.{go}"),
                     None => format!("flickrt.{go}"),
                 };
+                let key = if !module.starts_with("global ")
+                    && let Some((qual_mod, binding_name)) = export.rsplit_once('.')
+                {
+                    (format!("{module} {qual_mod}"), binding_name.to_owned())
+                } else {
+                    (module.to_owned(), export.to_owned())
+                };
                 let earlier = out.insert(
-                    (module.to_owned(), export.to_owned()),
+                    key,
                     Binding {
+                        entry: format!("[{module}] {export}"),
+                        raw_sig: raw_go.to_owned(),
                         target: go,
+                        sig,
                         types,
                         stages,
                     },
@@ -115,14 +117,22 @@ impl Bindings {
         from: Option<&str>,
         export: &str,
     ) -> Option<&Binding> {
-        let key = match from {
-            Some(from) => (from.to_owned(), export.to_owned()),
-            None => (format!("global {module}"), name.to_owned()),
-        };
-        self.0.get(&key)
+        if let Some(from) = from {
+            if let Some(specific) = self.0.get(&(format!("{from} {module}"), name.to_owned())) {
+                return Some(specific);
+            }
+            self.0.get(&(from.to_owned(), export.to_owned()))
+        } else {
+            self.0.get(&(format!("global {module}"), name.to_owned()))
+        }
     }
 
-    fn binding_of(&self, module: &str, name: &str, binding: &IrBinding) -> Option<&Binding> {
+    pub(super) fn binding_of(
+        &self,
+        module: &str,
+        name: &str,
+        binding: &IrBinding,
+    ) -> Option<&Binding> {
         match binding {
             IrBinding::Module { from, name: export } => {
                 self.binding(module, name, Some(from), export)
@@ -130,6 +140,33 @@ impl Bindings {
             IrBinding::Global { name: export } => self.binding(module, name, None, export),
             IrBinding::Inline(_) => None,
         }
+    }
+
+    /// Whether `f` of `module` resolves to an entry with an explicit typed Go signature.
+    pub fn has_typed_sig(&self, module: &str, f: &Foreign) -> bool {
+        self.binding_of(
+            module,
+            f.source_name.as_deref().unwrap_or(&f.name),
+            &f.binding,
+        )
+        .is_some_and(|b| b.sig.is_some())
+    }
+
+    /// Validates `f`'s resolved typed Go signature (if any) against its Flick `IrType`.
+    pub(super) fn validate_foreign(
+        &self,
+        lang: &Known,
+        decls: &TypeDecls,
+        module: &str,
+        f: &Foreign,
+    ) -> Option<String> {
+        let bound = self.binding_of(
+            module,
+            f.source_name.as_deref().unwrap_or(&f.name),
+            &f.binding,
+        )?;
+        let _ = bound.sig.as_ref()?;
+        check_foreign_sig(lang, decls, self, module, f, bound).err()
     }
 
     /// The stages the Go function takes. Most bindings flatten all stages;
@@ -157,16 +194,7 @@ impl Bindings {
     /// Validates that `f` of `module` resolves in this Go binding table to the
     /// exact audited `flickrt` implementation and ABI expected for `prim`.
     pub fn allows_primitive(&self, module: &str, f: &Foreign, prim: NativePrimitive) -> bool {
-        let expected_target = match prim {
-            NativePrimitive::IntParse => "flickrt.IntParse",
-            NativePrimitive::StringLength => "flickrt.Length",
-            NativePrimitive::StringSlice => "flickrt.Slice",
-            NativePrimitive::StringStartsWith => "flickrt.StartsWith",
-            NativePrimitive::StringContains => "flickrt.Includes",
-            NativePrimitive::StringEndsWith => "flickrt.EndsWith",
-            NativePrimitive::ListLength => "flickrt.ListLength",
-            NativePrimitive::ListGet => "flickrt.ListGet",
-        };
+        let (expected_target, expected_types) = expected_primitive_binding(prim);
         let Some(binding) = self.binding_of(
             module,
             f.source_name.as_deref().unwrap_or(&f.name),
@@ -175,7 +203,7 @@ impl Bindings {
             return false;
         };
         binding.target == expected_target
-            && binding.types == Types::default()
+            && binding.types == expected_types
             && self.parameters(module, f) == prim.arity()
     }
 }

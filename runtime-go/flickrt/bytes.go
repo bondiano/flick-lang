@@ -12,15 +12,15 @@ type packedBytes string
 
 var BytesEmpty Value = packedBytes("")
 
-func BytesLength(bytes Value) Value { return int32(len(bytes.(packedBytes))) }
+func BytesLength(bytes Value) int32 { return int32(len(bytes.(packedBytes))) }
 
-func BytesGet(index, bytes Value) Value {
+func BytesGet(index int32, bytes Value) Opt[int32] {
 	data := bytes.(packedBytes)
-	i := int(index.(int32))
+	i := int(index)
 	if i < 0 || i >= len(data) {
-		return None
+		return Opt[int32]{}
 	}
-	return Some(int32(data[i]))
+	return Opt[int32]{Val: int32(data[i]), Ok: true}
 }
 
 func BytesSlice(start, end, bytes Value) Value {
@@ -53,12 +53,12 @@ func BytesToList(bytes Value) Value { return byteList([]byte(bytes.(packedBytes)
 
 func BytesEncodeUtf8(text Value) Value { return packedBytes(wellFormed(text.(string))) }
 
-func BytesDecodeUtf8(bytes Value) Value {
+func BytesDecodeUtf8(bytes Value) Opt[string] {
 	text := string(bytes.(packedBytes))
 	if !utf8.ValidString(text) {
-		return None
+		return Opt[string]{}
 	}
-	return Some(text)
+	return Opt[string]{Val: text, Ok: true}
 }
 
 func BytesEncodeBase64URL(bytes Value) Value {

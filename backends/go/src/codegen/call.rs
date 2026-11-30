@@ -2,7 +2,7 @@
 //! arguments is a direct Go call; any other application goes through the
 //! curried value.
 
-use std::iter;
+use std::{iter, mem};
 
 use flick_pretty::Document;
 
@@ -12,6 +12,7 @@ use super::closures::{Call, at_once, callee, curried, quiet, returning};
 use super::expr::enum_literal;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, closure};
+use super::opt_builtin::OptBuiltin;
 use super::shape::Types;
 use super::{Gen, Shape, names, own};
 use flick_ir::{Constructor, Expr, ExprKind, IrType, Rep, Stage, operation_arity};
@@ -19,7 +20,7 @@ use flick_ir::{Constructor, Expr, ExprKind, IrType, Rep, Stage, operation_arity}
 impl<'a> Gen<'a> {
     /// Builds a value of the constructor `c` from its fields, holding the
     /// dictionaries `held` after them.
-    fn construct(&mut self, c: &Constructor, held: Vec<Document<'a>>) -> Call<'a> {
+    pub(super) fn construct(&mut self, c: &Constructor, held: Vec<Document<'a>>) -> Call<'a> {
         let a = self.a;
         let tag = a.alloc_str(&names::string(&self.tag(c)));
         match &c.rep {
@@ -166,9 +167,24 @@ struct AppTarget<'a> {
     typed_con: Option<(&'a str, Vec<Option<GoType>>)>,
     scalar_method: Option<super::typed::ScalarMethod>,
     adt_method: Option<AdtMethod>,
+    opt_builtin: Option<OptBuiltin>,
 }
 
 impl<'a> AppTarget<'a> {
+    fn base(make: Call<'a>, arity: usize) -> Self {
+        Self {
+            make,
+            given: Vec::new(),
+            arity,
+            effects: 0,
+            adt_con: None,
+            typed_con: None,
+            scalar_method: None,
+            adt_method: None,
+            opt_builtin: None,
+        }
+    }
+
     fn arg_want(
         &self,
         typed: Option<&(&'a str, Types, usize)>,
@@ -186,6 +202,8 @@ impl<'a> AppTarget<'a> {
             (index < m.arity()).then_some(GoType::Scalar(m.scalar()))
         } else if let Some(m) = &self.adt_method {
             (index < m.arity()).then(|| GoType::Adt(m.shape().clone()))
+        } else if let Some(ob) = &self.opt_builtin {
+            ob.arg_want(index)
         } else if let Some((_, types, params)) = typed {
             (index < *params)
                 .then(|| types.param(index).cloned())
@@ -197,64 +215,32 @@ impl<'a> AppTarget<'a> {
 }
 
 impl<'a> Gen<'a> {
-    fn con_target(
-        &mut self,
-        c: &Constructor,
-        total_args: usize,
-        e_ty: Option<&IrType>,
-        want: Want<'_>,
-    ) -> AppTarget<'a> {
-        if c.arity == total_args
-            && let Some((shape, vi)) = self.adt_con_target(c, e_ty, want)
-        {
-            return AppTarget {
-                make: Box::new(|_, _: &[Code<'a>]| unreachable!("full by-value ADT constructor")),
-                given: Vec::new(),
-                arity: c.arity,
-                effects: 0,
-                adt_con: Some((shape, vi)),
-                typed_con: None,
-                scalar_method: None,
-                adt_method: None,
-            };
-        }
-        let a = self.a;
-        let typed_con = match self.own_type(c) {
-            Some((ty, own::Held::Fields(slots))) if slots.iter().any(Option::is_some) => Some((
-                a.alloc_str(&own::make(&ty)),
-                slots.into_iter().map(|s| s.map(GoType::Scalar)).collect(),
-            )),
-            Some((ty, own::Held::Record(shape))) => Some((
-                a.alloc_str(&own::make(&ty)),
-                vec![Some(GoType::Record(shape))],
-            )),
-            _ => None,
-        };
-        AppTarget {
-            make: self.construct(c, Vec::new()),
-            given: Vec::new(),
-            arity: c.arity,
-            effects: 0,
-            adt_con: None,
-            typed_con,
-            scalar_method: None,
-            adt_method: None,
-        }
-    }
-
+    #[allow(clippy::too_many_arguments)]
     fn app_target(
         &mut self,
         head: &Expr,
         total_args: usize,
         first_arg: Option<&Expr>,
         first_ty: Option<&GoType>,
+        opt_builtin: Option<OptBuiltin>,
         e_ty: Option<&IrType>,
         want: Want<'_>,
     ) -> AppTarget<'a> {
         if let ExprKind::Con(c) = &head.kind {
-            return self.con_target(c, total_args, e_ty, want);
+            let resolved = self.resolve_con_target(c, total_args, e_ty, want);
+            let mut t = AppTarget::base(resolved.make, c.arity);
+            t.adt_con = resolved.adt_con;
+            t.typed_con = resolved.typed_con;
+            return t;
         }
-        let mut scalar_method = None;
+        if let Some(ob) = opt_builtin {
+            let mut t = AppTarget::base(
+                Box::new(|_, _: &[Code<'a>]| unreachable!("full Option builtin call")),
+                ob.arity(),
+            );
+            t.opt_builtin = Some(ob);
+            return t;
+        }
         let mut adt_method = None;
         let (make, given, arity, effects): (Call<'a>, Vec<Code<'a>>, usize, u64) = match &head.kind
         {
@@ -299,41 +285,8 @@ impl<'a> Gen<'a> {
                     self.direct(module, name, dicts)
                 }
             }
-            ExprKind::Method { .. }
-                if self
-                    .scalar_method_head(head)
-                    .is_some_and(|m| total_args >= m.arity()) =>
-            {
-                let m = self.scalar_method_head(head).expect("tested by the guard");
-                scalar_method = Some(m);
-                (
-                    Box::new(|_, _: &[Code<'a>]| unreachable!("full scalar method call")),
-                    Vec::new(),
-                    m.arity(),
-                    0,
-                )
-            }
-            ExprKind::Method { .. }
-                if self
-                    .adt_method_head(head, first_arg, first_ty)
-                    .is_some_and(|m| total_args >= m.arity()) =>
-            {
-                let m = self
-                    .adt_method_head(head, first_arg, first_ty)
-                    .expect("tested by the guard");
-                let arity = m.arity();
-                adt_method = Some(m);
-                (
-                    Box::new(|_, _: &[Code<'a>]| unreachable!("full ADT derived method call")),
-                    Vec::new(),
-                    arity,
-                    0,
-                )
-            }
-            ExprKind::Method { dict, name, .. } if self.direct_method(dict, name).is_some() => {
-                let (module, name) = self.direct_method(dict, name).expect("tested by the guard");
-                let dicts = self.context_dicts(dict);
-                self.direct(&module, &name, dicts)
+            ExprKind::Method { dict, name, .. } => {
+                return self.method_app_target(head, dict, name, total_args, first_arg, first_ty);
             }
             _ => {
                 let f = self.expr(head);
@@ -341,16 +294,53 @@ impl<'a> Gen<'a> {
                 (Box::new(move |_, _: &[Code<'a>]| f), Vec::new(), 0, 0)
             }
         };
-        AppTarget {
-            make,
-            given,
-            arity,
-            effects,
-            adt_con: None,
-            typed_con: None,
-            scalar_method,
-            adt_method,
+        let mut t = AppTarget::base(make, arity);
+        t.given = given;
+        t.effects = effects;
+        t.adt_method = adt_method;
+        t
+    }
+
+    fn method_app_target(
+        &mut self,
+        head: &Expr,
+        dict: &flick_ir::Dict,
+        name: &str,
+        total_args: usize,
+        first_arg: Option<&Expr>,
+        first_ty: Option<&GoType>,
+    ) -> AppTarget<'a> {
+        if let Some(m) = self.scalar_method_head(head)
+            && total_args >= m.arity()
+        {
+            let mut t = AppTarget::base(
+                Box::new(|_, _: &[Code<'a>]| unreachable!("full scalar method call")),
+                m.arity(),
+            );
+            t.scalar_method = Some(m);
+            return t;
         }
+        if let Some(m) = self.adt_method_head(head, first_arg, first_ty)
+            && total_args >= m.arity()
+        {
+            let mut t = AppTarget::base(
+                Box::new(|_, _: &[Code<'a>]| unreachable!("full ADT derived method call")),
+                m.arity(),
+            );
+            t.adt_method = Some(m);
+            return t;
+        }
+        if let Some((module, method_name)) = self.direct_method(dict, name) {
+            let dicts = self.context_dicts(dict);
+            let (make, given, arity, effects) = self.direct(&module, &method_name, dicts);
+            let mut t = AppTarget::base(make, arity);
+            t.given = given;
+            t.effects = effects;
+            return t;
+        }
+        let f = self.expr(head);
+        let f = self.spill(f);
+        AppTarget::base(Box::new(move |_, _: &[Code<'a>]| f), 0)
     }
 
     /// An application, or a constructor: a known function of all its
@@ -363,6 +353,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let mut head = e;
         let mut first = None;
+        let mut piped_expr = None;
         if let ExprKind::App {
             func,
             arg,
@@ -373,6 +364,7 @@ impl<'a> Gen<'a> {
             let first_want = self.piped_arg_want(func, arg, e.ty.as_deref(), want);
             let v = self.eval(arg, Want::of(first_want.as_ref()));
             first = Some((self.spill_typed(v), *stage));
+            piped_expr = Some(arg.as_ref());
             head = func;
         }
         let (head, args) = head.spine();
@@ -383,7 +375,20 @@ impl<'a> Gen<'a> {
         } else {
             None
         };
-        let target = self.app_target(head, total_args, first_arg, first_ty, e.ty.as_deref(), want);
+        let opt_builtin = self.opt_builtin_head(head, total_args, |idx| {
+            args.get(idx)
+                .map(|(a, _)| *a)
+                .or_else(|| (idx == args.len()).then_some(piped_expr?))
+        });
+        let mut target = self.app_target(
+            head,
+            total_args,
+            first_arg,
+            first_ty,
+            opt_builtin,
+            e.ty.as_deref(),
+            want,
+        );
         let typed = self.typed_head(head).filter(|(_, types, _)| types.any());
         let exprs: Vec<&Expr> = args.iter().map(|(arg, _)| *arg).collect();
         let wants: Vec<Option<GoType>> = (0..exprs.len())
@@ -425,27 +430,11 @@ impl<'a> Gen<'a> {
         }
         let rest = values.split_off(target.arity);
         let quiet = quiet.split_off(target.arity.min(quiet.len()));
-        let all: Vec<Code<'a>> = target
-            .given
+        let all: Vec<Code<'a>> = mem::take(&mut target.given)
             .into_iter()
             .chain(values.into_iter().map(|(v, _)| v))
             .collect();
-        let v = if let Some((shape, vi)) = target.adt_con {
-            self.adt_con_call(&shape, vi, &all)
-        } else if let Some((make, _)) = target.typed_con {
-            self.typed_con_call(make, &all)
-        } else if let Some(method) = target.scalar_method {
-            self.scalar_method_call(method, &all)
-        } else if let Some(method) = target.adt_method {
-            self.adt_method_call(&method, &all)
-        } else if let Some(typed) = typed {
-            self.typed_call(typed, &all, &exprs, e)
-        } else {
-            Typed {
-                code: (target.make)(self.context.unwrap_or("nil"), &all),
-                ty: None,
-            }
-        };
+        let v = self.dispatch_saturated_call(target, typed, &all, &exprs, e);
         if rest.is_empty() {
             v
         } else {
@@ -457,54 +446,37 @@ impl<'a> Gen<'a> {
         }
     }
 
+    fn dispatch_saturated_call(
+        &mut self,
+        target: AppTarget<'a>,
+        typed: Option<(&'a str, Types, usize)>,
+        all: &[Code<'a>],
+        exprs: &[&Expr],
+        e: &Expr,
+    ) -> Typed<'a> {
+        if let Some((shape, vi)) = target.adt_con {
+            self.adt_con_call(&shape, vi, all)
+        } else if let Some((make, _)) = target.typed_con {
+            self.typed_con_call(make, all)
+        } else if let Some(method) = target.scalar_method {
+            self.scalar_method_call(method, all)
+        } else if let Some(method) = target.adt_method {
+            self.adt_method_call(&method, all)
+        } else if let Some(ob) = target.opt_builtin {
+            self.opt_builtin_call(&ob, all)
+        } else if let Some(typed) = typed {
+            self.typed_call(typed, all, exprs, e)
+        } else {
+            Typed {
+                code: (target.make)(self.context.unwrap_or("nil"), all),
+                ty: None,
+            }
+        }
+    }
+
     /// The task `task` run in the fiber in scope.
     pub(super) fn run(&self, task: Code<'a>) -> Code<'a> {
         let fb = self.fiber.expect("effects run where a fiber is in scope");
         Code::call(call(self.a, "flickrt.Run", [self.a.text(fb), task.doc]))
-    }
-
-    /// How a known function of `module` is called with `dicts` dictionaries
-    /// and all its arguments, when that is a call of its Go function: how
-    /// many parameters it takes, which run effects, and their Go types.
-    pub(super) fn direct_shape(
-        &self,
-        module: &str,
-        name: &str,
-        dicts: usize,
-    ) -> Option<(usize, u64, Types)> {
-        let shape = self.shape_of(module, name);
-        let effectful = shape.effectful();
-        match shape {
-            Shape::Func {
-                dicts: n,
-                params,
-                effects,
-                types,
-            } if n == dicts && params > 0 && (self.fiber.is_some() || !effectful) => {
-                Some((params, effects, types))
-            }
-            _ => None,
-        }
-    }
-
-    /// How to call a top-level value of `module`: its Go function, how many
-    /// parameters it takes after `dicts` and which run effects, or the
-    /// value to apply.
-    fn direct(
-        &mut self,
-        module: &str,
-        name: &str,
-        dicts: Vec<Code<'a>>,
-    ) -> (Call<'a>, Vec<Code<'a>>, usize, u64) {
-        self.reads(module);
-        if let Some((params, effects, types)) = self.direct_shape(module, name, dicts.len()) {
-            self.register_types(&types);
-            let f = names::func(module, name);
-            let make = callee(self.a, &f, dicts.len(), types);
-            (make, dicts, params, effects)
-        } else {
-            let f = self.global_value(module, name, dicts);
-            (Box::new(move |_, _: &[Code<'a>]| f), Vec::new(), 0, 0)
-        }
     }
 }

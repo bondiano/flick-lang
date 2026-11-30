@@ -133,7 +133,7 @@ hashSetFromSeq *HashSetFromSeq
 hashSetInsert *HashSetInsert
 hashSetRemove *HashSetRemove
 hashSetMember *HashSetMember
-hashSetSize HashSetSize
+hashSetSize HashSetSize(flickrt.Value) int32
 hashSetToList HashSetToList
 hashSetToSeq HashSetToSeq
 hashSetUnion *HashSetUnion
@@ -144,7 +144,7 @@ hashMapFromSeq *HashMapFromSeq
 hashMapInsert *HashMapInsert
 hashMapRemove *HashMapRemove
 hashMapGet *HashMapGet
-hashMapSize HashMapSize
+hashMapSize HashMapSize(flickrt.Value) int32
 hashMapToList HashMapToList
 hashMapToSeq HashMapToSeq
 hashMapUnion *HashMapUnion
@@ -195,11 +195,11 @@ listEquals *ListEquals
 listCompare *ListCompare
 listHash *ListHash
 listShow *ListShow
-stdoutLine StdoutLine
-stderrLine StderrLine
-stdoutWrite StdoutWrite
+stdoutLine StdoutLine(string) flickrt.Unit
+stderrLine StderrLine(string) flickrt.Unit
+stdoutWrite StdoutWrite(string) flickrt.Unit
 platformArgs PlatformArgs
-platformEnv PlatformEnv
+platformEnv PlatformEnv(string) flickrt.Opt[string]
 platformVars PlatformVars
 processSpawn *ChildProcessSpawn
 flickTodo Todo
@@ -216,7 +216,8 @@ lazyMake LazyMake
 lazyMakeLocal LazyMakeLocal
 lazyForce *LazyForce
 lazyDone LazyDone
-stringFromNumber StringFromNumber
+stringFromNumber ShowNumber(float64) string
+Int.to_string ShowInt(int32) string
 showInt64 ShowInt64(int64) string
 showUInt64 ShowUInt64(uint64) string
 toInt8 ToInt8
@@ -229,6 +230,16 @@ toUInt32 ToUInt32
 toUInt64 ToUInt64
 toFloat32 ToFloat32
 toFloat64 ToFloat64
+Float32.from_float Float64ToFloat32(float64) float32
+Float32.from_int Int32ToFloat32(int32) float32
+Float32.from_int64 Int64ToFloat32(int64) float32
+Float32.from_uint32 UInt32ToFloat32(uint32) float32
+Float32.from_uint64 UInt64ToFloat32(uint64) float32
+Int32.to_float32 Int32ToFloat32(int32) float32
+Instances.float32_to_float Float32ToFloat64(float32) float64
+Numeric.float32_to_float Float32ToFloat64(float32) float64
+Numeric.float32_from_int Int32ToFloat32(int32) float32
+Numeric.float32_from_float Float64ToFloat32(float64) float32
 toBigInt ToBigInt
 int64BitAnd Int64BitAnd(int64, int64) int64
 int64BitOr Int64BitOr(int64, int64) int64
@@ -237,15 +248,15 @@ int64BitNot Int64BitNot(int64) int64
 int64ShiftLeft Int64ShiftLeft(int64, int32) int64
 int64ShiftRight Int64ShiftRight(int64, int32) int64
 int64ShiftRightUnsigned Int64ShiftRightUnsigned(int64, int32) int64
-intParse IntParse
-intFromFloat IntFromFloat
+intParse IntParse(string) flickrt.Opt[int32]
+intFromFloat IntFromFloat(float64) flickrt.Opt[int32]
 intTruncate IntTruncate(float64) int32
 intAbs IntAbs(int32) int32
-intCheckedAdd IntCheckedAdd
-intCheckedSub IntCheckedSub
-intCheckedMul IntCheckedMul
-intCheckedDiv IntCheckedDiv
-intCheckedRem IntCheckedRem
+intCheckedAdd IntCheckedAdd(int32, int32) flickrt.Value
+intCheckedSub IntCheckedSub(int32, int32) flickrt.Value
+intCheckedMul IntCheckedMul(int32, int32) flickrt.Value
+intCheckedDiv IntCheckedDiv(int32, int32) flickrt.Value
+intCheckedRem IntCheckedRem(int32, int32) flickrt.Value
 intUnsafeDiv IntUnsafeDiv(int32, int32) int32
 intUnsafeRem IntUnsafeRem(int32, int32) int32
 bitAnd BitAnd(int32, int32) int32
@@ -269,31 +280,31 @@ listMap2 *ListMap2
 optionMap2 *OptionMap2
 resultMap2 *ResultMap2
 listFind *ListFind
-listFindIndex *ListFindIndex
-listAny *ListAny
-listAll *ListAll
+listFindIndex *ListFindIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
+listAny *ListAny(flickrt.Value, flickrt.Value) bool
+listAll *ListAll(flickrt.Value, flickrt.Value) bool
 listPartition *ListPartition
 listSortBy *ListSortBy
-listLength ListLength
-listGet ListGet
+listLength ListLength(flickrt.Value) int32
+listGet ListGet(int32, flickrt.Value) flickrt.Value
 listSet ListSet
 listSingleton ListSingleton
 listRepeat ListRepeat
-listRange ListRange
+listRange ListRange(int32, int32) flickrt.Value
 listInitialize *ListInitialize
 listReverse ListReverse
 listConcat ListConcatAll
-listTake ListTake
-listDrop ListDrop
-listSlice ListSlice
+listTake ListTake(int32, flickrt.Value) flickrt.Value
+listDrop ListDrop(int32, flickrt.Value) flickrt.Value
+listSlice ListSlice(int32, int32, flickrt.Value) flickrt.Value
 listZip ListZip
 listUnzip ListUnzip
-stringJoin StringJoin
-stringReplaceAll StringReplaceAll
-stringChars Chars
-stringToNumber StringToNumber
-stringLength Length
-stringTrim Trim
+stringJoin StringJoin(string, flickrt.Value) string
+stringReplaceAll StringReplaceAll(string, string, string) string
+stringChars Chars(string) flickrt.Value
+stringToNumber StringToNumber(string) flickrt.Opt[float64]
+stringLength Length(string) int32
+stringTrim Trim(string) string
 nonEmptyFromList NonEmptyFromList
 nonEmptyCons NonEmptyCons
 nonEmptyHead NonEmptyHead

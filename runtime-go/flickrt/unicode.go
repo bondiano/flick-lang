@@ -203,8 +203,7 @@ func runesString(rs []rune) string {
 }
 
 // Normalize is JS `s.normalize(form)` for the form a `NormalForm` names.
-func Normalize(form, s Value) Value {
-	text := s.(string)
+func Normalize(form Value, text string) string {
 	switch ConstructorName(form.(*Data).Tag) {
 	case "NFD":
 		return runesString(decomposeRunes(text, false))
@@ -279,25 +278,23 @@ func finalSigma(rs []rune, i int) ([]rune, bool) {
 
 // ToUpperCase and ToLowerCase are JS's full case mappings.
 // A string of ASCII has only its letters to map, each to one letter.
-func ToUpperCase(s Value) Value {
-	if text := s.(string); ascii(text) {
+func ToUpperCase(text string) string {
+	if ascii(text) {
 		return strings.ToUpper(text)
 	}
-	return mapCase(s.(string), unicodeData().upper, nil)
+	return mapCase(text, unicodeData().upper, nil)
 }
 
-func ToLowerCase(s Value) Value {
-	if text := s.(string); ascii(text) {
+func ToLowerCase(text string) string {
+	if ascii(text) {
 		return strings.ToLower(text)
 	}
-	return mapCase(s.(string), unicodeData().lower, finalSigma)
+	return mapCase(text, unicodeData().lower, finalSigma)
 }
 
 // Capitalize upper-cases the first code point; a leading lone surrogate stays unchanged.
-func Capitalize(s Value) Value { return mapFirst(s.(string), unicodeData().upper) }
-func Uncapitalize(s Value) Value {
-	return mapFirst(s.(string), unicodeData().lower)
-}
+func Capitalize(s string) string   { return mapFirst(s, unicodeData().upper) }
+func Uncapitalize(s string) string { return mapFirst(s, unicodeData().lower) }
 
 func mapFirst(s string, table map[rune][]rune) string {
 	if s == "" {

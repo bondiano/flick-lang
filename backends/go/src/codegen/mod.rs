@@ -31,6 +31,7 @@ mod foreign_pkg;
 mod foreign_pkg_abi;
 mod foreign_pkg_conv;
 mod foreign_pkg_spec;
+mod foreign_sig;
 mod generate;
 mod go_type;
 #[cfg(test)]
@@ -44,6 +45,7 @@ mod loops;
 mod main_file;
 pub(crate) mod names;
 mod once;
+mod opt_builtin;
 mod opt_repr;
 mod order;
 mod own;
@@ -198,6 +200,7 @@ fn compile<'a>(
             "the module `{module}` of a package is not available on the go target yet"
         )));
     }
+    foreign_sig::validate_typed_bindings(input, modules, decls, &mut diagnostics);
     let shapes = collect_shapes(input, modules, decls, &reached);
     let reached_items = reached
         .iter()

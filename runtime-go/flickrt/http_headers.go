@@ -12,7 +12,7 @@ var (
 	defaultRedactedName = []string{"authorization", "cookie", "set-cookie", "x-api-key"}
 )
 
-func lowerName(name Value) string { return ToLowerCase(name).(string) }
+func lowerName(name Value) string { return ToLowerCase(name.(string)) }
 
 func headersOf(v Value) *Record { return record(v) }
 
@@ -67,7 +67,7 @@ func HeadersRemoveMany(names, h Value) Value {
 // redacted is whether the header `name` is one of `names`, any case.
 func redacted(name string, names []string) bool {
 	for _, n := range names {
-		if ToLowerCase(n).(string) == name {
+		if ToLowerCase(n) == name {
 			return true
 		}
 	}

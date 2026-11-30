@@ -45,9 +45,13 @@ func TxHashMapClear(fb *Fiber, m Value) Value {
 	return txUpdate(fb, txMapOf(m), func(v Value) Value { return HashMapWith(hmap(v).w) })
 }
 
-func TxHashMapSize(fb *Fiber, m Value) Value { return txRead(fb, txMapOf(m), HashMapSize) }
+func TxHashMapSize(fb *Fiber, m Value) Value {
+	return txRead(fb, txMapOf(m), func(v Value) Value { return HashMapSize(v) })
+}
 
-func TxHashMapIsEmpty(fb *Fiber, m Value) Value { return txRead(fb, txMapOf(m), HashMapIsEmpty) }
+func TxHashMapIsEmpty(fb *Fiber, m Value) Value {
+	return txRead(fb, txMapOf(m), func(v Value) Value { return HashMapIsEmpty(v) })
+}
 
 func TxHashMapIsNonEmpty(fb *Fiber, m Value) Value {
 	return txRead(fb, txMapOf(m), func(v Value) Value { return hmap(v).size > 0 })
@@ -199,8 +203,12 @@ func TxHashSetHas(fb *Fiber, x, s Value) Value {
 	return txRead(fb, txSetOf(s), func(v Value) Value { return HashSetMember(fb, x, v) })
 }
 
-func TxHashSetSize(fb *Fiber, s Value) Value    { return txRead(fb, txSetOf(s), HashSetSize) }
-func TxHashSetIsEmpty(fb *Fiber, s Value) Value { return txRead(fb, txSetOf(s), HashSetIsEmpty) }
+func TxHashSetSize(fb *Fiber, s Value) Value {
+	return txRead(fb, txSetOf(s), func(v Value) Value { return HashSetSize(v) })
+}
+func TxHashSetIsEmpty(fb *Fiber, s Value) Value {
+	return txRead(fb, txSetOf(s), func(v Value) Value { return HashSetIsEmpty(v) })
+}
 
 func TxHashSetIsNonEmpty(fb *Fiber, s Value) Value {
 	return txRead(fb, txSetOf(s), func(v Value) Value { return set(v).size > 0 })

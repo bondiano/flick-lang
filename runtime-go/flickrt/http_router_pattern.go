@@ -173,7 +173,7 @@ func (p *routePattern) match(c routerConfig, value string, params []routeParam) 
 		if groups[i] >= 0 {
 			captured = value[groups[i]:groups[i+1]]
 		}
-		if Length(captured).(int32) > c.maxParam {
+		if Length(captured) > c.maxParam {
 			return nil, false
 		}
 		if name := i/2 - 1; name < len(p.names) {
@@ -199,7 +199,7 @@ func (p *routePattern) matchPlain(c routerConfig, value string, index, start int
 			return nil, false
 		}
 		captured := value[start : len(value)-len(separator)]
-		if Length(captured).(int32) > c.maxParam || !p.plainCapture(index, captured) {
+		if Length(captured) > c.maxParam || !p.plainCapture(index, captured) {
 			return nil, false
 		}
 		return append(params, routeParam{p.names[index], captured}), true
@@ -211,7 +211,7 @@ func (p *routePattern) matchPlain(c routerConfig, value string, index, start int
 		}
 		end += at
 		captured := value[start:end]
-		if Length(captured).(int32) > c.maxParam {
+		if Length(captured) > c.maxParam {
 			break
 		}
 		if p.plainCapture(index, captured) {

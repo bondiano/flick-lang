@@ -31,13 +31,13 @@ func lines(s string, keep bool) Value {
 	return out
 }
 
-func Lines(s Value) Value               { return lines(s.(string), false) }
-func LinesWithSeparators(s Value) Value { return lines(s.(string), true) }
+func Lines(s string) Value               { return lines(s, false) }
+func LinesWithSeparators(s string) Value { return lines(s, true) }
 
 // StripMarginWith drops, from each line, what comes before `margin` when
 // only spaces and control characters do.
-func StripMarginWith(margin, s Value) Value {
-	m := utf16Units(margin.(string))
+func StripMarginWith(margin, s string) string {
+	m := utf16Units(margin)
 	var out []uint16
 	for _, line := range List(LinesWithSeparators(s)) {
 		units := utf16Units(line.(string))
@@ -53,7 +53,7 @@ func StripMarginWith(margin, s Value) Value {
 	return fromUnits(out)
 }
 
-func StripMargin(s Value) Value { return StripMarginWith("|", s) }
+func StripMargin(s string) string { return StripMarginWith("|", s) }
 
 func unit(units []uint16, i int) string {
 	if i >= len(units) {
@@ -62,19 +62,19 @@ func unit(units []uint16, i int) string {
 	return fromUnits(units[i : i+1])
 }
 
-func snakeTo(s string, pascal bool) Value {
+func snakeTo(s string, pascal bool) string {
 	units := utf16Units(s)
 	if len(units) == 0 || len(units)%2 == 0 && strings.Trim(s, "_") == "" {
 		return ""
 	}
 	out := unit(units, 0)
 	if pascal {
-		out = ToUpperCase(out).(string)
+		out = ToUpperCase(out)
 	}
 	for i := 1; i < len(units); i++ {
 		if units[i] == '_' {
 			i++
-			out += ToUpperCase(unit(units, i)).(string)
+			out += ToUpperCase(unit(units, i))
 		} else {
 			out += unit(units, i)
 		}
@@ -82,19 +82,19 @@ func snakeTo(s string, pascal bool) Value {
 	return out
 }
 
-func SnakeToCamel(s Value) Value  { return snakeTo(s.(string), false) }
-func SnakeToPascal(s Value) Value { return snakeTo(s.(string), true) }
-func SnakeToKebab(s Value) Value  { return strings.ReplaceAll(s.(string), "_", "-") }
-func KebabToSnake(s Value) Value  { return strings.ReplaceAll(s.(string), "-", "_") }
+func SnakeToCamel(s string) string  { return snakeTo(s, false) }
+func SnakeToPascal(s string) string { return snakeTo(s, true) }
+func SnakeToKebab(s string) string  { return strings.ReplaceAll(s, "_", "-") }
+func KebabToSnake(s string) string  { return strings.ReplaceAll(s, "-", "_") }
 
 var upperLetter = lazyRegexp{pattern: `([A-Z])`}
 
-func CamelToSnake(s Value) Value {
-	return ToLowerCase(upperLetter.re().ReplaceAllString(s.(string), "_${1}"))
+func CamelToSnake(s string) string {
+	return ToLowerCase(upperLetter.re().ReplaceAllString(s, "_${1}"))
 }
 
-func PascalToSnake(s Value) Value {
-	units := utf16Units(s.(string))
+func PascalToSnake(s string) string {
+	units := utf16Units(s)
 	if len(units) == 0 {
 		return ""
 	}
@@ -113,7 +113,7 @@ var (
 
 // words is the words of an identifier, each transformed, joined by
 // `delimiter`.
-func words(s string, splits []lazyRegexp, delimiter string, transform func(w string, i int) string) Value {
+func words(s string, splits []lazyRegexp, delimiter string, transform func(w string, i int) string) string {
 	for i := range splits {
 		s = splits[i].re().ReplaceAllString(s, "${1}\x00${2}")
 	}
@@ -128,23 +128,23 @@ func words(s string, splits []lazyRegexp, delimiter string, transform func(w str
 	return strings.Join(parts, delimiter)
 }
 
-func lower(w string, _ int) string { return ToLowerCase(w).(string) }
-func upper(w string, _ int) string { return ToUpperCase(w).(string) }
+func lower(w string, _ int) string { return ToLowerCase(w) }
+func upper(w string, _ int) string { return ToUpperCase(w) }
 
 func pascalWord(w string, _ int) string {
 	units := utf16Units(w)
-	return ToUpperCase(unit(units, 0)).(string) + ToLowerCase(fromUnits(units[min(1, len(units)):])).(string)
+	return ToUpperCase(unit(units, 0)) + ToLowerCase(fromUnits(units[min(1, len(units)):]))
 }
 
-func NoCase(s Value) Value       { return words(s.(string), splitCase, " ", lower) }
-func KebabCase(s Value) Value    { return words(s.(string), splitCase, "-", lower) }
-func SnakeCase(s Value) Value    { return words(s.(string), splitCase, "_", lower) }
-func ConstantCase(s Value) Value { return words(s.(string), splitCase, "_", upper) }
-func PascalCase(s Value) Value   { return words(s.(string), splitCase, "", pascalWord) }
-func ConfigCase(s Value) Value   { return words(s.(string), splitCase[:2], "_", upper) }
+func NoCase(s string) string       { return words(s, splitCase, " ", lower) }
+func KebabCase(s string) string    { return words(s, splitCase, "-", lower) }
+func SnakeCase(s string) string    { return words(s, splitCase, "_", lower) }
+func ConstantCase(s string) string { return words(s, splitCase, "_", upper) }
+func PascalCase(s string) string   { return words(s, splitCase, "", pascalWord) }
+func ConfigCase(s string) string   { return words(s, splitCase[:2], "_", upper) }
 
-func CamelCase(s Value) Value {
-	return words(s.(string), splitCase, "", func(w string, i int) string {
+func CamelCase(s string) string {
+	return words(s, splitCase, "", func(w string, i int) string {
 		if i == 0 {
 			return lower(w, i)
 		}

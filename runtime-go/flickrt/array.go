@@ -21,14 +21,14 @@ func ArrayFindLast(fb *Fiber, f, xs Value) Value {
 	return None
 }
 
-func ArrayFindLastIndex(fb *Fiber, f, xs Value) Value {
+func ArrayFindLastIndex(fb *Fiber, f, xs Value) Opt[int32] {
 	in := List(xs)
 	for i := len(in) - 1; i >= 0; i-- {
 		if pred(fb, f, in[i]) {
-			return Some(int32(i))
+			return Opt[int32]{Val: int32(i), Ok: true}
 		}
 	}
-	return None
+	return Opt[int32]{}
 }
 
 func ArrayFindFirstWithIndex(fb *Fiber, f, xs Value) Value {
@@ -40,7 +40,7 @@ func ArrayFindFirstWithIndex(fb *Fiber, f, xs Value) Value {
 	return None
 }
 
-func ArrayCountBy(fb *Fiber, f, xs Value) Value {
+func ArrayCountBy(fb *Fiber, f, xs Value) int32 {
 	n := int32(0)
 	for _, x := range List(xs) {
 		if pred(fb, f, x) {
@@ -51,7 +51,7 @@ func ArrayCountBy(fb *Fiber, f, xs Value) Value {
 }
 
 // ArrayContainsWith is whether `eq a x` holds for an element `x`.
-func ArrayContainsWith(fb *Fiber, eq, a, xs Value) Value {
+func ArrayContainsWith(fb *Fiber, eq, a, xs Value) bool {
 	for _, x := range List(xs) {
 		if Bool(Apply2(fb, eq, a, x)) {
 			return true
@@ -88,7 +88,7 @@ func ArrayDedupeAdjacentWith(fb *Fiber, eq, xs Value) Value {
 // ArrayDifferenceWith is the elements of `self` not in `that`: the
 // data-last curried form reads `difference_with eq that self`.
 func ArrayDifferenceWith(fb *Fiber, eq, that, self Value) Value {
-	return ArrayFilter(fb, Fn(func(fb *Fiber, a Value) Value { return !ArrayContainsWith(fb, eq, a, that).(bool) }), self)
+	return ArrayFilter(fb, Fn(func(fb *Fiber, a Value) Value { return !ArrayContainsWith(fb, eq, a, that) }), self)
 }
 
 func ArrayIntersectionWith(fb *Fiber, eq, that, self Value) Value {
@@ -134,7 +134,7 @@ func ArrayGroupBy(fb *Fiber, f, xs Value) Value {
 	return r
 }
 
-func ArrayJoin(sep, xs Value) Value { return StringJoin(sep, xs) }
+func ArrayJoin(sep string, xs Value) string { return StringJoin(sep, xs) }
 
 func ArrayTakeRight(n, xs Value) Value {
 	in := List(xs)

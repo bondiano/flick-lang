@@ -185,7 +185,7 @@ func win32Basename(path, suffix string) string {
 	if hasDrive(path) {
 		start = 2
 	}
-	if suffix != "" && Length(suffix).(int32) <= Length(path).(int32) {
+	if suffix != "" && Length(suffix) <= Length(path) {
 		if suffix == path {
 			return ""
 		}

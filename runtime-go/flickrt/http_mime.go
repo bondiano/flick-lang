@@ -41,10 +41,10 @@ var mimeOnce = sync.OnceValue(func() *mimeTables {
 // directory needs a dot in its last part.
 func MimeGetType(path Value) Value {
 	p := path.(string)
-	last := ToLowerCase(p[strings.LastIndexAny(p, "/\\")+1:]).(string)
+	last := ToLowerCase(p[strings.LastIndexAny(p, "/\\")+1:])
 	ext := last[strings.LastIndexByte(last, '.')+1:]
-	hasPath := Length(last).(int32) < Length(p).(int32)
-	hasDot := Length(ext).(int32) < Length(last).(int32)-1
+	hasPath := Length(last) < Length(p)
+	hasDot := Length(ext) < Length(last)-1
 	if !hasDot && hasPath {
 		return None
 	}
@@ -56,7 +56,7 @@ func MimeGetType(path Value) Value {
 
 func mimeKey(typ Value) string {
 	t, _, _ := strings.Cut(typ.(string), ";")
-	return ToLowerCase(Trim(t)).(string)
+	return ToLowerCase(Trim(t))
 }
 
 func MimeGetExtension(typ Value) Value {

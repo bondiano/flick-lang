@@ -39,19 +39,8 @@ func TestBigIntConversions(t *testing.T) {
 	}
 }
 
-func optionInt(t *testing.T, v Value) (int32, bool) {
-	t.Helper()
-	if IsNone(v) {
-		return 0, false
-	}
-	if !IsSome(v) {
-		t.Fatalf("expected Option, got %T (%v)", v, v)
-	}
-	n, ok := UnwrapSome(v).(int32)
-	if !ok {
-		t.Fatalf("Some payload had type %T (%v), want int32", UnwrapSome(v), UnwrapSome(v))
-	}
-	return n, true
+func optionInt(_ *testing.T, v Opt[int32]) (int32, bool) {
+	return v.Val, v.Ok
 }
 
 func TestIntParse(t *testing.T) {

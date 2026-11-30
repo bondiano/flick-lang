@@ -10,10 +10,9 @@ import (
 // The `Number`, `BigInt` and `BigDecimal` functions the standard library
 // binds. A data-last function, `f(a)(self)`, takes `a`, then `self`.
 
-// numberOrder is the order of numbers: NaN is less than every other number
+// numberOrderFloat is the order of numbers: NaN is less than every other number
 // and equal to itself, and -0 equals 0.
-func numberOrder(a, b Value) int {
-	x, y := a.(float64), b.(float64)
+func numberOrderFloat(x, y float64) int {
 	switch {
 	case x == y, math.IsNaN(x) && math.IsNaN(y):
 		return 0
@@ -46,7 +45,7 @@ func orderMax(o func(a, b Value) int, self, that Value) Value {
 }
 
 func bounds(options Value) (Value, Value) {
-	r := record(options)
+	r := options.(RecordView)
 	return r.Get("minimum"), r.Get("maximum")
 }
 
@@ -60,32 +59,52 @@ func clamp(o func(a, b Value) int, options, self Value) Value {
 	return orderMin(o, hi, orderMax(o, lo, self))
 }
 
-func NumberMin(a, self Value) Value        { return orderMin(numberOrder, self, a) }
-func NumberMax(a, self Value) Value        { return orderMax(numberOrder, self, a) }
-func NumberSum(a, self Value) Value        { return self.(float64) + a.(float64) }
-func NumberSubtract(a, self Value) Value   { return self.(float64) - a.(float64) }
-func NumberMultiply(a, self Value) Value   { return self.(float64) * a.(float64) }
-func NumberIncrement(n Value) Value        { return n.(float64) + 1 }
-func NumberDecrement(n Value) Value        { return n.(float64) - 1 }
-func NumberLess(a, self Value) Value       { return less(numberOrder, a, self) }
-func NumberLessEq(a, self Value) Value     { return lessEq(numberOrder, a, self) }
-func NumberGreater(a, self Value) Value    { return greater(numberOrder, a, self) }
-func NumberGreaterEq(a, self Value) Value  { return greaterEq(numberOrder, a, self) }
-func NumberBetween(options, x Value) Value { return between(numberOrder, options, x) }
-func NumberClamp(options, x Value) Value   { return clamp(numberOrder, options, x) }
-func NumberRoundTo(precision, x Value) Value {
-	factor := math.Pow(10, precision.(float64))
-	return FloatRound(x.(float64)*factor) / factor
-}
-
-func NumberDivide(a, self Value) Value {
-	if a.(float64) == 0 {
-		return None
+func numberMinFloat(self, that float64) float64 {
+	if numberOrderFloat(self, that) < 1 {
+		return self
 	}
-	return Some(self.(float64) / a.(float64))
+	return that
 }
 
-func NumberSumAll(xs Value) Value {
+func numberMaxFloat(self, that float64) float64 {
+	if numberOrderFloat(self, that) > -1 {
+		return self
+	}
+	return that
+}
+
+func NumberMin(a, self float64) float64      { return numberMinFloat(self, a) }
+func NumberMax(a, self float64) float64      { return numberMaxFloat(self, a) }
+func NumberSum(a, self float64) float64      { return self + a }
+func NumberSubtract(a, self float64) float64 { return self - a }
+func NumberMultiply(a, self float64) float64 { return self * a }
+func NumberIncrement(n float64) float64      { return n + 1 }
+func NumberDecrement(n float64) float64      { return n - 1 }
+func NumberLess(a, self float64) bool        { return numberOrderFloat(self, a) == -1 }
+func NumberLessEq(a, self float64) bool      { return numberOrderFloat(self, a) != 1 }
+func NumberGreater(a, self float64) bool     { return numberOrderFloat(self, a) == 1 }
+func NumberGreaterEq(a, self float64) bool   { return numberOrderFloat(self, a) != -1 }
+func NumberBetween(options Value, x float64) bool {
+	lo, hi := bounds(options)
+	return numberOrderFloat(x, lo.(float64)) != -1 && numberOrderFloat(x, hi.(float64)) != 1
+}
+func NumberClamp(options Value, x float64) float64 {
+	lo, hi := bounds(options)
+	return numberMinFloat(hi.(float64), numberMaxFloat(lo.(float64), x))
+}
+func NumberRoundTo(precision, x float64) float64 {
+	factor := math.Pow(10, precision)
+	return FloatRound(x*factor) / factor
+}
+
+func NumberDivide(a, self float64) Opt[float64] {
+	if a == 0 {
+		return Opt[float64]{}
+	}
+	return Opt[float64]{Val: self / a, Ok: true}
+}
+
+func NumberSumAll(xs Value) float64 {
 	out := 0.0
 	for _, x := range List(xs) {
 		out += x.(float64)
@@ -93,7 +112,7 @@ func NumberSumAll(xs Value) Value {
 	return out
 }
 
-func NumberMultiplyAll(xs Value) Value {
+func NumberMultiplyAll(xs Value) float64 {
 	out := 1.0
 	for _, x := range List(xs) {
 		if x.(float64) == 0 {
@@ -105,8 +124,7 @@ func NumberMultiplyAll(xs Value) Value {
 }
 
 // NumberSign is `Float.sign`: NaN is less.
-func NumberSign(n Value) Value {
-	x := n.(float64)
+func NumberSign(x float64) Value {
 	switch {
 	case x > 0:
 		return GT
@@ -118,8 +136,7 @@ func NumberSign(n Value) Value {
 
 // NumberNextPow2 is the least power of two at least n and at least 2, NaN
 // for NaN or a negative n: exactly, as a ratio of logarithms is not.
-func NumberNextPow2(n Value) Value {
-	x := n.(float64)
+func NumberNextPow2(x float64) float64 {
 	if math.IsNaN(x) || x < 0 {
 		return math.NaN()
 	}
@@ -132,16 +149,16 @@ func NumberNextPow2(n Value) Value {
 
 // NumberParse is JS `Number(s)` but blank is nothing, and the names of the
 // non-finite numbers are read.
-func NumberParse(s Value) Value {
-	switch text := s.(string); text {
+func NumberParse(text string) Opt[float64] {
+	switch text {
 	case "NaN":
-		return Some(math.NaN())
+		return Opt[float64]{Val: math.NaN(), Ok: true}
 	case "Infinity":
-		return Some(math.Inf(1))
+		return Opt[float64]{Val: math.Inf(1), Ok: true}
 	case "-Infinity":
-		return Some(math.Inf(-1))
+		return Opt[float64]{Val: math.Inf(-1), Ok: true}
 	}
-	return StringToNumber(s)
+	return StringToNumber(text)
 }
 
 // shortest is the shortest digits of |x| and the exponent of their last.
@@ -159,8 +176,7 @@ func shortest(x float64) (*big.Int, int) {
 
 // NumberRemainder is the remainder, exact on the decimal spellings of
 // both, with the sign of `self`.
-func NumberRemainder(divisor, self Value) Value {
-	x, y := self.(float64), divisor.(float64)
+func NumberRemainder(y, x float64) float64 {
 	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) || y == 0 {
 		return math.NaN()
 	}

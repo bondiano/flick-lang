@@ -12,7 +12,7 @@ trampolineSuspend TrampolineSuspend
 trampolineRun *TrampolineRun
 eventsAttach *EventsAttach
 listFoldEffect *ListFoldEffect
-numberSafeInteger NumberSafeInteger
+numberSafeInteger NumberSafeInteger(float64) flickrt.Opt[float64]
 codecInt CodecInt
 schemaArbitrary SchemaArbitrary
 schemaWithGenerator SchemaWithGenerator

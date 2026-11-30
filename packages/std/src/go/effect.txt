@@ -56,7 +56,7 @@ flickSign BigIntSign
 
 [flick:HashMap]
 flickFromList *HashMapFromList
-flickIsEmpty HashMapIsEmpty
+flickIsEmpty HashMapIsEmpty(flickrt.Value) bool
 flickHas *HashMapHas
 flickGetHash *HashMapGetHash
 flickHasHash *HashMapHasHash
@@ -79,7 +79,7 @@ flickSome *HashMapSome
 flickEvery *HashMapEvery
 
 [flick:HashSet]
-flickIsEmpty HashSetIsEmpty
+flickIsEmpty HashSetIsEmpty(flickrt.Value) bool
 flickIntersection *HashSetIntersection
 flickDifference *HashSetDifference
 flickIsSubset *HashSetIsSubset
@@ -90,95 +90,95 @@ flickEvery *HashSetEvery
 flickReduce *HashSetReduce
 
 [flick:Number]
-min NumberMin
-max NumberMax
-sum NumberSum
-subtract NumberSubtract
-multiply NumberMultiply
-divide NumberDivide
-remainder NumberRemainder
-increment NumberIncrement
-decrement NumberDecrement
-sumAll NumberSumAll
-multiplyAll NumberMultiplyAll
-isLessThan NumberLess
-isLessThanOrEqualTo NumberLessEq
-isGreaterThan NumberGreater
-isGreaterThanOrEqualTo NumberGreaterEq
-between NumberBetween
-clamp NumberClamp
-flickSign NumberSign
-nextPow2 NumberNextPow2
-round NumberRoundTo
-parse NumberParse
+min NumberMin(float64, float64) float64
+max NumberMax(float64, float64) float64
+sum NumberSum(float64, float64) float64
+subtract NumberSubtract(float64, float64) float64
+multiply NumberMultiply(float64, float64) float64
+divide NumberDivide(float64, float64) flickrt.Opt[float64]
+remainder NumberRemainder(float64, float64) float64
+increment NumberIncrement(float64) float64
+decrement NumberDecrement(float64) float64
+sumAll NumberSumAll(flickrt.Value) float64
+multiplyAll NumberMultiplyAll(flickrt.Value) float64
+isLessThan NumberLess(float64, float64) bool
+isLessThanOrEqualTo NumberLessEq(float64, float64) bool
+isGreaterThan NumberGreater(float64, float64) bool
+isGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
+between NumberBetween(flickrt.Value, float64) bool
+clamp NumberClamp(flickrt.Value, float64) float64
+flickSign NumberSign(float64) flickrt.Value
+nextPow2 NumberNextPow2(float64) float64
+round NumberRoundTo(float64, float64) float64
+parse NumberParse(string) flickrt.Opt[float64]
 
 [flick:Redacted]
 flickEquivalent *RedactedEquivalent
 
 [flick:String]
-flickLocaleCompare LocaleCompare
-flickLines Lines
-flickLinesWithSeparators LinesWithSeparators
-stripMargin StripMargin
-stripMarginWith StripMarginWith
-snakeToCamel SnakeToCamel
-snakeToPascal SnakeToPascal
-snakeToKebab SnakeToKebab
-camelToSnake CamelToSnake
-pascalToSnake PascalToSnake
-kebabToSnake KebabToSnake
-noCase NoCase
-pascalCase PascalCase
-camelCase CamelCase
-constantCase ConstantCase
-configCase ConfigCase
-kebabCase KebabCase
-snakeCase SnakeCase
-toLocaleUpperCase ToLocaleUpperCase
-toLocaleLowerCase ToLocaleLowerCase
-flickNormalize Normalize
+flickLocaleCompare LocaleCompare(string, string, string) flickrt.Value
+flickLines Lines(string) flickrt.Value
+flickLinesWithSeparators LinesWithSeparators(string) flickrt.Value
+stripMargin StripMargin(string) string
+stripMarginWith StripMarginWith(string, string) string
+snakeToCamel SnakeToCamel(string) string
+snakeToPascal SnakeToPascal(string) string
+snakeToKebab SnakeToKebab(string) string
+camelToSnake CamelToSnake(string) string
+pascalToSnake PascalToSnake(string) string
+kebabToSnake KebabToSnake(string) string
+noCase NoCase(string) string
+pascalCase PascalCase(string) string
+camelCase CamelCase(string) string
+constantCase ConstantCase(string) string
+configCase ConfigCase(string) string
+kebabCase KebabCase(string) string
+snakeCase SnakeCase(string) string
+toLocaleUpperCase ToLocaleUpperCase(string, string) string
+toLocaleLowerCase ToLocaleLowerCase(string, string) string
+flickNormalize Normalize(flickrt.Value, string) string
 search RegExpSearch
 replace RegExpReplace
-trim Trim
-trimStart TrimStart
-trimEnd TrimEnd
-length Length
-isNonEmpty IsNonEmpty
-split Split
-includes Includes
-startsWith StartsWith
-endsWith EndsWith
-indexOf IndexOf
-lastIndexOf LastIndexOf
-toUpperCase ToUpperCase
-toLowerCase ToLowerCase
-capitalize Capitalize
-uncapitalize Uncapitalize
-slice Slice
-substring Substring
-takeLeft TakeLeft
-takeRight TakeRight
-at StringAt
-charAt CharAt
-charCodeAt CharCodeAt
-codePointAt CodePointAt
-padStart PadStart
-padEnd PadEnd
-repeat Repeat
+trim Trim(string) string
+trimStart TrimStart(string) string
+trimEnd TrimEnd(string) string
+length Length(string) int32
+isNonEmpty IsNonEmpty(string) bool
+split Split(string, string) flickrt.Value
+includes Includes(string, string) bool
+startsWith StartsWith(string, string) bool
+endsWith EndsWith(string, string) bool
+indexOf IndexOf(string, string) flickrt.Opt[int32]
+lastIndexOf LastIndexOf(string, string) flickrt.Opt[int32]
+toUpperCase ToUpperCase(string) string
+toLowerCase ToLowerCase(string) string
+capitalize Capitalize(string) string
+uncapitalize Uncapitalize(string) string
+slice Slice(int32, int32, string) string
+substring Substring(int32, int32, string) string
+takeLeft TakeLeft(int32, string) string
+takeRight TakeRight(int32, string) string
+at StringAt(int32, string) flickrt.Opt[string]
+charAt CharAt(int32, string) flickrt.Opt[string]
+charCodeAt CharCodeAt(int32, string) flickrt.Opt[int32]
+codePointAt CodePointAt(int32, string) flickrt.Opt[int32]
+padStart PadStart(int32, string, string) string
+padEnd PadEnd(int32, string, string) string
+repeat Repeat(int32, string) string
 
 [flick:Array]
 findLast *ArrayFindLast
-findLastIndex *ArrayFindLastIndex
+findLastIndex *ArrayFindLastIndex(flickrt.Value, flickrt.Value) flickrt.Opt[int32]
 findFirstWithIndex *ArrayFindFirstWithIndex
-countBy *ArrayCountBy
-containsWith *ArrayContainsWith
+countBy *ArrayCountBy(flickrt.Value, flickrt.Value) int32
+containsWith *ArrayContainsWith(flickrt.Value, flickrt.Value, flickrt.Value) bool
 dedupeWith *ArrayDedupeWith
 dedupeAdjacentWith *ArrayDedupeAdjacentWith
 differenceWith *ArrayDifferenceWith
 intersectionWith *ArrayIntersectionWith
 unionWith *ArrayUnionWith
 groupBy *ArrayGroupBy
-join ArrayJoin
+join ArrayJoin(string, flickrt.Value) string
 takeRight ArrayTakeRight
 dropRight ArrayDropRight
 takeWhile *ArrayTakeWhile
@@ -343,17 +343,17 @@ ReducerMultiply BigIntReducerMultiply
 ReducerConcat StringConcat
 
 [flick:Boolean]
-not BoolNot
-and BoolAnd
-nand BoolNand
-or BoolOr
-nor BoolNor
-xor BoolXor
-eqv BoolEqv
-implies BoolImplies
-every BoolEvery
-some BoolSome
-match *BoolMatch
+not BoolNot(bool) bool
+and BoolAnd(bool, bool) bool
+nand BoolNand(bool, bool) bool
+or BoolOr(bool, bool) bool
+nor BoolNor(bool, bool) bool
+xor BoolXor(bool, bool) bool
+eqv BoolEqv(bool, bool) bool
+implies BoolImplies(bool, bool) bool
+every BoolEvery(flickrt.Value) bool
+some BoolSome(flickrt.Value) bool
+match *BoolMatch(flickrt.Value, bool) flickrt.Value
 ReducerAnd BooleanAnd
 ReducerOr BooleanOr
 
@@ -367,8 +367,8 @@ makeCombiner TupleCombiner
 makeReducer TupleReducer
 
 [flick:Hash]
-combine HashCombine
-optimize HashOptimize
+combine HashCombine(int32, int32) int32
+optimize HashOptimize(int32) int32
 
 [flick:RegExp]
 flickMake RegExpMake
