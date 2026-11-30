@@ -3,6 +3,14 @@ module State exposing (
   Backend(..),
   Configuration,
   DocLink,
+  DocSectionView,
+  BcOperandToken,
+  BcInstrView,
+  BcFuncView,
+  BcGlobalView,
+  BcOpView,
+  BcStatsView,
+  BcView,
   DiagFix,
   DiagExcerptLine,
   DiagnosticView,
@@ -11,6 +19,7 @@ module State exposing (
   Model,
   tr,
   backend_name,
+  empty_bytecode,
   initial_model,
   help_text,
   info_output,
@@ -31,6 +40,108 @@ type alias Configuration = { locale : String }
 
 type alias DocLink = { start : Int; end : Int; target : String; tag : String }
 
+type alias DocSectionView = {
+  header : String
+  links : List DocLink
+  has_markdown : Bool
+  markdown : String
+}
+
+type alias BcOperandToken = { tok_kind : String; text : String; fn_index : Int }
+
+type alias BcInstrView = {
+  pc : Int
+  pc_label : String
+  opcode : String
+  family : String
+  operands : String
+  tokens : List BcOperandToken
+  fused : String
+  loop_region : Bool
+  perceus : String
+  target_fn : Int
+  is_jump_target : Bool
+}
+
+type alias BcFuncView = {
+  index : Int
+  ir_code : Int
+  in_phrase : Bool
+  is_entry : Bool
+  is_root : Bool
+  symbol : String
+  params_label : String
+  slots : Int
+  native_region : String
+  vm_only_reason : String
+  fused_count : Int
+  instructions : List BcInstrView
+}
+
+type alias BcGlobalView = {
+  index : Int
+  code : Int
+  module_name : String
+  name : String
+  in_phrase : Bool
+}
+
+type alias BcOpView = {
+  index : Int
+  effect_name : String
+  op_name : String
+  console_fallback : Bool
+}
+
+type alias BcStatsView = {
+  phrase_functions : Int
+  session_functions : Int
+  folded_session_lines : Int
+  phrase_instructions : Int
+  total_instructions : Int
+  max_slots : Int
+  phrase_fused : Int
+  total_fused : Int
+  fused_compute : Int
+  fused_compare_branch : Int
+  fused_match : Int
+  fused_tail : Int
+  fused_cell : Int
+  fused_other : Int
+  perceus_dups : Int
+  perceus_drops : Int
+  perceus_reuses : Int
+  candidate_functions : Int
+  loop_candidate_functions : Int
+  vm_only_functions : Int
+}
+
+type alias BcView = {
+  phrase : String
+  phrase_module : String
+  release : Bool
+  bc_scope : String
+  view_mode : String
+  copied : Bool
+  focused_fn : Int
+  expression : Bool
+  is_task : Bool
+  signature : String
+  signature_links : List DocLink
+  entry : Int
+  root : Int
+  stats : BcStatsView
+  functions : List BcFuncView
+  globals : List BcGlobalView
+  tags : List String
+  operations : List BcOpView
+  dictionary_fields : List String
+  loops : List String
+  pools_open : Bool
+  text_phrase : String
+  text_all : String
+}
+
 type alias DiagFix = { message : String; rewritten : String; safe : Bool }
 
 type alias DiagExcerptLine = { line_no : String; text : String; caret : String }
@@ -50,6 +161,8 @@ type alias CellOutput = {
   value_text : String
   display_type : String
   type_links : List DocLink
+  doc_sections : List DocSectionView
+  bytecode : BcView
   foldable : Bool
   fold_summary : String
   fold_full : String
@@ -98,6 +211,57 @@ let tr locale en ru = if locale == Ru then ru else en
 backend_name : Backend -> String
 let backend_name backend = if backend == Js then "js" else "vm"
 
+empty_stats : BcStatsView
+let empty_stats = {
+  phrase_functions = 0
+  session_functions = 0
+  folded_session_lines = 0
+  phrase_instructions = 0
+  total_instructions = 0
+  max_slots = 0
+  phrase_fused = 0
+  total_fused = 0
+  fused_compute = 0
+  fused_compare_branch = 0
+  fused_match = 0
+  fused_tail = 0
+  fused_cell = 0
+  fused_other = 0
+  perceus_dups = 0
+  perceus_drops = 0
+  perceus_reuses = 0
+  candidate_functions = 0
+  loop_candidate_functions = 0
+  vm_only_functions = 0
+}
+
+empty_bytecode : BcView
+let empty_bytecode = {
+  phrase = ""
+  phrase_module = ""
+  release = false
+  bc_scope = "phrase"
+  view_mode = "inspector"
+  copied = false
+  focused_fn = -1
+  expression = false
+  is_task = false
+  signature = ""
+  signature_links = []
+  entry = 0
+  root = -1
+  stats = empty_stats
+  functions = []
+  globals = []
+  tags = []
+  operations = []
+  dictionary_fields = []
+  loops = []
+  pools_open = false
+  text_phrase = ""
+  text_all = ""
+}
+
 initial_model : Configuration -> Model
 let initial_model config = {
   locale = if config.locale == "ru" then Ru else En
@@ -129,6 +293,8 @@ let info_output tag message = {
   value_text = ""
   display_type = ""
   type_links = []
+  doc_sections = []
+  bytecode = empty_bytecode
   foldable = false
   fold_summary = ""
   fold_full = ""
@@ -143,45 +309,43 @@ let info_output tag message = {
 help_text : Locale -> String
 let help_text locale =
   if locale == Ru then
-    String.join
-      "\n"
-      [
-        "Команды веб-REPL Flick:",
-        "  <фраза>            Вычислить выражение, объявление или `let! p = expr`",
-        "  :t <выражение>     Показать выведенный тип без вычисления",
-        "  :k <тип>           Показать род (kind) типа",
-        "  :i <имя>           Показать определение, тип и экземпляры классов",
-        "  :browse [Модуль]   Список экспортов текущей сессии или модуля",
-        "  :doc <имя>         Показать документацию для имени или типа",
-        "  :fix               Показать или применить безопасное исправление к последней ошибке",
-        "  :handle <expr>     Установить обработчик эффектов для последующих фраз",
-        "  :provide <expr>    Установить слой сервисов поверх Host.live",
-        "  :backend vm | js   Переключить движок исполнения (ВМ WebAssembly или JS rt)",
-        "  :reset             Сбросить сессию, кучу и историю",
-        "  :help              Показать эту справку",
-        "",
-        "Клавиши: Enter — отправить (Shift-Enter — перенос строки), Up/Down — история, Tab — дополнение, Ctrl-C — стоп.",
-      ]
+    String.join "\n" [
+      "Команды веб-REPL Flick:",
+      "  <фраза>                        Вычислить выражение, объявление или let! p = expr",
+      "  :t <выражение>                 Показать выведенный тип без вычисления",
+      "  :k <тип>                       Показать род (kind) типа",
+      "  :i <имя>                       Показать определение, тип и экземпляры классов",
+      "  :browse [Модуль]               Список экспортов текущей сессии или модуля",
+      "  :doc <имя>                     Показать документацию для имени или типа",
+      "  :bc [--all] [--release] <выр>  Инспектор байткода регистровой ВМ Tier-1 без вычисления",
+      "  :fix                           Показать или применить безопасное исправление к последней ошибке",
+      "  :handle <expr>                 Установить обработчик эффектов для последующих фраз",
+      "  :provide <expr>                Установить слой сервисов поверх Host.live",
+      "  :backend vm | js               Переключить движок исполнения (ВМ WebAssembly или JS rt)",
+      "  :reset                         Сбросить сессию, кучу и историю",
+      "  :help                          Показать эту справку",
+      "",
+      "Клавиши: Enter — отправить (Shift-Enter — перенос строки), Up/Down — история, Tab — дополнение, Ctrl-C — стоп.",
+    ]
   else
-    String.join
-      "\n"
-      [
-        "Flick web REPL commands:",
-        "  <phrase>           Evaluate an expression, declaration, or `let! p = expr`",
-        "  :t <expr>          Show the inferred type without evaluating",
-        "  :k <type>          Show the kind of a type",
-        "  :i <name>          Show definition, signature, and class instances",
-        "  :browse [Module]   List exports of the current session or a module",
-        "  :doc <name>        Show documentation for a name or type",
-        "  :fix               Preview or apply safe fixes for the last failed phrase",
-        "  :handle <expr>     Install an effect handler for subsequent phrases",
-        "  :provide <expr>    Install a service layer on top of Host.live",
-        "  :backend vm | js   Switch live execution engine (WebAssembly VM or rt JS)",
-        "  :reset             Reset session state, heap, and cells",
-        "  :help              Show this help text",
-        "",
-        "Keys: Enter submits (Shift-Enter inserts newline), Up/Down walks history, Tab completes, Ctrl-C stops.",
-      ]
+    String.join "\n" [
+      "Flick web REPL commands:",
+      "  <phrase>                       Evaluate an expression, declaration, or let! p = expr",
+      "  :t <expr>                      Show the inferred type without evaluating",
+      "  :k <type>                      Show the kind of a type",
+      "  :i <name>                      Show definition, signature, and class instances",
+      "  :browse [Module]               List exports of the current session or a module",
+      "  :doc <name>                    Show documentation for a name or type",
+      "  :bc [--all] [--release] <expr> Inspect Tier-1 register VM bytecode without evaluating",
+      "  :fix                           Preview or apply safe fixes for the last failed phrase",
+      "  :handle <expr>                 Install an effect handler for subsequent phrases",
+      "  :provide <expr>                Install a service layer on top of Host.live",
+      "  :backend vm | js               Switch live execution engine (WebAssembly VM or rt JS)",
+      "  :reset                         Reset session state, heap, and cells",
+      "  :help                          Show this help text",
+      "",
+      "Keys: Enter submits (Shift-Enter inserts newline), Up/Down walks history, Tab completes, Ctrl-C stops.",
+    ]
 
 history_prev : Model -> Model
 let history_prev m =
@@ -191,14 +355,13 @@ let history_prev m =
   else if m.history_index < 0 then
     let idx = total - 1
     match List.get idx m.history with
-    | Some item ->
-      {
-        m with
-        history_index = idx
-        history_draft = m.pending
-        pending = item
-        revision = m.revision + 1
-      }
+    | Some item -> {
+      m with
+      history_index = idx
+      history_draft = m.pending
+      pending = item
+      revision = m.revision + 1
+    }
     | None -> m
   else if m.history_index > 0 then
     let idx = m.history_index - 1
@@ -227,10 +390,7 @@ let is_expanded id ids = List.contains id ids
 
 toggle_expanded : Int -> List Int -> List Int
 let toggle_expanded id ids =
-  if List.contains id ids then
-    List.filter (fun x -> x != id) ids
-  else
-    ids ++ [id]
+  if List.contains id ids then List.filter (fun x -> x != id) ids else ids ++ [id]
 
 status_text : Model -> String
 let status_text m =

@@ -53,6 +53,7 @@ pub use errors::{collapse_repeated_notes, render_diagnostics};
 pub use fix::{FailedPhrase, FixPlan, UnsafeFixNote, format_fix_diff, format_fix_report};
 #[cfg(feature = "ide")]
 pub use ide::{REPL_TOKEN_TYPES, ReplCompletion};
+pub use inspect::{DocSection, format_doc_sections};
 pub use let_bang::LetBang;
 use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};

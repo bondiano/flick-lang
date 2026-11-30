@@ -8,6 +8,8 @@
 //! computations in bounded fuel slices (`start_eval` / `step` / `abandon`).
 
 mod config;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod disasm_tests;
 mod host;
 mod repl;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -20,8 +22,10 @@ use flick_core::ir::memory::Name;
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};
 use flick_vm::sandbox::verify_image_bytes;
 use flick_vm::session::VmSession as InnerSession;
-use serde_json::json;
+use flick_vm::tier1::{prepare, prepare_rooted};
+use serde_json::{from_str, json};
 use wasm_bindgen::prelude::*;
+use wire::{NameJson, decode_memory_program_b64};
 
 use config::{
     encode_eval_outcome, encode_fetch_response, encode_load_report, encode_step_outcome,
@@ -48,6 +52,64 @@ pub fn image_compiler_hash() -> String {
 #[wasm_bindgen]
 pub fn image_memory_ir_hash() -> String {
     format_hash(&memory_ir_hash())
+}
+
+/// Prepares a base64 CBOR `memory::Program` on tier 1 without executing it and
+/// returns `{ "ok": true, "view": DisasmView }` or `{ "ok": false, "message" }`.
+#[wasm_bindgen]
+#[allow(clippy::needless_pass_by_value)]
+pub fn disassemble_bytecode(
+    cbor_b64: &str,
+    phrase_module: &str,
+    entry_json: &str,
+    root_json: Option<String>,
+) -> String {
+    let program = match decode_memory_program_b64(cbor_b64) {
+        Ok(program) => program,
+        Err(err) => return json!({ "ok": false, "message": err }).to_string(),
+    };
+    let entry: NameJson = match from_str(entry_json) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return json!({
+                "ok": false,
+                "message": format!("invalid entry JSON: {err}"),
+            })
+            .to_string();
+        }
+    };
+    let root: Option<NameJson> = match root_json.as_deref() {
+        Some(raw) if !raw.trim().is_empty() && raw.trim() != "null" => match from_str(raw) {
+            Ok(parsed) => Some(parsed),
+            Err(err) => {
+                return json!({
+                    "ok": false,
+                    "message": format!("invalid root JSON: {err}"),
+                })
+                .to_string();
+            }
+        },
+        _ => None,
+    };
+    let entry_name = entry.into_name();
+    let prepared = if let Some(root_raw) = root {
+        let root_name = root_raw.into_name();
+        prepare_rooted(&program, &entry_name, &root_name)
+    } else {
+        prepare(&program, &entry_name)
+    };
+    match prepared {
+        Ok(image) => json!({
+            "ok": true,
+            "view": image.inspect(phrase_module),
+        })
+        .to_string(),
+        Err(err) => json!({
+            "ok": false,
+            "message": format!("bytecode preparation error: {err}"),
+        })
+        .to_string(),
+    }
 }
 
 /// Single-threaded cooperative Flick VM session exposed to JavaScript hosts.

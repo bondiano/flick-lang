@@ -194,9 +194,10 @@ const KINDS: Readonly<Record<string, string>> = {
   operation: "method",
   keyword: "keyword",
   command: "keyword",
+  option: "keyword",
 };
 
-const WORD_OR_CMD = /(?::[\p{L}\p{N}_!-]*|[\p{L}\p{N}_']+)/u;
+const WORD_OR_CMD = /(?::[\p{L}\p{N}_!-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']+)/u;
 
 /** Creates the CodeMirror 6 input editor wired to `host` (`ReplSession`). */
 export const createReplEditor = (
@@ -237,7 +238,7 @@ export const createReplEditor = (
         type: KINDS[it.kind] ?? "text",
         detail: it.detail ?? undefined,
       })),
-      validFor: /^(?::[\p{L}\p{N}_!-]*|[\p{L}\p{N}_']*)$/u,
+      validFor: /^(?::[\p{L}\p{N}_!-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']*)$/u,
     };
   };
 

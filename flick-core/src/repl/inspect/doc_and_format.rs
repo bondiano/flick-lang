@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::ptr;
 
-use super::{ExportMatch, ResolvedSymbol, Session};
+use super::{DocSection, ExportMatch, ResolvedSymbol, Session};
 use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::doc;
@@ -77,11 +77,7 @@ impl Session {
         None
     }
 
-    pub(super) fn format_symbol_doc(
-        &self,
-        resolved: &ResolvedSymbol,
-        options: &PrintOptions,
-    ) -> String {
+    pub(super) fn collect_symbol_doc_sections(&self, resolved: &ResolvedSymbol) -> Vec<DocSection> {
         match resolved {
             ResolvedSymbol::Operation {
                 display_name,
@@ -90,34 +86,37 @@ impl Session {
                 effect,
             } => {
                 let header = Self::format_operation_info(display_name, service, operation, *effect);
-                let doc_text = self.lookup_member_doc(
-                    &service.defining_module,
-                    &service.export.entity.name,
-                    &operation.name,
-                );
-                format_doc_body(&header, doc_text.as_deref(), options)
+                let markdown = self
+                    .lookup_member_doc(
+                        &service.defining_module,
+                        &service.export.entity.name,
+                        &operation.name,
+                    )
+                    .filter(|s| !s.trim().is_empty());
+                vec![DocSection { header, markdown }]
             }
             ResolvedSymbol::Exports {
                 display_name,
                 entries,
-            } => {
-                let mut blocks = Vec::new();
-                for entry in entries {
-                    let header = self.format_export_header(display_name, &entry.export);
-                    let doc_text = self.lookup_export_doc(entry);
-                    blocks.push(format_doc_body(&header, doc_text.as_deref(), options));
-                }
-                blocks.join("\n\n")
-            }
+            } => entries
+                .iter()
+                .map(|entry| DocSection {
+                    header: self.format_export_header(display_name, &entry.export),
+                    markdown: self
+                        .lookup_export_doc(entry)
+                        .filter(|s| !s.trim().is_empty()),
+                })
+                .collect(),
         }
     }
 
-    pub(super) fn format_module_doc(&self, iface: &Interface, options: &PrintOptions) -> String {
+    pub(super) fn collect_module_doc_section(&self, iface: &Interface) -> DocSection {
         let header = format!("module {}", iface.module);
-        let doc_text = self
+        let markdown = self
             .module_source_text(&iface.module)
-            .and_then(doc::module_comment);
-        format_doc_body(&header, doc_text.as_deref(), options)
+            .and_then(doc::module_comment)
+            .filter(|s| !s.trim().is_empty());
+        DocSection { header, markdown }
     }
 
     fn lookup_export_doc(&self, matched: &ExportMatch) -> Option<String> {
@@ -290,7 +289,7 @@ pub(super) fn format_location(matched: &ExportMatch) -> String {
     }
 }
 
-fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOptions) -> String {
+pub(super) fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOptions) -> String {
     match doc {
         Some(comment) if !comment.trim().is_empty() => {
             let rendered = render_doc_markdown(comment, options);

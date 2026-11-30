@@ -1,0 +1,88 @@
+//! Integration tests for `flick_vm::tier1::Prepared::inspect` (`DisasmView`).
+
+use std::slice;
+
+use flick_core::ir::memory::Name;
+use flick_core::repl::{Session, lower_compilation};
+use flick_vm::tier1::{DisasmScope, prepare, prepare_rooted};
+
+#[test]
+fn inspect_matches_cli_disassembly_and_extracts_fusions_perceus_and_pools() {
+    let mut session = Session::with_target("vm");
+    session
+        .enter("type Shape = Circle Int | Pair Int Int")
+        .expect("declare Shape");
+    session
+        .enter(concat!(
+            "area : Shape -> Int\n",
+            "let area s =\n",
+            "  match s with\n",
+            "    | Circle r -> r * r\n",
+            "    | Pair w h -> if w > h then w + h else h - w",
+        ))
+        .expect("declare area");
+
+    let debug_checked = session
+        .check_view("area (Pair 7 3)", None)
+        .expect("check_view debug");
+    assert_eq!(debug_checked.signature.as_deref(), Some("Int"));
+    let entry = Name::new(&debug_checked.module, "it");
+    let lowered_dbg = lower_compilation(&debug_checked.compilation, slice::from_ref(&entry), false)
+        .expect("lower debug");
+    let img_dbg = match &lowered_dbg.root {
+        Some(root) => prepare_rooted(&lowered_dbg.program, &entry, root),
+        None => prepare(&lowered_dbg.program, &entry),
+    }
+    .expect("prepare debug");
+
+    let view_dbg = img_dbg.inspect(&debug_checked.module);
+    assert_eq!(
+        view_dbg.text_phrase,
+        img_dbg.disassemble(&debug_checked.module, DisasmScope::PhraseOnly),
+        "text_phrase must match CLI :bc output byte-for-byte"
+    );
+    assert_eq!(
+        view_dbg.text_all,
+        img_dbg.disassemble(&debug_checked.module, DisasmScope::All),
+        "text_all must match CLI :bc --all output byte-for-byte"
+    );
+    assert!(view_dbg.stats.phrase_functions >= 1);
+    assert!(view_dbg.stats.session_functions >= 1);
+    assert!(view_dbg.stats.folded_session_lines > 0);
+    assert!(view_dbg.stats.total_instructions > view_dbg.stats.phrase_instructions);
+    assert!(!view_dbg.pools.globals.is_empty());
+    assert!(
+        view_dbg.pools.tags.iter().any(|t| t.contains("Pair")),
+        "expected Pair constructor tag in pool: {:?}",
+        view_dbg.pools.tags
+    );
+    assert!(
+        view_dbg
+            .functions
+            .iter()
+            .any(|f| !f.jump_targets.is_empty()),
+        "expected jump targets on branching function"
+    );
+    assert!(
+        view_dbg.stats.total_fused > 0,
+        "expected intra-block peephole fusions: {:?}",
+        view_dbg.stats
+    );
+
+    // Release profile inlines/simplifies pure expressions and keeps valid view metadata.
+    let rel_checked = session
+        .check_view("area (Pair 7 3)", None)
+        .expect("check_view release");
+    let rel_entry = Name::new(&rel_checked.module, "it");
+    let lowered_rel =
+        lower_compilation(&rel_checked.compilation, slice::from_ref(&rel_entry), true)
+            .expect("lower release");
+    let img_rel = prepare(&lowered_rel.program, &rel_entry).expect("prepare release");
+    let view_rel = img_rel.inspect(&rel_checked.module);
+    assert!(
+        view_rel.stats.total_instructions <= view_dbg.stats.total_instructions,
+        "release should not emit more total instructions than debug ({} vs {})",
+        view_rel.stats.total_instructions,
+        view_dbg.stats.total_instructions
+    );
+}

@@ -12,6 +12,7 @@
 //   spawns a fresh worker, and replays declarations + plain-data `let!`.
 
 import type {
+  BytecodeResult,
   ClassifyResult,
   CompiledPhrasePayload,
   InspectResult,
@@ -400,6 +401,11 @@ export class ReplSessionHost {
   async inspect(command: "type" | "kind" | "info" | "browse" | "doc", arg: string, width = 80): Promise<InspectResult> {
     await this.ensureVm();
     return this.vmClient.request<InspectResult>({ action: "inspect", command, arg, width });
+  }
+
+  async bytecode(expr: string, release = false): Promise<BytecodeResult> {
+    await this.ensureVm();
+    return this.vmClient.request<BytecodeResult>({ action: "bytecode", expr, release });
   }
 
   async classify(input: string): Promise<ClassifyResult> {

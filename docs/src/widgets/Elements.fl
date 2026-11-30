@@ -1,9 +1,38 @@
-module Elements exposing (attributes, icon, route)
+module Elements exposing (attributes, inline_code, render_inline_code, icon, route)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./dom.ts" "attributes"
   arity 2
   retention call
+
+inline_code : String -> String -> Ui
+foreign pure inline_code from "./dom.ts" "inlineCode"
+  arity 2
+
+/// Splits paired backtick spans into `<code>` elements, keeping unpaired text intact.
+render_inline_code : String -> String -> List Ui
+let render_inline_code class_name source =
+  let parts = String.split "`" source
+  let total = List.length parts
+  if total < 3 then
+    [Ui.text source]
+  else
+    let limit = if total % 2 == 0 then total - 2 else total
+    walk : Int -> List String -> List Ui -> List Ui
+    let rec walk idx rest acc =
+      match rest with
+      | [] -> acc
+      | [seg, ...tail] ->
+        if idx >= limit then
+          let trailing = String.join "`" ([seg] ++ tail)
+          if trailing == "" then acc else acc ++ [Ui.text trailing]
+        else if idx % 2 == 1 then
+          walk (idx + 1) tail (acc ++ [inline_code class_name seg])
+        else if seg == "" then
+          walk (idx + 1) tail acc
+        else
+          walk (idx + 1) tail (acc ++ [Ui.text seg])
+    walk 0 parts []
 
 icon : String -> Ui
 let icon name =

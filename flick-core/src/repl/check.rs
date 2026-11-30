@@ -9,7 +9,7 @@ use super::value::TypePrintContext;
 use super::{Phrase, Session, UndoState};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Export, Namespace};
-use crate::project::{Compilation, Host, TargetOverride, normalize};
+use crate::project::{Compilation, Host, ModuleCache, TargetOverride, normalize};
 use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
@@ -40,7 +40,13 @@ impl Session {
     }
 
     /// Checks and lowers the phrase module at `path` and what it imports.
-    pub(super) fn check(&mut self, path: &Path, text: &str) -> (Vec<Diagnostic>, Compilation) {
+    pub(super) fn check_with(
+        &mut self,
+        path: &Path,
+        text: &str,
+        target_override: Option<&TargetOverride>,
+        external_cache: Option<&mut ModuleCache>,
+    ) -> (Vec<Diagnostic>, Compilation) {
         let normalized = normalize(path);
         self.files.insert(normalized.clone(), text.to_owned());
         let mut roots = vec![normalized];
@@ -49,7 +55,11 @@ impl Session {
                 roots.push(extra);
             }
         }
-        self.compile_roots(&roots, true, true)
+        if let Some(cache) = external_cache {
+            self.compile_roots_with(&roots, target_override, cache, true)
+        } else {
+            self.compile_roots(&roots, true, true)
+        }
     }
 
     /// The file the last check read for the phrase module at `path`.
@@ -178,13 +188,29 @@ impl Session {
     pub(super) fn check_and_sign(
         &mut self,
         path: &Path,
-        mut layout: Layout,
+        layout: Layout,
     ) -> (Layout, Vec<Diagnostic>, Compilation) {
-        let (mut diagnostics, mut compilation) = self.check(path, &layout.text);
+        self.check_and_sign_with(path, layout, None, None)
+    }
+
+    pub(super) fn check_and_sign_with(
+        &mut self,
+        path: &Path,
+        mut layout: Layout,
+        target_override: Option<&TargetOverride>,
+        mut external_cache: Option<&mut ModuleCache>,
+    ) -> (Layout, Vec<Diagnostic>, Compilation) {
+        let (mut diagnostics, mut compilation) = self.check_with(
+            path,
+            &layout.text,
+            target_override,
+            external_cache.as_deref_mut(),
+        );
         // a function needs a signature: the one the checker inferred is written
         if let Some(signed) = self.signed(&layout, path, &diagnostics) {
             layout = signed;
-            (diagnostics, compilation) = self.check(path, &layout.text);
+            (diagnostics, compilation) =
+                self.check_with(path, &layout.text, target_override, external_cache);
         }
         (layout, diagnostics, compilation)
     }
@@ -287,6 +313,30 @@ impl Session {
         imports: &[Import],
         own: &BTreeSet<Name>,
     ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
+        match self.check_phrase_inner(
+            module, path, file, input, expression, imports, own, None, None,
+        ) {
+            Ok(res) => Ok(res),
+            Err(placed) => {
+                self.record_failed(input, file, &placed);
+                Err(placed)
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "phrase check context")]
+    pub(super) fn check_phrase_inner(
+        &mut self,
+        module: &str,
+        path: &Path,
+        file: FileId,
+        input: &str,
+        expression: bool,
+        imports: &[Import],
+        own: &BTreeSet<Name>,
+        target_override: Option<&TargetOverride>,
+        mut external_cache: Option<&mut ModuleCache>,
+    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
         let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
@@ -302,19 +352,23 @@ impl Session {
         } else {
             Layout::declarations(&head, input)
         };
-        let (mut layout, mut diagnostics, mut compilation) =
-            self.check_and_sign(path, initial_layout);
+        let (mut layout, mut diagnostics, mut compilation) = self.check_and_sign_with(
+            path,
+            initial_layout,
+            target_override,
+            external_cache.as_deref_mut(),
+        );
         // Effectful expressions (such as `Platform.stdout_line "hi"` or `Ask.ask ()`)
         // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
         if expression && self.has_pure_init_error(path, &diagnostics) {
             let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
-            (layout, diagnostics, compilation) = self.check_and_sign(path, task_layout);
+            (layout, diagnostics, compilation) =
+                self.check_and_sign_with(path, task_layout, target_override, external_cache);
         }
         let mut placed = self.place(diagnostics, path, &layout, file);
         self.attach_definition_labels(&mut placed, input, file, expression);
         if placed.iter().any(|d| d.severity == Severity::Error) {
             self.files.remove(path);
-            self.record_failed(input, file, &placed);
             return Err(placed);
         }
         Ok((layout, placed, compilation))

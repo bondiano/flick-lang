@@ -1,5 +1,15 @@
-module Dom exposing (attributes, configuration, source_value, notify, tab_in_address)
+module Dom exposing (
+  attributes,
+  inline_code,
+  load_markdown,
+  render_markdown,
+  configuration,
+  source_value,
+  notify,
+  tab_in_address,
+)
 
+import JsError exposing (JsError(..))
 import State exposing (Configuration)
 
 configuration : Unit ->{} Configuration
@@ -23,4 +33,18 @@ foreign tab_in_address from "./dom.ts" "tabInAddress"
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./dom.ts" "attributes"
   arity 2
+  retention call
+
+inline_code : String -> String -> Ui
+foreign pure inline_code from "./dom.ts" "inlineCode"
+  arity 2
+
+load_markdown : Unit ->{Async; JsError} Unit
+foreign load_markdown from "./dom.ts" "loadMarkdown"
+  arity 0
+  catch JsError.from_js
+
+render_markdown : String -> Ui^c
+foreign pure render_markdown from "./dom.ts" "renderMarkdown"
+  arity 1
   retention call

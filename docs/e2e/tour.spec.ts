@@ -45,7 +45,7 @@ for (const [id, exercise] of [["guards", "guarantees/01"], ["cache", "laziness/0
 /** The compiler has loaded and checked the source, which may have errors, and the editor has opened. */
 const ready = async (page: Page): Promise<void> => {
   if (await page.locator(".tour-local").count()) {
-    await expect(page.locator(".tour-local pre")).toBeVisible();
+    await expect(page.locator(".tour-local pre").first()).toBeVisible();
     return;
   }
   await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });

@@ -13,6 +13,13 @@ module Actions exposing (
   apply_safe_fix,
   run_doc_target,
   toggle_fold,
+  set_bc_scope,
+  set_bc_view_mode,
+  toggle_bc_pools,
+  focus_bc_function,
+  copy_bc_text,
+  switch_bc_profile,
+  parse_bc_args,
   history_up,
   history_down,
   stop_running,
@@ -23,15 +30,18 @@ module Actions exposing (
 
 import Bridge exposing (
   boot_runtime,
+  bytecode_query,
+  copy_text,
   editor_text,
   eval_phrase,
   focus_editor,
   inspect_query,
-  scroll_transcript,
   interrupt_eval,
   mount_console_editor,
   preview_last_fix,
   reset_engine,
+  scroll_to_element,
+  scroll_transcript,
   set_editor_text,
   switch_engine,
   take_live_streams,
@@ -39,8 +49,10 @@ import Bridge exposing (
 import JsError exposing (JsError(..))
 import State exposing (
   Backend(..),
+  BcView,
   Cell,
   CellOutput,
+  Locale,
   Model,
   backend_name,
   help_text,
@@ -57,7 +69,13 @@ let update model f = Atom.update model f
 report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
 let report model failure =
   let message = RawCause.describe (Failure.inspect failure)
-  update model (fun m -> { m with status_note = message; running = false; in_flight = ""; loading = false })
+  update model (fun m -> {
+    m with
+    status_note = message
+    running = false
+    in_flight = ""
+    loading = false
+  })
   Platform.stderr_line message
 
 boot : Atom.Writable Model ->{Atom.Write, Async} Unit
@@ -115,6 +133,24 @@ let append_cell model input output =
   )
   scroll_transcript ()
 
+update_cell_bc : Atom.Writable Model -> Int -> (BcView -> BcView) ->{Atom.Write} Unit
+let update_cell_bc model cell_id fn =
+  update model (fun m -> {
+    m with
+    cells =
+      List.map
+        (fun cell ->
+          if cell.id == cell_id && cell.output.tag == "bytecode" then
+            let next_bc = fn cell.output.bytecode
+            let formatted =
+              if next_bc.bc_scope == "all" then next_bc.text_all else next_bc.text_phrase
+            { cell with output = { cell.output with bytecode = next_bc; formatted = formatted } }
+          else
+            cell
+        )
+        m.cells
+  })
+
 push_history : Atom.Writable Model -> String ->{Atom.Write} Unit
 let push_history model trimmed =
   update model (fun m ->
@@ -133,6 +169,114 @@ let clear_pending model =
 drop_prefix : String -> String -> String
 let drop_prefix prefix text =
   String.trim (String.slice (String.length prefix) (String.length text) text)
+
+is_ws : Int -> Bool
+let is_ws code = code == 32 || code == 9 || code == 10 || code == 13
+
+/// Splits the first whitespace-delimited token from `s`, returning `(token, trimmed_rest)`.
+split_first_word : String -> (String, String)
+let split_first_word s =
+  let trimmed = String.trim_start s
+  let len = String.length trimmed
+  find_end : Int -> Int
+  let rec find_end idx =
+    if idx >= len then
+      len
+    else
+      match String.char_code_at idx trimmed with
+      | Some c -> if is_ws c then idx else find_end (idx + 1)
+      | None -> idx
+  let stop = find_end 0
+  (String.slice 0 stop trimmed, String.trim_start (String.slice stop len trimmed))
+
+apply_bc_flag : Locale -> String -> String -> Bool -> Bool -> Result String (String, Bool, Bool)
+let apply_bc_flag locale flag bc_scope saw_debug saw_release =
+  let conflict =
+    tr
+      locale
+      "cannot combine `--debug` and `--release`"
+      "нельзя одновременно указать `--debug` и `--release`"
+  match flag with
+  | "--all" -> Ok ("all", saw_debug, saw_release)
+  | "--debug" -> if saw_release then Err conflict else Ok (bc_scope, true, saw_release)
+  | "--release" -> if saw_debug then Err conflict else Ok (bc_scope, saw_debug, true)
+  | "--opt" ->
+    Err
+      (tr
+        locale
+        "`--opt` is only supported for `:ir`, not `:bc`"
+        "`--opt` поддерживается только для `:ir`, но не для `:bc`")
+  | _ ->
+    Err
+      (tr
+        locale
+        ("unknown option `" ++ flag ++ "` for `:bc` (expected `--all`, `--debug`, `--release`)")
+        ("неизвестная опция `"
+          ++ flag
+          ++ "` для `:bc` (ожидалось `--all`, `--debug`, `--release`)"))
+
+/// Parses `:bc [--all] [--debug|--release] [--] <phrase>` matching CLI `flick/src/repl/view.rs`.
+parse_bc_args :
+  Locale -> String -> Result String { phrase : String; release : Bool; bc_scope : String }
+let parse_bc_args locale rest =
+  let usage =
+    tr
+      locale
+      "usage: `:bc [--all] [--debug|--release] <phrase>`"
+      "использование: `:bc [--all] [--debug|--release] <фраза>`"
+  step :
+    String ->
+    String ->
+    Bool ->
+    Bool ->
+    Result String { phrase : String; release : Bool; bc_scope : String }
+  let rec step current bc_scope saw_debug saw_release =
+    let trimmed = String.trim_start current
+    if trimmed == "" then
+      Err usage
+    else if not (String.starts_with "--" trimmed) then
+      Ok { phrase = String.trim trimmed; release = saw_release; bc_scope = bc_scope }
+    else
+      let (flag, after) = split_first_word trimmed
+      if flag == "--" then
+        let expr = String.trim after
+        if expr == "" then
+          Err usage
+        else
+          Ok { phrase = expr; release = saw_release; bc_scope = bc_scope }
+      else
+        match apply_bc_flag locale flag bc_scope saw_debug saw_release with
+        | Err msg -> Err msg
+        | Ok (next_scope, next_debug, next_release) -> step after next_scope next_debug next_release
+  step rest "phrase" false false
+
+bc_command_rest : String -> Option String
+let bc_command_rest trimmed =
+  if trimmed == ":bc" || trimmed == ":bytecode" then
+    Some ""
+  else if String.starts_with ":bc " trimmed
+    || String.starts_with ":bc\t" trimmed
+    || String.starts_with ":bc\n" trimmed then
+    Some (String.slice 3 (String.length trimmed) trimmed)
+  else if String.starts_with ":bytecode " trimmed
+    || String.starts_with ":bytecode\t" trimmed
+    || String.starts_with ":bytecode\n" trimmed then
+    Some (String.slice 9 (String.length trimmed) trimmed)
+  else
+    None
+
+run_bytecode : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_bytecode model locale raw rest =
+  match parse_bc_args locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok parsed ->
+    update model (fun m -> { m with running = true; in_flight = raw; status_note = "" })
+    scroll_transcript ()
+    let output =
+      try bytecode_query parsed.phrase parsed.release parsed.bc_scope with
+      | JsError err -> info_output "fault" err.message
+    append_cell model raw output
+    update model (fun m -> { m with running = false })
 
 run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
 let run_inspect model raw command arg =
@@ -207,9 +351,12 @@ let dispatch_command model m raw trimmed =
   else if trimmed == ":fix" then
     run_fix_preview model trimmed
   else
-    match inspect_pair trimmed with
-    | Some (cmd, arg) -> run_inspect model trimmed cmd arg
-    | None -> run_eval model raw
+    match bc_command_rest trimmed with
+    | Some rest -> run_bytecode model m.locale trimmed rest
+    | None ->
+      match inspect_pair trimmed with
+      | Some (cmd, arg) -> run_inspect model trimmed cmd arg
+      | None -> run_eval model raw
 
 submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
 let submit_pending model =
@@ -256,6 +403,72 @@ let run_doc_target model target =
 toggle_fold : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let toggle_fold model cell_id =
   update model (fun m -> { m with expanded_cells = toggle_expanded cell_id m.expanded_cells })
+
+set_bc_scope : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
+let set_bc_scope model cell_id bc_scope =
+  update_cell_bc model cell_id (fun bc -> { bc with bc_scope = bc_scope; focused_fn = -1 })
+
+set_bc_view_mode : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
+let set_bc_view_mode model cell_id mode =
+  update_cell_bc model cell_id (fun bc -> { bc with view_mode = mode })
+
+toggle_bc_pools : Atom.Writable Model -> Int ->{Atom.Write} Unit
+let toggle_bc_pools model cell_id =
+  update_cell_bc model cell_id (fun bc -> { bc with pools_open = not bc.pools_open })
+
+focus_bc_function : Atom.Writable Model -> Int -> Int ->{Atom.Write} Unit
+let focus_bc_function model cell_id fn_index =
+  update_cell_bc model cell_id (fun bc ->
+    let needs_all =
+      match List.find (fun f -> f.index == fn_index) bc.functions with
+      | Some f -> not f.in_phrase
+      | None -> false
+    { bc with bc_scope = if needs_all then "all" else bc.bc_scope; focused_fn = fn_index }
+  )
+  scroll_to_element ("fr-bc-fn-" ++ show cell_id ++ "-" ++ show fn_index)
+
+copy_bc_text : Atom.Writable Model -> Int -> String ->{Atom.Write, Async} Unit
+let copy_bc_text model cell_id content =
+  let ok =
+    try copy_text content with
+    | JsError _ -> false
+  if ok then
+    update_cell_bc model cell_id (fun bc -> { bc with copied = true })
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1500))
+    update_cell_bc model cell_id (fun bc -> { bc with copied = false })
+
+replace_bc_cell : Int -> BcView -> CellOutput -> Model -> Model
+let replace_bc_cell cell_id prev out cur =
+  if out.tag != "bytecode" then
+    ({ cur with running = false })
+  else
+    let merged = {
+      out.bytecode with
+      bc_scope = prev.bc_scope
+      view_mode = prev.view_mode
+      pools_open = prev.pools_open
+    }
+    let formatted = if merged.bc_scope == "all" then merged.text_all else merged.text_phrase
+    let next_out = { out with bytecode = merged; formatted = formatted }
+    let cells =
+      List.map (fun c -> if c.id == cell_id then ({ c with output = next_out }) else c) cur.cells
+    ({ cur with running = false; cells = cells })
+
+switch_bc_profile : Atom.Writable Model -> Int -> Bool ->{Atom.Write, Async} Unit
+let switch_bc_profile model cell_id target_release =
+  let m = Atom.current model
+  match List.find (fun c -> c.id == cell_id) m.cells with
+  | None -> ()
+  | Some cell ->
+    let prev = cell.output.bytecode
+    if not m.running && prev.phrase != "" && prev.release != target_release then
+      update model (fun cur -> { cur with running = true; status_note = "" })
+      let next_out =
+        try Ok (bytecode_query prev.phrase target_release prev.bc_scope) with
+        | JsError err -> Err err.message
+      match next_out with
+      | Err msg -> update model (fun cur -> { cur with running = false; status_note = msg })
+      | Ok out -> update model (replace_bc_cell cell_id prev out)
 
 history_up : Atom.Writable Model ->{Atom.Write} Unit
 let history_up model =

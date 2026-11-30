@@ -3,10 +3,12 @@
 // sandbox defaults and cooperative interruptible stepping.
 
 import initCompiler, { ReplSession, format_repl_value } from "../playground/wasm/flick_wasm.js";
-import initVm, { ReplVmSession } from "../playground/wasm/flick_vm_wasm.js";
+import initVm, { ReplVmSession, disassemble_bytecode } from "../playground/wasm/flick_vm_wasm.js";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
+  BytecodeResult,
   CompiledPhrasePayload,
+  DisasmView,
   DocLink,
   HandlerStylePayload,
   JsChunkPayload,
@@ -489,6 +491,54 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         case "browse": return JSON.parse(compiler.browse(req.arg)) as unknown;
         case "doc": return JSON.parse(compiler.doc_of(req.arg, req.width ?? 80)) as unknown;
       }
+    }
+    case "bytecode": {
+      await ensureInit();
+      if (compiler === undefined) throw new Error("compiler unavailable");
+      const compiled = JSON.parse(compiler.compile_bytecode_view(req.expr, req.release)) as {
+        readonly ok: boolean;
+        readonly module?: string;
+        readonly expression?: boolean;
+        readonly is_task?: boolean;
+        readonly signature?: string | null;
+        readonly signature_links?: ReadonlyArray<DocLink>;
+        readonly entry?: MemoryName;
+        readonly root?: MemoryName | null;
+        readonly memory_ir_cbor_b64?: string;
+        readonly message?: string;
+        readonly diagnostics?: ReadonlyArray<unknown>;
+      };
+      if (!compiled.ok || !compiled.memory_ir_cbor_b64 || !compiled.module || !compiled.entry) {
+        return {
+          ok: false,
+          message: compiled.message,
+          diagnostics: compiled.diagnostics,
+        } satisfies BytecodeResult;
+      }
+      const disasm = JSON.parse(
+        disassemble_bytecode(
+          compiled.memory_ir_cbor_b64,
+          compiled.module,
+          JSON.stringify(compiled.entry),
+          compiled.root == null ? undefined : JSON.stringify(compiled.root),
+        ),
+      ) as { readonly ok: boolean; readonly view?: DisasmView; readonly message?: string };
+      if (!disasm.ok || disasm.view === undefined) {
+        return {
+          ok: false,
+          message: disasm.message ?? "bytecode disassembly failed",
+        } satisfies BytecodeResult;
+      }
+      return {
+        ok: true,
+        phrase: req.expr,
+        release: req.release,
+        expression: compiled.expression ?? false,
+        isTask: compiled.is_task ?? false,
+        signature: compiled.signature ?? null,
+        signatureLinks: compiled.signature_links ?? [],
+        view: disasm.view,
+      } satisfies BytecodeResult;
     }
     case "complete":
       await ensureInit();

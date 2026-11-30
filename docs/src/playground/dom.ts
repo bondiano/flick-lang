@@ -1,8 +1,10 @@
 import { lessonConfiguration } from "./lesson-config.ts";
+import { ensureMarkdownRenderer, renderMarkdownUi } from "./markdown-lazy.ts";
 import type { Exercise } from "../../exercises/load.ts";
 import type { Configuration } from "./State.fl";
 
-export { attributes } from "../widgets/dom.ts";
+export { attributes, inlineCode } from "../widgets/dom.ts";
+export { ensureMarkdownRenderer as loadMarkdown, renderMarkdownUi as renderMarkdown };
 
 export const lessonData = (): Omit<Exercise, "starter"> | undefined => {
   const text = document.getElementById("flick-lesson")?.textContent;

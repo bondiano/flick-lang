@@ -49,7 +49,10 @@ let find model query =
 
 part : Part -> Ui
 let part piece =
-  if piece.hit then ui { span { class_name = "search-hit" } (text piece.text) } else Ui.text piece.text
+  if piece.hit then
+    ui { span { class_name = "search-hit" } (text piece.text) }
+  else
+    Ui.text piece.text
 
 hit : Hit -> Ui
 let hit result =

@@ -91,3 +91,19 @@ test("Markdown of the compiler reads as plain text: a paragraph's lines join, co
     "A type other than expected.\n\n- one\n- two\n\nlet a = 1\nlet b = 2",
   );
 });
+test("explainCode preserves compiler Markdown fences and inline code spans", async () => {
+  const original = globalThis.Worker;
+  globalThis.Worker = WorkerHarness as unknown as typeof Worker;
+  WorkerHarness.instances = [];
+  try {
+    const bridge = await import(new URL("../src/playground/compiler.ts?explain-md", import.meta.url).href);
+    const md = "The signature needs `Log`.\n\n```flick\nload : Unit ->{Log} Unit\n```\n";
+    const pending = bridge.explainCode("FLICK-E002");
+    const worker = WorkerHarness.instances[0];
+    assert.ok(worker);
+    worker.reply(worker.messages[0]!.id, md);
+    assert.equal(await pending, md.trim());
+  } finally {
+    globalThis.Worker = original;
+  }
+});

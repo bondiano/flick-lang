@@ -25,7 +25,7 @@ module Actions exposing (
   reset_lesson,
 )
 
-import Dom exposing (notify, source_value, tab_in_address)
+import Dom exposing (load_markdown, notify, source_value, tab_in_address)
 import Examples exposing (Example)
 import JsError exposing (JsError(..))
 import State exposing (
@@ -492,6 +492,8 @@ let explain model key code =
       explain_revision = m.explain_revision + 1
     })
     let request = Atom.current model
+    try load_markdown () with
+    | JsError _ -> ()
     let text =
       try explain_code code with
       | JsError failure -> failure.message

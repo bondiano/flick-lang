@@ -19,7 +19,5 @@ let main () =
     let model = Atom.make initial
     let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
     provide Atom.layer {
-      ignore (parallel
-        (task { Ui.Dom.mount root (report model) app })
-        (task { boot model }))
+      ignore (parallel (task { Ui.Dom.mount root (report model) app }) (task { boot model }))
     }

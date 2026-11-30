@@ -1,4 +1,4 @@
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
+import { element, uiText, type Ui } from "@flick-lang/runtime/ui/react/nodes";
 
 /** Host attributes `Ui.Host` does not type (`title`, `popoverTarget`, …): Flick retains the node's state and event handlers. */
 export const attributes = (pairs: ReadonlyArray<readonly [string, string]>, node: Ui): Ui => {
@@ -6,11 +6,15 @@ export const attributes = (pairs: ReadonlyArray<readonly [string, string]>, node
   return Object.freeze({ ...node, attrs: Object.freeze({ ...node.attrs, ...Object.fromEntries(pairs) }) });
 };
 
+/** Semantic inline `<code>` element for backticked identifiers in diagnostics and UI copy. */
+export const inlineCode = (className: string, value: string): Ui =>
+  element("code", className.length > 0 ? { className } : {}, {}, [uiText(value)]);
+
 /** Shows the selected language panel (`flick`, `js`, or `go`) inside a `.flick-code-example` wrapper. */
 export const selectCodePanel = (blockId: string, panel: string): void => {
   const block = document.getElementById(blockId);
   if (!block) return;
-  block.querySelectorAll<HTMLElement>(":scope > .flick-code-panel").forEach((element) => {
-    element.hidden = element.dataset.panel !== panel;
+  block.querySelectorAll<HTMLElement>(":scope > .flick-code-panel").forEach((el) => {
+    el.hidden = el.dataset.panel !== panel;
   });
 };

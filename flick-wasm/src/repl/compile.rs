@@ -135,7 +135,7 @@ pub(super) fn lower_vm_payload(
     Ok((Some(cbor_b64), lowered.root))
 }
 
-fn encode_memory_ir_cbor_b64(program: &memory::Program) -> Result<String, String> {
+pub(super) fn encode_memory_ir_cbor_b64(program: &memory::Program) -> Result<String, String> {
     let mut buf = Vec::new();
     ciborium::into_writer(program, &mut buf)
         .map_err(|err| format!("failed to serialize memory IR to CBOR: {err}"))?;

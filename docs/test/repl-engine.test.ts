@@ -474,3 +474,15 @@ test("excerpt.ts builds render_human carets, applies safe fixes, and folds large
   assert.equal(folded.fold_summary, "[1, 2, … (6 items)]");
   assert.equal(folded.fold_full, "[1, 2, 3, 4, 5, 6]");
 });
+test("tokenizeOperands classifies registers, function refs, jumps, tags, strings, and literals", async () => {
+  const { tokenizeOperands } = await import("../src/repl/bridge.ts");
+  const callTokens = tokenizeOperands("r0 <- f12(r1, cell[r2], 42)");
+  assert.ok(callTokens.some((t) => t.tok_kind === "reg" && t.text === "r0"));
+  assert.ok(callTokens.some((t) => t.tok_kind === "fn" && t.text === "f12" && t.fn_index === 12));
+  assert.ok(callTokens.some((t) => t.tok_kind === "reg" && t.text === "cell[r2]"));
+  assert.ok(callTokens.some((t) => t.tok_kind === "num" && t.text === "42"));
+
+  const branchTokens = tokenizeOperands('r0 == "ok" -> 0008 else 0012');
+  assert.ok(branchTokens.some((t) => t.tok_kind === "str" && t.text === '"ok"'));
+  assert.equal(branchTokens.filter((t) => t.tok_kind === "jump").length, 2);
+});
