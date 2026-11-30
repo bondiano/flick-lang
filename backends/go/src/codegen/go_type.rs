@@ -2,10 +2,11 @@
 //! allocation-free concrete `Option` layouts, closed record value structs, and
 //! by-value closed ADT structs.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, Module, TypeDecl};
+use flick_ir::{IrType, Module, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
@@ -13,6 +14,88 @@ use super::arith::Native;
 use super::layout::Code;
 pub(super) use super::opt_repr::{OptCon, OptPayload, OptRepr};
 use super::record::RecordShape;
+
+/// Maximum structural nesting depth when inspecting recursive type aliases.
+pub(super) const MAX_LAYOUT_DEPTH: usize = 32;
+
+/// Maximum consecutive head `opaque type alias` unfoldings before rejecting a cycle.
+const MAX_HEAD_UNFOLDS: usize = 32;
+
+/// Head-normalizes `ty` by unfolding top-level `opaque type alias` declarations.
+///
+/// Returns `Ok(ty)` when `ty` is not an `opaque type alias`, `Ok(unfolded)` when
+/// unfolding reaches a non-alias head, or `Err(())` when `ty` is a cyclic head
+/// alias or a partially applied higher-kinded alias.
+pub(super) fn unfold_head<'t>(
+    decls: &'t TypeDecls<'t>,
+    ty: &'t IrType,
+) -> Result<Cow<'t, IrType>, ()> {
+    let mut cur: Cow<'t, IrType> = Cow::Borrowed(ty);
+    for _ in 0..MAX_HEAD_UNFOLDS {
+        let IrType::Named { module, name, args } = &*cur else {
+            return Ok(cur);
+        };
+        let Some(info) = decls.get(&(module.clone(), name.clone())) else {
+            return Ok(cur);
+        };
+        let Some(alias) = &info.decl.alias else {
+            return Ok(cur);
+        };
+        let param_count = info.decl.params.len();
+        if args.len() < param_count {
+            return Err(());
+        }
+        if args.is_empty() {
+            cur = Cow::Borrowed(&**alias);
+            continue;
+        }
+        let subst: Vec<(&str, &TypeRef)> = info
+            .decl
+            .params
+            .iter()
+            .map(String::as_str)
+            .zip(args[..param_count].iter())
+            .collect();
+        let mut interner = TypeInterner::new();
+        let base = alias.substitute(&subst, &mut interner);
+        let extra = &args[param_count..];
+        cur = if extra.is_empty() {
+            Cow::Owned((*base).clone())
+        } else {
+            match &*base {
+                IrType::Named {
+                    module: m,
+                    name: n,
+                    args: head_args,
+                } => {
+                    let mut all = head_args.clone();
+                    all.extend_from_slice(extra);
+                    Cow::Owned(IrType::Named {
+                        module: m.clone(),
+                        name: n.clone(),
+                        args: all,
+                    })
+                }
+                IrType::App {
+                    head,
+                    args: head_args,
+                } => {
+                    let mut all = head_args.clone();
+                    all.extend_from_slice(extra);
+                    Cow::Owned(IrType::App {
+                        head: head.clone(),
+                        args: all,
+                    })
+                }
+                _ => Cow::Owned(IrType::App {
+                    head: base,
+                    args: extra.to_vec(),
+                }),
+            }
+        };
+    }
+    Err(())
+}
 
 /// Metadata for a module's `TypeDecl` needed for layout and tag computation.
 #[derive(Debug, Clone, Copy)]
@@ -100,7 +183,7 @@ impl GoType {
     }
 
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<GoType> {
-        if let Some(native) = Native::of(lang, ty) {
+        if let Some(native) = Native::of_decls(lang, decls, ty) {
             return Some(GoType::Scalar(native));
         }
         if let Some(repr) = OptRepr::of(lang, decls, ty) {

@@ -12,21 +12,23 @@ use super::shape::Types;
 use super::{Gen, names, own};
 use flick_ir::{Constructor, Dict, Expr, ExprKind, IrType, Lang, Stage};
 
-/// A built-in scalar `Eq`/`Ord`/`Hash`/`Show` instance method lowered directly
-/// to typed Go operations so derived methods never rebox unboxed scalar fields.
+/// A built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method lowered
+/// directly to typed Go operations so derived methods and string interpolations
+/// never rebox unboxed scalar values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScalarMethod {
     Eq(Native),
     Compare(Native),
     Hash(Native),
     Show(Native),
+    Display(Native),
 }
 
 impl ScalarMethod {
     pub(super) fn arity(self) -> usize {
         match self {
             ScalarMethod::Eq(_) | ScalarMethod::Compare(_) => 2,
-            ScalarMethod::Hash(_) | ScalarMethod::Show(_) => 1,
+            ScalarMethod::Hash(_) | ScalarMethod::Show(_) | ScalarMethod::Display(_) => 1,
         }
     }
 
@@ -35,7 +37,9 @@ impl ScalarMethod {
             ScalarMethod::Eq(_) => Some(GoType::Scalar(Native::Bool)),
             ScalarMethod::Compare(_) => None,
             ScalarMethod::Hash(_) => Some(GoType::Scalar(Native::Int)),
-            ScalarMethod::Show(_) => Some(GoType::Scalar(Native::String)),
+            ScalarMethod::Show(_) | ScalarMethod::Display(_) => {
+                Some(GoType::Scalar(Native::String))
+            }
         }
     }
 
@@ -44,7 +48,8 @@ impl ScalarMethod {
             ScalarMethod::Eq(n)
             | ScalarMethod::Compare(n)
             | ScalarMethod::Hash(n)
-            | ScalarMethod::Show(n) => n,
+            | ScalarMethod::Show(n)
+            | ScalarMethod::Display(n) => n,
         }
     }
 }
@@ -72,6 +77,14 @@ fn scalar_instance_head<'d>(
         (Native::Float, Lang::Float),
         (Native::Bool, Lang::Bool),
         (Native::String, Lang::String),
+        (Native::Int8, Lang::Int8),
+        (Native::Int16, Lang::Int16),
+        (Native::Int64, Lang::Int64),
+        (Native::UInt8, Lang::UInt8),
+        (Native::UInt16, Lang::UInt16),
+        (Native::UInt32, Lang::UInt32),
+        (Native::UInt64, Lang::UInt64),
+        (Native::Float32, Lang::Float32),
     ]
     .into_iter()
     .find(|(_, role)| lang.get(*role).is_some_and(|(_, n)| n == suffix))?
@@ -258,7 +271,7 @@ impl<'a> Gen<'a> {
             .flatten()
     }
 
-    /// Recognizes a built-in scalar `Eq`/`Ord`/`Hash`/`Show` method on `head`.
+    /// Recognizes a built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` method on `head`.
     pub(super) fn scalar_method_head(&self, head: &Expr) -> Option<ScalarMethod> {
         let ExprKind::Method { dict, name, .. } = &head.kind else {
             return None;
@@ -275,18 +288,27 @@ impl<'a> Gen<'a> {
             && lang.get(Lang::ShowMethod).is_some_and(|(_, m)| m == name)
         {
             Some(ScalarMethod::Show(scalar))
+        } else if class == "Display"
+            && lang
+                .get(Lang::DisplayMethod)
+                .is_some_and(|(_, m)| m == name)
+        {
+            Some(ScalarMethod::Display(scalar))
         } else {
             None
         }
     }
 
-    /// Emits a full application of a built-in scalar `Eq`/`Ord`/`Hash`/`Show`
+    /// Emits a full application of a built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display`
     /// method over operands already compiled in `method.scalar()`.
     pub(super) fn scalar_method_call(&self, method: ScalarMethod, all: &[Code<'a>]) -> Typed<'a> {
         let a = self.a;
         let code = match method {
             ScalarMethod::Eq(Native::Float) => {
                 call(a, "flickrt.EqFloat", [all[0].doc, all[1].doc]).into()
+            }
+            ScalarMethod::Eq(Native::Float32) => {
+                call(a, "flickrt.EqFloat32", [all[0].doc, all[1].doc]).into()
             }
             ScalarMethod::Eq(_) => docvec![a, "(", all[0].doc, " == ", all[1].doc, ")"].into(),
             ScalarMethod::Compare(n) => call(
@@ -298,7 +320,8 @@ impl<'a> Gen<'a> {
             ScalarMethod::Hash(n) => {
                 call(a, docvec![a, "flickrt.Hash", n.name()], [all[0].doc]).into()
             }
-            ScalarMethod::Show(n) => {
+            ScalarMethod::Display(Native::String) => all[0],
+            ScalarMethod::Show(n) | ScalarMethod::Display(n) => {
                 call(a, docvec![a, "flickrt.Show", n.name()], [all[0].doc]).into()
             }
         };

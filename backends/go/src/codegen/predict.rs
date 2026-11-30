@@ -139,14 +139,26 @@ impl Gen<'_> {
         let mut scoped: Vec<(&str, Option<GoType>)> = extra.to_vec();
         for stmt in stmts {
             match stmt {
-                Stmt::Let { pat, .. } => {
+                Stmt::Let { pat, value, .. } => {
+                    let rhs_ty = self.predict_go_type(value, &scoped);
+                    let bound = self.pat_go_types(pat, rhs_ty.as_ref());
                     let mut binders = Vec::new();
                     pat.binders(&mut binders);
                     for b in binders {
-                        scoped.push((b, None));
+                        let b_ty = bound
+                            .iter()
+                            .find(|(k, _)| *k == b)
+                            .map(|(_, gt)| gt.clone());
+                        scoped.push((b, b_ty));
                     }
                 }
-                Stmt::Var { name, .. } | Stmt::Fun { name, .. } => {
+                Stmt::Var { name, ty, value } => {
+                    let v_ty = self
+                        .go_type_of(ty.as_deref().or(value.ty.as_deref()))
+                        .or_else(|| self.predict_go_type(value, &scoped));
+                    scoped.push((name.as_str(), v_ty));
+                }
+                Stmt::Fun { name, .. } => {
                     scoped.push((name.as_str(), None));
                 }
                 Stmt::Assign(_, _) | Stmt::Expr(_) => {}

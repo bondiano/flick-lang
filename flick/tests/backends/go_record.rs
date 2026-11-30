@@ -228,6 +228,9 @@ let read_wrap w =
 read_uid_rec : { id : UserId } -> Int
 let read_uid_rec r = r.id
 
+fmt_uid_rec : { id : UserId; name : String } -> String
+let fmt_uid_rec r = "\{r.name}#\{r.id}"
+
 read_field : Record.Field "x" Int -> Int
 let read_field r = r.x
 
@@ -321,7 +324,7 @@ let main () =
     "order:" ++ lit_log ++ ":" ++ show lit_p ++ "|" ++ upd_log ++ ":" ++ show upd_p,
     "ctor:" ++ read_box b1 ++ "|" ++ read_box b2 ++ "|" ++ read_wrap w1,
     "ffi:" ++ go_read_view lit ++ "|" ++ show (go_roundtrip lit == lit),
-    "misc:" ++ show opt_x ++ "|" ++ show (read_uid_rec uid_r) ++ "|" ++ show (read_field fld) ++ "|" ++ show empty ++ "|" ++ show (cond_block true) ++ "|" ++ show (cond_block false) ++ "|" ++ test_pool_closed_record (),
+    "misc:" ++ show opt_x ++ "|" ++ show (read_uid_rec uid_r) ++ "|" ++ fmt_uid_rec { id = 42; name = "u" } ++ "|" ++ show (read_field fld) ++ "|" ++ show empty ++ "|" ++ show (cond_block true) ++ "|" ++ show (cond_block false) ++ "|" ++ test_pool_closed_record (),
   ]
   Platform.stdout_line (String.join "\n" lines)
 "##;
@@ -416,7 +419,7 @@ fn closed_record_open_row_codecs_eval_order_ctors_and_ffi_run_cleanly() {
             "order:yx:{ x = 1.5, y = 2.5 }|byx:{ x = 8, y = 9 }\n",
             "ctor:r:12|r:16|hi#2\n",
             "ffi:len=2,keys=[x y],x=1.5,y=2.5|true\n",
-            "misc:1.5|99|77|{  }|12|21|c1/1/c2\n",
+            "misc:1.5|99|u#42|77|{  }|12|21|c1/1/c2\n",
         );
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),

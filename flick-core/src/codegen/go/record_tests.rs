@@ -103,7 +103,10 @@ let main () =
     // Float record equality uses typed `Eq_R_x_y_...` with no boxing.
     assert!(go.contains("return Eq_R_x_y_"), "{go}");
     assert!(!go.contains("flickrt.Field("), "{go}");
-    assert!(!go.contains("flickrt.Shaped("), "{go}");
+    assert!(
+        !go.contains("ShapeOf(\"id\", \"title\")") && !go.contains("flickrt.Field("),
+        "{go}"
+    );
     assert!(!go.contains("flickrt.With("), "{go}");
     assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
 }
@@ -193,10 +196,172 @@ let main () =
             && go.contains("flickrt.Field(l_r, \"n\")"),
         "{go}"
     );
-    // Record with opaque-alias field stays erased so it agrees with `{ id : Int }`.
+    // Record with concrete opaque-alias field shares `{ id : Int }`'s closed struct layout.
     assert!(
-        go.contains("func F_App__with_alias(fb *flickrt.Fiber, l_r flickrt.Value)"),
+        go.contains("func F_App__with_alias(fb *flickrt.Fiber, l_r R_id_")
+            && go.contains("return l_r.f0"),
         "{go}"
+    );
+}
+
+#[test]
+fn opaque_alias_fields_keep_typed_storage_across_type_changing_spreads() {
+    let out = build(
+        r#"module App exposing (main, change)
+
+opaque type alias UserId = Int
+type alias User = { id : UserId; value : Int }
+
+change : User -> { added : Bool; id : UserId; value : String }
+let change user = { ...user; value = "right"; added = true }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let changed = change { id = 7; value = 1 }
+  Platform.stdout_line "\{changed.id}:\{changed.value}:\{changed.added}"
+"#,
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let go = file(&out.files, "m_App.go");
+    assert!(
+        go.contains("func F_App__change(fb *flickrt.Fiber, l_user R_id_value_"),
+        "{go}"
+    );
+    assert!(go.contains(") R_added_id_value_"), "{go}");
+    assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
+    assert!(!go.contains("flickrt.Field("), "{go}");
+    assert!(!go.contains("Display_x20_"), "{go}");
+}
+
+#[test]
+fn opaque_alias_load_view_and_scalar_display_interpolation() {
+    let out = build(
+        r#"module App exposing (main, load_view, format_scalars)
+
+opaque type alias UserId = String
+
+type alias User = { id : UserId; name : String }
+
+type alias UserView = { id : UserId; title : String }
+
+to_view : User -> UserView
+let to_view user = { id = user.id; title = String.trim user.name }
+
+type error NotFound = NotFound UserId
+
+service Users =
+  get : UserId ->{; NotFound} User
+
+service Log =
+  info : String ->{} Unit
+
+load_view : UserId ->{Users, Log; NotFound} UserView
+let load_view id =
+  let user = Users.get id
+  let view = to_view user
+  Log.info "Loaded \{view.title}"
+  view
+
+choose_view : Bool -> User -> UserView
+let choose_view flag u =
+  if flag then
+    let v = to_view u
+    v
+  else
+    let mut v = to_view u
+    v = { ...v; title = "fallback" }
+    v
+
+format_scalars : String -> Int -> Int64 -> UInt8 -> Float32 -> Bool -> String
+let format_scalars s i i64 u8 f32 b =
+  "\{s}|\{i}|\{i64}|\{u8}|\{f32}|\{b}"
+
+main : Unit ->{Host.Console; NotFound} Unit
+let main () =
+  provide (Layer.merge (Layer.succeed Users { get = fun id -> { id = id; name = " Alice " } }) (Layer.succeed Log { info = fun _ -> () })) {
+    let loaded = load_view "u0"
+    let v = choose_view (loaded.id == "u0") { id = "u1"; name = " Bob " }
+    Platform.stdout_line (v.title ++ ":" ++ format_scalars "ok" 7 9i64 3u8 1.5f32 true)
+  }
+"#,
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let go = file(&out.files, "m_App.go");
+
+    // `to_view` and `load_view` take and return closed Go record structs (`R_id_*`) and `string`.
+    assert!(
+        go.contains("func F_App__to_view(fb *flickrt.Fiber, l_user R_id_name_")
+            && go.contains(") R_id_title_"),
+        "{go}"
+    );
+    assert!(
+        go.contains("func F_App__load_view(fb *flickrt.Fiber, l_id string) R_id_title_"),
+        "{go}"
+    );
+    // `l_view` gets its exact closed record struct type, while `l_user` stays `flickrt.Value` until `to_view`.
+    assert!(
+        go.contains("var l_user flickrt.Value = flickrt.Perform("),
+        "{go}"
+    );
+    assert!(
+        go.contains("var l_view R_id_title_") && go.contains("= F_App__to_view("),
+        "{go}"
+    );
+    assert!(
+        !go.contains("_ = l_user") && !go.contains("_ = l_view"),
+        "{go}"
+    );
+    assert!(
+        !go.contains("ShapeOf(\"id\", \"title\")") && !go.contains("flickrt.Field("),
+        "{go}"
+    );
+    // String interpolation uses `l_view.f1` and `flickrt.Show*` directly with zero `Display` calls.
+    assert!(
+        go.contains("flickrt.ConcatString(\"Loaded \", l_view.f1)"),
+        "{go}"
+    );
+    assert!(!go.contains("Display_x20_"), "{go}");
+    assert!(
+        go.contains("flickrt.ShowInt(l_i)")
+            && go.contains("flickrt.ShowInt64(l_i64)")
+            && go.contains("flickrt.ShowUInt8(l_u8)")
+            && go.contains("flickrt.ShowFloat32(l_f32)")
+            && go.contains("flickrt.ShowBool(l_b)"),
+        "{go}"
+    );
+}
+
+#[test]
+fn predict_block_propagates_typed_locals_across_let_and_var() {
+    let non_tail = build(
+        r#"module App exposing (main)
+
+opaque type alias UserId = String
+type alias UserView = { id : UserId; title : String }
+
+pick : Bool -> UserView -> String
+let pick flag base =
+  let chosen =
+    if flag then
+      let v = base
+      v
+    else
+      let mut v = base
+      v = { ...v; title = "alt" }
+      v
+  chosen.title
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (pick true { id = "1"; title = "hi" })
+"#,
+    );
+    let non_tail_go = file(&non_tail.files, "m_App.go");
+    assert!(
+        non_tail_go.contains("var t1 R_id_title_")
+            && non_tail_go.contains("var l_chosen R_id_title_")
+            && non_tail_go.contains("return l_chosen.f1")
+            && !non_tail_go.contains("flickrt.Field("),
+        "{non_tail_go}"
     );
 }
 

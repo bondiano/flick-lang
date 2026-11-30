@@ -67,7 +67,7 @@ pub(super) type Records = HashMap<(String, String), RecordShape>;
 /// polymorphic fields remain `None` (`flickrt.Value`) across all uses.
 pub(super) type CtorFields = HashMap<(String, String, String), Vec<Option<Native>>>;
 
-pub(super) fn fields(modules: &[&Module], lang: &Known) -> CtorFields {
+pub(super) fn fields(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> CtorFields {
     let mut out = CtorFields::new();
     for m in modules {
         for decl in &m.types {
@@ -75,7 +75,7 @@ pub(super) fn fields(modules: &[&Module], lang: &Known) -> CtorFields {
                 let slots: Vec<Option<Native>> = ctor
                     .fields
                     .iter()
-                    .map(|ty| Native::of(lang, Some(ty)))
+                    .map(|ty| Native::of_decls(lang, decls, Some(ty)))
                     .collect();
                 out.insert(
                     (m.name.clone(), decl.name.clone(), ctor.name.clone()),

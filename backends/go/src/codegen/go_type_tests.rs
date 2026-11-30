@@ -38,7 +38,7 @@ fn opt_of(payload: IrType) -> IrType {
 }
 
 #[test]
-fn unconstrained_forall_errors_service_impl_and_opaque_alias_stay_erased() {
+fn unconstrained_forall_errors_and_service_impl_stay_erased() {
     let items = [
         lang_type(Lang::Option, "Option"),
         lang_type(Lang::Unknown, "Unknown"),
@@ -47,34 +47,11 @@ fn unconstrained_forall_errors_service_impl_and_opaque_alias_stay_erased() {
         lang_type(Lang::ServiceImpl, "ServiceImpl"),
     ];
     let lang = Known::of(&items);
-    let alias_decl = TypeDecl {
-        name: "UserId".into(),
-        params: vec![],
-        error: false,
-        alias: Some(TypeRef::new(IrType::Named {
-            module: "Prelude".into(),
-            name: "Int".into(),
-            args: vec![],
-        })),
-        constructors: vec![],
-        foreign_forms: vec![],
-    };
-    let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "UserId".into()), own_decl(&alias_decl));
+    let decls = TypeDecls::new();
 
-    // Unconstrained `Forall` (e.g. `forall a. Unknown` or `forall a. Int`) has
-    // no `*flickrt.Poly` wrapper and can agree with its instantiated body.
     for body in [
-        IrType::Named {
-            module: "Prelude".into(),
-            name: "Unknown".into(),
-            args: vec![],
-        },
-        IrType::Named {
-            module: "Prelude".into(),
-            name: "Int".into(),
-            args: vec![],
-        },
+        named_ir("Prelude", "Unknown", vec![]),
+        named_ir("Prelude", "Int", vec![]),
     ] {
         let unconstrained = IrType::Forall {
             vars: vec!["a".into()],
@@ -87,7 +64,6 @@ fn unconstrained_forall_errors_service_impl_and_opaque_alias_stay_erased() {
         );
     }
 
-    // Constrained `Forall` is wrapped in `*flickrt.Poly` at runtime (non-nil).
     let constrained = IrType::Forall {
         vars: vec!["a".into()],
         constraints: vec![Constraint {
@@ -102,27 +78,90 @@ fn unconstrained_forall_errors_service_impl_and_opaque_alias_stay_erased() {
         Some(OptRepr::RefSentinel)
     );
 
-    // Opaque type aliases, `Errors`, and `ServiceImpl` unify with other types
-    // and therefore stay erased (`None`).
     for erased in [
-        IrType::Named {
-            module: "App".into(),
-            name: "UserId".into(),
-            args: vec![],
-        },
-        IrType::Named {
-            module: "Prelude".into(),
-            name: "Errors".into(),
-            args: vec![],
-        },
-        IrType::Named {
-            module: "Prelude".into(),
-            name: "ServiceImpl".into(),
-            args: vec![],
-        },
+        named_ir("Prelude", "Errors", vec![]),
+        named_ir("Prelude", "ServiceImpl", vec![]),
     ] {
         assert_eq!(OptRepr::of(&lang, &decls, Some(&opt_of(erased))), None);
     }
+}
+
+fn alias_decl(name: &str, params: &[&str], target: IrType) -> TypeDecl {
+    TypeDecl {
+        name: name.into(),
+        params: params.iter().map(|&p| p.into()).collect(),
+        error: false,
+        alias: Some(TypeRef::new(target)),
+        constructors: vec![],
+        foreign_forms: vec![],
+    }
+}
+
+#[test]
+fn opaque_alias_unfolding_handles_higher_kinded_recursive_and_cyclic_aliases() {
+    let items = [
+        lang_type(Lang::Option, "Option"),
+        lang_type(Lang::Int, "Int"),
+        lang_type(Lang::Float, "Float"),
+    ];
+    let lang = Known::of(&items);
+    let user_id = alias_decl("UserId", &[], named_ir("Prelude", "Int", vec![]));
+    let maybe = alias_decl("Maybe", &[], named_ir("Prelude", "Option", vec![]));
+    let pair = alias_decl(
+        "Pair",
+        &["a", "b"],
+        IrType::Tuple(vec![
+            TypeRef::new(IrType::Var("a".into())),
+            TypeRef::new(IrType::Var("b".into())),
+        ]),
+    );
+    let stream = alias_decl(
+        "Stream",
+        &[],
+        opt_of(IrType::Tuple(vec![
+            TypeRef::new(named_ir("Prelude", "Float", vec![])),
+            TypeRef::new(named_ir("App", "Stream", vec![])),
+        ])),
+    );
+    let bad_opt = alias_decl("BadOpt", &[], opt_of(named_ir("App", "BadOpt", vec![])));
+    let mut decls = TypeDecls::new();
+    for decl in [&user_id, &maybe, &pair, &stream, &bad_opt] {
+        decls.insert(("App".into(), decl.name.clone()), own_decl(decl));
+    }
+
+    let uid = named_ir("App", "UserId", vec![]);
+    assert_eq!(
+        GoType::of(&lang, &decls, Some(&uid)),
+        Some(GoType::Scalar(Native::Int))
+    );
+    assert_eq!(
+        OptRepr::of(&lang, &decls, Some(&opt_of(uid.clone()))),
+        Some(OptRepr::Flag(OptPayload::Int))
+    );
+    let maybe_int = named_ir("App", "Maybe", vec![uid]);
+    assert_eq!(
+        OptRepr::of(&lang, &decls, Some(&maybe_int)),
+        Some(OptRepr::Flag(OptPayload::Int))
+    );
+    let stream_ty = named_ir("App", "Stream", vec![]);
+    assert_eq!(
+        OptRepr::of(&lang, &decls, Some(&stream_ty)),
+        Some(OptRepr::RefSentinel)
+    );
+    assert_eq!(
+        OptRepr::of(&lang, &decls, Some(&opt_of(stream_ty))),
+        Some(OptRepr::Flag(OptPayload::Nested(Box::new(
+            OptRepr::RefSentinel
+        ))))
+    );
+
+    let partial_pair = named_ir("App", "Pair", vec![named_ir("Prelude", "Int", vec![])]);
+    let cyclic = named_ir("App", "BadOpt", vec![]);
+    assert_eq!(
+        OptRepr::of(&lang, &decls, Some(&opt_of(partial_pair))),
+        None
+    );
+    assert_eq!(OptRepr::of(&lang, &decls, Some(&opt_of(cyclic))), None);
 }
 
 #[test]
@@ -194,38 +233,14 @@ fn record_shape_canonical_order_and_substitution_invariance() {
         lang_type(Lang::List, "List"),
     ];
     let lang = Known::of(&items);
-    let alias_decl = TypeDecl {
-        name: "UserId".into(),
-        params: vec![],
-        error: false,
-        alias: Some(TypeRef::new(IrType::Named {
-            module: "Prelude".into(),
-            name: "Int".into(),
-            args: vec![],
-        })),
-        constructors: vec![],
-        foreign_forms: vec![],
-    };
+    let user_id = alias_decl("UserId", &[], named_ir("Prelude", "Int", vec![]));
     let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "UserId".into()), own_decl(&alias_decl));
+    decls.insert(("App".into(), "UserId".into()), own_decl(&user_id));
 
-    let int_ty = TypeRef::new(IrType::Named {
-        module: "Prelude".into(),
-        name: "Int".into(),
-        args: vec![],
-    });
-    let float_ty = TypeRef::new(IrType::Named {
-        module: "Prelude".into(),
-        name: "Float".into(),
-        args: vec![],
-    });
-    let list_poly = TypeRef::new(IrType::Named {
-        module: "Prelude".into(),
-        name: "List".into(),
-        args: vec![TypeRef::new(IrType::Var("a".into()))],
-    });
+    let int_ty = TypeRef::new(named_ir("Prelude", "Int", vec![]));
+    let float_ty = TypeRef::new(named_ir("Prelude", "Float", vec![]));
+    let list_poly = TypeRef::new(named_ir("Prelude", "List", vec![IrType::Var("a".into())]));
 
-    // Empty closed record gets R_empty.
     let empty = IrType::Record {
         fields: vec![],
         tail: None,
@@ -234,11 +249,10 @@ fn record_shape_canonical_order_and_substitution_invariance() {
     assert_eq!(empty_shape.go_type(), "R_empty");
     assert!(empty_shape.is_go_comparable());
 
-    // Canonical label order: array indices numerically ascending, then UTF-16 order.
     let canonical = IrType::Record {
         fields: vec![
             ("b".into(), int_ty.clone()),
-            ("10".into(), float_ty.clone()),
+            ("10".into(), float_ty),
             ("2".into(), list_poly),
             ("a".into(), int_ty.clone()),
         ],
@@ -256,21 +270,27 @@ fn record_shape_canonical_order_and_substitution_invariance() {
     );
     assert!(!shape.is_go_comparable());
 
-    // Open-row records stay erased.
     let open = IrType::Record {
         fields: vec![("x".into(), int_ty.clone())],
         tail: Some("r".into()),
     };
     assert_eq!(RecordShape::of(&lang, &decls, Some(&open)), None);
 
-    // Records with polymorphic, higher-rank, or opaque-alias fields stay erased.
+    let alias_rec = IrType::Record {
+        fields: vec![("x".into(), TypeRef::new(named_ir("App", "UserId", vec![])))],
+        tail: None,
+    };
+    let underlying_rec = IrType::Record {
+        fields: vec![("x".into(), int_ty.clone())],
+        tail: None,
+    };
+    assert_eq!(
+        RecordShape::of(&lang, &decls, Some(&alias_rec)),
+        RecordShape::of(&lang, &decls, Some(&underlying_rec))
+    );
+
     for field_ty in [
         IrType::Var("a".into()),
-        IrType::Named {
-            module: "App".into(),
-            name: "UserId".into(),
-            args: vec![],
-        },
         IrType::Forall {
             vars: vec!["a".into()],
             constraints: vec![],
@@ -285,7 +305,6 @@ fn record_shape_canonical_order_and_substitution_invariance() {
         assert_eq!(GoType::of(&lang, &decls, Some(&rec)), None);
     }
 
-    // All non-float scalar closed record is directly Go-comparable.
     let int_pair = IrType::Record {
         fields: vec![("x".into(), int_ty.clone()), ("y".into(), int_ty)],
         tail: None,
