@@ -2,7 +2,7 @@ use super::*;
 use crate::diagnostics::Severity;
 use crate::types::Elem;
 use crate::types::ty::{Binder, Effects};
-use crate::types::unify::test_checker::{with_source, with_source_backend};
+use crate::types::unify::test_checker::with_source;
 use crate::{ir, resolve};
 
 const SOURCE: &str =
@@ -301,25 +301,5 @@ fn a_late_constructor_kind_is_checked_without_defaulting_or_dropping_metadata() 
         assert!(!checker.owner_type_is_pending(&original));
         assert!(typing.pending_foreign_diagnostics().is_empty());
         assert!(typing.foreigns.contains_key(&foreign(tree).range()));
-    });
-}
-
-#[test]
-fn reviewed_metadata_enters_adapter_words_only_for_lua_backend() {
-    const REVIEWED: &str = "module Probe exposing ()\ndelayed : Int -> Int\nforeign pure delayed from \"host\"\n  reviewed \"pkg@1.0.0 sha256:00\"\n";
-    with_source(REVIEWED, |checker, tree| {
-        checker.module(tree);
-        let typing = checker.finish_typing();
-        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
-        let words = &typing.foreigns[&foreign(tree).range()].adapter.words;
-        assert!(words.is_empty());
-    });
-    with_source_backend(REVIEWED, "flick/lua", |checker, tree| {
-        checker.module(tree);
-        let typing = checker.finish_typing();
-        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
-        let words = &typing.foreigns[&foreign(tree).range()].adapter.words;
-        assert_eq!(words.len(), 1);
-        assert_eq!(words[0].name, "reviewed");
     });
 }

@@ -95,14 +95,13 @@ impl Checker<'_> {
                     pending.arity.push((item.clone(), info.arity));
                 }
                 "reviewed" => match args.first().and_then(|n| plain_string_literal(self.text, n)) {
-                    Some(raw) if spec.backend_id == "flick/lua" => {
+                    Some(raw) => {
                         info.adapter.words.push(BackendAdapter {
                             name: "reviewed".to_owned(),
                             args: vec![AdapterArg::String(literal::string_value(raw))],
                             span: self.span(item),
                         });
                     }
-                    Some(_) => {}
                     None => self.bad_meta(
                         item,
                         "`reviewed` takes the package and fingerprint the binding was checked against, as a string",
