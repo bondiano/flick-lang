@@ -29,13 +29,7 @@ fn binding(line: &str) -> Option<Result<(String, String), String>> {
         };
         return Some(parsed.ok_or_else(|| format!("cannot read the binding of `{line}`")));
     }
-    if !line.starts_with("foreign ") || line.starts_with("foreign module inline") {
-        return None;
-    }
-    let Some((_, tail)) = line.rsplit_once(" from ") else {
-        return Some(Err(format!("cannot read the binding of `{line}`")));
-    };
-    if tail.starts_with("inline ") {
+    if !line.starts_with("foreign ") {
         return None;
     }
     let parsed = line.rsplit_once(" from ").and_then(|(_, from)| {
@@ -59,15 +53,26 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every binding of `packages/*/src`, with how many declarations name it.
+const STD_PACKAGES: &[&str] = &[
+    "core",
+    "std",
+    "stream",
+    "process",
+    "ui",
+    "http",
+    "rpc",
+    "observability",
+    "cli",
+    "js",
+];
+
+/// Every binding of `core` and the implicit `std` packages, with how many
+/// declarations name it.
 fn std_bindings() -> BTreeMap<(String, String), usize> {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let mut files = Vec::new();
-    for entry in fs::read_dir(&packages).expect("packages/") {
-        let src = entry.expect("a package").path().join("src");
-        if src.is_dir() {
-            sources(&src, &mut files);
-        }
+    for pkg in STD_PACKAGES {
+        sources(&packages.join(pkg).join("src"), &mut files);
     }
     let mut out = BTreeMap::new();
     for file in files {
