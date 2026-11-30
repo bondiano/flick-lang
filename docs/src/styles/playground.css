@@ -339,7 +339,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-cm .cm-content { padding-block: 1.25rem; caret-color: var(--sl-color-accent-high); tab-size: 2; }
 .fp-cm .cm-line { padding: 0 1.25rem 0 0.5rem; }
 .fp-cm .cm-cursor { border-left: 2px solid var(--sl-color-accent-high); }
-.fp-cm .cm-gutters { border: 0; background: var(--sl-color-bg); color: var(--sl-color-gray-4); }
+.fp-cm .cm-gutters { border: 0; background: var(--sl-color-bg); color: var(--sl-color-gray-3); }
 .fp-cm .cm-lineNumbers .cm-gutterElement { min-width: 2.75rem; padding: 0 0.5rem 0 0.75rem; font-variant-numeric: tabular-nums; }
 
 /* Hovers, completions and diagnostics: the panels of the page, square and ruled. */
