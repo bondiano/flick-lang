@@ -277,7 +277,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   padding: 0.625rem 1rem;
   border-top: 1px solid var(--fp-rule);
   color: var(--sl-color-gray-3);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 .fp pre {
@@ -518,7 +518,6 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .fp .fp-primary { min-width: 5rem; margin-left: auto; }
   .fp-pane-header { padding-inline: 0.75rem; }
   .fp textarea, .fp-generated-code, .fp .fp-output { padding: 1rem; }
-  .fp-pane-footer { font-size: 0.625rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
