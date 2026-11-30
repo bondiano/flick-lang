@@ -53,7 +53,7 @@ const signatures = [
   },
   {
     name: "TypeScript + Effect",
-    code: highlight("const loadView = (id: UserId): Effect<UserView, NotFound, Users | Log> =>\n  Effect.gen(function* () {\n    const user = yield* Users.get(id);\n    yield* Log.info(`Loaded ${user.name}`);\n    return toView(user);\n  });", "typescript", 1),
+    code: highlight("const loadView = (\n  id: UserId,\n): Effect<UserView, NotFound, Users | Log> =>\n  Effect.gen(function* () {\n    const user = yield* Users.get(id);\n    yield* Log.info(`Loaded ${user.name}`);\n    return toView(user);\n  });", "typescript", 3),
     verdict: text("Says all of it, in the TypeScript and with the ecosystem you already have. The body is written with `yield*`.", "Описывает результат, зависимости и ошибки средствами TypeScript, сохраняя доступ к его экосистеме. В реализации используется `yield*`."),
   },
   {
