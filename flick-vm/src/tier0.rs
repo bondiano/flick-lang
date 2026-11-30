@@ -35,7 +35,7 @@ use crate::stdlib::{Unmetered, eval_binary, eval_neg, eval_not};
 pub(crate) mod patterns;
 pub(crate) mod program;
 mod record_fields;
-#[cfg(test)]
+#[cfg(all(test, feature = "record-shapes"))]
 mod record_fields_tests;
 pub(crate) use record_fields::{RecordFields, RecordShape};
 mod record_update;

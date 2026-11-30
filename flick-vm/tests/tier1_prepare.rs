@@ -571,5 +571,6 @@ fn record_slot_misses_preserve_named_field_errors_and_nominal_tags() {
     heap.finish().expect("constructor and tag released");
 }
 
+#[cfg(feature = "record-shapes")]
 #[path = "tier1_prepare/record_shapes.rs"]
 mod record_shapes;

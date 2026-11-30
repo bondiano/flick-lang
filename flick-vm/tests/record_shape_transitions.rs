@@ -1,3 +1,5 @@
+#![cfg(feature = "record-shapes")]
+
 use std::slice;
 
 use flick_core::ir::Lit;

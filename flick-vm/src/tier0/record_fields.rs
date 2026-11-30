@@ -109,8 +109,8 @@ impl RecordFields {
 
     pub(crate) fn shape(&self) -> Option<&Arc<RecordShape>> {
         match self {
-            Self::Named(_) => None,
-            Self::Shared { shape, .. } => Some(shape),
+            Self::Shared { shape, .. } if cfg!(feature = "record-shapes") => Some(shape),
+            _ => None,
         }
     }
 

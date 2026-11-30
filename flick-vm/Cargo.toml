@@ -12,8 +12,13 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["native-host"]
+default = ["native-host", "record-shapes"]
 native-host = []
+record-shapes = []
+
+[[example]]
+name = "record_shapes_bench"
+required-features = ["record-shapes"]
 
 [dependencies]
 base64 = "0.22.1"

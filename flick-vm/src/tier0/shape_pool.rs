@@ -126,7 +126,7 @@ impl Heap {
     pub fn with_record_shapes(config: RecordShapeConfig) -> Self {
         let mut heap = Self::new();
         heap.record_shape_config = config;
-        if matches!(config, RecordShapeConfig::Shared { .. }) {
+        if config != RecordShapeConfig::Named {
             heap.shape_pool = Some(Box::default());
         }
         heap
@@ -158,8 +158,8 @@ impl Heap {
 
     pub(crate) fn record_data(&mut self, fields: Vec<(String, Value)>) -> Data {
         let fields = match &mut self.shape_pool {
-            None => RecordFields::Named(fields),
-            Some(pool) => pool.share(fields),
+            Some(pool) if cfg!(feature = "record-shapes") => pool.share(fields),
+            _ => RecordFields::Named(fields),
         };
         Data::Record(fields)
     }

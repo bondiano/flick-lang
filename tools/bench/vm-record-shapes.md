@@ -8,6 +8,8 @@ Keep the per-instance named representation as the default heap and keep guarded 
 
 The heap interns each canonical set of labels into an immutable descriptor. Instance values follow its slot order. A record supplied in a different order keeps a permutation for iteration and snapshots. A `with` update reuses the descriptor. `Record.extend` and `Record.remove` look up the result shape and can remember the transition.
 
+The standard `flick-vm` crate includes the `record-shapes` Cargo feature. Embedders using `default-features = false` can enable it explicitly. The browser VM omits it. With the web REPL inspector from `main` at `911d5bfdb`, the browser runtime built with Binaryen 133 and gzip -6 measured 2,026,051 bytes with the experiment omitted, down from 2,031,987 bytes with it compiled in. Its existing budget is 2,030,000 bytes.
+
 ## Single-site reads
 
 One Tier 1 function reads `r.x` from sixteen live records in rotation. Each call reaches the same bytecode instruction. The enclosing loop includes tuple access, a function call, addition and ownership operations. Moving `x` among different slot positions distinguishes shape hits from accidental reuse of a slot. The static control uses a guarded `field_slot` on a single known layout. In the release CLI fixture a recursive, row-polymorphic accessor stays open through optimization and runs alongside closed projections.

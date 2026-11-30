@@ -23,6 +23,7 @@ pub enum RecordShapeConfig {
     #[default]
     Named,
     /// Share immutable descriptors of canonical label sets across instances.
+    #[cfg(feature = "record-shapes")]
     Shared {
         read_cache: RecordReadCache,
         /// Reuse the resulting descriptor and slot for repeated adds and removes.
@@ -35,19 +36,20 @@ impl RecordShapeConfig {
     pub const fn read_cache(self) -> RecordReadCache {
         match self {
             Self::Named => RecordReadCache::Off,
+            #[cfg(feature = "record-shapes")]
             Self::Shared { read_cache, .. } => read_cache,
         }
     }
 
     #[must_use]
     pub const fn cache_transitions(self) -> bool {
-        matches!(
-            self,
+        match self {
+            Self::Named => false,
+            #[cfg(feature = "record-shapes")]
             Self::Shared {
-                cache_transitions: true,
-                ..
-            }
-        )
+                cache_transitions, ..
+            } => cache_transitions,
+        }
     }
 }
 

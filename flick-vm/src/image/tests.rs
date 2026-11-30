@@ -448,6 +448,7 @@ fn shared_dag_aliasing_ref_cycles_and_partial_applications_survive_reload() {
 }
 
 #[test]
+#[cfg(feature = "record-shapes")]
 fn record_shape_snapshots_preserve_order_sharing_and_load_in_either_mode() {
     use crate::record_shapes::{RecordReadCache, RecordShapeConfig};
     use crate::tier0::Value;
