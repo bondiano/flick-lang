@@ -1,12 +1,13 @@
 ---
 source: flick/src/repl/view_tests.rs
+assertion_line: 229
 expression: handler
 ---
-error[FLICK-P012]: this effectful expression is not available on the lua/love target yet: effects, services and tasks need the Lua runtime, which is not implemented
-                   backend flick/lua@0.1.0#<sha256>
- --> Repl/View.fl:4:3
-  |
-4 | /   task {
-5 | |     try Ask.ask () + 1 with | Ask.ask () -> 41
-6 | |   }
-  | |___^
+… 4 lines of session code
+M.it = K.rt_task(function()
+  return K.rt_handle_sync({{K.rt_service("Repl.P1.Ask"), {ask = {class = "tail", fn = function(_arg)
+    return 41
+  end}}, true}}, function()
+    return K.add32(K.rt_perform(K.rt_service("Repl.P1.Ask"), "ask", nil, {true}), 1)
+  end, nil, nil)
+end)

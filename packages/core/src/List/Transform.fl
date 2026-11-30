@@ -18,9 +18,27 @@ foreign pure cartesian_with from "flick:Array" "cartesianWith"
 /// `xs |> zip_with ys f`: `f` of the elements at each index of both, as
 /// long as the shorter one.
 zip_with : List b -> (a -> b -> d)^c -> (List a -> List d)^c
-foreign pure zip_with from "flick:Array" "zipWith"
-  arity 2
-  retention call
+let zip_with ys f xs =
+  let n = List.Core.length xs
+  let m = List.Core.length ys
+  let count = if n < m then n else m
+  match (xs, ys) with
+  | ([fx, ..._], [fy, ..._]) ->
+    List.Core.initialize count (fun i ->
+      let x =
+        match List.Core.get i xs with
+        | Some v -> v
+        | None -> fx
+      let y =
+        match List.Core.get i ys with
+        | Some v -> v
+        | None -> fy
+      f x y
+    )
+  | _ -> []
+  @native "flick:Array" "zipWith" when js || go || vm
+    arity 2
+    retention call
 
 /// Maps each element while threading a state from the first: the final
 /// state and the mapped list.

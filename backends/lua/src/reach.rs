@@ -19,8 +19,8 @@ use flick_ir::{
 };
 
 pub(crate) enum Fact<'p> {
-    /// `await`, which suspends until a task settles.
-    Await,
+    /// `await`, which may suspend until its task settles.
+    Await(&'p Expr),
     /// A reference to a foreign function of `module`.
     Foreign {
         module: &'p str,
@@ -82,7 +82,7 @@ pub(crate) fn walk<'p>(
         for (ii, item) in module.items.iter().enumerate() {
             let key = |name: &'p str| (module.name.as_str(), name);
             match &item.kind {
-                ItemKind::Value { name, .. } => {
+                ItemKind::Value { name, .. } | ItemKind::Service { name, .. } => {
                     w.values.insert(key(name), (mi, ii));
                 }
                 ItemKind::Foreign(foreign) => {
@@ -98,7 +98,7 @@ pub(crate) fn walk<'p>(
                 ItemKind::Instance { info, .. } => {
                     w.instances.insert(key(&info.name), (mi, ii));
                 }
-                ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
+                ItemKind::Constructor(_) => {}
             }
         }
     }
@@ -204,7 +204,7 @@ impl<'p> Walker<'p, '_> {
             return;
         }
         match &e.kind {
-            ExprKind::Await(_) => self.fact(Fact::Await, e.span, blame),
+            ExprKind::Await(inner) => self.fact(Fact::Await(inner), e.span, blame),
             ExprKind::Global { module, name, .. } => self.global(module, name, e.span, blame),
             ExprKind::Method { dict, .. } => self.dict(dict, e.span, blame),
             ExprKind::Dicts(_, dicts) => {

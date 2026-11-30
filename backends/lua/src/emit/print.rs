@@ -103,7 +103,7 @@ fn symbol(op: BinOp) -> &'static str {
 fn is_prefix(e: &Expr) -> bool {
     matches!(
         e.kind,
-        ExprKind::Name(_) | ExprKind::Index(..) | ExprKind::Call(..)
+        ExprKind::Name(_) | ExprKind::Index(..) | ExprKind::Call(..) | ExprKind::Method(..)
     )
 }
 
@@ -114,7 +114,10 @@ fn starts_with_paren(stmt: &Stmt) -> bool {
         return false;
     };
     let mut root = e;
-    while let ExprKind::Call(callee, ..) | ExprKind::Index(callee, _) = &root.kind {
+    while let ExprKind::Call(callee, ..)
+    | ExprKind::Method(callee, ..)
+    | ExprKind::Index(callee, _) = &root.kind
+    {
         if !is_prefix(callee) {
             return true;
         }
@@ -171,6 +174,7 @@ impl<'d> Printer<'d> {
             let mark = self.mark(last.span);
             let doc = match &last.kind {
                 LastKind::Return(e) => docvec![a, mark, "return ", self.one(e)],
+                LastKind::ReturnNone => docvec![a, mark, "return"],
                 LastKind::Break => docvec![a, mark, "break"],
             };
             docs.push(doc);
@@ -268,6 +272,7 @@ impl<'d> Printer<'d> {
                 ];
                 self.body(head, block, "end")
             }
+            StmtKind::Raw(code) => self.text(code),
         };
         docvec![a, mark, doc]
     }
@@ -307,7 +312,10 @@ impl<'d> Printer<'d> {
     /// number of values in parentheses.
     fn one(&mut self, e: &Expr) -> Document<'d> {
         let doc = self.expr(e);
-        if matches!(e.kind, ExprKind::Call(_, _, Results::Any)) {
+        if matches!(
+            e.kind,
+            ExprKind::Call(_, _, Results::Any) | ExprKind::Method(_, _, _, Results::Any)
+        ) {
             return docvec![self.a, "(", doc, ")"];
         }
         doc
@@ -378,6 +386,19 @@ impl<'d> Printer<'d> {
                 let args = self.items(args);
                 docvec![a, callee, self.list("(", args, ")", false)]
             }
+            ExprKind::Method(receiver, method, args, _) => {
+                let receiver = self.prefix(receiver);
+                let args = self.items(args);
+                docvec![
+                    a,
+                    receiver,
+                    ":",
+                    self.text(method),
+                    self.list("(", args, ")", false)
+                ]
+            }
+            ExprKind::Spread(inner) => self.expr(inner),
+            ExprKind::Raw(code) => self.text(code),
             ExprKind::Function(f) => {
                 let head = docvec![a, "function", self.params(f)];
                 self.body(head, &f.body, "end")
@@ -437,12 +458,15 @@ impl<'d> Printer<'d> {
     }
 
     /// The documents of an expression list, the last one adjusted to one
-    /// value.
+    /// value unless wrapped in `ExprKind::Spread`.
     fn items(&mut self, items: &[Expr]) -> Vec<Document<'d>> {
         let mut docs = Vec::with_capacity(items.len());
         for (i, item) in items.iter().enumerate() {
             docs.push(if i + 1 == items.len() {
-                self.one(item)
+                match &item.kind {
+                    ExprKind::Spread(inner) => self.expr(inner),
+                    _ => self.one(item),
+                }
             } else {
                 self.expr(item)
             });

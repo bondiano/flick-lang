@@ -87,13 +87,17 @@ impl<'t> Table<'t> {
         Ok(Table { sections })
     }
 
-    /// The exports of every section that the Lua kernel implements.
+    /// The `(specifier, export)` pairs of every section that the Lua kernel implements.
     #[cfg(test)]
-    pub fn implemented(&self) -> Vec<&'t str> {
+    pub fn implemented(&self) -> Vec<(&'t str, &'t str)> {
         (self.sections.iter())
-            .flat_map(|s| &s.exports)
-            .filter(|(_, row)| row.implemented)
-            .map(|&(name, _)| name)
+            .flat_map(|s| {
+                s.exports
+                    .iter()
+                    .map(move |&(name, row)| (s.specifier, name, row))
+            })
+            .filter(|(_, _, row)| row.implemented)
+            .map(|(spec, name, _)| (spec, name))
             .collect()
     }
 

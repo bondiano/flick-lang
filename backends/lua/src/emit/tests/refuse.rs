@@ -20,23 +20,23 @@ fn message_at(found: &[(String, (u32, u32))], text: &str, span: (u32, u32)) {
 }
 
 #[test]
-fn an_effect_is_refused_where_it_is() {
-    let perform = at(
-        ExprKind::Perform {
-            effect: "Log".into(),
-            op: "log".into(),
-            stages: vec![Stage::Runtime],
+fn a_generator_is_refused_where_it_is() {
+    let generator = at(
+        ExprKind::Generate {
+            body: Box::new(int(1)),
+            strict: false,
+            sync: false,
+            limit: None,
         },
         10,
         20,
     );
-    let items = || vec![value("main", lambda(&["_"], perform.clone()))];
+    let items = || vec![value("main", lambda(&["_"], generator.clone()))];
     let found = refusals("lua51", items());
     assert_eq!(found.len(), 1, "{found:#?}");
     message_at(
         &found,
-        "is not available on the lua/love target yet: effects, services and tasks need the Lua \
-         runtime",
+        "a generator (`for` in a list or a sequence) is not available on the lua/love target yet",
         (10, 20),
     );
     let refused = emit("lua51", items()).expect_err("refused");
@@ -48,7 +48,7 @@ fn an_effect_is_refused_where_it_is() {
 }
 
 #[test]
-fn a_non_pure_stage_is_refused() {
+fn non_pure_stages_and_performs_lower_directly() {
     let runtime = at(
         ExprKind::Lambda {
             params: vec![Param {
@@ -70,12 +70,31 @@ fn a_non_pure_stage_is_refused() {
         11,
         14,
     );
-    let found = refusals(
-        "lua51",
-        vec![value("f", runtime), value("g", lambda(&["f"], call))],
+    let perform = at(
+        ExprKind::Perform {
+            effect: "Log".into(),
+            op: "log".into(),
+            stages: vec![Stage::Runtime],
+        },
+        20,
+        30,
     );
-    message_at(&found, "a function of a non-pure stage", (3, 9));
-    message_at(&found, "a call of a non-pure stage", (11, 14));
+    let code = emit(
+        "lua51",
+        vec![
+            value("f", runtime),
+            value("g", lambda(&["f"], call)),
+            value("p", lambda(&["_"], perform)),
+        ],
+    )
+    .expect("lowered")
+    .code;
+    assert!(code.contains("M.f = function(x)"), "{code}");
+    assert!(code.contains("return f(1)"), "{code}");
+    assert!(
+        code.contains("K.rt_perform_fn(K.rt_service(\"Log\"), \"log\", 1)"),
+        "{code}"
+    );
 }
 
 #[test]

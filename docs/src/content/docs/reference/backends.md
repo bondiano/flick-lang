@@ -173,6 +173,13 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
 | `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features`) | Executes verified `.fvm` images | Browser & Node.js hosts with JS callbacks |
 
+## Lua preview backend (`flick/lua@0.1.0`)
+
+`flick/lua@0.1.0` targets portable Lua 5.1 (`lua51`) and LuaJIT 2.1 (`luajit`) across `lua/love`, `lua/wow-retail`, and `lua/wow-forever` using a portable Lua 5.1 primitive and runtime kernel (`_flick/lua-kernel/*.lua`):
+
+- **Value ABI (`flick.lua-ffi@0.1.0`):** `Unit` is `true` (never `nil`), `Option`/`Result` are nil-safe tagged values, multi-return tuples and `returns <multi|nil_err|ok_err>` preserve arity and trailing `nil`/`false` via `select("#", ...)`, `this` and `variadic` model Lua colon methods and varargs, nominal handles preserve foreign table/userdata identity and metatables without copying, callbacks use weak-cached adapters (`K.wrap_cb`), `@export "name"` registers host-callable uncurried wrappers on `ns.exports.<name>`, and structural records/ADTs are refused at foreign boundaries (`FLICK-F013`/`FLICK-P012`) unless converted through explicit codecs.
+- **Runtime and proved-synchronous optimization:** Cold tasks (`task`/`await`), services and `Layer` memoization, LIFO lexical `scope` finalizers, `Ref`, `Cause`/`Exit`/`Effect` primitives, R9 shared `lazy` cells, `foreign` sync calls with `catch`, and `tail`/`abort`/`control` effect handlers run on portable Lua 5.1. Transitive `SyncAnalysis` lowers proved-synchronous handlers to `K.rt_handle_sync` with pooled context frames and zero coroutine allocations, while `control` handlers use one-shot coroutines with discontinue unwinding and `K.sched.step(dt, budget)` drives cooperative fibers from host frame/timer callbacks without yielding across forbidden C/host boundaries. Unsupported suspending bindings and `ForeignMode::Async` are diagnosed explicitly with `FLICK-P012`.
+
 ## WebAssembly VM runtime (`flick-vm-wasm`)
 
 `flick-vm` builds cleanly for `wasm32-unknown-unknown` (both with default features and `--no-default-features`) without pulling OS-only runtime dependencies (`tokio`, `hyper`, `wasmtime`, `libffi`, `rustix`, or `mio`). The `flick-vm-wasm` crate exposes a `wasm-bindgen` `VmSession` for browsers and Node.js:

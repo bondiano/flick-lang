@@ -106,10 +106,7 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
 #[test]
 fn repl_lua_unsupported_phrase_reports_clean_target_diagnostic() {
     let script = "\
-effect Ask =
-  ask : Unit ->{} Int
-
-:lua try Ask.ask () + 1 with | Ask.ask () -> 41
+:lua [for x <- [1, 2, 3] yield x + 1]
 40 + 2
 :quit
 ";
@@ -122,7 +119,7 @@ effect Ask =
     );
     assert!(
         !err_text.is_empty(),
-        "expected clean target diagnostic on stderr for unsupported Lua handler:\nstdout={out_text}"
+        "expected clean target diagnostic on stderr for unsupported Lua phrase:\nstdout={out_text}"
     );
     assert!(
         err_text.contains("FLICK-P012") || err_text.contains("lua"),

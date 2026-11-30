@@ -4,11 +4,13 @@
 //! at once.
 
 use flick_ir::{
-    Adapter, Arith, BinOp, Binding, Foreign, ForeignMode, IrType, Item, ItemKind, Num, Stage,
-    TypeRef,
+    Adapter, Arith, BinOp, Binding, Constructor, Foreign, ForeignMode, IrType, Item, ItemKind,
+    JsClass, Num, Pat, Rep, Stage, TypeRef,
 };
 
-use super::{app, binary, global, int, lambda, local, lua, sp, string, typed, value};
+use super::{
+    app, arm, binary, bind, global, int, lambda, local, lua, match_, sp, string, typed, value,
+};
 use crate::emit::kernel_sources;
 use crate::kernel::table;
 
@@ -189,24 +191,69 @@ fn a_kernel_function_takes_its_dictionaries_first() {
 #[test]
 fn the_kernel_defines_each_binding_its_table_implements() {
     let sources: Vec<&str> = kernel_sources().collect();
-    let defined = |name: &str| {
-        sources.iter().any(|s| match name.split_once('.') {
-            // `K.Math = { floor = math.floor, … }`
-            Some((root, leaf)) => s.lines().any(|l| {
-                l.starts_with(&format!("K.{root} = {{")) && l.contains(&format!(" {leaf} = "))
-            }),
-            None => {
-                s.contains(&format!("function K.{name}("))
-                    || s.lines().any(|l| l.starts_with(&format!("K.{name} =")))
-            }
-        })
+    let defined = |spec: &str, name: &str| {
+        let mod_name = spec
+            .strip_prefix("flick:")
+            .filter(|m| !matches!(*m, "rt" | "String"));
+        sources
+            .iter()
+            .any(|s| match (mod_name, name.split_once('.')) {
+                (Some(m), None) => {
+                    s.contains(&format!("function {m}.{name}("))
+                        || s.lines().any(|l| {
+                            let t = l.trim_start();
+                            t.starts_with(&format!("{m}.{name} ="))
+                                || t.starts_with(&format!("{name} ="))
+                        })
+                }
+                // `K.Math = { floor = math.floor, … }`
+                (_, Some((root, leaf))) => s.lines().any(|l| {
+                    l.starts_with(&format!("K.{root} = {{")) && l.contains(&format!(" {leaf} = "))
+                }),
+                (None, None) => {
+                    s.contains(&format!("function K.{name}("))
+                        || s.lines().any(|l| l.starts_with(&format!("K.{name} =")))
+                }
+            })
     };
     let implemented = table().implemented();
     assert!(implemented.len() >= 17, "{implemented:?}");
-    for name in implemented {
+    for (spec, name) in implemented {
         assert!(
-            defined(name),
-            "kernel.txt implements `{name}`, which no kernel chunk defines"
+            defined(spec, name),
+            "kernel.txt implements `{spec}/{name}`, which no kernel chunk defines"
         );
     }
+}
+
+#[test]
+fn untagged_bigint_and_array_constructors_are_distinguished_by_sign_field() {
+    let untagged = |name: &str, class| Constructor {
+        module: "App".into(),
+        ty: "Val".into(),
+        name: name.into(),
+        arity: 1,
+        rep: Rep::Typeof(class),
+        dicts: 0,
+        fields: vec![],
+        type_args: vec![],
+    };
+    let big = untagged("Big", JsClass::Bigint);
+    let arr = untagged("Arr", JsClass::Array);
+    let body = match_(
+        local("x"),
+        vec![
+            arm(Pat::Con(big, vec![bind("n")]), int(1)),
+            arm(Pat::Con(arr, vec![bind("xs")]), int(2)),
+        ],
+    );
+    let code = lua(vec![value("classify", lambda(&["x"], body))]);
+    assert!(
+        code.contains("type(x) == \"table\" and x.sign ~= nil"),
+        "{code}"
+    );
+    assert!(
+        code.contains("type(x) == \"table\" and x.sign == nil"),
+        "{code}"
+    );
 }

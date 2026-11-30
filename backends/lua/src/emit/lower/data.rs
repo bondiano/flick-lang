@@ -9,8 +9,8 @@ use flick_ir::{
 };
 
 use super::super::ast::{Block, Expr, ExprKind, Field, Function, LastKind, Name, Stmt, StmtKind};
+use super::Lowering;
 use super::ops::kernel_call;
-use super::{Lowering, RUNTIME};
 
 /// The key of the `i`th dictionary a tagged value holds.
 pub(super) fn held_key(i: usize) -> String {
@@ -101,17 +101,11 @@ impl<'p> Lowering<'p> {
 
     /// A top-level value of a module, read from its table.
     pub(super) fn global(&mut self, module: &str, name: &str, span: Span) -> Expr {
-        match self.items.get(&(module, name)) {
-            Some(ItemKind::Foreign(f)) => {
-                if let Err(why) = self.host_function(module, f) {
-                    let what = format!("`{module}.{}`", f.source_name.as_ref().unwrap_or(&f.name));
-                    return self.unsupported(span, &what, why);
-                }
-            }
-            Some(ItemKind::Service { .. }) => {
-                return self.unsupported(span, &format!("the service `{module}.{name}`"), RUNTIME);
-            }
-            _ => {}
+        if let Some(ItemKind::Foreign(f)) = self.items.get(&(module, name))
+            && let Err(why) = self.host_function(module, f)
+        {
+            let what = format!("`{module}.{}`", f.source_name.as_ref().unwrap_or(&f.name));
+            return self.unsupported(span, &what, why);
         }
         self.table(module, span).field(name)
     }

@@ -92,7 +92,7 @@ a run. A Lua error names its chunk and line; the harness maps the line
 through the chunk's `.map` to the Flick file and line and compares that.
 Output goes through `foreign pure … from global "print"`.
 
-Results of 2026-11-26 (77 of 77 checks):
+Results of 2026-11-30 (101 of 101 checks):
 
 | Fixture | Shows | `love`: Lua 5.1, LuaJIT on and off, LÖVE | `love` with `luajit`: LuaJIT on and off, LÖVE | WoW Retail and Forever: `luac -p`, Lua 5.1 |
 | - | - | - | - | - |
@@ -103,6 +103,9 @@ Results of 2026-11-26 (77 of 77 checks):
 | `init_error` | an error while a top-level value initializes, at `src/App.fl:11` | pass | pass | pass |
 | `callback_error` | an error inside a callback the host calls, at `src/App.fl:15` | pass | pass | pass |
 | `host_utf8` | a byte the host gives that is not UTF-8 becomes U+FFFD; UTF-8 stays as it is | pass | pass | pass |
+| `kernel_semantics` | folded vs dynamic `Int`/`BigInt`/fixed-width arithmetic, `Float`/`HashMap`/`HashSet` NaN & `-0`, UTF-16 & lone surrogates, untagged `BigInt`/`List` matching, index-zero `List` & `Bytes` | pass | pass | pass |
+| `value_abi` | nil-safe nested `Option`/`Result`/`Unit` across containers, callbacks and FFI; zero/one/many returns, nil holes, `f(g())` vs `f((g()))`, `variadic` + `optional`, `returns nil_err`/`ok_err`, `this` single receiver eval, foreign table/metatable identity, retained partial-application callbacks, `FuncRef`, dynamic dicts, and `@export` wrappers | pass | pass | pass |
+| `love_ffi` | real `love.filesystem.read` (`returns nil_err`) success/error correlation and real LÖVE `love.data.newByteData` userdata (`this` methods, single receiver eval, metatable and `rawequal` identity) | pass (LÖVE) | pass (LÖVE) | n/a |
 
 ## Evidence
 
@@ -131,13 +134,115 @@ client defines; a missing global needs its source added to `wow-lua.txt`.
   `ADDON_LOADED` callback of both WoW profiles are inferred from documentation
   and from Lua 5.1. Each profile lists this under `blockers`, and support for
   a WoW profile cannot be claimed until a live client runs the probes.
-- **Code generation.** The component generates only the pure core and
-  calls host globals with scalar values and one-stage callbacks. The kernel
-  implements what [the kernel](#the-kernel-and-flick-test) lists; the rest
-  of it, the value ABI and the host runtime are separate work. Until they
-  exist, every other reachable binding of Flick's own kernel (`flick:`
-  specifiers) is refused on every profile, and `flick run` and `flick dev`
-  are refused: the host runs the program.
+- **Effect runtime.** The component generates the pure core, the primitive
+  kernel, and the `flick.lua-ffi@0.1.0` pure value ABI (nil-safe variants,
+  multi-return FFI, `this`/`variadic`/`returns`, opaque handles, callback
+  wrappers and `@export` host wrappers), synchronous foreign calls (`Sync`,
+  including `catch`), services, layers, cold tasks, LIFO scopes, R9 lazy cells,
+  and `tail`/`abort`/`control` effect handlers (#833). Asynchronous foreign
+  calls (`Async`), suspending standard-library bindings (such as `Effect.sleep`
+  and `Fiber.join`), and generators (`for` comprehensions) remain refused with
+  `P012`, and `flick run` and `flick dev` are refused: the host runs the
+  program.
+
+## The Lua runtime and proved-synchronous execution
+
+The Lua runtime spans four portable Lua 5.1 kernel chunks under
+`backends/lua/kernel/`:
+
+- **`cause.lua`:** Structured causes (`Fail`, `Die`, `Interrupt`), `combine`
+  (`⊕`), `concat` (`⧺`), `dies`, `elect`, unwinding signals, and the
+  `flick:Cause` and `flick:Exit` primitives (`K.Cause.*`, `K.Exit.*`,
+  `K.fromResult`, `K.exitValue`, `K.exitFailure`).
+- **`runtime.lua`:** Dynamic service/effect context frames (`ctx_pool`),
+  interned service tags (`K.rt_service`), direct applied operation lookup
+  (`K.rt_perform`), cold task construction (`K.rt_task`, `K.rt_await`, never
+  memoized), proved-synchronous handlers (`K.rt_handle_sync`), one-shot
+  delimited `control` handlers (`K.rt_handle_control` with discontinue unwind
+  closing inner scopes), lexical owner evidence (`K.rt_within`,
+  `K.rt_read_owner_ev`, `K.rt_with_owner_ev`), LIFO lexical scopes (`Scope`,
+  `Resource.acquire_release`, `Resource.bracket`), and `K.rt_pcall_catch` for
+  `foreign` sync calls with `catch`.
+- **`stdlib_rt.lua`:** Standard-library runtime primitives built on
+  `runtime.lua`: `Ref`, `Layer` (per-provide memoization), `Effect` combinators,
+  and `List` effect loops.
+- **`sched.lua`:** Cooperative fiber scheduler (`K.sched.spawn`, `interrupt`,
+  `yield_now`, `sleep`, `await_fiber`, `channel`), host-callback trampoline
+  (`K.sched.step(dt, budget)` and `drain` driving fibers from host frame/timer
+  callbacks without ever yielding into C/host boundaries, validating
+  per-coroutine `pcall_depth == 0` before any yield), owner-close child
+  interruption before LIFO finalizers, and R9 single-attempt shared lazy cells
+  (`K.rt_lazy`, `K.rt_force`, `K.lazyMake`, `K.lazyForce`, `K.lazyDone`).
+
+Whole-program transitive analysis (`backends/lua/src/emit/sync_analysis.rs`)
+computes `may_suspend`, `may_control`, `may_fail`, and `observes_env` across
+the IR:
+
+- Proved-synchronous handlers (no `OpClass::Control` arm and a body proved not
+  to suspend) lower to `K.rt_handle_sync`, running directly with pooled context
+  frames and **zero coroutine allocations** (verified by the `runtime_sync`
+  fixture across 500 nested `provide`/`try` iterations on Lua 5.1.5, LuaJIT 2.1,
+  LÖVE 11.5, and WoW profiles).
+- Handlers with `OpClass::Control` arms lower to `K.rt_handle_control`, using a
+  Lua coroutine with per-coroutine `pcall_depth` tracking and transparent yield
+  forwarding (`protected_call`) so nested `scope`/`provide`/`try` blocks run
+  their LIFO finalizers on both normal exit, `abort`, and `control` discontinue
+  on PUC-Rio Lua 5.1.5 and LuaJIT 2.1 alike.
+- Tasks remain strictly cold (`K.rt_task`), service lookups are never hoisted
+  across `provide`, and scope boundaries are never erased.
+- On WoW profiles (`suspension = false`), proved-synchronous `await` of cold
+  tasks is permitted while awaiting any task that transitively reaches a
+  suspending binding or `ForeignMode::Async` is refused with `P012`.
+
+The `runtime_sync` and `runtime_control` fixtures in `backends/lua/fixtures/`
+verify all of these contracts on Lua 5.1.5, LuaJIT 2.1 (JIT on and off), LÖVE
+11.5 headless, and the WoW profiles (`just lua-run`).
+
+## The Lua value ABI (`flick.lua-ffi@0.1.0`)
+
+`flick/lua` publishes `flick.lua-ffi@0.1.0` in `Descriptor.value_abi` (with
+`admits_copied_data = false`) and declares three Lua adapter words in
+`Descriptor.foreign_adapters`: `this`, `variadic`, and
+`returns <multi|nil_err|ok_err>`. Any ABI pin mismatch in `BuildRequest.foreign`
+fails with `FLICK-F014` before code generation or execution.
+
+- **Nil-safe variants and `Unit`:** Internally `Unit` is `true` (never `nil`),
+  and `Option`/`Result` are tagged tables (`{ _tag = "None#…" }`,
+  `{ _tag = "Some#…", [1] = v }`, `{ _tag = "Ok#…", [1] = v }`,
+  `{ _tag = "Err#…", [1] = e }`). `None`, `Some None`, `Some (Some v)`,
+  `Some false`, and `Some ()` never collide across generic containers (`List`,
+  `HashMap`, tuples), known/unknown callbacks, or FFI round-trips. At boundary
+  adapters, `nullable` maps host `nil` to `None` while preserving `false`, and
+  `optional i` maps `None` to `nil`.
+- **Multi-return capture and adjustment:** Ordinary calls returning `Results::Any`
+  are parenthesized `(g())` in single-value positions (argument lists, table
+  constructors, `return`), so extra host returns never leak into `f(g())` or
+  `{ a, g() }`. Tuple returns, `returns multi`, `returns nil_err` (such as
+  `love.filesystem.read` returning `(contents, size)` or `(nil, err)`), and
+  `returns ok_err` capture unadjusted return lists through `K.pack(...)` using
+  `select("#", ...)`, preserving arity, interior `nil` holes, trailing `nil`,
+  and `false` without table truncation.
+- **Methods (`this`) and varargs (`variadic`):** `this` evaluates the receiver
+  once into a local and invokes `recv:method(args…)` (or `K.method_var` with
+  `variadic`), preserving `self` and metatable `__index` lookup. `variadic`
+  uses `K.call_var` / `K.method_var` with explicit argument counts and
+  `unpack(args, 1, total)` so leading `optional` `nil` holes survive.
+- **Opaque foreign tables and userdata:** Nominal handles (`type Handle`) cross
+  by identity without copying, preserving Lua table/userdata `rawequal`
+  aliasing and metatables (`__index`, `__tostring`, etc.). Ordinary Flick
+  records and user-defined ADTs are refused at foreign boundaries (`FLICK-F013`
+  / `P012`); explicit codecs or opaque handles are required, and private
+  constructor tags are never exposed as a stable persistence format.
+- **Callbacks, partial applications, and `@export`:** Callbacks (`a -> b`,
+  multi-stage `a -> b -> c`, `FuncRef`, and partial applications) are adapted
+  through `K.wrap_cb` using a weak `__mode = "kv"` cache keyed by structural
+  signature and Flick function identity. This preserves staged evaluation,
+  captures, dynamic type-class dictionaries, and Lua `rawequal` identity for
+  retained/removed listeners while remaining leak-free under Lua 5.1 GC.
+  `@export "name"` functions are validated (non-reserved Lua 5.1/LuaJIT
+  identifiers, unique per package, monomorphic, unconstrained) and emitted into
+  `_flick/exports.lua` on `ns.exports.<name>` as host-callable uncurried
+  wrappers.
 
 ## The kernel and `flick test`
 
@@ -180,8 +285,15 @@ representation of the program. Generated code calls `K` for:
   in UTF-16 order, as the JS runtime's `structural` derives them;
 - the record rows `Record.get`, `extend`, `remove`, `project`,
   `merge_disjoint` and `labels`, over a record's table of labels;
-- `Bytes`, a Lua string of its bytes: `Bytes.from_list`, `to_list`,
-  `encode_utf8` (a lone surrogate as U+FFFD) and `decode_utf8` (strict);
+- `Bytes`, a Lua string of its bytes: `Bytes.empty`, `length`, `get`, `slice`,
+  `from_list`, `to_list`, `encode_utf8` (a lone surrogate as U+FFFD),
+  `decode_utf8` (strict), `encode_base64url`, `decode_base64url`, and
+  `equal_constant_time` (without early exit when lengths match);
+- `HashMap`, `HashSet` and `EqHash` as native types with a Flick hash-trie
+  representation (keyed by the kernel's `equals`/`hash`, never raw Lua table
+  keys, so `NaN`, `-0`, `BigInt` and structural keys match JS);
+- untagged `BigInt` and `Array` (`List`/`Tuple`) constructors discriminated by
+  the `BigInt` table's `.sign` field;
 - the kernel's defects: `defect` and a failed `let assert` stop with Lua's
   `error` at level 0, so without a chunk's position: `defect` with its
   message, a failed `let assert` with the message the compiler gives it and
@@ -204,14 +316,14 @@ the interpreters stand for LÖVE's Lua, and no WoW client runs tests. Its
 pure tests report as on the other targets. An effect test is reported
 skipped, with the reason `an effect test needs the Lua runtime`, and its task
 is neither generated nor checked, until the Lua runtime (#833) runs it;
-property tests are refused. `just kernel-lua` runs the modules of
-`tests/kernel` and of `tests/language` that their `lua.txt` lists on Lua
-5.1.5 and on LuaJIT with the JIT on and off, and requires each test of the
-JSON report to report as on JS, but an effect test, which only that reason
-may skip; `luac -l` checks the globals each kernel chunk reads against every
-snapshot. The CI `lua-probes` job runs it.
+property tests are refused. `just kernel-lua` runs the modules of `tests/kernel` and of `tests/language`
+that their `lua.txt` lists in both `debug` and `release` profiles on Lua 5.1.5
+and on LuaJIT with the JIT on and off, and requires each test of the JSON
+report to report as on JS, but an effect test, which only that reason may skip;
+`luac -l` checks the globals each kernel chunk reads against every snapshot.
+The CI `lua-probes` job runs it.
 
-| Kernel module | Lua 5.1, LuaJIT on and off |
+| Kernel / language module | Lua 5.1, LuaJIT on and off (`debug` and `release`) |
 | - | - |
 | `Kernel.Arrays` | pass (11 of 11), the same report as JS |
 | `Kernel.Defects` | pass (1 of 1), the same report as JS |
@@ -219,24 +331,38 @@ snapshot. The CI `lua-probes` job runs it.
 | `Kernel.Numbers` | pass (81 of 81), the same report as JS |
 | `Kernel.Records` | pass (6 of 6), the same report as JS |
 | `Kernel.Strings` | pass (35 of 35), the same report as JS |
+| `Language.Arenas` | pass (0 pure tests; 10 effect tests skipped by name) |
+| `Language.Assertions` | pass (0 pure tests; 4 effect tests skipped by name) |
 | `Language.BigInts` | pass (17 of 17), the same report as JS |
+| `Language.Bytes` | pass (7 of 7), the same report as JS |
+| `Language.Defects` | pass (0 pure tests; 3 effect tests skipped by name) |
+| `Language.Effects` | pass (0 pure tests; 25 effect tests skipped by name) |
+| `Language.Equality` | pass (21 of 21), the same report as JS |
+| `Language.FixedWidth` | pass (13 of 13 pure tests), the same report as JS; 1 effect test skipped |
+| `Language.Fln` | pass (63 of 63), the same report as JS |
 | `Language.Floats` | pass (34 of 34), the same report as JS |
+| `Language.Functions` | pass (13 of 13), the same report as JS |
+| `Language.GadtRows` | pass (0 pure tests; 7 effect tests skipped by name) |
+| `Language.HashTries` | pass (22 of 22), the same report as JS |
 | `Language.Ints` | pass (48 of 48 pure tests), the same report as JS; 1 effect test skipped |
 | `Language.Mutation` | pass (8 of 8 pure tests), the same report as JS; 3 effect tests skipped |
 | `Language.NumericBoundaries` | pass (10 of 10 pure tests), the same report as JS; 2 effect tests skipped |
+| `Language.Recursion` | pass (8 of 8), the same report as JS |
 | `Language.Show` | pass (19 of 19 pure tests), the same report as JS; 1 effect test skipped |
-| `Language.Strings` | pass (40 of 40), the same report as JS |
+| `Language.Strings` | pass (43 of 43), the same report as JS |
 
 ## The synchronous WoW slice
 
 An addon's code runs inside host callbacks (file load, `ADDON_LOADED`,
-events and timers), and each callback runs to completion. The WoW
-profiles therefore refuse reachable asynchronous suspension: `await`, an
-`async` foreign function and the kernel bindings of the standard library
-that suspend a fiber (`Effect.sleep`, `Effect.never`, `Effect.yield_now`,
-the joins of `Fiber` and `Deferred.await`), each marked `suspends` in
-`backends/lua/kernel.txt`. LÖVE has coroutines that yield
-across `pcall`, so its profile keeps suspension open for a later runtime.
+events and timers), and each callback runs to completion. Proved-synchronous
+cold tasks (`task { … }` / `await`), services, layers, scopes, `try … with`,
+and synchronous foreign calls run to completion inside callbacks on WoW. The
+WoW profiles refuse reachable asynchronous suspension: an `await` whose task
+may suspend, an `async` foreign function and the kernel bindings of the
+standard library that suspend a fiber (`Effect.sleep`, `Effect.never`,
+`Effect.yield_now`, the joins of `Fiber` and `Deferred.await`), each marked
+`suspends` in `backends/lua/kernel.txt`. LÖVE has coroutines that yield across
+`pcall`, so its profile keeps suspension open for asynchronous host integration.
 
 ## What `check-target` refuses
 
@@ -252,7 +378,7 @@ the global it went through. Every refusal is `P012`:
 | - | - |
 | the environment `lua/<p>` | `p` is not a profile of the component |
 | the dialect tag, `jit` or `ffi` | the host lacks it, or `jit`/`ffi` lacks the `luajit` dialect |
-| `await`, an `async` foreign function or a suspending kernel binding | the profile has no suspension (WoW) |
+| a suspending `await`, an `async` foreign function or a suspending kernel binding | the profile has no suspension (WoW) |
 | a `flick:` kernel binding | the Lua kernel does not implement it (`kernel.txt`) |
 | a module binding (`from "m"`) | the profile has no `require` (WoW), or `m` is `ffi` without `ffi` |
 | a global binding (`from global "a.b"`) | the path is not in the profile's API snapshot, or its root (`bit`, `jit` on LÖVE) needs a tag that is off |

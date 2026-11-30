@@ -25,27 +25,30 @@
 
 mod data;
 mod decide;
+mod exports;
 mod expr;
 mod foreign;
+mod foreign_abi;
+mod foreign_call;
+mod foreign_conv;
 mod items;
 mod lang;
 mod ops;
 mod pattern;
+mod runtime;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use flick_backend_support::Known;
-use flick_ir::{Constructor, Expr as IrExpr, ItemKind, Program, Span};
+use flick_ir::{Constructor, Expr as IrExpr, ItemKind, Program, Span, TypeDecl};
 
 use super::ast::{Block, Expr, ExprKind, Field, LastKind, Name, Stmt, StmtKind};
 use super::names::{MODULE, NAMESPACE, Namer};
+use super::sync_analysis::SyncAnalysis;
 use super::{Refusal, Target};
 use crate::kernel::{self, Table};
 use crate::profiles::Dialect;
-
-/// Why the effects of the IR are refused.
-const RUNTIME: &str = "effects, services and tasks need the Lua runtime, which is not implemented";
 
 /// Where the value of an expression goes.
 #[derive(Debug, Clone)]
@@ -68,6 +71,8 @@ pub(crate) struct Lowering<'p> {
     items: BTreeMap<(&'p str, &'p str), &'p ItemKind>,
     /// Every constructor by module and name.
     constructors: BTreeMap<(&'p str, &'p str), &'p Constructor>,
+    /// Every type declaration by module and name.
+    types: BTreeMap<(&'p str, &'p str), &'p TypeDecl>,
     /// The package of each module, which its constructors' tags name.
     packages: BTreeMap<&'p str, Option<&'p str>>,
     /// The first name of each global path a foreign function binds, which
@@ -75,6 +80,8 @@ pub(crate) struct Lowering<'p> {
     hosts: BTreeSet<&'p str>,
     /// What the Lua kernel implements.
     kernel: Table<'static>,
+    /// Whole-program synchronous/control analysis for proved-sync lowering.
+    sync: SyncAnalysis,
     /// The built-in modules, whose JS globals of the kernel are the Lua
     /// kernel's.
     builtin: &'p BTreeSet<&'p str>,
@@ -100,11 +107,15 @@ impl<'p> Lowering<'p> {
     ) -> Lowering<'p> {
         let mut items = BTreeMap::new();
         let mut constructors = BTreeMap::new();
+        let mut types = BTreeMap::new();
         let mut packages = BTreeMap::new();
         let mut hosts = BTreeSet::new();
         for module in &program.modules {
             let m = module.name.as_str();
             packages.insert(m, module.package.as_deref());
+            for decl in &module.types {
+                types.insert((m, decl.name.as_str()), decl);
+            }
             for item in &module.items {
                 match &item.kind {
                     ItemKind::Value { name, .. } | ItemKind::Service { name, .. } => {
@@ -112,8 +123,16 @@ impl<'p> Lowering<'p> {
                     }
                     ItemKind::Foreign(f) => {
                         items.insert((m, f.name.as_str()), &item.kind);
-                        if let Some(path) = f.binding.global_name() {
-                            hosts.insert(path.split('.').next().unwrap_or(path));
+                        match &f.binding {
+                            flick_ir::Binding::Global { name } if !f.adapter.has_word("this") => {
+                                hosts.insert(name.split('.').next().unwrap_or(name));
+                            }
+                            flick_ir::Binding::Module { from, .. }
+                                if !from.starts_with("flick:") =>
+                            {
+                                hosts.insert("require");
+                            }
+                            _ => {}
                         }
                     }
                     ItemKind::Constructor(c) => {
@@ -123,6 +142,8 @@ impl<'p> Lowering<'p> {
                 }
             }
         }
+        let kernel = kernel::table();
+        let sync = SyncAnalysis::analyze(program, &kernel);
         Lowering {
             program,
             target: target.name,
@@ -130,9 +151,11 @@ impl<'p> Lowering<'p> {
             known: Known::of(&program.lang),
             items,
             constructors,
+            types,
             packages,
             hosts,
-            kernel: kernel::table(),
+            kernel,
+            sync,
             builtin,
             module: "",
             names: Namer::new(),
@@ -252,7 +275,9 @@ impl<'p> Lowering<'p> {
                 Field::Item(v) => self.stable(v),
                 Field::Pair(k, v) => self.stable(k) && self.stable(v),
             }),
-            ExprKind::Call(..) => false,
+            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Spread(_) | ExprKind::Raw(_) => {
+                false
+            }
         }
     }
 

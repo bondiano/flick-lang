@@ -59,6 +59,10 @@ local ok, err = pcall(function()
   for path in io.lines("chunks.txt") do
     assert(loadfile(path))(nil, ns)
   end
+  local post = loadfile("post.lua")
+  if post then
+    post(nil, ns)
+  end
 end)
 if not ok then
   io.stderr:write(tostring(err), "\\n")
@@ -72,7 +76,10 @@ const conf = "function love.conf(t)\n  t.window = false\nend\n";
 const game = `local failed = false
 function love.load()
   local ok, err = pcall(function()
-    assert(love.filesystem.load("flick-main.lua"))()
+    local ns = assert(love.filesystem.load("flick-main.lua"))()
+    if love.filesystem.getInfo("post.lua") then
+      assert(love.filesystem.load("post.lua"))(nil, ns)
+    end
   end)
   if not ok then
     io.stderr:write(tostring(err), "\\n")
@@ -175,7 +182,12 @@ for (const fixture of names) {
   const dir = join(fixtures, fixture);
   const expected = readFileSync(join(dir, "expected"), "utf8");
   const error = existsSync(join(dir, "error")) ? readFileSync(join(dir, "error"), "utf8").trim() : undefined;
+  const meta = existsSync(join(dir, "fixture.json"))
+    ? JSON.parse(readFileSync(join(dir, "fixture.json"), "utf8"))
+    : {};
+  const postFile = join(dir, "post.lua");
   for (const profile of profiles) {
+    if (meta.profiles && !meta.profiles.includes(profile.name)) continue;
     const project = join(out, fixture, profile.name);
     mkdirSync(project, { recursive: true });
     cpSync(join(dir, "src"), join(project, "src"), { recursive: true });
@@ -189,8 +201,12 @@ for (const fixture of names) {
       continue;
     }
     const dist = join(project, "dist");
+    if (existsSync(postFile)) {
+      cpSync(postFile, join(dist, "post.lua"));
+    }
     const chunks = readFileSync(join(dist, "chunks.txt"), "utf8").split("\n").filter(Boolean);
     for (const h of profile.hosts) {
+      if (meta.hosts && !meta.hosts.includes(h)) continue;
       const got = runOn(h, dist, chunks);
       let pass;
       let detail = "";

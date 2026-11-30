@@ -1,14 +1,22 @@
 # The modules of tests/language the Lua target runs (`just kernel-lua`), each
 # compared with its report on JS: those whose pure tests reach only what the
 # Lua kernel has (#831). Their effect tests wait for the Lua runtime (#833).
+Arenas
+Assertions
 BigInts
+Bytes
+Defects
+Effects
 Equality
 FixedWidth
 Fln
 Floats
+Functions
+GadtRows
 HashTries
 Ints
 Mutation
 NumericBoundaries
+Recursion
 Show
 Strings
