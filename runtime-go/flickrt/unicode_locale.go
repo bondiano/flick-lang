@@ -16,9 +16,9 @@ func caseLocale(tag string) string {
 
 // ToLocaleUpperCase and ToLocaleLowerCase are JS's `toLocaleUpperCase` and
 // `toLocaleLowerCase`.
-func ToLocaleUpperCase(locale, s Value) Value {
-	text, t := s.(string), unicodeData()
-	switch caseLocale(locale.(string)) {
+func ToLocaleUpperCase(locale, text string) string {
+	t := unicodeData()
+	switch caseLocale(locale) {
 	case "el":
 		return greekUpper(text)
 	case "tr", "az":
@@ -34,12 +34,12 @@ func ToLocaleUpperCase(locale, s Value) Value {
 			return nil, rs[i] == 0x307 && precededBy(rs, i, func(r rune) bool { return dotType(r) == softDot })
 		})
 	}
-	return ToUpperCase(s)
+	return ToUpperCase(text)
 }
 
-func ToLocaleLowerCase(locale, s Value) Value {
-	text, t := s.(string), unicodeData()
-	switch caseLocale(locale.(string)) {
+func ToLocaleLowerCase(locale, text string) string {
+	t := unicodeData()
+	switch caseLocale(locale) {
 	case "tr", "az":
 		return mapCase(text, t.lower, func(rs []rune, i int) ([]rune, bool) {
 			isI := func(r rune) bool { return r == 'I' }
@@ -66,7 +66,7 @@ func ToLocaleLowerCase(locale, s Value) Value {
 			return finalSigma(rs, i)
 		})
 	}
-	return ToLowerCase(s)
+	return ToLowerCase(text)
 }
 
 // the dot types of ICU's case mapping

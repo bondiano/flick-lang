@@ -21,8 +21,8 @@ func HashMapGet(fb *Fiber, k, m Value) Value {
 	return None
 }
 
-func HashMapSize(m Value) Value    { return hmap(m).size }
-func HashMapIsEmpty(m Value) Value { return hmap(m).size == 0 }
+func HashMapSize(m Value) int32   { return hmap(m).size }
+func HashMapIsEmpty(m Value) bool { return hmap(m).size == 0 }
 
 func HashMapToList(m Value) Value {
 	t := hmap(m)

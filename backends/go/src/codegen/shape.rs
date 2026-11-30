@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::Input;
-use super::arith::Native;
 use super::go_type::{GoType, TypeDecls};
 use flick_backend_support::reach::Key;
 use flick_ir::{Dict, InstanceInfo, default_method};
@@ -49,11 +48,6 @@ impl Types {
             result,
             params: params.to_vec(),
         })))
-    }
-
-    pub(super) fn of_natives(result: Option<Native>, params: &[Option<Native>]) -> Types {
-        let params: Vec<Option<GoType>> = params.iter().map(|p| p.map(GoType::Scalar)).collect();
-        Types::of(result.map(GoType::Scalar), &params)
     }
 
     pub(super) fn result(&self) -> Option<&GoType> {

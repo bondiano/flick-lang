@@ -22,18 +22,18 @@ func TestPlacesInAStringAreItsUtf16Units(t *testing.T) {
 	for _, s := range unitStrings {
 		units := unitsOf(s)
 		for k := -2; k <= len(units)+1; k++ {
-			var code Value = None
+			code := NoneOpt[int32]()
 			if k >= 0 && k < len(units) {
-				code = Some(int32(units[k]))
+				code = SomeOpt(int32(units[k]))
 			}
-			if got := CharCodeAt(int32(k), s); !reflect.DeepEqual(got, code) {
+			if got := CharCodeAt(int32(k), s); got != code {
 				t.Errorf("CharCodeAt %d of %q: %v, want %v", k, s, got, code)
 			}
-			var char Value = None
+			char := NoneOpt[string]()
 			if k >= 0 && k < len(units) {
-				char = Some(fromUnits(units[k : k+1]))
+				char = SomeOpt(fromUnits(units[k : k+1]))
 			}
-			if got := CharAt(int32(k), s); !reflect.DeepEqual(got, char) {
+			if got := CharAt(int32(k), s); got != char {
 				t.Errorf("CharAt %d of %q: %v, want %v", k, s, got, char)
 			}
 			for to := -2; to <= len(units)+1; to++ {

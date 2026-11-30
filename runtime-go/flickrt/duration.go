@@ -434,7 +434,7 @@ func DurationDivide(n, self Value) Value {
 func durationOrder(a, b Value) int {
 	x, y := dur(a), dur(b)
 	o := matchPair(x, y,
-		func(p, q float64) Value { return numberOrder(p, q) },
+		func(p, q float64) Value { return numberCompare(p, q) },
 		func(p, q *big.Int) Value { return p.Cmp(q) },
 		func() Value {
 			switch {

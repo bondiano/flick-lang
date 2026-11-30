@@ -27,33 +27,33 @@ func TestUnicodeIsJSs(t *testing.T) {
 		fields := strings.Split(scanner.Text(), " | ")
 		if len(fields) == 4 { // locale | input | upper | lower
 			in := fromCodePoints(fields[1])
-			if got, want := ToLocaleUpperCase(fields[0], in).(string), fromCodePoints(fields[2]); got != want {
+			if got, want := ToLocaleUpperCase(fields[0], in), fromCodePoints(fields[2]); got != want {
 				t.Errorf("%s upper %q = %q, JS gives %q", fields[0], in, got, want)
 			}
-			if got, want := ToLocaleLowerCase(fields[0], in).(string), fromCodePoints(fields[3]); got != want {
+			if got, want := ToLocaleLowerCase(fields[0], in), fromCodePoints(fields[3]); got != want {
 				t.Errorf("%s lower %q = %q, JS gives %q", fields[0], in, got, want)
 			}
 			continue
 		}
 		in := fromCodePoints(fields[0])
 		for i, form := range forms {
-			got := Normalize(NewData(form), in).(string)
+			got := Normalize(NewData(form), in)
 			if want := fromCodePoints(fields[i+1]); got != want {
 				t.Errorf("%s of %q = %q, JS gives %q", form, in, got, want)
 			}
 		}
-		if got, want := ToUpperCase(in).(string), fromCodePoints(fields[5]); got != want {
+		if got, want := ToUpperCase(in), fromCodePoints(fields[5]); got != want {
 			t.Errorf("upper %q = %q, JS gives %q", in, got, want)
 		}
-		if got, want := ToLowerCase(in).(string), fromCodePoints(fields[6]); got != want {
+		if got, want := ToLowerCase(in), fromCodePoints(fields[6]); got != want {
 			t.Errorf("lower %q = %q, JS gives %q", in, got, want)
 		}
 	}
 }
 
 func TestCapitalizeFirstCodePoint(t *testing.T) {
-	high := Slice(int32(0), int32(1), "\U00010428").(string)
-	low := Slice(int32(1), int32(2), "\U00010428").(string)
+	high := Slice(int32(0), int32(1), "\U00010428")
+	low := Slice(int32(1), int32(2), "\U00010428")
 
 	capCases := [][2]string{
 		{"", ""},
@@ -66,7 +66,7 @@ func TestCapitalizeFirstCodePoint(t *testing.T) {
 		{low + "x", low + "x"},
 	}
 	for _, tc := range capCases {
-		if got := Capitalize(tc[0]).(string); got != tc[1] {
+		if got := Capitalize(tc[0]); got != tc[1] {
 			t.Errorf("Capitalize(%q) = %q, want %q", tc[0], got, tc[1])
 		}
 	}
@@ -82,7 +82,7 @@ func TestCapitalizeFirstCodePoint(t *testing.T) {
 		{low + "X", low + "X"},
 	}
 	for _, tc := range uncapCases {
-		if got := Uncapitalize(tc[0]).(string); got != tc[1] {
+		if got := Uncapitalize(tc[0]); got != tc[1] {
 			t.Errorf("Uncapitalize(%q) = %q, want %q", tc[0], got, tc[1])
 		}
 	}

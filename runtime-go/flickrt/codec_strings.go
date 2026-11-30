@@ -49,12 +49,16 @@ func CodecLiterals(vs Value) Value { return &literalCodec{List(vs), true} }
 func identityStage(_ *Fiber, v Value) (Value, []issue) { return v, nil }
 
 // stringStage is a JSON string decoded by `to` and encoded by `back`.
-func stringStage(to, back func(Value) Value) codec {
-	return &stage{CodecString.(codec), pure(to), pure(back)}
+func stringStage(to, back func(string) string) codec {
+	return &stage{
+		CodecString.(codec),
+		pure(func(v Value) Value { return to(v.(string)) }),
+		pure(func(v Value) Value { return back(v.(string)) }),
+	}
 }
 
 // noChange is the encoding of a transformation that writes a value as it is.
-func noChange(v Value) Value { return v }
+func noChange(v string) string { return v }
 
 var (
 	CodecToLowerCase  Value = stringStage(ToLowerCase, noChange)
@@ -65,7 +69,10 @@ var (
 
 	// CodecTrim is a trimmed string: decoded trimmed, and only a trimmed
 	// string is encoded.
-	CodecTrim Value = withChecks(&stage{&stringAs{"a string that will be decoded as a trimmed string"}, pure(Trim), identityStage}, isTrimmed())
+	CodecTrim Value = withChecks(
+		&stage{&stringAs{"a string that will be decoded as a trimmed string"}, pure(func(v Value) Value { return Trim(v.(string)) }), identityStage},
+		isTrimmed(),
+	)
 
 	// CodecNumberFromString is JS `Number` of the text, and the number's JS
 	// text back.
@@ -139,10 +146,11 @@ func (*numberAs) jsonSchema(*schemaExport, string) Value       { return Rec("typ
 
 // jsNumber is JS `Number(s)`: blank text is 0, malformed text NaN.
 func jsNumber(s Value) Value {
-	if n, ok := some(StringToNumber(s)); ok {
-		return n
+	str := s.(string)
+	if n := StringToNumber(str); n.Ok {
+		return n.Val
 	}
-	if Trim(s) == "" {
+	if Trim(str) == "" {
 		return float64(0)
 	}
 	return NaN
@@ -223,15 +231,17 @@ func decodeBase64Url(s string) ([]byte, bool) {
 
 // CodecSplit is `Codec.split`: the empty string is no parts.
 func CodecSplit(separator Value) Value {
+	sep := separator.(string)
 	return &stage{
 		CodecString.(codec),
 		pure(func(v Value) Value {
-			if v == "" {
+			s := v.(string)
+			if s == "" {
 				return []Value{}
 			}
-			return Split(separator, v)
+			return Split(sep, s)
 		}),
-		pure(func(parts Value) Value { return StringJoin(separator, parts) }),
+		pure(func(parts Value) Value { return StringJoin(sep, parts) }),
 	}
 }
 
@@ -243,10 +253,11 @@ func CodecSplitKeyValue(separator, keyValue Value) Value {
 		CodecString.(codec),
 		pure(func(v Value) Value {
 			out := newRecord(0)
-			for _, pair := range List(Split(sep, v)) {
-				key, val, found := stringCut(pair.(string), kv)
+			for _, pair := range List(Split(sep, v.(string))) {
+				p := pair.(string)
+				key, val, found := stringCut(p, kv)
 				if kv == "" {
-					parts := List(Split("", pair))
+					parts := List(Split("", p))
 					key, val, found = parts[0].(string), "", len(parts) > 1
 					if found {
 						val = parts[1].(string)

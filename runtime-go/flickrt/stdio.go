@@ -21,7 +21,7 @@ func StdioNode(key Value) Value {
 		"stdout_is_terminal", Fn(func(*Fiber, Value) Value { return Succeed(fileIsTerminal(os.Stdout)) }),
 		"stderr_is_terminal", Fn(func(*Fiber, Value) Value { return Succeed(fileIsTerminal(os.Stderr)) }),
 		"write_stdout", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(*Fiber) Value { return StdoutWrite(text) })
+			return Eff(func(*Fiber) Value { return StdoutWrite(text.(string)) })
 		}),
 		"write_stderr", Fn(func(_ *Fiber, text Value) Value {
 			return Eff(func(*Fiber) Value { stderrWrite(text.(string)); return Unit })
@@ -53,7 +53,7 @@ func TerminalNode(key, shouldQuit Value) Value {
 			})
 		}),
 		"display", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(*Fiber) Value { StdoutWrite(text); idle(); return Unit })
+			return Eff(func(*Fiber) Value { StdoutWrite(text.(string)); idle(); return Unit })
 		}),
 	))
 }

@@ -127,7 +127,7 @@ func apiAuthorized(schemes []*apiSecurity, q *ServerRequest) bool {
 		return true
 	}
 	authorization, _ := q.header("authorization")
-	authorization = ToLowerCase(authorization).(string)
+	authorization = ToLowerCase(authorization)
 	cookies, _ := q.header("cookie")
 	for _, s := range schemes {
 		switch {
@@ -152,7 +152,7 @@ func apiAuthorized(schemes []*apiSecurity, q *ServerRequest) bool {
 				}
 			}
 		default:
-			if _, ok := q.header(ToLowerCase(s.key).(string)); ok {
+			if _, ok := q.header(ToLowerCase(s.key)); ok {
 				return true
 			}
 		}

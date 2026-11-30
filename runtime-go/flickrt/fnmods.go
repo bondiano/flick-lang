@@ -6,16 +6,18 @@ package flickrt
 // aliases of functions, so a function returning one takes its argument
 // last: `Predicate.and that self a`.
 
-func BoolNot(b Value) Value              { return !b.(bool) }
-func BoolAnd(that, self Value) Value     { return self.(bool) && that.(bool) }
-func BoolNand(that, self Value) Value    { return !(self.(bool) && that.(bool)) }
-func BoolOr(that, self Value) Value      { return self.(bool) || that.(bool) }
-func BoolNor(that, self Value) Value     { return !(self.(bool) || that.(bool)) }
-func BoolXor(that, self Value) Value     { return self.(bool) != that.(bool) }
-func BoolEqv(that, self Value) Value     { return self.(bool) == that.(bool) }
-func BoolImplies(that, self Value) Value { return !self.(bool) || that.(bool) }
+func BoolNot(b bool) bool           { return !b }
+func BoolAnd(that, self bool) bool  { return self && that }
+func BoolNand(that, self bool) bool { return !(self && that) }
+func BoolOr(that, self bool) bool   { return self || that }
+func BoolNor(that, self bool) bool  { return !(self || that) }
+func BoolXor(that, self bool) bool  { return self != that }
+func BoolEqv(that, self bool) bool  { return self == that }
+func BoolImplies(that, self bool) bool {
+	return !self || that
+}
 
-func BoolEvery(xs Value) Value {
+func BoolEvery(xs Value) bool {
 	for _, b := range List(xs) {
 		if !b.(bool) {
 			return false
@@ -24,7 +26,7 @@ func BoolEvery(xs Value) Value {
 	return true
 }
 
-func BoolSome(xs Value) Value {
+func BoolSome(xs Value) bool {
 	for _, b := range List(xs) {
 		if b.(bool) {
 			return true
@@ -33,9 +35,9 @@ func BoolSome(xs Value) Value {
 	return false
 }
 
-func BoolMatch(fb *Fiber, options, b Value) Value {
-	r := record(options)
-	if b.(bool) {
+func BoolMatch(fb *Fiber, options Value, b bool) Value {
+	r := options.(RecordView)
+	if b {
 		return Apply(fb, r.Get("onTrue"), Unit)
 	}
 	return Apply(fb, r.Get("onFalse"), Unit)

@@ -330,6 +330,13 @@ func ToUInt16(v Value) Value { return uint16(valueToUint64Wrap(v)) }
 func ToUInt32(v Value) Value { return uint32(valueToUint64Wrap(v)) }
 func ToUInt64(v Value) Value { return valueToUint64Wrap(v) }
 
+func Float64ToFloat32(x float64) float32 { return float32(x) }
+func Int32ToFloat32(x int32) float32     { return float32(x) }
+func Int64ToFloat32(x int64) float32     { return float32(x) }
+func UInt32ToFloat32(x uint32) float32   { return float32(x) }
+func UInt64ToFloat32(x uint64) float32   { return float32(x) }
+func Float32ToFloat64(x float32) float64 { return float64(x) }
+
 func ToFloat32(v Value) Value {
 	switch x := v.(type) {
 	case int8:

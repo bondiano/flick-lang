@@ -370,6 +370,6 @@ func (c collator) compare(a, b string) int {
 }
 
 // LocaleCompare is `self` against `that` as JS `localeCompare` orders them.
-func LocaleCompare(locale, that, self Value) Value {
-	return ordering(collatorOf(parseLocale(locale.(string))).compare(self.(string), that.(string)))
+func LocaleCompare(locale, that, self string) Value {
+	return ordering(collatorOf(parseLocale(locale)).compare(self, that))
 }

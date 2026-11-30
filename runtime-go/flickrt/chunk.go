@@ -281,7 +281,7 @@ func ChunkFindLastIndex(fb *Fiber, f, c Value) Value {
 	return None
 }
 
-func ChunkJoin(sep, c Value) Value { return StringJoin(sep, items(c)) }
+func ChunkJoin(sep, c Value) Value { return StringJoin(sep.(string), items(c)) }
 
 func ChunkMapAccum(fb *Fiber, s, f, c Value) Value {
 	r := List(ArrayMapAccum(fb, s, f, items(c)))

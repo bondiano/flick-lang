@@ -141,7 +141,7 @@ func CheckMultipleOf(divisor Value) Value {
 	}
 	d = math.Abs(d)
 	return &check{
-		test:     func(_ *Fiber, v Value) bool { return NumberRemainder(d, numberOf(v)).(float64) == 0 },
+		test:     func(_ *Fiber, v Value) bool { return NumberRemainder(d, numberOf(v)) == 0 },
 		expected: "a value that is a multiple of " + formatNumber(d),
 		keywords: exactly("multipleOf", d),
 	}
@@ -239,7 +239,7 @@ var (
 // sizeCheck is a check of the size of a `HashSet`.
 func sizeCheck(test func(n int) bool, expected string) Value {
 	return &check{
-		test:     func(_ *Fiber, v Value) bool { return test(int(HashSetSize(v).(int32))) },
+		test:     func(_ *Fiber, v Value) bool { return test(int(HashSetSize(v))) },
 		expected: expected,
 		keywords: approximately(),
 	}
