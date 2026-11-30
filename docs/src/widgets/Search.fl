@@ -3,7 +3,9 @@ module Search exposing (main)
 import Elements exposing (attributes, route)
 import JsError exposing (JsError(..))
 
-type alias Hit = { title : String; excerpt : String; url : String }
+/// A run of a result's text; `hit` marks a word the query found.
+type alias Part = { text : String; hit : Bool }
+type alias Hit = { title : List Part; excerpt : List Part; url : String }
 type alias Model = { ru : Bool; query : String; hits : List Hit; problem : String }
 
 is_russian : Unit ->{} Bool
@@ -45,12 +47,21 @@ let find model query =
     | Ok hits -> Atom.set model { m with query = query; hits = hits; problem = "" }
     | Err problem -> Atom.set model { m with query = query; hits = []; problem = problem }
 
+part : Part -> Ui
+let part piece =
+  if piece.hit then ui { span { class_name = "search-hit" } (text piece.text) } else Ui.text piece.text
+
 hit : Hit -> Ui
-let hit result = ui {
-  item
-    span { class_name = "search-result-title" } (route result.url result.title)
-    paragraph (text result.excerpt)
-}
+let hit result =
+  let title = List.map part result.title
+  ui {
+    item
+      span { class_name = "search-result-title" }
+        match Ui.safe_url result.url with
+        | Some url -> Ui.link { href = url } title
+        | None -> Ui.fragment title
+      paragraph (Ui.fragment (List.map part result.excerpt))
+  }
 
 view : Atom.Writable Model -> Model -> Ui
 let view model m =

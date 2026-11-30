@@ -82,6 +82,8 @@ type alias Model = {
   editing_text : String
   expanded_cells : List Int
   running : Bool
+  /// The phrase being evaluated, shown in the transcript until its cell arrives.
+  in_flight : String
   loading : Bool
   editor_open : Bool
   live_stdout : String
@@ -111,6 +113,7 @@ let initial_model config = {
   editing_text = ""
   expanded_cells = []
   running = false
+  in_flight = ""
   loading = true
   editor_open = false
   live_stdout = ""

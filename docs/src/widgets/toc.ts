@@ -154,6 +154,13 @@ export const watchToc = (): void => {
   if (mobileToc !== null) {
     mobileToc.addEventListener("pointerenter", () => { hoveringMobile = true; });
     mobileToc.addEventListener("pointerleave", () => { hoveringMobile = false; });
+    // The strip has no scrollbar; `data-more` fades its right edge while links remain past it.
+    const fade = (): void => {
+      mobileToc.toggleAttribute("data-more", mobileToc.scrollLeft + mobileToc.clientWidth < mobileToc.scrollWidth - 1);
+    };
+    mobileToc.addEventListener("scroll", fade, { passive: true });
+    addEventListener("resize", fade, { passive: true });
+    fade();
   }
   for (const link of [...desktopLinks, ...mobileLinks]) {
     link.addEventListener("click", () => pinSlug(slugOf(link.getAttribute("href"))));
