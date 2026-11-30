@@ -3,6 +3,8 @@
 //! Lua 5.1's rules and the representation `lower` documents, not from a run.
 
 mod build;
+mod cost_limits;
+mod cross_lane;
 mod foreign;
 mod kernel;
 mod limits;

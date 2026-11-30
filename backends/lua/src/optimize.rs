@@ -1,12 +1,16 @@
-//! Release-mode IR optimization for `flick/lua` that respects host-observable
-//! FFI contracts: dynamic lookup, observable `__index`/`__eq` metamethods,
-//! caller-sensitive `FrameScript` boundaries, error/taint barriers, combat
-//! checks, and secret value flows.
+//! Release-mode IR optimization for `flick/lua` that wires Flick's shared
+//! portable optimizer (`flick_backend_support::opt`) with Lua target-valid
+//! primitives, `@lang`-based list traversal/fusion lowering, and explicit
+//! host-observable FFI barriers (#836, #837, #839).
 //!
-//! Eligible pure helpers are optimized and inlined via the shared portable
-//! optimizer (`flick_backend_support::opt`), while sensitive boundaries are
-//! explicitly declined so Debug and Release remain observationally identical
-//! (except for explicitly annotated `lookup stable` captured aliases).
+//! Eligible pure helpers are folded, devirtualized, specialized, inlined, and
+//! partially evaluated via `flick_backend_support::opt` using Lua-audited
+//! `ReviewedPrimitives` (strictly filtered by `kernel.txt` and
+//! `LuaObservations`). Sensitive host boundaries (dynamic lookup, observable
+//! `__index`/`__eq` metamethods, caller-sensitive `FrameScript` boundaries,
+//! error/taint barriers, combat checks, and secret value flows) are declined
+//! so Debug and Release remain observationally identical (except for
+//! explicitly annotated `lookup stable` captured aliases).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,25 +19,80 @@ use flick_backend_support::Known;
 use flick_backend_support::opt::{self, eval};
 use flick_ir::{BinOp, Expr, ExprKind, IrType, ItemKind, Lang, Module, Pat, Program, Stmt};
 
-use crate::observations::LuaObservations;
+use crate::emit::cache::{BuildCacheContext, CacheKey, CachedIrModule, OptimizationCache};
+use crate::emit::cost::bridge;
+use crate::opt::primitives::lua_primitives;
+use crate::opt::{
+    LuaOptPlan, OptimizationReport, collect_opaque_types, collect_sensitive_foreigns,
+    collect_sensitive_values, expr_touches_sensitive, fusion,
+};
+use crate::profiles;
+use crate::reach::{self, Reached};
 
 /// Optimizes `program` in place for `Profile::Release` while preserving all
 /// host-observable Lua FFI boundaries.
+#[allow(dead_code)]
 pub(crate) fn optimize(program: &mut Program, request: &BuildRequest) {
+    let _ = optimize_with_report(program, request);
+}
+
+/// Optimizes `program` in place for `Profile::Release` and returns a
+/// structured [`OptimizationReport`] (eval counters, worker/projection counts,
+/// escape decisions, and estimated live-local pressure deltas).
+pub(crate) fn optimize_with_report(
+    program: &mut Program,
+    request: &BuildRequest,
+) -> OptimizationReport {
+    let reached = reach::walk(program, request, &mut |_, _| {});
+    let mut cache = OptimizationCache::default();
+    optimize_with_cache(program, request, &reached, &mut cache).0
+}
+
+/// Optimizes `program` in place for `Profile::Release` through `#838`'s
+/// deterministic [`OptimizationCache`], invalidating per-module entries on
+/// host API snapshot, resolved dictionary/instance evidence, reached imported
+/// body, or numeric policy changes. Returns `(report, cache_hits)`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn optimize_with_cache(
+    program: &mut Program,
+    request: &BuildRequest,
+    reached: &Reached,
+    cache: &mut OptimizationCache,
+) -> (OptimizationReport, usize) {
+    let (_, report, hits) = optimize_with_cache_plan(program, request, reached, Some(cache));
+    (report, hits)
+}
+
+/// Same as [`optimize_with_cache`] and also returns the precomputed
+/// [`LuaOptPlan`] so [`crate::emit`] does not run escape/worker analysis twice.
+/// When `cache` is `None` (single-shot guest `generate`), skips throwaway
+/// SHA-256 key hashing while running every optimization pass identically.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn optimize_with_cache_plan(
+    program: &mut Program,
+    request: &BuildRequest,
+    reached: &Reached,
+    mut cache: Option<&mut OptimizationCache>,
+) -> (LuaOptPlan, OptimizationReport, usize) {
     let known = Known::of(&program.lang);
-    let sensitive_foreigns = collect_sensitive_foreigns(program);
-    let opaque_types = collect_opaque_types(program);
-
-    // Snapshot original modules for cross-module `generics` and `arity` lookups.
-    let snapshot: Vec<Module> = program.modules.clone();
-    let sensitive_values = collect_sensitive_values(&snapshot, &sensitive_foreigns);
-
     let builtin_mods: BTreeSet<&str> = request
         .modules
         .iter()
         .filter(|m| m.role == ModuleRole::Builtin)
         .map(|m| m.name.as_str())
         .collect();
+    let sensitive_foreigns = collect_sensitive_foreigns(program);
+    let opaque_types = collect_opaque_types(program, &builtin_mods);
+
+    // Snapshot original modules for cross-module `generics`, `arity`, and
+    // reviewed native primitive resolution.
+    let snapshot: Vec<Module> = program.modules.clone();
+    let snapshot_idx: BTreeMap<&str, usize> = snapshot
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let sensitive_values = collect_sensitive_values(&snapshot, &sensitive_foreigns);
 
     let builtin = |owner: &str| builtin_mods.contains(owner);
 
@@ -43,14 +102,14 @@ pub(crate) fn optimize(program: &mut Program, request: &BuildRequest) {
         {
             return None;
         }
-        let module = snapshot.iter().find(|m| m.name == owner)?;
+        let module = &snapshot[*snapshot_idx.get(owner)?];
         opt::names_only(module, name, &|n| {
             module.exports.values.iter().any(|e| e.name == n)
         })
     };
 
     let arity = |owner: &str, name: &str| {
-        let module = snapshot.iter().find(|m| m.name == owner)?;
+        let module = &snapshot[*snapshot_idx.get(owner)?];
         module
             .items
             .iter()
@@ -59,14 +118,35 @@ pub(crate) fn optimize(program: &mut Program, request: &BuildRequest) {
     };
 
     let config = eval::EvalConfig::default();
+    let primitives = lua_primitives(&snapshot, &builtin, &known);
+    let dialect = profiles::dialect(&request.target.tags);
+    let profile = profiles::find(&request.target.environment.platform);
+    let keys = if cache.is_some() {
+        module_opt_keys(program, &builtin_mods, reached, request, dialect, profile)
+    } else {
+        vec![None; program.modules.len()]
+    };
+    let mut total_counters = eval::EvalCounters::default();
+    let mut projections_lowered = 0_usize;
+    let mut cache_hits = 0_usize;
 
-    for module in &mut program.modules {
-        // Keep built-in modules untouched if they have no own roots or optimize
-        // own modules cleanly while preserving all cross-module exports.
+    for (module, key_opt) in program.modules.iter_mut().zip(keys) {
         if builtin_mods.contains(module.name.as_str()) {
             continue;
         }
-        optimize_module(
+        if let (Some(key), Some(c)) = (key_opt.as_ref(), cache.as_deref()) {
+            if let Some(cached) = c.get_ir(key) {
+                module.items.clone_from(&cached.items);
+                merge_counters(&mut total_counters, cached.eval_counters);
+                projections_lowered += cached.projections_lowered;
+                cache_hits += 1;
+                continue;
+            }
+            if !c.should_retry(key) {
+                continue;
+            }
+        }
+        let counters = optimize_module(
             module,
             request,
             &known,
@@ -74,11 +154,74 @@ pub(crate) fn optimize(program: &mut Program, request: &BuildRequest) {
             &generics,
             &arity,
             &config,
+            &primitives,
             &sensitive_foreigns,
             &sensitive_values,
             &opaque_types,
         );
+        let lowered = fusion::lower_list_traversals(
+            module,
+            &known,
+            &sensitive_foreigns,
+            &sensitive_values,
+            &opaque_types,
+        );
+        if let (Some(key), Some(c)) = (key_opt, cache.as_deref_mut()) {
+            c.insert_ir(
+                key,
+                CachedIrModule {
+                    items: module.items.clone(),
+                    eval_counters: counters,
+                    projections_lowered: lowered,
+                },
+            );
+        }
+        merge_counters(&mut total_counters, counters);
+        projections_lowered += lowered;
     }
+
+    let plan = bridge::analyze_for_target(program, &builtin_mods, dialect, profile);
+    let mut report = plan.report.clone();
+    report.eval_counters = total_counters;
+    report.projections_lowered = projections_lowered;
+    (plan, report, cache_hits)
+}
+
+fn module_opt_keys(
+    program: &Program,
+    builtin_mods: &BTreeSet<&str>,
+    reached: &Reached,
+    request: &BuildRequest,
+    dialect: &'static profiles::Dialect,
+    profile: Option<&'static profiles::HostProfile>,
+) -> Vec<Option<CacheKey>> {
+    let target_name = format!("lua/{}", request.target.environment.platform);
+    let mut key_ctx =
+        BuildCacheContext::new(program, reached, request, dialect, profile, &target_name);
+    (0..program.modules.len())
+        .map(|idx| {
+            if builtin_mods.contains(program.modules[idx].name.as_str()) {
+                None
+            } else {
+                let order: Vec<usize> = (0..program.modules[idx].items.len()).collect();
+                Some(CacheKey::compute(
+                    &key_ctx.inputs_for_module(program, idx, &order),
+                ))
+            }
+        })
+        .collect()
+}
+
+fn merge_counters(dst: &mut eval::EvalCounters, src: eval::EvalCounters) {
+    dst.unknown_op += src.unknown_op;
+    dst.unsafe_context += src.unsafe_context;
+    dst.budget += src.budget;
+    dst.growth += src.growth;
+    dst.success += src.success;
+    dst.dynamic_read += src.dynamic_read;
+    dst.possible_trap += src.possible_trap;
+    dst.unmaterializable += src.unmaterializable;
+    dst.retries_skipped += src.retries_skipped;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -90,21 +233,29 @@ fn optimize_module(
     generics: opt::Generics<'_>,
     arity: opt::Arity<'_>,
     config: &eval::EvalConfig,
+    primitives: &dyn eval::PrimitiveEval,
     sensitive_foreigns: &BTreeSet<(String, String)>,
     sensitive_values: &BTreeSet<(String, String)>,
     opaque_types: &BTreeSet<(String, String)>,
-) {
+) -> eval::EvalCounters {
     let mod_name = module.name.clone();
-    // Preserve items containing potentially dropped opaque `__eq` comparisons
-    // or sensitive `lazy` cells that `lazy::hoist` could move out of loops.
+    // Preserve items containing potentially dropped opaque `__eq` comparisons,
+    // opaque `__index` field reads, or sensitive `lazy` cells that `dead` or
+    // `lazy::hoist` could remove or move across host counters.
     let mut protected_bodies: BTreeMap<String, Expr> = BTreeMap::new();
     for item in &module.items {
         if let ItemKind::Value { name, body, .. } = &item.kind
             && (has_discarded_opaque_eq(body, opaque_types)
+                || has_discarded_opaque_field(body, opaque_types)
                 || has_sensitive_lazy(body, sensitive_foreigns, sensitive_values, known))
         {
             protected_bodies.insert(name.clone(), body.clone());
         }
+    }
+
+    let mut protected_refs = BTreeSet::new();
+    for body in protected_bodies.values() {
+        collect_local_globals(body, &mod_name, &mut protected_refs);
     }
 
     let exported_names: BTreeSet<String> = module
@@ -148,23 +299,15 @@ fn optimize_module(
                 .map(|(_, n)| n.clone()),
         )
         .chain(protected_bodies.keys().cloned())
+        .chain(protected_refs)
         .collect();
 
     let exported = |name: &str| exported_names.contains(name);
 
-    let _ = opt::optimize_with_eval(
-        module,
-        &exported,
-        generics,
-        arity,
-        known,
-        builtin,
-        config,
-        &eval::NoPrimitives,
+    let counters = opt::optimize_with_eval(
+        module, &exported, generics, arity, known, builtin, config, primitives,
     );
 
-    // Restore bodies that had protected opaque `__eq` or sensitive `lazy` cells
-    // so neither dead-code elimination nor loop hoisting can alter host counters.
     if !protected_bodies.is_empty() {
         for item in &mut module.items {
             if let ItemKind::Value { name, body, .. } = &mut item.kind
@@ -174,82 +317,7 @@ fn optimize_module(
             }
         }
     }
-}
-
-fn collect_sensitive_foreigns(program: &Program) -> BTreeSet<(String, String)> {
-    let mut out = BTreeSet::new();
-    for module in &program.modules {
-        for item in &module.items {
-            if let ItemKind::Foreign(f) = &item.kind
-                && LuaObservations::parse(f).blocks_optimization(f)
-            {
-                out.insert((module.name.clone(), f.name.clone()));
-            }
-        }
-    }
-    out
-}
-
-fn collect_opaque_types(program: &Program) -> BTreeSet<(String, String)> {
-    let mut out = BTreeSet::new();
-    for module in &program.modules {
-        for decl in &module.types {
-            if decl.constructors.is_empty() && decl.alias.is_none() && !decl.error {
-                out.insert((module.name.clone(), decl.name.clone()));
-            }
-        }
-    }
-    out
-}
-
-/// Fixed-point set of `ItemKind::Value` items whose bodies reference any
-/// sensitive foreign binding or contain an error/taint barrier (`Handle`).
-fn collect_sensitive_values(
-    modules: &[Module],
-    sensitive_foreigns: &BTreeSet<(String, String)>,
-) -> BTreeSet<(String, String)> {
-    let mut sensitive = BTreeSet::new();
-    loop {
-        let before = sensitive.len();
-        for module in modules {
-            for item in &module.items {
-                if let ItemKind::Value { name, body, .. } = &item.kind {
-                    let key = (module.name.clone(), name.clone());
-                    if !sensitive.contains(&key)
-                        && expr_touches_sensitive(body, sensitive_foreigns, &sensitive)
-                    {
-                        sensitive.insert(key);
-                    }
-                }
-            }
-        }
-        if sensitive.len() == before {
-            break;
-        }
-    }
-    sensitive
-}
-
-fn expr_touches_sensitive(
-    e: &Expr,
-    sensitive_foreigns: &BTreeSet<(String, String)>,
-    sensitive_values: &BTreeSet<(String, String)>,
-) -> bool {
-    match &e.kind {
-        ExprKind::Handle(_) => return true,
-        ExprKind::Global { module, name, .. } => {
-            let key = (module.clone(), name.clone());
-            if sensitive_foreigns.contains(&key) || sensitive_values.contains(&key) {
-                return true;
-            }
-        }
-        _ => {}
-    }
-    let mut found = false;
-    e.each_child(&mut |c| {
-        found |= expr_touches_sensitive(c, sensitive_foreigns, sensitive_values);
-    });
-    found
+    counters
 }
 
 fn type_contains_opaque(ty: &IrType, opaque: &BTreeSet<(String, String)>, depth: usize) -> bool {
@@ -287,22 +355,30 @@ fn is_opaque_eq_expr(e: &Expr, opaque: &BTreeSet<(String, String)>) -> bool {
     match &e.kind {
         ExprKind::Binary(BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame, l, r) => {
             l.ty.as_deref()
-                .is_none_or(|t| type_contains_opaque(t, opaque, 0))
+                .is_some_and(|t| type_contains_opaque(t, opaque, 0))
                 || r.ty
                     .as_deref()
-                    .is_none_or(|t| type_contains_opaque(t, opaque, 0))
+                    .is_some_and(|t| type_contains_opaque(t, opaque, 0))
         }
         _ => false,
     }
 }
 
-/// True if `e` contains a discarded statement (`let _ = ...` or `Expr(...)`)
-/// whose value is or contains an opaque-type equality comparison (which could
-/// invoke a host `__eq` metamethod and must not be dropped by `dead`).
 fn has_discarded_opaque_eq(e: &Expr, opaque: &BTreeSet<(String, String)>) -> bool {
     if opaque.is_empty() {
         return false;
     }
+    has_discarded_matching(e, &|v| contains_opaque_eq(v, opaque))
+}
+
+fn has_discarded_opaque_field(e: &Expr, opaque: &BTreeSet<(String, String)>) -> bool {
+    if opaque.is_empty() {
+        return false;
+    }
+    has_discarded_matching(e, &|v| contains_opaque_field(v, opaque))
+}
+
+fn has_discarded_matching(e: &Expr, pred: &dyn Fn(&Expr) -> bool) -> bool {
     if let ExprKind::Block(stmts, result) = &e.kind {
         for stmt in stmts {
             match stmt {
@@ -312,7 +388,7 @@ fn has_discarded_opaque_eq(e: &Expr, opaque: &BTreeSet<(String, String)>) -> boo
                     ..
                 }
                 | Stmt::Expr(value)
-                    if contains_opaque_eq(value, opaque) =>
+                    if pred(value) =>
                 {
                     return true;
                 }
@@ -321,21 +397,21 @@ fn has_discarded_opaque_eq(e: &Expr, opaque: &BTreeSet<(String, String)>) -> boo
                 | Stmt::Assign(_, value)
                 | Stmt::Expr(value)
                 | Stmt::Fun { value, .. } => {
-                    if has_discarded_opaque_eq(value, opaque) {
+                    if has_discarded_matching(value, pred) {
                         return true;
                     }
                 }
             }
         }
-        return has_discarded_opaque_eq(result, opaque);
+        return has_discarded_matching(result, pred);
     }
     if let ExprKind::Ignore(inner) = &e.kind
-        && contains_opaque_eq(inner, opaque)
+        && pred(inner)
     {
         return true;
     }
     let mut found = false;
-    e.each_child(&mut |c| found |= has_discarded_opaque_eq(c, opaque));
+    e.each_child(&mut |c| found |= has_discarded_matching(c, pred));
     found
 }
 
@@ -348,8 +424,29 @@ fn contains_opaque_eq(e: &Expr, opaque: &BTreeSet<(String, String)>) -> bool {
     found
 }
 
-/// True if `e` constructs a `lazy_make` cell whose body touches a sensitive
-/// foreign binding (preventing `lazy::hoist` from moving it out of a loop).
+fn contains_opaque_field(e: &Expr, opaque: &BTreeSet<(String, String)>) -> bool {
+    if let ExprKind::Field(base, _) = &e.kind
+        && base
+            .ty
+            .as_deref()
+            .is_some_and(|t| type_contains_opaque(t, opaque, 0))
+    {
+        return true;
+    }
+    let mut found = false;
+    e.each_child(&mut |c| found |= contains_opaque_field(c, opaque));
+    found
+}
+
+fn collect_local_globals(e: &Expr, mod_name: &str, out: &mut BTreeSet<String>) {
+    if let ExprKind::Global { module, name, .. } = &e.kind
+        && module == mod_name
+    {
+        out.insert(name.clone());
+    }
+    e.each_child(&mut |c| collect_local_globals(c, mod_name, out));
+}
+
 fn has_sensitive_lazy(
     e: &Expr,
     sensitive_foreigns: &BTreeSet<(String, String)>,

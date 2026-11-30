@@ -12,11 +12,15 @@
 mod artifacts;
 pub(crate) mod ast;
 mod build;
+pub(crate) mod cache;
+pub(crate) mod cost;
 pub(crate) mod limits;
+pub(crate) mod liveness;
 pub(crate) mod love_bundle;
 pub(crate) mod love_zip;
 pub(crate) mod lower;
 pub(crate) mod names;
+pub(crate) mod outline;
 pub(crate) mod print;
 pub(crate) mod sync_analysis;
 pub(crate) mod wow;
@@ -31,7 +35,9 @@ pub(crate) use artifacts::{
 };
 #[cfg(test)]
 pub(crate) use artifacts::{kernel_paths, kernel_sources};
-pub(crate) use build::build;
+pub(crate) use build::build_with_plan;
+#[cfg(test)]
+pub(crate) use build::build_with_report;
 
 /// What the target cannot run or load, at its Flick source.
 #[derive(Debug, Clone, PartialEq, Eq)]
