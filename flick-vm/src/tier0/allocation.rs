@@ -13,6 +13,9 @@ impl Heap {
             byte_limit: None,
             byte_limit_exceeded: false,
             reuse_enabled: true,
+            record_shape_config: RecordShapeConfig::Named,
+            shape_pool: None,
+            shape_transitions: None,
             service_tags: BTreeMap::new(),
             dropped_continuations: Vec::new(),
             released_foreign_handles: Vec::new(),
@@ -508,7 +511,8 @@ impl Heap {
             self.drop_values(fields.into_iter().map(|(_, value)| value).collect())?;
             return Err(error);
         }
-        self.try_allocate(Data::Record(fields))
+        let data = self.record_data(fields);
+        self.try_allocate(data)
     }
 
     /// Borrows an actual record field. Constructor metadata is materialized
@@ -522,9 +526,8 @@ impl Heap {
             return Err(Error::ExpectedRecord);
         };
         fields
-            .iter()
-            .find(|(name, _)| name == field)
-            .map(|(_, value)| value)
+            .lookup_slot(field)
+            .and_then(|slot| fields.canonical_value(slot))
             .ok_or_else(|| Error::MissingNamedField(field.into()))
     }
 

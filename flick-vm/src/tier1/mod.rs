@@ -39,6 +39,7 @@ mod machine_lazy;
 mod machine_manual_scope;
 mod machine_ops;
 mod machine_race;
+mod machine_record_fields;
 mod machine_recovery;
 mod machine_resources;
 mod machine_scheduler;
@@ -177,6 +178,7 @@ pub fn execute_main_program_outcome_with_args(
         program_args,
         true,
         None,
+        None,
     ))
 }
 
@@ -205,6 +207,7 @@ pub fn execute_main_program_outcome_with_sink(
         program_args,
         true,
         Some(console_sink),
+        None,
     ))
 }
 
@@ -255,6 +258,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
         program_args,
         true,
         None,
+        None,
     ))
 }
 
@@ -285,6 +289,7 @@ pub fn execute_rooted_main_program_outcome_with_sink(
         program_args,
         true,
         Some(console_sink),
+        None,
     ))
 }
 
@@ -311,6 +316,70 @@ pub fn execute_prepared_outcome(
     fuel: u64,
     host_mode: HostMode,
 ) -> ExecutionReport {
+    execute_verified(heap, image, arguments, fuel, host_mode, false, None)
+}
+
+/// Runs a prepared image with arguments and returns execution-local Tier 1 counters.
+pub fn execute_prepared_outcome_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+) -> (ExecutionReport, Tier1Metrics) {
+    let mut metrics = Tier1Metrics::default();
+    let report = execute_verified(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        false,
+        Some(&mut metrics),
+    );
+    (report, metrics)
+}
+
+/// Executes an already prepared tier-1 [`Prepared`] image using the `main`
+/// apply/await protocol.
+pub fn execute_prepared_main_outcome_with_host(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel: u64,
+    host_mode: HostMode,
+) -> ExecutionReport {
+    execute_verified(heap, image, Vec::new(), fuel, host_mode, true, None)
+}
+
+/// Runs a prepared main program and returns counters for the complete apply/await protocol.
+pub fn execute_prepared_main_outcome_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel: u64,
+    host_mode: HostMode,
+) -> (ExecutionReport, Tier1Metrics) {
+    let mut metrics = Tier1Metrics::default();
+    let report = execute_verified(
+        heap,
+        image,
+        Vec::new(),
+        fuel,
+        host_mode,
+        true,
+        Some(&mut metrics),
+    );
+    (report, metrics)
+}
+
+fn execute_verified(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    main_protocol: bool,
+    metrics: Option<&mut Tier1Metrics>,
+) -> ExecutionReport {
     if let Err(err) = verify_bytecode(image) {
         let _ = heap.drop_values(arguments);
         return ExecutionReport {
@@ -326,35 +395,9 @@ pub fn execute_prepared_outcome(
         fuel,
         host_mode,
         Vec::new(),
-        false,
+        main_protocol,
         None,
-    )
-}
-
-/// Executes an already prepared tier-1 [`Prepared`] image using the `main`
-/// apply/await protocol.
-pub fn execute_prepared_main_outcome_with_host(
-    heap: &mut Heap,
-    image: &Prepared,
-    fuel: u64,
-    host_mode: HostMode,
-) -> ExecutionReport {
-    if let Err(err) = verify_bytecode(image) {
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-    }
-    execute_prepared(
-        heap,
-        image,
-        Vec::new(),
-        fuel,
-        host_mode,
-        Vec::new(),
-        true,
-        None,
+        metrics,
     )
 }
 
@@ -368,6 +411,7 @@ fn execute_prepared(
     program_args: Vec<String>,
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    metrics: Option<&mut Tier1Metrics>,
 ) -> ExecutionReport {
     if let Err(error) = heap.ensure_owned(&arguments) {
         return ExecutionReport {
@@ -394,7 +438,20 @@ fn execute_prepared(
         main_protocol,
     );
     machine.console_sink = console_sink;
-    let result = machine.start_entry().and_then(|()| machine.run());
+    let result = machine.start_entry().and_then(|()| {
+        if let Some(metrics) = metrics {
+            let mut inst = profile::Instrumentation::new(None);
+            inst.metrics.frames = machine.frames.len() as u64;
+            machine.instrumentation = Some(Box::new(inst));
+            let result = machine.run_instrumented();
+            let inst = machine.instrumentation.take().expect("instrumented run");
+            *metrics = inst.metrics;
+            machine.record_reads.snapshot(metrics);
+            result
+        } else {
+            machine.run()
+        }
+    });
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,

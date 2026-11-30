@@ -382,7 +382,7 @@ impl Machine<'_, '_> {
             .map(|(name, _)| name.clone())
             .zip(mem::take(&mut self.scratch))
             .collect();
-        let value = self.heap.allocate(Data::Record(fields));
+        let value = self.heap.allocate_record(fields);
         self.store(binding, value)?;
         Ok(())
     }

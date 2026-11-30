@@ -16,6 +16,7 @@ use crate::tier1::opcode::{
 
 fn minimal_valid_prepared() -> Prepared {
     Prepared {
+        record_read_sites: 0,
         functions: vec![CompiledFunction {
             params: vec![],
             slots: 2,
@@ -262,6 +263,19 @@ fn push_handler_and_record_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
             captures: vec![],
         }),
     ));
+    let mut p = with_first_instr(Instr::Field {
+        dst: 1,
+        object: 0,
+        field: "x".into(),
+        site: 1,
+    });
+    p.record_read_sites = 1;
+    cases.push(("invalid_record_site", p));
+
+    let mut p = minimal_valid_prepared();
+    p.record_read_sites = 1;
+    cases.push(("missing_record_site", p));
+
     cases.push((
         "duplicate_record_field",
         with_first_instr(Instr::Record {
@@ -416,6 +430,7 @@ fn mutated_instr(pick: u64, wild: usize) -> Instr {
 
 fn clone_prepared(src: &Prepared) -> Prepared {
     Prepared {
+        record_read_sites: src.record_read_sites,
         functions: src
             .functions
             .iter()

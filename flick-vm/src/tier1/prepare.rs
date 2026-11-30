@@ -79,6 +79,7 @@ impl Tokens {
 }
 
 pub(super) struct Lowering<'a> {
+    pub(super) record_read_sites: Slots,
     pub(super) program: &'a Program,
     pub(super) initializers: BTreeMap<Name, CodeId>,
     pub(super) codes: Interner<CodeId>,
@@ -137,6 +138,7 @@ fn prepare_inner(
         return Err(PrepareError::UnknownEntry(root_name.clone()));
     }
     let mut lowering = Lowering {
+        record_read_sites: Slots::default(),
         program,
         initializers,
         codes: Interner::default(),
@@ -182,6 +184,7 @@ fn prepare_inner(
         .collect();
     Ok(Prepared {
         functions,
+        record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,

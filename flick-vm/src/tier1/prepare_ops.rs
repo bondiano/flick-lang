@@ -53,7 +53,7 @@ impl Lowering<'_> {
             }
             Operation::Record { fields } => Ok(Self::translate_record(fields, dst, tokens)),
             Operation::Field { object, field } => {
-                Ok(Self::translate_field(*object, field, dst, tokens))
+                Ok(self.translate_field(*object, field, dst, tokens))
             }
             Operation::FieldSlot {
                 object,

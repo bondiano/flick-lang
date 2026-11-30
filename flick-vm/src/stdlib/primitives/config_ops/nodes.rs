@@ -140,7 +140,7 @@ pub(super) fn unknown_node_op(
                 let Ok(k) = heap.string_lossy(seg) else {
                     return heap.construct("Prelude.Option.None", vec![]);
                 };
-                let Some((_, v)) = entries.iter().find(|(ek, _)| ek == &k) else {
+                let Some((_, v)) = entries.iter().find(|(ek, _)| *ek == &k) else {
                     return heap.construct("Prelude.Option.None", vec![]);
                 };
                 v.representation()

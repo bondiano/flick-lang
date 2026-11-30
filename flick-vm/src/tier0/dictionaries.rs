@@ -149,7 +149,7 @@ impl Machine<'_, '_> {
             charge(&mut self.fuel, 1)?;
             let object = object.expect("nonempty structure");
             let value = match &self.heap.object(object)?.data {
-                Data::Record(fields) => fields[*index].1.representation(),
+                Data::Record(fields) => fields.entry(*index).1.representation(),
                 Data::Tagged { fields, .. } => fields[*index].representation(),
                 _ => unreachable!("validated structure"),
             };
@@ -165,8 +165,11 @@ impl Machine<'_, '_> {
                 else {
                     unreachable!("validated record")
                 };
-                charge(&mut self.fuel, fields[*index].0.len().saturating_add(1))?;
-                let label = Lit::String(fields[*index].0.clone());
+                charge(
+                    &mut self.fuel,
+                    fields.entry(*index).0.len().saturating_add(1),
+                )?;
+                let label = Lit::String(fields.entry(*index).0.clone());
                 self.heap.literal(&label)?
             } else {
                 charge(&mut self.fuel, 1)?;
@@ -195,8 +198,8 @@ impl Machine<'_, '_> {
         for at in 1..indices.len() {
             let mut at = at;
             while at > 0 {
-                let left = &fields[indices[at - 1]].0;
-                let right = &fields[indices[at]].0;
+                let left = fields.entry(indices[at - 1]).0;
+                let right = fields.entry(indices[at]).0;
                 charge(
                     &mut self.fuel,
                     left.len().saturating_add(right.len()).saturating_add(1),

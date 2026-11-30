@@ -56,8 +56,11 @@ fn update_preserves_base_field_order_and_takes_last_duplicate() {
         panic!("record storage")
     };
     assert_eq!(
-        fields,
-        &[("z".into(), Value::Int(8)), ("a".into(), Value::Int(9))]
+        fields
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .collect::<Vec<_>>(),
+        [("z", &Value::Int(8)), ("a", &Value::Int(9))]
     );
     operands.push(result);
     heap.drop_values(operands)

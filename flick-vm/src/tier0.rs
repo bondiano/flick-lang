@@ -24,6 +24,7 @@ pub use lean_rules::{
     lean_rule_for_intrinsic, lean_rule_for_operation,
 };
 
+use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 pub use crate::sandbox::{Capability, LimitKind};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub use crate::stdlib::HostBridge;
@@ -33,7 +34,14 @@ use crate::stdlib::{Unmetered, eval_binary, eval_neg, eval_not};
 
 pub(crate) mod patterns;
 pub(crate) mod program;
+mod record_fields;
+#[cfg(all(test, feature = "record-shapes"))]
+mod record_fields_tests;
+#[cfg(test)]
+mod record_overlay_tests;
+pub(crate) use record_fields::{RecordFields, RecordShape};
 mod record_update;
+mod shape_pool;
 pub use program::{
     DiscoveredTest, Executed, ExecutionReport, OnlyMode, ProgramOutcome, TestCaseResult,
     TestRunOptions, TestRunOutcome, discover_tests_program_with_host, execute_main_program,
