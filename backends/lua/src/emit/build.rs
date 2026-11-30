@@ -28,14 +28,17 @@ use super::artifacts::{
     test_entry,
 };
 use super::ast::{Block, Stmt, StmtKind};
+use super::cache::{BuildCacheContext, CacheKey, OptimizationCache};
+use super::cost::{OptimizationReport, bridge, finalize_module_chunks};
 use super::love_bundle::{self, LoveBundleOptions};
 use super::lower::Lowering;
 use super::print::{self, Printed};
 use super::sync_analysis::SyncAnalysis;
 use super::wow::{self, SOURCEMAP_CHUNK};
-use super::{Refusal, Target, limits};
+use super::{Refusal, Target};
 use crate::exports;
 use crate::kernel;
+use crate::opt::{LuaOptPlan, OptimizationReport as IrOptReport};
 use crate::profiles;
 use crate::reach::{Blame, Reached};
 use crate::refusal;
@@ -144,14 +147,19 @@ impl Plan<'_> {
     }
 }
 
-/// The chunk of module `m` and what the target refuses of it.
-fn chunk(
+/// The chunk(s) of module `m`, optimization report, and any target refusals.
+#[allow(clippy::too_many_arguments)]
+fn module_chunks(
     plan: &Plan<'_>,
     m: usize,
     lowering: &mut Lowering<'_>,
+    ir_opt: Option<&IrOptReport>,
     target: &Target<'_>,
+    profile: Option<&'static profiles::HostProfile>,
+    key_ctx: Option<&mut BuildCacheContext>,
+    cache: Option<&mut OptimizationCache>,
     errors: &mut Vec<Diagnostic>,
-) -> (String, Printed) {
+) -> (Vec<(String, Printed)>, OptimizationReport) {
     let module = &plan.program.modules[m];
     let order = plan.order(m);
     let span = module.items[order[0]].span;
@@ -180,32 +188,65 @@ fn chunk(
         );
         errors.push(plan.locate(m, Refusal { message, span }));
     }
-    let mut block = Block::default();
-    for stmt in prologue(&module.name, span) {
-        block.push(stmt);
-    }
-    for preamble in &module.preambles {
-        block.push(Stmt::new(
-            StmtKind::Raw(preamble.code.clone()),
-            preamble.span,
-        ));
-    }
-    for alias in lowering.module_aliases(m, &order, span) {
-        block.push(alias);
-    }
+    let preambles: Vec<Stmt> = module
+        .preambles
+        .iter()
+        .map(|p| Stmt::new(StmtKind::Raw(p.code.clone()), p.span))
+        .collect();
+    let aliases = lowering.module_aliases(m, &order, span);
     let mark = lowering.refusals().len();
-    for &i in &order {
-        for stmt in lowering.item(m, i) {
-            block.push(stmt);
-        }
-    }
+    let (item_groups, backed_off) =
+        bridge::lower_module_items(module, &order, m, span, lowering, target, profile);
     let refused = lowering.refusals()[mark..].to_vec();
-    if refused.is_empty() {
-        let over = limits::check(&block, span, target.dialect);
-        errors.extend(over.into_iter().map(|r| plan.locate(m, r)));
+    let key = key_ctx.map(|ctx| CacheKey::compute(&ctx.inputs_for_module(plan.program, m, &order)));
+    if !refused.is_empty() {
+        errors.extend(refused.into_iter().map(|r| plan.locate(m, r)));
+        let mut block = Block::default();
+        for s in prologue(&module.name, span)
+            .into_iter()
+            .chain(preambles)
+            .chain(aliases)
+            .chain(item_groups.into_iter().flatten())
+        {
+            block.push(s);
+        }
+        let report = OptimizationReport {
+            module: module.name.clone(),
+            cache_key: key.map_or_else(String::new, |k| k.0),
+            ..OptimizationReport::default()
+        };
+        return (vec![(path, print::chunk(&block))], report);
     }
-    errors.extend(refused.into_iter().map(|r| plan.locate(m, r)));
-    (path, print::chunk(&block))
+
+    let collect_decisions = key.is_some();
+    let (printed_chunks, limit_refusals, mut report) = finalize_module_chunks(
+        plan.program,
+        m,
+        &path,
+        span,
+        &preambles,
+        &aliases,
+        item_groups,
+        target,
+        profile,
+        key,
+        cache,
+    );
+    if target.release && collect_decisions {
+        bridge::record_cross_lane_decisions(
+            plan.program,
+            m,
+            lowering.opt_plan(),
+            ir_opt,
+            target.dialect,
+            profile,
+            report.cache_hits > 0,
+            &backed_off,
+            &mut report,
+        );
+    }
+    errors.extend(limit_refusals.into_iter().map(|r| plan.locate(m, r)));
+    (printed_chunks, report)
 }
 
 /// Emits `_flick/lua-kernel/lang.lua` and optional `_flick/exports.lua`.
@@ -304,17 +345,37 @@ fn append_entry_artifacts(
     Ok(())
 }
 
-/// The artifacts of `program`, which `check-target` accepted with what it
-/// reaches; or what the target refuses of it. A test build runs the tests
-/// of `suites`, its test modules.
-pub(crate) fn build(
+/// Builds `program` and also returns per-module optimization & VM-limit reports.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn build_with_report(
     program: &Program,
     request: &BuildRequest,
     reached: &Reached,
     target: &Target<'_>,
     suites: Option<&[&str]>,
     inputs: &mut dyn Inputs,
-) -> Result<Vec<Artifact>, Vec<Diagnostic>> {
+) -> Result<(Vec<Artifact>, Vec<OptimizationReport>), Vec<Diagnostic>> {
+    build_with_plan(
+        program, request, reached, target, suites, None, None, true, inputs,
+    )
+}
+
+/// Builds `program` incorporating `#836`/`#837` IR optimization telemetry and
+/// reusing an optional precomputed [`LuaOptPlan`]. When `collect_reports` is
+/// `true`, computes deterministic SHA-256 cache keys and full optimization
+/// explanation reports.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_with_plan(
+    program: &Program,
+    request: &BuildRequest,
+    reached: &Reached,
+    target: &Target<'_>,
+    suites: Option<&[&str]>,
+    ir_opt: Option<&IrOptReport>,
+    opt_plan: Option<LuaOptPlan>,
+    collect_reports: bool,
+    inputs: &mut dyn Inputs,
+) -> Result<(Vec<Artifact>, Vec<OptimizationReport>), Vec<Diagnostic>> {
     let mut index = BTreeMap::new();
     for (mi, module) in program.modules.iter().enumerate() {
         for (ii, item) in module.items.iter().enumerate() {
@@ -342,10 +403,36 @@ pub(crate) fn build(
         None
     };
     let mut errors: Vec<Diagnostic> = Vec::new();
-    let mut lowering = Lowering::with_sync(program, target, &plan.builtin, sync);
-    let chunks: Vec<(String, Printed)> = (plan.modules(request).into_iter())
-        .map(|m| chunk(&plan, m, &mut lowering, target, &mut errors))
-        .collect();
+    let mut lowering =
+        Lowering::with_sync_and_plan(program, target, &plan.builtin, sync, profile, opt_plan);
+    let mut key_ctx = collect_reports.then(|| {
+        BuildCacheContext::new(
+            program,
+            reached,
+            request,
+            target.dialect,
+            profile,
+            target.name,
+        )
+    });
+    let mut cache = collect_reports.then(OptimizationCache::default);
+    let mut chunks: Vec<(String, Printed)> = Vec::new();
+    let mut reports: Vec<OptimizationReport> = Vec::new();
+    for m in plan.modules(request) {
+        let (part_chunks, report) = module_chunks(
+            &plan,
+            m,
+            &mut lowering,
+            ir_opt,
+            target,
+            profile,
+            key_ctx.as_mut(),
+            cache.as_mut(),
+            &mut errors,
+        );
+        chunks.extend(part_chunks);
+        reports.push(report);
+    }
     let (lang, exports_chunk) = emit_support_chunks(&mut lowering, &valid_exports, &mut errors);
     if !errors.is_empty() {
         let mut seen = BTreeSet::new();
@@ -356,7 +443,7 @@ pub(crate) fn build(
         return Err(errors);
     }
     let texts = read_texts(&chunks, request, inputs)?;
-    package_artifacts(
+    let artifacts = package_artifacts(
         program,
         chunks,
         lang,
@@ -369,7 +456,8 @@ pub(crate) fn build(
         &love_opts,
         suites,
         inputs,
-    )
+    )?;
+    Ok((artifacts, reports))
 }
 
 #[allow(clippy::too_many_arguments)]

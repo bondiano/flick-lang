@@ -34,17 +34,57 @@ use crate::profiles::Dialect;
 /// stores them (`LFIELDS_PER_FLUSH`).
 const PENDING_ITEMS: usize = 50;
 
+/// Conservative call/expression nesting cap below Lua 5.1's `LUAI_MAXCCALLS`
+/// and `LuaJIT`'s `LJ_MAX_XLEVEL` (both 200).
+const MAX_EXPR_DEPTH: usize = 160;
+
+/// Measured VM resource metrics for one Lua function prototype.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FunctionMetrics {
+    pub span: Option<Span>,
+    pub arity: usize,
+    pub peak_locals: usize,
+    pub temporaries: usize,
+    pub upvalues: usize,
+    pub constants: usize,
+    pub peak_registers: usize,
+    pub estimated_instructions: usize,
+    pub nested_functions: usize,
+    pub estimated_bytes: usize,
+}
+
+/// Aggregated VM metrics for a complete Lua chunk.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ChunkMetrics {
+    pub main: FunctionMetrics,
+    pub functions: Vec<FunctionMetrics>,
+    pub total_instructions: usize,
+    pub total_functions: usize,
+    pub max_function_locals: usize,
+    pub max_function_upvalues: usize,
+    pub max_function_registers: usize,
+    pub max_function_constants: usize,
+    pub max_function_arity: usize,
+    pub estimated_bytes: usize,
+}
+
 /// What one function uses.
 struct Frame<'a> {
     span: Span,
+    arity: usize,
     /// Its locals in scope, innermost last.
     active: Vec<&'a str>,
+    peak_locals: usize,
+    temporaries: usize,
+    peak_registers: usize,
     upvalues: BTreeSet<&'a str>,
     strings: BTreeSet<&'a str>,
     numbers: BTreeSet<&'a str>,
     primitives: BTreeSet<&'static str>,
     functions: usize,
     tables: usize,
+    instructions: usize,
+    bytes: usize,
     /// Whether its locals or its registers were refused already.
     refused_locals: bool,
     refused_registers: bool,
@@ -53,19 +93,51 @@ struct Frame<'a> {
 struct Counter<'a> {
     dialect: &'static Dialect,
     frames: Vec<Frame<'a>>,
+    finished: Vec<FunctionMetrics>,
     refusals: Vec<Refusal>,
+}
+
+/// Checks `chunk` against `dialect` limits AND returns its exact VM metrics.
+pub(crate) fn analyze(
+    chunk: &Block,
+    span: Span,
+    dialect: &'static Dialect,
+) -> (Vec<Refusal>, ChunkMetrics) {
+    let mut counter = Counter {
+        dialect,
+        frames: Vec::new(),
+        finished: Vec::new(),
+        refusals: Vec::new(),
+    };
+    let main = counter.function(&[], chunk, span);
+    let mut metrics = ChunkMetrics {
+        max_function_locals: main.peak_locals,
+        max_function_upvalues: main.upvalues,
+        max_function_registers: main.peak_registers,
+        max_function_constants: main.constants,
+        max_function_arity: main.arity,
+        total_instructions: main.estimated_instructions,
+        estimated_bytes: main.estimated_bytes,
+        total_functions: 1 + counter.finished.len(),
+        main,
+        functions: counter.finished,
+    };
+    for f in &metrics.functions {
+        metrics.max_function_locals = metrics.max_function_locals.max(f.peak_locals);
+        metrics.max_function_upvalues = metrics.max_function_upvalues.max(f.upvalues);
+        metrics.max_function_registers = metrics.max_function_registers.max(f.peak_registers);
+        metrics.max_function_constants = metrics.max_function_constants.max(f.constants);
+        metrics.max_function_arity = metrics.max_function_arity.max(f.arity);
+        metrics.total_instructions += f.estimated_instructions;
+        metrics.estimated_bytes += f.estimated_bytes;
+    }
+    (counter.refusals, metrics)
 }
 
 /// What `chunk`, the body of a chunk's main function, has over the limits
 /// of `dialect`; `span` is the source of the chunk.
 pub(crate) fn check(chunk: &Block, span: Span, dialect: &'static Dialect) -> Vec<Refusal> {
-    let mut counter = Counter {
-        dialect,
-        frames: Vec::new(),
-        refusals: Vec::new(),
-    };
-    counter.function(&[], chunk, span);
-    counter.refusals
+    analyze(chunk, span, dialect).0
 }
 
 impl<'a> Counter<'a> {
@@ -77,29 +149,47 @@ impl<'a> Counter<'a> {
         self.refusals.push(Refusal { message, span });
     }
 
-    fn function(&mut self, params: &'a [Name], body: &'a Block, span: Span) {
+    fn function(&mut self, params: &'a [Name], body: &'a Block, span: Span) -> FunctionMetrics {
         self.frames.push(Frame {
             span,
+            arity: params.len(),
             active: Vec::new(),
+            peak_locals: 0,
+            temporaries: 0,
+            peak_registers: 0,
             upvalues: BTreeSet::new(),
             strings: BTreeSet::new(),
             numbers: BTreeSet::new(),
             primitives: BTreeSet::new(),
             functions: 0,
             tables: 0,
+            instructions: 1,
+            bytes: 24 + params.len() * 4,
             refused_locals: false,
             refused_registers: false,
         });
         for p in params {
-            self.declare(p.as_str(), span);
+            self.declare_kind(p.as_str(), span, false);
         }
         self.block(body);
         let frame = self.frames.pop().expect("a function");
-        self.limits(&frame);
+        let constants = self.limits(&frame);
+        FunctionMetrics {
+            span: Some(frame.span),
+            arity: frame.arity,
+            peak_locals: frame.peak_locals,
+            temporaries: frame.temporaries,
+            upvalues: frame.upvalues.len(),
+            constants,
+            peak_registers: frame.peak_registers,
+            estimated_instructions: frame.instructions,
+            nested_functions: frame.functions,
+            estimated_bytes: frame.bytes,
+        }
     }
 
     /// The limits of a whole function: upvalues and constants.
-    fn limits(&mut self, frame: &Frame<'_>) {
+    fn limits(&mut self, frame: &Frame<'_>) -> usize {
         let d = self.dialect;
         if frame.upvalues.len() > d.max_upvalues {
             self.refuse(
@@ -138,14 +228,24 @@ impl<'a> Counter<'a> {
                 ),
             );
         }
+        over
     }
 
     /// A new local in scope.
     fn declare(&mut self, name: &'a str, span: Span) {
+        self.declare_kind(name, span, true);
+    }
+
+    fn declare_kind(&mut self, name: &'a str, span: Span, is_temp: bool) {
         let d = self.dialect;
         let frame = self.frame();
         frame.active.push(name);
         let count = frame.active.len();
+        frame.peak_locals = frame.peak_locals.max(count);
+        frame.peak_registers = frame.peak_registers.max(count);
+        if is_temp {
+            frame.temporaries += 1;
+        }
         if count > d.max_locals && !frame.refused_locals {
             frame.refused_locals = true;
             self.refuse(
@@ -164,6 +264,7 @@ impl<'a> Counter<'a> {
         let d = self.dialect;
         let frame = self.frame();
         let total = frame.active.len() + need;
+        frame.peak_registers = frame.peak_registers.max(total);
         if total >= d.max_registers && !frame.refused_registers {
             frame.refused_registers = true;
             self.refuse(
@@ -198,6 +299,18 @@ impl<'a> Counter<'a> {
 
     /// `e` evaluated at `span`: its registers, then what it reads.
     fn eval(&mut self, e: &'a Expr, span: Span) {
+        let depth = super::liveness::expr_depth(e);
+        if depth > MAX_EXPR_DEPTH {
+            let d = self.dialect;
+            self.refuse(
+                span,
+                format!(
+                    "this expression nests {depth} syntax levels deep, which {} (the profile \
+                     `{}`) may reject: limit is {MAX_EXPR_DEPTH}",
+                    d.title, d.id
+                ),
+            );
+        }
         let need = self.regs(e);
         self.registers(need, span);
         self.expr(e);
@@ -205,6 +318,8 @@ impl<'a> Counter<'a> {
 
     fn stmt(&mut self, stmt: &'a Stmt) {
         let span = stmt.span;
+        self.frame().instructions += 1;
+        self.frame().bytes += 12;
         match &stmt.kind {
             StmtKind::Args(names) => {
                 for name in names {
@@ -220,7 +335,8 @@ impl<'a> Counter<'a> {
             StmtKind::LocalFunction(name, f) => {
                 self.declare(name.as_str(), span);
                 self.frame().functions += 1;
-                self.function(&f.params, &f.body, f.span);
+                let metrics = self.function(&f.params, &f.body, f.span);
+                self.finished.push(metrics);
             }
             StmtKind::Assign(target, value) => {
                 let need = self.regs(target) + self.regs(value);
@@ -298,6 +414,8 @@ impl<'a> Counter<'a> {
 
     /// What `e` reads and the constants it has.
     fn expr(&mut self, e: &'a Expr) {
+        self.frame().instructions += 1;
+        self.frame().bytes += 4;
         match &e.kind {
             ExprKind::Nil => {
                 self.frame().primitives.insert("nil");
@@ -336,7 +454,8 @@ impl<'a> Counter<'a> {
             ExprKind::Function(f) => {
                 self.frame().functions += 1;
                 let Function { params, body, span } = &**f;
-                self.function(params, body, *span);
+                let metrics = self.function(params, body, *span);
+                self.finished.push(metrics);
             }
             ExprKind::Table(fields) => {
                 self.frame().tables += 1;
