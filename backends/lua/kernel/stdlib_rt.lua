@@ -213,3 +213,11 @@ function K.listFoldEffect(f, init, xs)
   end
   return acc
 end
+
+function K.listMapEffect(f, xs)
+  local out = {}
+  for i = 1, #xs do
+    out[i] = f(xs[i])
+  end
+  return out
+end

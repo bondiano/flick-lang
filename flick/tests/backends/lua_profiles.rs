@@ -195,7 +195,8 @@ fn a_build_writes_a_chunk_per_module_and_a_rebuild_is_identical() {
 
 /// The chunks of the Lua kernel, in the order they load.
 const KERNEL: &str = "_flick/lua-kernel/core.lua\n_flick/lua-kernel/strings.lua\n\
-                      _flick/lua-kernel/lists.lua\n_flick/lua-kernel/bytes.lua\n\
+                      _flick/lua-kernel/lists.lua\n_flick/lua-kernel/arrays.lua\n\
+                      _flick/lua-kernel/bytes.lua\n\
                       _flick/lua-kernel/numbers.lua\n_flick/lua-kernel/bigint.lua\n\
                       _flick/lua-kernel/widths.lua\n_flick/lua-kernel/ffi.lua\n\
                       _flick/lua-kernel/cause.lua\n_flick/lua-kernel/runtime.lua\n\

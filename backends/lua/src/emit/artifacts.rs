@@ -30,6 +30,7 @@ pub(crate) const KERNEL_CHUNKS: &[(&str, &str)] = &[
     ("core", include_str!("../../kernel/core.lua")),
     ("strings", include_str!("../../kernel/strings.lua")),
     ("lists", include_str!("../../kernel/lists.lua")),
+    ("arrays", include_str!("../../kernel/arrays.lua")),
     ("bytes", include_str!("../../kernel/bytes.lua")),
     ("numbers", include_str!("../../kernel/numbers.lua")),
     ("bigint", include_str!("../../kernel/bigint.lua")),
