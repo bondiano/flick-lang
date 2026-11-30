@@ -195,10 +195,10 @@ eval_order_update : Unit -> (Point, String)
 let eval_order_update () =
   let mut log = ""
   let p = {
-    (match () with
+    ...(match () with
     | () ->
       log = log ++ "b"
-      { x = 1.0; y = 2.0 }) with
+      { x = 1.0; y = 2.0 })
     y =
       log = log ++ "y"
       9.0
