@@ -223,11 +223,17 @@ let view model m = ui {
       if List.is_empty m.cells then
         div { class_name = "fr-welcome" }
           paragraph
-            (text
+            text
               (tr
                 m.locale
-                "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try `let double x = x * 2`, then `double 21`, or `:help`."
-                "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте `let double x = x * 2`, затем `double 21`, или `:help`."))
+                "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try "
+                "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте ")
+            span { class_name = "fr-code" } (text "let double x = x * 2")
+            text (tr m.locale ", then " ", затем ")
+            span { class_name = "fr-code" } (text "double 21")
+            text (tr m.locale ", or " ", или ")
+            span { class_name = "fr-code" } (text ":help")
+            text "."
       else
         Ui.fragment (List.map (cell_view model m) m.cells)
       if m.running && (m.live_stdout != "" || m.live_stderr != "") then
