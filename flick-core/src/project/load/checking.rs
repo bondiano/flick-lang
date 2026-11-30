@@ -329,6 +329,7 @@ impl Loader<'_> {
             precompiled: &self.precompiled,
             cache: self.cache.as_deref(),
             privates: &self.privates,
+            repl_private_access: &self.repl_private_access,
         }
     }
 
@@ -436,6 +437,8 @@ struct Checking<'a> {
     plugin_attributes: &'a Arc<[types::PluginAttribute]>,
     /// What each test companion sees of its module, by the module's name.
     privates: &'a BTreeMap<String, Interface>,
+    /// Per-REPL-module private-view grants (`repl_module -> focused_module`).
+    repl_private_access: &'a BTreeMap<String, String>,
 }
 
 include!("checking_core.rs");
@@ -450,44 +453,4 @@ include!("checking_relocate_decls.rs");
 #[cfg(feature = "native-project")]
 include!("checking_stored.rs");
 include!("checking_companions.rs");
-impl Checking<'_> {
-    /// Adds to `checked` what the watching plugins find wrong with the places
-    /// of `loaded` that call the names each watches, at spans of the module's
-    /// own text; a plugin gets what it collected from this module's blocks,
-    /// if any. Its answer about a row that does not allow what is asked
-    /// stands for the compiler's refusal there.
-    fn watched_calls(
-        &self,
-        loaded: &Loaded,
-        typing: &types::Typing,
-        checked: &mut Vec<Diagnostic>,
-    ) {
-        if typing.call_sites.is_empty() {
-            return;
-        }
-        let expansion = loaded.expansion.as_deref();
-        let sites = plugin_calls::placed_sites(&typing.call_sites, expansion, loaded.file);
-        let answers: Vec<Diagnostic> = (self.watching.iter())
-            .flat_map(|w| {
-                // Each block of a collected group holds the same state,
-                // already collected from all its blocks, not just this one.
-                let state = (loaded.editing.iter())
-                    .find(|e| e.plugin.id() == w.plugin.id())
-                    .map(|e| Arc::clone(&e.state));
-                let state = state.as_deref().unwrap_or(&[]);
-                plugin_calls::check_calls(
-                    w.plugin.as_ref(),
-                    &w.package,
-                    &w.watched,
-                    &sites,
-                    state,
-                    loaded.file,
-                )
-            })
-            .collect();
-        plugin_calls::answered(checked, &answers, &typing.call_sites, &sites, loaded.file);
-        checked.extend(answers);
-    }
-}
-
 include!("checking_output.rs");

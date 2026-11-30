@@ -14,8 +14,9 @@ use super::{HandlerKind, VmSession};
 use crate::sandbox::{SandboxConfig, check_program_capabilities};
 use crate::tier0::{
     Heap, HostMode, ProgramOutcome, SessionHandlerKind, SessionPersistentState, SessionRunSpec,
-    Value, allocate_execution_id, build_session_layer_value, execute_session_step,
-    shutdown_persistent_state,
+    SessionStepStatus, SuspendedSessionEval, Value, allocate_execution_id,
+    build_session_layer_value, execute_session_step, shutdown_persistent_state, start_session_eval,
+    step_session_eval,
 };
 
 /// Monotonic background job identifier (`1, 2, ...`).
@@ -72,8 +73,20 @@ pub(super) struct BgJob {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Step slice for background jobs so live hot swaps are observed promptly
+/// between safe points without restarting the background thread.
+const BG_STEP_SLICE: u64 = 512;
+
+struct BgLiveProgram {
+    generation: u64,
+    program: Program,
+    swaps: Vec<(u64, Vec<Name>)>,
+}
+
 struct BgRunInput {
     program: Program,
+    initial_generation: u64,
+    live: Arc<Mutex<BgLiveProgram>>,
     entry: Name,
     root_layer_name: Option<Name>,
     layer_globals: Vec<Name>,
@@ -85,15 +98,43 @@ struct BgRunInput {
     shared: Arc<Mutex<JobShared>>,
 }
 
-#[derive(Default)]
 pub(super) struct JobTable {
     next_id: JobId,
     jobs: BTreeMap<JobId, BgJob>,
+    live: Arc<Mutex<BgLiveProgram>>,
+}
+
+impl Default for JobTable {
+    fn default() -> Self {
+        Self {
+            next_id: 0,
+            jobs: BTreeMap::new(),
+            live: Arc::new(Mutex::new(BgLiveProgram {
+                generation: 0,
+                program: Program::default(),
+                swaps: Vec::new(),
+            })),
+        }
+    }
 }
 
 impl JobTable {
     pub(super) fn new() -> Self {
         Self::default()
+    }
+
+    /// Broadcasts a committed hot swap to all currently running background jobs
+    /// so their next global read observes the updated definitions live.
+    pub(super) fn notify_swap(&self, program: &Program, swapped: &[Name]) {
+        if swapped.is_empty() {
+            return;
+        }
+        if let Ok(mut live) = self.live.lock() {
+            live.generation = live.generation.saturating_add(1);
+            let generation = live.generation;
+            live.program = program.clone();
+            live.swaps.push((generation, swapped.to_vec()));
+        }
     }
 
     pub(super) fn list(&self) -> Vec<JobInfo> {
@@ -177,8 +218,14 @@ impl VmSession {
             stdout: String::new(),
             leak_error: None,
         }));
+        let initial_generation = self.jobs.live.lock().map_or(0, |mut live| {
+            live.program = self.program.program().clone();
+            live.generation
+        });
         let input = BgRunInput {
             program: self.program.program().clone(),
+            initial_generation,
+            live: Arc::clone(&self.jobs.live),
             entry: entry.clone(),
             root_layer_name: self.root_layer_name.clone().or_else(|| root.cloned()),
             layer_globals: self.layers.iter().map(|l| l.global.clone()).collect(),
@@ -274,6 +321,7 @@ fn run_bg_thread(input: &BgRunInput) {
     clippy::too_many_arguments,
     reason = "isolates background job execution from heap teardown"
 )]
+#[allow(clippy::too_many_lines)]
 fn execute_bg_job(
     input: &BgRunInput,
     heap: &mut Heap,
@@ -371,16 +419,97 @@ fn execute_bg_job(
         synthetic_codes: codes,
         sandbox: &input.sandbox,
     };
-    let report = execute_session_step(heap, &input.program, execution, persistent, &spec, None);
-    stdout.push_str(&report.stdout);
-    match report.outcome {
-        ProgramOutcome::Returned(value) => {
-            let rendered = render_value(heap, &value).unwrap_or_else(|_| "<value>".to_owned());
-            let _ = heap.drop_value(value);
-            JobStatus::Done(rendered)
+    let mut current_program = input.program.clone();
+    let mut seen_gen = input.initial_generation;
+    let mut suspended = match start_session_eval(
+        heap,
+        &current_program,
+        execution,
+        persistent,
+        &spec,
+        false,
+        None,
+        None,
+    ) {
+        Ok(state) => Some(state),
+        Err(report) => {
+            stdout.push_str(&report.stdout);
+            return classify_bg_failure(heap, report.outcome);
         }
-        other => classify_bg_failure(heap, other),
+    };
+    loop {
+        match step_session_eval(
+            heap,
+            &current_program,
+            persistent,
+            &mut suspended,
+            BG_STEP_SLICE,
+            None,
+        ) {
+            SessionStepStatus::Yielded { .. } => {
+                if let Err(err) = sync_bg_swaps(
+                    &input.live,
+                    &mut seen_gen,
+                    &mut current_program,
+                    heap,
+                    persistent,
+                    suspended.as_deref_mut(),
+                ) {
+                    return JobStatus::Failed(err);
+                }
+            }
+            SessionStepStatus::Finished(report) => {
+                stdout.push_str(&report.stdout);
+                return match report.outcome {
+                    ProgramOutcome::Returned(value) => {
+                        let rendered =
+                            render_value(heap, &value).unwrap_or_else(|_| "<value>".to_owned());
+                        let _ = heap.drop_value(value);
+                        JobStatus::Done(rendered)
+                    }
+                    other => classify_bg_failure(heap, other),
+                };
+            }
+        }
     }
+}
+
+fn sync_bg_swaps(
+    live: &Arc<Mutex<BgLiveProgram>>,
+    seen_gen: &mut u64,
+    current_program: &mut Program,
+    heap: &mut Heap,
+    persistent: &mut SessionPersistentState,
+    suspended: Option<&mut SuspendedSessionEval>,
+) -> Result<(), String> {
+    let update = {
+        let Ok(guard) = live.lock() else {
+            return Ok(());
+        };
+        if guard.generation <= *seen_gen {
+            return Ok(());
+        }
+        let mut names = Vec::new();
+        for (generation, batch) in &guard.swaps {
+            if *generation > *seen_gen {
+                names.extend(batch.iter().cloned());
+            }
+        }
+        (guard.generation, guard.program.clone(), names)
+    };
+    *seen_gen = update.0;
+    *current_program = update.1;
+    for name in &update.2 {
+        if let Some(old_val) = persistent.globals.remove(name) {
+            heap.drop_value(old_val).map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(state) = suspended {
+        state
+            .invalidate_globals(heap, &update.2)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn classify_bg_failure(heap: &mut Heap, outcome: ProgramOutcome) -> JobStatus {

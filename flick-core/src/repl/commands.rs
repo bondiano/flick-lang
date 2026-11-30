@@ -1,11 +1,11 @@
 //! Session command checking (`:handle`, `:provide`, `:bg`) for [`Session`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use super::analysis::{HandlerStyle, format_type, inspect_handler, inspect_layer, inspect_task};
+use super::project_scope::{collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, Space};
-use super::{Phrase, ROOT, Session};
+use super::{Phrase, Session};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Interface;
@@ -58,7 +58,7 @@ impl Session {
         let trimmed = expr.trim();
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
-        let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+        let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, HANDLER_BINDING.to_owned()));
@@ -102,23 +102,25 @@ impl Session {
                 self.handled_effects.push(effect.clone());
             }
         }
-        let interface = compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)
-            .map_or_else(
-                || Interface {
-                    module: module.clone(),
-                    ..Interface::default()
-                },
-                |m| m.interface.clone(),
-            );
+        let compiled = find_compiled_module(&compilation, &module);
+        let interface = compiled.map_or_else(
+            || Interface {
+                module: module.clone(),
+                ..Interface::default()
+            },
+            |m| m.interface.clone(),
+        );
+        let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        if let Some(focus) = self.active_module.clone() {
+            self.focused_phrases.insert(module.clone(), focus);
+        }
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
             interface,
             def_spans: BTreeMap::new(),
+            deps,
         });
         Ok(AcceptedHandle {
             phrase: self.phrases.last().expect("the handle phrase just entered"),
@@ -135,7 +137,7 @@ impl Session {
         let trimmed = expr.trim();
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
-        let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+        let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, LAYER_BINDING.to_owned()));
@@ -164,23 +166,25 @@ impl Session {
                 self.provided_services.push(service.clone());
             }
         }
-        let interface = compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)
-            .map_or_else(
-                || Interface {
-                    module: module.clone(),
-                    ..Interface::default()
-                },
-                |m| m.interface.clone(),
-            );
+        let compiled = find_compiled_module(&compilation, &module);
+        let interface = compiled.map_or_else(
+            || Interface {
+                module: module.clone(),
+                ..Interface::default()
+            },
+            |m| m.interface.clone(),
+        );
+        let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        if let Some(focus) = self.active_module.clone() {
+            self.focused_phrases.insert(module.clone(), focus);
+        }
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
             interface,
             def_spans: BTreeMap::new(),
+            deps,
         });
         Ok(AcceptedProvide {
             phrase: self
@@ -199,7 +203,7 @@ impl Session {
         let trimmed = expr.trim();
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
-        let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+        let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), trimmed);
         let mut own = BTreeSet::new();
         own.insert((Space::Value, BG_BINDING.to_owned()));
@@ -231,23 +235,25 @@ impl Session {
             )]);
         };
         self.save_undo(&path);
-        let interface = compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)
-            .map_or_else(
-                || Interface {
-                    module: module.clone(),
-                    ..Interface::default()
-                },
-                |m| m.interface.clone(),
-            );
+        let compiled = find_compiled_module(&compilation, &module);
+        let interface = compiled.map_or_else(
+            || Interface {
+                module: module.clone(),
+                ..Interface::default()
+            },
+            |m| m.interface.clone(),
+        );
+        let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        if let Some(focus) = self.active_module.clone() {
+            self.focused_phrases.insert(module.clone(), focus);
+        }
         self.phrases.push(Phrase {
             module,
             input: file,
             names: Vec::new(),
             interface,
             def_spans: BTreeMap::new(),
+            deps,
         });
         Ok(AcceptedBg {
             phrase: self.phrases.last().expect("the bg phrase just entered"),
@@ -261,10 +267,9 @@ impl Session {
     }
 
     pub(super) fn command_head(&self, module: &str, own: &BTreeSet<Name>) -> String {
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         format!(
             "module {module} exposing (..)\n{}",
-            self.scope.imports(&earlier, own, &[])
+            self.scope_imports(own, &[])
         )
     }
 }

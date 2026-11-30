@@ -116,6 +116,10 @@ pub struct TargetOverride {
     /// Disable `@native` override lowering (`--no-native-overrides`) so functions run
     /// their Flick fallback body for conformance testing while still validating overrides.
     pub disable_native_overrides: bool,
+    /// Per-REPL-module private-view grants (`repl_module -> focused_module`)
+    /// for `:module <M>` exploration without loosening privacy for normal
+    /// project modules or unfocused REPL phrases.
+    pub repl_private_access: BTreeMap<String, String>,
 }
 
 /// Concrete environment resolved for checking, IDE analysis, or building.

@@ -1,11 +1,19 @@
 impl Checking<'_> {
+    fn sees_private_of(&self, loaded_name: &str, target: &str) -> bool {
+        companion_of(loaded_name) == Some(target)
+            || self
+                .repl_private_access
+                .get(loaded_name)
+                .is_some_and(|focused| focused == target)
+    }
+
     fn visible_interface<'i>(
         &'i self,
         loaded: &Loaded,
         interfaces: &'i [Option<Interface>],
         name: &str,
     ) -> Option<&'i Interface> {
-        if companion_of(&loaded.name) == Some(name)
+        if self.sees_private_of(&loaded.name, name)
             && let Some(view) = self.privates.get(name)
         {
             return Some(view);

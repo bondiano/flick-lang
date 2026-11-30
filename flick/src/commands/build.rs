@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -519,6 +520,7 @@ pub(crate) fn target_override(
         test_paths,
         skip_backend_check_target: false,
         disable_native_overrides: false,
+        repl_private_access: BTreeMap::new(),
     }
 }
 

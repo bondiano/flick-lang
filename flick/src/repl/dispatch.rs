@@ -10,6 +10,7 @@ use flick_core::repl::SearchLimit;
 use super::config;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::OutputBuffer;
+use super::project_cmds::dispatch_project_command;
 use super::view::{CodeViewKind, parse_view_args};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
@@ -109,6 +110,9 @@ where
             stderr,
             interrupt,
         ),
+        ":load" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" => {
+            dispatch_project_command(engine, cmd, rest, confirm_reader, state, stdout, stderr)
+        }
         ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":compare" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
@@ -243,6 +247,12 @@ fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :browse [Mod]    list exports of a module (or the current session)\n  \
          :doc <name>      render documentation for a name or module\n  \
          :search [--all] <q> search functions by type signature or name\n  \
+         :load <file.fl>  check and load a module file into the session\n  \
+         :reload          re-check changed modules and hot-swap compatible definitions\n  \
+         :reload!         confirm a full reload and replay session declarations\n  \
+         :module [M|-]    focus module M (with private names) or `-` to reset\n  \
+         :redef <decl>    hot-swap an existing definition in place (or `with <fn>` to migrate)\n  \
+         :migrate <c> <f> atomically migrate live state cell <c> with pure function <f>\n  \
          :js [flags] <p>  show emitted JavaScript for a phrase (`--all`, `--debug`, `--release`)\n  \
          :go [flags] <p>  show emitted Go for a phrase (`--all`, `--debug`, `--release`)\n  \
          :lua [flags] <p> show emitted Lua for a phrase (`--all`, `--debug`, `--release`)\n  \
@@ -259,7 +269,7 @@ fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :compare [opts] <expr>  compare an expression across backends (--backends, --pure)\n  \
          :output          show full stdout buffered from the last truncated phrase\n  \
          :paste           read raw lines until Ctrl-D or `:end` and evaluate together\n  \
-         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`\n  \
+         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`, `redef-mode`\n  \
          :quit / :q       exit the REPL"
     )?;
     stdout.flush()
@@ -421,7 +431,7 @@ where
     finish_response(outcome, None, state, stdout, stderr)
 }
 
-fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) -> io::Result<()> {
+pub(super) fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) -> io::Result<()> {
     for notice in notices {
         writeln!(stderr, "{notice}")?;
     }
@@ -431,7 +441,7 @@ fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) -> io::Resu
     Ok(())
 }
 
-fn finish_response<WOut: Write, WErr: Write>(
+pub(super) fn finish_response<WOut: Write, WErr: Write>(
     response: EngineResponse,
     interrupt_note: Option<&str>,
     state: &mut DispatchState,
@@ -451,7 +461,7 @@ fn finish_response<WOut: Write, WErr: Write>(
     Ok(DispatchOutcome::Continue)
 }
 
-fn record_error(state: &mut DispatchState) -> DispatchOutcome {
+pub(super) fn record_error(state: &mut DispatchState) -> DispatchOutcome {
     state.had_error = true;
     if state.stop_on_error() {
         DispatchOutcome::Quit

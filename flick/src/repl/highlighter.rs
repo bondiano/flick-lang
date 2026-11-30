@@ -26,7 +26,7 @@ use super::validator::starts_declaration;
 const MAX_SEMANTIC_HIGHLIGHT_BYTES: usize = 8 * 1024;
 
 /// Commands whose trailing argument is a Flick expression.
-const EXPR_COMMANDS: &[&str] = &[":t", ":type", ":handle", ":provide", ":bg"];
+const EXPR_COMMANDS: &[&str] = &[":t", ":type", ":handle", ":provide", ":bg", ":redef"];
 
 /// Commands whose trailing argument is a Flick type expression.
 const TYPE_COMMANDS: &[&str] = &[":k", ":kind"];

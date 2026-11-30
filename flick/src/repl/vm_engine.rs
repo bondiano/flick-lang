@@ -1,6 +1,7 @@
 //! In-process VM [`ReplEngine`] backed by `flick_core::repl::Session` and
 //! `flick_vm::session::VmSession`.
 
+use std::path::PathBuf;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -8,18 +9,20 @@ use std::sync::atomic::AtomicBool;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::{HandlerStyle, PrintOptions, PrintableValue, SearchLimit, Session};
-use flick_core::types::{Type, show_signature, show_type};
-use flick_vm::session::{EvalOutcome, HandlerKind, PrintableEvalOutcome, VmSession};
+use flick_core::repl::{
+    HandlerStyle, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
+};
+use flick_core::types::show_signature;
+use flick_vm::session::{EvalOutcome, HandlerKind, VmSession};
 
 use super::compare::ComparePlan;
 use super::compare::history::{CompareHistory, let_bang_binders_from_accepted};
-use super::engine::{EngineResponse, FixPreview, ReplEngine};
-use super::output::{
-    DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, format_repl_value, map_vm_outcome,
-};
+use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::engine::{EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine};
+use super::output::{DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, map_vm_outcome};
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use super::vm_errors;
+use super::vm_project::VmProjectState;
 use crate::vm::lower;
 
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
@@ -30,6 +33,7 @@ pub struct VmReplEngine {
     max_value_bytes: usize,
     pub(super) compare_history: CompareHistory,
     pub(super) last_printable: Option<PrintableValue>,
+    pub(super) project_state: VmProjectState,
 }
 
 impl Default for VmReplEngine {
@@ -51,7 +55,12 @@ impl VmReplEngine {
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
             compare_history: CompareHistory::default(),
             last_printable: None,
+            project_state: VmProjectState::default(),
         }
+    }
+
+    pub(super) const fn max_value_bytes_val(&self) -> usize {
+        self.max_value_bytes
     }
 
     fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
@@ -63,6 +72,11 @@ impl ReplEngine for VmReplEngine {
     #[allow(clippy::too_many_lines)]
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_printable = None;
+        if self.project_state.redef_mode == RedefMode::Hotswap
+            && self.session.is_existing_value_redef(input)
+        {
+            return self.redef_impl(input);
+        }
         let accepted = match self.session.enter(input) {
             Ok(accepted) => accepted,
             Err(diagnostics) => {
@@ -77,12 +91,18 @@ impl ReplEngine for VmReplEngine {
         if let Some(plan) = accepted.let_bang.clone() {
             let binders = let_bang_binders_from_accepted(&accepted, &plan.binders);
             let type_ctx = accepted.type_print_context();
+            let phrase_names = accepted.phrase.names.clone();
+            let phrase_iface = accepted.phrase.interface.clone();
             let compilation = accepted.compilation;
             let is_task = accepted.is_task;
             let err_type = accepted.err_type;
             let resp =
                 self.eval_let_bang(&module, &plan, &compilation, is_task, err_type, &interrupt);
             if matches!(resp, EngineResponse::Output { .. }) {
+                self.register_repl_exports(&module, &phrase_names, &phrase_iface);
+                self.project_state
+                    .let_bang_sources
+                    .insert(module.clone(), input.to_owned());
                 self.record_vm_let_bang(module, &type_ctx, binders);
             }
             resp
@@ -139,12 +159,16 @@ impl ReplEngine for VmReplEngine {
                 .map(|e| MemoryName::new(&module, &e.entity.name))
                 .collect();
             if entries.is_empty() {
+                self.vm
+                    .register_module_interface(accepted.phrase.interface.clone());
                 self.compare_history.record_decl(module, input.to_owned());
                 return EngineResponse::Output {
                     stdout: String::new(),
                     result: None,
                 };
             }
+            let phrase_names = accepted.phrase.names.clone();
+            let phrase_iface = accepted.phrase.interface.clone();
             let mut lowered = match lower::lower(&accepted.compilation, &entries, false) {
                 Ok(lowered) => lowered,
                 Err(err) => {
@@ -165,6 +189,7 @@ impl ReplEngine for VmReplEngine {
             );
             let resp = self.finish_declaration_outcome(outcome);
             if matches!(resp, EngineResponse::Output { .. }) {
+                self.register_repl_exports(&module, &phrase_names, &phrase_iface);
                 self.compare_history.record_decl(module, input.to_owned());
             }
             resp
@@ -468,57 +493,59 @@ impl ReplEngine for VmReplEngine {
         self.take_vm_last_printable()
     }
 
+    fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
+        self.session.complete_pending(input, at, dotted)
+    }
+
+    fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
+        self.project_state.replay_effects = policy;
+    }
+
+    fn set_redef_mode(&mut self, mode: RedefMode) {
+        self.set_redef_mode_impl(mode);
+    }
+
+    fn redef_mode(&self) -> RedefMode {
+        self.redef_mode_impl()
+    }
+
+    fn replay_notices(&self) -> &[String] {
+        &self.project_state.replay_notices
+    }
+
+    fn load_file(&mut self, path: &str) -> EngineResponse {
+        self.load_file_impl(path)
+    }
+
+    fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        self.reload_impl(mode)
+    }
+
+    fn set_module(&mut self, module: &str) -> EngineResponse {
+        self.set_module_impl(module)
+    }
+
+    fn active_module(&self) -> Option<String> {
+        self.session.active_module().map(str::to_owned)
+    }
+
+    fn tracked_watch_paths(&self) -> Vec<PathBuf> {
+        self.session.tracked_file_paths()
+    }
+
+    fn redef(&mut self, decl: &str) -> EngineResponse {
+        self.redef_impl(decl)
+    }
+
+    fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        self.migrate_impl(cell, expr)
+    }
+
+    fn take_startup_notice(&mut self) -> Option<String> {
+        self.project_state.startup_notice.take()
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.vm.shutdown()
-    }
-}
-
-impl VmReplEngine {
-    fn finish_printable_outcome(
-        &mut self,
-        outcome: PrintableEvalOutcome,
-        display_ty: Option<&Type>,
-        err_type: Option<Type>,
-    ) -> EngineResponse {
-        match outcome {
-            PrintableEvalOutcome::Value { value, stdout } => {
-                let result = format_repl_value(
-                    &value,
-                    display_ty,
-                    &self.print_options,
-                    self.max_value_bytes,
-                );
-                self.last_printable = Some(value);
-                EngineResponse::Output {
-                    stdout,
-                    result: Some(result),
-                }
-            }
-            PrintableEvalOutcome::Other(EvalOutcome::TypedError { rendered, stdout }) => {
-                self.session.rollback_last();
-                let message = match err_type {
-                    Some(ty) => format!("{rendered} : {}", show_type(&ty)),
-                    None => rendered,
-                };
-                EngineResponse::TypedError { stdout, message }
-            }
-            PrintableEvalOutcome::Other(other) => {
-                self.session.rollback_last();
-                map_vm_outcome(other)
-            }
-        }
-    }
-
-    fn finish_declaration_outcome(&mut self, outcome: EvalOutcome) -> EngineResponse {
-        match outcome {
-            EvalOutcome::Declaration { stdout } => EngineResponse::Output {
-                stdout,
-                result: None,
-            },
-            other => {
-                self.session.rollback_last();
-                map_vm_outcome(other)
-            }
-        }
     }
 }

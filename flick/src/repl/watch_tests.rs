@@ -1,0 +1,318 @@
+#![cfg(feature = "vm")]
+
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use flick_core::repl::PrintOptions;
+use reedline::ExternalPrinter;
+
+use super::{ReplWatcher, external_printer_sink};
+use crate::repl::engine::{EngineResponse, ReloadMode, ReloadOutcome, ReplEngine};
+use crate::repl::vm_engine::VmReplEngine;
+use crate::repl::vm_project::ProjectContext;
+use crate::repl::worker::SessionWorker;
+
+struct TempProject {
+    dir: PathBuf,
+}
+
+impl TempProject {
+    fn new(tag: &str) -> Self {
+        let unique = format!(
+            "flick-repl-proj-{tag}-{}-{}",
+            process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let dir = env::temp_dir().join(unique);
+        fs::create_dir_all(dir.join("src/App")).expect("create temp project dirs");
+        fs::write(
+            dir.join("flick.toml"),
+            "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n",
+        )
+        .expect("write flick.toml");
+        Self { dir }
+    }
+
+    fn write(&self, rel: &str, content: &str) -> PathBuf {
+        let path = self.dir.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create parent dirs");
+        }
+        fs::write(&path, content).expect("write project file");
+        path
+    }
+}
+
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn eval_result(engine: &mut dyn ReplEngine, phrase: &str) -> String {
+    let interrupt = Arc::new(AtomicBool::new(false));
+    match engine.eval(phrase, interrupt) {
+        EngineResponse::Output {
+            result: Some(res), ..
+        } => res,
+        EngineResponse::Output { result: None, .. } => String::new(),
+        other => panic!("expected Output for `{phrase}`, got {other:?}"),
+    }
+}
+
+#[test]
+fn hot_swap_updates_preexisting_closure_and_incompatible_change_keeps_old_until_confirmed() {
+    let proj = TempProject::new("hotswap");
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+secret : Int
+let secret = 100
+
+scale : Int -> Int
+let scale x = x * 2
+",
+    );
+    let ctx = ProjectContext {
+        start_dir: proj.dir.clone(),
+        explicit_project: None,
+    };
+    let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
+    let notice = engine.take_startup_notice().unwrap_or_default();
+    assert!(
+        notice.contains("loaded 1 project module"),
+        "expected project startup load notice, got: {notice}"
+    );
+
+    // Pre-existing closure captured in session calls App.Math.scale.
+    let _ = eval_result(&mut engine, "let captured x = App.Math.scale x");
+    let _ = eval_result(&mut engine, "let keep_me = 42");
+    assert_eq!(eval_result(&mut engine, "captured 5"), "10 : Int");
+
+    // `:module App.Math` brings non-exported `secret` into scope.
+    assert!(matches!(
+        engine.set_module("App.Math"),
+        EngineResponse::Output { .. }
+    ));
+    assert_eq!(engine.active_module().as_deref(), Some("App.Math"));
+    assert_eq!(eval_result(&mut engine, "secret + 1"), "101 : Int");
+    assert!(matches!(
+        engine.set_module("-"),
+        EngineResponse::Output { .. }
+    ));
+    assert_eq!(engine.active_module(), None);
+
+    // Edit function body with compatible type -> hot-swap without restart!
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+secret : Int
+let secret = 100
+
+scale : Int -> Int
+let scale x = x * 3
+",
+    );
+    match engine.reload(ReloadMode::HotSwap) {
+        ReloadOutcome::HotSwapped { summary } => {
+            assert!(summary.contains("App.Math"), "{summary}");
+        }
+        other => panic!("expected HotSwapped, got {other:?}"),
+    }
+    // Pre-existing closure `captured` MUST observe the new body immediately!
+    assert_eq!(eval_result(&mut engine, "captured 5"), "15 : Int");
+
+    // Incompatible signature change: `:reload` reports definition + dependent phrase
+    // and keeps old version working until confirmed full reload.
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+scale : String -> Int
+let scale s = String.length s
+",
+    );
+    match engine.reload(ReloadMode::HotSwap) {
+        ReloadOutcome::NeedsConfirmation { report } => {
+            assert!(report.contains("App.Math.scale"), "{report}");
+            assert!(report.contains("<repl:1>"), "{report}");
+        }
+        other => panic!("expected NeedsConfirmation, got {other:?}"),
+    }
+    // Old definition still works before confirmation!
+    assert_eq!(eval_result(&mut engine, "captured 5"), "15 : Int");
+
+    // Confirmed full reload loads new signature and replays compatible declarations.
+    match engine.reload(ReloadMode::ForceFull) {
+        ReloadOutcome::FullReloaded { summary, .. } => {
+            assert!(summary.contains("full reload complete"), "{summary}");
+        }
+        other => panic!("expected FullReloaded, got {other:?}"),
+    }
+    assert_eq!(
+        eval_result(&mut engine, "App.Math.scale \"hello\""),
+        "5 : Int"
+    );
+    assert_eq!(eval_result(&mut engine, "keep_me"), "42 : Int");
+
+    engine.shutdown().expect("clean VM shutdown");
+}
+
+#[test]
+fn watch_mode_hot_swaps_via_external_printer_and_reports_syntax_errors_once() {
+    let proj = TempProject::new("watch");
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+scale : Int -> Int
+let scale x = x * 2
+",
+    );
+    let ctx = ProjectContext {
+        start_dir: proj.dir.clone(),
+        explicit_project: None,
+    };
+    let factory_ctx = ctx.clone();
+    let mut worker = SessionWorker::new(
+        move || VmReplEngine::with_project(PrintOptions::plain(), factory_ctx.clone()),
+        PrintOptions::plain(),
+        64 * 1024,
+    );
+
+    let _ = eval_result(&mut worker, "let f x = App.Math.scale x");
+    assert_eq!(eval_result(&mut worker, "f 5"), "10 : Int");
+
+    let printer = ExternalPrinter::<String>::default();
+    let watch_handle = worker.watch_reload_handle().expect("watch handle");
+    let epoch = Arc::new(AtomicU64::new(0));
+    let logged = Arc::new(Mutex::new(Vec::<String>::new()));
+    let logged_sink = Arc::clone(&logged);
+    let ext_sink = external_printer_sink(&printer);
+    let combined_sink = Arc::new(move |line: String| {
+        ext_sink(line.clone());
+        if let Ok(mut g) = logged_sink.lock() {
+            g.push(line);
+        }
+    });
+
+    let watcher = ReplWatcher::spawn_with_timings(
+        vec![proj.dir.clone()],
+        watch_handle,
+        Arc::clone(&epoch),
+        combined_sink,
+        Duration::from_millis(30),
+        Duration::from_millis(40),
+    );
+
+    // 1. Compatible save -> hot-swap summary arrives on ExternalPrinter and f 5 updates.
+    thread::sleep(Duration::from_millis(80));
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+scale : Int -> Int
+let scale x = x * 4
+",
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while epoch.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        epoch.load(Ordering::Acquire) >= 1,
+        "watcher did not trigger reload within timeout"
+    );
+    let line = printer
+        .get_line()
+        .expect("ExternalPrinter should receive one-line reload summary");
+    assert!(line.contains("[watch] reloaded App.Math"), "{line}");
+    assert_eq!(eval_result(&mut worker, "f 5"), "20 : Int");
+
+    // 2. Syntax error -> keeps last good version and emits diagnostic ONCE.
+    proj.write(
+        "src/App/Math.fl",
+        "module App.Math exposing (scale)\nlet scale = (",
+    );
+    let err_deadline = Instant::now() + Duration::from_secs(5);
+    while logged.lock().expect("lock").len() < 2 && Instant::now() < err_deadline {
+        thread::sleep(Duration::from_millis(25));
+    }
+    let err_line = printer
+        .get_line()
+        .expect("ExternalPrinter should receive syntax error notice");
+    assert!(err_line.contains("kept previous version"), "{err_line}");
+    // Previous working version stays active!
+    assert_eq!(eval_result(&mut worker, "f 5"), "20 : Int");
+    // Wait several poll cycles and assert NO duplicate error was printed.
+    thread::sleep(Duration::from_millis(220));
+    assert_eq!(
+        logged.lock().expect("lock").len(),
+        2,
+        "syntax error must be reported once per change: {:?}",
+        logged.lock().expect("lock")
+    );
+    assert!(printer.get_line().is_none());
+
+    // 3. Fixing the syntax error recovers live session automatically.
+    proj.write(
+        "src/App/Math.fl",
+        "\
+module App.Math exposing (scale)
+
+scale : Int -> Int
+let scale x = x * 5
+",
+    );
+    let fix_deadline = Instant::now() + Duration::from_secs(5);
+    while epoch.load(Ordering::Acquire) < 2 && Instant::now() < fix_deadline {
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(epoch.load(Ordering::Acquire) >= 2);
+    assert_eq!(eval_result(&mut worker, "f 5"), "25 : Int");
+
+    drop(watcher);
+    worker.shutdown().expect("clean worker shutdown");
+}
+
+#[test]
+fn load_file_loads_standalone_module_into_empty_session() {
+    let proj = TempProject::new("standalone-load");
+    let extra = proj.write(
+        "Extra.fl",
+        "\
+module Extra exposing (triple)
+
+triple : Int -> Int
+let triple n = n * 3
+",
+    );
+    let ctx = ProjectContext {
+        start_dir: proj.dir.clone(),
+        explicit_project: None,
+    };
+    let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
+    match engine.load_file(&extra.to_string_lossy()) {
+        EngineResponse::Output {
+            result: Some(msg), ..
+        } => assert!(msg.contains("loaded Extra"), "{msg}"),
+        other => panic!("expected loaded Extra, got {other:?}"),
+    }
+    assert_eq!(eval_result(&mut engine, "Extra.triple 7"), "21 : Int");
+    engine.shutdown().expect("clean shutdown");
+}

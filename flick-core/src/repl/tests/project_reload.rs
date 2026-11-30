@@ -1,0 +1,246 @@
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use super::{accept, reject, shown};
+use crate::project::{Config, Host, Project, normalize};
+use crate::repl::{ReloadPlan, Session, format_incompatible_report};
+use crate::source::SourceMap;
+use crate::types::show_signature;
+
+#[derive(Clone, Default)]
+struct MemHost {
+    files: Arc<Mutex<BTreeMap<PathBuf, String>>>,
+}
+
+impl MemHost {
+    fn set(&self, path: impl AsRef<Path>, text: impl Into<String>) {
+        self.files
+            .lock()
+            .expect("lock mem host")
+            .insert(normalize(path.as_ref()), text.into());
+    }
+}
+
+impl Host for MemHost {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let key = normalize(path);
+        self.files
+            .lock()
+            .expect("lock mem host")
+            .get(&key)
+            .map(|s| s.as_bytes().to_vec())
+            .ok_or_else(|| ErrorKind::NotFound.into())
+    }
+
+    fn display(&self, path: &Path) -> String {
+        path.strip_prefix("/proj")
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+}
+
+fn make_project_session(host: &MemHost) -> (Session, PathBuf, PathBuf) {
+    let mut sources = SourceMap::default();
+    let cfg_file = sources.add("flick.toml", "");
+    let project = Project {
+        root: PathBuf::from("/proj"),
+        config: Config {
+            source_dir: "src".to_owned(),
+            ..Config::default()
+        },
+        config_file: cfg_file,
+        workspace: None,
+    };
+    let math_path = PathBuf::from("/proj/src/App/Math.fl");
+    let util_path = PathBuf::from("/proj/src/App/Util.fl");
+    host.set(
+        &math_path,
+        "\
+module App.Math exposing (scale)
+
+secret_offset : Int
+let secret_offset = 7
+
+scale : Int -> Int
+let scale x = x * 2 + secret_offset
+",
+    );
+    host.set(
+        &util_path,
+        "\
+module App.Util exposing (label)
+
+label : String -> String
+let label s = s
+",
+    );
+    let mut session = Session::with_project(project, sources, Arc::new(host.clone()), "vm");
+    let loaded = session
+        .load_project_files(&[math_path.clone(), util_path.clone()])
+        .unwrap_or_else(|d| panic!("project load failed: {}", shown(&d)));
+    assert_eq!(loaded.module_names, vec!["App.Math", "App.Util"]);
+    (session, math_path, util_path)
+}
+
+#[test]
+fn loads_project_reuses_cache_on_reload_and_scopes_module_privates_read_only() {
+    let host = MemHost::default();
+    let (mut session, math_path, _util_path) = make_project_session(&host);
+
+    // Exported names work immediately both qualified and open.
+    let ty = session
+        .type_of_expr("App.Math.scale")
+        .unwrap_or_else(|d| panic!("type_of failed: {}", shown(&d)));
+    assert_eq!(show_signature(&ty), "Int -> Int");
+    accept(&mut session, "scale 10");
+
+    // Non-exported private helper is hidden until `:module App.Math`.
+    let err = reject(&mut session, "secret_offset");
+    assert!(!err.is_empty());
+
+    // Focus App.Math: private helper becomes visible in REPL phrases.
+    assert_eq!(
+        session.set_active_module(Some("App.Math")),
+        Ok(Some("App.Math".to_owned()))
+    );
+    assert_eq!(session.active_module(), Some("App.Math"));
+    accept(&mut session, "secret_offset + 1");
+    accept(&mut session, "App.Math.secret_offset + 2");
+
+    // Unfocus returns to normal visibility where private helper is hidden again.
+    assert_eq!(session.set_active_module(Some("-")), Ok(None));
+    assert_eq!(session.active_module(), None);
+    let hidden_again = reject(&mut session, "App.Math.secret_offset");
+    assert!(!hidden_again.is_empty());
+
+    // Compatible edit to App.Math only: App.Util is reused from ModuleCache!
+    host.set(
+        &math_path,
+        "\
+module App.Math exposing (scale)
+
+secret_offset : Int
+let secret_offset = 10
+
+scale : Int -> Int
+let scale x = x * 3 + secret_offset
+",
+    );
+    match session.plan_reload() {
+        ReloadPlan::HotSwap {
+            compilation,
+            changed_modules,
+            reused_modules,
+            targets,
+            ..
+        } => {
+            assert_eq!(changed_modules, vec!["App.Math"]);
+            assert!(
+                reused_modules.iter().any(|m| m == "App.Util"),
+                "unchanged App.Util should be reused from ModuleCache, got reused={reused_modules:?}"
+            );
+            assert!(
+                targets
+                    .iter()
+                    .any(|t| t.module == "App.Math" && t.name == "scale" && !t.is_new),
+                "expected App.Math.scale swap target"
+            );
+            session.commit_loaded_compilation(&compilation);
+        }
+        ReloadPlan::Unchanged { .. } => panic!("expected HotSwap, got Unchanged"),
+        ReloadPlan::CompileError { diagnostics, .. } => {
+            panic!("unexpected compile error: {}", shown(&diagnostics));
+        }
+        ReloadPlan::Incompatible { incompatible, .. } => {
+            panic!("unexpected incompatibility: {incompatible:?}");
+        }
+    }
+
+    // Immediate second reload without further edits reports Unchanged.
+    assert!(matches!(
+        session.plan_reload(),
+        ReloadPlan::Unchanged { .. }
+    ));
+}
+
+#[test]
+fn incompatible_reload_reports_definition_and_dependents_and_deduplicates_errors() {
+    let host = MemHost::default();
+    let (mut session, math_path, _util_path) = make_project_session(&host);
+
+    accept(&mut session, "let f x = App.Math.scale x");
+    accept(&mut session, "let g x = f x + 1");
+    accept(&mut session, "let unrelated s = App.Util.label s");
+
+    // Change App.Math.scale from Int -> Int to String -> Int (incompatible!).
+    host.set(
+        &math_path,
+        "\
+module App.Math exposing (scale)
+
+scale : String -> Int
+let scale s = String.length s
+",
+    );
+    match session.plan_reload() {
+        ReloadPlan::Incompatible {
+            incompatible,
+            dependent_phrases,
+            ..
+        } => {
+            assert!(
+                incompatible
+                    .iter()
+                    .any(|d| d.module == "App.Math" && d.name == "scale"),
+                "expected App.Math.scale in incompatible list: {incompatible:?}"
+            );
+            let nums: Vec<usize> = dependent_phrases.iter().map(|p| p.phrase_number).collect();
+            assert_eq!(
+                nums,
+                vec![1, 2],
+                "expected direct (<repl:1>) and transitive (<repl:2>) dependents only, got {dependent_phrases:?}"
+            );
+            let report = format_incompatible_report(&incompatible, &dependent_phrases);
+            assert!(report.contains("App.Math.scale"), "{report}");
+            assert!(report.contains("<repl:1>"), "{report}");
+            assert!(report.contains("<repl:2>"), "{report}");
+        }
+        _ => panic!("expected ReloadPlan::Incompatible"),
+    }
+
+    // Old signature remains active in session until a full reload is confirmed.
+    let old_ty = session
+        .type_of_expr("f 5")
+        .unwrap_or_else(|d| panic!("old definition should stay usable: {}", shown(&d)));
+    assert_eq!(show_signature(&old_ty), "Int");
+
+    // Syntax error keeps previous loaded version and reports once per change.
+    host.set(
+        &math_path,
+        "module App.Math exposing (scale)\nlet scale = (",
+    );
+    match session.plan_reload() {
+        ReloadPlan::CompileError {
+            diagnostics,
+            already_reported,
+        } => {
+            assert!(!diagnostics.is_empty());
+            assert!(!already_reported, "first check must report diagnostics");
+        }
+        _ => panic!("expected CompileError on syntax error"),
+    }
+    match session.plan_reload() {
+        ReloadPlan::CompileError {
+            already_reported, ..
+        } => {
+            assert!(
+                already_reported,
+                "repeated check of unchanged broken file must mark already_reported"
+            );
+        }
+        _ => panic!("expected CompileError on repeated check"),
+    }
+}

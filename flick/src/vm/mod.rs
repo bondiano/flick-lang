@@ -164,6 +164,7 @@ pub(super) fn target_override(
         test_paths,
         skip_backend_check_target: true,
         disable_native_overrides: no_native_overrides,
+        repl_private_access: BTreeMap::new(),
     }
 }
 

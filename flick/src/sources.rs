@@ -42,8 +42,13 @@ impl FsHost {
     /// A host for frontend-only commands (`inspect --emit iface`, `build --inputs`)
     /// that must never load or cache `[build.backend]` WebAssembly components.
     pub fn without_backends() -> Self {
+        Self::without_backends_in(env::current_dir().unwrap_or_default())
+    }
+
+    /// Like [`FsHost::without_backends`], rooted at an explicit working directory.
+    pub fn without_backends_in(cwd: PathBuf) -> Self {
         FsHost {
-            cwd: env::current_dir().unwrap_or_default(),
+            cwd,
             load_backends: false,
         }
     }

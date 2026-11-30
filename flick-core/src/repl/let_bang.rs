@@ -210,10 +210,9 @@ impl Session {
         own.insert((Space::Value, LET_BANG_RHS.to_owned()));
         own.insert((Space::Value, LET_BANG_VAL.to_owned()));
 
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope.imports(&earlier, &own, &[])
+            self.scope_imports(&own, &[])
         );
 
         let mut shadowed = Vec::new();

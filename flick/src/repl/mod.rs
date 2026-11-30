@@ -9,6 +9,8 @@ pub mod backend_session;
 pub mod backend_switch;
 mod backend_types;
 pub mod compare;
+pub mod completer;
+mod completer_paths;
 pub mod config;
 #[cfg(test)]
 mod conformance_tests;
@@ -24,6 +26,7 @@ mod js_conformance_tests;
 #[cfg(all(test, feature = "lua-repl-tests"))]
 mod lua_conformance_tests;
 pub mod output;
+mod project_cmds;
 pub mod validator;
 pub mod view;
 mod view_emit;
@@ -36,6 +39,13 @@ pub mod vm_engine;
 #[cfg(feature = "vm")]
 mod vm_engine_compare;
 mod vm_errors;
+#[cfg(feature = "vm")]
+pub mod vm_project;
+#[cfg(feature = "vm")]
+mod vm_redef;
+#[cfg(feature = "vm")]
+mod vm_reload;
+pub mod watch;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
 #[cfg(any(feature = "vm", test))]
@@ -144,6 +154,7 @@ impl DispatchState {
         engine.set_max_value_bytes(self.settings.max_value_bytes);
         engine.set_timeout(self.settings.timeout);
         engine.set_replay_effects(self.settings.replay_effects);
+        engine.set_redef_mode(self.settings.redef_mode);
     }
 }
 

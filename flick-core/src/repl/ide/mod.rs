@@ -1,19 +1,20 @@
 //! Pending-phrase IDE queries (`complete`, `hover`, `signature_help`,
 //! `semantic_tokens`) evaluated against the live [`Session`] environment.
 
+mod command_catalog;
+mod commands;
 mod complete;
+mod pending;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
 
+use super::Session;
 use super::inspect::ResolvedSymbol;
 use super::render::{Layout, Name, Space, starts_declaration};
-use super::{ROOT, Session};
 
 use crate::ide::{Help, Ide, TOKEN_TYPES};
 use crate::iface::Decl;
-use crate::project::{self, Analysis, Host};
+use crate::project::Analysis;
 use crate::resolve::{declarations, module_syntax};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::parse_repl_phrase;
@@ -36,43 +37,18 @@ pub const REPL_TOKEN_TYPES: [&str; 12] = [
     "command",
 ];
 
-pub(super) const EXPR_COMMANDS: &[&str] = &[":t", ":type", ":handle", ":provide", ":bg"];
+pub(super) const EXPR_COMMANDS: &[&str] = &[":t", ":type", ":handle", ":provide", ":bg", ":redef"];
 pub(super) const TYPE_COMMANDS: &[&str] = &[":k", ":kind"];
 pub(super) const SYMBOL_COMMANDS: &[&str] = &[":i", ":info", ":doc"];
-pub(super) const MODULE_COMMANDS: &[&str] = &[":browse", ":b"];
-
-/// Overlay [`Host`] serving all committed session phrase modules plus one
-/// transient pending module.
-struct OverlayFiles<'a> {
-    committed: &'a BTreeMap<PathBuf, String>,
-    pending_path: &'a Path,
-    pending_text: &'a str,
-}
-
-impl Host for OverlayFiles<'_> {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if path == self.pending_path {
-            Ok(self.pending_text.as_bytes().to_vec())
-        } else if let Some(text) = self.committed.get(path) {
-            Ok(text.as_bytes().to_vec())
-        } else {
-            Err(ErrorKind::NotFound.into())
-        }
-    }
-
-    fn display(&self, path: &Path) -> String {
-        path.strip_prefix(ROOT)
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    }
-}
+pub(super) const MODULE_COMMANDS: &[&str] = &[":browse", ":b", ":module"];
 
 pub(super) struct PendingAnalysis {
     pub(super) sources: SourceMap,
     pub(super) analysis: Analysis,
     pub(super) file: FileId,
     pub(super) layout: Layout,
+    #[cfg(test)]
+    pub(super) rechecked_earlier: usize,
 }
 
 pub(super) enum CommandSlice<'a> {
@@ -299,7 +275,7 @@ impl Session {
         allow_handle_arms: bool,
     ) -> Option<PendingAnalysis> {
         let module = "Repl.Pending";
-        let pending_path = PathBuf::from(format!("{ROOT}/Repl/Pending.fl"));
+        let pending_path = self.repl_module_path(module);
         let trimmed = input.trim_start();
         let (normalized, is_decl) = if allow_handle_arms && trimmed.starts_with('|') {
             (input.to_owned(), false)
@@ -325,10 +301,9 @@ impl Session {
             own.insert((Space::Value, "it".to_owned()));
         }
 
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope.imports(&earlier, &own, &again)
+            self.scope_imports(&own, &again)
         );
         let previous_it = self
             .scope
@@ -348,7 +323,7 @@ impl Session {
 
     fn analyze_pending_type(&self, ty_src: &str) -> Option<PendingAnalysis> {
         let module = "Repl.Pending";
-        let pending_path = PathBuf::from(format!("{ROOT}/Repl/Pending.fl"));
+        let pending_path = self.repl_module_path(module);
         let head = self.command_head(module, &BTreeSet::new());
         let mut layout = Layout::default();
         layout.generated(&head);
@@ -356,28 +331,6 @@ impl Session {
         layout.input(ty_src, 0);
         layout.generated(")\n");
         self.run_pending_analysis(&pending_path, layout)
-    }
-
-    fn run_pending_analysis(&self, pending_path: &Path, layout: Layout) -> Option<PendingAnalysis> {
-        let host = OverlayFiles {
-            committed: &self.files,
-            pending_path,
-            pending_text: &layout.text,
-        };
-        let mut sources = SourceMap::default();
-        let roots = [pending_path.to_path_buf()];
-        let analysis = project::analyze(&host, &mut sources, Some(&self.project), &roots);
-        let file = analysis
-            .modules
-            .iter()
-            .find(|m| m.path == pending_path)
-            .map(|m| m.file)?;
-        Some(PendingAnalysis {
-            sources,
-            analysis,
-            file,
-            layout,
-        })
     }
 }
 
