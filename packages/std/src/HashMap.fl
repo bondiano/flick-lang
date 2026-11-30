@@ -117,12 +117,24 @@ let from_list witness entries =
 /// consumed once in order without a temporary list:
 /// `HashMap.from_seq EqHash.canonical (for { … } yield (k, v))`.
 from_seq : EqHash.EqHash w k -> (Seq (k, v))^d -> HashMap w k v
-foreign pure from_seq from "flick:rt" "hashMapFromSeq"
-  retention call
+let from_seq witness entries =
+  match witness with
+  | EqHash.Witness eq hash ->
+    let (root, size) =
+      Seq.fold
+        (fun acc (key, value) -> Trie.add eq false (hash key) key value acc)
+        (Trie.Empty, 0)
+        entries
+    MapTrie witness root size
+  @native "flick:rt" "hashMapFromSeq" when js || go || vm
+    retention call
 
 /// The entries as a lazy, restartable sequence in traversal order: a source of `for`.
 to_seq : HashMap w k v -> Seq (k, v)
-foreign pure to_seq from "flick:rt" "hashMapToSeq"
+let to_seq m =
+  match m with
+  | MapTrie _ root _ -> Trie.to_seq root
+  @native "flick:rt" "hashMapToSeq" when js || go || vm
 
 /// Whether the map has no entries.
 is_empty : HashMap w k v -> Bool
@@ -444,8 +456,11 @@ let map_values_held f m =
     retention call
 
 to_seq_held : (HashMap w k v)^d -> (Seq (k, v))^d
-foreign pure to_seq_held from "flick:rt" "hashMapToSeq"
-  retention call
+let to_seq_held m =
+  match m with
+  | MapTrie _ root _ -> Trie.to_seq_held root
+  @native "flick:rt" "hashMapToSeq" when js || go || vm
+    retention call
 
 instance Eq v => Eq (HashMap w k v) =
   let eq left right =

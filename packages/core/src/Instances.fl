@@ -1,6 +1,4 @@
 @lang instances
-/// Instances of the built-in classes for the built-in types. Records and
-/// tuples have theirs from the compiler; every module sees all of them.
 module Instances
 
 eq_prim : a -> a -> Bool
@@ -32,61 +30,46 @@ foreign pure index_of from "flick:String" "indexOf"
   arity 1
 
 eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
-let eq_list eq xs ys =
-  same : Int -> Bool
-  let rec same i =
-    match (item_at i xs, item_at i ys) with
-    | (Some x, Some y) -> eq x y && same (i + 1)
-    | (None, None) -> true
-    | _ -> false
-  count_of xs == count_of ys && same 0
+let eq_list e a b =
+  s : Int -> Bool
+  let rec s i =
+    match (item_at i a, item_at i b) with
+    | (Some x, Some y) -> e x y && s (i + 1)
+    | _ -> true
+  count_of a == count_of b && s 0
   @native "flick:rt" "listEquals" when js || go
 
 compare_list : (a -> a -> Ordering) -> List a -> List a -> Ordering
-let compare_list cmp xs ys =
-  order : Int -> Ordering
-  let rec order i =
-    match (item_at i xs, item_at i ys) with
+let compare_list c a b =
+  o : Int -> Ordering
+  let rec o i =
+    match (item_at i a, item_at i b) with
     | (Some x, Some y) ->
-      match cmp x y with
-      | EQ -> order (i + 1)
-      | other -> other
-    | _ -> compare_prim (count_of xs) (count_of ys)
-  order 0
+      match c x y with
+      | EQ -> o (i + 1)
+      | r -> r
+    | _ -> compare_prim (count_of a) (count_of b)
+  o 0
   @native "flick:rt" "listCompare" when js || go
 
 hash_list : (a -> Int) -> List a -> Int
-let hash_list h xs =
-  hashed : Int -> Int -> Int
-  let rec hashed i acc =
-    match item_at i xs with
-    | Some x -> hashed (i + 1) (acc * 31 + h x)
-    | None -> acc
-  hashed 0 7
+let hash_list h l = fold_list (fun a x -> a * 31 + h x) 7 l
   @native "flick:rt" "listHash" when js || go
 
 show_list : (a -> String) -> List a -> String
-let show_list s xs =
-  shown : Int -> String -> String
-  let rec shown i text =
-    match item_at i xs with
-    | Some x -> shown (i + 1) (text ++ (if i == 0 then "" else ", ") ++ s x)
-    | None -> text ++ "]"
-  shown 0 "["
+let show_list s l = fold_list (fun t x -> (if t == "[" then "[" else t ++ ", ") ++ s x) "[" l ++ "]"
   @native "flick:rt" "listShow" when js || go
 
 text_contains : String -> String -> Bool
-let text_contains part text = index_of part text != None
+let text_contains p s = index_of p s != None
   @native "flick:String" "includes" when js || go
     arity 1
 
 text_starts_with : String -> String -> Bool
-let text_starts_with prefix text = index_of prefix text == Some 0
+let text_starts_with p s = index_of p s == Some 0
   @native "flick:String" "startsWith" when js || go
     arity 1
 
-/// The shown argument of a constructor, in parentheses when it has a space
-/// and opens no bracket or string, as a derived `Show` writes it.
 show_arg : String -> String
 let show_arg text =
   let opens =
@@ -159,7 +142,6 @@ instance (Eq e, Eq a) => Eq (Result e a) =
     | _ -> false
 
 @lang ord_lt
-/// `x < y` on a type variable with `Ord`: what its comparison operators call.
 ord_lt : Ord a => a -> a -> Bool
 let ord_lt x y = compare x y == LT
 
@@ -624,24 +606,40 @@ let rank o =
   | EQ -> 1
   | GT -> 2
 
-map_list : (a^v -> b)^c -> (List a)^d -> (List b)^c
-foreign pure map_list from "flick:rt" "listMap"
-  arity 2
-  retention call
+map_list : (a^v -> b)^c -> (List a)^d -> (List b)^(c + d)
+let map_list f a = flat_map_list (fun x -> [f x]) a
+  @native "flick:rt" "listMap" when js || go || vm
+    arity 2
+    retention call
 
 fold_list : (b -> a -> b)^c -> b^c -> List a -> b
-foreign pure fold_list from "flick:rt" "listFold"
-  arity 3
-  retention call
+let fold_list f z a = fold_seq f z (seq_of_list a)
+  @native "flick:rt" "listFold" when js || go || vm
+    arity 3
+    retention call
 
 traverse_list : (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect traverse_list from "flick:rt" "listMapEffect"
   retention call
 
 flat_map_list : (a^v -> (List b)^(c + v))^c -> (List a)^d -> (List b)^(c + d)
-foreign pure flat_map_list from "flick:rt" "listFlatMap"
-  arity 2
-  retention call
+let flat_map_list f a =
+  g : Int -> Int -> (List b)^(c + d)
+  let rec g l h =
+    if l >= h then
+      []
+    else if h - l == 1 then
+      match item_at l a with
+      | Some x -> f x
+      | None -> []
+    else
+      let m = (l + h) / 2
+      let p = g l m
+      p ++ g m h
+  g 0 (count_of a)
+  @native "flick:rt" "listFlatMap" when js || go || vm
+    arity 2
+    retention call
 
 pure_eff : a^c -> (Eff r e a)^c
 foreign pure pure_eff from "flick:rt" "succeed"
@@ -658,19 +656,29 @@ foreign pure map_eff from "flick:rt" "mapEff"
   retention call
 
 map2_option : (a^u -> b^v -> x)^c -> (Option a)^d -> (Option b)^d -> (Option x)^(c + d)
-foreign pure map2_option from "flick:rt" "optionMap2"
-  arity 3
-  retention call
+let map2_option f x y =
+  match (x, y) with
+  | (Some a, Some b) -> Some (f a b)
+  | _ -> None
+  @native "flick:rt" "optionMap2" when js || go || vm
+    arity 3
+    retention call
 
 map2_result : (a^u -> b^v -> x)^c -> (Result e a)^d -> (Result e b)^d -> (Result e x)^(c + d)
-foreign pure map2_result from "flick:rt" "resultMap2"
-  arity 3
-  retention call
+let map2_result f x y =
+  match (x, y) with
+  | (Err e, _) -> Err e
+  | (_, Err e) -> Err e
+  | (Ok a, Ok b) -> Ok (f a b)
+  @native "flick:rt" "resultMap2" when js || go || vm
+    arity 3
+    retention call
 
 map2_list : (a^u -> b^v -> x)^c -> (List a)^d -> (List b)^d -> (List x)^(c + d)
-foreign pure map2_list from "flick:rt" "listMap2"
-  arity 3
-  retention call
+let map2_list f a b = flat_map_list (fun x -> map_list (f x) b) a
+  @native "flick:rt" "listMap2" when js || go || vm
+    arity 3
+    retention call
 
 map2_eff : (a^u -> b^v -> x)^c -> (Eff r e a)^d -> (Eff r e b)^d -> (Eff r e x)^(c + d)
 foreign pure map2_eff from "flick:rt" "map2Eff"
