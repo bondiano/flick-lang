@@ -2,7 +2,7 @@ use super::*;
 use crate::diagnostics::Severity;
 use crate::types::Elem;
 use crate::types::ty::{Binder, Effects};
-use crate::types::unify::test_checker::with_source;
+use crate::types::unify::test_checker::{with_source, with_source_backend};
 use crate::{ir, resolve};
 
 const SOURCE: &str =
@@ -314,8 +314,7 @@ fn reviewed_metadata_enters_adapter_words_only_for_lua_backend() {
         let words = &typing.foreigns[&foreign(tree).range()].adapter.words;
         assert!(words.is_empty());
     });
-    with_source(REVIEWED, |checker, tree| {
-        checker.options.foreign_backend.backend_id = "flick/lua".into();
+    with_source_backend(REVIEWED, "flick/lua", |checker, tree| {
         checker.module(tree);
         let typing = checker.finish_typing();
         assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
