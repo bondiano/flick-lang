@@ -74,8 +74,14 @@ impl error::Error for BytecodeVerifyError {}
 /// the first violated invariant. Never panics on malformed input.
 pub fn verify_bytecode(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
     verify_tables(prepared)?;
+    let mut read_sites = 0;
     for (func_idx, func) in prepared.functions.iter().enumerate() {
-        verify_function(prepared, func_idx, func)?;
+        verify_function(prepared, func_idx, func, &mut read_sites)?;
+    }
+    if read_sites != prepared.record_read_sites {
+        return Err(BytecodeVerifyError::module(
+            "record field site count mismatch",
+        ));
     }
     Ok(())
 }
@@ -166,6 +172,7 @@ fn verify_function(
     prepared: &Prepared,
     func_idx: usize,
     func: &CompiledFunction,
+    read_sites: &mut usize,
 ) -> Result<(), BytecodeVerifyError> {
     if func.instructions.is_empty() {
         return Err(BytecodeVerifyError::func(
@@ -203,6 +210,16 @@ fn verify_function(
     }
 
     for (pc, instr) in func.instructions.iter().enumerate() {
+        if let Instr::Field { site, .. } = instr {
+            if *site != *read_sites {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    "invalid record field site index",
+                ));
+            }
+            *read_sites += 1;
+        }
         verify_instr(prepared, func_idx, func, pc, instr)?;
     }
 

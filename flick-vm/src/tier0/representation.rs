@@ -222,7 +222,7 @@ pub(crate) enum Data {
         offset: usize,
         len: usize,
     },
-    Record(Vec<(String, Value)>),
+    Record(RecordFields),
     Dictionary(Vec<(String, DictionaryValue)>),
     Closure {
         execution: usize,
@@ -371,6 +371,9 @@ pub struct Heap {
     byte_limit: Option<usize>,
     byte_limit_exceeded: bool,
     reuse_enabled: bool,
+    record_shape_config: RecordShapeConfig,
+    shape_pool: Option<Box<shape_pool::ShapePool>>,
+    pub(crate) shape_transitions: Option<Box<ShapeTransitions>>,
     // Weak metadata: only live tag identities, never owned language tokens.
     service_tags: BTreeMap<String, ObjectId>,
     // Freed unresumed continuations queued for deterministic VM unwind/finalization.

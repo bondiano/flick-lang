@@ -178,14 +178,14 @@ pub(super) fn platform_sys_err_tag(
     let syscall_v = opt_str_val(heap, syscall)?;
     let tag_v = heap.construct(&format!("PlatformError.SystemErrorTag.{tag}"), vec![])?;
     // Canonical alphabetical field order matching Flick's Data::Record invariant.
-    let rec = heap.allocate(Data::Record(vec![
+    let rec = heap.allocate_record(vec![
         ("description".into(), desc_v),
         ("method".into(), method_v),
         ("module_".into(), module_v),
         ("pathOrDescriptor".into(), path_v),
         ("syscall".into(), syscall_v),
         ("tag".into(), tag_v),
-    ]));
+    ]);
     let reason = heap.construct("PlatformError.Reason.System", vec![rec])?;
     let pe = heap.construct("PlatformError.PlatformError.PlatformError", vec![reason])?;
     err(heap, pe)
@@ -200,11 +200,11 @@ pub(super) fn platform_bad_arg(
     let desc_v = opt_str_val(heap, Some(description))?;
     let method_v = heap.literal(&Lit::String(method.to_owned()))?;
     let module_v = heap.literal(&Lit::String(module.to_owned()))?;
-    let rec = heap.allocate(Data::Record(vec![
+    let rec = heap.allocate_record(vec![
         ("description".into(), desc_v),
         ("method".into(), method_v),
         ("module_".into(), module_v),
-    ]));
+    ]);
     let reason = heap.construct("PlatformError.Reason.Bad", vec![rec])?;
     let pe = heap.construct("PlatformError.PlatformError.PlatformError", vec![reason])?;
     err(heap, pe)

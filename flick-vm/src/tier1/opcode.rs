@@ -50,6 +50,7 @@ pub(crate) struct CompiledHandlerOp {
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub(crate) functions: Vec<CompiledFunction>,
+    pub(crate) record_read_sites: usize,
     pub(crate) ir_codes: Vec<CodeId>,
     pub(crate) code_indices: BTreeMap<CodeId, usize>,
     pub(crate) globals: Vec<usize>,
@@ -284,6 +285,7 @@ pub(crate) enum Instr {
         fields: Vec<(String, usize)>,
     },
     Field {
+        site: usize,
         dst: usize,
         object: usize,
         field: String,

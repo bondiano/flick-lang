@@ -73,12 +73,14 @@ impl Lowering<'_> {
     }
 
     pub(super) fn translate_field(
+        &mut self,
         object: Local,
         field: &str,
         dst: usize,
         tokens: &Tokens,
     ) -> Instr {
         Instr::Field {
+            site: self.record_read_sites.reserve(),
             dst,
             object: tokens.peek(object),
             field: field.to_owned(),

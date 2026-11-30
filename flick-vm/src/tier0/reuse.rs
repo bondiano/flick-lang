@@ -58,7 +58,7 @@ impl Heap {
         match old {
             Data::Tagged { fields, .. } => self.drop_values(fields)?,
             Data::Record(fields) => {
-                self.drop_values(fields.into_iter().map(|(_, value)| value).collect())?;
+                self.drop_values(fields.into_values())?;
             }
             _ => unreachable!("verified reusable tagged or record slot"),
         }
@@ -213,16 +213,18 @@ impl Heap {
             let Value::Object(id) = candidate else {
                 unreachable!("only objects are reusable")
             };
-            let old = self.replace_object_data(id.id, Data::Record(fields))?;
+            let data = self.record_data(fields);
+            let old = self.replace_object_data(id.id, data)?;
             self.stats.reuses += 1;
             if let Data::Record(old_fields) = old {
-                self.drop_values(old_fields.into_iter().map(|(_, v)| v).collect())?;
+                self.drop_values(old_fields.into_values())?;
             }
             Ok(Value::Object(id))
         } else {
             self.stats.reuse_fallbacks += 1;
             self.drop_value(candidate)?;
-            self.try_allocate(Data::Record(fields))
+            let data = self.record_data(fields);
+            self.try_allocate(data)
         }
     }
 

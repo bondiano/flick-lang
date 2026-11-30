@@ -14,6 +14,7 @@
 )]
 
 pub mod image;
+pub mod record_shapes;
 pub mod sandbox;
 pub mod session;
 pub mod stdlib;

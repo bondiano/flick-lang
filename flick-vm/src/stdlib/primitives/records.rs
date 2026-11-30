@@ -1,3 +1,5 @@
+use crate::record_shapes::canonical_record_key_cmp;
+
 fn list_range(
     heap: &mut Heap,
     from: &Value,
@@ -29,23 +31,6 @@ fn record_get(
     heap.project_named(record, &name)
 }
 
-fn canonical_record_key_cmp(a: &str, b: &str) -> Ordering {
-    fn array_index(key: &str) -> Option<u32> {
-        let first = *key.as_bytes().first()?;
-        if !first.is_ascii_digit() {
-            return None;
-        }
-        let n: u32 = key.parse().ok()?;
-        (n != u32::MAX && n.to_string() == key).then_some(n)
-    }
-    match (array_index(a), array_index(b)) {
-        (Some(na), Some(nb)) => na.cmp(&nb),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => a.encode_utf16().cmp(b.encode_utf16()),
-    }
-}
-
 fn record_extend(
     heap: &mut Heap,
     label: &Value,
@@ -61,6 +46,9 @@ fn record_extend(
         let Data::Record(fields) = &heap.object(token.id)?.data else {
             return Err(Error::ExpectedRecord);
         };
+        if let Some(shape) = fields.shape().cloned() {
+            return heap.edit_record_shape(token.id, &shape, &name, Some(value), fuel);
+        }
         if fields.iter().any(|(k, _)| k == &name) {
             return Err(Error::DuplicateField(name));
         }
@@ -105,10 +93,13 @@ fn record_remove(
         let Data::Record(fields) = &heap.object(token.id)?.data else {
             return Err(Error::ExpectedRecord);
         };
+        if let Some(shape) = fields.shape().cloned() {
+            return heap.edit_record_shape(token.id, &shape, &name, None, fuel);
+        }
         charge(fuel, fields.len().saturating_add(1))?;
         fields
             .iter()
-            .filter(|(k, _)| k != &name)
+            .filter(|(k, _)| *k != &name)
             .map(|(k, v)| (k.clone(), v.representation()))
             .collect()
     };

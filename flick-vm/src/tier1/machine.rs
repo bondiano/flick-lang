@@ -27,6 +27,7 @@ use super::machine_handlers::{
 };
 use super::machine_layers::{LayerBuildTarget, PendingProvide, PendingProvideResult, Provider};
 use super::machine_layers_build::MemoMapState;
+use super::machine_record_fields::ReadCaches;
 use super::machine_scopes::{ClosingScopeState, OwnerState};
 pub(super) use super::machine_state::{
     End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
@@ -126,6 +127,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) runtime_fibers_started: u64,
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
+    pub(super) record_reads: ReadCaches,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -149,6 +151,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         let mut fiber_table = BTreeMap::new();
         fiber_table.insert(1, FiberRecord::root());
         Self {
+            record_reads: ReadCaches::new(heap.record_shape_config().read_cache()),
             heap,
             image,
             execution: tier0_program::next_execution_id(),

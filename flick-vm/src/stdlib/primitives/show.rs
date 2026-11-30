@@ -1,3 +1,5 @@
+use crate::tier0::RecordFields;
+
 pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
     match value {
         Value::Unit => Ok("undefined".into()),
@@ -230,7 +232,7 @@ fn preview_array(heap: &Heap, elems: &[Value]) -> Result<Option<String>, Error> 
     Ok(Some(out))
 }
 
-fn preview_record(heap: &Heap, fields: &[(String, Value)]) -> Result<Option<String>, Error> {
+fn preview_record(heap: &Heap, fields: &RecordFields) -> Result<Option<String>, Error> {
     let mut out = String::from("{");
     let mut first = true;
     for (key, val) in fields {

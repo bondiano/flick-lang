@@ -570,3 +570,6 @@ fn record_slot_misses_preserve_named_field_errors_and_nominal_tags() {
     heap.drop_value(result).expect("drop tag");
     heap.finish().expect("constructor and tag released");
 }
+
+#[path = "tier1_prepare/record_shapes.rs"]
+mod record_shapes;

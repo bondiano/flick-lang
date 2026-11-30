@@ -446,3 +446,75 @@ fn shared_dag_aliasing_ref_cycles_and_partial_applications_survive_reload() {
     );
     assert_eq!(s2.shutdown(), Ok(()));
 }
+
+#[test]
+fn record_shape_snapshots_preserve_order_sharing_and_load_in_either_mode() {
+    use crate::record_shapes::{RecordReadCache, RecordShapeConfig};
+    use crate::tier0::Value;
+
+    let shaped = RecordShapeConfig::Shared {
+        read_cache: RecordReadCache::Off,
+        cache_transitions: false,
+    };
+    for source_config in [RecordShapeConfig::Named, shaped] {
+        let mut source = Heap::with_record_shapes(source_config);
+        let first = source
+            .record(vec![
+                ("z".into(), Value::Int(90)),
+                ("x".into(), Value::Int(7)),
+            ])
+            .expect("first record");
+        let second = source
+            .record(vec![
+                ("x".into(), Value::Int(11)),
+                ("z".into(), Value::Int(80)),
+            ])
+            .expect("second record");
+        let mut snapper = super::heap_snap::HeapSnapper::new(&source);
+        let a = snapper
+            .snapshot_root(&Name::new("Main", "a"), &first)
+            .expect("serialize first root");
+        let b = snapper
+            .snapshot_root(&Name::new("Main", "b"), &second)
+            .expect("serialize second root");
+        let snapshot = snapper.finish();
+        let SnapObject::Record(entries) = &snapshot.objects[0].data else {
+            panic!("serialized record payload")
+        };
+        assert_eq!(
+            entries,
+            &[
+                ("z".into(), SnapValue::Int(90)),
+                ("x".into(), SnapValue::Int(7))
+            ]
+        );
+        source
+            .drop_values(vec![first, second])
+            .expect("release source");
+        source.finish().expect("empty source");
+
+        for target_config in [RecordShapeConfig::Named, shaped] {
+            let mut heap = Heap::with_record_shapes(target_config);
+            let restored = snapshot
+                .restore(&mut heap, 0, &BTreeMap::new(), &[Some(&a), Some(&b)], None)
+                .expect("restore both roots");
+            let roots: Vec<_> = restored.values.into_iter().flatten().collect();
+            assert_eq!(heap.named_field(&roots[0], "x"), Ok(&Value::Int(7)));
+            assert_eq!(heap.named_field(&roots[1], "x"), Ok(&Value::Int(11)));
+            let Data::Record(first) = &heap
+                .object(roots[0].object_id().expect("restored object"))
+                .expect("live object")
+                .data
+            else {
+                panic!("restored record")
+            };
+            assert_eq!(first.entry(0).0, "z");
+            assert_eq!(
+                heap.record_shape_stats().descriptor_allocations,
+                u64::from(target_config == shaped)
+            );
+            heap.drop_values(roots).expect("release restored roots");
+            heap.finish().expect("empty destination");
+        }
+    }
+}

@@ -74,7 +74,7 @@ fn update_inner<T>(
             }
         }
         charge(fuel, label.len().saturating_add(1))?;
-        sources.push((label.clone(), source));
+        sources.push(source);
     }
     if heap.reuse_enabled && heap.object(object)?.references == 1 {
         // Charge commit work before any mutation so fuel exhaustion leaves
@@ -86,10 +86,10 @@ fn update_inner<T>(
             let Data::Record(base_fields) = &mut heap.object_mut(object)?.data else {
                 unreachable!("validated record object")
             };
-            for (index, (_, source)) in sources.iter().enumerate() {
+            for (index, source) in sources.iter().enumerate() {
                 if let UpdateSource::Replacement(rep_index) = source {
                     let replacement = mem::replace(&mut operands[*rep_index], Value::Unit);
-                    let old = mem::replace(&mut base_fields[index].1, replacement);
+                    let old = mem::replace(base_fields.value_mut(index), replacement);
                     overwritten.push(old);
                 }
             }
@@ -100,7 +100,7 @@ fn update_inner<T>(
         return Ok(base_value);
     }
     let checkpoint = operands.len();
-    for (_, source) in &sources {
+    for source in &sources {
         charge(fuel, 1)?;
         let value = match source {
             UpdateSource::Existing(index) => {
@@ -123,11 +123,9 @@ fn update_inner<T>(
     charge(fuel, 1)?;
     let values = operands.split_off(checkpoint);
     heap.stats.reuse_fallbacks += 1;
-    heap.try_allocate(Data::Record(
-        sources
-            .into_iter()
-            .map(|(label, _)| label)
-            .zip(values)
-            .collect(),
-    ))
+    let Data::Record(base) = &heap.object(object)?.data else {
+        unreachable!("validated record object")
+    };
+    let fields = base.with_values(values);
+    heap.try_allocate(Data::Record(fields))
 }
