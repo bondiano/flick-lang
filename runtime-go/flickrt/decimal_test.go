@@ -35,7 +35,7 @@ func TestDecimalsAreEffects(t *testing.T) {
 		if fields[0] == "N" {
 			a, _ := strconv.ParseFloat(fields[1], 64)
 			b, _ := strconv.ParseFloat(fields[2], 64)
-			if got := ShowNumber(NumberRemainder(b, a).(float64)); got != fields[3] {
+			if got := ShowNumber(NumberRemainder(b, a)); got != fields[3] {
 				t.Errorf("Number.remainder %s %s = %s, Effect gives %s", fields[1], fields[2], got, fields[3])
 			}
 			continue

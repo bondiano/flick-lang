@@ -54,7 +54,7 @@ func domainToASCII(domain string) (string, bool) {
 		return strings.ToLower(domain), domain != ""
 	}
 	// lower case and NFKC: most of what UTS 46 maps
-	labels := strings.Split(runesString(compose(decomposeRunes(ToLowerCase(domain).(string), true))), ".")
+	labels := strings.Split(runesString(compose(decomposeRunes(ToLowerCase(domain), true))), ".")
 	for i, label := range labels {
 		for j := 0; j < len(label); j++ {
 			if label[j] >= 0x80 {

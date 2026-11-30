@@ -123,16 +123,16 @@ func ListFind(fb *Fiber, p, xs Value) Value {
 	return None
 }
 
-func ListFindIndex(fb *Fiber, p, xs Value) Value {
+func ListFindIndex(fb *Fiber, p, xs Value) Opt[int32] {
 	for i, x := range List(xs) {
 		if Bool(Apply(fb, p, x)) {
-			return Some(int32(i))
+			return Opt[int32]{Val: int32(i), Ok: true}
 		}
 	}
-	return None
+	return Opt[int32]{}
 }
 
-func ListAny(fb *Fiber, p, xs Value) Value {
+func ListAny(fb *Fiber, p, xs Value) bool {
 	for _, x := range List(xs) {
 		if Bool(Apply(fb, p, x)) {
 			return true
@@ -141,7 +141,7 @@ func ListAny(fb *Fiber, p, xs Value) Value {
 	return false
 }
 
-func ListAll(fb *Fiber, p, xs Value) Value {
+func ListAll(fb *Fiber, p, xs Value) bool {
 	for _, x := range List(xs) {
 		if !Bool(Apply(fb, p, x)) {
 			return false
@@ -217,10 +217,10 @@ func sortStable(xs []Value, less func(a, b Value) bool) {
 	}
 }
 
-func ListLength(xs Value) Value { return int32(len(List(xs))) }
+func ListLength(xs Value) int32 { return int32(len(List(xs))) }
 
-func ListGet(i, xs Value) Value {
-	in, k := List(xs), int(i.(int32))
+func ListGet(i int32, xs Value) Value {
+	in, k := List(xs), int(i)
 	if k < 0 || k >= len(in) {
 		return None
 	}
@@ -247,8 +247,7 @@ func ListRepeat(n, x Value) Value {
 	return out
 }
 
-func ListRange(from, until Value) Value {
-	a, b := from.(int32), until.(int32)
+func ListRange(a, b int32) Value {
 	out := make([]Value, 0, max(0, int(b)-int(a)))
 	for x := a; x < b; x++ {
 		out = append(out, x)
@@ -284,19 +283,19 @@ func ListConcatAll(xss Value) Value {
 // clip is JS `slice`'s reading of a position.
 func clip(i int32, n int) int { return position(i, n, true) }
 
-func ListTake(n, xs Value) Value {
+func ListTake(n int32, xs Value) Value {
 	in := List(xs)
-	return in[:max(0, min(int(n.(int32)), len(in)))]
+	return in[:max(0, min(int(n), len(in)))]
 }
 
-func ListDrop(n, xs Value) Value {
+func ListDrop(n int32, xs Value) Value {
 	in := List(xs)
-	return in[max(0, min(int(n.(int32)), len(in))):]
+	return in[max(0, min(int(n), len(in))):]
 }
 
-func ListSlice(start, end, xs Value) Value {
+func ListSlice(start, end int32, xs Value) Value {
 	in := List(xs)
-	from, to := clip(start.(int32), len(in)), clip(end.(int32), len(in))
+	from, to := clip(start, len(in)), clip(end, len(in))
 	if from >= to {
 		return []Value{}
 	}

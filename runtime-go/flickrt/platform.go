@@ -29,11 +29,11 @@ func idle() {
 }
 
 // StdoutLine writes a line to stdout.
-func StdoutLine(text Value) Value { return StdoutWrite(text.(string) + "\n") }
+func StdoutLine(text string) Value { return StdoutWrite(text + "\n") }
 
 // StdoutWrite writes text to stdout without a line break.
-func StdoutWrite(text Value) Value {
-	t := wellFormed(text.(string))
+func StdoutWrite(text string) Value {
+	t := wellFormed(text)
 	outMu.Lock()
 	stdout.WriteString(t)
 	// a long-running program's lines show as they come once fibers run beside main
@@ -45,10 +45,10 @@ func StdoutWrite(text Value) Value {
 }
 
 // StderrLine writes a line to stderr, after what stdout holds so far.
-func StderrLine(text Value) Value {
+func StderrLine(text string) Value {
 	outMu.Lock()
 	stdout.Flush()
-	os.Stderr.WriteString(wellFormed(text.(string)) + "\n")
+	os.Stderr.WriteString(wellFormed(text) + "\n")
 	outMu.Unlock()
 	return Unit
 }
@@ -63,11 +63,11 @@ func PlatformArgs() Value {
 }
 
 // PlatformEnv is the environment variable `name`, if set.
-func PlatformEnv(name Value) Value {
-	if v, ok := os.LookupEnv(name.(string)); ok {
-		return Some(v)
+func PlatformEnv(name string) Opt[string] {
+	if v, ok := os.LookupEnv(name); ok {
+		return Opt[string]{Val: v, Ok: true}
 	}
-	return None
+	return Opt[string]{}
 }
 
 // PlatformVars is every environment variable, as pairs of its name and
@@ -157,13 +157,13 @@ func Format(v Value) string {
 func liveHostEnv(e *env) *env {
 	consoleRec := Rec(
 		"stdout_line", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StdoutLine(text) })
+			return Eff(func(_ *Fiber) Value { return StdoutLine(text.(string)) })
 		}),
 		"stderr_line", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StderrLine(text) })
+			return Eff(func(_ *Fiber) Value { return StderrLine(text.(string)) })
 		}),
 		"stdout_write", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StdoutWrite(text) })
+			return Eff(func(_ *Fiber) Value { return StdoutWrite(text.(string)) })
 		}),
 	)
 	clockRec := Rec(
@@ -184,7 +184,7 @@ func liveHostEnv(e *env) *env {
 	)
 	envRec := Rec(
 		"env", Fn(func(_ *Fiber, name Value) Value {
-			return Eff(func(_ *Fiber) Value { return PlatformEnv(name) })
+			return Eff(func(_ *Fiber) Value { return BoxOptString(PlatformEnv(name.(string))) })
 		}),
 		"vars", Fn(func(_ *Fiber, _ Value) Value {
 			return Eff(func(_ *Fiber) Value { return PlatformVars() })

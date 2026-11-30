@@ -19,7 +19,7 @@ func isDriveLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
 // hasDrive is whether `path` starts with a drive like `C:`.
 func hasDrive(path string) bool { return len(path) >= 2 && isDriveLetter(path[0]) && path[1] == ':' }
 
-func jsLower(s string) string { return ToLowerCase(s).(string) }
+func jsLower(s string) string { return ToLowerCase(s) }
 
 // isWinReserved is Node's isWindowsReservedName: whether `path` up to
 // `colon` names a device. A `colon` of -1 drops the last code unit, as
@@ -33,7 +33,7 @@ func isWinReserved(path string, colon int) bool {
 		colon = len(path) - size
 	}
 	// a switch rather than a set, which a program would build at init
-	switch ToUpperCase(path[:colon]).(string) {
+	switch ToUpperCase(path[:colon]) {
 	case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
 		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³":
 		return true

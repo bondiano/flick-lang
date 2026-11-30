@@ -19,18 +19,18 @@ func TestAStringOfAsciiIsCasedTakenAndPaddedAsAnyString(t *testing.T) {
 		}
 		for n := int32(-1); n <= int32(len(text))+2; n++ {
 			// `wide` is one unit at the far end, so one more unit is taken and it is dropped
-			if got, want := TakeLeft(n, text), strings.TrimSuffix(TakeLeft(n, text+wide).(string), wide); got != want {
+			if got, want := TakeLeft(n, text), strings.TrimSuffix(TakeLeft(n, text+wide), wide); got != want {
 				t.Errorf("TakeLeft %d of %q: %q, want %q", n, text, got, want)
 			}
-			if got, want := TakeRight(n, text), strings.TrimPrefix(TakeRight(n, wide+text).(string), wide); got != want {
+			if got, want := TakeRight(n, text), strings.TrimPrefix(TakeRight(n, wide+text), wide); got != want {
 				t.Errorf("TakeRight %d of %q: %q, want %q", n, text, got, want)
 			}
 			for _, fill := range []string{"", " ", "ab", "abc"} {
 				// padded to one unit more with `wide` in it, which is then dropped
-				if got, want := PadStart(n, fill, text), strings.Replace(PadStart(n+1, fill, text+wide).(string), wide, "", 1); got != want {
+				if got, want := PadStart(n, fill, text), strings.Replace(PadStart(n+1, fill, text+wide), wide, "", 1); got != want {
 					t.Errorf("PadStart %d %q of %q: %q, want %q", n, fill, text, got, want)
 				}
-				if got, want := PadEnd(n, fill, text), strings.Replace(PadEnd(n+1, fill, wide+text).(string), wide, "", 1); got != want {
+				if got, want := PadEnd(n, fill, text), strings.Replace(PadEnd(n+1, fill, wide+text), wide, "", 1); got != want {
 					t.Errorf("PadEnd %d %q of %q: %q, want %q", n, fill, text, got, want)
 				}
 			}

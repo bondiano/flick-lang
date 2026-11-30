@@ -41,27 +41,26 @@ var digits = lazyRegexp{pattern: `^[+-]?[0-9]+$`}
 // IntParse is `Int.parse`: optional ASCII sign and decimal ASCII digits only,
 // in ECMAScript white space and line terminators, in signed 32-bit range, with
 // -0 normalized to 0.
-func IntParse(s Value) Value {
-	text := strings.TrimFunc(s.(string), isJSSpace)
+func IntParse(s string) Opt[int32] {
+	text := strings.TrimFunc(s, isJSSpace)
 	if !digits.re().MatchString(text) {
-		return None
+		return Opt[int32]{}
 	}
 	n, err := strconv.ParseInt(text, 10, 32)
 	if err != nil {
-		return None
+		return Opt[int32]{}
 	}
-	return Some(int32(n))
+	return Opt[int32]{Val: int32(n), Ok: true}
 }
 
 func IntToFloat(n int32) float64 { return float64(n) }
 
 // IntFromFloat is the Int equal to a Float, if any; -0 is 0.
-func IntFromFloat(n Value) Value {
-	x := n.(float64)
+func IntFromFloat(x float64) Opt[int32] {
 	if x != math.Trunc(x) || x < math.MinInt32 || x > math.MaxInt32 {
-		return None
+		return Opt[int32]{}
 	}
-	return Some(int32(x))
+	return Opt[int32]{Val: int32(x), Ok: true}
 }
 
 // IntTruncate is JS `n | 0`: the fraction dropped, wrapped into 32 bits;
@@ -84,8 +83,8 @@ func IntAbs(x int32) int32 {
 
 var arithmeticTag = Tag("Int.ArithmeticError.ArithmeticError")
 
-func checked(name string, a, b Value, f func(x, y int64) int64) Value {
-	x, y := int64(a.(int32)), int64(b.(int32))
+func checked(name string, a, b int32, f func(x, y int64) int64) Value {
+	x, y := int64(a), int64(b)
 	if (name == "checked_div" || name == "checked_rem") && y == 0 {
 		return Err(NewData(arithmeticTag, "Int."+name+": division by zero"))
 	}
@@ -96,19 +95,19 @@ func checked(name string, a, b Value, f func(x, y int64) int64) Value {
 	return Ok(int32(r))
 }
 
-func IntCheckedAdd(a, b Value) Value {
+func IntCheckedAdd(a, b int32) Value {
 	return checked("checked_add", a, b, func(x, y int64) int64 { return x + y })
 }
-func IntCheckedSub(a, b Value) Value {
+func IntCheckedSub(a, b int32) Value {
 	return checked("checked_sub", a, b, func(x, y int64) int64 { return x - y })
 }
-func IntCheckedMul(a, b Value) Value {
+func IntCheckedMul(a, b int32) Value {
 	return checked("checked_mul", a, b, func(x, y int64) int64 { return x * y })
 }
-func IntCheckedDiv(a, b Value) Value {
+func IntCheckedDiv(a, b int32) Value {
 	return checked("checked_div", a, b, func(x, y int64) int64 { return x / y })
 }
-func IntCheckedRem(a, b Value) Value {
+func IntCheckedRem(a, b int32) Value {
 	return checked("checked_rem", a, b, func(x, y int64) int64 { return x % y })
 }
 
@@ -190,11 +189,11 @@ func FloatIsSafeInteger(f float64) bool {
 }
 
 // NumberSafeInteger is `Float.safe_integer`: `n` when it is a safe integer.
-func NumberSafeInteger(x Value) Value {
-	if FloatIsSafeInteger(x.(float64)) {
-		return Some(x)
+func NumberSafeInteger(x float64) Opt[float64] {
+	if FloatIsSafeInteger(x) {
+		return Opt[float64]{Val: x, Ok: true}
 	}
-	return None
+	return Opt[float64]{}
 }
 
 func FloatAbs(x float64) float64   { return math.Abs(x) }

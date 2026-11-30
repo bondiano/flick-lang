@@ -212,3 +212,52 @@ func EqOpt[T any](a, b Opt[T], eq func(T, T) bool) bool {
 	}
 	return !a.Ok || eq(a.Val, b.Val)
 }
+
+func IsSomeOpt[T any](o Opt[T]) bool { return o.Ok }
+func IsNoneOpt[T any](o Opt[T]) bool { return !o.Ok }
+func IsSomeOptBool(o OptBool) bool   { return o != OptBoolNone }
+func IsNoneOptBool(o OptBool) bool   { return o == OptBoolNone }
+func IsSomeOptRef(o OptRef) bool     { return o.val != nil }
+func IsNoneOptRef(o OptRef) bool     { return o.val == nil }
+
+func WithDefaultOpt[T any](fallback T, o Opt[T]) T {
+	if o.Ok {
+		return o.Val
+	}
+	return fallback
+}
+
+func WithDefaultOptBool(fallback bool, o OptBool) bool {
+	if o != OptBoolNone {
+		return o == OptBoolTrue
+	}
+	return fallback
+}
+
+func WithDefaultOptRef(fallback Value, o OptRef) Value {
+	if o.val != nil {
+		return o.val
+	}
+	return fallback
+}
+
+func OrElseOpt[T any](fallback, o Opt[T]) Opt[T] {
+	if o.Ok {
+		return o
+	}
+	return fallback
+}
+
+func OrElseOptBool(fallback, o OptBool) OptBool {
+	if o != OptBoolNone {
+		return o
+	}
+	return fallback
+}
+
+func OrElseOptRef(fallback, o OptRef) OptRef {
+	if o.val != nil {
+		return o
+	}
+	return fallback
+}

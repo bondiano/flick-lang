@@ -287,7 +287,7 @@ func applyXForwarded(q *ServerRequest, trusted func(netip.Addr) bool) *ServerReq
 func splitForwarded(value string) []string {
 	parts := strings.Split(value, ",")
 	for i, p := range parts {
-		parts[i] = Trim(p).(string)
+		parts[i] = Trim(p)
 	}
 	return parts
 }

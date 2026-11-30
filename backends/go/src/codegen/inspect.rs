@@ -51,6 +51,7 @@ pub fn go_module(input: &Input, module_name: &str) -> Output {
             ))
         })
         .collect();
+    super::foreign_sig::validate_typed_bindings(input, modules, &decls, &mut diagnostics);
     let mut shapes = HashMap::new();
     for &(mi, ii) in &reached {
         let item = &modules[mi].items[ii];

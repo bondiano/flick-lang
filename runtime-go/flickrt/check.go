@@ -153,7 +153,10 @@ func isMinLength(minimum int) *check {
 // isTrimmed is the check of a string with no leading or trailing whitespace.
 func isTrimmed() *check {
 	return &check{
-		test:     func(_ *Fiber, v Value) bool { return Trim(v) == v },
+		test: func(_ *Fiber, v Value) bool {
+			s := v.(string)
+			return Trim(s) == s
+		},
 		expected: "a string with no leading or trailing whitespace",
 		keywords: exactly("pattern", `^\S[\s\S]*\S$|^\S$|^$`),
 	}

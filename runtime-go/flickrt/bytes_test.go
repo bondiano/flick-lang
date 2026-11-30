@@ -42,44 +42,44 @@ func TestPackedBytesBounds(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		index int32
-		want  Value
+		want  Opt[int32]
 	}{
-		{-1, None}, {0, Some(int32('a'))}, {2, Some(int32('c'))}, {3, None},
+		{-1, NoneOpt[int32]()}, {0, SomeOpt(int32('a'))}, {2, SomeOpt(int32('c'))}, {3, NoneOpt[int32]()},
 	} {
-		if got := BytesGet(tc.index, bytes); !reflect.DeepEqual(got, tc.want) {
+		if got := BytesGet(tc.index, bytes); got != tc.want {
 			t.Errorf("get %d returned %v, want %v", tc.index, got, tc.want)
 		}
 	}
 	for _, tc := range []struct {
 		start, end int32
-		want       Value
+		want       Opt[string]
 	}{
-		{-1, 1, None}, {0, 4, None}, {2, 1, None}, {4, 4, None},
-		{0, 0, Some("")}, {3, 3, Some("")}, {1, 3, Some("bc")},
+		{-1, 1, NoneOpt[string]()}, {0, 4, NoneOpt[string]()}, {2, 1, NoneOpt[string]()}, {4, 4, NoneOpt[string]()},
+		{0, 0, SomeOpt("")}, {3, 3, SomeOpt("")}, {1, 3, SomeOpt("bc")},
 	} {
-		got := None
+		got := NoneOpt[string]()
 		if slice, ok := some(BytesSlice(tc.start, tc.end, bytes)); ok {
 			got = BytesDecodeUtf8(slice)
 			if out := BytesToList(slice).([]Value); len(out) > 0 {
 				out[0] = int32('x')
 			}
 		}
-		if !reflect.DeepEqual(got, tc.want) {
+		if got != tc.want {
 			t.Errorf("slice [%d,%d) returned %v, want %v", tc.start, tc.end, got, tc.want)
 		}
 	}
-	if got := BytesDecodeUtf8(bytes); !reflect.DeepEqual(got, Some("abc")) {
+	if got := BytesDecodeUtf8(bytes); got != SomeOpt("abc") {
 		t.Errorf("slice conversion changed the original to %v", got)
 	}
 }
 
 func TestPackedBytesEncodingsAndEquality(t *testing.T) {
 	text := BytesEncodeUtf8("\ufeffé\xed\xa0\x80")
-	if got := BytesDecodeUtf8(text); !reflect.DeepEqual(got, Some("\ufeffé\ufffd")) {
+	if got := BytesDecodeUtf8(text); got != SomeOpt("\ufeffé\ufffd") {
 		t.Errorf("UTF-8 did not preserve BOM and replace lone surrogate: %v", got)
 	}
 	binary := value(BytesFromList([]Value{int32(251), int32(255)}))
-	if got := BytesDecodeUtf8(binary); got != None {
+	if got := BytesDecodeUtf8(binary); got.Ok {
 		t.Errorf("invalid UTF-8 decoded to %v", got)
 	}
 	if got := BytesEncodeBase64URL(binary); got != "-_8" {

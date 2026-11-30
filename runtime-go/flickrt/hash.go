@@ -117,8 +117,8 @@ func hmap(m Value) *table  { return m.(HashMap).table }
 
 func HashSetWith(w Value) Value             { return setOf(empty(w)) }
 func HashSetEmpty(fb *Fiber, d Value) Value { return HashSetWith(EqHashCanonical(fb, d)) }
-func HashSetSize(s Value) Value             { return set(s).size }
-func HashSetIsEmpty(s Value) Value          { return set(s).size == 0 }
+func HashSetSize(s Value) int32    { return set(s).size }
+func HashSetIsEmpty(s Value) bool  { return set(s).size == 0 }
 
 // HashSetInsert adds an element; an equal one already there stays.
 func HashSetInsert(fb *Fiber, x, s Value) Value {

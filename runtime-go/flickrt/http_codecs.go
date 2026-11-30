@@ -113,7 +113,7 @@ var (
 	CodecUrlParams = httpCodec(pairsWire, pure(UrlParamsMake), pure(UrlParamsToList))
 
 	CodecCookie = httpCodec(stringWire, func(_ *Fiber, v Value) (Value, []issue) {
-		if c, ok := parseSetCookie(Trim(v).(string)); ok {
+		if c, ok := parseSetCookie(Trim(v.(string))); ok {
 			return c, nil
 		}
 		return nil, fail("an invalid value")

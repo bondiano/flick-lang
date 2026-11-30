@@ -20,11 +20,11 @@ func isJSSpace(r rune) bool {
 	return r >= 0x2000 && r <= 0x200A
 }
 
-func Trim(s Value) Value      { return strings.TrimFunc(s.(string), isJSSpace) }
-func TrimStart(s Value) Value { return strings.TrimLeftFunc(s.(string), isJSSpace) }
-func TrimEnd(s Value) Value   { return strings.TrimRightFunc(s.(string), isJSSpace) }
+func Trim(s string) string      { return strings.TrimFunc(s, isJSSpace) }
+func TrimStart(s string) string { return strings.TrimLeftFunc(s, isJSSpace) }
+func TrimEnd(s string) string   { return strings.TrimRightFunc(s, isJSSpace) }
 
-func IsNonEmpty(s Value) Value { return s.(string) != "" }
+func IsNonEmpty(s string) bool { return s != "" }
 
 // stringContains, stringStartsWith, stringEndsWith and stringCut compare
 // UTF-16 code units, taking the byte fast path when `part` has no lone
@@ -66,8 +66,7 @@ func stringCut(s, sep string) (string, string, bool) {
 
 // Split is JS `s.split(separator)`, never empty: the empty separator
 // splits into code units.
-func Split(separator, s Value) Value {
-	sep, text := separator.(string), s.(string)
+func Split(sep, text string) Value {
 	if sep == "" {
 		units := utf16Units(text)
 		if len(units) == 0 {
@@ -105,8 +104,8 @@ func Split(separator, s Value) Value {
 
 // StringJoin joins the parts with a separator; halves of a pair at a joint
 // become the pair.
-func StringJoin(separator, parts Value) Value {
-	sep, in := separator.(string), List(parts)
+func StringJoin(sep string, parts Value) string {
+	in := List(parts)
 	strs := make([]string, len(in))
 	split := lone(sep)
 	for i, p := range in {
@@ -126,45 +125,45 @@ func StringJoin(separator, parts Value) Value {
 	return fromUnits(units)
 }
 
-func Includes(part, s Value) Value   { return stringContains(s.(string), part.(string)) }
-func StartsWith(part, s Value) Value { return stringStartsWith(s.(string), part.(string)) }
-func EndsWith(part, s Value) Value   { return stringEndsWith(s.(string), part.(string)) }
+func Includes(part, s string) bool   { return stringContains(s, part) }
+func StartsWith(part, s string) bool { return stringStartsWith(s, part) }
+func EndsWith(part, s string) bool   { return stringEndsWith(s, part) }
 
-func count(n Value) int { return max(0, int(n.(int32))) }
+func count(n int32) int { return max(0, int(n)) }
 
 // In a string of ASCII a code unit is a byte, so its ends are taken and it
 // is padded as it is, without its copy in UTF-16.
-func TakeLeft(n, s Value) Value {
-	if text := s.(string); ascii(text) {
+func TakeLeft(n int32, text string) string {
+	if ascii(text) {
 		return text[:min(count(n), len(text))]
 	}
-	units := utf16Units(s.(string))
+	units := utf16Units(text)
 	return fromUnits(units[:min(count(n), len(units))])
 }
 
-func TakeRight(n, s Value) Value {
-	if text := s.(string); ascii(text) {
+func TakeRight(n int32, text string) string {
+	if ascii(text) {
 		return text[len(text)-min(count(n), len(text)):]
 	}
-	units := utf16Units(s.(string))
+	units := utf16Units(text)
 	return fromUnits(units[len(units)-min(count(n), len(units)):])
 }
 
 // Repeat repeats a string; a negative count is 0, and surrogate halves at
 // repeated boundaries join into pairs.
-func Repeat(n, s Value) Value {
-	text, c := s.(string), count(n)
+func Repeat(n int32, text string) string {
+	c := count(n)
 	if c > 1 && lone(text) {
 		return fromUnits(utf16Units(strings.Repeat(text, c)))
 	}
 	return strings.Repeat(text, c)
 }
 
-func pad(n, fill, s Value, start bool) Value {
-	if text, with := s.(string), fill.(string); ascii(text) && ascii(with) {
-		missing := int(n.(int32)) - len(text)
+func pad(n int32, with, text string, start bool) string {
+	if ascii(text) && ascii(with) {
+		missing := int(n) - len(text)
 		if missing <= 0 || with == "" {
-			return s
+			return text
 		}
 		padding := strings.Repeat(with, (missing+len(with)-1)/len(with))[:missing]
 		if start {
@@ -172,10 +171,10 @@ func pad(n, fill, s Value, start bool) Value {
 		}
 		return text + padding
 	}
-	units, filler := utf16Units(s.(string)), utf16Units(fill.(string))
-	missing := int(n.(int32)) - len(units)
+	units, filler := utf16Units(text), utf16Units(with)
+	missing := int(n) - len(units)
 	if missing <= 0 || len(filler) == 0 {
-		return s
+		return text
 	}
 	padding := make([]uint16, 0, missing)
 	for len(padding) < missing {
@@ -188,13 +187,12 @@ func pad(n, fill, s Value, start bool) Value {
 }
 
 // PadStart and PadEnd are JS `padStart` and `padEnd` to `n` code units.
-func PadStart(n, fill, s Value) Value { return pad(n, fill, s, true) }
-func PadEnd(n, fill, s Value) Value   { return pad(n, fill, s, false) }
+func PadStart(n int32, fill, s string) string { return pad(n, fill, s, true) }
+func PadEnd(n int32, fill, s string) string   { return pad(n, fill, s, false) }
 
 // StringReplaceAll replaces every `pattern` with `replacement` literally;
 // the empty pattern goes between code units.
-func StringReplaceAll(pattern, replacement, s Value) Value {
-	p, r, text := pattern.(string), replacement.(string), s.(string)
+func StringReplaceAll(p, r, text string) string {
 	if p == "" {
 		units := utf16Units(text)
 		var out []uint16
@@ -231,27 +229,27 @@ var (
 
 // StringToNumber is the number `s` spells in JS syntax, as `Number(s)`
 // reads it; blank and malformed text are `None`.
-func StringToNumber(s Value) Value {
-	text := strings.TrimFunc(s.(string), isJSSpace)
+func StringToNumber(s string) Opt[float64] {
+	text := strings.TrimFunc(s, isJSSpace)
 	switch {
 	case text == "":
-		return None
+		return Opt[float64]{}
 	case text == "NaN":
-		return Some(math.NaN())
+		return Opt[float64]{Val: math.NaN(), Ok: true}
 	case radix.re().MatchString(text):
 		n, _ := new(big.Int).SetString(text, 0)
 		f, _ := new(big.Float).SetInt(n).Float64()
-		return Some(f)
+		return Opt[float64]{Val: f, Ok: true}
 	case decimal.re().MatchString(text):
 		if strings.HasSuffix(text, "Infinity") {
-			return Some(math.Inf(1 - 2*boolInt(text[0] == '-')))
+			return Opt[float64]{Val: math.Inf(1 - 2*boolInt(text[0] == '-')), Ok: true}
 		}
 		// ParseFloat reads "5." and ".5" and rounds as JS does; out of range is ±Infinity
 		f, err := strconv.ParseFloat(text, 64)
 		if err != nil && !math.IsInf(f, 0) {
-			return None
+			return Opt[float64]{}
 		}
-		return Some(f)
+		return Opt[float64]{Val: f, Ok: true}
 	}
-	return None
+	return Opt[float64]{}
 }

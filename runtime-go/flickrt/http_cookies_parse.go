@@ -11,7 +11,7 @@ import (
 func CookiesFromSetCookie(headers Value) Value {
 	jar := &Record{}
 	for _, h := range List(headers) {
-		if c, ok := parseSetCookie(Trim(h).(string)); ok {
+		if c, ok := parseSetCookie(Trim(h.(string))); ok {
 			jar.put(c.name, c)
 		}
 	}
@@ -30,7 +30,7 @@ func tryDecodeURIComponent(s string) string {
 func parseSetCookie(header string) (Cookie, bool) {
 	var parts []string
 	for _, p := range strings.Split(header, ";") {
-		if p = Trim(p).(string); p != "" {
+		if p = Trim(p); p != "" {
 			parts = append(parts, p)
 		}
 	}
@@ -47,7 +47,7 @@ func parseSetCookie(header string) (Cookie, bool) {
 	}
 	for _, part := range parts[1:] {
 		key, val, hasValue := strings.Cut(part, "=")
-		readAttribute(&c.opts, ToLowerCase(Trim(key)).(string), Trim(val).(string), hasValue)
+		readAttribute(&c.opts, ToLowerCase(Trim(key)), Trim(val), hasValue)
 	}
 	c.options = optionsUndefined
 	if c.opts.keys != 0 {
@@ -98,12 +98,12 @@ func readAttribute(o *cookieOptions, key, val string, hasValue bool) {
 			o.with(optPath)
 		}
 	case "priority":
-		if p := map[string]string{"low": "Low", "medium": "Medium", "high": "High"}[ToLowerCase(val).(string)]; p != "" {
+		if p := map[string]string{"low": "Low", "medium": "Medium", "high": "High"}[ToLowerCase(val)]; p != "" {
 			o.priority = p
 			o.with(optPriority)
 		}
 	case "samesite":
-		if s := map[string]string{"lax": "Lax", "strict": "Strict", "none": "None"}[ToLowerCase(val).(string)]; s != "" {
+		if s := map[string]string{"lax": "Lax", "strict": "Strict", "none": "None"}[ToLowerCase(val)]; s != "" {
 			o.sameSite = s
 			o.with(optSameSite)
 		}
@@ -113,7 +113,7 @@ func readAttribute(o *cookieOptions, key, val string, hasValue bool) {
 // parseLeadingInt is JS's parseInt(s, 10): the integer its leading
 // digits, after an optional sign, give.
 func parseLeadingInt(s string) (float64, bool) {
-	s = TrimStart(s).(string)
+	s = TrimStart(s)
 	sign := 1.0
 	if s != "" && (s[0] == '-' || s[0] == '+') {
 		if s[0] == '-' {
@@ -153,7 +153,7 @@ func CookiesParseHeader(header Value) Value {
 			pos = end + 1
 			continue
 		}
-		key := Trim(h[pos:eq]).(string)
+		key := Trim(h[pos:eq])
 		if pairs.index(key) < 0 {
 			pairs.put(key, cookieHeaderValue(h, eq+1, end))
 		}
@@ -178,7 +178,7 @@ func cookieHeaderValue(h string, start, end int) string {
 			val = fromUnits(units[:len(units)-1])
 		}
 	}
-	val = Trim(val).(string)
+	val = Trim(val)
 	if strings.Contains(val, "%") {
 		return tryDecodeURIComponent(val)
 	}

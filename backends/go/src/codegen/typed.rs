@@ -265,6 +265,15 @@ impl<'a> Gen<'a> {
         {
             return Some(GoType::Adt(m.shape().clone()));
         }
+        if let Some(ob) = self.opt_builtin_head(head, total, |idx| {
+            if idx == last {
+                Some(arg)
+            } else {
+                args.get(idx).map(|(a, _)| *a)
+            }
+        }) {
+            return ob.arg_want(last);
+        }
         let (_, types, params) = self.typed_head(head)?;
         (total >= params && last < params)
             .then(|| types.param(last).cloned())
@@ -378,6 +387,7 @@ impl<'a> Gen<'a> {
             piped_arg = Some(arg.as_ref());
         }
         let mut spine_first = None;
+        let mut spine_last = None;
         while let ExprKind::App {
             func,
             arg,
@@ -385,11 +395,15 @@ impl<'a> Gen<'a> {
             ..
         } = &head.kind
         {
+            if spine_last.is_none() {
+                spine_last = Some(arg.as_ref());
+            }
             spine_first = Some(arg.as_ref());
             head = func;
             given += 1;
         }
         let first_arg = spine_first.or(piped_arg);
+        let last_arg = piped_arg.or(spine_last);
         if let ExprKind::Con(c) = &head.kind
             && c.arity == given
             && let Some((shape, _)) = self.adt_con_target(c, e.ty.as_deref(), Want::Any)
@@ -406,6 +420,12 @@ impl<'a> Gen<'a> {
             && given == method.arity()
         {
             return method.result();
+        }
+        if let Some(ob) =
+            self.opt_builtin_head(head, given, |idx| (idx + 1 == given).then_some(last_arg)?)
+            && given == ob.arity()
+        {
+            return ob.result_ty();
         }
         let (_, types, params) = self.typed_head(head)?;
         (given == params).then(|| types.result().cloned()).flatten()

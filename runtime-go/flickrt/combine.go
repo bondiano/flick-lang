@@ -280,5 +280,5 @@ func RecordReducerIntersection(c Value) Value {
 }
 
 // HashCombine combines two hashes, data-last.
-func HashCombine(b, self Value) Value { return effectCombine(self.(int32), b.(int32)) }
-func HashOptimize(n Value) Value      { return optimize(n.(int32)) }
+func HashCombine(b, self int32) int32 { return effectCombine(self, b) }
+func HashOptimize(n int32) int32      { return optimize(n) }
