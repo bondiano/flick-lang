@@ -5,6 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{self, Command, Output};
 
+#[cfg(feature = "vm")]
+use flick_vm::tier1::Prepared;
+
 use crate::common::{APP, project};
 
 fn stdout(out: &Output) -> String {
@@ -30,9 +33,8 @@ fn release_vm_preserves_closed_record_slots_in_the_image() {
     use flick_core::ir::memory::Name;
     use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
     use flick_vm::image::VmImage;
-    use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
     use flick_vm::session::{PrintableEvalOutcome, VmSession};
-    use flick_vm::tier0::{Heap, HostMode, ProgramOutcome, Value};
+    use flick_vm::tier0::HostMode;
     use flick_vm::tier1::{self, DisasmScope};
 
     let source = r"module App.Main exposing (main, read_x, open_x, closed_total)
@@ -89,7 +91,11 @@ let main () =
     let bytes = fs::read(dir.join("dist/main.fvm")).expect("read the compiled image");
     let image = VmImage::decode(&bytes).expect("decode release image");
     let entry = image.entry().expect("image entry");
-    let prepared = tier1::prepare(image.program(), entry).expect("prepare release bytecode");
+    let prepared = match image.root_layer() {
+        Some(root) => tier1::prepare_rooted(image.program(), entry, root),
+        None => tier1::prepare(image.program(), entry),
+    }
+    .expect("prepare release bytecode");
     let code = prepared.disassemble("App.Main", DisasmScope::All);
     assert!(
         code.lines()
@@ -119,34 +125,8 @@ let main () =
     assert_eq!(metrics.record_slot_fallbacks, 0);
     assert_eq!(metrics.record_name_reads, 0);
 
-    let mut heap = Heap::with_record_shapes(RecordShapeConfig::Shared {
-        read_cache: RecordReadCache::Poly,
-        cache_transitions: false,
-    });
-    let main = match image.root_layer() {
-        Some(root) => tier1::prepare_rooted(image.program(), entry, root),
-        None => tier1::prepare(image.program(), entry),
-    }
-    .expect("prepare the executable release image");
-    let (run, metrics) = tier1::execute_prepared_main_outcome_measured(
-        &mut heap,
-        &main,
-        u64::MAX,
-        HostMode::Deterministic,
-    );
-    assert!(
-        matches!(run.outcome, ProgramOutcome::Returned(Value::Unit)),
-        "{:?}",
-        run.outcome
-    );
     let expected = "[7, 11, 13, 17, 13, 17, 36]\n";
-    assert_eq!(run.stdout, expected);
-    assert_eq!(
-        (metrics.record_cache_hits, metrics.record_cache_misses),
-        (2, 2)
-    );
-    heap.finish().expect("release image leaves no live objects");
-
+    assert_open_shape_reads(&prepared, expected);
     for tier in ["0", "1"] {
         let out = flick_no_path(
             &dir,
@@ -155,6 +135,35 @@ let main () =
         assert!(out.status.success(), "{}", stderr(&out));
         assert_eq!(stdout(&out), expected);
     }
+}
+
+#[cfg(feature = "vm")]
+fn assert_open_shape_reads(main: &Prepared, expected: &str) {
+    use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
+    use flick_vm::tier0::{Heap, HostMode, ProgramOutcome, Value};
+    use flick_vm::tier1;
+
+    let mut heap = Heap::with_record_shapes(RecordShapeConfig::Shared {
+        read_cache: RecordReadCache::Poly,
+        cache_transitions: false,
+    });
+    let (run, metrics) = tier1::execute_prepared_main_outcome_measured(
+        &mut heap,
+        main,
+        u64::MAX,
+        HostMode::Deterministic,
+    );
+    assert!(
+        matches!(run.outcome, ProgramOutcome::Returned(Value::Unit)),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(run.stdout, expected);
+    assert_eq!(
+        (metrics.record_cache_hits, metrics.record_cache_misses),
+        (2, 2)
+    );
+    heap.finish().expect("release image leaves no live objects");
 }
 
 #[test]
