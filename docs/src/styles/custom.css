@@ -234,9 +234,10 @@ code, pre, kbd { font-variant-ligatures: none; }
 
 /* Reading comes first: quiet type, one measure, no decoration between the reader and the text. */
 /* One measure for text and code: the column fills the main pane up to --sl-content-width and stands in its middle.
-   Past 1440px the type grows to 18px, and the page with it, so a wide screen keeps the proportions. */
+   Past 1440px the type grows to 18px on every page, and the page with it, so a wide screen keeps the proportions
+   and the header is the same size on docs, playground and REPL. */
 [data-has-sidebar] .main-pane { --sl-content-margin-inline: auto; }
-:root[data-has-sidebar] { font-size: clamp(16px, 10px + 0.4vw, 18px); }
+:root { font-size: clamp(16px, 10px + 0.4vw, 18px); }
 .content-panel { padding-block: 1.5rem; }
 .content-panel + .content-panel { border-top: 0; padding-top: 0; }
 [data-has-sidebar] .content-panel:first-of-type { padding-top: 2.5rem; }
