@@ -373,9 +373,9 @@ impl EvalCtx<'_> {
             ExprKind::Field(base, name) => match self.eval_expr(module, base, env)? {
                 Val::Record(fields) => fields
                     .into_iter()
-                    .find(|(k, _)| k == name)
+                    .find(|(k, _)| k == &name.label)
                     .map(|(_, v)| v)
-                    .ok_or_else(|| Signal::Fault(format!("missing record field `{name}`"))),
+                    .ok_or_else(|| Signal::Fault(format!("missing record field `{}`", name.label))),
                 other => Err(Signal::Fault(format!("field access on {other:?}"))),
             },
             ExprKind::Binary(op, lhs, rhs) => self.eval_binary(module, *op, lhs, rhs, env),

@@ -129,17 +129,28 @@ fn pattern_and_update_operations_round_trip() {
             args: vec![],
         },
     ];
-    let json = serde_json::to_string(&operations).expect("serializable matching operations");
-    let back: Vec<Operation> = serde_json::from_str(&json).expect("read matching operations");
-    assert_eq!(back, operations);
-    #[cfg(feature = "cbor")]
-    {
-        let mut bytes = Vec::new();
-        ciborium::into_writer(&operations, &mut bytes).expect("serialize matching operations");
-        let back: Vec<Operation> =
-            ciborium::from_reader(bytes.as_slice()).expect("read matching operations");
-        assert_eq!(back, operations);
-    }
+    round_trip_operations(&operations);
+}
+
+#[test]
+#[cfg(feature = "json")]
+fn field_slot_round_trips_alongside_the_existing_named_read() {
+    let named = Operation::Field {
+        object: 3,
+        field: "y".into(),
+    };
+    assert_eq!(
+        serde_json::to_string(&named).expect("existing field encoding"),
+        r#"{"Field":{"object":3,"field":"y"}}"#
+    );
+    round_trip_operations(&[
+        named,
+        Operation::FieldSlot {
+            object: 3,
+            field: "y".into(),
+            slot: 1,
+        },
+    ]);
 }
 
 #[test]

@@ -175,14 +175,25 @@ impl Lower<'_> {
                 block.emit(Operation::Update { object, fields }, span)
             }
             ExprKind::Field(object, field) => {
+                let slot = if self.aggregates.specialize_record_reads {
+                    object
+                        .ty
+                        .as_ref()
+                        .and_then(|ty| ty.record_field_slot(field))
+                } else {
+                    field.slot
+                };
                 let object = self.expr(object, env, block)?;
-                block.emit(
-                    Operation::Field {
+                let field = field.label.clone();
+                let read = match slot {
+                    Some(slot) => Operation::FieldSlot {
                         object,
-                        field: field.clone(),
+                        field,
+                        slot,
                     },
-                    span,
-                )
+                    _ => Operation::Field { object, field },
+                };
+                block.emit(read, span)
             }
             ExprKind::Method { dict, name, .. } => {
                 let object = self.dictionary(dict, env, block, span)?;

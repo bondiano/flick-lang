@@ -245,7 +245,7 @@ impl Lower<'_> {
             let args: Vec<String> = (0..arity).map(|_| self.hidden("$arg")).collect();
             let field = at(ExprKind::Field(
                 Box::new(at(ExprKind::Local(local.clone()))),
-                name.clone(),
+                name.clone().into(),
             ));
             let field = if keys.is_empty() {
                 field

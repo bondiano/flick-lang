@@ -60,7 +60,7 @@ impl Machine<'_, '_> {
                 let value = patterns::update(self.heap, &mut self.scratch, fields, &mut self.fuel)?;
                 self.primitive_result(binding, value)?;
             }
-            Operation::Field { object, field } => {
+            Operation::Field { object, field } | Operation::FieldSlot { object, field, .. } => {
                 self.field_operation(binding, *object, field)?;
             }
             Operation::ForeignCall { spec, args } => {

@@ -424,3 +424,149 @@ fn tier1_executes_host_service_stderr_and_args_with_zero_leaks() {
     r1.outcome.release(&mut heap1).expect("release tier1");
     heap1.finish().expect("zero leaks tier1");
 }
+
+#[test]
+fn record_slot_reads_guard_physical_order_and_count_named_fallbacks() {
+    use flick_core::repl::{PrintLimits, TypePrintContext};
+    use flick_vm::image::{VmImage, build_static_image};
+    use flick_vm::session::VmSession;
+
+    // The same source layout has x at canonical index 1. A host can supply the
+    // other physical order. Both records own a String child distinct from a.
+    let ordered = [("a", 0), ("x", 1)];
+    let reversed = [("x", 1), ("a", 0)];
+    for (fields, slot, slot_reads, fallbacks, name_reads) in [
+        (ordered, None, 0, 0, 4),
+        (ordered, Some(1), 4, 0, 0),
+        (reversed, Some(1), 4, 4, 4),
+        (ordered, Some(usize::MAX), 4, 4, 4),
+    ] {
+        let mut ops = vec![
+            let_op(0, Operation::Literal(Lit::Int(80))),
+            let_op(1, Operation::Literal(Lit::String("owned".into()))),
+            let_op(
+                2,
+                Operation::Record {
+                    fields: fields.map(|(name, value)| (name.into(), value)).into(),
+                },
+            ),
+        ];
+        for binding in 3..=6 {
+            let read = match slot {
+                Some(slot) => Operation::FieldSlot {
+                    object: 2,
+                    field: "x".into(),
+                    slot,
+                },
+                None => Operation::Field {
+                    object: 2,
+                    field: "x".into(),
+                },
+            };
+            ops.push(let_op(binding, read));
+        }
+        let entry = main_name();
+        let image =
+            build_static_image(single_op_program(ops, 6), vec![], Some(entry.clone()), None)
+                .expect("build record image");
+        let image = VmImage::decode(&image.encode().expect("encode")).expect("decode");
+        let program = image.program();
+        let prepared = tier1::prepare(program, &entry).expect("prepare record program");
+        let disasm = prepared.disassemble("Test", tier1::DisasmScope::All);
+        if let Some(slot) = slot {
+            assert_eq!(disasm.matches("field_slot ").count(), 4, "{disasm}");
+            assert!(disasm.contains(&format!(".x [{slot}]")), "{disasm}");
+        }
+
+        let mut session = VmSession::with_host_mode(HostMode::Deterministic);
+        let report = session.measure_time(
+            program,
+            &entry,
+            None,
+            &TypePrintContext::default(),
+            &PrintLimits::default(),
+            None,
+            false,
+            None,
+        );
+        let metrics = report.metrics.expect("instrumented Tier 1");
+        assert_eq!(metrics.record_slot_reads, slot_reads);
+        assert_eq!(metrics.record_slot_fallbacks, fallbacks);
+        assert_eq!(metrics.record_name_reads, name_reads);
+
+        let mut heap0 = Heap::new();
+        let mut heap1 = Heap::new();
+        let value0 = tier0::execute_program(&mut heap0, program, &entry, vec![], 500)
+            .expect("reference field read")
+            .value;
+        let value1 = tier1::execute_program(&mut heap1, program, &entry, vec![], 500)
+            .expect("prepare")
+            .expect("bytecode field read")
+            .value;
+        for (mut heap, value) in [(heap0, value0), (heap1, value1)] {
+            assert_eq!(heap.string(&value), Ok("owned"));
+            assert_eq!(heap.reference_count(&value), Ok(1));
+            heap.drop_value(value).expect("drop owned field");
+            heap.finish().expect("all record tokens released");
+        }
+    }
+}
+
+#[test]
+fn record_slot_misses_preserve_named_field_errors_and_nominal_tags() {
+    let entry = main_name();
+    let read = |receiver, label: &str| {
+        single_op_program(
+            vec![
+                let_op(0, receiver),
+                let_op(
+                    1,
+                    Operation::FieldSlot {
+                        object: 0,
+                        field: label.into(),
+                        slot: 0,
+                    },
+                ),
+            ],
+            1,
+        )
+    };
+
+    for (receiver, expected) in [
+        (
+            Operation::Record { fields: vec![] },
+            Error::MissingNamedField("x".into()),
+        ),
+        (Operation::Literal(Lit::Int(9)), Error::ExpectedRecord),
+    ] {
+        let program = read(receiver, "x");
+        let mut heap = Heap::new();
+        let report = tier1::execute_program_outcome(&mut heap, &program, &entry, vec![], 100)
+            .expect("prepare");
+        assert!(
+            matches!(&report.outcome, ProgramOutcome::Fault(error) if *error == expected),
+            "expected {expected:?}, got {:?}",
+            report.outcome
+        );
+        report.outcome.release(&mut heap).expect("release fault");
+        heap.finish().expect("fault released its receiver");
+    }
+
+    let tagged = read(
+        Operation::Construct {
+            tag: "Test.Tag".into(),
+            fields: vec![],
+            rep: ValueRep::Cell,
+            layout: None,
+        },
+        "_tag",
+    );
+    let mut heap = Heap::new();
+    let result = tier1::execute_program(&mut heap, &tagged, &entry, vec![], 100)
+        .expect("prepare")
+        .expect("constructor metadata")
+        .value;
+    assert_eq!(heap.string(&result), Ok("Test.Tag"));
+    heap.drop_value(result).expect("drop tag");
+    heap.finish().expect("constructor and tag released");
+}

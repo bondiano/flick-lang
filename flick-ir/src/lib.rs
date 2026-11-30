@@ -32,7 +32,7 @@ pub use dict::Dict;
 pub use exports::{Exported, Exports, HostExport, Reexport};
 pub use expr::{
     Arm, BinOp, Expr, ExprKind, Initialization, Item, ItemKind, Label, Lit, Module, Param, Pat,
-    Prefix, Stmt, operation_arity,
+    Prefix, RecordField, Stmt, operation_arity,
 };
 pub use foreign::{
     Adapter, AdapterArg, BackendAdapter, Binding, Copies, Foreign, ForeignMode, InlineCode,

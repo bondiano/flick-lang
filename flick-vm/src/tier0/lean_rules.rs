@@ -21,7 +21,7 @@ pub enum LeanRule {
     ExitReturn,
     ExitBranchTrue,
     ExitBranchFalse,
-    // All 49 Operation variants
+    // Semantic rules for memory operations
     OpLiteral,
     OpConstruct,
     OpConstructWithDicts,

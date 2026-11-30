@@ -127,7 +127,7 @@ fn summarized(summary: &Projection) -> Inlined {
     let mut body = Expr::new(ExprKind::Local(x.clone()), span);
     body.ty.clone_from(&summary.param);
     for label in &summary.path {
-        body = Expr::new(ExprKind::Field(Box::new(body), label.clone()), span);
+        body = body.read_field(label.clone(), span);
     }
     body.ty.clone_from(&summary.result);
     let binder_types = (summary.param.clone()).map_or_default(|t| vec![(x.clone(), t)]);

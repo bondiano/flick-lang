@@ -283,7 +283,7 @@ private theorem stepOp_not_stuck (prog : Program) (s : State) (f : Frame)
   | construct _ _ _ _ => unfold stepOp; apply stepConstruct_not_stuck
   | constructWithDicts _ _ _ _ _ => unfold stepOp; apply stepConstruct_not_stuck
   | project _ _ _ => unfold stepOp; apply stepProject_not_stuck
-  | field _ _ => unfold stepOp; apply stepField_not_stuck
+  | field _ _ | fieldSlot _ _ _ => unfold stepOp; apply stepField_not_stuck
   | update _ _ => unfold stepOp; apply stepUpdate_not_stuck
   | dropReuse _ => unfold stepOp; apply stepDropReuse_not_stuck
   | reuse _ _ _ _ _ => unfold stepOp; apply stepReuseTagged_not_stuck

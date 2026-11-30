@@ -95,7 +95,9 @@ impl Gen<'_> {
                 Some(GoType::Record(shape)) => {
                     shape.index_of(label).and_then(|i| shape.field_go_type(i))
                 }
-                Some(GoType::Adt(_)) if label == "_tag" => Some(GoType::Scalar(Native::String)),
+                Some(GoType::Adt(_)) if label.label == "_tag" => {
+                    Some(GoType::Scalar(Native::String))
+                }
                 _ => None,
             },
             ExprKind::Unwrap(inner) => match self.predict_go_type(inner, extra) {

@@ -15,6 +15,30 @@ use super::machine::{Machine, RegVal};
 use super::opcode::{Instr, ValueSource};
 
 impl Machine<'_, '_> {
+    fn read_record_slot(
+        &mut self,
+        object: usize,
+        field: &str,
+        slot: usize,
+    ) -> Result<Value, Error> {
+        let receiver = self.peek_value(object)?.representation();
+        if let Value::Object(token) = &receiver
+            && let Data::Record(fields) = &self.heap.object(token.id)?.data
+            && let Some((label, value)) = fields.get(slot)
+            && label == field
+        {
+            let value = value.representation();
+            self.heap.admit_ordinary(&value)?;
+            return self.heap.dup(&value);
+        }
+        // Records from the host or a saved image may have a different physical order.
+        if let Some(inst) = self.instrumentation.as_deref_mut() {
+            inst.metrics.record_slot_fallbacks += 1;
+            inst.metrics.record_name_reads += 1;
+        }
+        self.heap.project_named(&receiver, field)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn step_instr(&mut self, instr: &Instr) -> Result<(), Error> {
         match instr {
@@ -278,6 +302,15 @@ impl Machine<'_, '_> {
                 let receiver = self.peek_value(*object)?.representation();
                 let val = self.heap.project_named(&receiver, field)?;
                 self.store_reg(*dst, RegVal::Value(val))?;
+            }
+            Instr::FieldSlot {
+                dst,
+                object,
+                field,
+                slot,
+            } => {
+                let value = self.read_record_slot(*object, field, *slot)?;
+                self.store_reg(*dst, RegVal::Value(value))?;
             }
             Instr::Update {
                 dst,

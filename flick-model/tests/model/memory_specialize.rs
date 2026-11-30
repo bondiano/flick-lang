@@ -14,6 +14,8 @@ use flick_ir::{IrType, Program as IrProgram, TypeRef};
 use flick_model::run;
 use flick_vm::tier0::{Error, Heap, ProgramOutcome, Value, execute_program_outcome};
 
+mod record_slots;
+
 #[derive(Default, Debug)]
 struct MemoryOpCounts {
     agg_constructs: usize,

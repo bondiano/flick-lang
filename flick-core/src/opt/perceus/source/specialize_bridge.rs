@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use flick_backend_support::specialize::{
     DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedProgram, SymbolId,
 };
-use flick_ir::{Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, Span, TypeRef};
+use flick_ir::{
+    Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, RecordField, Span, TypeRef,
+};
 
 use parts::{
     binder_reps_to_types, spec_arm_to_ir, spec_dict_to_ir, spec_handler_to_ir, spec_param_to_ir,
@@ -202,10 +204,22 @@ pub(super) fn spec_expr_to_ir(expr: &SpecExpr, sym_map: &SymbolMap) -> Expr {
             name: name.clone(),
             type_args: Vec::new(),
         },
-        SpecExprKind::FieldOffset { record, label, .. }
-        | SpecExprKind::FieldByLabel { record, label } => {
-            ExprKind::Field(Box::new(spec_expr_to_ir(record, sym_map)), label.clone())
-        }
+        SpecExprKind::FieldOffset {
+            record,
+            label,
+            index,
+            ..
+        } => ExprKind::Field(
+            Box::new(spec_expr_to_ir(record, sym_map)),
+            RecordField {
+                label: label.clone(),
+                slot: Some(*index),
+            },
+        ),
+        SpecExprKind::FieldByLabel { record, label } => ExprKind::Field(
+            Box::new(spec_expr_to_ir(record, sym_map)),
+            label.clone().into(),
+        ),
         SpecExprKind::UpdateOffset { record, fields } => ExprKind::Update(
             Box::new(spec_expr_to_ir(record, sym_map)),
             fields
@@ -384,4 +398,45 @@ pub(super) fn spec_expr_to_ir(expr: &SpecExpr, sym_map: &SymbolMap) -> Expr {
         }
     };
     Expr { kind, span, ty }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flick_ir::{FileId, TypeInterner};
+
+    #[test]
+    fn boxed_and_unboxed_projections_of_the_same_type_keep_their_own_selectors() {
+        let mut types = TypeInterner::new();
+        let int = types.named("Core", "Int", vec![]);
+        let row = types.record(
+            vec![("a".into(), int.clone()), ("x".into(), int.clone())],
+            None,
+        );
+        let span = Span::new(FileId::new(0), 0, 0);
+        let symbols = SymbolMap {
+            defs: BTreeMap::new(),
+            instances: BTreeMap::new(),
+        };
+        let local = SpecExprKind::Local("r".into());
+        let indexed = SpecExprKind::FieldOffset {
+            record: Box::new(SpecExpr::unboxed(local.clone(), span, Some(row.clone()))),
+            label: "x".into(),
+            index: 1,
+            offset: 8,
+            size: 8,
+        };
+        let named = SpecExprKind::FieldByLabel {
+            record: Box::new(SpecExpr::boxed(local, span, Some(row))),
+            label: "x".into(),
+        };
+        for (kind, expected_slot) in [(indexed, Some(1)), (named, None)] {
+            let projection = SpecExpr::unboxed(kind, span, Some(int.clone()));
+            let ExprKind::Field(_, field) = spec_expr_to_ir(&projection, &symbols).kind else {
+                panic!("expected a record projection");
+            };
+            assert_eq!(field.label, "x");
+            assert_eq!(field.slot, expected_slot);
+        }
+    }
 }

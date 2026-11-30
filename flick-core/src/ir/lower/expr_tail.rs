@@ -133,7 +133,7 @@ impl Lower<'_> {
         if let Some(pair) = &pair {
             let pair_value = Expr::new(ExprKind::Local(pair.clone()), span);
             let module = Expr::new(
-                ExprKind::Field(Box::new(pair_value), "$module".to_owned()),
+                ExprKind::Field(Box::new(pair_value), "$module".into()),
                 span,
             );
             statements.push(Stmt::let_bind(Pat::Bind(unique.clone()), module));
@@ -144,10 +144,7 @@ impl Lower<'_> {
             if let Some(payload) = payload {
                 let value = self.bind(payload.text(self.text), payload.start);
                 let pair_value = Expr::new(ExprKind::Local(pair.clone()), span);
-                let field = Expr::new(
-                    ExprKind::Field(Box::new(pair_value), "$value".to_owned()),
-                    span,
-                );
+                let field = Expr::new(ExprKind::Field(Box::new(pair_value), "$value".into()), span);
                 statements.push(Stmt::let_bind(Pat::Bind(value), field));
             }
         } else {
@@ -205,7 +202,7 @@ impl Lower<'_> {
             };
             let tag = |e: Box<Expr>| {
                 let span = e.span;
-                Box::new(Expr::new(ExprKind::Field(e, "_tag".to_owned()), span))
+                Box::new(Expr::new(ExprKind::Field(e, "_tag".into()), span))
             };
             let (lhs, rhs) = match identity {
                 Identity::Value => (lhs, rhs),

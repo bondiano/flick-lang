@@ -200,7 +200,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::RecordOverlay(left, right) => {
             format!("{{...{}; ...{}}}", expr(left), expr(right))
         }
-        ExprKind::Field(r, l) => format!("{}.{l}", expr(r)),
+        ExprKind::Field(r, l) => format!("{}.{}", expr(r), l.label),
         ExprKind::Binary(op, l, r) => format!("({} {} {})", expr(l), op.symbol(), expr(r)),
         ExprKind::Unwrap(e) => format!("{}?", expr(e)),
         ExprKind::Not(e) => format!("(not {})", expr(e)),

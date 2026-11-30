@@ -135,6 +135,8 @@ pub struct Expr {
     pub ty: Option<TypeRef>,
 }
 
+include!("expr_record_field.rs");
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub enum ExprKind {
     Lit(Lit),
@@ -246,7 +248,7 @@ pub enum ExprKind {
     Update(Box<Expr>, Vec<(String, Expr)>),
     /// Shallow right-biased record union; evaluates the left operand before the right.
     RecordOverlay(Box<Expr>, Box<Expr>),
-    Field(Box<Expr>, String),
+    Field(Box<Expr>, RecordField),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     /// `o?`: the value of the `Some`; a `None` returns from the function.
@@ -470,6 +472,19 @@ impl Expr {
         }
     }
 
+    /// Reads a named field and carries its declared type into the next projection.
+    #[must_use]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn read_field(self, label: String, span: Span) -> Self {
+        let ty = self
+            .ty
+            .as_ref()
+            .and_then(|ty| ty.record_field_type(&label))
+            .cloned();
+        Self::with_ty(ExprKind::Field(Box::new(self), label.into()), span, ty)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn with_ty(kind: ExprKind, span: Span, ty: Option<TypeRef>) -> Self {
         Expr { kind, span, ty }
     }

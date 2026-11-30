@@ -141,6 +141,9 @@ fn try_verify_unary_slot_instr(
         | Instr::Field {
             dst, object: src, ..
         }
+        | Instr::FieldSlot {
+            dst, object: src, ..
+        }
         | Instr::Match {
             dst, object: src, ..
         }

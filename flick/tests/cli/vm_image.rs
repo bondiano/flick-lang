@@ -24,6 +24,108 @@ fn flick_no_path(dir: &Path, args: &[&str]) -> Output {
         .expect("flick runs without PATH")
 }
 
+#[cfg(feature = "vm")]
+#[test]
+fn release_vm_preserves_closed_record_slots_in_the_image() {
+    use flick_core::ir::memory::Name;
+    use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
+    use flick_vm::image::VmImage;
+    use flick_vm::session::{PrintableEvalOutcome, VmSession};
+    use flick_vm::tier0::HostMode;
+    use flick_vm::tier1::{self, DisasmScope};
+
+    let source = r"module App.Main exposing (main, read_x, open_x, closed_total)
+
+type alias Row = { a : Int; x : Int; z : Int }
+
+read_x : Row -> Int
+let read_x row = row.x
+
+open_x : forall r. { x : Int | r } -> Int
+let open_x row = row.x
+
+sum_rows : Row -> Row -> Int -> Int
+let sum_rows left right count =
+  let mut i = count
+  let mut acc = 0
+  while i > 0 do
+    let row = if i % 2 == 0 then left else right
+    acc = acc + row.x
+    i = i - 1
+  acc
+
+closed_total : Int
+let closed_total =
+  let row = { z = 90; x = 7; a = 80 }
+  sum_rows row { ...row; x = 11 } 4
+
+main : Unit ->{Host.Console, Host.Arguments} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  let r = { z = 90; x = n + 7; a = 80 }
+  let s = { ...r; x = n + 11 }
+  Platform.stdout_line (show [read_x r, read_x s, open_x { x = n + 13; z = 90 }, open_x { a = 80; x = n + 17 }, closed_total])
+";
+    let dir = project(
+        "closed_record_slot_image",
+        &[("flick.toml", APP), ("src/App/Main.fl", source)],
+    );
+    let build = flick_no_path(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "vm",
+            "--profile",
+            "release",
+            "--out-dir",
+            "dist",
+        ],
+    );
+    assert!(build.status.success(), "{}", stderr(&build));
+    let bytes = fs::read(dir.join("dist/main.fvm")).expect("read the compiled image");
+    let image = VmImage::decode(&bytes).expect("decode release image");
+    let entry = image.entry().expect("image entry");
+    let prepared = tier1::prepare(image.program(), entry).expect("prepare release bytecode");
+    let code = prepared.disassemble("App.Main", DisasmScope::All);
+    assert!(
+        code.lines()
+            .any(|line| line.contains("field_slot ") && line.contains(".x [1]")),
+        "closed Row.x needs canonical slot 1: {code}"
+    );
+
+    let report = VmSession::with_host_mode(HostMode::Deterministic).measure_time(
+        image.program(),
+        &Name::new("App.Main", "closed_total"),
+        None,
+        &TypePrintContext::default(),
+        &PrintLimits::default(),
+        None,
+        false,
+        None,
+    );
+    assert_eq!(
+        report.outcome,
+        PrintableEvalOutcome::Value {
+            value: PrintableValue::Number("36".into()),
+            stdout: String::new(),
+        }
+    );
+    let metrics = report.metrics.expect("Tier 1 counters");
+    assert_eq!(metrics.record_slot_reads, 4);
+    assert_eq!(metrics.record_slot_fallbacks, 0);
+    assert_eq!(metrics.record_name_reads, 0);
+
+    for tier in ["0", "1"] {
+        let out = flick_no_path(
+            &dir,
+            &["run", "--target", "vm", "--vm-tier", tier, "dist/main.fvm"],
+        );
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "[7, 11, 13, 17, 36]\n");
+    }
+}
+
 #[test]
 fn build_target_vm_emits_fvm_image_and_run_executes_it_standalone() {
     let main = "\

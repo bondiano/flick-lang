@@ -15,7 +15,7 @@ import Formal.MemoryMachine.Trace
 # Full Memory IR Operation and Unwind Semantics (#979)
 
 Umbrella module re-exporting the mechanized operational semantics of
-`flick_ir::memory`, covering every IR operation (all 49 `Operation` variants,
+`flick_ir::memory`, covering every IR operation (all 50 `Operation` variants,
 `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, `tail`/`abort`/`control`
 handlers with one-shot resume and discontinuation, `raise`/`try` and unwinding,
 scopes and arenas with C0–C6 close order, cooperative tasks/fibers, and host

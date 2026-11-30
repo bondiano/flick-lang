@@ -155,7 +155,7 @@ signature and golden certificates.
   outcomes. `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,
   UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,
   Properties,Trace}.lean`) mechanizes the full operational semantics of
-  `flick_ir::memory` (`#979`): all 49 `Operation` variants, `Dup`/`Drop`,
+  `flick_ir::memory` (`#979`): all 50 `Operation` variants, `Dup`/`Drop`,
   `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control`
   effect handlers (with `ResumeTwice` defect and discontinuation),
   `raise`/`try`/unwind, C0–C6 owner/arena close, cooperative task/fiber
