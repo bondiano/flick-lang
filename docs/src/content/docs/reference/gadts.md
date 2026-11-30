@@ -8,6 +8,18 @@ exactly what its input describes, and an expression that makes no sense does
 not compile. Everything on this page runs on JavaScript and Go. The rules in
 full are in [Kinds and types](../types/#gadts).
 
+Reach for a GADT when:
+
+1. Different constructors of one variant belong to distinct type-level states
+   or capabilities.
+2. A function's return type, or the type of another argument such as a
+   callback, depends on which constructor was passed.
+3. A container needs to hide different element types behind a witness and
+   recover them dynamically without casts.
+
+Ordinary variants are simpler and infer without extra annotations, so prefer
+them when every constructor builds the same type `T a`.
+
 ## Declaring one
 
 After `:`, a constructor names the type it builds:
@@ -166,6 +178,330 @@ Matching `Refl` tells the branch that `a` is `b`, so the input is already the
 result and nothing happens at run time. You need not declare this type: the
 core module `TypeEq` has it, as `TypeEq a b`, `Refl` and
 [`TypeEq.cast`](../types/#gadts).
+
+## Distinguishing constructors
+
+Suppose a timezone module models standard and daylight saving zones and needs a
+function that converts only standard timezones to daylight saving time. With an
+ordinary variant, every constructor builds the same `PlainTimezone`, so the
+function still has to handle `PlainEdt` and `PlainCdt` at run time:
+
+```flick
+type PlainTimezone =
+  | PlainEst
+  | PlainEdt
+  | PlainCst
+  | PlainCdt
+
+convert_plain : PlainTimezone -> Result String PlainTimezone
+let convert_plain tz =
+  match tz with
+  | PlainEst -> Ok PlainEdt
+  | PlainCst -> Ok PlainCdt
+  | PlainEdt -> Err "already daylight"
+  | PlainCdt -> Err "already daylight"
+```
+
+Wrapping `PlainTimezone` in a second variant such as
+`Daylight PlainTimezone | Standard PlainTimezone` only shifts the problem:
+callers must match two layers, and invalid combinations like
+`Daylight PlainEst` still type-check.
+
+Indexing `Timezone` by uninhabited marker types separates standard and daylight
+constructors in the type system while keeping them in a single variant:
+
+```flick
+type Standard
+type Daylight
+
+type Timezone a =
+  | Est : Timezone Standard
+  | Edt : Timezone Daylight
+  | Cst : Timezone Standard
+  | Cdt : Timezone Daylight
+
+convert_to_daylight : Timezone Standard -> Timezone Daylight
+let convert_to_daylight tz =
+  match tz with
+  | Est -> Edt
+  | Cst -> Cdt
+```
+
+`convert_to_daylight` accepts only `Timezone Standard`, needs no arms for `Edt`
+or `Cdt`, and rejects passing `Edt` or returning a standard timezone with
+`FLICK-T003`:
+
+```flick fail T003
+# type Standard
+# type Daylight
+# type Timezone a =
+#   | Est : Timezone Standard
+#   | Edt : Timezone Daylight
+#   | Cst : Timezone Standard
+#   | Cdt : Timezone Daylight
+bad_convert : Timezone Standard -> Timezone Daylight
+let bad_convert tz =
+  match tz with
+  | Est -> Edt
+  | Cst -> Cst
+```
+
+When a function genuinely accepts both standard and daylight zones, quantify
+the index in its signature with `forall a.` (or leave `a` polymorphic in
+`Timezone a -> Timezone Daylight`). Each arm refines `a` independently while
+checking its result against `Timezone Daylight`:
+
+```flick
+# type Standard
+# type Daylight
+# type Timezone a =
+#   | Est : Timezone Standard
+#   | Edt : Timezone Daylight
+#   | Cst : Timezone Standard
+#   | Cdt : Timezone Daylight
+to_daylight : forall a. Timezone a -> Timezone Daylight
+let to_daylight tz =
+  match tz with
+  | Est -> Edt
+  | Edt -> Edt
+  | Cst -> Cdt
+  | Cdt -> Cdt
+```
+
+A local helper that matches all four constructors needs the same polymorphic
+signature right above its `let`; without one, refining an unknown scrutinee
+type is `FLICK-T057`.
+
+## Varying the return type
+
+A GADT constructor can act as a witness that selects a function's return type.
+Here `Number a` pairs a numeric payload with the type `a` that `add_numbers`
+returns:
+
+```flick
+type Number a =
+  | IntNum Int : Number Int
+  | FloatNum Float : Number Float
+
+add_numbers : forall a. Number a -> Number a -> a
+let add_numbers x y =
+  match (x, y) with
+  | (IntNum m, IntNum n) -> m + n
+  | (FloatNum m, FloatNum n) -> m + n
+
+sum_ints : Int
+let sum_ints = add_numbers (IntNum 1) (IntNum 2)
+
+sum_floats : Float
+let sum_floats = add_numbers (FloatNum 1.0) (FloatNum 2.0)
+```
+
+Because both arguments share `a`, `sum_ints` has type `Int`, `sum_floats` has
+type `Float`, mixed arms are unreachable, and mixing `IntNum` with `FloatNum`
+at a call site is `FLICK-T003`:
+
+```flick fail T003
+# type Number a =
+#   | IntNum Int : Number Int
+#   | FloatNum Float : Number Float
+# add_numbers : forall a. Number a -> Number a -> a
+# let add_numbers x y =
+#   match (x, y) with
+#   | (IntNum m, IntNum n) -> m + n
+#   | (FloatNum m, FloatNum n) -> m + n
+mixed : Int
+let mixed = add_numbers (IntNum 1) (FloatNum 2.0)
+```
+
+The same pattern lets callers choose how a search reports a missing element
+without forcing every call site to unwrap an `Option`. `IfNotFound item out`
+relates the element type `item` to the output type `out`:
+
+```flick
+type IfNotFound item out =
+  | ReturnNone : IfNotFound item (Option item)
+  | DefaultTo item : IfNotFound item item
+  | FailWith err : IfNotFound item (Result err item)
+
+flexible_find : (item -> Bool)^c -> IfNotFound item out -> List item -> out
+let flexible_find pred on_missing xs =
+  let found = List.find pred xs
+  match on_missing with
+  | ReturnNone -> found
+  | DefaultTo fallback -> found orelse fallback
+  | FailWith err ->
+    match found with
+    | Some x -> Ok x
+    | None -> Err err
+
+as_option : Option Int
+let as_option = [1, 2, 3] |> flexible_find (fun n -> n > 10) ReturnNone
+
+with_default : Int
+let with_default = [1, 2, 3] |> flexible_find (fun n -> n > 10) (DefaultTo 0)
+
+as_result : Result String Int
+let as_result = [1, 2, 3] |> flexible_find (fun n -> n > 10) (FailWith "missing")
+```
+
+Passing `DefaultTo 0` gives an `Int` directly, `ReturnNone` gives `Option Int`,
+and `FailWith "missing"` gives `Result String Int`, all from one implementation.
+
+## Hiding and recovering types
+
+When a type variable appears in a constructor's fields but not in the result
+type after `:`, the constructor hides that type existentially. Pairing the
+hidden value with a GADT witness lets heterogeneous values share one list and
+recover their exact types when matched:
+
+```flick
+type NumTy a =
+  | IntTy : NumTy Int
+  | FloatTy : NumTy Float
+
+type AnyNum =
+  | AnyNum (NumTy a) a : AnyNum
+
+type AnyNumList =
+  | AnyNumList (NumTy a) (List a) : AnyNumList
+
+batches : List AnyNumList
+let batches = [
+  AnyNumList IntTy [1, 2, 3],
+  AnyNumList FloatTy [1.0, 2.5, 3.5],
+]
+
+sum_batch : AnyNumList -> AnyNum
+let sum_batch batch =
+  match batch with
+  | AnyNumList IntTy xs ->
+    AnyNum IntTy (List.fold_left (fun acc x -> acc + x) 0 xs)
+  | AnyNumList FloatTy xs ->
+    AnyNum FloatTy (List.fold_left (fun acc x -> acc + x) 0.0 xs)
+
+format_num : AnyNum -> String
+let format_num num =
+  match num with
+  | AnyNum IntTy n -> show n
+  | AnyNum FloatTy n -> show n
+
+totals : List String
+let totals = batches |> List.map sum_batch |> List.map format_num
+```
+
+In `AnyNumList IntTy xs`, matching `IntTy` refines the hidden element type to
+`Int`, so `xs` is a `List Int` and folds from `0`. In `AnyNumList FloatTy xs`,
+`xs` is a `List Float` and folds from `0.0`. `sum_batch` packs the sum back
+with its witness into `AnyNum`, and `format_num` recovers the type again to
+format `["6", "7"]` without unsafe casts.
+
+## Typed event bindings
+
+Host APIs often multiplex distinct events and callback signatures through one
+method such as `stream.on(event, handler)` (see [Foreign functions](../ffi/)).
+Writing a separate wrapper per event works, but duplicates boilerplate for
+every event name:
+
+```flick
+type Readable
+type Writable
+type Stream mode
+
+untagged type Chunk =
+  | Str String
+  | Bytes (List Byte)
+
+on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+foreign on_raw from "./stream.mjs" "on"
+  arity 3
+  this
+
+on_pipe : (Stream Readable ->{} Unit) -> Stream Writable ->{} Unit
+let on_pipe handler stream = on_raw stream "pipe" handler
+
+on_end : (Unit ->{} Unit) -> Stream Readable ->{} Unit
+let on_end handler stream = on_raw stream "end" handler
+
+on_data : (Chunk ->{} Unit) -> Stream Readable ->{} Unit
+let on_data handler stream = on_raw stream "data" handler
+```
+
+A two-parameter GADT `Event mode callback` ties each event both to the stream
+capability (`Readable` or `Writable`) that emits it and to the exact callback
+type its listener receives, collapsing the public API to one `on` function:
+
+```flick
+type Readable
+type Writable
+type Stream mode
+
+untagged type Chunk =
+  | Str String
+  | Bytes (List Byte)
+
+type Event mode callback =
+  | Pipe : Event Writable (Stream Readable ->{} Unit)
+  | End : Event Readable (Unit ->{} Unit)
+  | Data : Event Readable (Chunk ->{} Unit)
+
+on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+foreign on_raw from "./stream.mjs" "on"
+  arity 3
+  this
+
+pipe_to : Stream Writable -> Stream Readable ->{} Unit
+foreign pipe_to from "./stream.mjs" "pipeTo"
+  arity 2
+
+on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
+let on ev handler stream =
+  match ev with
+  | Pipe -> on_raw stream "pipe" handler
+  | End -> on_raw stream "end" handler
+  | Data -> on_raw stream "data" handler
+
+chunk_text : Chunk -> String
+let chunk_text chunk =
+  match chunk with
+  | Str text -> text
+  | Bytes bytes -> show (List.length bytes) ++ " bytes"
+
+connect : (String ->{} Unit) -> Stream Readable -> Stream Writable ->{} Unit
+let connect log reader writer =
+  writer |> on Pipe (fun src -> src |> on End (fun () -> log "ended"))
+  reader |> on Data (fun chunk -> log (chunk_text chunk))
+  reader |> pipe_to writer
+```
+
+`Pipe` demands a `Stream Writable` and types `src` in its callback as
+`Stream Readable`, so `src |> on End …` checks without annotations. Subscribing
+a `Stream Writable` to `Data` (or supplying a callback with the wrong
+parameter type) fails at compile time with `FLICK-T003`:
+
+```flick fail T003
+# type Readable
+# type Writable
+# type Stream mode
+# untagged type Chunk =
+#   | Str String
+#   | Bytes (List Byte)
+# type Event mode callback =
+#   | Pipe : Event Writable (Stream Readable ->{} Unit)
+#   | End : Event Readable (Unit ->{} Unit)
+#   | Data : Event Readable (Chunk ->{} Unit)
+# on_raw : Stream mode -> String -> (a ->{} Unit) ->{} Unit
+# foreign on_raw from "./stream.mjs" "on"
+#   arity 3
+#   this
+# on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
+# let on ev handler stream =
+#   match ev with
+#   | Pipe -> on_raw stream "pipe" handler
+#   | End -> on_raw stream "end" handler
+#   | Data -> on_raw stream "data" handler
+wrong_stream : Stream Writable ->{} Unit
+let wrong_stream writer = writer |> on Data (fun _ -> ())
+```
 
 ## Type equality
 
