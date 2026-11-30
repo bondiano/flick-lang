@@ -120,6 +120,8 @@
 .stop-lead { max-width: 40rem; font-size: 1.25rem; line-height: 1.45; color: var(--sl-color-white); }
 .stop-text { max-width: 36rem; font-size: 1.0625rem; line-height: 1.6; }
 .stop code { padding: 0.08em 0.28em; background: var(--sl-color-bg-inline-code); color: var(--sl-color-white); white-space: nowrap; }
+/* On the narrowest phones a long command such as `flick build --target go --help` wraps instead of widening the page. */
+@media (max-width: 24rem) { .stop code { white-space: normal; overflow-wrap: anywhere; } }
 .stop-link { display: inline-flex; align-items: center; gap: 0.5rem; justify-self: start; min-height: 44px; font-weight: 600; font-size: 1.05rem; color: var(--sl-color-text-accent); text-decoration: none; }
 .stop-link:hover { text-decoration: underline; }
 
