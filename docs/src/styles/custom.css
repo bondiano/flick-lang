@@ -300,7 +300,8 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .flick-code-actions { display: flex; align-items: center; gap: 0.125rem; padding-right: 0.35rem; margin-left: auto; }
 .flick-code-actions button { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; padding: 0; margin: 0; border: 0; background: transparent; color: var(--sl-color-gray-3); cursor: pointer; }
 .flick-code-actions button:hover { color: var(--sl-color-white); background: var(--sl-color-gray-6); }
-.flick-code-actions svg { width: 16px; height: 16px; }
+/* `Elements.icon` wraps the svg in a div; an inline svg sat on its line box, 4px above the button centre. */
+.flick-code-actions svg { display: block; width: 16px; height: 16px; }
 .flick-code-example .expressive-code { margin: 0; }
 .flick-code-example .expressive-code .frame { border: 0; box-shadow: none; }
 .flick-code-example .expressive-code pre { border: 0 !important; margin: 0; }
