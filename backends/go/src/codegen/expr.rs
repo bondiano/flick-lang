@@ -4,8 +4,9 @@
 use flick_pretty::{Document, docvec};
 
 use super::arith::Native;
+use super::decide::ArmOut;
 use super::go_type::{GoType, Typed, Want};
-use super::layout::{Code, call, if_else, list, statement};
+use super::layout::{Code, StmtItem, call, if_else, list, statement};
 use super::{Gen, names};
 use flick_ir::{Arm, BinOp, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
 
@@ -91,10 +92,11 @@ impl<'a> Gen<'a> {
                 }
                 let ty = self.go_type_name(go.ty.as_ref());
                 self.emit(docvec![a, "var ", t, " ", ty, " = ", go.code]);
+                self.emit_guard(t);
                 go.code = self.code(t);
             }
             if self.buf.len() > mark {
-                let mut spills = Vec::new();
+                let mut spills: Vec<StmtItem<'a>> = Vec::new();
                 for prev in &mut out {
                     if !prev.code.atomic {
                         let t = self.temp();
@@ -102,10 +104,10 @@ impl<'a> Gen<'a> {
                             self.register_go_type(gt);
                         }
                         let ty = self.go_type_name(prev.ty.as_ref());
-                        spills.push(statement(
-                            a,
-                            docvec![a, "var ", t, " ", ty, " = ", prev.code],
-                        ));
+                        spills.push(
+                            statement(a, docvec![a, "var ", t, " ", ty, " = ", prev.code]).into(),
+                        );
+                        spills.push(StmtItem::Guard(t));
                         prev.code = self.code(t);
                     }
                 }
@@ -123,6 +125,7 @@ impl<'a> Gen<'a> {
         }
         let t = self.temp();
         self.emit(docvec![self.a, "var ", t, " flickrt.Value = ", go]);
+        self.emit_guard(t);
         self.code(t)
     }
 
@@ -161,9 +164,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let raw = match &e.kind {
             ExprKind::Block(stmts, result) => {
-                for stmt in stmts {
-                    self.stmt(stmt);
-                }
+                self.emit_block_stmts(stmts, result);
                 return self.eval(result, want);
             }
             ExprKind::If(cond, then, other) => return self.if_expr(e, cond, then, other, want),
@@ -262,9 +263,7 @@ impl<'a> Gen<'a> {
                 call(self.a, "flickrt.DictOf", self.entries(fields, values)).into()
             }
             ExprKind::Ignore(inner) => {
-                let v = self.expr_typed(inner).code;
-                // a result read by nothing: Go refuses a variable nobody reads
-                self.emit(docvec![a, "_ = ", v]);
+                self.discard(inner);
                 self.unit()
             }
             ExprKind::Lift(inner, how) => {
@@ -350,10 +349,11 @@ impl<'a> Gen<'a> {
         let r = self.temp();
         let go_ty = self.go_type_name(r_ty.as_ref());
         self.emit(docvec![a, "var ", r, " ", go_ty]);
+        self.emit_guard(r);
         let then_code = self.coerce(then_val, r_ty.as_ref());
         let other_code = self.coerce(other_val, r_ty.as_ref());
-        then_stmts.push(statement(a, docvec![a, r, " = ", then_code]));
-        other_stmts.push(statement(a, docvec![a, r, " = ", other_code]));
+        then_stmts.push(statement(a, docvec![a, r, " = ", then_code]).into());
+        other_stmts.push(statement(a, docvec![a, r, " = ", other_code]).into());
         self.emit(if_else(a, test, then_stmts, other_stmts));
         Typed {
             code: self.code(r),
@@ -384,8 +384,9 @@ impl<'a> Gen<'a> {
         let r = self.temp();
         let go_ty = self.go_type_name(r_ty.as_ref());
         self.emit(docvec![self.a, "var ", r, " ", go_ty]);
-        let target = (r, r_ty.clone());
-        self.arms(s.code.doc, s.ty.as_ref(), arms, Some(&target));
+        self.emit_guard(r);
+        let target = ArmOut::Assign(r, r_ty.clone());
+        self.arms(s.code.doc, s.ty.as_ref(), arms, &target);
         Typed {
             code: self.code(r),
             ty: r_ty,
@@ -396,9 +397,7 @@ impl<'a> Gen<'a> {
     pub(super) fn tail_expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Block(stmts, result) => {
-                for stmt in stmts {
-                    self.stmt(stmt);
-                }
+                self.emit_block_stmts(stmts, result);
                 self.tail_expr(result);
             }
             ExprKind::If(cond, then, other) => {
@@ -410,7 +409,7 @@ impl<'a> Gen<'a> {
             ExprKind::Match(scrutinee, arms) => {
                 let s = self.expr_typed(scrutinee);
                 let s = self.spill_typed(s);
-                self.arms(s.code.doc, s.ty.as_ref(), arms, None);
+                self.arms(s.code.doc, s.ty.as_ref(), arms, &ArmOut::Return);
             }
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) if self.jumps_in(rhs) => {
                 self.tail_logic(*op, lhs, rhs);

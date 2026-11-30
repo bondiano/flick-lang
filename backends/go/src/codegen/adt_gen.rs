@@ -380,9 +380,7 @@ impl<'a> Gen<'a> {
                 .take(last_unit + 1)
             {
                 if field.pool.is_none() {
-                    if !code.atomic {
-                        self.emit(docvec![a, "_ = ", *code]);
-                    }
+                    self.discard_code(*code);
                 } else if !code.atomic {
                     let t = self.temp();
                     let fty = field.slot.to_go_type();
@@ -391,6 +389,7 @@ impl<'a> Gen<'a> {
                     }
                     let go_ty = self.go_type_name(fty.as_ref());
                     self.emit(docvec![a, "var ", t, " ", go_ty, " = ", *code]);
+                    self.emit_guard(t);
                     *code = self.code(t);
                 }
             }
@@ -406,7 +405,7 @@ impl<'a> Gen<'a> {
             list(a, docvec![a, ty, "{"], items, "}")
         };
         Typed {
-            code: Code { doc, atomic: false },
+            code: doc.into(),
             ty: Some(GoType::Adt(shape.clone())),
         }
     }

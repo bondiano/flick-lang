@@ -465,3 +465,6 @@ fn go_bindings_name_runtime_functions() {
 
 #[path = "scalar_tests.rs"]
 mod scalar_tests;
+
+#[path = "trim_tests.rs"]
+mod trim_tests;

@@ -10,7 +10,9 @@ pub(super) use super::foreign_pkg_spec::{
     decompose_sig, direct_go_types, is_reserved_go_import_ident, parse_go_package,
 };
 use super::go_type::{GoType, OptPayload, OptRepr, TypeDecls};
-use super::layout::{block, call, closure, signature, single, statement, typed_signature};
+use super::layout::{
+    StmtItem, block, call, closure, signature, single, statement, typed_signature,
+};
 use super::{Gen, names};
 
 enum ReturnShape<'t> {
@@ -328,7 +330,7 @@ impl<'a> Gen<'a> {
         target: DirectTarget<'a>,
         args: &[Document<'a>],
         variadic: bool,
-        catch_parts: Option<(Vec<Document<'a>>, Document<'a>)>,
+        catch_parts: Option<(Vec<StmtItem<'a>>, Document<'a>)>,
         return_shape: &ReturnShape<'_>,
         want_result: Option<&GoType>,
     ) -> Document<'a> {
@@ -360,7 +362,7 @@ impl<'a> Gen<'a> {
             let inner = emit_catch_body(a, go_call, return_shape);
             let run = closure(a, "func() (flickrt.Value, error)", inner);
             let wrapped = call(a, "flickrt.CatchForeign", [a.text("fb"), run, catch_doc]);
-            stmts.push(statement(a, docvec![a, "return ", wrapped]));
+            stmts.push(statement(a, docvec![a, "return ", wrapped]).into());
             return block(a, stmts);
         }
         match return_shape {
@@ -403,15 +405,15 @@ impl<'a> Gen<'a> {
         target: DirectTarget<'a>,
         args: &[Document<'a>],
         variadic: bool,
-        catch_parts: Option<(Vec<Document<'a>>, Document<'a>)>,
+        catch_parts: Option<(Vec<StmtItem<'a>>, Document<'a>)>,
         return_shape: &ReturnShape<'_>,
     ) -> Document<'a> {
         let a = self.a;
-        let mut stmts = Vec::new();
+        let mut stmts: Vec<StmtItem<'a>> = Vec::new();
         let mut locals = Vec::with_capacity(args.len());
         for (i, &arg) in args.iter().enumerate() {
             let local = a.alloc_str(&format!("p{i}"));
-            stmts.push(statement(a, docvec![a, local, " := ", arg]));
+            stmts.push(statement(a, docvec![a, local, " := ", arg]).into());
             locals.push(local);
         }
         let go_call = match target {
@@ -452,7 +454,7 @@ impl<'a> Gen<'a> {
                 "flickrt.ForeignAsyncCatch",
                 [a.text("fb"), run, catch_doc],
             );
-            stmts.push(statement(a, docvec![a, "return ", wrapped]));
+            stmts.push(statement(a, docvec![a, "return ", wrapped]).into());
             return block(a, stmts);
         }
         let inner = match return_shape {
@@ -478,7 +480,7 @@ impl<'a> Gen<'a> {
         };
         let run = closure(a, "func(ctx flickrt.Context) flickrt.Value", inner);
         let wrapped = call(a, "flickrt.ForeignAsync", [a.text("fb"), run]);
-        stmts.push(statement(a, docvec![a, "return ", wrapped]));
+        stmts.push(statement(a, docvec![a, "return ", wrapped]).into());
         block(a, stmts)
     }
 }
