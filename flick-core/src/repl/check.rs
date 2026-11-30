@@ -1,14 +1,15 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::analysis::has_explicit_show;
 use super::let_bang::is_internal_binding;
+use super::project_scope::{collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, name_of};
 use super::value::TypePrintContext;
-use super::{Files, Phrase, ROOT, Session};
+use super::{Phrase, Session};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Export, Namespace};
-use crate::project::{Compilation, Host, TargetOverride, compile_for, compile_with};
+use crate::project::{Compilation, Host, TargetOverride, normalize};
 use crate::resolve::Import;
 use crate::source::{FileId, Span};
 use crate::types::Type;
@@ -26,42 +27,26 @@ impl Session {
     /// Registers an auxiliary module source file at `rel_path` (e.g. `"Wow/Api.fl"`)
     /// inside the in-memory session workspace so phrases can import it.
     pub fn add_file(&mut self, rel_path: &str, text: impl Into<String>) {
-        let path = PathBuf::from(format!("{ROOT}/{rel_path}"));
+        let path = normalize(&self.project.source_root().join(rel_path));
         self.files.insert(path, text.into());
     }
 
     /// Checks and lowers the phrase module at `path` and what it imports.
     pub(super) fn check(&mut self, path: &Path, text: &str) -> (Vec<Diagnostic>, Compilation) {
-        self.files.insert(path.to_owned(), text.to_owned());
-        let roots = [path.to_owned()];
-        let host = Files(&self.files);
-        let (diagnostics, compilation, _) = if let Some(target) = self.target.as_ref() {
-            compile_for(
-                &host,
-                &mut self.sources,
-                Some(&self.project),
-                &roots,
-                None,
-                Some(target),
-                Some(&mut self.cache),
-            )
-        } else {
-            compile_with(
-                &host,
-                &mut self.sources,
-                Some(&self.project),
-                &roots,
-                None,
-                None,
-                Some(&mut self.cache),
-            )
-        };
-        (diagnostics, compilation)
+        let normalized = normalize(path);
+        self.files.insert(normalized.clone(), text.to_owned());
+        let mut roots = vec![normalized];
+        for extra in self.tracked_roots() {
+            if !roots.contains(&extra) {
+                roots.push(extra);
+            }
+        }
+        self.compile_roots(&roots, true, true)
     }
 
     /// The file the last check read for the phrase module at `path`.
     pub(super) fn file_of(&self, path: &Path) -> Option<FileId> {
-        let shown = Files(&self.files).display(path);
+        let shown = self.session_host().display(path);
         let index = (self.sources.files().enumerate())
             .filter(|(_, f)| f.path == shown)
             .last()?
@@ -235,11 +220,10 @@ impl Session {
         brought: Vec<(Name, String, Option<Export>)>,
         def_spans: BTreeMap<Name, Span>,
     ) {
-        let interface = compilation
-            .modules
-            .iter()
-            .find(|m| m.name == module)
-            .map_or_default(|m| m.interface.clone());
+        let compiled = find_compiled_module(compilation, &module);
+        let interface = compiled.map_or_default(|m| m.interface.clone());
+        let deps: BTreeSet<(String, String)> =
+            compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let mut names: Vec<Export> = interface
             .exports
             .iter()
@@ -265,12 +249,16 @@ impl Session {
             names.extend(export);
             self.scope.names.insert(name, (index, from));
         }
+        if let Some(focus) = self.active_module.clone() {
+            self.focused_phrases.insert(module.clone(), focus);
+        }
         self.phrases.push(Phrase {
             module,
             input,
             names,
             interface,
             def_spans,
+            deps,
         });
     }
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use flick_core::iface::Interface;
-use flick_core::ir::memory::Name;
+use flick_core::ir::memory::{Name, Program};
 use flick_core::types::hot_swap::{check_migration_scheme, types_mutually_compatible};
 use flick_core::types::{Type, show_type};
 
@@ -70,6 +70,43 @@ impl VmSession {
     #[must_use]
     pub fn state_cell_version(&self, name: &Name) -> Option<usize> {
         self.state_cells.get(name).map(|c| c.version)
+    }
+
+    /// Aliases a newly migrated global `from` under a fresh REPL binding `to`
+    /// (loaded from `incoming`) so subsequent phrases see the new static type
+    /// while sharing the exact same live migrated value or `Ref` cell.
+    ///
+    /// # Errors
+    /// Returns [`HotSwapError`] if `from` has no live value or heap dup fails.
+    pub fn alias_migrated_global(
+        &mut self,
+        incoming: &Program,
+        from: &Name,
+        to: &Name,
+        new_scheme: Option<Type>,
+    ) -> Result<(), HotSwapError> {
+        self.program.load(incoming);
+        let live_val = self
+            .persistent
+            .globals
+            .get(from)
+            .ok_or_else(|| HotSwapError::UnknownBinding(from.clone()))?;
+        let duped = self
+            .heap
+            .dup(live_val)
+            .map_err(|err| HotSwapError::Vm(err.to_string()))?;
+        if let Some(old_val) = self.persistent.globals.insert(to.clone(), duped) {
+            self.heap
+                .drop_value(old_val)
+                .map_err(|err| HotSwapError::Vm(err.to_string()))?;
+        }
+        if let Some(rec) = self.state_cells.get(from).cloned() {
+            self.state_cells.insert(to.clone(), rec);
+        }
+        if let Some(scheme) = new_scheme {
+            self.binding_schemes.insert(to.clone(), scheme);
+        }
+        Ok(())
     }
 
     /// Reads and renders the current value of a declared state cell.

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_backend::session::PhraseKind;
-use flick_core::repl::{PrintOptions, PrintableValue, SearchLimit};
+use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit};
 use flick_core::types::show_signature;
 
 use super::backend_engine::BackendReplEngine;
@@ -14,7 +14,7 @@ use super::compare::history::{
     CAPTURE_LIMITS, HistoryEntry, build_compare_plan, find_missing_let_bang_binders,
 };
 use super::config::ReplayEffectsPolicy;
-use super::engine::{EngineResponse, FixPreview, PhraseTiming, ReplEngine};
+use super::engine::{CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReplEngine};
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use super::vm_errors;
 
@@ -60,14 +60,14 @@ impl BackendReplEngine {
         let resp = self.eval(&qualified, Arc::clone(&interrupt));
         let value = if matches!(resp, EngineResponse::Output { .. }) {
             let val = self.last_printable.take();
-            self.session.rollback_last();
+            self.session_lock().rollback_last();
             self.prior_phrases.truncate(prev_prior_len);
             val
         } else {
             let resp2 = self.eval(name, interrupt);
             if matches!(resp2, EngineResponse::Output { .. }) {
                 let val = self.last_printable.take();
-                self.session.rollback_last();
+                self.session_lock().rollback_last();
                 self.prior_phrases.truncate(prev_prior_len);
                 val
             } else {
@@ -84,8 +84,12 @@ impl ReplEngine for BackendReplEngine {
         if let Err(resp) = self.begin_eval() {
             return resp;
         }
-        let exec = match self.session.enter(input) {
-            Ok(accepted) => exec_for_eval(accepted, input),
+        let entered = {
+            let mut session = self.session_lock();
+            session.enter(input).map(|a| exec_for_eval(a, input))
+        };
+        let exec = match entered {
+            Ok(exec) => exec,
             Err(d) => return self.diag_error(&d),
         };
         self.execute_phrase(exec, &interrupt)
@@ -95,8 +99,12 @@ impl ReplEngine for BackendReplEngine {
         if let Err(resp) = self.begin_eval() {
             return resp;
         }
-        let exec = match self.session.enter_handle(expr) {
-            Ok(accepted) => exec_for_handle(accepted, expr),
+        let entered = {
+            let mut session = self.session_lock();
+            session.enter_handle(expr).map(|a| exec_for_handle(a, expr))
+        };
+        let exec = match entered {
+            Ok(exec) => exec,
             Err(d) => return self.diag_error(&d),
         };
         self.execute_phrase(exec, &interrupt)
@@ -106,8 +114,14 @@ impl ReplEngine for BackendReplEngine {
         if let Err(resp) = self.begin_eval() {
             return resp;
         }
-        let exec = match self.session.enter_provide(expr) {
-            Ok(accepted) => exec_for_provide(accepted, expr),
+        let entered = {
+            let mut session = self.session_lock();
+            session
+                .enter_provide(expr)
+                .map(|a| exec_for_provide(a, expr))
+        };
+        let exec = match entered {
+            Ok(exec) => exec,
             Err(d) => return self.diag_error(&d),
         };
         self.execute_phrase(exec, &interrupt)
@@ -132,7 +146,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn type_of(&mut self, expr: &str) -> EngineResponse {
-        match self.session.type_of_expr(expr) {
+        let res = self.session_lock().type_of_expr(expr);
+        match res {
             Ok(ty) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(show_signature(&ty)),
@@ -142,7 +157,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        match self.session.kind_of_type(ty) {
+        let res = self.session_lock().kind_of_type(ty);
+        match res {
             Ok(kind) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(kind.to_string()),
@@ -152,7 +168,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
-        match self.session.info_of(name) {
+        let res = self.session_lock().info_of(name);
+        match res {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
@@ -162,7 +179,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn browse(&mut self, module: &str) -> EngineResponse {
-        match self.session.browse_module(module) {
+        let res = self.session_lock().browse_module(module);
+        match res {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
@@ -173,7 +191,8 @@ impl ReplEngine for BackendReplEngine {
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         let options = self.print_options;
-        match self.session.doc_of(name, &options) {
+        let res = self.session_lock().doc_of(name, &options);
+        match res {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
@@ -183,7 +202,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
-        match self.session.search_formatted(query, limit) {
+        let res = self.session_lock().search_formatted(query, limit);
+        match res {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
@@ -198,8 +218,9 @@ impl ReplEngine for BackendReplEngine {
         expr: &str,
         options: CodeViewOptions,
     ) -> EngineResponse {
+        let mut session = self.session_lock();
         render_code_view(
-            &mut self.session,
+            &mut session,
             kind,
             expr,
             options,
@@ -209,7 +230,8 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn prepare_fix(&self) -> FixPreview {
-        vm_errors::prepare_fix(&self.session, self.print_options.color)
+        let session = self.session_lock();
+        vm_errors::prepare_fix(&session, self.print_options.color)
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {
@@ -243,8 +265,10 @@ impl ReplEngine for BackendReplEngine {
 
     fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
         let color = self.print_options.color;
-        let missing =
-            find_missing_let_bang_binders(&mut self.session, &self.compare_history, expr, color)?;
+        let missing = {
+            let mut session = self.session_lock();
+            find_missing_let_bang_binders(&mut session, &self.compare_history, expr, color)?
+        };
         for (ei, bi, module, name) in missing {
             if let Some(val) = self.probe_live_let_bang_binder(&module, &name)
                 && let HistoryEntry::LetBang { binders, .. } =
@@ -253,8 +277,9 @@ impl ReplEngine for BackendReplEngine {
                 binders[bi].value = Some(val);
             }
         }
+        let mut session = self.session.lock().expect("REPL session lock poisoned");
         build_compare_plan(
-            &mut self.session,
+            &mut session,
             &mut self.compare_history,
             expr,
             color,
@@ -264,6 +289,19 @@ impl ReplEngine for BackendReplEngine {
 
     fn take_last_printable(&mut self) -> Option<PrintableValue> {
         self.last_printable.take()
+    }
+
+    fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
+        self.session_lock().complete_pending(input, at, dotted)
+    }
+
+    fn completion_handle(&self) -> Option<CompletionHandle> {
+        let session = Arc::clone(&self.session);
+        Some(Arc::new(move |input, at, dotted| {
+            session
+                .lock()
+                .map_or_default(|guard| guard.complete_pending(input, at, dotted))
+        }))
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

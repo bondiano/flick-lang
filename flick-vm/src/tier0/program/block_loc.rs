@@ -171,6 +171,22 @@ impl SuspendedSessionEval {
     pub(crate) fn stderr(&self) -> &str {
         &self.stderr
     }
+
+    /// Drops cached global values for `names` so the next `Operation::Global`
+    /// inside this suspended execution reads the newly hot-swapped initializer.
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    pub(crate) fn invalidate_globals(
+        &mut self,
+        heap: &mut Heap,
+        names: &[Name],
+    ) -> Result<(), Error> {
+        for name in names {
+            if let Some(Some(val)) = self.globals.remove(name) {
+                heap.drop_value(val)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<'p, 'h> Machine<'p, 'h> {

@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::ptr;
 
 use super::{ExportMatch, ResolvedSymbol, Session};
@@ -8,7 +7,6 @@ use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::doc;
 use crate::iface::Interface;
-use crate::repl::ROOT;
 use crate::repl::doc_render::render_doc_markdown;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::value::PrintOptions;
@@ -114,10 +112,13 @@ impl Session {
 
     fn module_source_text(&self, module: &str) -> Option<&str> {
         if let Some(n) = phrase_number_of(module) {
-            let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+            let path = self.repl_module_path(&format!("Repl.P{n}"));
             if let Some(text) = self.files.get(&path) {
                 return Some(text.as_str());
             }
+        }
+        if let Some(text) = self.loaded_module_source(module) {
+            return Some(text);
         }
         builtin_sources()
             .iter()

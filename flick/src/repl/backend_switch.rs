@@ -1,19 +1,25 @@
 //! `:backend <name>` switching engine and CLI backend component resolver.
 
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, SearchLimit};
+use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
 
 use super::backend_engine::{BackendReplEngine, capability_label};
 use super::compare::{CompareConfig, ComparePlan, run_compare};
-use super::config::ReplayEffectsPolicy;
-use super::engine::{EngineResponse, FixPreview, PhraseTiming, ReplEngine};
+use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::engine::{
+    CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
+    ReplEngine, WatchReloadHandle,
+};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::view::{CodeViewKind, CodeViewOptions};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
+#[cfg(feature = "vm")]
+use super::vm_project::ProjectContext;
 #[cfg(feature = "vm")]
 use super::worker::SessionWorker;
 
@@ -38,13 +44,42 @@ pub struct SwitchingReplEngine {
     timeout: Option<Duration>,
     replay_effects: ReplayEffectsPolicy,
     resolver: BackendResolver,
+    completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
+    watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
+    #[cfg(feature = "vm")]
+    project_context: Option<ProjectContext>,
 }
 
 impl SwitchingReplEngine {
-    #[cfg(feature = "vm")]
+    #[cfg(all(feature = "vm", test))]
     pub fn new_vm(print_options: PrintOptions, resolver: BackendResolver) -> Self {
+        Self::new_vm_inner(print_options, resolver, None)
+    }
+
+    #[cfg(feature = "vm")]
+    pub fn new_vm_with_project(
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+        project_context: ProjectContext,
+    ) -> Self {
+        Self::new_vm_inner(print_options, resolver, Some(project_context))
+    }
+
+    #[cfg(feature = "vm")]
+    fn new_vm_inner(
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+        project_context: Option<ProjectContext>,
+    ) -> Self {
         let max_value_bytes = DEFAULT_MAX_VALUE_BYTES;
-        let worker = spawn_vm_worker(print_options, max_value_bytes, None);
+        let worker = spawn_vm_worker(
+            print_options,
+            max_value_bytes,
+            None,
+            project_context.clone(),
+        );
+        let handle = worker.completion_handle();
+        let watch_handle = worker.watch_reload_handle();
         Self {
             active: ActiveEngine::Vm(Box::new(worker)),
             print_options,
@@ -52,6 +87,9 @@ impl SwitchingReplEngine {
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
             resolver,
+            completion_slot: Arc::new(Mutex::new(handle)),
+            watch_slot: Arc::new(Mutex::new(watch_handle)),
+            project_context,
         }
     }
 
@@ -63,6 +101,7 @@ impl SwitchingReplEngine {
         let max_value_bytes = DEFAULT_MAX_VALUE_BYTES;
         engine.set_print_options(print_options);
         engine.set_max_value_bytes(max_value_bytes);
+        let handle = engine.completion_handle();
         Self {
             active: ActiveEngine::Backend(engine),
             print_options,
@@ -70,6 +109,23 @@ impl SwitchingReplEngine {
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
             resolver,
+            completion_slot: Arc::new(Mutex::new(handle)),
+            watch_slot: Arc::new(Mutex::new(None)),
+            #[cfg(feature = "vm")]
+            project_context: None,
+        }
+    }
+
+    fn update_handles(
+        &self,
+        completion: Option<CompletionHandle>,
+        watch: Option<WatchReloadHandle>,
+    ) {
+        if let Ok(mut slot) = self.completion_slot.lock() {
+            *slot = completion;
+        }
+        if let Ok(mut slot) = self.watch_slot.lock() {
+            *slot = watch;
         }
     }
 
@@ -95,9 +151,13 @@ fn spawn_vm_worker(
     print_options: PrintOptions,
     max_value_bytes: usize,
     timeout: Option<Duration>,
+    project_context: Option<ProjectContext>,
 ) -> VmWorker {
     let factory: Box<dyn Fn() -> VmReplEngine + Send + Sync> =
-        Box::new(move || VmReplEngine::with_print_options(print_options));
+        Box::new(move || match project_context.clone() {
+            Some(ctx) => VmReplEngine::with_project(print_options, ctx),
+            None => VmReplEngine::with_print_options(print_options),
+        });
     let mut worker = SessionWorker::new(factory, print_options, max_value_bytes);
     worker.set_timeout(timeout);
     worker
@@ -185,6 +245,14 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().set_replay_effects(policy);
     }
 
+    fn set_redef_mode(&mut self, mode: RedefMode) {
+        self.active_mut().set_redef_mode(mode);
+    }
+
+    fn redef_mode(&self) -> RedefMode {
+        self.active_ref().redef_mode()
+    }
+
     fn replay_notices(&self) -> &[String] {
         self.active_ref().replay_notices()
     }
@@ -225,9 +293,16 @@ impl ReplEngine for SwitchingReplEngine {
             #[cfg(feature = "vm")]
             {
                 let _ = self.active_mut().shutdown();
-                let worker =
-                    spawn_vm_worker(self.print_options, self.max_value_bytes, self.timeout);
+                let worker = spawn_vm_worker(
+                    self.print_options,
+                    self.max_value_bytes,
+                    self.timeout,
+                    self.project_context.clone(),
+                );
+                let handle = worker.completion_handle();
+                let watch = worker.watch_reload_handle();
                 self.active = ActiveEngine::Vm(Box::new(worker));
+                self.update_handles(handle, watch);
                 return EngineResponse::Output {
                     stdout: String::new(),
                     result: Some("switched backend to vm".to_owned()),
@@ -248,8 +323,10 @@ impl ReplEngine for SwitchingReplEngine {
                 engine.set_max_value_bytes(self.max_value_bytes);
                 engine.set_timeout(self.timeout);
                 engine.set_replay_effects(self.replay_effects);
+                let handle = engine.completion_handle();
                 let _ = self.active_mut().shutdown();
                 self.active = ActiveEngine::Backend(engine);
+                self.update_handles(handle, None);
                 EngineResponse::Output {
                     stdout: String::new(),
                     result: Some(format!("switched backend to {name} ({cap})")),
@@ -260,6 +337,67 @@ impl ReplEngine for SwitchingReplEngine {
                 message,
             },
         }
+    }
+
+    fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
+        self.active_ref().complete(input, at, dotted)
+    }
+
+    fn completion_handle(&self) -> Option<CompletionHandle> {
+        let slot = Arc::clone(&self.completion_slot);
+        Some(Arc::new(move |input, at, dotted| {
+            let handle = slot.lock().ok().and_then(|g| g.clone());
+            match handle {
+                Some(h) => h(input, at, dotted),
+                None => Vec::new(),
+            }
+        }))
+    }
+
+    fn load_file(&mut self, path: &str) -> EngineResponse {
+        self.active_mut().load_file(path)
+    }
+
+    fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        self.active_mut().reload(mode)
+    }
+
+    fn set_module(&mut self, module: &str) -> EngineResponse {
+        self.active_mut().set_module(module)
+    }
+
+    fn active_module(&self) -> Option<String> {
+        self.active_ref().active_module()
+    }
+
+    fn tracked_watch_paths(&self) -> Vec<PathBuf> {
+        self.active_ref().tracked_watch_paths()
+    }
+
+    fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
+        let slot = Arc::clone(&self.watch_slot);
+        Some(Arc::new(move |mode| {
+            let handle = slot.lock().ok().and_then(|g| g.clone());
+            match handle {
+                Some(h) => h(mode),
+                None => ReloadOutcome::Error {
+                    message: "`:reload` is not supported by the active backend".to_owned(),
+                    already_reported: false,
+                },
+            }
+        }))
+    }
+
+    fn redef(&mut self, decl: &str) -> EngineResponse {
+        self.active_mut().redef(decl)
+    }
+
+    fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        self.active_mut().migrate(cell, expr)
+    }
+
+    fn take_startup_notice(&mut self) -> Option<String> {
+        self.active_mut().take_startup_notice()
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

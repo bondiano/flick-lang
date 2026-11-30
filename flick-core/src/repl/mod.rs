@@ -23,6 +23,11 @@ mod let_bang;
 pub mod links;
 pub mod memory_lower;
 mod pretty;
+mod project_load;
+mod project_scope;
+mod redef;
+mod redef_migrate;
+mod reload;
 mod render;
 pub mod search;
 #[cfg(test)]
@@ -32,8 +37,8 @@ mod value;
 mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
@@ -49,6 +54,15 @@ use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};
 pub use memory_lower::{LoweredProgram, lower_compilation};
 pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
+use project_load::LoadedModuleState;
+pub use project_load::{LoadedFile, LoadedProject};
+pub use redef::{
+    MigrateCellPlan, MigratedCellTarget, RedefPlan, ValueRedefTarget,
+    format_redef_incompatible_report,
+};
+pub use reload::{
+    DependentPhrase, HotSwapTarget, IncompatibleDef, ReloadPlan, format_incompatible_report,
+};
 use render::{Layout, Name, Scope, Space, imported, starts_declaration};
 pub use search::{
     DEFAULT_SEARCH_LIMIT, InterfaceSource, MatchDistance, MatchKind, ModuleOrigin, SearchCache,
@@ -82,6 +96,8 @@ pub struct Phrase {
     pub interface: Interface,
     /// Definition spans placed in `input` (`<repl:N>`), for multi-phrase errors.
     def_spans: BTreeMap<Name, Span>,
+    /// External `(module, name)` global dependencies referenced by this phrase's IR.
+    deps: BTreeSet<(String, String)>,
 }
 
 /// What entering a phrase gave.
@@ -145,6 +161,27 @@ pub struct Session {
     sources: SourceMap,
     cache: ModuleCache,
     target: Option<TargetOverride>,
+    /// Optional external host for project files, dependencies, and `:load`.
+    external_host: Option<Arc<dyn Host + Send + Sync>>,
+    /// True when opened inside a real external Flick project (`flick.toml`).
+    has_external_project: bool,
+    /// Project source roots discovered at startup or refreshed on reload.
+    project_roots: Vec<PathBuf>,
+    /// Standalone `.fl` files added via `:load`.
+    loaded_files: Vec<PathBuf>,
+    /// Loaded project and `:load`ed modules indexed by module name.
+    loaded_modules: BTreeMap<String, LoadedModuleState>,
+    /// Last committed good source text of each loaded module file, served during
+    /// normal phrase checks so unsaved/unreloaded/broken disk edits never leak
+    /// into the live session before `:reload` commits.
+    pinned_modules: BTreeMap<PathBuf, String>,
+    /// Active focused module set by `:module <M>` (exposes its privates read-only).
+    active_module: Option<String>,
+    /// Per-committed-phrase private-view grants (`Repl.P<n> -> focused_module`)
+    /// so earlier phrases entered under `:module <M>` remain valid after `:module -`.
+    focused_phrases: BTreeMap<String, String>,
+    /// Content/error fingerprint of the last failed `:reload` for once-per-change reporting.
+    last_failed_reload_fingerprint: Option<String>,
     /// The text of each phrase module, by path.
     files: BTreeMap<PathBuf, String>,
     phrases: Vec<Phrase>,
@@ -163,24 +200,6 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// The phrase modules, the only files of a session.
-struct Files<'a>(&'a BTreeMap<PathBuf, String>);
-
-impl Host for Files<'_> {
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        (self.0.get(path))
-            .map(|text| text.clone().into_bytes())
-            .ok_or_else(|| ErrorKind::NotFound.into())
-    }
-
-    fn display(&self, path: &Path) -> String {
-        path.strip_prefix(ROOT)
-            .unwrap_or(path)
-            .display()
-            .to_string()
     }
 }
 
@@ -204,6 +223,15 @@ impl Session {
             sources,
             cache: ModuleCache::default(),
             target: None,
+            external_host: None,
+            has_external_project: false,
+            project_roots: Vec::new(),
+            loaded_files: Vec::new(),
+            loaded_modules: BTreeMap::new(),
+            pinned_modules: BTreeMap::new(),
+            active_module: None,
+            focused_phrases: BTreeMap::new(),
+            last_failed_reload_fingerprint: None,
             files: BTreeMap::new(),
             phrases: Vec::new(),
             scope: Scope::default(),
@@ -280,7 +308,9 @@ impl Session {
         if let Some(mod_file) = undo.mod_file {
             self.module_layouts.remove(&mod_file);
         }
-        self.phrases.pop();
+        if let Some(popped) = self.phrases.pop() {
+            self.focused_phrases.remove(&popped.module);
+        }
         self.scope = undo.prev_scope;
         self.handled_effects.truncate(undo.prev_handled_len);
         self.provided_services.truncate(undo.prev_provided_len);
@@ -293,7 +323,7 @@ impl Session {
     pub fn enter(&mut self, input: &str) -> Result<Accepted<'_>, Vec<Diagnostic>> {
         let n = self.phrases.len() + 1;
         let module = format!("Repl.P{n}");
-        let path = PathBuf::from(format!("{ROOT}/Repl/P{n}.fl"));
+        let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("<repl:{n}>"), input);
         let parsed = parse_repl_phrase(input, file);
         if has_top_let_bang(&parsed.tree) {
@@ -320,7 +350,7 @@ impl Session {
             imports,
             own,
             brought,
-        } = Self::phrase_own(&parsed.tree, input, file, expression);
+        } = self.phrase_own(&parsed.tree, input, file, expression);
         let (layout, placed, mut compilation) =
             self.check_phrase(&module, &path, file, input, expression, &imports, &own)?;
         let value_type = if expression {
@@ -396,11 +426,10 @@ impl Session {
         imports: &[Import],
         own: &BTreeSet<Name>,
     ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope.imports(&earlier, own, &again)
+            self.scope_imports(own, &again)
         );
         let previous_it = self
             .scope
@@ -430,7 +459,7 @@ impl Session {
         Ok((layout, placed, compilation))
     }
 
-    fn phrase_own(tree: &Node, input: &str, file: FileId, expression: bool) -> PhraseOwn {
+    fn phrase_own(&self, tree: &Node, input: &str, file: FileId, expression: bool) -> PhraseOwn {
         let imports = if expression {
             Vec::new()
         } else {
@@ -444,8 +473,9 @@ impl Session {
             let defined = declarations(tree, input, file).into_iter();
             own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
             for import in &imports {
-                let exports = (builtins().iter())
-                    .find(|i| i.module == import.module)
+                let exports = self
+                    .loaded_module_interface(&import.module)
+                    .or_else(|| builtins().iter().find(|i| i.module == import.module))
                     .map_or(&[][..], |i| &i.exports[..]);
                 for (name, export) in imported(import, exports) {
                     own.insert(name.clone());

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use flick_backend::session::protocol::{
@@ -41,7 +41,7 @@ pub struct BackendReplEngine {
     pin: BackendPin,
     capability: SessionCapability,
     options: Vec<OptionValue>,
-    pub(super) session: Session,
+    pub(super) session: Arc<Mutex<Session>>,
     pub(super) print_options: PrintOptions,
     pub(super) max_value_bytes: usize,
     pub(super) prior_phrases: Vec<PriorPhrase>,
@@ -181,7 +181,7 @@ impl BackendReplEngine {
             pin,
             capability,
             options,
-            session,
+            session: Arc::new(Mutex::new(session)),
             print_options,
             max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
             prior_phrases: Vec::new(),
@@ -225,9 +225,13 @@ impl BackendReplEngine {
         self.session_dir.path()
     }
 
+    pub(super) fn session_lock(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().expect("REPL session lock poisoned")
+    }
+
     #[cfg(all(test, feature = "lua-repl-tests"))]
     pub fn add_session_file(&mut self, rel_path: &str, text: impl Into<String>) {
-        self.session.add_file(rel_path, text);
+        self.session_lock().add_file(rel_path, text);
     }
 
     #[cfg(test)]
@@ -239,13 +243,10 @@ impl BackendReplEngine {
     }
 
     pub(super) fn diag_error(&self, diagnostics: &[Diagnostic]) -> EngineResponse {
+        let session = self.session_lock();
         EngineResponse::Error {
             stdout: String::new(),
-            message: vm_errors::render_diagnostics(
-                &self.session,
-                diagnostics,
-                self.print_options.color,
-            ),
+            message: vm_errors::render_diagnostics(&session, diagnostics, self.print_options.color),
         }
     }
 
@@ -274,7 +275,7 @@ impl BackendReplEngine {
     }
 
     fn rollback_error(&mut self, message: String) -> EngineResponse {
-        self.session.rollback_last();
+        self.session_lock().rollback_last();
         EngineResponse::Error {
             stdout: String::new(),
             message,
@@ -341,19 +342,22 @@ impl BackendReplEngine {
         } else {
             Vec::new()
         };
-        let prepared = build_phrase_program(
-            self.session.sources(),
-            &exec.compilation,
-            &exec.module,
-            phrase_id,
-            exec.user_input,
-            if is_replay {
-                &empty
-            } else {
-                &self.emitted_builtins
-            },
-            &extra_own,
-        );
+        let prepared = {
+            let session = self.session_lock();
+            build_phrase_program(
+                session.sources(),
+                &exec.compilation,
+                &exec.module,
+                phrase_id,
+                exec.user_input,
+                if is_replay {
+                    &empty
+                } else {
+                    &self.emitted_builtins
+                },
+                &extra_own,
+            )
+        };
         let own_modules = if is_replay {
             exec.compilation
                 .modules
@@ -497,15 +501,15 @@ impl BackendReplEngine {
                         rendered,
                         error_type,
                     } => {
-                        self.session.rollback_last();
+                        self.session_lock().rollback_last();
                         typed_error_response(stdout, rendered, error_type, exec.err_type.as_ref())
                     }
                     EvalResult::UnhandledEffect { effect, op } => {
-                        self.session.rollback_last();
+                        self.session_lock().rollback_last();
                         unhandled_effect_response(stdout, &effect, &op)
                     }
                     EvalResult::Fault { message } => {
-                        self.session.rollback_last();
+                        self.session_lock().rollback_last();
                         EngineResponse::Error {
                             stdout,
                             message: format_fault_message(message),
@@ -521,7 +525,7 @@ impl BackendReplEngine {
             } => {
                 self.last_interrupt_finalized = Some(finalized);
                 self.last_killed_after_grace = killed_after_grace;
-                self.session.rollback_last();
+                self.session_lock().rollback_last();
                 if killed_after_grace {
                     self.runner = None;
                 }

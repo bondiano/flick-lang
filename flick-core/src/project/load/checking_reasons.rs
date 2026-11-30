@@ -154,8 +154,8 @@ impl Checking<'_> {
                 .iter()
                 .chain(&loaded.syntax.inline_imports)
                 .map(|i| {
-                    // a test companion reads all its module declares
-                    let private = companion_of(&loaded.name) == Some(i.module.as_str());
+                    // a test companion or focused REPL phrase reads all its module declares
+                    let private = self.sees_private_of(&loaded.name, i.module.as_str());
                     let interface =
                         if private || self
                             .raw_interface(interfaces, &i.module)

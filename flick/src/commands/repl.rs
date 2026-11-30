@@ -18,6 +18,8 @@ use crate::args::{Color, GlobalArguments, ReplArguments};
 use crate::repl::LoopOptions;
 use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
 use crate::repl::output::current_terminal_width;
+#[cfg(feature = "vm")]
+use crate::repl::vm_project::ProjectContext;
 use crate::repl::{self};
 use crate::report;
 use crate::vm;
@@ -89,6 +91,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         let interactive_opts = repl::editor::InteractiveOptions {
             project_root,
             color,
+            watch: options.watch,
         };
         return match repl::editor::run_interactive_loop(
             &mut engine,
@@ -152,9 +155,15 @@ fn start_vm_engine(
                 return Err(report::exit_code(&diagnostics));
             }
         }
-        Ok(SwitchingReplEngine::new_vm(
+        let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let project_context = ProjectContext {
+            start_dir,
+            explicit_project: global.project.as_deref().map(PathBuf::from),
+        };
+        Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
             Box::new(resolve_cli_backend),
+            project_context,
         ))
     }
 }

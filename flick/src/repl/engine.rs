@@ -3,15 +3,55 @@
 //! Keeps the line loop and session commands independent of any execution
 //! backend so VM and future JS/Lua/Go engines plug in behind one trait.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, PrintableValue, SearchLimit};
+use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit};
 
 use super::compare::ComparePlan;
-use super::config::ReplayEffectsPolicy;
+use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::view::{CodeViewKind, CodeViewOptions};
+
+/// Thread-safe handle querying live-session completions while the interactive
+/// editor is waiting for input.
+pub type CompletionHandle = Arc<dyn Fn(&str, u32, bool) -> Vec<ReplCompletion> + Send + Sync>;
+
+/// Thread-safe handle triggering `:reload` from a background `--watch` thread.
+pub type WatchReloadHandle = Arc<dyn Fn(ReloadMode) -> ReloadOutcome + Send + Sync>;
+
+/// Mode for [`ReplEngine::reload`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadMode {
+    /// Re-check changed modules and hot-swap compatible definitions in place.
+    HotSwap,
+    /// Perform a full reload, replaying accepted declarations and handlers.
+    ForceFull,
+}
+
+/// Structured outcome of [`ReplEngine::reload`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(feature = "vm"), allow(dead_code))]
+pub enum ReloadOutcome {
+    /// No tracked project or `:load`ed file changed.
+    Unchanged,
+    /// Compatible changes were hot-swapped into the live session.
+    HotSwapped { summary: String },
+    /// A full reload completed and replayed session declarations.
+    FullReloaded {
+        summary: String,
+        notices: Vec<String>,
+    },
+    /// At least one definition changed incompatibly; old definitions remain
+    /// active until the user confirms a full reload.
+    NeedsConfirmation { report: String },
+    /// Compilation or reload error; previous loaded version remains active.
+    Error {
+        message: String,
+        already_reported: bool,
+    },
+}
 
 /// Wall-clock timing breakdown reported for the most recent evaluated phrase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -128,6 +168,15 @@ pub trait ReplEngine {
     /// Updates the policy for re-executing non-serializable `let!` effects on replay backends.
     fn set_replay_effects(&mut self, _policy: ReplayEffectsPolicy) {}
 
+    /// Updates plain-redefinition mode (`shadow` vs `hotswap`).
+    fn set_redef_mode(&mut self, _mode: RedefMode) {}
+
+    /// Returns the currently active plain-redefinition mode.
+    #[allow(dead_code)]
+    fn redef_mode(&self) -> RedefMode {
+        RedefMode::Shadow
+    }
+
     /// Notices emitted before/for the most recent phrase (e.g. non-data `let!` replay notices).
     fn replay_notices(&self) -> &[String] {
         &[]
@@ -175,6 +224,80 @@ pub trait ReplEngine {
             stdout: String::new(),
             message: "`:compare` is not supported by this REPL host".to_owned(),
         }
+    }
+
+    /// Completes a pending REPL input at UTF-8 byte offset `at` against the live session.
+    #[cfg_attr(not(feature = "vm"), allow(dead_code))]
+    fn complete(&self, _input: &str, _at: u32, _dotted: bool) -> Vec<ReplCompletion> {
+        Vec::new()
+    }
+
+    /// Returns a thread-safe handle for querying live-session completions while
+    /// the interactive editor is reading the next line.
+    fn completion_handle(&self) -> Option<CompletionHandle> {
+        None
+    }
+
+    /// Checks and loads a `.fl` file into the live session (`:load <file>`).
+    fn load_file(&mut self, path: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("`:load {path}` is not supported by this REPL engine"),
+        }
+    }
+
+    /// Re-checks changed project/`:load`ed modules and hot-swaps compatible
+    /// definitions (`:reload` / `:reload!` / `--watch`).
+    fn reload(&mut self, _mode: ReloadMode) -> ReloadOutcome {
+        ReloadOutcome::Error {
+            message: "`:reload` is not supported by this REPL engine".to_owned(),
+            already_reported: false,
+        }
+    }
+
+    /// Focuses a loaded module's scope including non-exported names (`:module <M>`),
+    /// or clears focus when `module` is empty, `"-"`, or `"Repl"`.
+    fn set_module(&mut self, module: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("`:module {module}` is not supported by this REPL engine"),
+        }
+    }
+
+    /// Returns the currently focused `:module <M>` name, if any.
+    fn active_module(&self) -> Option<String> {
+        None
+    }
+
+    /// Returns file paths currently tracked by this session (for `--watch`).
+    fn tracked_watch_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Returns a thread-safe handle for triggering background `--watch` reloads.
+    fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
+        None
+    }
+
+    /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
+    fn redef(&mut self, decl: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("`:redef {decl}` is not supported by this REPL engine"),
+        }
+    }
+
+    /// Migrates a live state cell atomically (`:migrate <cell> <fn>`).
+    fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("`:migrate {cell} {expr}` is not supported by this REPL engine"),
+        }
+    }
+
+    /// Optional one-line startup banner or warning produced when auto-loading a project.
+    fn take_startup_notice(&mut self) -> Option<String> {
+        None
     }
 
     /// Stops any running background jobs and verifies clean teardown.

@@ -4,12 +4,13 @@
 //! all earlier session phrases without mutating session state, scope, or the
 //! shared module cache.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::analysis::inspect_task;
 use super::let_bang::{has_top_let_bang, is_internal_binding};
+use super::project_load::SessionHost;
 use super::render::{Layout, Space, starts_declaration};
-use super::{Files, PhraseOwn, ROOT, Session};
+use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Namespace;
 use crate::project::{Compilation, ModuleCache, TargetOverride, compile_for, compile_with};
@@ -52,7 +53,7 @@ impl Session {
         target_override: Option<&TargetOverride>,
     ) -> Result<CheckedView, Vec<Diagnostic>> {
         let qid = self.next_query_id();
-        let path = PathBuf::from(format!("{ROOT}/Repl/View.fl"));
+        let path = self.repl_module_path(VIEW_MODULE);
         let file = self.sources.add(format!("<repl:view:{qid}>"), input);
         let parsed = parse_repl_phrase(input, file);
         if has_top_let_bang(&parsed.tree) {
@@ -62,13 +63,11 @@ impl Session {
             )]);
         }
         let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
-        let PhraseOwn { imports, own, .. } =
-            Self::phrase_own(&parsed.tree, input, file, expression);
-        let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
+        let PhraseOwn { imports, own, .. } = self.phrase_own(&parsed.tree, input, file, expression);
         let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {VIEW_MODULE} exposing (..)\n{}",
-            self.scope.imports(&earlier, &own, &again)
+            self.scope_imports(&own, &again)
         );
         let previous_it = self
             .scope
@@ -146,10 +145,34 @@ impl Session {
         cache: &mut ModuleCache,
     ) -> (Vec<Diagnostic>, Compilation) {
         self.files.insert(path.to_owned(), text.to_owned());
-        let roots = [path.to_owned()];
-        let host = Files(&self.files);
-        let effective_target = target_override.or(self.target.as_ref());
-        let (diagnostics, compilation, _) = if let Some(target) = effective_target {
+        let mut roots = vec![path.to_owned()];
+        for extra in self.tracked_roots() {
+            if !roots.contains(&extra) {
+                roots.push(extra);
+            }
+        }
+        let host = SessionHost {
+            files: &self.files,
+            pinned: Some(&self.pinned_modules),
+            source_root: self.project.source_root(),
+            external: self.external_host.as_deref(),
+        };
+        let effective_owned = match target_override {
+            Some(ov) => {
+                let mut cloned = ov.clone();
+                if cloned.repl_private_access.is_empty() {
+                    cloned.repl_private_access.clone_from(&self.focused_phrases);
+                    if let Some(focus) = &self.active_module {
+                        cloned
+                            .repl_private_access
+                            .insert(VIEW_MODULE.to_owned(), focus.clone());
+                    }
+                }
+                Some(cloned)
+            }
+            None => self.effective_target(Some(VIEW_MODULE)),
+        };
+        let (diagnostics, compilation, _) = if let Some(target) = effective_owned.as_ref() {
             compile_for(
                 &host,
                 &mut self.sources,

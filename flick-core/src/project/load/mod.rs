@@ -191,6 +191,9 @@ struct Loader<'a> {
     /// What a test companion sees of its module, by the module's name: all
     /// it declares. Only a run that loads the companion makes one.
     privates: BTreeMap<String, Interface>,
+    /// Per-REPL-module private-view grants (`repl_module -> focused_module`)
+    /// for `:module <M>` exploration.
+    repl_private_access: BTreeMap<String, String>,
     /// Whether this run verifies contracts (`Mode::Prove`).
     prove_contracts: bool,
     /// Normalized root paths selected for this run (used to narrow contract
@@ -331,6 +334,7 @@ fn run_in(
         plugin_metadata: HashMap::new(),
         plugin_attributes: Arc::from([]),
         privates: BTreeMap::new(),
+        repl_private_access: target_override.map_or_default(|o| o.repl_private_access.clone()),
         prove_contracts: mode == Mode::Prove,
         selected_roots: HashSet::new(),
         all_contracted: HashSet::new(),

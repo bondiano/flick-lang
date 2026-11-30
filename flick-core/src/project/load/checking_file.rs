@@ -110,6 +110,7 @@ fn check_file_with(
         watched: &watched,
         plugin_attributes: &plugin_attributes,
         privates: &BTreeMap::new(),
+        repl_private_access: &BTreeMap::new(),
     };
     let builtin = |name: &str| {
         types::builtins()

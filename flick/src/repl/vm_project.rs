@@ -1,0 +1,342 @@
+//! Project auto-loading, `:load <file>`, and `:module <M>` on [`VmReplEngine`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use flick_core::iface::Namespace;
+use flick_core::ir::ItemKind;
+use flick_core::ir::memory::Name as MemoryName;
+use flick_core::project::{self, Compilation, Compiled, Project, normalize};
+use flick_core::repl::{PrintOptions, Session, render_diagnostics};
+use flick_core::source::SourceMap;
+use flick_vm::session::{EvalOutcome, VmSession};
+
+use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
+use super::output::accelerate_list_range;
+use super::vm_engine::VmReplEngine;
+use super::vm_errors;
+use crate::sources::{self, FsHost};
+use crate::vm::lower;
+
+/// Project discovery parameters captured when launching a VM REPL session.
+#[derive(Debug, Clone)]
+pub struct ProjectContext {
+    /// Working directory for discovering `flick.toml` and resolving relative `:load` paths.
+    pub start_dir: PathBuf,
+    /// Optional explicit `--project <path>` override.
+    pub explicit_project: Option<PathBuf>,
+}
+
+impl Default for ProjectContext {
+    fn default() -> Self {
+        Self {
+            start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            explicit_project: None,
+        }
+    }
+}
+
+/// Project, reload, and `let!` replay state owned by [`VmReplEngine`].
+#[derive(Default)]
+pub(super) struct VmProjectState {
+    pub(super) context: Option<ProjectContext>,
+    pub(super) replay_effects: ReplayEffectsPolicy,
+    pub(super) redef_mode: RedefMode,
+    pub(super) replay_notices: Vec<String>,
+    pub(super) startup_notice: Option<String>,
+    pub(super) startup_error: Option<String>,
+    pub(super) loaded_files: Vec<PathBuf>,
+    pub(super) let_bang_sources: BTreeMap<String, String>,
+}
+
+impl VmReplEngine {
+    /// Creates a VM REPL engine rooted in `context`, automatically discovering
+    /// and loading a Flick project if one exists at or above `context.start_dir`
+    /// (or at `context.explicit_project`). Outside a project, starts an empty
+    /// session with std ready for `:load <file>`.
+    pub fn with_project(print_options: PrintOptions, context: ProjectContext) -> Self {
+        let mut engine = Self::with_print_options(print_options);
+        let host = FsHost::without_backends_in(context.start_dir.clone());
+        let mut sources = SourceMap::default();
+        let discovered = project::discover(
+            &host,
+            &mut sources,
+            &context.start_dir,
+            context.explicit_project.as_deref(),
+        );
+        engine.project_state.context = Some(context);
+        match discovered {
+            Ok(Some(project)) => {
+                let roots = discover_project_roots(&project);
+                let host_arc = Arc::new(host);
+                engine.session = Session::with_project(project, sources, host_arc, "vm");
+                match engine.session.load_project_files(&roots) {
+                    Ok(loaded) => {
+                        if let Err(err) =
+                            load_compilation_into_vm(&mut engine.vm, &loaded.compilation, None)
+                        {
+                            engine.project_state.startup_error = Some(err.clone());
+                            engine.project_state.startup_notice = Some(format!(
+                                "warning: failed to initialize project in VM: {err}"
+                            ));
+                        } else if !loaded.module_names.is_empty() {
+                            engine.project_state.startup_notice = Some(format!(
+                                "loaded {} project module(s): {}",
+                                loaded.module_names.len(),
+                                format_module_list(&loaded.module_names)
+                            ));
+                        }
+                    }
+                    Err(diagnostics) => {
+                        let rendered = vm_errors::render_diagnostics(
+                            &engine.session,
+                            &diagnostics,
+                            print_options.color,
+                        );
+                        engine.project_state.startup_error = Some(rendered.clone());
+                        engine.project_state.startup_notice = Some(rendered);
+                    }
+                }
+            }
+            Ok(None) => {
+                engine.session = Session::with_host(Arc::new(host), "vm");
+            }
+            Err(diagnostic) => {
+                let rendered = render_diagnostics(&sources, &[diagnostic], print_options.color);
+                engine.project_state.startup_error = Some(rendered.clone());
+                engine.project_state.startup_notice = Some(rendered);
+                engine.session = Session::with_host(Arc::new(host), "vm");
+            }
+        }
+        engine
+    }
+
+    pub(super) fn load_file_impl(&mut self, raw_path: &str) -> EngineResponse {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: "usage: :load <file.fl>".to_owned(),
+            };
+        }
+        let resolved = self.resolve_load_path(trimmed);
+        if self.session.tracked_file_paths().contains(&resolved) {
+            return match self.reload_impl(ReloadMode::HotSwap) {
+                ReloadOutcome::Unchanged => EngineResponse::Output {
+                    stdout: String::new(),
+                    result: Some(format!("`{trimmed}` is already up to date")),
+                },
+                ReloadOutcome::HotSwapped { summary }
+                | ReloadOutcome::FullReloaded { summary, .. } => EngineResponse::Output {
+                    stdout: String::new(),
+                    result: Some(summary),
+                },
+                ReloadOutcome::NeedsConfirmation { report } => EngineResponse::Error {
+                    stdout: String::new(),
+                    message: format!("{report}\nRun `:reload!` to confirm a full reload."),
+                },
+                ReloadOutcome::Error { message, .. } => EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                },
+            };
+        }
+        match self.session.load_file(&resolved) {
+            Ok(loaded) => {
+                let target_set: BTreeSet<&str> = [loaded.module.as_str()].into_iter().collect();
+                if let Err(err) =
+                    load_compilation_into_vm(&mut self.vm, &loaded.compilation, Some(&target_set))
+                {
+                    return EngineResponse::Error {
+                        stdout: String::new(),
+                        message: format!("failed to load `{}` into VM: {err}", loaded.module),
+                    };
+                }
+                if !self.project_state.loaded_files.contains(&loaded.path) {
+                    self.project_state.loaded_files.push(loaded.path.clone());
+                }
+                EngineResponse::Output {
+                    stdout: String::new(),
+                    result: Some(format!("loaded {}", loaded.module)),
+                }
+            }
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: vm_errors::render_diagnostics(
+                    &self.session,
+                    &diagnostics,
+                    self.print_options.color,
+                ),
+            },
+        }
+    }
+
+    pub(super) fn set_module_impl(&mut self, module: &str) -> EngineResponse {
+        let arg = module.trim();
+        if arg.is_empty() {
+            return EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(
+                    self.session
+                        .active_module()
+                        .map_or_else(|| "Repl (no module focused)".to_owned(), str::to_owned),
+                ),
+            };
+        }
+        match self.session.set_active_module(Some(arg)) {
+            Ok(Some(focused)) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(format!(
+                    "focused module {focused} (private names in scope, read-only)"
+                )),
+            },
+            Ok(None) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some("returned to Repl scope".to_owned()),
+            },
+            Err(message) => EngineResponse::Error {
+                stdout: String::new(),
+                message,
+            },
+        }
+    }
+
+    fn resolve_load_path(&self, raw: &str) -> PathBuf {
+        let p = Path::new(raw);
+        if p.is_absolute() {
+            return normalize(p);
+        }
+        let base = self
+            .project_state
+            .context
+            .as_ref()
+            .map_or_else(|| Path::new("."), |c| c.start_dir.as_path());
+        normalize(&base.join(p))
+    }
+}
+
+/// Discovers all non-companion `.fl` source files under `project.source_root()`.
+pub fn discover_project_roots(project: &Project) -> Vec<PathBuf> {
+    let source_root = project.source_root();
+    if !source_root.is_dir() {
+        return Vec::new();
+    }
+    let skip = sources::skip_dirs(Some(project));
+    let mut found = Vec::new();
+    sources::source_files_skipping(&source_root.to_string_lossy(), &skip, &mut found);
+    let mut paths: Vec<PathBuf> = found
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("fl"))
+        })
+        .map(|p| normalize(&p))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+pub(super) fn collect_compilation_value_entries(
+    compilation: &Compilation,
+    filter_modules: Option<&BTreeSet<&str>>,
+) -> Vec<MemoryName> {
+    let mut entries = Vec::new();
+    for m in &compilation.modules {
+        if m.name.starts_with("Repl.") || m.test || m.interface.parameterized.is_some() {
+            continue;
+        }
+        if let Some(filter) = filter_modules
+            && !filter.contains(m.name.as_str())
+        {
+            continue;
+        }
+        for item in &m.ir.items {
+            match &item.kind {
+                ItemKind::Value { name, .. } => {
+                    entries.push(MemoryName::new(&m.name, name));
+                }
+                ItemKind::Destructure { pattern, .. } => {
+                    let mut binders = Vec::new();
+                    pattern.binders(&mut binders);
+                    for binder in binders {
+                        entries.push(MemoryName::new(&m.name, binder));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    entries
+}
+
+pub(super) fn load_compilation_into_vm(
+    vm: &mut VmSession,
+    compilation: &Compilation,
+    filter_modules: Option<&BTreeSet<&str>>,
+) -> Result<(), String> {
+    let entries = collect_compilation_value_entries(compilation, filter_modules);
+    for m in &compilation.modules {
+        if m.name.starts_with("Repl.") || m.test {
+            continue;
+        }
+        if let Some(filter) = filter_modules
+            && !filter.contains(m.name.as_str())
+        {
+            continue;
+        }
+        register_compiled_module_types(vm, m);
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut lowered = lower::lower(compilation, &entries, false)
+        .map_err(|err| format!("VM lowering failed: {err}"))?;
+    accelerate_list_range(&mut lowered.program);
+    let present: Vec<MemoryName> = entries
+        .into_iter()
+        .filter(|e| lowered.program.globals.iter().any(|g| &g.name == e))
+        .collect();
+    let outcome = vm.eval_declarations(
+        &lowered.program,
+        "<project>",
+        &present,
+        lowered.root.as_ref(),
+        None,
+    );
+    match outcome {
+        EvalOutcome::Declaration { .. } => Ok(()),
+        other => Err(format!("project initialization failed: {other:?}")),
+    }
+}
+
+fn register_compiled_module_types(vm: &mut VmSession, compiled: &Compiled) {
+    let mut view = compiled.interface.clone();
+    for export in &compiled.declarations.exports {
+        if !view.exports.iter().any(|e| e.entity == export.entity) {
+            view.exports.push(export.clone());
+        }
+        if export.entity.namespace == Namespace::Value
+            && let Some(scheme) = &export.scheme
+        {
+            vm.register_binding_scheme(
+                MemoryName::new(&compiled.name, &export.entity.name),
+                scheme.clone(),
+            );
+        }
+    }
+    view.hidden.clear();
+    vm.register_module_interface(view);
+}
+
+pub(super) fn format_module_list(names: &[String]) -> String {
+    if names.len() <= 5 {
+        names.join(", ")
+    } else {
+        format!("{}, +{} more", names[..5].join(", "), names.len() - 5)
+    }
+}

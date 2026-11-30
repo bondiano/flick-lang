@@ -67,6 +67,8 @@ impl JobTable {
     pub(super) fn kill_all(&mut self) -> Result<(), String> {
         Ok(())
     }
+
+    pub(super) fn notify_swap(&self, _program: &Program, _swapped: &[Name]) {}
 }
 
 impl VmSession {

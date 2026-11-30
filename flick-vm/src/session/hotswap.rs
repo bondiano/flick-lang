@@ -45,6 +45,12 @@ impl VmSession {
         self.binding_schemes.insert(name, scheme);
     }
 
+    /// Returns whether top-level global `name` is currently loaded in this session.
+    #[must_use]
+    pub fn has_global(&self, name: &Name) -> bool {
+        self.program.has_global(name)
+    }
+
     /// Returns the known Flick type scheme for `name` (either explicitly
     /// registered or exported by its loaded module [`Interface`]).
     #[must_use]
@@ -232,6 +238,7 @@ impl VmSession {
         let invalidated_bindings = if root_changed.is_empty() {
             Vec::new()
         } else {
+            self.jobs.notify_swap(self.program.program(), &root_changed);
             let mut affected: BTreeSet<Name> = root_changed.iter().cloned().collect();
             affected.extend(self.program.reverse_binding_dependents(&root_changed));
             let affected_vec: Vec<Name> = affected.into_iter().collect();

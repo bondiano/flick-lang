@@ -9,21 +9,24 @@ use std::borrow::Cow;
 use std::io::{self, BufRead, Write};
 use std::mem;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reedline::{
-    Color, DefaultHinter, EditCommand, EditMode, Emacs, EventStatus, KeyCode, KeyModifiers,
-    Keybindings, Prompt, PromptEditMode, PromptHistorySearch, PromptHistorySearchStatus,
-    PromptViMode, Reedline, ReedlineEvent, ReedlineRawEvent, Signal, ValidationResult, Vi,
-    default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
-    default_vi_visual_keybindings,
+    Color, DefaultHinter, EditCommand, EditMode, Emacs, EventStatus, ExternalPrinter, KeyCode,
+    KeyModifiers, Keybindings, Prompt, PromptEditMode, PromptHistorySearch,
+    PromptHistorySearchStatus, PromptViMode, Reedline, ReedlineEvent, ReedlineRawEvent, Signal,
+    ValidationResult, Vi, default_emacs_keybindings, default_vi_insert_keybindings,
+    default_vi_normal_keybindings, default_vi_visual_keybindings,
 };
 
-use super::config::EditModeKind;
-use super::engine::ReplEngine;
+use super::completer::{COMPLETION_MENU_NAME, FlickCompleter, build_completion_menu};
+use super::config::{EditModeKind, RedefMode};
+use super::engine::{CompletionHandle, ReplEngine};
 use super::highlighter::{EditorSnapshot, FlickHighlighter};
 use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
 use super::validator::{FlickValidator, continuation_indent, validate_phrase};
+use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
 use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
 
 /// Runtime options for an interactive reedline REPL session.
@@ -31,9 +34,14 @@ use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
 pub struct InteractiveOptions {
     pub project_root: Option<PathBuf>,
     pub color: bool,
+    pub watch: bool,
 }
 
 /// Runs the interactive TTY REPL loop using `reedline`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "interactive editor setup and event loop"
+)]
 pub fn run_interactive_loop<E, WOut, WErr>(
     engine: &mut E,
     stdout: &mut WOut,
@@ -60,14 +68,50 @@ where
         writeln!(stderr, "{warning}")?;
     }
 
+    if let Some(notice) = engine.take_startup_notice() {
+        writeln!(stderr, "{notice}")?;
+        stderr.flush()?;
+    }
+
     let snapshot: EditorSnapshot = Arc::new(Mutex::new((String::new(), 0)));
+    let session_epoch = Arc::new(AtomicU64::new(0));
+    let active_module = Arc::new(Mutex::new(engine.active_module()));
+    let redef_active = Arc::new(AtomicBool::new(
+        state.settings.redef_mode == RedefMode::Hotswap,
+    ));
+    let external_printer = options.watch.then(ExternalPrinter::<String>::default);
+    let watcher = if let (Some(printer), Some(reload_handle)) =
+        (external_printer.as_ref(), engine.watch_reload_handle())
+    {
+        let roots = build_watch_roots(
+            options.project_root.as_deref(),
+            engine.tracked_watch_paths(),
+        );
+        Some(ReplWatcher::spawn(
+            roots,
+            reload_handle,
+            Arc::clone(&session_epoch),
+            external_printer_sink(printer),
+        ))
+    } else {
+        None
+    };
+
     let mut editor = build_reedline(
         options.color,
         state.settings.config.edit_mode,
         hist,
         Arc::clone(&snapshot),
+        engine.completion_handle(),
+        options.project_root.clone(),
+        Arc::clone(&session_epoch),
+        external_printer,
     );
-    let prompt = FlickPrompt::new(options.color);
+    let prompt = FlickPrompt::with_slots(
+        options.color,
+        Arc::clone(&active_module),
+        Arc::clone(&redef_active),
+    );
     let mut consecutive_ctrl_c: u8 = 0;
 
     loop {
@@ -78,7 +122,7 @@ where
         match editor.read_line(&prompt) {
             Ok(Signal::Success(line)) => {
                 consecutive_ctrl_c = 0;
-                if !handle_line(
+                let keep_running = handle_line(
                     engine,
                     &line,
                     &mut editor,
@@ -87,7 +131,22 @@ where
                     stdout,
                     stderr,
                     interrupt,
-                )? {
+                )?;
+                if let Ok(mut slot) = active_module.lock() {
+                    *slot = engine.active_module();
+                }
+                redef_active.store(
+                    state.settings.redef_mode == RedefMode::Hotswap,
+                    Ordering::Release,
+                );
+                if let Some(watcher) = watcher.as_ref() {
+                    watcher.set_paths(build_watch_roots(
+                        options.project_root.as_deref(),
+                        engine.tracked_watch_paths(),
+                    ));
+                }
+                session_epoch.fetch_add(1, Ordering::Release);
+                if !keep_running {
                     break;
                 }
             }
@@ -116,26 +175,41 @@ where
     Ok(())
 }
 
+#[expect(clippy::too_many_arguments, reason = "reedline editor wiring")]
 fn build_reedline(
     color: bool,
     mode: EditModeKind,
     hist: ReplHistory,
     snapshot: EditorSnapshot,
+    completion_handle: Option<CompletionHandle>,
+    project_root: Option<PathBuf>,
+    session_epoch: Arc<AtomicU64>,
+    external_printer: Option<ExternalPrinter<String>>,
 ) -> Reedline {
     let highlighter = FlickHighlighter::new(color, Arc::clone(&snapshot));
     let edit_mode = build_edit_mode(mode, snapshot);
+    let completer = FlickCompleter::new(completion_handle, project_root, session_epoch);
+    let completion_menu = build_completion_menu(color);
     let hinter = if color {
         DefaultHinter::default().with_style(Color::DarkGray.italic())
     } else {
         DefaultHinter::default()
     };
-    Reedline::create()
+    let mut line_editor = Reedline::create()
         .with_ansi_colors(color)
         .with_highlighter(Box::new(highlighter))
         .with_validator(Box::new(FlickValidator))
+        .with_completer(Box::new(completer))
+        .with_menu(completion_menu)
+        .with_partial_completions(true)
+        .with_quick_completions(false)
         .with_history(Box::new(hist))
         .with_hinter(Box::new(hinter))
-        .with_edit_mode(Box::new(edit_mode))
+        .with_edit_mode(Box::new(edit_mode));
+    if let Some(printer) = external_printer {
+        line_editor = line_editor.with_external_printer(printer);
+    }
+    line_editor
 }
 
 #[expect(
@@ -247,20 +321,42 @@ pub(crate) fn read_paste_lines<R: BufRead, WErr: Write>(
     Ok(Some(block))
 }
 
-/// Prompt rendering `flick> `, continuation `.. `, and Vi mode indicators.
+/// Prompt rendering `flick> ` (or `flick[Mod]> `, `flick[redef]> `), continuation `.. `, and Vi indicators.
 pub struct FlickPrompt {
     color: bool,
+    active_module: Arc<Mutex<Option<String>>>,
+    redef_active: Arc<AtomicBool>,
 }
 
 impl FlickPrompt {
-    pub const fn new(color: bool) -> Self {
-        Self { color }
+    #[cfg(test)]
+    pub fn with_module_slot(color: bool, active_module: Arc<Mutex<Option<String>>>) -> Self {
+        Self::with_slots(color, active_module, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn with_slots(
+        color: bool,
+        active_module: Arc<Mutex<Option<String>>>,
+        redef_active: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            color,
+            active_module,
+            redef_active,
+        }
     }
 }
 
 impl Prompt for FlickPrompt {
     fn render_prompt_left(&self) -> Cow<'_, str> {
-        Cow::Borrowed("flick")
+        let redef = self.redef_active.load(Ordering::Acquire);
+        let module = self.active_module.lock().ok().and_then(|g| g.clone());
+        match (module, redef) {
+            (Some(m), true) => Cow::Owned(format!("flick[{m}|redef]")),
+            (Some(m), false) => Cow::Owned(format!("flick[{m}]")),
+            (None, true) => Cow::Borrowed("flick[redef]"),
+            (None, false) => Cow::Borrowed("flick"),
+        }
     }
 
     fn render_prompt_right(&self) -> Cow<'_, str> {
@@ -331,6 +427,7 @@ pub fn build_edit_mode(kind: EditModeKind, snapshot: EditorSnapshot) -> FlickEdi
         EditModeKind::Emacs => {
             let mut kb = default_emacs_keybindings();
             configure_submit_bindings(&mut kb);
+            configure_completion_bindings(&mut kb);
             Box::new(Emacs::new(kb))
         }
         EditModeKind::Vi => {
@@ -338,6 +435,7 @@ pub fn build_edit_mode(kind: EditModeKind, snapshot: EditorSnapshot) -> FlickEdi
             let mut normal = default_vi_normal_keybindings();
             let visual = default_vi_visual_keybindings();
             configure_submit_bindings(&mut insert);
+            configure_completion_bindings(&mut insert);
             configure_submit_bindings(&mut normal);
             Box::new(Vi::new(insert, normal, visual))
         }
@@ -355,6 +453,27 @@ fn configure_submit_bindings(kb: &mut Keybindings) {
         KeyModifiers::SHIFT,
         KeyCode::Enter,
         ReedlineEvent::Edit(vec![EditCommand::InsertNewline]),
+    );
+}
+
+pub(super) fn configure_completion_bindings(kb: &mut Keybindings) {
+    kb.add_binding(
+        KeyModifiers::NONE,
+        KeyCode::Tab,
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::Menu(COMPLETION_MENU_NAME.to_owned()),
+            ReedlineEvent::MenuNext,
+        ]),
+    );
+    kb.add_binding(
+        KeyModifiers::SHIFT,
+        KeyCode::BackTab,
+        ReedlineEvent::MenuPrevious,
+    );
+    kb.add_binding(
+        KeyModifiers::NONE,
+        KeyCode::BackTab,
+        ReedlineEvent::MenuPrevious,
     );
 }
 
@@ -415,82 +534,5 @@ impl EditMode for FlickEditMode {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
-
-    use reedline::{
-        EditCommand, EditMode, KeyCode, KeyModifiers, Prompt, PromptEditMode, PromptViMode,
-        ReedlineEvent, default_emacs_keybindings, default_vi_insert_keybindings,
-        default_vi_normal_keybindings,
-    };
-
-    use super::{FlickPrompt, build_edit_mode, configure_submit_bindings, read_paste_lines};
-    use crate::repl::config::EditModeKind;
-
-    #[test]
-    fn prompt_renders_emacs_and_vi_indicators() {
-        let prompt = FlickPrompt::new(false);
-        assert_eq!(prompt.render_prompt_left(), "flick");
-        assert_eq!(prompt.render_prompt_indicator(PromptEditMode::Emacs), "> ");
-        assert_eq!(
-            prompt.render_prompt_indicator(PromptEditMode::Vi(PromptViMode::Insert)),
-            "[I]> "
-        );
-        assert_eq!(
-            prompt.render_prompt_indicator(PromptEditMode::Vi(PromptViMode::Normal)),
-            "[N]> "
-        );
-        assert_eq!(prompt.render_prompt_multiline_indicator(), ".. ");
-    }
-
-    #[test]
-    fn keybindings_bind_alt_enter_submit_and_multiline_navigation() {
-        for mut kb in [
-            default_emacs_keybindings(),
-            default_vi_insert_keybindings(),
-            default_vi_normal_keybindings(),
-        ] {
-            configure_submit_bindings(&mut kb);
-            assert_eq!(
-                kb.find_binding(KeyModifiers::ALT, KeyCode::Enter),
-                Some(ReedlineEvent::Submit)
-            );
-            assert_eq!(
-                kb.find_binding(KeyModifiers::SHIFT, KeyCode::Enter),
-                Some(ReedlineEvent::Edit(vec![EditCommand::InsertNewline]))
-            );
-            assert_eq!(
-                kb.find_binding(KeyModifiers::CONTROL, KeyCode::Char('r')),
-                Some(ReedlineEvent::SearchHistory)
-            );
-            assert_eq!(
-                kb.find_binding(KeyModifiers::NONE, KeyCode::Home),
-                Some(ReedlineEvent::Edit(vec![EditCommand::MoveToLineStart {
-                    select: false
-                }]))
-            );
-        }
-    }
-
-    #[test]
-    fn edit_mode_reports_emacs_and_vi_and_handles_paste_lines() {
-        let snap = Arc::new(Mutex::new((String::new(), 0)));
-        let emacs = build_edit_mode(EditModeKind::Emacs, Arc::clone(&snap));
-        assert_eq!(emacs.edit_mode(), PromptEditMode::Emacs);
-
-        let vi = build_edit_mode(EditModeKind::Vi, Arc::clone(&snap));
-        assert_eq!(vi.edit_mode(), PromptEditMode::Vi(PromptViMode::Insert));
-
-        let input = "type T = A | B\nlet x = 1\n:end\nignored\n";
-        let mut reader = Cursor::new(input.as_bytes());
-        let mut stderr = Vec::new();
-        let interrupt = Arc::new(AtomicBool::new(false));
-        let pasted = read_paste_lines(&mut reader, &mut stderr, &interrupt, false)
-            .expect("read paste")
-            .expect("not cancelled");
-        assert_eq!(pasted, "type T = A | B\nlet x = 1\n");
-        assert!(stderr.is_empty());
-    }
-}
+#[path = "editor_tests.rs"]
+mod tests;

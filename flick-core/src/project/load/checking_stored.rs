@@ -217,8 +217,8 @@ impl Checking<'_> {
         }
         key.add("modules", modules);
         for (n, import) in loaded.syntax.imports.iter().enumerate() {
-            // a test companion reads all its module declares
-            let digest = if companion_of(&loaded.name) == Some(import.module.as_str()) {
+            // a test companion or focused REPL phrase reads all its module declares
+            let digest = if self.sees_private_of(&loaded.name, import.module.as_str()) {
                 exported_digest(self.privates.get(&import.module)?)?
             } else {
                 self.import_digest(&import.module, digests)?

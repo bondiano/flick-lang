@@ -1,12 +1,11 @@
 //! Non-evaluating REPL inspection commands: `:t`, `:k`, `:i`, `:browse`, and `:doc`.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
+use super::Session;
 use super::let_bang::is_internal_binding;
 use super::render::{Layout, Space};
 use super::value::PrintOptions;
-use super::{ROOT, Session};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
@@ -56,7 +55,7 @@ impl Session {
         let trimmed = expr.trim();
         let q = self.next_query_id();
         let module = format!("Repl.Q{q}");
-        let path = PathBuf::from(format!("{ROOT}/Repl/Q{q}.fl"));
+        let path = self.repl_module_path(&module);
         let file = self.sources.add(format!("repl:type:{q}"), trimmed);
         if trimmed.is_empty() {
             return Err(vec![
@@ -103,7 +102,11 @@ impl Session {
         let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
         let parsed_head = parse(&head, head_file);
         let syntax = module_syntax(&parsed_head.tree, &head, head_file);
-        let imported = |name: &str| self.phrase_interface(name).cloned();
+        let imported = |name: &str| {
+            self.phrase_interface(name)
+                .or_else(|| self.loaded_module_interface(name))
+                .cloned()
+        };
         infer_type_kind(trimmed, file, &module, &syntax, &imported, builtins())
     }
 
@@ -200,6 +203,12 @@ impl Session {
     }
 
     pub(super) fn phrase_interface(&self, module: &str) -> Option<&Interface> {
+        if let Some(n) = phrase_number_of(module)
+            && let Some(phrase) = self.phrases.get(n.checked_sub(1)?)
+            && phrase.module == module
+        {
+            return Some(&phrase.interface);
+        }
         self.phrases
             .iter()
             .find(|p| p.module == module)
@@ -208,6 +217,12 @@ impl Session {
 
     pub(super) fn find_module_interface(&self, module: &str) -> Option<&Interface> {
         self.phrase_interface(module)
+            .or_else(|| {
+                self.extra_interfaces
+                    .iter()
+                    .find(|(iface, _)| iface.module == module)
+                    .map(|(iface, _)| iface)
+            })
             .or_else(|| builtins().iter().find(|i| i.module == module))
     }
 

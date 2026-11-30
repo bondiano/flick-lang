@@ -7,7 +7,13 @@ impl Loader<'_> {
     /// declares, once `output` checked it.
     fn keep_private_view(&mut self, i: usize, output: &Output) {
         let name = &self.modules[i].name;
-        if COMPANIONS && self.modules.iter().any(|m| companion_of(&m.name) == Some(name)) {
+        let is_repl_focus = self
+            .repl_private_access
+            .values()
+            .any(|focused| focused == name);
+        if is_repl_focus
+            || (COMPANIONS && self.modules.iter().any(|m| companion_of(&m.name) == Some(name)))
+        {
             let view = private_view(&output.exported, &output.declarations);
             self.privates.insert(name.clone(), view);
         }

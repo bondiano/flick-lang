@@ -103,6 +103,10 @@ pub struct ReplArguments {
     /// Continue evaluating remaining phrases after an error in non-interactive mode (still exits 1).
     #[arg(long = "keep-going")]
     pub keep_going: bool,
+
+    /// Watch project and loaded `.fl` files and hot-swap compatible edits automatically.
+    #[arg(long)]
+    pub watch: bool,
 }
 
 #[derive(Args)]
