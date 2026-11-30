@@ -15,6 +15,7 @@ mod jobs;
 #[path = "jobs_stub.rs"]
 mod jobs;
 mod let_bang;
+mod measure;
 mod migrate;
 pub(crate) mod program;
 mod program_swap;
@@ -32,6 +33,7 @@ use flick_core::ir::memory::{MemorySpan, Name};
 use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
+pub use crate::tier1::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
 pub use format::{extract_value, render_value};
 pub use hotswap_types::{
     ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest, RegionInvalidator,
@@ -39,6 +41,7 @@ pub use hotswap_types::{
     SwapDefinitionsRequest, SwapReport,
 };
 pub use jobs::{JobId, JobInfo, JobStatus, KillOutcome};
+pub use measure::{AllocReport, AllocStats, ProfileReport, TimeReport};
 pub use repl_step::ReplStepOutcome;
 pub use step::StepOutcome;
 
@@ -328,6 +331,26 @@ impl VmSession {
     /// Saves the entire live session into a binary-encodable [`VmImage`].
     pub fn save_image(&self, entry: Option<Name>) -> Result<VmImage, ImageError> {
         image::save_session_image(self, entry)
+    }
+
+    /// Saves the live session for REPL `:image save`, returning skipped host-resource
+    /// globals and their resource kinds so they reload as lost per `#1016`.
+    pub fn save_image_lossy(
+        &self,
+        entry: Option<Name>,
+    ) -> Result<(VmImage, BTreeMap<Name, String>), ImageError> {
+        image::save_session_image_lossy(self, entry)
+    }
+
+    #[doc(hidden)]
+    pub fn inject_host_handle_global_for_test(&mut self, module: &str, name: &str, tag: &str) {
+        let handle = self
+            .heap
+            .construct(tag, vec![Value::Int64(99)])
+            .expect("construct test host handle");
+        self.persistent
+            .globals
+            .insert(Name::new(module, name), handle);
     }
 
     /// Saves selected modules (or the whole session) into a [`VmImage`].

@@ -1,0 +1,409 @@
+//! Zero-cost-when-off tier-1 execution counters and deterministic instruction-interval
+//! stack profiler for REPL `:time` and `:profile` (`#1020`).
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::mem;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use flick_core::ir::memory::{CodeId, MemorySpan, Name};
+
+use crate::sandbox::verify_bytecode;
+use crate::tier0::{
+    Data, Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome,
+    SessionPersistentState, Value,
+};
+
+use super::machine::{End, Frame, GlobalState, Machine, RegVal};
+use super::machine_layers::{MemoRestore, Provider};
+use super::opcode::{Instr, Prepared};
+use super::session::load_persistent_into_machine;
+
+/// Default instruction-dispatch sampling interval for `:profile`.
+pub const DEFAULT_SAMPLE_INTERVAL: u64 = 64;
+
+/// VM dispatch, frame, and native-region entry counts collected during an
+/// instrumented tier-1 run (`:time`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tier1Metrics {
+    pub dispatches: u64,
+    pub frames: u64,
+    pub native_region_entries: u64,
+}
+
+/// Source-mapped identity of one profiled tier-1 bytecode function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileFrame {
+    pub code: usize,
+    pub ir_code: CodeId,
+    pub name: String,
+    pub span: Option<MemorySpan>,
+}
+
+/// Deterministic stack-sampling profile collected at a fixed instruction interval.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileData {
+    pub interval: u64,
+    pub total_dispatches: u64,
+    pub total_samples: u64,
+    /// `code -> (self_samples, total_samples)`.
+    pub by_code: BTreeMap<usize, (u64, u64)>,
+    /// Bottom-to-top frame `code` stacks mapped to sample counts (for folded output).
+    pub stacks: BTreeMap<Vec<usize>, u64>,
+    /// Resolved symbol name and representative source span for each sampled `code`.
+    pub frames: BTreeMap<usize, ProfileFrame>,
+}
+
+/// Active instrumentation state attached to [`Machine`] ONLY during
+/// `run_instrumented()` (`run_loop::<true>()`). Normal execution (`run_loop::<false>()`)
+/// never touches this struct.
+pub(super) struct Instrumentation {
+    pub(super) metrics: Tier1Metrics,
+    sample_interval: Option<u64>,
+    next_sample: u64,
+    total_samples: u64,
+    by_code: BTreeMap<usize, (u64, u64)>,
+    stacks: BTreeMap<Vec<usize>, u64>,
+}
+
+impl Instrumentation {
+    pub(super) fn new(sample_interval: Option<u64>) -> Self {
+        let interval = sample_interval.map(|n| n.max(1));
+        Self {
+            metrics: Tier1Metrics::default(),
+            sample_interval: interval,
+            // Sample at dispatch 1, 1 + interval, 1 + 2*interval, ... so even short
+            // expressions record at least one deterministic sample while long runs
+            // sample evenly at the exact fixed interval.
+            next_sample: 1,
+            total_samples: 0,
+            by_code: BTreeMap::new(),
+            stacks: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn on_dispatch(&mut self, frames: &[Frame]) {
+        self.metrics.dispatches += 1;
+        if let Some(interval) = self.sample_interval
+            && self.metrics.dispatches >= self.next_sample
+        {
+            self.next_sample = self.next_sample.saturating_add(interval);
+            self.record_sample(frames);
+        }
+    }
+
+    pub(super) fn on_after_step(&mut self, prev_depth: usize, curr_depth: usize, instr: &Instr) {
+        if curr_depth > prev_depth {
+            self.metrics.frames += (curr_depth - prev_depth) as u64;
+        } else if curr_depth == prev_depth
+            && curr_depth > 0
+            && matches!(instr, Instr::TailCall { .. } | Instr::TailApply { .. })
+        {
+            self.metrics.frames += 1;
+        }
+    }
+
+    fn record_sample(&mut self, frames: &[Frame]) {
+        if frames.is_empty() {
+            return;
+        }
+        self.total_samples += 1;
+        let stack: Vec<usize> = frames.iter().map(|f| f.code).collect();
+        if let Some(&top) = stack.last() {
+            self.by_code.entry(top).or_insert((0, 0)).0 += 1;
+        }
+        let mut seen = BTreeSet::new();
+        for &code in &stack {
+            if seen.insert(code) {
+                self.by_code.entry(code).or_insert((0, 0)).1 += 1;
+            }
+        }
+        *self.stacks.entry(stack).or_insert(0) += 1;
+    }
+
+    pub(super) fn into_profile(self, prepared: &Prepared) -> ProfileData {
+        let metadata = resolve_code_metadata(prepared);
+        let mut frames = BTreeMap::new();
+        for &code in self.by_code.keys() {
+            let frame = metadata
+                .get(&code)
+                .cloned()
+                .unwrap_or_else(|| ProfileFrame {
+                    code,
+                    ir_code: prepared.ir_codes.get(code).copied().unwrap_or(0),
+                    name: format!("f{code}"),
+                    span: first_span(prepared, code),
+                });
+            frames.insert(code, frame);
+        }
+        ProfileData {
+            interval: self.sample_interval.unwrap_or(DEFAULT_SAMPLE_INTERVAL),
+            total_dispatches: self.metrics.dispatches,
+            total_samples: self.total_samples,
+            by_code: self.by_code,
+            stacks: self.stacks,
+            frames,
+        }
+    }
+}
+
+fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
+    prepared
+        .functions
+        .get(code)
+        .and_then(|f| f.spans.iter().copied().flatten().next())
+}
+
+const fn direct_code_ref(instr: &Instr) -> Option<usize> {
+    match instr {
+        Instr::Closure { code, .. }
+        | Instr::Call { code, .. }
+        | Instr::TailCall { code, .. }
+        | Instr::Loop { code, .. }
+        | Instr::FunctionBoundary { code, .. }
+        | Instr::Task { code, .. }
+        | Instr::Within { code, .. }
+        | Instr::WithOwnerEvidence { code, .. }
+        | Instr::GenerateStrict { code, .. }
+        | Instr::GenerateLazy { code, .. } => Some(*code),
+        _ => None,
+    }
+}
+
+fn resolve_code_metadata(prepared: &Prepared) -> BTreeMap<usize, ProfileFrame> {
+    let mut global_owners: BTreeMap<usize, (&Name, Option<MemorySpan>)> = BTreeMap::new();
+    for (g_idx, &code_idx) in prepared.globals.iter().enumerate() {
+        if let Some(name) = prepared.global_names.get(g_idx) {
+            global_owners
+                .entry(code_idx)
+                .or_insert_with(|| (name, first_span(prepared, code_idx)));
+        }
+    }
+
+    let mut attributed: BTreeMap<usize, (String, Option<MemorySpan>)> = BTreeMap::new();
+    let mut queue = VecDeque::new();
+    for (&code_idx, &(name, span)) in &global_owners {
+        let label = format!("{}.{}", name.module, name.name);
+        attributed.insert(code_idx, (label, span));
+        queue.push_back(code_idx);
+    }
+
+    while let Some(code_idx) = queue.pop_front() {
+        let Some((parent_name, parent_span)) = attributed.get(&code_idx).cloned() else {
+            continue;
+        };
+        let Some(func) = prepared.functions.get(code_idx) else {
+            continue;
+        };
+        for instr in &func.instructions {
+            let Some(child) = direct_code_ref(instr) else {
+                continue;
+            };
+            if global_owners.contains_key(&child) || attributed.contains_key(&child) {
+                continue;
+            }
+            let child_span = first_span(prepared, child).or(parent_span);
+            attributed.insert(child, (parent_name.clone(), child_span));
+            queue.push_back(child);
+        }
+    }
+
+    let mut out = BTreeMap::new();
+    for code in 0..prepared.functions.len() {
+        let ir_code = prepared.ir_codes.get(code).copied().unwrap_or(0);
+        let (name, span) = attributed
+            .get(&code)
+            .cloned()
+            .unwrap_or_else(|| (format!("f{code}"), first_span(prepared, code)));
+        out.insert(
+            code,
+            ProfileFrame {
+                code,
+                ir_code,
+                name,
+                span,
+            },
+        );
+    }
+    out
+}
+
+/// Executes a verified tier-1 [`Prepared`] image ephemerally with instruction
+/// and frame counters enabled (and optional fixed-interval stack sampling).
+///
+/// Pre-existing persistent globals, cells, and lazies are read and preserved;
+/// any globals/cells/lazies created only during measurement are cleaned up.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) fn execute_session_prepared_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    entry: &Name,
+    root_layer: Option<&Value>,
+    provided_layers: &[Value],
+    await_task: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    external_interrupt: Option<Arc<AtomicBool>>,
+    sample_interval: Option<u64>,
+) -> (ExecutionReport, Tier1Metrics, Option<ProfileData>) {
+    if let Err(err) = verify_bytecode(image) {
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            Tier1Metrics::default(),
+            None,
+        );
+    }
+    let Some(entry_id) = image.global_names.iter().position(|n| n == entry) else {
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(Error::UnknownGlobal(entry.clone())),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            Tier1Metrics::default(),
+            None,
+        );
+    };
+
+    let keep_globals: BTreeSet<Name> = persistent.globals.keys().cloned().collect();
+    let keep_cells = persistent.cells.len();
+    let keep_lazies = persistent.lazies.len();
+
+    let mut machine = Machine::new(heap, image, Vec::new(), fuel, host_mode, Vec::new(), false);
+    machine.execution = execution;
+    machine.external_interrupt = external_interrupt;
+    machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
+    load_persistent_into_machine(&mut machine, persistent);
+
+    let setup_res = install_tier1_session_context(&mut machine, root_layer, provided_layers);
+    let result = setup_res.and_then(|()| {
+        let before_depth = machine.frames.len();
+        machine.start_global_top(entry_id)?;
+        if let Some(inst) = machine.instrumentation.as_deref_mut()
+            && machine.frames.len() > before_depth
+        {
+            inst.metrics.frames += (machine.frames.len() - before_depth) as u64;
+        }
+        let exit = machine.run_instrumented()?;
+        if !await_task {
+            return Ok(exit);
+        }
+        match exit {
+            LanguageExit::Success(val) => {
+                if is_tier1_awaitable_task(machine.heap, &val)? {
+                    let before = machine.frames.len();
+                    machine.await_task_reg(RegVal::Value(val), End::Top)?;
+                    if let Some(inst) = machine.instrumentation.as_deref_mut()
+                        && machine.frames.len() > before
+                    {
+                        inst.metrics.frames += (machine.frames.len() - before) as u64;
+                    }
+                    machine.run_instrumented()
+                } else {
+                    Ok(LanguageExit::Success(val))
+                }
+            }
+            LanguageExit::Failure(cause) => Ok(LanguageExit::Failure(cause)),
+        }
+    });
+
+    let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
+        Ok(outcome) => outcome,
+        Err(error) => ProgramOutcome::Fault(error),
+    };
+
+    // Restore only pre-existing persistent globals/cells/lazies so ephemeral
+    // measurement artifacts are cleaned up with zero session leaks.
+    let all_globals = mem::take(&mut machine.globals);
+    machine.globals = Vec::with_capacity(all_globals.len());
+    for (idx, state) in all_globals.into_iter().enumerate() {
+        let name = &machine.image.global_names[idx];
+        if let GlobalState::Ready(reg) = state {
+            if keep_globals.contains(name) {
+                let val = machine.materialize_reg(reg);
+                persistent.globals.insert(name.clone(), val);
+                machine.globals.push(GlobalState::Empty);
+            } else {
+                machine.globals.push(GlobalState::Ready(reg));
+            }
+        } else {
+            machine.globals.push(state);
+        }
+    }
+    let extra_cells = machine.cells.split_off(keep_cells.min(machine.cells.len()));
+    persistent.cells = mem::replace(&mut machine.cells, extra_cells);
+    let extra_lazies = machine
+        .lazies
+        .split_off(keep_lazies.min(machine.lazies.len()));
+    persistent.lazies = mem::replace(&mut machine.lazies, extra_lazies);
+
+    let outcome = if let Err(error) = machine.cleanup() {
+        let _ = outcome.release(machine.heap);
+        ProgramOutcome::Fault(error)
+    } else {
+        outcome
+    };
+
+    let inst = machine
+        .instrumentation
+        .take()
+        .expect("instrumented machine carries instrumentation");
+    let metrics = inst.metrics;
+    let profile = sample_interval.map(|_| inst.into_profile(image));
+    (
+        ExecutionReport {
+            outcome,
+            stdout: machine.stdout,
+            stderr: machine.stderr,
+        },
+        metrics,
+        profile,
+    )
+}
+
+fn install_tier1_session_context(
+    machine: &mut Machine<'_, '_>,
+    root_layer: Option<&Value>,
+    provided_layers: &[Value],
+) -> Result<(), Error> {
+    if let Some(root) = root_layer {
+        let dup = machine.heap.dup(root)?;
+        let id = machine.handler_identity()?;
+        let owner = machine.current_owner;
+        machine.providers.insert(
+            id,
+            Provider {
+                layer: dup,
+                owner,
+                previous: owner,
+                restore_memo: MemoRestore::Unchanged,
+            },
+        );
+        machine.root = Some(id);
+    }
+    for layer in provided_layers.iter().rev() {
+        let dup = machine.heap.dup(layer)?;
+        machine.inherited_services.push(dup);
+    }
+    Ok(())
+}
+
+fn is_tier1_awaitable_task(heap: &Heap, val: &Value) -> Result<bool, Error> {
+    let Value::Object(token) = val else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        heap.object(token.id)?.data,
+        Data::Task { .. }
+            | Data::MaskedTask { .. }
+            | Data::CachedRunTask { .. }
+            | Data::CachedInvalidateTask { .. }
+            | Data::ExitTask(_)
+    ))
+}

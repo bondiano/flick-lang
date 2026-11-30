@@ -1,0 +1,220 @@
+//! Shared multi-client REPL session hub and `flick-repl/0.1` JSON-RPC dispatcher (`#1023`).
+//!
+//! Serializes all engine mutations through one dedicated session thread while
+//! handling `interrupt` immediately on client reader threads via a shared atomic flag.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::{self, JoinHandle};
+
+use serde_json::{Value, json};
+
+use super::handlers::{
+    ERR_METHOD_NOT_FOUND, handle_complete, handle_describe, handle_eval, handle_eval_buffer,
+    handle_history, handle_inspect, handle_restart, handle_set_backend, handle_type_at,
+};
+use crate::lsp::protocol;
+use crate::repl::engine::ReplEngine;
+
+const ERR_INTERNAL: i64 = -32603;
+
+/// Handle to the shared per-project REPL session executor and client broadcast table.
+pub struct SessionHub {
+    tx: mpsc::Sender<HubJob>,
+    interrupt: Arc<AtomicBool>,
+    shutdown_flag: Arc<AtomicBool>,
+    clients: Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
+    next_client_id: AtomicU64,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct HubJob {
+    id: Option<Value>,
+    method: String,
+    params: Value,
+    reply_tx: Option<mpsc::Sender<Value>>,
+}
+
+impl SessionHub {
+    /// Starts a shared session hub owning `engine` on a dedicated worker thread.
+    pub fn start<E>(mut engine: E) -> Arc<Self>
+    where
+        E: ReplEngine + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<HubJob>();
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
+        let clients: Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>> =
+            Arc::new(Mutex::new(BTreeMap::new()));
+
+        let worker_interrupt = Arc::clone(&interrupt);
+        let worker_shutdown = Arc::clone(&shutdown_flag);
+        let worker_clients = Arc::clone(&clients);
+
+        let handle = thread::Builder::new()
+            .name("flick-repl-hub".to_owned())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let is_shutdown = normalize_method(&job.method) == "shutdown";
+                    let reply = dispatch_job(
+                        &mut engine,
+                        &job.method,
+                        &job.params,
+                        &worker_interrupt,
+                        &worker_clients,
+                    );
+                    if let (Some(id), Some(rtx)) = (job.id, job.reply_tx) {
+                        let frame = match reply {
+                            Ok(result) => protocol::response(&id, &result),
+                            Err((code, msg)) => protocol::error(&id, code, &msg),
+                        };
+                        let _ = rtx.send(frame);
+                    }
+                    if is_shutdown {
+                        let _ = engine.shutdown();
+                        worker_shutdown.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            })
+            .expect("spawn flick-repl-hub thread");
+
+        Arc::new(Self {
+            tx,
+            interrupt,
+            shutdown_flag,
+            clients,
+            next_client_id: AtomicU64::new(1),
+            worker: Mutex::new(Some(handle)),
+        })
+    }
+
+    /// Registers a client writer channel to receive notifications and responses.
+    pub fn register_client(&self, sender: mpsc::Sender<Value>) -> u64 {
+        let id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut guard) = self.clients.lock() {
+            guard.insert(id, sender);
+        }
+        id
+    }
+
+    /// Removes a disconnected client from the broadcast table.
+    pub fn unregister_client(&self, client_id: u64) {
+        if let Ok(mut guard) = self.clients.lock() {
+            guard.remove(&client_id);
+        }
+    }
+
+    /// Returns `true` after a `shutdown` RPC has been processed.
+    pub fn is_shutdown(&self) -> bool {
+        self.shutdown_flag.load(Ordering::Acquire)
+    }
+
+    /// Triggers immediate interruption of any active evaluation.
+    pub fn trigger_interrupt(&self) {
+        self.interrupt.store(true, Ordering::Release);
+    }
+
+    /// Routes one JSON-RPC message received from `client_tx`.
+    ///
+    /// `interrupt` / `repl/interrupt` is handled immediately without waiting on
+    /// a busy `eval` so client B can interrupt a loop started by client A.
+    pub fn handle_message(&self, msg: &Value, client_tx: &mpsc::Sender<Value>) -> bool {
+        let id = msg.get("id").cloned();
+        let Some(method) = msg.get("method").and_then(Value::as_str) else {
+            if let Some(id) = id {
+                let _ = client_tx.send(protocol::error(&id, -32600, "invalid JSON-RPC request"));
+            }
+            return false;
+        };
+        let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        if normalize_method(method) == "interrupt" {
+            self.trigger_interrupt();
+            if let Some(id) = id {
+                let _ = client_tx.send(protocol::response(&id, &json!({ "interrupted": true })));
+            }
+            return false;
+        }
+
+        let is_shutdown = normalize_method(method) == "shutdown";
+        let job = HubJob {
+            id: id.clone(),
+            method: method.to_owned(),
+            params,
+            reply_tx: Some(client_tx.clone()),
+        };
+        if self.tx.send(job).is_err() {
+            if let Some(id) = id {
+                let _ = client_tx.send(protocol::error(
+                    &id,
+                    ERR_INTERNAL,
+                    "REPL session worker has shut down",
+                ));
+            }
+            return true;
+        }
+        is_shutdown
+    }
+
+    /// Shuts down the session worker cleanly and waits for teardown.
+    pub fn shutdown_sync(&self) {
+        if !self.is_shutdown() {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            let _ = self.tx.send(HubJob {
+                id: Some(json!(0)),
+                method: "shutdown".to_owned(),
+                params: json!({}),
+                reply_tx: Some(reply_tx),
+            });
+            let _ = reply_rx.recv();
+        }
+        if let Ok(mut guard) = self.worker.lock()
+            && let Some(handle) = guard.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub(crate) fn normalize_method(method: &str) -> &str {
+    method.strip_prefix("repl/").unwrap_or(method)
+}
+
+pub(super) fn broadcast(
+    clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
+    method: &str,
+    params: &Value,
+) {
+    let note = protocol::notification(method, params);
+    if let Ok(mut guard) = clients.lock() {
+        guard.retain(|_, tx| tx.send(note.clone()).is_ok());
+    }
+}
+
+fn dispatch_job<E: ReplEngine>(
+    engine: &mut E,
+    raw_method: &str,
+    params: &Value,
+    interrupt: &Arc<AtomicBool>,
+    clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>,
+) -> Result<Value, (i64, String)> {
+    match normalize_method(raw_method) {
+        "describe" => Ok(handle_describe(engine)),
+        "eval" => handle_eval(engine, params, interrupt, clients),
+        "evalBuffer" => handle_eval_buffer(engine, params, interrupt, clients),
+        "complete" => handle_complete(engine, params),
+        "typeAt" | "hover" => handle_type_at(engine, params),
+        "inspect" => handle_inspect(engine, params),
+        "restart" => Ok(handle_restart(engine, clients)),
+        "setBackend" => handle_set_backend(engine, params, clients),
+        "history" => Ok(handle_history(engine, params)),
+        "shutdown" => Ok(json!({ "shutdown": true })),
+        _ => Err((
+            ERR_METHOD_NOT_FOUND,
+            format!("Method not found: {raw_method}"),
+        )),
+    }
+}

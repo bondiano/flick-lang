@@ -54,6 +54,7 @@ mod prepare_ops;
 mod prepare_ops_async;
 mod prepare_ops_data;
 mod prepare_ops_handlers;
+pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod stepper;
 mod stepper_pins;
@@ -68,6 +69,7 @@ pub use crate::tier0::{
 pub use disasm::{DisasmScope, disassemble};
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
+pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
 pub use test_runner::{
     discover_prepared_tests, discover_tests_program_with_host, execute_prepared_tests,
     execute_prepared_tests_with_options, execute_tests_program, execute_tests_program_with_host,

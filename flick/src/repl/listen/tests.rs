@@ -1,0 +1,216 @@
+//! Unit tests for `flick repl --listen` JSON-RPC protocol, span mapping, and multi-client hub (`#1023`).
+
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+use std::{env, fs, process};
+
+use serde_json::{Value, json};
+
+use super::handlers::{extract_eval_source, map_structured_diag};
+use super::hub::{SessionHub, normalize_method};
+use super::transport::{constant_time_eq, generate_bearer_token};
+use super::{ListenTarget, PROTOCOL_VERSION, parse_listen_target};
+use crate::repl::engine::StructuredDiag;
+
+#[test]
+fn parse_listen_target_supports_stdio_auto_unix_and_tcp() {
+    assert_eq!(parse_listen_target(""), ListenTarget::Auto);
+    assert_eq!(parse_listen_target("auto"), ListenTarget::Auto);
+    assert_eq!(parse_listen_target("stdio"), ListenTarget::Stdio);
+    assert_eq!(
+        parse_listen_target("tcp"),
+        ListenTarget::Tcp("127.0.0.1:0".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp:127.0.0.1:9999"),
+        ListenTarget::Tcp("127.0.0.1:9999".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("/tmp/demo.sock"),
+        ListenTarget::Unix(PathBuf::from("/tmp/demo.sock"))
+    );
+}
+
+#[test]
+fn method_normalization_accepts_both_short_and_repl_prefixed_names() {
+    assert_eq!(normalize_method("eval"), "eval");
+    assert_eq!(normalize_method("repl/eval"), "eval");
+    assert_eq!(normalize_method("repl/interrupt"), "interrupt");
+    assert_eq!(normalize_method("typeAt"), "typeAt");
+    assert_eq!(normalize_method("repl/hover"), "hover");
+}
+
+#[test]
+fn bearer_tokens_are_64_hex_chars_and_constant_time_compare_works() {
+    let t1 = generate_bearer_token();
+    let t2 = generate_bearer_token();
+    assert_eq!(t1.len(), 64);
+    assert_ne!(t1, t2);
+    assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
+    assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
+}
+
+#[test]
+fn region_eval_extracts_slice_and_maps_diagnostic_to_original_file_line() {
+    let path = env::temp_dir().join(format!("flick-listen-region-{}.fl", process::id()));
+    let content = "module App.Main exposing (..)\n\nlet a = 1\nlet b = 2\n1 + \"bad\"\n";
+    fs::write(&path, content).expect("write temp .fl");
+
+    let params = json!({
+        "file": path.display().to_string(),
+        "range": {
+            "start": { "line": 4, "character": 0 },
+            "end": { "line": 4, "character": 9 }
+        }
+    });
+    let (slice, origin) = extract_eval_source(&params).expect("extract region");
+    assert_eq!(slice, "1 + \"bad\"");
+
+    let diag = StructuredDiag {
+        code: "FLICK-T001".to_owned(),
+        severity: "error",
+        message: "expected Int, found String".to_owned(),
+        start: 4,
+        end: 9,
+    };
+    let mapped = map_structured_diag(&diag, &slice, origin.as_ref());
+    assert_eq!(
+        mapped["file"].as_str(),
+        Some(path.display().to_string().as_str())
+    );
+    assert_eq!(mapped["line"].as_u64(), Some(5));
+    assert_eq!(mapped["range"]["start"]["line"].as_u64(), Some(4));
+    assert_eq!(mapped["range"]["start"]["character"].as_u64(), Some(4));
+    assert_eq!(mapped["range"]["end"]["character"].as_u64(), Some(9));
+
+    let _ = fs::remove_file(&path);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn hub_handles_describe_eval_complete_type_at_inspect_unknown_method_and_restart() {
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let cid = hub.register_client(tx.clone());
+
+    let recv_for = |id: u64| -> (Value, Vec<Value>) {
+        let mut notes = Vec::new();
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return (msg, notes);
+            }
+            notes.push(msg);
+        }
+    };
+
+    // 1. describe
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "describe"}),
+        &tx,
+    );
+    let (resp, _) = recv_for(1);
+    assert_eq!(resp["result"]["protocol"].as_str(), Some(PROTOCOL_VERSION));
+    assert_eq!(resp["result"]["backend"].as_str(), Some("vm"));
+
+    // 2. unknown method returns JSON-RPC -32601 without crashing
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "repl/noSuchMethod"}),
+        &tx,
+    );
+    let (resp, _) = recv_for(2);
+    assert_eq!(resp["error"]["code"].as_i64(), Some(-32601));
+
+    // 3. eval definition + non-data let! (Ref) + plain-data let!
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 3, "method": "repl/eval", "params": {"text": "let shared_val = 40"}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(3);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true));
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "eval", "params": {"text": "let! cell = Ref.make 1"}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(4);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true));
+
+    // 4. complete & typeAt
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 5, "method": "repl/complete", "params": {"text": "shared_", "offset": 7}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(5);
+    assert!(
+        resp["result"]["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|i| i["label"].as_str() == Some("shared_val")),
+        "expected shared_val completion: {resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 6, "method": "repl/typeAt", "params": {"text": "shared_val + 2", "offset": 3}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(6);
+    assert_eq!(resp["result"]["found"].as_bool(), Some(true));
+    assert!(
+        resp["result"]["contents"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Int"),
+        "expected Int typeAt: {resp}"
+    );
+
+    // 5. inspect (:t)
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 7, "method": "repl/inspect", "params": {"kind": "type", "target": "shared_val"}}),
+        &tx,
+    );
+    let (resp, _) = recv_for(7);
+    assert_eq!(resp["result"]["output"].as_str(), Some("Int"));
+
+    // 6. restart restores under #1016 policy and broadcasts `state` with lostBindings=["cell"]
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 8, "method": "restart"}),
+        &tx,
+    );
+    let (resp, notes) = recv_for(8);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true));
+    assert_eq!(resp["result"]["lostBindings"], json!(["cell"]));
+    let restarted_note = notes
+        .iter()
+        .find(|n| {
+            n["method"].as_str() == Some("state")
+                && n["params"]["status"].as_str() == Some("restarted")
+        })
+        .expect("expected `state` restarted notification");
+    assert_eq!(restarted_note["params"]["lostBindings"], json!(["cell"]));
+
+    // 7. history
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 9, "method": "history"}),
+        &tx,
+    );
+    let (resp, _) = recv_for(9);
+    assert!(
+        resp["result"]["entries"]
+            .as_array()
+            .is_some_and(|arr| arr.len() >= 2)
+    );
+
+    hub.shutdown_sync();
+    hub.unregister_client(cid);
+}

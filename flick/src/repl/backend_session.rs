@@ -3,22 +3,22 @@
 #![cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
 
 use std::env;
-use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::process::{self, Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use flick_backend::Artifact;
 use flick_backend::session::SessionPlan;
 use flick_backend::session::protocol::{
-    EvalResult, HostMessage, ProtocolError, RunnerMessage, WireValue, check_protocol_version,
-    read_frame, write_frame,
+    EvalResult, HostMessage, ProtocolError, RunnerMessage, check_protocol_version, read_frame,
+    write_frame,
 };
-use flick_core::repl::PrintableValue;
+
+pub use super::backend_types::TempSessionDir;
+pub use super::recovery::wire_value_to_printable;
 
 /// Default grace period to wait for a runner to acknowledge `interrupt` before killing it.
 pub const DEFAULT_INTERRUPT_GRACE: Duration = Duration::from_millis(1500);
@@ -29,60 +29,14 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default timeout for `load` and `ping` acknowledgements.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Heartbeat liveness probe timeout (`ping` -> `pong`).
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Brief wait to reap a dying child's exit status after observing pipe EOF.
+const EXIT_REAP_WAIT: Duration = Duration::from_millis(100);
+
 /// Default grace period for graceful `shutdown` before terminating the child.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
-
-/// Temporary working directory that owns materialized session chunks and bootstrap files.
-pub struct TempSessionDir {
-    path: PathBuf,
-}
-
-impl TempSessionDir {
-    pub fn create(label: &str) -> Result<Self, String> {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let safe_label: String = label
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
-        let path = env::temp_dir().join(format!("flick-repl-{safe_label}-{}-{id}", process::id()));
-        fs::create_dir_all(&path)
-            .map_err(|e| format!("cannot create session directory `{}`: {e}", path.display()))?;
-        Ok(Self { path })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Materializes `artifacts` under the session directory using relative paths.
-    pub fn write_artifacts(&self, artifacts: &[Artifact]) -> Result<(), String> {
-        for artifact in artifacts {
-            let target = self.path.join(&artifact.path);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
-                    format!(
-                        "cannot create directory `{}` for session artifact: {e}",
-                        parent.display()
-                    )
-                })?;
-            }
-            if fs::read(&target).ok().as_deref() == Some(artifact.bytes.as_slice()) {
-                continue;
-            }
-            fs::write(&target, &artifact.bytes).map_err(|e| {
-                format!("cannot write session artifact `{}`: {e}", target.display())
-            })?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for TempSessionDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// Outcome of waiting on an in-flight `eval` frame with Ctrl-C relay.
 #[derive(Debug)]
@@ -117,6 +71,7 @@ pub struct SessionRunner {
     interrupt_grace: Duration,
     alive: bool,
     forced_kill: bool,
+    last_death_cause: Option<String>,
 }
 
 impl SessionRunner {
@@ -235,6 +190,7 @@ impl SessionRunner {
             interrupt_grace,
             alive: true,
             forced_kill: false,
+            last_death_cause: None,
         };
         if let Err(err) = runner.handshake(mode, host_protocol_version) {
             runner.force_kill();
@@ -269,14 +225,66 @@ impl SessionRunner {
         self.alive
     }
 
+    pub fn death_cause(&self) -> Option<&str> {
+        self.last_death_cause.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn child_pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
+    /// Checks whether the child process has exited, its pipe has closed, or it
+    /// fails to reply to a heartbeat `ping` frame.
+    pub fn check_health(&mut self, ping_seq: u64) -> Result<(), String> {
+        if !self.alive {
+            return Err(self
+                .last_death_cause
+                .clone()
+                .unwrap_or_else(|| "session runner process is no longer running".to_owned()));
+        }
+        if let Some(cause) = self.poll_child_exit() {
+            return Err(cause);
+        }
+        match self.rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) | Ok(Ok(_)) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Err(self.record_death("session runner pipe closed unexpectedly"));
+            }
+            Ok(Err(err)) => {
+                return Err(self.record_death(&err.to_string()));
+            }
+        }
+        if let Err(err) = self.send(&HostMessage::Ping { seq: ping_seq }) {
+            return Err(self.record_death(&format!("heartbeat failed: {err}")));
+        }
+        match self.rx.recv_timeout(HEARTBEAT_TIMEOUT) {
+            Ok(Ok(RunnerMessage::Pong { seq: got })) if got == ping_seq => Ok(()),
+            Ok(Ok(other)) => Err(self.record_death(&format!(
+                "unexpected response to heartbeat `ping`: {other:?}"
+            ))),
+            Ok(Err(err)) => Err(self.record_death(&err.to_string())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(self.record_death("session runner disconnected during heartbeat"))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.force_kill();
+                Err(self
+                    .record_death("session runner missed heartbeat (timed out waiting for pong)"))
+            }
+        }
+    }
+
     pub fn send(&mut self, msg: &HostMessage) -> Result<(), String> {
         let Some(stdin) = self.stdin.as_mut() else {
             self.alive = false;
-            return Err("session runner is not running".to_owned());
+            return Err(self
+                .last_death_cause
+                .clone()
+                .unwrap_or_else(|| "session runner is not running".to_owned()));
         };
         if let Err(err) = write_frame(stdin, msg) {
-            self.alive = false;
-            return Err(self.with_stderr(err.to_string()));
+            return Err(self.record_death(&err.to_string()));
         }
         Ok(())
     }
@@ -295,16 +303,13 @@ impl SessionRunner {
             Ok(Ok(other)) => Err(format!(
                 "unexpected runner response to `load` phrase {phrase_id}: {other:?}"
             )),
-            Ok(Err(err)) => {
-                self.alive = false;
-                Err(self.with_stderr(err.to_string()))
+            Ok(Err(err)) => Err(self.record_death(&err.to_string())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(self.record_death("session runner disconnected while loading phrase"))
             }
-            Err(_) => {
-                self.alive = false;
-                Err(self.with_stderr(format!(
-                    "timed out waiting for `loaded` confirmation for phrase {phrase_id}"
-                )))
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(self.record_death(&format!(
+                "timed out waiting for `loaded` confirmation for phrase {phrase_id}"
+            ))),
         }
     }
 
@@ -380,13 +385,11 @@ impl SessionRunner {
                     ));
                 }
                 Ok(Err(err)) => {
-                    self.alive = false;
-                    return EvalWaitOutcome::ProtocolError(self.with_stderr(err.to_string()));
+                    return EvalWaitOutcome::ProtocolError(self.record_death(&err.to_string()));
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    self.alive = false;
                     return EvalWaitOutcome::ProtocolError(
-                        self.with_stderr("session runner disconnected during eval".to_owned()),
+                        self.record_death("session runner disconnected during eval"),
                     );
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -453,6 +456,47 @@ impl SessionRunner {
         }
     }
 
+    fn poll_child_exit(&mut self) -> Option<String> {
+        let status = self
+            .child
+            .as_mut()
+            .and_then(|c| c.try_wait().ok().flatten())?;
+        self.alive = false;
+        self.stdin.take();
+        self.child.take();
+        let cause = self.with_stderr(format_exit_status(status));
+        self.last_death_cause = Some(cause.clone());
+        Some(cause)
+    }
+
+    fn record_death(&mut self, fallback: &str) -> String {
+        self.alive = false;
+        self.stdin.take();
+        let mut status_opt = None;
+        if let Some(child) = self.child.as_mut() {
+            let deadline = Instant::now() + EXIT_REAP_WAIT;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        status_opt = Some(status);
+                        break;
+                    }
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            if status_opt.is_some() {
+                self.child.take();
+            }
+        }
+        let base = status_opt.map_or_else(|| fallback.to_owned(), format_exit_status);
+        let cause = self.with_stderr(base);
+        self.last_death_cause = Some(cause.clone());
+        cause
+    }
+
     fn with_stderr(&self, message: String) -> String {
         let stderr = self
             .stderr_tail
@@ -468,44 +512,22 @@ impl SessionRunner {
     }
 }
 
-impl Drop for SessionRunner {
-    fn drop(&mut self) {
-        self.shutdown();
+fn format_exit_status(status: ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(sig) = status.signal() {
+            return format!("session runner process terminated by signal {sig}");
+        }
+    }
+    match status.code() {
+        Some(code) => format!("session runner process exited unexpectedly with status {code}"),
+        None => "session runner process terminated unexpectedly".to_owned(),
     }
 }
 
-/// Converts a protocol [`WireValue`] into `flick_core::repl::PrintableValue`
-/// so all backends share identical REPL value formatting (`#1005`).
-pub fn wire_value_to_printable(value: WireValue) -> PrintableValue {
-    match value {
-        WireValue::Unit => PrintableValue::Unit,
-        WireValue::Bool { value } => PrintableValue::Bool(value),
-        WireValue::Number { text } => PrintableValue::Number(text),
-        WireValue::String { value } => PrintableValue::String(value),
-        WireValue::List { items, truncated } => PrintableValue::List {
-            items: items.into_iter().map(wire_value_to_printable).collect(),
-            truncated,
-        },
-        WireValue::Tuple { items } => {
-            PrintableValue::Tuple(items.into_iter().map(wire_value_to_printable).collect())
-        }
-        WireValue::Record { fields, truncated } => PrintableValue::Record {
-            fields: fields
-                .into_iter()
-                .map(|(k, v)| (k, wire_value_to_printable(v)))
-                .collect(),
-            truncated,
-        },
-        WireValue::Constructor { name, fields } => PrintableValue::Constructor {
-            name,
-            fields: fields.into_iter().map(wire_value_to_printable).collect(),
-        },
-        WireValue::Function => PrintableValue::Function,
-        WireValue::Task => PrintableValue::Task,
-        WireValue::Ref { inner } => PrintableValue::Ref(Box::new(wire_value_to_printable(*inner))),
-        WireValue::Opaque { type_name } => PrintableValue::Opaque(type_name),
-        WireValue::Shown { text } => PrintableValue::Shown(text),
-        WireValue::Cycle => PrintableValue::Cycle,
-        WireValue::Ellipsis => PrintableValue::Ellipsis,
+impl Drop for SessionRunner {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

@@ -405,5 +405,6 @@ fn let_bang_checks_tasks_effects_patterns_shadowing_and_errors() {
 mod errors_holes_fix;
 #[cfg(feature = "ide")]
 mod ide_completion;
+mod phrase_log;
 mod pretty_and_inspect;
 mod project_reload;

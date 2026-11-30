@@ -1,20 +1,25 @@
 //! Dedicated worker thread request loop and panic handling for [`super::worker`].
 
-use std::any::Any;
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
 
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
-use super::engine::{EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine};
+use super::engine::{
+    EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
+};
+use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::worker_helpers::panic_message;
 
 pub(super) type WorkerTxSlot = Arc<Mutex<Option<Sender<WorkerRequest>>>>;
+type HoverResult = Option<(String, (u32, u32))>;
 
 pub(super) enum WorkerRequest {
     Eval {
@@ -74,6 +79,21 @@ pub(super) enum WorkerRequest {
         options: CodeViewOptions,
         reply: Sender<Result<EngineResponse, String>>,
     },
+    MeasureTime {
+        args: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    MeasureAlloc {
+        args: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    MeasureProfile {
+        args: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
     PrepareFix {
         reply: Sender<Result<FixPreview, String>>,
     },
@@ -119,6 +139,55 @@ pub(super) enum WorkerRequest {
     },
     SetRedefMode(RedefMode),
     SetReplayEffects(ReplayEffectsPolicy),
+    TakeLastCommitted {
+        reply: Sender<Result<Option<CommittedPhrase>, String>>,
+    },
+    ReplayDeclaration {
+        original_phrase_id: usize,
+        source: String,
+        reply: Sender<Result<Result<bool, String>, String>>,
+    },
+    RestoreLostLetBang {
+        original_phrase_id: usize,
+        source: String,
+        reasons: BTreeMap<String, String>,
+        reply: Sender<Result<Result<(), String>, String>>,
+    },
+    LostBindingNames {
+        reply: Sender<Result<Vec<String>, String>>,
+    },
+    RenderSavedModule {
+        module_name: String,
+        reply: Sender<Result<Result<String, String>, String>>,
+    },
+    PhraseSource {
+        phrase_id: Option<usize>,
+        reply: Sender<Result<Option<String>, String>>,
+    },
+    SaveImage {
+        path: PathBuf,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    LoadImage {
+        path: PathBuf,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    LastDiagnostics {
+        reply: Sender<Result<Vec<StructuredDiag>, String>>,
+    },
+    CompletePending {
+        input: String,
+        at: u32,
+        reply: Sender<Result<Vec<ReplCompletion>, String>>,
+    },
+    HoverPending {
+        input: String,
+        at: u32,
+        reply: Sender<Result<HoverResult, String>>,
+    },
+    SessionHistory {
+        reply: Sender<Result<Vec<(usize, String)>, String>>,
+    },
     SetPrintOptions(PrintOptions),
     SetMaxValueBytes(usize),
     Shutdown {
@@ -126,6 +195,7 @@ pub(super) enum WorkerRequest {
     },
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn worker_main<E, F>(
     factory: &F,
     print_options: PrintOptions,
@@ -152,29 +222,17 @@ pub(super) fn worker_main<E, F>(
                 return;
             }
             WorkerRequest::ListJobs { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.list_jobs()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.list_jobs()) {
                     return;
                 }
             }
             WorkerRequest::PrepareFix { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.prepare_fix()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.prepare_fix()) {
                     return;
                 }
             }
             WorkerRequest::PrepareCompare { expr, reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.prepare_compare(&expr)))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.prepare_compare(&expr)) {
                     return;
                 }
             }
@@ -184,47 +242,90 @@ pub(super) fn worker_main<E, F>(
                 dotted,
                 reply,
             } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.complete(&input, at, dotted)))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.complete(&input, at, dotted)) {
                     return;
                 }
             }
             WorkerRequest::Reload { mode, reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.reload(mode)))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.reload(mode)) {
                     return;
                 }
             }
             WorkerRequest::ActiveModule { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.active_module()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.active_module()) {
                     return;
                 }
             }
             WorkerRequest::TrackedWatchPaths { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.tracked_watch_paths()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.tracked_watch_paths()) {
                     return;
                 }
             }
             WorkerRequest::TakeStartupNotice { reply } => {
-                let res = catch_unwind(AssertUnwindSafe(|| engine.take_startup_notice()))
-                    .map_err(|p| panic_message(&p));
-                let failed = res.is_err();
-                let _ = reply.send(res);
-                if failed {
+                if send_guarded(&reply, || engine.take_startup_notice()) {
+                    return;
+                }
+            }
+            WorkerRequest::TakeLastCommitted { reply } => {
+                if send_guarded(&reply, || engine.take_last_committed_phrase()) {
+                    return;
+                }
+            }
+            WorkerRequest::ReplayDeclaration {
+                original_phrase_id,
+                source,
+                reply,
+            } => {
+                if send_guarded(&reply, || {
+                    engine.replay_declaration(original_phrase_id, &source)
+                }) {
+                    return;
+                }
+            }
+            WorkerRequest::RestoreLostLetBang {
+                original_phrase_id,
+                source,
+                reasons,
+                reply,
+            } => {
+                if send_guarded(&reply, || {
+                    engine.restore_lost_let_bang(original_phrase_id, &source, &reasons)
+                }) {
+                    return;
+                }
+            }
+            WorkerRequest::LostBindingNames { reply } => {
+                if send_guarded(&reply, || engine.lost_binding_names()) {
+                    return;
+                }
+            }
+            WorkerRequest::RenderSavedModule { module_name, reply } => {
+                if send_guarded(&reply, || engine.render_saved_module(&module_name)) {
+                    return;
+                }
+            }
+            WorkerRequest::PhraseSource { phrase_id, reply } => {
+                if send_guarded(&reply, || engine.phrase_source(phrase_id)) {
+                    return;
+                }
+            }
+            WorkerRequest::LastDiagnostics { reply } => {
+                if send_guarded(&reply, || engine.last_diagnostics()) {
+                    return;
+                }
+            }
+            WorkerRequest::CompletePending { input, at, reply } => {
+                if send_guarded(&reply, || engine.complete_pending(&input, at)) {
+                    return;
+                }
+            }
+            WorkerRequest::HoverPending { input, at, reply } => {
+                if send_guarded(&reply, || engine.hover_pending(&input, at)) {
+                    return;
+                }
+            }
+            WorkerRequest::SessionHistory { reply } => {
+                if send_guarded(&reply, || engine.session_history()) {
                     return;
                 }
             }
@@ -326,6 +427,40 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.migrate(&cell, &expr))),
         ),
+        WorkerRequest::MeasureTime {
+            args,
+            interrupt,
+            reply,
+        } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.measure_time(&args, interrupt))),
+        ),
+        WorkerRequest::MeasureAlloc {
+            args,
+            interrupt,
+            reply,
+        } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.measure_alloc(&args, interrupt))),
+        ),
+        WorkerRequest::MeasureProfile {
+            args,
+            interrupt,
+            reply,
+        } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| {
+                engine.measure_profile(&args, interrupt)
+            })),
+        ),
+        WorkerRequest::SaveImage { path, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.save_image(&path))),
+        ),
+        WorkerRequest::LoadImage { path, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.load_image(&path))),
+        ),
         WorkerRequest::SetPrintOptions(_)
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)
@@ -338,6 +473,16 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::TrackedWatchPaths { .. }
         | WorkerRequest::TakeStartupNotice { .. }
+        | WorkerRequest::TakeLastCommitted { .. }
+        | WorkerRequest::ReplayDeclaration { .. }
+        | WorkerRequest::RestoreLostLetBang { .. }
+        | WorkerRequest::LostBindingNames { .. }
+        | WorkerRequest::RenderSavedModule { .. }
+        | WorkerRequest::PhraseSource { .. }
+        | WorkerRequest::LastDiagnostics { .. }
+        | WorkerRequest::CompletePending { .. }
+        | WorkerRequest::HoverPending { .. }
+        | WorkerRequest::SessionHistory { .. }
         | WorkerRequest::Shutdown { .. } => return false,
     };
     let failed = result.is_err();
@@ -345,87 +490,9 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
     failed
 }
 
-fn panic_message(payload: &Box<dyn Any + Send>) -> String {
-    if let Some(msg) = payload.downcast_ref::<&str>() {
-        (*msg).to_owned()
-    } else if let Some(msg) = payload.downcast_ref::<String>() {
-        msg.clone()
-    } else {
-        "unknown panic payload".to_owned()
-    }
-}
-
-pub(super) fn format_panic_report(phrase: &str, panic_msg: &str) -> String {
-    let snippet: String = phrase
-        .lines()
-        .next()
-        .unwrap_or(phrase)
-        .chars()
-        .take(60)
-        .collect();
-    format!(
-        "internal REPL error while evaluating `{snippet}`: {panic_msg}\n\
-         session restarted and previous declarations restored (run with RUST_BACKTRACE=1 for a backtrace)"
-    )
-}
-
-pub(super) fn complete_via_slot(
-    slot: &WorkerTxSlot,
-    input: &str,
-    at: u32,
-    dotted: bool,
-) -> Vec<ReplCompletion> {
-    let Some(tx) = slot.lock().ok().and_then(|g| g.clone()) else {
-        return Vec::new();
-    };
-    let (reply_tx, reply_rx) = mpsc::channel();
-    if tx
-        .send(WorkerRequest::Complete {
-            input: input.to_owned(),
-            at,
-            dotted,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        return Vec::new();
-    }
-    reply_rx
-        .recv()
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default()
-}
-
-pub(super) fn reload_via_slot(slot: &WorkerTxSlot, mode: ReloadMode) -> ReloadOutcome {
-    let Some(tx) = slot.lock().ok().and_then(|g| g.clone()) else {
-        return ReloadOutcome::Error {
-            message: "REPL worker is not running".to_owned(),
-            already_reported: false,
-        };
-    };
-    let (reply_tx, reply_rx) = mpsc::channel();
-    if tx
-        .send(WorkerRequest::Reload {
-            mode,
-            reply: reply_tx,
-        })
-        .is_err()
-    {
-        return ReloadOutcome::Error {
-            message: "REPL worker disconnected during reload".to_owned(),
-            already_reported: false,
-        };
-    }
-    match reply_rx.recv() {
-        Ok(Ok(outcome)) => outcome,
-        Ok(Err(panic_msg)) => ReloadOutcome::Error {
-            message: format_panic_report(":reload", &panic_msg),
-            already_reported: false,
-        },
-        Err(_) => ReloadOutcome::Error {
-            message: "REPL worker exited during reload".to_owned(),
-            already_reported: false,
-        },
-    }
+fn send_guarded<T>(reply: &Sender<Result<T, String>>, f: impl FnOnce() -> T) -> bool {
+    let res = catch_unwind(AssertUnwindSafe(f)).map_err(|p| panic_message(&p));
+    let failed = res.is_err();
+    let _ = reply.send(res);
+    failed
 }

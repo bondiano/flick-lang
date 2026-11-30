@@ -11,6 +11,7 @@ use super::config;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
+use super::session_io::{self, TranscriptEntry};
 use super::view::{CodeViewKind, parse_view_args};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
@@ -40,8 +41,10 @@ where
     }
     // Refresh live terminal width and settings before every phrase.
     state.sync_engine(engine);
+    state.last_failed = false;
     if trimmed.starts_with(':') {
-        return dispatch_command(
+        let cmd = trimmed.split_whitespace().next().unwrap_or("");
+        let outcome = dispatch_command(
             engine,
             trimmed,
             confirm_reader,
@@ -49,11 +52,27 @@ where
             stdout,
             stderr,
             interrupt,
-        );
+        )?;
+        let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q")
+            && (!matches!(cmd, ":load" | ":edit") || state.last_failed);
+        if record_cmd {
+            state.transcript.push(TranscriptEntry {
+                input: trimmed.to_owned(),
+                succeeded: !state.last_failed,
+                is_command: true,
+            });
+        }
+        return Ok(outcome);
     }
     interrupt.store(false, Ordering::Release);
     let response = engine.eval(trimmed, Arc::clone(interrupt));
     interrupt.store(false, Ordering::Release);
+    let succeeded = matches!(response, EngineResponse::Output { .. });
+    state.transcript.push(TranscriptEntry {
+        input: trimmed.to_owned(),
+        succeeded,
+        is_command: false,
+    });
     write_notices(engine.replay_notices(), stderr)?;
     finish_response(response, engine.interrupt_note(), state, stdout, stderr)
 }
@@ -79,8 +98,20 @@ where
     match cmd {
         ":quit" | ":q" => Ok(DispatchOutcome::Quit),
         ":help" | ":h" => {
-            write_help(stdout)?;
+            super::help::write_help(stdout)?;
             Ok(DispatchOutcome::Continue)
+        }
+        ":save" | ":stash" | ":load" | ":edit" | ":image" => {
+            session_io::dispatch_session_io_command(
+                engine,
+                cmd,
+                rest,
+                confirm_reader,
+                state,
+                stdout,
+                stderr,
+                interrupt,
+            )
         }
         ":output" => {
             state.output.show_last(stdout, stderr)?;
@@ -110,10 +141,11 @@ where
             stderr,
             interrupt,
         ),
-        ":load" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" => {
+        ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" => {
             dispatch_project_command(engine, cmd, rest, confirm_reader, state, stdout, stderr)
         }
-        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":compare" => {
+        ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":restart" | ":rerun"
+        | ":compare" | ":time" | ":alloc" | ":profile" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
         other => {
@@ -153,6 +185,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn dispatch_runtime_command<E, WOut, WErr>(
     engine: &mut E,
     cmd: &str,
@@ -220,12 +253,37 @@ where
         }
         ":backend" => {
             if rest.is_empty() {
-                writeln!(stdout, "{}", engine.backend_name())?;
+                writeln!(stdout, "{}", engine.list_backends())?;
                 stdout.flush()?;
                 return Ok(DispatchOutcome::Continue);
             }
             let outcome = engine.switch_backend(rest);
+            write_notices(engine.replay_notices(), stderr)?;
             finish_response(outcome, None, state, stdout, stderr)
+        }
+        ":restart" => {
+            if !rest.is_empty() {
+                writeln!(stderr, "usage: :restart")?;
+                return Ok(record_error(state));
+            }
+            let outcome = engine.restart();
+            write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, None, state, stdout, stderr)
+        }
+        ":rerun" => {
+            let Ok(id) = rest.parse::<usize>() else {
+                writeln!(stderr, "usage: :rerun <phrase-number>")?;
+                return Ok(record_error(state));
+            };
+            if id == 0 {
+                writeln!(stderr, "usage: :rerun <phrase-number>")?;
+                return Ok(record_error(state));
+            }
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.rerun(id, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
         ":compare" => {
             interrupt.store(false, Ordering::Release);
@@ -233,46 +291,29 @@ where
             interrupt.store(false, Ordering::Release);
             finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
+        ":time" => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.measure_time(rest, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+        }
+        ":alloc" => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.measure_alloc(rest, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+        }
+        ":profile" => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.measure_profile(rest, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+        }
         _ => Ok(DispatchOutcome::Continue),
     }
-}
-
-fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
-    writeln!(
-        stdout,
-        "commands:\n  \
-         :t <expr>        print the type of an expression without evaluating it\n  \
-         :k <type>        print the kind of a type expression\n  \
-         :i <name>        inspect a name, its definition, and instances in scope\n  \
-         :browse [Mod]    list exports of a module (or the current session)\n  \
-         :doc <name>      render documentation for a name or module\n  \
-         :search [--all] <q> search functions by type signature or name\n  \
-         :load <file.fl>  check and load a module file into the session\n  \
-         :reload          re-check changed modules and hot-swap compatible definitions\n  \
-         :reload!         confirm a full reload and replay session declarations\n  \
-         :module [M|-]    focus module M (with private names) or `-` to reset\n  \
-         :redef <decl>    hot-swap an existing definition in place (or `with <fn>` to migrate)\n  \
-         :migrate <c> <f> atomically migrate live state cell <c> with pure function <f>\n  \
-         :js [flags] <p>  show emitted JavaScript for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :go [flags] <p>  show emitted Go for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :lua [flags] <p> show emitted Lua for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :ir [flags] <p>  show portable IR (`--opt` for optimized IR, `--all`)\n  \
-         :bc [flags] <p>  show prepared VM bytecode (`--all`, `--debug`, `--release`)\n  \
-         :fix             preview safe fixes for the last failed phrase and confirm\n  \
-         :fix!            apply safe fixes for the last failed phrase immediately\n  \
-         :handle <expr>   install a session-wide effect handler\n  \
-         :provide <expr>  install a session-wide service layer\n  \
-         :bg <expr>       run a task in the background\n  \
-         :jobs            list background jobs\n  \
-         :kill <n>        stop background job <n> with finalization\n  \
-         :backend [name]  show or switch the active REPL execution backend\n  \
-         :compare [opts] <expr>  compare an expression across backends (--backends, --pure)\n  \
-         :output          show full stdout buffered from the last truncated phrase\n  \
-         :paste           read raw lines until Ctrl-D or `:end` and evaluate together\n  \
-         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`, `redef-mode`\n  \
-         :quit / :q       exit the REPL"
-    )?;
-    stdout.flush()
 }
 
 fn dispatch_fix_command<E, WOut, WErr>(
@@ -463,6 +504,7 @@ pub(super) fn finish_response<WOut: Write, WErr: Write>(
 
 pub(super) fn record_error(state: &mut DispatchState) -> DispatchOutcome {
     state.had_error = true;
+    state.last_failed = true;
     if state.stop_on_error() {
         DispatchOutcome::Quit
     } else {

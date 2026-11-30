@@ -217,4 +217,36 @@ impl Heap {
         }
         Ok(())
     }
+
+    /// Temporarily resets `peak_live_objects` to the current live object count
+    /// and returns the previous session peak for [`Self::end_phrase_peak`].
+    pub(crate) fn begin_phrase_peak(&mut self) -> usize {
+        let prev = self.stats.peak_live_objects;
+        self.stats.peak_live_objects = self.stats.live_objects;
+        prev
+    }
+
+    /// Returns the peak live object count observed since
+    /// [`Self::begin_phrase_peak`] and restores the overall session peak.
+    pub(crate) fn end_phrase_peak(&mut self, previous_peak: usize) -> usize {
+        let phrase_peak = self.stats.peak_live_objects;
+        self.stats.peak_live_objects = previous_peak.max(phrase_peak);
+        phrase_peak
+    }
+
+    /// Verifies that occupied backing slots match `stats.live_objects`.
+    pub(crate) fn verify_live_count(&self) -> Result<usize, Error> {
+        let actual = self
+            .objects
+            .iter()
+            .filter(|slot| slot.object.is_some())
+            .count();
+        if actual != self.stats.live_objects {
+            return Err(Error::LiveCountMismatch {
+                tracked: self.stats.live_objects,
+                actual,
+            });
+        }
+        Ok(actual)
+    }
 }

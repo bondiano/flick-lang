@@ -35,7 +35,10 @@ pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     load_image_into_session,
 };
-pub use save::{SaveSelection, build_static_image, save_session_image, save_session_modules};
+pub use save::{
+    SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
+    save_session_modules,
+};
 pub use unload::{
     HeapInventory, UnloadReport, reclaim_unloaded, session_heap_inventory, unload_module,
 };
@@ -150,6 +153,7 @@ pub struct VmImage {
     pub(crate) prepared: Option<PreparedMetadata>,
     pub(crate) globals: Vec<GlobalEntry>,
     pub(crate) heap: HeapSnapshot,
+    pub(crate) repl_meta: Option<Vec<u8>>,
 }
 
 impl VmImage {
@@ -215,6 +219,19 @@ impl VmImage {
     /// Decodes and structurally validates a `FLKM` binary image.
     pub fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
         format::decode(bytes)
+    }
+
+    /// Returns optional CBOR-encoded REPL session metadata stored in this image.
+    #[must_use]
+    pub fn repl_meta(&self) -> Option<&[u8]> {
+        self.repl_meta.as_deref()
+    }
+
+    /// Attaches optional CBOR-encoded REPL session metadata to this image.
+    #[must_use]
+    pub fn with_repl_meta(mut self, meta: Vec<u8>) -> Self {
+        self.repl_meta = Some(meta);
+        self
     }
 
     /// Returns a copy with overridden header hashes (for negative compatibility testing).

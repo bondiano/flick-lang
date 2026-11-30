@@ -2,7 +2,7 @@
 
 use std::env;
 use std::io::{self, IsTerminal as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -28,10 +28,17 @@ const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Runs `flick repl`.
 pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
+    let project_root = repl::listen::resolve_project_root(global.project.as_deref().map(Path::new));
+
+    if let Some(connect_raw) = options.connect.as_deref() {
+        return run_connect_mode(connect_raw, &project_root, options);
+    }
+
     let target = options.target.as_deref().unwrap_or("vm");
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
-    let interactive = !eval_mode && stdin.is_terminal();
+    let listen_mode = options.listen.is_some();
+    let interactive = !eval_mode && !listen_mode && stdin.is_terminal();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
     let color = resolve_repl_color(global.color, interactive, stdout.is_terminal());
@@ -39,25 +46,21 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         .with_width(current_terminal_width())
         .with_color(color);
 
-    let mut engine = if target == "vm" {
-        match start_vm_engine(options, global, print_options) {
-            Ok(engine) => engine,
-            Err(code) => return code,
-        }
-    } else {
-        match resolve_cli_backend(target, print_options) {
-            Ok(backend_engine) => SwitchingReplEngine::new_backend(
-                backend_engine,
-                print_options,
-                Box::new(resolve_cli_backend),
-            ),
-            Err(message) => {
-                let diag = Diagnostic::new(codes::P012, Severity::Error, message);
-                report::render(global, &SourceMap::default(), &[diag]);
-                return ExitCode::from(2);
-            }
-        }
+    let mut engine = match open_repl_engine(target, options, global, print_options) {
+        Ok(engine) => engine,
+        Err(code) => return code,
     };
+
+    if let Some(listen_raw) = options.listen.as_deref() {
+        let listen_target = repl::listen::parse_listen_target(listen_raw);
+        return match repl::listen::serve_listen(engine, &listen_target, &project_root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("repl server error: {err}");
+                ExitCode::from(1)
+            }
+        };
+    }
 
     let interrupt = Arc::new(AtomicBool::new(false));
     let _ = flag::register(SIGINT, Arc::clone(&interrupt));
@@ -122,6 +125,47 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         &loop_opts,
         &interrupt,
     ))
+}
+
+fn run_connect_mode(connect_raw: &str, project_root: &Path, options: &ReplArguments) -> ExitCode {
+    let target = repl::listen::parse_listen_target(connect_raw);
+    match repl::listen::connect::run_connect(
+        &target,
+        project_root,
+        &options.eval,
+        options.keep_going,
+    ) {
+        Ok(true) => ExitCode::from(1),
+        Ok(false) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("repl connect error: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn open_repl_engine(
+    target: &str,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    print_options: PrintOptions,
+) -> Result<SwitchingReplEngine, ExitCode> {
+    if target == "vm" {
+        start_vm_engine(options, global, print_options)
+    } else {
+        match resolve_cli_backend(target, print_options) {
+            Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend(
+                backend_engine,
+                print_options,
+                Box::new(resolve_cli_backend),
+            )),
+            Err(message) => {
+                let diag = Diagnostic::new(codes::P012, Severity::Error, message);
+                report::render(global, &SourceMap::default(), &[diag]);
+                Err(ExitCode::from(2))
+            }
+        }
+    }
 }
 
 fn start_vm_engine(

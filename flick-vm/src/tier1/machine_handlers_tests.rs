@@ -11,9 +11,39 @@ use flick_core::numeric::{Arith, Num};
 use flick_core::opt::perceus;
 use flick_core::types::OpClass;
 
-use crate::tier0::{Heap, ProgramOutcome, Value};
+use crate::tier0::{ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 use crate::tier1;
-use crate::tier1::machine::execute_prepared_cache_stats;
+use crate::tier1::machine::Machine;
+use crate::tier1::opcode::Prepared;
+
+fn execute_prepared_cache_stats(
+    heap: &mut Heap,
+    image: &Prepared,
+    fuel: u64,
+) -> (ExecutionReport, u64, u64, u64) {
+    let mut machine = Machine::new(
+        heap,
+        image,
+        Vec::new(),
+        fuel,
+        HostMode::Deterministic,
+        Vec::new(),
+        false,
+    );
+    let result = machine.start_entry().and_then(|()| machine.run());
+    let outcome = machine.finish(result);
+    let report = ExecutionReport {
+        outcome,
+        stdout: machine.stdout,
+        stderr: machine.stderr,
+    };
+    (
+        report,
+        machine.handler_cache_hits,
+        machine.handler_cache_misses,
+        machine.handler_epoch,
+    )
+}
 
 fn let_op(binding: u32, value: Operation) -> Instruction {
     Instruction::Let { binding, value }

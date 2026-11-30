@@ -58,6 +58,29 @@ pub fn show_signature(t: &Type) -> String {
     out
 }
 
+/// Formats `t` as a source-ready signature, qualifying non-`Prelude`, non-`Repl.*`
+/// constructors and row elements with their defining module (e.g. `Host.Console`,
+/// `File.ReadError`) so generated `.fl` modules typecheck without `exposing (..)`.
+pub(crate) fn show_signature_external_qualified(t: &Type) -> String {
+    let t = &strip_elided(t);
+    let stripped;
+    let t = if has_live(t) {
+        stripped = strip_live(t);
+        &stripped
+    } else {
+        t
+    };
+    let store = Store::default();
+    let mut out = String::new();
+    Printer {
+        store: &store,
+        naming: Naming::ExternalQualified,
+        zero: true,
+    }
+    .print(&short_form(t, &store), Prec::Top, &mut out);
+    out
+}
+
 /// `t` with each constructor written with its module.
 #[cfg(test)]
 pub(super) fn show_type_qualified(t: &Type) -> String {
@@ -79,6 +102,8 @@ enum Naming<'s, 'c> {
     Short,
     /// Every constructor qualified with its defining module.
     Qualified,
+    /// Qualify constructors from external non-`Prelude` modules for generated source.
+    ExternalQualified,
     /// Every constructor and omitted row element named as the current module
     /// can write it in source.
     InScope(&'s Checker<'c>),
@@ -109,10 +134,18 @@ impl Printer<'_, '_> {
             Naming::Qualified if !module.is_empty() => {
                 let _ = write!(out, "{module}.{name}");
             }
+            Naming::ExternalQualified
+                if !module.is_empty() && module != "Prelude" && !module.starts_with("Repl.") =>
+            {
+                let _ = write!(out, "{module}.{name}");
+            }
             Naming::InScope(checker) => {
                 out.push_str(&checker.written_type_name(module, name));
             }
-            Naming::Short | Naming::Qualified | Naming::RowInScope(_) => out.push_str(name),
+            Naming::Short
+            | Naming::Qualified
+            | Naming::ExternalQualified
+            | Naming::RowInScope(_) => out.push_str(name),
         }
     }
 

@@ -1,6 +1,8 @@
 //! Tier-1 register bytecode virtual machine core, main loop, and leak-free cleanup.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::time::Instant;
 
@@ -8,8 +10,6 @@ use flick_core::ir::memory::MemorySpan;
 
 use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
-#[cfg(test)]
-use crate::tier0::ExecutionReport;
 use crate::tier0::causes::StepFailure;
 use crate::tier0::{
     CauseToken, Data, Error, Heap, HostMode, LanguageExit, ObjectId, Value,
@@ -33,6 +33,7 @@ pub(super) use super::machine_state::{
 };
 use super::machine_unwind::Discard;
 use super::opcode::{Instr, Prepared};
+use super::profile::Instrumentation;
 
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
@@ -123,39 +124,12 @@ pub(super) struct Machine<'p, 'h> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
-}
-
-#[cfg(test)]
-pub(super) fn execute_prepared_cache_stats(
-    heap: &mut Heap,
-    image: &Prepared,
-    fuel: u64,
-) -> (ExecutionReport, u64, u64, u64) {
-    let mut machine = Machine::new(
-        heap,
-        image,
-        Vec::new(),
-        fuel,
-        HostMode::Deterministic,
-        Vec::new(),
-        false,
-    );
-    let result = machine.start_entry().and_then(|()| machine.run());
-    let outcome = machine.finish(result);
-    let report = ExecutionReport {
-        outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
-    };
-    (
-        report,
-        machine.handler_cache_hits,
-        machine.handler_cache_misses,
-        machine.handler_epoch,
-    )
+    pub(super) external_interrupt: Option<Arc<AtomicBool>>,
+    pub(super) instrumentation: Option<Box<Instrumentation>>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn new(
         heap: &'h mut Heap,
         image: &'p Prepared,
@@ -264,6 +238,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
             runtime_fibers_started: 0,
+            external_interrupt: None,
+            instrumentation: None,
         }
     }
 }
@@ -312,10 +288,28 @@ impl Machine<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn run(&mut self) -> Result<LanguageExit, Error> {
+        self.run_loop::<false>()
+    }
+
+    pub(super) fn run_instrumented(&mut self) -> Result<LanguageExit, Error> {
+        self.run_loop::<true>()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_loop<const INSTRUMENTED: bool>(&mut self) -> Result<LanguageExit, Error> {
         let image = self.image;
         loop {
+            if INSTRUMENTED
+                && self.interrupt_requested.is_none()
+                && self
+                    .external_interrupt
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                let target = self.active_fiber;
+                self.request_interrupt(target, 0)?;
+            }
             if let Some(owner) = self.pending_resume_close.take() {
                 self.resume_owner_close(owner)?;
                 continue;
@@ -413,6 +407,10 @@ impl Machine<'_, '_> {
                     .expect("top application has an argument");
                 self.apply_reg(callee, RegVal::Value(arg), End::Top, false)?;
             } else if !self.frames.is_empty() {
+                let prev_depth = if INSTRUMENTED { self.frames.len() } else { 0 };
+                if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
+                    inst.on_dispatch(&self.frames);
+                }
                 let (code, pc) = {
                     let frame = self.frames.last_mut().expect("running frame");
                     let at = frame.pc;
@@ -431,6 +429,9 @@ impl Machine<'_, '_> {
                         }
                         StepFailure::Evaluator(err) => return Err(err),
                     }
+                }
+                if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
+                    inst.on_after_step(prev_depth, self.frames.len(), instr);
                 }
             }
         }

@@ -44,6 +44,7 @@ const TAG_MEMORY_IR: u32 = 3;
 const TAG_PREPARED: u32 = 4;
 const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
+const TAG_REPL_META: u32 = 7;
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> ImageHash {
     Sha256::digest(bytes).into()
@@ -93,6 +94,9 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     }
     sections.push((TAG_GLOBALS, globals_bytes));
     sections.push((TAG_HEAP, heap_bytes));
+    if let Some(meta) = &image.repl_meta {
+        sections.push((TAG_REPL_META, meta.clone()));
+    }
 
     let section_count = u32::try_from(sections.len())
         .map_err(|_| ImageError::Corrupt("section count overflow".into()))?;
@@ -155,6 +159,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
     };
     let globals: Vec<GlobalEntry> = cbor_decode(globals_slice, "globals")?;
     let heap: HeapSnapshot = cbor_decode(heap_slice, "heap-snapshot")?;
+    let repl_meta = match slices.get(&TAG_REPL_META) {
+        Some(slice) => {
+            verify_cbor_budget(slice, "repl-meta")?;
+            Some(slice.to_vec())
+        }
+        None => None,
+    };
 
     validate_decoded_image(
         &manifest,
@@ -175,6 +186,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         prepared,
         globals,
         heap,
+        repl_meta,
     };
     verify_image(&image)?;
     Ok(image)
@@ -261,7 +273,13 @@ fn parse_section_directory(
         let length = read_u64(bytes, base + 12)?;
         if !matches!(
             tag,
-            TAG_MANIFEST | TAG_INTERFACES | TAG_MEMORY_IR | TAG_PREPARED | TAG_GLOBALS | TAG_HEAP
+            TAG_MANIFEST
+                | TAG_INTERFACES
+                | TAG_MEMORY_IR
+                | TAG_PREPARED
+                | TAG_GLOBALS
+                | TAG_HEAP
+                | TAG_REPL_META
         ) {
             return Err(ImageError::Corrupt(format!("unknown section tag {tag}")));
         }
