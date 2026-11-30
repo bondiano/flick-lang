@@ -468,3 +468,100 @@ for every project, not only for one with foreign items. In `flick check` the
 request carries the project's modules without the built-in bodies, so
 built-in facts are found by `flick build`, which still refuses before
 writing anything. Inline Lua code is not parsed yet.
+
+## Semantic conformance (`just lua-conformance`)
+
+`just lua-conformance` runs the independent semantic conformance harness in
+[`backends/lua/conformance/`](../../backends/lua/conformance/) (plus its unit
+tests in `lib.test.mjs`) across BOTH `--profile debug` and `--profile release`
+on Lua 5.1.5, LuaJIT 2.1 (JIT on and `-joff`), headless LÖVE 11.5, and WoW
+`luac -p` + Lua 5.1 loader:
+
+- **Independent expected-value and trace verification:** Every runtime case is
+  checked against independently authored expectations (`expected`,
+  `expected.love`, `error`) AND for `debug == release` equivalence. Two
+  equally wrong debug/release outputs are explicitly rejected.
+- **Dynamic-input controls:** Runtime fixtures (`dynamic_kernel`, `abi_staged`,
+  `effects_resources`, `host_observations`) receive host-supplied dynamic inputs
+  from `post.lua` through `@export` wrappers so release constant-folding cannot
+  eliminate the tested runtime paths.
+- **Negative and declined cases:** Covers both runtime failure paths
+  (`neg_runtime_defect` verifying non-zero `Flick.Defect.defect` termination and
+  `neg_callback_error` verifying source-mapped `src/App.fl:18` callback errors)
+  and compile-time `check-target`/ABI refusals (`wow_require_refused`,
+  `wow_suspend_refused`, `unknown_global_refused`, `wow_luajit_dialect_refused`
+  expecting `P012`, and `abi_record_boundary_refused` expecting `F013` with zero
+  emitted chunks).
+
+Results of 2026-11-30 on revision `bcc88f5f2`: **76 of 76** conformance checks
+passed (plus 5/5 harness unit tests), with `target/lua-conformance/report.json`
+visibly recording `wow-retail-live` and `wow-forever-live` as missing hosts that
+block production support claims.
+
+## Reproducible WoW/LÖVE performance gates (`just lua-bench`)
+
+`just lua-bench` runs the reproducible benchmark harness in
+[`tools/perf/lua/`](../../tools/perf/lua/) comparing **Flick reference
+(`debug`)**, **Flick optimized (`release`)**, and **equivalent handwritten Lua**
+using equal algorithms, lifetimes, and verified equal-work checksums/traces:
+
+- **Reproducibility metadata:** Records `git_rev`, compiler binary version,
+  pinned `flick/lua@0.1.0` component SHA-256 and byte size, exact host runtime
+  versions (`Lua 5.1.5`, `LuaJIT 2.1.1785763465`, `LOVE 11.5`, `node`), CPU/OS
+  hardware, JIT mode, warmup/repetition counts, and GC mode.
+- **Strictly separated metrics:** Measures cold/warm compile time, cold/warm
+  startup, emitted byte sizes, `luac -p -l` static `NEWTABLE`/`CLOSURE`/`CALL`
+  counts, **allocated bytes in a dedicated `collectgarbage("stop")` window**
+  (never substituting post-GC retained heap delta for allocation traffic),
+  post-full-GC retained heap delta, normal-GC callback/frame `p50`/`p95`/`p99`
+  and IQR/CV noise, and separate `debug.sethook` profiler overhead.
+- **Counted zero-allocation and host-scene workloads:**
+  - `zero_alloc_numeric` (30,000-step single-argument packed numeric/dispatch
+    kernel): **0 bytes allocated** (GC-stopped audit) across `flick_debug`,
+    `flick_release`, and `handwritten_lua` on Lua 5.1.5, LuaJIT on/off, and
+    headless LÖVE 11.5.
+  - `sync_handler_loop` (1,500 nested `provide` + `try` iterations): **0
+    coroutines allocated** (proved-sync lowering), while honestly exposing
+    pre-optimizer closure/frame allocation traffic (`3.41 MB` allocated vs `0 B`
+    retained heap delta on Lua 5.1.5).
+  - `wow_event_burst` (1,000 aura/spawn events + 4 reload cycles + separated UI
+    submission): guards `C_AddOnProfiler.MeasureCall` strictly behind capability
+    detection and emits `luac -p`-checked `FlickBench` addons under
+    `target/lua-bench/wow-addon/`.
+  - `love_scene_render` (40 frames × 48 entities + mid-run scene reloads +
+    separated alpha/state-sensitive render submission): exercises real headless
+    LÖVE 11.5, reads `love.graphics.getStats(reused)` before present with **0
+    bytes measurement-table churn**, and labels render timings strictly as
+    `cpu_submission_only` (`gpu_duration_ms: null`, never mislabeled as GPU
+    duration).
+
+Recorded baseline (`tools/perf/lua/baseline.json`, AMD Ryzen 9 9950X3D,
+2026-11-30, rev `bcc88f5f2`) and ratcheted budgets (`tools/perf/lua/budgets.json`,
+enforced by `node tools/perf/ratchet.mjs <base>`):
+
+| Metric | Recorded baseline | Ratcheted budget |
+| - | -: | -: |
+| `lua.zero_alloc_numeric.release.alloc_bytes` | `0` bytes | `0` bytes (±0%) |
+| `lua.zero_alloc_numeric.release.app_bytes` | `834` bytes | `1000` bytes (±15%) |
+| `lua.zero_alloc_numeric.release.lua51.p50_ms` | `49.23` ms | `65` ms (±35%) |
+| `lua.zero_alloc_numeric.release.luajit_on.p50_ms` | `4.72` ms | `8` ms (±35%) |
+| `lua.zero_alloc_numeric.release.luajit_off.p50_ms` | `28.20` ms | `40` ms (±35%) |
+| `lua.sync_handler_loop.release.coroutines` | `0` coroutines | `0` coroutines (±0%) |
+| `lua.sync_handler_loop.release.lua51.p50_ms` | `6.04` ms | `12` ms (±35%) |
+| `lua.wow_event_burst.release.lua51.sim_p50_ms` | `45.06` ms | `55` ms (±35%) |
+| `lua.wow_event_burst.release.lua51.ui_p50_ms` | `1.84` ms | `2.5` ms (±35%) |
+| `lua.love_scene_render.release.love.sim_p50_ms` | `18.39` ms | `32` ms (±35%) |
+| `lua.love_scene_render.release.love.render_submit_p50_ms` | `1.55` ms | `3.5` ms (±35%) |
+| `lua.love_scene_render.love.getstats_alloc_bytes` | `0` bytes | `0` bytes (±0%) |
+
+Missing actual host runs (`wow-retail-live`, `wow-forever-live`, and
+`love-11.5-windowed-gpu`) remain visibly recorded with
+`production_support_claim_blocked: true` in both conformance and benchmark
+reports.
+
+### Reference model and Lean impact
+
+The semantic conformance harness (`backends/lua/conformance/`) and performance
+gate (`tools/perf/lua/`) verify and measure the existing Lua lowering against
+Flick's documented semantic contract without modifying typing, effects, regions,
+or execution semantics; `flick-model` and `formal/` are unaffected.

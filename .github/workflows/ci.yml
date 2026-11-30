@@ -23,7 +23,7 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           git fetch --depth=1 origin "$BASE"
-          node --test tools/perf/*.test.mjs tools/load/*.test.mjs
+          node --test tools/perf/*.test.mjs tools/perf/lua/*.test.mjs tools/load/*.test.mjs
           node tools/perf/ratchet.mjs FETCH_HEAD
       # installs the toolchain, components and targets from rust-toolchain.toml
       - run: rustup show active-toolchain || rustup toolchain install
@@ -360,7 +360,7 @@ jobs:
         run: |
           changed=true
           if [ -n "$BASE" ] && git fetch --depth=1 origin "$BASE" &&
-            git diff --quiet FETCH_HEAD HEAD -- backends/lua flick-backend-support/src flick-backend flick-ir flick-pretty flick/src/backends packages/core runtime pnpm-lock.yaml tests/kernel tests/language flake.nix flake.lock justfile just/backends.just .github/workflows/ci.yml; then
+            git diff --quiet FETCH_HEAD HEAD -- backends/lua tools/perf/lua flick-backend-support/src flick-backend flick-ir flick-pretty flick/src/backends packages/core runtime pnpm-lock.yaml tests/kernel tests/language flake.nix flake.lock justfile just/backends.just .github/workflows/ci.yml; then
             changed=false
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
@@ -400,7 +400,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.lua.outputs.changed == 'true'
       - if: steps.lua.outputs.changed == 'true'
-        run: just lua-run
+        run: just lua-run && just lua-conformance
       - if: steps.lua.outputs.changed == 'true'
         run: pnpm install --frozen-lockfile && just kernel-lua
       - if: steps.lua.outputs.changed == 'true'
