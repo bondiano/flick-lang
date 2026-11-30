@@ -158,6 +158,22 @@ let rec entries node =
   | Leaf _ found -> found
   | Branch _ children -> List.fold_left (fun found kid -> found ++ entries kid) [] children
 
+/// The entries as a lazy, restartable sequence in traversal order.
+to_seq : Node k v -> Seq (k, v)
+let rec to_seq node =
+  match node with
+  | Empty -> Seq.empty
+  | Leaf _ found -> Seq.of_list found
+  | Branch _ children -> Seq.flat_map to_seq (Seq.of_list children)
+
+/// `to_seq`, preserving any region the trie's entries hold.
+to_seq_held : (Node k v)^d -> (Seq (k, v))^d
+let rec to_seq_held node =
+  match node with
+  | Empty -> Seq.empty
+  | Leaf _ found -> iter found
+  | Branch _ children -> Seq.flat_map to_seq_held (iter children)
+
 /// `insert` into a root and its size: the root and size with the entry.
 add : (k -> (k -> Bool)^c)^c -> Bool -> Int -> k -> v -> (Node k v, Int) -> (Node k v, Int)
 let add eq keep hash key value (root, size) =

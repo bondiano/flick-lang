@@ -102,6 +102,10 @@ try {
     const sim = run(lua51, [join(addonDir, "wow_sim.lua"), dist, profile, String(faultLine)]);
     assert.equal(sim.status, 0, `wow_sim failed on ${profile}:\n${sim.stdout}\n${sim.stderr}`);
     process.stdout.write(sim.stdout);
+
+    const perf = run(lua51, [join(addonDir, "wow_perf_sim.lua"), dist, profile]);
+    assert.equal(perf.status, 0, `wow_perf_sim failed on ${profile}:\n${perf.stdout}\n${perf.stderr}`);
+    process.stdout.write(perf.stdout);
   }
 
   // 5. Negative compile/check tests (wrong flavor, wrong platform, restricted snippet, unsupported API)

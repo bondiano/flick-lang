@@ -9,6 +9,9 @@ use crate::{
     TypeInterner,
 };
 
+#[cfg(feature = "cbor")]
+mod serialization_depth;
+
 fn program(x: f64) -> Program {
     let span = Span::new(FileId::new(7), 1, 4);
     let body = Expr::new(ExprKind::Lit(Lit::Float(x)), span);

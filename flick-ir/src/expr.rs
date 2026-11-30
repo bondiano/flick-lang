@@ -135,7 +135,7 @@ pub struct Expr {
     pub ty: Option<TypeRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub enum ExprKind {
     Lit(Lit),
     /// A local by its unique name in the enclosing top-level definition.

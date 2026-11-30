@@ -8,6 +8,7 @@ mod emit;
 mod exports;
 mod kernel;
 mod observations;
+pub(crate) mod opt;
 mod optimize;
 mod profiles;
 mod reach;
@@ -367,10 +368,14 @@ impl Backend for Lua {
         };
         let (mut program, mut reached) = check::check(request)?;
         let release = request.target.profile == Profile::Release;
-        if release {
-            optimize::optimize(&mut program, request);
+        let (opt_plan, ir_opt) = if release {
+            let (plan, report, _) =
+                optimize::optimize_with_cache_plan(&mut program, request, &reached, None);
             reached = reach::walk(&program, request, &mut |_, _| {});
-        }
+            (Some(plan), Some(report))
+        } else {
+            (None, None)
+        };
         let target = emit::Target {
             name: &name,
             dialect,
@@ -380,7 +385,17 @@ impl Backend for Lua {
             .map(|root| root.module.as_str())
             .collect();
         let tests = runtime.is_some().then_some(suites.as_slice());
-        let artifacts = emit::build(&program, request, &reached, &target, tests, inputs)?;
+        let (artifacts, _) = emit::build_with_plan(
+            &program,
+            request,
+            &reached,
+            &target,
+            tests,
+            ir_opt.as_ref(),
+            opt_plan,
+            false,
+            inputs,
+        )?;
         let launches = (runtime.into_iter())
             .map(|runtime| Launch {
                 name: "test".into(),
@@ -524,6 +539,10 @@ mod tests;
 #[cfg(test)]
 mod tests_abi;
 #[cfg(test)]
+mod tests_alloc;
+#[cfg(test)]
 mod tests_observations;
+#[cfg(test)]
+mod tests_opt;
 #[cfg(test)]
 mod tests_wow;

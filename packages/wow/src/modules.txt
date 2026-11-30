@@ -8,5 +8,8 @@ Wow.Slash
 Wow.Client
 Wow.SavedVars
 Wow.Ui
+Wow.Pool
+Wow.Batch
+Wow.Perf
 Wow.Retail
 Wow.Forever

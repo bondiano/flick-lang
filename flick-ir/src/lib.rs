@@ -7,6 +7,7 @@ mod data;
 mod dict;
 mod exports;
 mod expr;
+mod expr_serialize;
 mod float;
 mod foreign;
 mod handler;

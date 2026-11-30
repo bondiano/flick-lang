@@ -44,16 +44,19 @@ use flick_backend_support::{Known, reach};
 use flick_ir::{Constructor, Expr as IrExpr, ItemKind, Program, Span, TypeDecl};
 
 use super::ast::{BinOp, Block, Expr, ExprKind, Field, LastKind, Name, Stmt, StmtKind, UnOp};
+use super::cost::bridge;
 use super::names::{KERNEL, MODULE, NAMESPACE, Namer};
 use super::sync_analysis::SyncAnalysis;
 use super::{Refusal, Target};
 use crate::kernel::{self, Table};
 use crate::observations::LuaObservations;
-use crate::profiles::Dialect;
+use crate::opt;
+use crate::opt::lower_scalar::OptLowerState;
+use crate::profiles::{Dialect, HostProfile};
 
 /// Where the value of an expression goes.
 #[derive(Debug, Clone)]
-enum Dest {
+pub(crate) enum Dest {
     /// Returned from the function: the expression is in tail position.
     Return,
     /// Assigned to a local declared before.
@@ -67,7 +70,7 @@ pub(crate) struct Lowering<'p> {
     program: &'p Program,
     target: &'p str,
     dialect: &'static Dialect,
-    release: bool,
+    pub(crate) release: bool,
     known: Known<'p>,
     /// Every top-level value, foreign function or service by module and name.
     items: BTreeMap<(&'p str, &'p str), &'p ItemKind>,
@@ -91,16 +94,18 @@ pub(crate) struct Lowering<'p> {
     /// kernel's.
     builtin: &'p BTreeSet<&'p str>,
     /// The module of the item being lowered.
-    module: &'p str,
-    names: Namer,
+    pub(crate) module: &'p str,
+    /// Release optimization, scalarization, tail-loop, and hoisting state.
+    pub(crate) opt: OptLowerState,
+    pub(crate) names: Namer,
     /// The locals a `Stmt::Var` declared: reads of them are not stable.
-    vars: BTreeSet<String>,
+    pub(crate) vars: BTreeSet<String>,
     /// The dictionaries in scope, as `Dict::Given` names them.
     givens: Vec<(String, Name)>,
     /// The block being built.
-    block: Block,
+    pub(crate) block: Block,
     /// How many functions the code being lowered is inside.
-    functions: usize,
+    pub(crate) functions: usize,
     refusals: Vec<Refusal>,
 }
 
@@ -119,6 +124,17 @@ impl<'p> Lowering<'p> {
         target: &Target<'p>,
         builtin: &'p BTreeSet<&'p str>,
         sync: SyncAnalysis,
+    ) -> Lowering<'p> {
+        Self::with_sync_and_plan(program, target, builtin, sync, None, None)
+    }
+
+    pub(crate) fn with_sync_and_plan(
+        program: &'p Program,
+        target: &Target<'p>,
+        builtin: &'p BTreeSet<&'p str>,
+        sync: SyncAnalysis,
+        profile: Option<&'static HostProfile>,
+        precomputed_plan: Option<opt::LuaOptPlan>,
     ) -> Lowering<'p> {
         let mut items = BTreeMap::new();
         let mut constructors = BTreeMap::new();
@@ -161,6 +177,13 @@ impl<'p> Lowering<'p> {
             }
         }
         let kernel = kernel::table();
+        let plan = if let Some(plan) = precomputed_plan {
+            plan
+        } else if target.release {
+            bridge::analyze_for_target(program, builtin, target.dialect, profile)
+        } else {
+            opt::LuaOptPlan::default()
+        };
         Lowering {
             program,
             target: target.name,
@@ -177,6 +200,10 @@ impl<'p> Lowering<'p> {
             sync,
             builtin,
             module: "",
+            opt: OptLowerState {
+                plan,
+                ..OptLowerState::default()
+            },
             names: Namer::new(),
             vars: BTreeSet::new(),
             givens: Vec::new(),
@@ -246,6 +273,26 @@ impl<'p> Lowering<'p> {
         stmts
     }
 
+    /// The active release optimization plan computed for this lowering pass.
+    pub(crate) fn opt_plan(&self) -> &opt::LuaOptPlan {
+        &self.opt.plan
+    }
+
+    /// Disables `#837` local scalarization and loop closure hoisting for one
+    /// `(module, item)` after `#838` detects local/register limit pressure.
+    pub(crate) fn disable_item_scalarization(&mut self, module: &str, item: &str) {
+        self.opt
+            .plan
+            .scalarize
+            .locals
+            .retain(|(m, i, _), _| !(m == module && i == item));
+        self.opt
+            .plan
+            .scalarize
+            .hoisted_closures
+            .retain(|(m, i, _)| !(m == module && i == item));
+    }
+
     /// The statements that define item `item` of module `module`.
     pub(crate) fn item(&mut self, module: usize, item: usize) -> Vec<Stmt> {
         let program = self.program;
@@ -258,8 +305,13 @@ impl<'p> Lowering<'p> {
         for alias in self.stable_aliases.values() {
             self.names.reserve(alias.as_str());
         }
+        let item_name = match &m.items[item].kind {
+            ItemKind::Value { name, .. } => name.clone(),
+            _ => String::new(),
+        };
         self.vars.clear();
         self.givens.clear();
+        self.opt.reset_item(item_name);
         self.functions = 0;
         let stmts = self.within(|g| g.item_kind(&m.items[item].kind, m.items[item].span));
         stmts.stmts
@@ -272,7 +324,7 @@ impl<'p> Lowering<'p> {
 
     /// Refuses what the target cannot run, at `span`; the placeholder the
     /// lowering goes on with, so that one run reports every refusal.
-    fn refuse(&mut self, span: Span, message: String) -> Expr {
+    pub(crate) fn refuse(&mut self, span: Span, message: String) -> Expr {
         if !self
             .refusals
             .iter()
@@ -284,7 +336,7 @@ impl<'p> Lowering<'p> {
     }
 
     /// Refuses `what`, which the target does not have yet because of `why`.
-    fn unsupported(&mut self, span: Span, what: &str, why: &str) -> Expr {
+    pub(crate) fn unsupported(&mut self, span: Span, what: &str, why: &str) -> Expr {
         let message = format!(
             "{what} is not available on the {} target yet: {why}",
             self.target
@@ -293,7 +345,7 @@ impl<'p> Lowering<'p> {
     }
 
     /// The statements `f` lowers, in a block of their own.
-    fn within(&mut self, f: impl FnOnce(&mut Self)) -> Block {
+    pub(crate) fn within(&mut self, f: impl FnOnce(&mut Self)) -> Block {
         let saved = mem::take(&mut self.block);
         f(self);
         mem::replace(&mut self.block, saved)
@@ -308,13 +360,25 @@ impl<'p> Lowering<'p> {
 
     /// A function body: what `f` lowers inside one more function.
     fn function_body(&mut self, f: impl FnOnce(&mut Self)) -> Block {
+        let saved = (
+            self.opt.tail_loop.take(),
+            self.opt.mr_return.take(),
+            self.opt.scalar_dest.take(),
+            self.opt.collector.take(),
+        );
         self.functions += 1;
         let body = self.within(f);
         self.functions -= 1;
+        (
+            self.opt.tail_loop,
+            self.opt.mr_return,
+            self.opt.scalar_dest,
+            self.opt.collector,
+        ) = saved;
         body
     }
 
-    fn push(&mut self, kind: StmtKind, span: Span) {
+    pub(crate) fn push(&mut self, kind: StmtKind, span: Span) {
         self.block.push(Stmt::new(kind, span));
     }
 
@@ -324,7 +388,7 @@ impl<'p> Lowering<'p> {
     }
 
     /// A local holding `value`.
-    fn local(&mut self, hint: &str, value: Expr) -> Name {
+    pub(crate) fn local(&mut self, hint: &str, value: Expr) -> Name {
         let name = self.names.fresh(hint);
         let span = value.span;
         self.push(StmtKind::Local(name.clone(), Some(value)), span);
@@ -333,7 +397,7 @@ impl<'p> Lowering<'p> {
 
     /// `value` as a name the code can read again: itself when it is a
     /// local that does not change, otherwise a new local holding it.
-    fn subject(&mut self, value: Expr) -> Name {
+    pub(crate) fn subject(&mut self, value: Expr) -> Name {
         match &value.kind {
             ExprKind::Name(name) if !self.vars.contains(name.as_str()) => name.clone(),
             _ => self.local("v", value),
@@ -374,7 +438,7 @@ impl<'p> Lowering<'p> {
 
     /// `exprs`, evaluated in order: an operand whose code needs statements
     /// moves the operands before it into locals first.
-    fn ordered(&mut self, exprs: &[&IrExpr]) -> Vec<Expr> {
+    pub(crate) fn ordered(&mut self, exprs: &[&IrExpr]) -> Vec<Expr> {
         let mut out: Vec<Expr> = Vec::with_capacity(exprs.len());
         for e in exprs {
             let mark = self.block.stmts.len();
@@ -401,7 +465,15 @@ impl<'p> Lowering<'p> {
         let span = value.span;
         match dest {
             Dest::Return => self.block.end(LastKind::Return(value), span),
-            Dest::Into(name) => self.push(StmtKind::Assign(Expr::name(name, span), value), span),
+            Dest::Into(name) => {
+                if let Some((sentinel, slots)) = self.opt.scalar_dest.clone()
+                    && sentinel == *name
+                {
+                    self.deliver_scalar_from_value(value, &slots);
+                } else {
+                    self.push(StmtKind::Assign(Expr::name(name, span), value), span);
+                }
+            }
             Dest::Drop => self.drop_value(value),
         }
     }
@@ -421,7 +493,7 @@ impl<'p> Lowering<'p> {
     }
 
     /// The table of `module`'s top-level values.
-    fn table(&self, module: &str, span: Span) -> Expr {
+    pub(crate) fn table(&self, module: &str, span: Span) -> Expr {
         if module == self.module {
             Expr::name(&Name::new(MODULE.to_owned()), span)
         } else {
