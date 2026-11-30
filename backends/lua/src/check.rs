@@ -14,8 +14,10 @@ use crate::emit::names::is_identifier;
 use crate::emit::sync_analysis::SyncAnalysis;
 use crate::exports;
 use crate::kernel::{self, Table};
+use crate::observations;
 use crate::profiles::{self, HostProfile, PROFILES};
 use crate::reach::{self, Fact, Reached};
+use crate::secrets::{self, SecretTypes};
 use crate::{diagnostic, refusal, value_abi};
 
 struct Rules<'a> {
@@ -66,13 +68,24 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
         .map_err(|e| vec![refusal(e.to_string(), None, vec![])])?;
     let known = Known::of(&program.lang);
     let sync = SyncAnalysis::analyze(&program, &rules.kernel);
+    let secrets = SecretTypes::collect_and_validate(&program, &mut errors);
     check_inline_preambles(&program, &mut errors);
     if let Err(export_errors) = exports::validate(&program, request) {
         errors.extend(export_errors);
     }
     let reached = reach::walk(&program, request, &mut |fact, site| {
-        if let Fact::Foreign { foreign, .. } = &fact {
-            check_foreign_details(foreign, &known, &mut errors);
+        if let Fact::Foreign {
+            foreign, decl_span, ..
+        } = &fact
+        {
+            check_foreign_details(
+                foreign,
+                *decl_span,
+                rules.profile,
+                &known,
+                &secrets,
+                &mut errors,
+            );
         }
         let Some(message) = rules.refuse(&fact, &sync) else {
             return;
@@ -88,6 +101,8 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
         let notes = site.via.map(|via| format!("reached through `{via}`"));
         errors.push(refusal(message, Some(span), notes.into_iter().collect()));
     });
+    observations::validate_intrinsic_uses(&program, &reached, &mut errors);
+    secrets::check(&program, &reached, &secrets, &mut errors);
     if errors.is_empty() {
         return Ok((program, reached));
     }
@@ -148,9 +163,17 @@ fn check_inline_preambles(program: &Program, errors: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Validates Lua-specific adapter words (`this`, `variadic`, `returns`) and
-/// inline code on a reached foreign binding at their exact source spans.
-fn check_foreign_details(foreign: &Foreign, known: &Known<'_>, errors: &mut Vec<Diagnostic>) {
+/// Validates Lua-specific adapter words (`this`, `variadic`, `returns`, and
+/// reviewed host observations) and inline code on a reached foreign binding at
+/// their exact source spans.
+fn check_foreign_details(
+    foreign: &Foreign,
+    decl_span: flick_ir::Span,
+    profile: &HostProfile,
+    known: &Known<'_>,
+    secrets: &SecretTypes,
+    errors: &mut Vec<Diagnostic>,
+) {
     if let Binding::Inline(inline) = &foreign.binding
         && inline.code.trim().is_empty()
     {
@@ -165,6 +188,14 @@ fn check_foreign_details(foreign: &Foreign, known: &Known<'_>, errors: &mut Vec<
     for word in &foreign.adapter.words {
         check_adapter_word(foreign, word, ty_parts.as_ref(), known, errors);
     }
+    observations::validate_foreign(
+        foreign,
+        decl_span,
+        profile,
+        ty_parts.as_ref(),
+        secrets,
+        errors,
+    );
 }
 
 type FunStages<'a> = (Vec<(&'a flick_ir::TypeRef, flick_ir::Stage)>, &'a IrType);
@@ -325,7 +356,9 @@ impl Rules<'_> {
                 .may_suspend_await(inner)
                 .then(|| self.suspension("`await`"))
                 .flatten(),
-            Fact::Foreign { module, foreign } => self.foreign(module, foreign),
+            Fact::Foreign {
+                module, foreign, ..
+            } => self.foreign(module, foreign),
         }
     }
 

@@ -72,6 +72,11 @@ local function protected_call(fn, a)
 end
 K.rt_protected_call = protected_call
 
+-- Maps a caught Lua host error into a typed Flick failure via `err_map`.
+function K.rt_fail_host(res, err_map)
+  K.rt_fail(err_map(K.from_host(K.rt_defect_text(res))))
+end
+
 -- Runs a `foreign` sync host call with a `catch` mapper: Lua errors become
 -- typed Flick failures via `err_map(from_host(message))`.
 function K.rt_pcall_catch(fn, err_map)
@@ -81,7 +86,7 @@ function K.rt_pcall_catch(fn, err_map)
   if ok then
     return res
   end
-  K.rt_fail(err_map(K.from_host(K.rt_defect_text(res))))
+  K.rt_fail_host(res, err_map)
 end
 
 -- Frame pool for proved-synchronous dynamic context frames (zero steady-state

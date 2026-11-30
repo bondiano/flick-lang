@@ -103,7 +103,30 @@ fn descriptor_publishes_versioned_lua_value_abi_and_adapters() {
         .iter()
         .map(|w| w.name.as_str())
         .collect();
-    assert_eq!(adapter_names, ["this", "variadic", "returns"]);
+    assert_eq!(
+        adapter_names,
+        [
+            "this",
+            "variadic",
+            "returns",
+            "lookup",
+            "metamethod",
+            "reentrancy",
+            "caller",
+            "combat",
+            "secret_result",
+            "secret_sink",
+            "secret_arg",
+            "requires",
+            "provenance",
+        ]
+    );
+    let attr_names: Vec<&str> = desc
+        .type_form_attributes
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(attr_names, ["lua"]);
 }
 
 #[test]

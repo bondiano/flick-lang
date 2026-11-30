@@ -9,6 +9,7 @@ pub mod check;
 mod convert;
 mod enums;
 pub mod import;
+pub mod observations;
 
 #[cfg(test)]
 mod enum_tests;

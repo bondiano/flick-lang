@@ -176,6 +176,9 @@ fn chunk(
             preamble.span,
         ));
     }
+    for alias in lowering.module_aliases(m, &order, span) {
+        block.push(alias);
+    }
     let mark = lowering.refusals().len();
     for &i in &order {
         for stmt in lowering.item(m, i) {

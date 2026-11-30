@@ -7,9 +7,11 @@ use std::iter;
 
 use flick_ir::{AdapterArg, Binding, Expr as IrExpr, Foreign, ForeignMode};
 
+use super::super::ast::Name;
 use super::super::names::{KERNEL, MODULE, NAMESPACE, is_identifier};
 use super::Lowering;
 use super::foreign_abi::AbiType;
+use crate::observations::LuaObservations;
 
 /// The specifier of the JS globals of the kernel in `kernel.txt`.
 const GLOBAL: &str = "global";
@@ -65,6 +67,11 @@ pub(super) struct HostFn<'f> {
     pub(super) variadic: bool,
     /// Optional `catch` error mapper for `ForeignMode::Sync` calls.
     pub(super) catch: Option<&'f IrExpr>,
+    /// Reviewed host-binding observations for lowering and barrier preservation.
+    pub(super) obs: LuaObservations,
+    /// Chunk-level captured local alias, present ONLY for `lookup snapshot` or
+    /// release `lookup stable` bindings (never for dynamic/sensitive globals).
+    pub(super) alias: Option<Name>,
     pub(super) result: ResultKind,
 }
 
@@ -193,6 +200,8 @@ impl Lowering<'_> {
         }
         let result_abi = self.classify_abi(ir_result)?;
         let result = Self::resolve_result(result_abi, returns_word, f.adapter.result.nullable)?;
+        let obs = LuaObservations::parse(f);
+        let alias = self.stable_aliases.get(&(module, f.name.as_str())).cloned();
         Ok(HostFn {
             target,
             arity: f.arity,
@@ -203,6 +212,8 @@ impl Lowering<'_> {
             this,
             variadic,
             catch: f.catch.as_ref(),
+            obs,
+            alias,
             result,
         })
     }
@@ -241,6 +252,8 @@ impl Lowering<'_> {
             this: false,
             variadic: false,
             catch: None,
+            obs: LuaObservations::parse(f),
+            alias: None,
             result: ResultKind::Kernel,
         })
     }

@@ -40,14 +40,15 @@ mod runtime;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use flick_backend_support::Known;
+use flick_backend_support::{Known, reach};
 use flick_ir::{Constructor, Expr as IrExpr, ItemKind, Program, Span, TypeDecl};
 
-use super::ast::{Block, Expr, ExprKind, Field, LastKind, Name, Stmt, StmtKind};
-use super::names::{MODULE, NAMESPACE, Namer};
+use super::ast::{BinOp, Block, Expr, ExprKind, Field, LastKind, Name, Stmt, StmtKind, UnOp};
+use super::names::{KERNEL, MODULE, NAMESPACE, Namer};
 use super::sync_analysis::SyncAnalysis;
 use super::{Refusal, Target};
 use crate::kernel::{self, Table};
+use crate::observations::LuaObservations;
 use crate::profiles::Dialect;
 
 /// Where the value of an expression goes.
@@ -66,6 +67,7 @@ pub(crate) struct Lowering<'p> {
     program: &'p Program,
     target: &'p str,
     dialect: &'static Dialect,
+    release: bool,
     known: Known<'p>,
     /// Every top-level value, foreign function or service by module and name.
     items: BTreeMap<(&'p str, &'p str), &'p ItemKind>,
@@ -78,6 +80,9 @@ pub(crate) struct Lowering<'p> {
     /// The first name of each global path a foreign function binds, which
     /// no local may shadow.
     hosts: BTreeSet<&'p str>,
+    /// Chunk-level captured local aliases permitted ONLY for explicitly
+    /// annotated `lookup snapshot` / release `lookup stable` bindings.
+    stable_aliases: BTreeMap<(&'p str, &'p str), Name>,
     /// What the Lua kernel implements.
     kernel: Table<'static>,
     /// Whole-program synchronous/control analysis for proved-sync lowering.
@@ -123,6 +128,9 @@ impl<'p> Lowering<'p> {
                     }
                     ItemKind::Foreign(f) => {
                         items.insert((m, f.name.as_str()), &item.kind);
+                        if f.catch.is_some() && LuaObservations::parse(f).is_caller_sensitive() {
+                            hosts.insert("pcall");
+                        }
                         match &f.binding {
                             flick_ir::Binding::Global { name } if !f.adapter.has_word("this") => {
                                 hosts.insert(name.split('.').next().unwrap_or(name));
@@ -148,12 +156,14 @@ impl<'p> Lowering<'p> {
             program,
             target: target.name,
             dialect: target.dialect,
+            release: target.release,
             known: Known::of(&program.lang),
             items,
             constructors,
             types,
             packages,
             hosts,
+            stable_aliases: BTreeMap::new(),
             kernel,
             sync,
             builtin,
@@ -167,6 +177,66 @@ impl<'p> Lowering<'p> {
         }
     }
 
+    /// Emits chunk-level captured local aliases (`local _alias = Host.fn`) ONLY
+    /// for explicitly annotated `lookup snapshot` / release `lookup stable`
+    /// bindings reached by `order` in `module`. Dynamic and unannotated host
+    /// bindings are never captured.
+    pub(crate) fn module_aliases(
+        &mut self,
+        module: usize,
+        order: &[usize],
+        span: Span,
+    ) -> Vec<Stmt> {
+        self.stable_aliases.clear();
+        let m = &self.program.modules[module];
+        let mut needed: BTreeSet<(String, String)> = BTreeSet::new();
+        for &i in order {
+            let item = &m.items[i];
+            if let ItemKind::Foreign(f) = &item.kind {
+                needed.insert((m.name.clone(), f.name.clone()));
+            }
+            let mut used = Vec::new();
+            reach::uses(item, &mut used);
+            for (um, un) in used {
+                needed.insert((um, un));
+            }
+        }
+        let mut namer = Namer::new();
+        for host in &self.hosts {
+            namer.reserve(host);
+        }
+        let mut stmts = Vec::new();
+        for (&key, &kind) in &self.items {
+            let ItemKind::Foreign(f) = kind else {
+                continue;
+            };
+            if !needed.contains(&(key.0.to_owned(), key.1.to_owned())) {
+                continue;
+            }
+            let obs = LuaObservations::parse(f);
+            if !obs.permits_captured_alias(f, self.release) {
+                continue;
+            }
+            let flick_ir::Binding::Global { name } = &f.binding else {
+                continue;
+            };
+            let path: Vec<&str> = name.split('.').collect();
+            if !path.iter().all(|s| super::names::is_identifier(s))
+                || [MODULE, NAMESPACE, KERNEL, "_"].contains(&path[0])
+            {
+                continue;
+            }
+            let alias = namer.fresh(&format!("alias_{}", f.name));
+            let mut expr = Expr::name(&Name::new(path[0].to_owned()), span);
+            for seg in &path[1..] {
+                expr = expr.field(seg);
+            }
+            stmts.push(Stmt::new(StmtKind::Local(alias.clone(), Some(expr)), span));
+            self.stable_aliases.insert(key, alias);
+        }
+        stmts
+    }
+
     /// The statements that define item `item` of module `module`.
     pub(crate) fn item(&mut self, module: usize, item: usize) -> Vec<Stmt> {
         let program = self.program;
@@ -175,6 +245,9 @@ impl<'p> Lowering<'p> {
         self.names = Namer::new();
         for host in &self.hosts {
             self.names.reserve(host);
+        }
+        for alias in self.stable_aliases.values() {
+            self.names.reserve(alias.as_str());
         }
         self.vars.clear();
         self.givens.clear();
@@ -259,7 +332,9 @@ impl<'p> Lowering<'p> {
     }
 
     /// Whether evaluating `e` later gives what evaluating it now does: it
-    /// reads no variable and calls nothing.
+    /// reads no mutable variable, no host global, no potentially metamethod-
+    /// observable table index (`__index`) or operator (`__eq`/`__lt`/etc.),
+    /// and calls nothing.
     fn stable(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Nil
@@ -267,17 +342,24 @@ impl<'p> Lowering<'p> {
             | ExprKind::Number(_)
             | ExprKind::Str(_)
             | ExprKind::Function(_) => true,
-            ExprKind::Name(name) => !self.vars.contains(name.as_str()),
-            ExprKind::Index(object, key) => self.stable(object) && self.stable(key),
-            ExprKind::Binary(_, l, r) => self.stable(l) && self.stable(r),
-            ExprKind::Unary(_, inner) => self.stable(inner),
+            ExprKind::Name(name) => {
+                !self.vars.contains(name.as_str()) && !self.hosts.contains(name.as_str())
+            }
+            ExprKind::Index(object, key) => {
+                is_internal_table(object) && self.stable(object) && self.stable(key)
+            }
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => self.stable(l) && self.stable(r),
+            ExprKind::Unary(UnOp::Not, inner) => self.stable(inner),
             ExprKind::Table(fields) => fields.iter().all(|f| match f {
                 Field::Item(v) => self.stable(v),
                 Field::Pair(k, v) => self.stable(k) && self.stable(v),
             }),
-            ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::Spread(_) | ExprKind::Raw(_) => {
-                false
-            }
+            ExprKind::Binary(..)
+            | ExprKind::Unary(..)
+            | ExprKind::Call(..)
+            | ExprKind::Method(..)
+            | ExprKind::Spread(_)
+            | ExprKind::Raw(_) => false,
         }
     }
 
@@ -341,5 +423,15 @@ impl<'p> Lowering<'p> {
     /// Unit, as a value.
     fn unit(span: Span) -> Expr {
         Expr::new(ExprKind::Bool(true), span)
+    }
+}
+
+/// True when `e` indexes only Flick's own private tables (`M`, `ns`, `K`),
+/// which never carry host `__index` metamethods.
+fn is_internal_table(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(n) => matches!(n.as_str(), MODULE | NAMESPACE | KERNEL),
+        ExprKind::Index(obj, _) => is_internal_table(obj),
+        _ => false,
     }
 }

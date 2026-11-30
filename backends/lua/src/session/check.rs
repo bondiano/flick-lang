@@ -130,6 +130,7 @@ fn walk_phrase<'p>(
                 Fact::Foreign {
                     module: phrase_module,
                     foreign,
+                    decl_span: item.span,
                 },
                 item.span,
                 None,
@@ -244,6 +245,7 @@ impl<'p> PhraseWalker<'p, '_> {
                 Fact::Foreign {
                     module: target.name.as_str(),
                     foreign,
+                    decl_span: target.items[ii].span,
                 },
                 span,
                 blame,
@@ -271,7 +273,9 @@ impl SessionRules<'_> {
                 "asynchronous suspension (`await`) is not available in the Lua REPL session"
                     .to_owned(),
             ),
-            Fact::Foreign { module, foreign } => self.foreign(module, foreign),
+            Fact::Foreign {
+                module, foreign, ..
+            } => self.foreign(module, foreign),
         }
     }
 

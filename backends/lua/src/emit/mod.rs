@@ -49,11 +49,12 @@ impl Refusal {
     }
 }
 
-/// The target code is generated for: its name in messages (`lua/love`)
-/// and the dialect its environment selects.
+/// The target code is generated for: its name in messages (`lua/love`),
+/// the dialect its environment selects, and whether release lowering is active.
 pub(crate) struct Target<'a> {
     pub name: &'a str,
     pub dialect: &'static Dialect,
+    pub release: bool,
 }
 
 #[cfg(test)]

@@ -24,7 +24,8 @@ guest = []
 
 [dependencies]
 flick-backend = { path = "../../flick-backend", features = ["session"] }
-flick-backend-support = { path = "../../flick-backend-support", default-features = false }
+flick-backend-support = { path = "../../flick-backend-support", default-features = false, features = ["typed-ir"] }
+flick-ffi = { path = "../../flick-ffi", default-features = false }
 flick-ir = { path = "../../flick-ir", features = ["cbor"] }
 flick-pretty = { path = "../../flick-pretty" }
 

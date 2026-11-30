@@ -92,7 +92,7 @@ a run. A Lua error names its chunk and line; the harness maps the line
 through the chunk's `.map` to the Flick file and line and compares that.
 Output goes through `foreign pure … from global "print"`.
 
-Results of 2026-11-30 (101 of 101 checks):
+Results of 2026-11-30 (189 of 189 checks):
 
 | Fixture | Shows | `love`: Lua 5.1, LuaJIT on and off, LÖVE | `love` with `luajit`: LuaJIT on and off, LÖVE | WoW Retail and Forever: `luac -p`, Lua 5.1 |
 | - | - | - | - | - |
@@ -106,6 +106,11 @@ Results of 2026-11-30 (101 of 101 checks):
 | `kernel_semantics` | folded vs dynamic `Int`/`BigInt`/fixed-width arithmetic, `Float`/`HashMap`/`HashSet` NaN & `-0`, UTF-16 & lone surrogates, untagged `BigInt`/`List` matching, index-zero `List` & `Bytes` | pass | pass | pass |
 | `value_abi` | nil-safe nested `Option`/`Result`/`Unit` across containers, callbacks and FFI; zero/one/many returns, nil holes, `f(g())` vs `f((g()))`, `variadic` + `optional`, `returns nil_err`/`ok_err`, `this` single receiver eval, foreign table/metatable identity, retained partial-application callbacks, `FuncRef`, dynamic dicts, and `@export` wrappers | pass | pass | pass |
 | `love_ffi` | real `love.filesystem.read` (`returns nil_err`) success/error correlation and real LÖVE `love.data.newByteData` userdata (`this` methods, single receiver eval, metatable and `rawequal` identity) | pass (LÖVE) | pass (LÖVE) | n/a |
+| `runtime_sync` | cold tasks, typed errors vs defects, `Ref`, `Layer`, LIFO scopes, `Resource.bracket`, proved-sync 0-coroutine loop across 500 runs | pass | pass | pass |
+| `runtime_control` | delimited `control` handlers, `abort` and `discontinue` unwinding closing inner LIFO scopes | pass | pass | pass |
+| `ffi_dynamic_meta` | debug & release: dynamic host global replacement (`lookup dynamic` default), `lookup snapshot`, release-only `lookup stable` captured alias, and exact observable `__index`/`__eq` counters | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `ffi_caller_context` | debug & release: `caller sensitive` direct `pcall` error/taint barrier without extra closure thunks, `caller intrinsic` saturated direct emission, `combat runtime_check` ordering across eligible pure inlining | pass (debug & release) | pass (debug & release) | pass (debug & release) |
+| `ffi_secrets` | debug & release: `@lua "secret"` values flowing untouched through `Option`, tuples, `List`, and cold `task`s into `secret_sink` / `secret_arg` sinks under a strict poison-metatable simulator | pass (debug & release) | pass (debug & release) | pass (debug & release) |
 
 ## Evidence
 
@@ -201,9 +206,14 @@ verify all of these contracts on Lua 5.1.5, LuaJIT 2.1 (JIT on and off), LÖVE
 ## The Lua value ABI (`flick.lua-ffi@0.1.0`)
 
 `flick/lua` publishes `flick.lua-ffi@0.1.0` in `Descriptor.value_abi` (with
-`admits_copied_data = false`) and declares three Lua adapter words in
-`Descriptor.foreign_adapters`: `this`, `variadic`, and
-`returns <multi|nil_err|ok_err>`. Any ABI pin mismatch in `BuildRequest.foreign`
+`admits_copied_data = false`), `@lua` in `Descriptor.type_form_attributes`, and
+Lua adapter words in `Descriptor.foreign_adapters`: `this`, `variadic`,
+`returns <multi|nil_err|ok_err>`, `lookup <dynamic|snapshot|stable>`,
+`metamethod <observable|raw>`, `reentrancy <reentrant|non_reentrant>`,
+`caller <sensitive|intrinsic|restricted_snippet>`,
+`combat <runtime_check|protected|static_capability>`, `secret_result`,
+`secret_sink`, `secret_arg <i>`, `requires "<obs>"`, and
+`provenance "<profile>@<ver>"`. Any ABI pin mismatch in `BuildRequest.foreign`
 fails with `FLICK-F014` before code generation or execution.
 
 - **Nil-safe variants and `Unit`:** Internally `Unit` is `true` (never `nil`),
@@ -243,6 +253,57 @@ fails with `FLICK-F014` before code generation or execution.
   identifiers, unique per package, monomorphic, unconstrained) and emitted into
   `_flick/exports.lua` on `ns.exports.<name>` as host-callable uncurried
   wrappers.
+
+## Host-observable FFI behavior and WoW security contexts (#839)
+
+Lua hosts expose global monkey-patching (`hooksecurefunc` and global API
+replacement), metatable side effects (`__index`, `__eq`), caller/taint frames,
+and Blizzard Midnight combat-state secret values. Both Debug and Release
+lowering (`backends/lua/src/optimize.rs` and `backends/lua/src/emit/`) enforce
+these contracts conservatively:
+
+- **Dynamic API replacement & metatable counters:** Unannotated and
+  `lookup dynamic` bindings always resolve their host global at every call site
+  in both Debug and Release. `Lowering::stable` refuses to reorder, CSE, or drop
+  host global reads, non-internal table indexing (`__index`), or potentially
+  metamethod-observable comparisons (`__eq`); `K.equals` checks `getmetatable`
+  for `__eq` before falling through to `pairs()`, avoiding spurious `__index`
+  triggers. Chunk-level local alias capture is emitted only for explicitly
+  annotated `lookup snapshot` (Debug and Release) or `lookup stable` (Release
+  only), and is refused on methods, caller-sensitive bindings, combat-guarded
+  bindings, or explicit `metamethod observable` bindings.
+- **Caller-sensitive FrameScript preservation & error/taint barriers:**
+  `caller sensitive` and `caller intrinsic` bindings block cross-boundary
+  inlining in both `flick-backend-support::opt::inline` and `backends/lua`'s
+  release optimizer while eligible pure helpers still inline. `caller sensitive`
+  bindings with `catch` emit direct `K.pack(pcall(callee, args…))` without
+  allocating an extra closure thunk. `caller intrinsic` bindings emit only
+  saturated direct call sites and refuse `variadic`, `catch`, and first-class
+  uses (`FLICK-P012`).
+- **Combat-state secret values (`@lua "secret"`):** Opaque nominal types marked
+  `@lua "secret"` (paired with `secret_result`, `secret_sink`, and
+  `secret_arg i`) flow untouched through Flick code and containers into approved
+  sinks without Lua lowering inserting comparison, arithmetic, hashing,
+  formatting, or serialization. Illegal generic observations (`==`, `!=`, `===`,
+  `!==`, `<`, arithmetic, `show`, `hash`, `HashMap` keying, `HashSet`,
+  `Codec`/`Json`/`Fln`, derived or manual `Eq`/`Ord`/`Hash`/`Show` instances,
+  polymorphic equality, or unapproved foreign sinks) are refused with
+  `FLICK-P012` at their exact source spans.
+- **Provenance and fail-closed diagnostics:** `flick-ffi` (`observations.rs`)
+  and `backends/lua` (`observations/validate.rs`, `secrets/mod.rs`) retain and
+  validate profile/version provenance (`provenance` / profile-pinned `reviewed`)
+  against the active host profile. `caller restricted_snippet`,
+  `@lua "restricted_snippet"`, `combat static_capability`,
+  `@lua "combat_capability"`, stale/mismatched provenance, and unknown
+  `requires "<observation>"` fail explicitly with `FLICK-P012`.
+- **Verification boundary:** All Debug and Release behavioral fixtures
+  (`ffi_dynamic_meta`, `ffi_caller_context`, `ffi_secrets`) and negative CLI
+  diagnostic tests (`flick/tests/backends/lua_observations.rs`) are verified in
+  real PUC-Rio Lua 5.1.5, LuaJIT 2.1 (JIT on and off), headless LÖVE 11.5, and
+  Lua 5.1 `luac -p` + deterministic simulators for WoW Retail/Forever. Live
+  FrameScript taint enforcement and Blizzard Midnight secret-value runtime
+  checks still require a retail/classic World of Warcraft client binary (absent
+  from this Linux environment).
 
 ## The kernel and `flick test`
 

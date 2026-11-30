@@ -15,6 +15,7 @@ local floor, fmod, frexp = math.floor, math.fmod, math.frexp
 local format, sub, gsub, match, rep = string.format, string.sub, string.gsub, string.match, string.rep
 local concat = table.concat
 local pairs, tonumber, tostring, type, error = pairs, tonumber, tostring, type, error
+local rawequal, getmetatable = rawequal, getmetatable
 local sort = table.sort
 
 local TWO30, TWO31, TWO32 = 1073741824, 2147483648, 4294967296
@@ -153,14 +154,25 @@ K.band, K.bor, K.bxor, K.shr = band, bor, bxor, shr
 -- Hooks
 
 -- `==`: structural. SameValueZero on numbers; strings by their bytes,
--- which in WTF-8 are their code units; a list, tuple, record or tagged
--- value by what it holds, but for the dictionaries a tagged value holds at
--- `$1`, …, as the JS runtime skips them; a function by its identity.
+-- which in WTF-8 are their code units; foreign tables/userdata with an `__eq`
+-- metamethod delegate directly to Lua's `==` once without triggering `pairs`
+-- or `__index`; plain lists, tuples, records and tagged values compare by
+-- what they hold, skipping the dictionaries a tagged value holds at `$1`, …;
+-- functions by identity.
 local function equals(a, b)
-  if a == b or (a ~= a and b ~= b) then
-    return true
-  elseif type(a) ~= "table" or type(b) ~= "table" then
+  local ta, tb = type(a), type(b)
+  if ta == "number" and tb == "number" then
+    return a == b or (a ~= a and b ~= b)
+  elseif ta ~= tb then
     return false
+  elseif ta ~= "table" then
+    return a == b
+  elseif rawequal(a, b) then
+    return true
+  end
+  local ma, mb = getmetatable(a), getmetatable(b)
+  if (type(ma) == "table" and ma.__eq ~= nil) or (type(mb) == "table" and mb.__eq ~= nil) then
+    return a == b
   end
   for key, value in pairs(a) do
     if type(key) ~= "string" or sub(key, 1, 1) ~= "$" then
