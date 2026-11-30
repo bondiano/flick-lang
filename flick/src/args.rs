@@ -74,6 +74,9 @@ pub enum Commands {
     /// Print a representation of a module: AST, typed IR, backend output,
     /// interface, variance or source mapping.
     Inspect(InspectArguments),
+    /// Emit backend output for a batch of standalone modules read from stdin.
+    #[command(name = "inspect-batch", hide = true)]
+    InspectBatch(InspectBatchArguments),
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.

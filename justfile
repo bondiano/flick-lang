@@ -397,8 +397,8 @@ docs-dev: docs-wasm
 
 # Build the documentation site into docs/dist
 docs: docs-wasm
-    cargo build -p flick
-    pnpm -C docs build
+    cargo build -p flick --profile e2e --bin flick
+    FLICK_BIN="$PWD/target/e2e/flick" pnpm -C docs build
 
 # CI's lint, test and features jobs; the e2e, model and Lean jobs have recipes of their own
 check: lint test

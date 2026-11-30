@@ -27,6 +27,81 @@ export const openSearch = (): void => {
 export const closeSearch = (): void => document.querySelector<HTMLDialogElement>("#flick-search-dialog")?.close();
 export const copyText = (source: string): Promise<void> => navigator.clipboard.writeText(source);
 
+const maxPlaygroundBytes = 64 * 1024;
+
+const readStreamBytes = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+  const reader = stream.getReader();
+  const parts: Array<Uint8Array> = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > maxPlaygroundBytes) throw new Error("Code example is too large for Playground URL");
+      parts.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+};
+
+const toBase64Url = (value: Uint8Array): string =>
+  btoa(Array.from(value, (byte) => String.fromCharCode(byte)).join(""))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+/** Normalizes a moduleless or differently named snippet into `/Main.fl` for the Playground. */
+export const toPlaygroundSource = (unhidden: string): string => {
+  const lines = unhidden.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = (lines[i] ?? "").trimStart();
+    if (trimmed === "" || trimmed.startsWith("//") || trimmed.startsWith("@")) continue;
+    if (/^(?:private\s+)?module\s+[A-Z][A-Za-z0-9_.]*(?:\s|\(|$)/.test(trimmed)) {
+      const updated = [...lines];
+      updated[i] = (lines[i] ?? "").replace(
+        /^(\s*)(?:private\s+)?module\s+[A-Z][A-Za-z0-9_.]*/,
+        "$1module Main",
+      );
+      return `${updated.join("\n").trimEnd()}\n`;
+    }
+    break;
+  }
+  let insertAt = 0;
+  while (insertAt < lines.length) {
+    const trimmed = (lines[insertAt] ?? "").trimStart();
+    if (trimmed === "" || trimmed.startsWith("//")) insertAt += 1;
+    else break;
+  }
+  const before = lines.slice(0, insertAt);
+  const after = lines.slice(insertAt);
+  const prefix = before.length > 0 ? `${before.join("\n").trimEnd()}\n\n` : "";
+  return `${prefix}module Main exposing (..)\n\n${after.join("\n").trimEnd()}\n`;
+};
+
+/** Encodes `source` with the Playground's `#code=` gzip+base64url format and opens it. */
+export const openInPlayground = async (ru: boolean, source: string): Promise<void> => {
+  const input = new TextEncoder().encode(source);
+  if (input.length > maxPlaygroundBytes) throw new Error("Code example is too large");
+  const compressed = await readStreamBytes(
+    new Blob([input]).stream().pipeThrough(new CompressionStream("gzip")),
+  );
+  const hash = new URLSearchParams({ code: toBase64Url(compressed) }).toString();
+  const url = `${localePrefix(ru)}/play/#${hash}`;
+  const opened = window.open(url, "_blank", "noopener");
+  if (!opened) {
+    location.assign(url);
+  }
+};
+
 interface SearchData { meta: { title?: string }; excerpt: string; url: string }
 interface SearchIndex {
   search(query: string): Promise<{ results: Array<{ data(): Promise<SearchData> }> }>;

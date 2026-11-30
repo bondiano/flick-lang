@@ -1,24 +1,25 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import flick from "@flick-lang/astro";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 
 import { sidebar } from "./astro.sidebar.mjs";
+import { resolveFlickBinary, sharedExamplesCompiler } from "./examples-compiler.mjs";
 import { flickBlocks } from "./flick-blocks.mjs";
 import { tableCode } from "./table-code.mjs";
-import { flickDark, flickLight } from "./src/styles/code-themes.mjs";
 
-// the newest compiler of this checkout, unless FLICK_BIN names another
-const local = ["release", "debug"]
-  .map((p) => fileURLToPath(new URL(`../target/${p}/flick`, import.meta.url)))
-  .filter((p) => existsSync(p))
-  .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+const binary = resolveFlickBinary();
+const examples = sharedExamplesCompiler();
 
-/** The TextMate grammars of the VS Code extension highlight `flick` and `fln` blocks. */
-const grammar = JSON.parse(readFileSync(new URL("../editors/vscode/syntaxes/flick.tmLanguage.json", import.meta.url), "utf8"));
-const flnGrammar = JSON.parse(readFileSync(new URL("../editors/vscode/syntaxes/fln.tmLanguage.json", import.meta.url), "utf8"));
+const tagFlickExample = {
+  name: "flick-example-tags",
+  code: (node) => {
+    if (node.lang !== "flick") return undefined;
+    const key = examples.registerMarkdownBlock(node.value, node.meta);
+    const suffix = `flickExample="${key}"`;
+    const meta = node.meta ? `${node.meta} ${suffix}` : suffix;
+    return { ...node, meta };
+  },
+};
 
 // GitHub Pages serves the site under the repository name.
 const site = "https://bondiano.github.io";
@@ -82,14 +83,14 @@ export default defineConfig({
     preview: { cors: false, headers: { "Access-Control-Allow-Origin": "*" } },
   },
   integrations: [
-    flick({ binary: process.env.FLICK_BIN ?? local ?? "flick" }),
+    flick({ binary }),
     {
       name: "flick-blocks",
       hooks: {
-        // Sätteri, Astro's Markdown processor, takes mdast and hast plugins as Starlight adds its own
+// Sätteri, Astro's Markdown processor, takes mdast and hast plugins as Starlight adds its own
         "astro:config:setup": ({ config }) => {
           const options = config.markdown.processor.options;
-          options.mdastPlugins.push(flickBlocks);
+          options.mdastPlugins.push(tagFlickExample, flickBlocks);
           (options.hastPlugins ??= []).push(tableCode);
         },
       },
@@ -130,20 +131,7 @@ export default defineConfig({
       },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/bondiano/flick-lang" }],
       editLink: { baseUrl: "https://github.com/bondiano/flick-lang/edit/main/docs/" },
-      expressiveCode: {
-        themes: [flickDark, flickLight],
-        useStarlightUiThemeColors: false,
-        frames: { showCopyToClipboardButton: false },
-        shiki: { langs: [{ ...grammar, name: "flick" }, { ...flnGrammar, name: "fln" }] },
-        styleOverrides: {
-          borderRadius: "0",
-          borderColor: "var(--sl-color-hairline)",
-          codeFontFamily: "var(--sl-font-mono)",
-          uiFontFamily: "var(--sl-font)",
-          codeLineHeight: "1.6",
-          frames: { frameBoxShadowCssValue: "none" },
-        },
-      },
+      expressiveCode: {},
     }),
   ],
 });

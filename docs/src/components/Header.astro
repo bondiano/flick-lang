@@ -60,6 +60,8 @@ const controlsHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => sh
 
 <script>
   import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { toPlaygroundSource } from "../widgets/browser.ts";
+  import { mount as mountCodeBlock } from "../widgets/CodeBlock.fl";
   import { main as controls } from "../widgets/Controls.fl";
   import { main as search } from "../widgets/Search.fl";
   import { mount } from "../widgets/Copy.fl";
@@ -67,20 +69,64 @@ const controlsHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => sh
   void run(controls);
   void run(search);
 
-  // Mount Flick controls beside rendered code. The clipboard state and action are Flick.
-  document.querySelectorAll<HTMLElement>(".expressive-code").forEach((block, i) => {
-    const code = block.querySelector("pre code");
-    if (!code) return;
+  const ru = document.documentElement.lang === "ru";
+
+  const extractExpressiveSource = (code: Element | null): string => {
+    if (!code) return "";
     const lines = Array.from(code.querySelectorAll(".ec-line .code"), (line) => {
       const value = line.textContent ?? "";
       return value === "\n" ? "" : value;
     });
-    const source = lines.length > 0 ? lines.join("\n") : code.textContent ?? "";
+    return lines.length > 0 ? lines.join("\n") : code.textContent ?? "";
+  };
+
+  // Mount Flick tab + Playground + Copy bars on compiled Flick examples.
+  document.querySelectorAll<HTMLElement>(".flick-code-example").forEach((example, i) => {
+    const slot = example.querySelector<HTMLElement>(":scope > .flick-code-bar-slot");
+    if (!slot) return;
+    const blockId = example.id || `flick-code-example-${i}`;
+    example.id = blockId;
+    const slotId = slot.id || `flick-code-bar-${i}`;
+    slot.id = slotId;
+    const flickSource = extractExpressiveSource(
+      example.querySelector(':scope > [data-panel="flick"] pre code'),
+    );
+    const extractShikiSource = (code: Element | null): string => {
+      if (!code) return "";
+      const lines = Array.from(code.querySelectorAll(":scope > .line"), (line) => line.textContent ?? "");
+      return lines.length > 0 ? lines.join("\n") : code.textContent ?? "";
+    };
+    const jsSource = extractShikiSource(
+      example.querySelector(':scope > [data-panel="js"] pre code'),
+    );
+    const goSource = extractShikiSource(
+      example.querySelector(':scope > [data-panel="go"] pre code'),
+    );
+    const playgroundSource =
+      example.dataset.playgroundSource ??
+      (example.dataset.playground === "auto" ? toPlaygroundSource(flickSource) : "");
+    void run(mountCodeBlock, {
+      id: slotId,
+      block_id: blockId,
+      flick_source: flickSource,
+      js_source: jsSource,
+      go_source: goSource,
+      playground_source: playgroundSource,
+      ru,
+    });
+  });
+
+  // Mount Flick controls beside standalone rendered code blocks.
+  document.querySelectorAll<HTMLElement>(".expressive-code").forEach((block, i) => {
+    if (block.closest(".flick-code-example")) return;
+    const code = block.querySelector("pre code");
+    if (!code) return;
+    const source = extractExpressiveSource(code);
     const root = document.createElement("div");
     root.id = `flick-code-copy-${i}`;
     root.className = "flick-code-copy";
     block.append(root);
-    void run(mount, { id: root.id, source, ru: document.documentElement.lang === "ru" });
+    void run(mount, { id: root.id, source, ru });
   });
 
   // Native keyboard events invoke the same Flick button as pointer input.
