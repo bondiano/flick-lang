@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use flick_ir::Namespace as IrNamespace;
 
-use super::facades::{FacadeUse, item_facade_uses, module_facade_uses};
+use super::facades::{FacadeUse, build_iface_map, item_facade_uses, module_facade_uses};
 use super::gated::needs_adapter;
 use super::locals::{deferred_local, reachable_block_stmts};
 use super::refs::{Reference, collect_expr_references, collect_item_references};
@@ -52,16 +52,12 @@ pub(crate) fn prune_compilation_for_env(
     let facade_uses: HashMap<String, Vec<FacadeUse>> = if unavailable.is_empty() {
         HashMap::new()
     } else {
+        let iface_map = build_iface_map(compilation, by_class);
         compilation
             .modules
             .iter()
             .filter(|m| !unavailable.contains(&m.name))
-            .map(|m| {
-                (
-                    m.name.clone(),
-                    module_facade_uses(m, compilation, sources, by_class),
-                )
-            })
+            .map(|m| (m.name.clone(), module_facade_uses(m, sources, &iface_map)))
             .collect()
     };
 

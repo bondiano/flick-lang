@@ -48,7 +48,7 @@ and [Contributed commands](../commands/)).
 | `doctor [--target <name>]` | checks the compiler, package store, git, plugins, and the selected target backend's environment and package checks |
 | `inspect <M> --emit ast\|typed-ir\|output\|iface\|variance\|mapping [--target <name>] [--no-native-overrides] [<backend options>]` | one representation of a module; `--emit output` asks the selected backend for the module's emitted code; `--emit iface` inspects the typed interface without loading any backend; `--emit variance` prints inferred parameter variances of exported types and classes (including installed packages and built-in modules, reporting unknown metadata as `inv (unknown)`) |
 | `lsp --stdio` | the [language server](../editor/#language-server) for `.fl` and `.fln` files; stdio is its only transport |
-| `repl [--target <name>] [--vm-tier <tier>] [--eval <phrase>]… [--keep-going]` | starts an interactive Flick REPL session on the in-process VM (`--target vm`, default) or a backend exporting `flick:backend/session@0.1.0` (including `--target js` / `:backend js` in a persistent Node.js process on Flick's `rt` runtime with incremental ES module chunks, `<repl:N>` source maps, and cooperative fiber interruption, `--target lua` / `:backend lua` in a persistent Lua 5.1 or LuaJIT process with incremental chunks, persistent session tables, and `<repl:N>` source-mapped tracebacks, and `--target go` / `:backend go` in `replay` mode with `GOCACHE` + per-phrase generation caching, embedded Go literals for serializable `let!` bindings, separate build/run timings, and `:set replay-effects <warn\|refuse>`); evaluates declarations, expressions, and REPL-only `let! <pattern> = <expr>` effectful bindings with persistent state, `Host.live` services, auto-awaited `Eff` tasks, `<repl:N>` input-mapped diagnostics, typed holes (`_`), `SIGINT` interruption with scope finalization, panic-recovering worker restarts that restore prior declarations, bounded value/stdout printing (`:output`, `:set print-depth`, `:set print-width`), per-phrase `:set timeout <dur\|off>`, interactive TTY editing (semantic highlighting, multi-line editing, per-project history, Emacs/Vi modes, `:paste`, `:set editmode <emacs\|vi>`), non-interactive `--eval` (60s default timeout) and piped stdin reading with zero ANSI escapes (exiting `1` on error unless `--keep-going` continues before exiting `1`), and session commands (`:t`, `:k`, `:i`, `:browse`, `:doc`, `:search`, `:js`, `:go`, `:lua`, `:ir`, `:bc`, `:fix`, `:fix!`, `:handle`, `:provide`, `:bg`, `:jobs`, `:kill`, `:backend`, `:compare [--backends vm,js,go,lua] [--pure] <expr>`, `:quit`); `:compare` compiles session declarations across selected or available `vm`/`live`/`replay` backends, passes plain-data `let!` values as literals without re-running earlier effects, refuses non-data `let!` dependencies naming binding, type, and phrase, prints an aligned comparison table with separate replay build time and difference highlighting (respecting float SameValueZero and exact integer rules), refuses effectful expressions under `--pure`, and exits non-zero in `--eval` mode when backends disagree |
+| `repl [--target <name>] [--vm-tier <tier>] [--eval <phrase>]… [--keep-going]` | starts an interactive Flick REPL session (see the [REPL reference](../repl/)) on the in-process VM (`--target vm`, default) or any backend exporting `flick:backend/session@0.1.0` (`live` or `replay` mode, with `:set replay-effects <warn\|refuse>`); evaluates declarations, expressions, and REPL-only `let! <pattern> = <expr>` effectful bindings with persistent state, `Host.live` services, auto-awaited `Eff` tasks, `<repl:N>` input-mapped diagnostics, typed holes (`_`), `SIGINT` interruption with scope finalization, panic-recovering worker restarts that restore prior declarations, bounded value/stdout printing (`:output`, `:set print-depth`, `:set print-width`), per-phrase `:set timeout <dur\|off>`, interactive TTY editing (semantic highlighting, multi-line editing, per-project history, Emacs/Vi modes, `:paste`, `:set editmode <emacs\|vi>`), non-interactive `--eval` (60s default timeout) and piped stdin reading with zero ANSI escapes (exiting `1` on error unless `--keep-going` continues before exiting `1`), and session commands (`:t`, `:k`, `:i`, `:browse`, `:doc`, `:search`, `:ir`, `:bc`, per-backend code views, `:fix`, `:fix!`, `:handle`, `:provide`, `:bg`, `:jobs`, `:kill`, `:backend`, `:compare [--backends <names>] [--pure] <expr>`, `:quit`); `:compare` compiles session declarations across selected or available `vm`/`live`/`replay` backends, passes plain-data `let!` values as literals without re-running earlier effects, refuses non-data `let!` dependencies naming binding, type, and phrase, prints an aligned comparison table with separate replay build time and difference highlighting (respecting float SameValueZero and exact integer rules), refuses effectful expressions under `--pure`, and exits non-zero in `--eval` mode when backends disagree |
 
 At the root of a workspace without `[project]`, `check`, `build`, `test`,
 `fmt` and `clean` without paths, and `install`, run on every member,
@@ -345,6 +345,10 @@ backend when no target is configured.
 - **Environment checks (`doctor`)**: reports Node.js, pnpm,
   `@flick-lang/runtime`, `effect`, the Content Mapper, and optional adapters
   without checking Go.
+- **Interactive REPL (`repl`)**: supports `--target js` and `:backend js` in a
+  persistent Node.js process on Flick's `rt` runtime with incremental ES module
+  chunks, `<repl:N>` source maps, cooperative fiber interruption, `:js` code
+  views, and `:compare --backends …,js`.
 
 Removed legacy flags (`FLICK-P057`) for `flick/js`:
 
@@ -384,6 +388,11 @@ Selected by `--target go` or `[build] target = "go"`.
   executes runnable examples as native Go binaries without Node.
 - **Environment checks (`doctor`)**: checks `go` and `[tools]` without checking
   Node.js or pnpm.
+- **Interactive REPL (`repl`)**: supports `--target go` and `:backend go` in
+  `replay` mode with `GOCACHE` and per-phrase generation caching, embedded Go
+  literals for serializable `let!` bindings, separate build/run timings,
+  `:set replay-effects <warn|refuse>`, `:go` code views, and
+  `:compare --backends …,go`.
 
 Removed legacy flags (`FLICK-P057`) for `flick/go`:
 
@@ -407,3 +416,12 @@ Runs compiled Flick programs and test suites directly in process on the built-in
 - **Environment checks (`doctor`)**: reports the built-in VM availability and active tier without checking Node.js or Go.
 - **Cargo feature**: enabled by default in `flick` (`vm` feature); builds compiled with `--no-default-features` exclude the VM and report `FLICK-P013` when `--target vm` is selected.
 - **Browser REPL (`/repl`)**: runs the same incremental REPL session in the browser using `flick-wasm` (`ReplSession`) and `flick-vm-wasm` (`ReplVmSession`) in a dedicated VM worker with browser sandbox defaults (console, clock, random; `fetch` off by default; `fs`/`env`/`process`/C ABI denied), plus a live `rt` JS worker selectable via `:backend js` sharing the same `value : Type` printer and `#1016` plain-data `let!` transfer policy.
+
+### Preview `flick/lua` backend (`--target lua`)
+
+Selected by `--target lua` or `[build] target = "lua"`.
+
+- **Interactive REPL (`repl`)**: supports `--target lua` and `:backend lua` in a
+  persistent Lua 5.1 or LuaJIT process with incremental chunks, persistent
+  session tables, `<repl:N>` source-mapped tracebacks, `:lua` code views, and
+  `:compare --backends …,lua`.

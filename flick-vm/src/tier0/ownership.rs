@@ -216,8 +216,23 @@ impl Heap {
         Ok(contents)
     }
 
+    #[inline]
     pub(crate) fn admit_ordinary(&self, value: &Value) -> Result<(), Error> {
-        let mut pending = vec![value];
+        match value {
+            Value::ReuseNull => Err(Error::ReuseTokenEscape),
+            Value::Object(token) => match self.object(token.id)?.data {
+                Data::RecoveryResult { .. } => Err(Error::RecoveryEscape),
+                Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
+                _ => Ok(()),
+            },
+            Value::Aggregate { fields, .. } => self.admit_ordinary_nested(fields),
+            _ => Ok(()),
+        }
+    }
+
+    #[cold]
+    fn admit_ordinary_nested(&self, initial: &[Value]) -> Result<(), Error> {
+        let mut pending: Vec<&Value> = initial.iter().collect();
         while let Some(current) = pending.pop() {
             match current {
                 Value::ReuseNull => return Err(Error::ReuseTokenEscape),
@@ -245,8 +260,23 @@ impl Heap {
         Ok(())
     }
 
+    #[inline]
     pub(crate) fn admit_not_reuse_token(&self, value: &Value) -> Result<(), Error> {
-        let mut pending = vec![value];
+        match value {
+            Value::ReuseNull => Err(Error::ReuseTokenEscape),
+            Value::Object(token)
+                if matches!(self.object(token.id)?.data, Data::ReuseToken { .. }) =>
+            {
+                Err(Error::ReuseTokenEscape)
+            }
+            Value::Aggregate { fields, .. } => self.admit_not_reuse_token_nested(fields),
+            _ => Ok(()),
+        }
+    }
+
+    #[cold]
+    fn admit_not_reuse_token_nested(&self, initial: &[Value]) -> Result<(), Error> {
+        let mut pending: Vec<&Value> = initial.iter().collect();
         while let Some(current) = pending.pop() {
             match current {
                 Value::ReuseNull => return Err(Error::ReuseTokenEscape),
@@ -279,7 +309,16 @@ impl Heap {
         values: impl IntoIterator<Item = &'a Value>,
     ) -> Result<(), Error> {
         let mut required = BTreeMap::new();
-        let mut pending: Vec<&'a Value> = values.into_iter().collect();
+        let mut pending: Vec<&'a Value> = Vec::new();
+        for value in values {
+            match value {
+                Value::Object(id) => {
+                    *required.entry(id.id).or_insert(0) += 1;
+                }
+                Value::Aggregate { fields, .. } => pending.extend(fields.iter()),
+                _ => {}
+            }
+        }
         while let Some(value) = pending.pop() {
             match value {
                 Value::Object(id) => {
@@ -423,7 +462,11 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         }
         | Data::Seq(SeqData::Generator {
             captures: fields, ..
-        }) => pending.extend(fields),
+        }) => pending.extend(
+            fields
+                .into_iter()
+                .filter(|v| matches!(v, Value::Object(_) | Value::Aggregate { .. })),
+        ),
         Data::ListSlice { backing: v, .. }
         | Data::Seq(SeqData::FromList(v))
         | Data::Exit(ExitData::Success(v) | ExitData::Failure(v))

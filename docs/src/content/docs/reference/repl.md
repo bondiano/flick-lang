@@ -1,0 +1,284 @@
+---
+title: "REPL reference"
+---
+
+`flick repl` runs an interactive Flick session one phrase at a time, preserving
+declarations, bindings, and live runtime state between prompts. It runs on the
+in-process VM (`--target vm`, default) or on any backend exporting the
+[`flick:backend/session@0.1.0`](../backends/) contract. For a zero-install
+browser session, see the interactive [browser REPL](../../repl/).
+
+## Starting the REPL
+
+```sh
+flick repl
+flick repl --project path/to/project
+flick repl --target js
+flick repl --eval '1 + 2' --eval 'it * 10'
+printf '1 + 2\nit * 10\n' | flick repl
+```
+
+### Options
+
+| Option | Behavior |
+| - | - |
+| `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or `lua` when available). |
+| `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL). |
+| `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
+| `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
+| `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; history is scoped per canonical project root. |
+| `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
+
+When stdin is not a TTY or `--eval` is passed, `flick repl` runs
+non-interactively: it emits no prompts and zero ANSI escapes (unless
+`--color always` is explicitly passed), prints results and diagnostics cleanly
+for scripts, and exits `1` if any phrase fails.
+
+`--watch` and `--listen` (for live file watching and external editor clients)
+are not yet available in `flick repl`.
+
+## Phrases, declarations, and `let!`
+
+Each submitted phrase is compiled incrementally as its own virtual module
+(`<repl:N>`) against all previously accepted phrases:
+
+- **Expressions** evaluate and print as `value : Type`, binding the result to
+  `it` for subsequent phrases.
+- **Declarations** (`let`, `type`, `type alias`, `class`, `instance`, `import`,
+  `service`, `type error`) enter session scope without producing a printed
+  value. Re-declaring a name shadows the previous binding in later phrases while
+  existing closures keep referencing the earlier definition.
+- **Typed holes (`_`)** report `FLICK-T024` with the inferred hole type and
+  type-directed candidate fits in scope.
+- **Errors and `:fix` / `:fix!`**: diagnostics map directly to `<repl:N>` line
+  and column spans without leaking internal wrapper code. When a failed phrase
+  carries safe fixes, `:fix` previews them and prompts for confirmation, while
+  `:fix!` applies and re-evaluates immediately.
+
+```text
+flick> 1 + 2
+3 : Int
+flick> it * 10
+30 : Int
+flick> let double x = x * 2
+flick> double it
+60 : Int
+```
+
+### REPL-only `let!`
+
+In a REPL phrase, `let! <pattern> = <expr>` executes the effects of `<expr>`,
+auto-awaits an `Eff` task if needed, and binds the resulting pure value into
+the session so later phrases can read it without re-running the effect:
+
+```text
+flick> let! t = Host.Clock.current_time_millis ()
+flick> t > 0.0
+true : Bool
+```
+
+`let!` is valid only in REPL phrases. Writing `let!` inside a `.fl` source file
+is rejected with [`FLICK-S019`](../errors/flick-s019/):
+
+```flick fail FLICK-S019
+module App.ReplOnly exposing (x)
+
+let! x = 1 + 2
+```
+
+## Effects, handlers, and background jobs
+
+Expressions and `let!` right-hand sides run with live host services
+(`Host.live`: console, clock, random, filesystem, and process services allowed
+by the active backend) and automatically run and await `Eff` tasks:
+
+- **`:handle <expr>`** installs a session-wide effect handler
+  (`(Unit ->{E | r; e} a) ->{r; e} a` or `Eff {E | r} e a -> ...`, or leading
+  `|` handler arms) that remains active for subsequent phrases.
+- **`:provide <expr>`** installs a session-wide `Layer` providing services to
+  subsequent phrases.
+- **Interruption (`Ctrl-C` / `SIGINT`)**: pressing `Ctrl-C` while a phrase is
+  running cancels evaluation, unwinds open scopes, and runs resource finalizers
+  in LIFO order while preserving earlier session bindings. At an empty prompt,
+  pressing `Ctrl-C` twice (or `Ctrl-D` / `:quit`) exits the REPL.
+- **Background jobs**: `:bg <task>` starts an `Eff` task in the background
+  without binding `it`, `:jobs` lists running and completed jobs, and
+  `:kill <id>` stops a background job with scope finalization.
+
+## Printing, limits, and timeouts
+
+Expression results print structurally as `value : Type` with width-aware
+pretty-printing:
+
+- **Default structural representation**: primitives, escaped strings, lists,
+  tuples, records, algebraic constructors, `ref <inner>`, `<function>`,
+  `<task>`, and `<TypeName>` for opaque/foreign values. Reference cycles are
+  detected and marked without diverging.
+- **Explicit `Show` override**: if a type has an explicit (non-derived) `Show`
+  instance in scope, the REPL prints the value using that `Show` instance while
+  still appending `: Type`:
+
+```text
+flick> type User = User String
+flick> instance Show User =
+..   let show (User n) = "User(" ++ n ++ ")"
+flick> User "Ada"
+User(Ada) : User
+```
+
+- **Structural and byte caps**: extraction defaults to depth `16`
+  (`:set print-depth <N>`), up to `100` list elements, and up to `64` record
+  fields, with a `64 KiB` maximum formatted value size before truncating cleanly
+  with an ellipsis. Layout width defaults to `auto` (live terminal width or
+  `$COLUMNS`, fallback `80`) and can be pinned with `:set print-width <N|auto>`.
+- **Stdout spilling (`:output`)**: if a single phrase writes more than `10,000`
+  lines to stdout, inline display truncates after `10,000` lines and spills the
+  full output to a temporary file deleted on exit. Run `:output` to stream the
+  full buffered stdout from the last truncated phrase.
+- **Per-phrase timeout (`:set timeout`)**: interactive sessions have no default
+  timeout (`off`); `--eval` defaults to `60s` (`1m`). Set a limit such as
+  `:set timeout 500ms`, `:set timeout 10s`, `:set timeout 2m`, or disable it
+  with `:set timeout off`.
+
+## Interactive editing
+
+On a TTY, `flick repl` uses a `reedline`-based line editor with semantic token
+highlighting, `flick-syntax` multi-line validation, inline history hints, and
+per-project deduplicated JSON Lines history (up to `10,000` entries under
+`$FLICK_DATA_DIR/repl/` or `$XDG_DATA_HOME/flick/repl/`).
+
+| Key / command | Action |
+| - | - |
+| `Enter` | Submits a complete phrase, or inserts an auto-indented continuation line (`.. `) when the phrase is incomplete. |
+| `Alt+Enter` | Forces submission regardless of multi-line validation. |
+| `Shift+Enter` | Inserts a raw newline. |
+| `Up` / `Down` | Navigates lines inside a multi-line buffer first, then moves through history. |
+| `Ctrl-R` | Starts incremental reverse history search. |
+| `Home` / `End` | Moves to the start or end of the current line. |
+| `:set editmode <emacs\|vi>` | Switches live between Emacs (`flick> `) and Vi (`flick[I]> `, `flick[N]> `, `flick[V]> `) modes and persists the choice in `$FLICK_CONFIG_DIR/repl.json` (or `$XDG_CONFIG_HOME/flick/repl.json`). |
+| `:paste` | Enters raw paste mode; reads verbatim lines until `Ctrl-D` or a line containing `:end` (`Ctrl-C` cancels) and evaluates the block as one phrase. |
+
+Interactive Tab completion menu integration is not yet wired into the TTY
+`reedline` loop.
+
+## Inspection, search, and code views
+
+```text
+flick> :t List.map
+(a -> b)^c -> List a -> List b
+flick> :k Option
+Type -> Type
+flick> :search (a -> b) -> List a -> List b
+List.map : (a -> b)^c -> List a -> List b
+```
+
+- **Type and symbol inspection**:
+  - `:t <expr>` (alias `:type`): prints the inferred type without evaluating.
+  - `:k <type>` (alias `:kind`): prints the kind of a type expression.
+  - `:i <name>` (alias `:info`): shows a symbol's definition, source location,
+    and instances in scope.
+  - `:browse [Mod]` (alias `:b`): lists exports of a module or the current
+    session.
+  - `:doc <name>`: renders documentation for a symbol or module.
+  - `:search [--all] <query>`: searches functions across the standard library
+    and session by type signature (with instantiation, argument permutation, and
+    constraint/effect subsumption) or by fuzzy name fallback.
+- **Code views**:
+  - `:js`, `:go`, `:lua` (`[--all] [--debug|--release]`): shows the code emitted
+    by that backend for a phrase, folding session boilerplate by default.
+  - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
+    with `--opt`).
+  - `:bc [--all] [--debug|--release] <phrase>`: shows prepared VM bytecode.
+- **Cross-backend comparison (`:compare`)**:
+  - `:compare [--backends <names>] [--pure] <expr>` compiles session
+    declarations across selected or available `vm`, `live`, and `replay`
+    backends, passes plain-data `let!` bindings as literals without re-running
+    earlier effects, refuses non-data `let!` dependencies (naming binding, type,
+    and phrase), prints an aligned table with separate replay build timing and
+    difference highlighting (honoring Float SameValueZero and exact integer
+    equality), refuses effectful expressions under `--pure`, and exits non-zero
+    in `--eval` mode when backends disagree.
+
+## Projects, resilience, and planned commands
+
+Running `flick repl` inside a project (or with `--project <path>`) scopes
+persistent history to that project's canonical root and resolves project
+configuration and target backends. On the VM backend, worker panics (including
+printing panics) are caught and recovered by restarting the worker and replaying
+prior accepted declarations automatically.
+
+The following project, hot-swap, persistence, editor, and profiling commands
+are planned for later milestones and are **not yet available** in `flick repl`:
+
+- Project loading and live reload: `:load`, `:reload`, `:module`, `--watch`
+- Hot-swap redefinition and migrations: `:redef`, `:set redef-mode`
+- Session persistence and external editor: `:save`, `:stash`, `:edit`, `:image`,
+  `:restart`
+- Micro-benchmarking and profiling: `:time`, `:alloc`, `:profile`
+- External editor REPL protocol: `--listen`
+
+## Backends and the browser REPL
+
+Use `:backend` to inspect the active backend or `:backend <name>` to switch
+between `vm` and any installed backend implementing
+[`flick:backend/session@0.1.0`](../backends/):
+
+| Backend | Mode | Runtime model |
+| - | - | - |
+| `vm` | in-process (`live`) | Dedicated `flick-vm` worker thread with persistent heap, scope-safe `SIGINT` interruption, and panic recovery. |
+| `js` | `live` | Persistent Node.js (`--enable-source-maps`) session running Flick's `rt` runtime (`@flick-lang/runtime/rt/repl_session`). |
+| `lua` | `live` (preview) | Persistent Lua 5.1 or LuaJIT 2.1 session with incremental chunks and `<repl:N>` source maps. |
+| `go` | `replay` | Incremental Go rebuilds using `GOCACHE` and per-phrase generation caching, reporting build and run timings separately. |
+
+### State transfer and `:set replay-effects`
+
+- **Declarations** replay automatically when switching backends or restarting a
+  worker.
+- **Plain-data `let!` bindings** (primitives, strings, lists, tuples, records,
+  and algebraic constructors composed of plain data) transfer across backends
+  and into `replay` builds as source literals so earlier effects do not re-run.
+- **Non-data `let!` bindings** (closures, `Ref` cells, tasks, and host handles)
+  cannot be serialized. On a backend switch they are reported as lost by name;
+  on a `replay` backend such as `go`, `:set replay-effects warn` (default)
+  prints a notice before re-running them, whereas `:set replay-effects refuse`
+  refuses the replay.
+
+### Browser REPL (`/repl`)
+
+The [browser REPL](../../repl/) runs the WebAssembly compiler (`ReplSession`)
+against a sandboxed `flick-vm-wasm` worker (with fuel, memory, and wall-time
+limits and a browser host without filesystem or C ABI) and can switch to a live
+`rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
+plain-data `let!` transfer rules.
+
+## Command reference
+
+The table below matches `flick repl --eval ':help'`:
+
+| Command | Aliases | Description |
+| - | - | - |
+| `:t <expr>` | `:type` | Print the type of an expression without evaluating it. |
+| `:k <type>` | `:kind` | Print the kind of a type expression. |
+| `:i <name>` | `:info` | Inspect a name, its definition, and instances in scope. |
+| `:browse [Mod]` | `:b` | List exports of a module or the current session. |
+| `:doc <name>` | — | Render documentation for a name or module. |
+| `:search [--all] <query>` | — | Search functions by type signature or name. |
+| `:js [flags] <phrase>` | — | Show emitted JavaScript (`--all`, `--debug`, `--release`). |
+| `:go [flags] <phrase>` | — | Show emitted Go (`--all`, `--debug`, `--release`). |
+| `:lua [flags] <phrase>` | — | Show emitted Lua (`--all`, `--debug`, `--release`). |
+| `:ir [flags] <phrase>` | — | Show portable IR (`--opt`, `--all`). |
+| `:bc [flags] <phrase>` | — | Show prepared VM bytecode (`--all`, `--debug`, `--release`). |
+| `:fix` | — | Preview safe fixes for the last failed phrase and prompt to apply. |
+| `:fix!` | — | Apply safe fixes for the last failed phrase immediately. |
+| `:handle <expr>` | — | Install a session-wide effect handler. |
+| `:provide <expr>` | — | Install a session-wide service `Layer`. |
+| `:bg <expr>` | — | Start an `Eff` task in the background. |
+| `:jobs` | — | List background jobs. |
+| `:kill <n>` | — | Stop background job `<n>` with finalization. |
+| `:backend [name]` | — | Show or switch the active REPL execution backend. |
+| `:compare [opts] <expr>` | — | Compare an expression across backends (`--backends`, `--pure`). |
+| `:output` | — | Show full stdout buffered from the last truncated phrase. |
+| `:paste` | — | Read raw lines until `Ctrl-D` or `:end` and evaluate together. |
+| `:set [opt val]` | — | Show or configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`. |
+| `:help` | `:h` | Print the command summary. |
+| `:quit` | `:q` | Exit the REPL. |

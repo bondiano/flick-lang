@@ -8,15 +8,71 @@
 //! non-type use site so environment preflight and build pruning enforce
 //! conditions on re-exporting facades as well as defining modules.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::iface::{Export, Interface, Namespace};
 use crate::ir::{Expr, ExprKind, Item, ItemKind};
+use crate::project::environment::ResolvedEnvironment;
 use crate::project::{Compilation, Compiled};
 use crate::resolve::{self, ItemKind as ExposeKind, SyntaxReference};
 use crate::source::{SourceMap, Span};
 use crate::syntax;
 use crate::types::builtins_of;
+
+/// Whether any module in `compilation` or any unavailable built-in acts as a
+/// re-exporting facade that could trigger `P064` or load eager initializers.
+pub(super) fn has_relevant_facades(
+    compilation: &Compilation,
+    by_class: bool,
+    env: &ResolvedEnvironment,
+    module_conditions: &HashMap<String, String>,
+    package_conditions: &HashMap<String, (String, String)>,
+) -> bool {
+    let compiled_names: HashSet<&str> = compilation
+        .modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    if compilation.modules.iter().any(|m| {
+        m.interface
+            .exports
+            .iter()
+            .any(|e| e.entity.module != m.name || !e.via.is_empty())
+    }) {
+        return true;
+    }
+    builtins_of(by_class).iter().any(|b| {
+        let b_unavail = module_conditions
+            .get(&b.module)
+            .is_some_and(|c| !env.matches(c));
+        b.exports.iter().any(|e| {
+            (b_unavail && e.entity.module != b.module)
+                || e.via.iter().any(|v| {
+                    compiled_names.contains(v.as_str())
+                        || module_conditions.get(v).is_some_and(|c| !env.matches(c))
+                        || package_conditions
+                            .get(v)
+                            .is_some_and(|(_, c)| !env.matches(c))
+                })
+        })
+    })
+}
+
+/// Builds a lookup table of all user and built-in module interfaces by name.
+pub(super) fn build_iface_map(
+    compilation: &Compilation,
+    by_class: bool,
+) -> HashMap<&str, &Interface> {
+    let builtins = builtins_of(by_class);
+    let mut map = HashMap::with_capacity(builtins.len() + compilation.modules.len());
+    for builtin in builtins {
+        map.insert(builtin.module.as_str(), builtin);
+    }
+    for module in &compilation.modules {
+        map.insert(module.name.as_str(), &module.interface);
+    }
+    map
+}
 
 /// One source-level reference that passes through at least one re-exporting
 /// facade module (`facade != entity.module`).
@@ -35,28 +91,37 @@ pub(super) struct FacadeUse {
 /// through one or more re-exporting facade modules.
 pub(super) fn module_facade_uses(
     compiled: &Compiled,
-    compilation: &Compilation,
     sources: &SourceMap,
-    by_class: bool,
+    iface_map: &HashMap<&str, &Interface>,
 ) -> Vec<FacadeUse> {
-    let (parsed_owned, text, generated) = if let Some(exp) = &compiled.expansion {
-        (None, exp.text.as_str(), exp.len)
+    let parsed_owned;
+    let syntax_owned;
+    let (text, tree, module_syntax, generated) = if let Some(exp) = &compiled.expansion {
+        let text = exp.text.as_str();
+        syntax_owned = resolve::module_syntax(&exp.tree, text, compiled.file);
+        (text, &exp.tree, &syntax_owned, exp.len)
     } else {
         let text = sources.get(compiled.file).text.as_str();
-        let parsed = syntax::parse(text, compiled.file);
-        (Some(parsed), text, resolve::NO_GENERATED)
+        let tree = if let Some(cached) = compiled.parse.as_deref() {
+            &cached.tree
+        } else {
+            parsed_owned = syntax::parse(text, compiled.file);
+            &parsed_owned.tree
+        };
+        let ms = if let Some(cached) = compiled.syntax.as_deref() {
+            cached
+        } else {
+            syntax_owned = resolve::module_syntax(tree, text, compiled.file);
+            &syntax_owned
+        };
+        (text, tree, ms, resolve::NO_GENERATED)
     };
-    let tree = match &compiled.expansion {
-        Some(exp) => &exp.tree,
-        None => &parsed_owned.as_ref().expect("parsed module").tree,
-    };
-    let module_syntax = resolve::module_syntax(tree, text, compiled.file);
     let resolve_mod = resolve::Module {
         name: &compiled.name,
         file: compiled.file,
         text,
         tree,
-        syntax: &module_syntax,
+        syntax: module_syntax,
         generated,
     };
     let declared = resolve::declarations(tree, text, compiled.file);
@@ -64,15 +129,7 @@ pub(super) fn module_facade_uses(
         .iter()
         .map(|d| (d.namespace, d.name.as_str()))
         .collect();
-    let builtins = builtins_of(by_class);
-    let iface_of = |name: &str| -> Option<&Interface> {
-        compilation
-            .modules
-            .iter()
-            .find(|m| m.name == name)
-            .map(|m| &m.interface)
-            .or_else(|| builtins.iter().find(|i| i.module == name))
-    };
+    let iface_of = |name: &str| -> Option<&Interface> { iface_map.get(name).copied() };
 
     let references = resolve::syntax_references(&resolve_mod);
     let mut out = Vec::new();

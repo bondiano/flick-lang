@@ -17,7 +17,66 @@ use super::{Javascript, emit, failure};
 use crate::codegen::{self, EffectBridge, Known, Labels, Options, ident};
 
 const RUNNER_SCRIPT: &str = "\
-import { startReplSession } from \"@flick-lang/runtime/rt/repl_session\";
+import { existsSync, lstatSync, mkdirSync, symlinkSync } from \"node:fs\";
+import { dirname, join, resolve } from \"node:path\";
+
+const isRuntimeDir = (dir) =>
+  Boolean(dir) &&
+  existsSync(join(dir, \"package.json\")) &&
+  existsSync(join(dir, \"dist\", \"rt\", \"repl_session.js\"));
+
+const walkAncestors = (start) => {
+  if (!start) return null;
+  let dir = resolve(start);
+  for (;;) {
+    const nm = join(dir, \"node_modules\", \"@flick-lang\", \"runtime\");
+    if (isRuntimeDir(nm)) return nm;
+    const rt = join(dir, \"runtime\");
+    if (isRuntimeDir(rt)) return rt;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+};
+
+const findRuntime = () => {
+  if (isRuntimeDir(process.env.FLICK_RUNTIME_PATH)) return resolve(process.env.FLICK_RUNTIME_PATH);
+  const root = process.env.FLICK_SESSION_PROJECT_ROOT;
+  if (root) {
+    for (const rel of [join(\"node_modules\", \"@flick-lang\", \"runtime\"), \"runtime\"]) {
+      const candidate = join(root, rel);
+      if (isRuntimeDir(candidate)) return resolve(candidate);
+    }
+  }
+  const fromCwd = walkAncestors(process.env.FLICK_SESSION_CWD);
+  if (fromCwd) return fromCwd;
+  const fromExe = walkAncestors(process.env.FLICK_SESSION_EXE_DIR);
+  if (fromExe) return fromExe;
+  const stdPath = process.env.FLICK_STD_PATH;
+  if (stdPath) {
+    const candidate = resolve(stdPath, \"..\", \"..\", \"runtime\");
+    if (isRuntimeDir(candidate)) return candidate;
+  }
+  return null;
+};
+
+const linkRuntime = () => {
+  const runtimeDir = findRuntime();
+  if (!runtimeDir) return;
+  const scopeDir = join(process.cwd(), \"node_modules\", \"@flick-lang\");
+  const linkPath = join(scopeDir, \"runtime\");
+  try {
+    lstatSync(linkPath);
+    return;
+  } catch {
+    // link does not exist yet
+  }
+  mkdirSync(scopeDir, { recursive: true });
+  symlinkSync(runtimeDir, linkPath, process.platform === \"win32\" ? \"junction\" : \"dir\");
+};
+
+linkRuntime();
+const { startReplSession } = await import(\"@flick-lang/runtime/rt/repl_session\");
 const idx = process.argv.indexOf(\"--protocol-version\");
 const ver = idx >= 0 ? Number(process.argv[idx + 1]) : undefined;
 startReplSession(Number.isFinite(ver) ? ver : undefined);

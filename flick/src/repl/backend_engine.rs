@@ -20,7 +20,7 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{PrintOptions, PrintableValue, Session};
 
 use super::backend_prepare::{
-    build_phrase_program, format_backend_diagnostics, link_runtime_package, session_for_backend,
+    build_phrase_program, format_backend_diagnostics, session_for_backend,
 };
 use super::backend_replay::{CommitParams, ReplayState, format_fault_message, wire_limits_for};
 use super::backend_session::{
@@ -109,11 +109,11 @@ impl BackendReplEngine {
         let (capability, plan) = open_session(&*backend, &config).map_err(|e| e.to_string())?;
         let session_dir = TempSessionDir::create(&name)?;
         session_dir.write_artifacts(&plan.bootstrap)?;
-        link_runtime_package(session_dir.path(), project_root)?;
         let runner = SessionRunner::spawn(
             &plan,
             capability_label(capability),
             session_dir.path(),
+            project_root,
             PROTOCOL_VERSION,
             interrupt_grace,
         )?;

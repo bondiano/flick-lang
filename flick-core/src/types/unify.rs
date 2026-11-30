@@ -435,6 +435,7 @@ impl Store {
     pub fn normalize(&self, t: &Type) -> Norm {
         let mut norm = Norm::default();
         self.collect_row(t, &mut norm);
+        self.normalize_compound_tails(&mut norm.tails);
         Row::sort_entries(&mut norm.entries);
         // the same name with other arguments stays, for unification to compare
         norm.entries.dedup();

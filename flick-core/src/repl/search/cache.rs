@@ -1,11 +1,12 @@
 //! Per-interface-hash cache and interface extraction for [`super::SearchIndex`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::mem;
+use std::sync::Arc;
 
-use crate::iface::{Decl, Entity, Interface, Namespace};
-use crate::types::{Effects, Elem, Form, Instance, Row, Type};
+use crate::iface::{Decl, Entity, Export, Interface, Namespace};
+use crate::types::{Effects, Elem, Form, Instance, Operation, Row, Type};
 
 use super::constraints::ClassEnv;
 use super::matcher::decompose_signature;
@@ -24,10 +25,223 @@ pub struct SearchCache {
 #[derive(Debug, Clone)]
 struct CachedInterface {
     hash: u64,
-    entries: Vec<IndexedEntry>,
+    entries: Vec<Arc<IndexedEntry>>,
     known_types: Vec<String>,
     instances: Vec<Instance>,
     supers: Vec<(String, Vec<String>, Vec<Type>)>,
+}
+
+/// Builds a [`SearchIndex`] directly from `sources` in a single pass without
+/// computing per-interface hashes or populating an intermediate cache.
+pub(super) fn build_index_direct<'a>(
+    sources: impl IntoIterator<Item = InterfaceSource<'a>>,
+) -> SearchIndex {
+    let mut builder = IndexBuilder::default();
+    for src in sources {
+        if src.interface.private {
+            continue;
+        }
+        builder.ingest_interface(src.interface, src.origin);
+    }
+    builder.finish()
+}
+
+#[derive(Default)]
+struct IndexBuilder {
+    by_entity: HashMap<Entity, Arc<IndexedEntry>>,
+    session_by_name: HashMap<(Namespace, String), Arc<IndexedEntry>>,
+    known_types: BTreeSet<String>,
+    seen_instances: HashSet<(String, String)>,
+    class_env: ClassEnv,
+}
+
+impl IndexBuilder {
+    fn ingest_cached(&mut self, cached: &CachedInterface) {
+        self.known_types.extend(cached.known_types.iter().cloned());
+        for (class_name, params, supers) in &cached.supers {
+            let list = self.class_env.supers.entry(class_name.clone()).or_default();
+            let item = (params.clone(), supers.clone());
+            if !list.contains(&item) {
+                list.push(item);
+            }
+        }
+        for inst in &cached.instances {
+            if self
+                .seen_instances
+                .insert((inst.module.clone(), inst.name.clone()))
+            {
+                self.class_env.instances.push(inst.clone());
+            }
+        }
+        for entry in &cached.entries {
+            self.insert_entry(Arc::clone(entry));
+        }
+    }
+
+    fn ingest_interface(&mut self, iface: &Interface, origin: ModuleOrigin) {
+        let is_session = matches!(origin, ModuleOrigin::Session { .. });
+        for inst in &iface.instances {
+            if self
+                .seen_instances
+                .insert((inst.module.clone(), inst.name.clone()))
+            {
+                self.class_env.instances.push(inst.clone());
+            }
+        }
+        for export in &iface.exports {
+            if is_internal_binding(&export.entity.name) {
+                continue;
+            }
+            if is_session && export.entity.name == "it" {
+                continue;
+            }
+            match export.entity.namespace {
+                Namespace::Type => self.ingest_type_export(iface, export, origin, is_session),
+                Namespace::Value | Namespace::Constructor => {
+                    if export.decl == Decl::Blocked {
+                        continue;
+                    }
+                    let Some(scheme) = &export.scheme else {
+                        continue;
+                    };
+                    if let ModuleOrigin::Session { phrase } = origin {
+                        let s_key = (export.entity.namespace, export.entity.name.clone());
+                        let replace = self.session_by_name.get(&s_key).is_none_or(|prev| {
+                            matches!(prev.origin, ModuleOrigin::Session { phrase: old } if phrase >= old)
+                        });
+                        if !replace {
+                            continue;
+                        }
+                        let entry = build_value_entry(iface, &export.entity, scheme, origin);
+                        self.session_by_name.insert(s_key, Arc::new(entry));
+                        continue;
+                    }
+                    let qualified = if matches!(origin, ModuleOrigin::Prelude) {
+                        None
+                    } else {
+                        Some(format!("{}.{}", iface.module, export.entity.name))
+                    };
+                    let qualified_ref = qualified.as_deref().unwrap_or(&export.entity.name);
+                    if let Some(prev) = self.by_entity.get(&export.entity)
+                        && tie_break(prev)
+                            <= tie_break_parts(
+                                origin,
+                                &iface.module,
+                                &export.entity.name,
+                                qualified_ref,
+                            )
+                    {
+                        continue;
+                    }
+                    let entry = build_value_entry_with_qualified(
+                        iface,
+                        &export.entity,
+                        scheme,
+                        origin,
+                        qualified,
+                    );
+                    self.by_entity
+                        .insert(export.entity.clone(), Arc::new(entry));
+                }
+            }
+        }
+    }
+
+    fn ingest_type_export(
+        &mut self,
+        iface: &Interface,
+        export: &Export,
+        origin: ModuleOrigin,
+        is_session: bool,
+    ) {
+        self.known_types.insert(export.entity.name.clone());
+        self.known_types
+            .insert(format!("{}.{}", iface.module, export.entity.name));
+        let Some(def) = &export.definition else {
+            return;
+        };
+        match &def.form {
+            Form::Class {
+                params,
+                supers: class_supers,
+                ..
+            } if !class_supers.is_empty() => {
+                let list = self
+                    .class_env
+                    .supers
+                    .entry(export.entity.name.clone())
+                    .or_default();
+                let item = (params.clone(), class_supers.clone());
+                if !list.contains(&item) {
+                    list.push(item);
+                }
+            }
+            Form::Service { operations, .. } if export.entity.module == iface.module => {
+                let service_elem = Elem::Named(format!("{}.{}", iface.module, export.entity.name));
+                let service_ty = Type::con(&iface.module, &export.entity.name);
+                for op in operations {
+                    let entry = build_service_op_entry(
+                        iface,
+                        &export.entity.name,
+                        op,
+                        &service_elem,
+                        &service_ty,
+                        origin,
+                        is_session,
+                    );
+                    self.insert_entry(Arc::new(entry));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn insert_entry(&mut self, entry: Arc<IndexedEntry>) {
+        if let ModuleOrigin::Session { phrase } = entry.origin {
+            let s_key = (entry.entity.namespace, entry.name.clone());
+            let replace = self.session_by_name.get(&s_key).is_none_or(|prev| {
+                matches!(prev.origin, ModuleOrigin::Session { phrase: old } if phrase >= old)
+            });
+            if replace {
+                self.session_by_name.insert(s_key, entry);
+            }
+            return;
+        }
+        match self.by_entity.get(&entry.entity) {
+            Some(prev) if tie_break(prev) <= tie_break(&entry) => {}
+            _ => {
+                self.by_entity.insert(entry.entity.clone(), entry);
+            }
+        }
+    }
+
+    fn finish(self) -> SearchIndex {
+        let mut entries: Vec<Arc<IndexedEntry>> =
+            Vec::with_capacity(self.by_entity.len() + self.session_by_name.len());
+        entries.extend(self.by_entity.into_values());
+        entries.extend(self.session_by_name.into_values());
+        SearchIndex {
+            entries,
+            known_types: self.known_types,
+            class_env: self.class_env,
+        }
+    }
+}
+
+fn tie_break_parts<'a>(
+    origin: ModuleOrigin,
+    module: &str,
+    name: &str,
+    qualified: &'a str,
+) -> (u8, usize, usize, &'a str) {
+    let bucket = match origin {
+        ModuleOrigin::Session { .. } | ModuleOrigin::Project => 0,
+        ModuleOrigin::Prelude => 1,
+        ModuleOrigin::Std if !module.contains('.') => 2,
+        ModuleOrigin::Std | ModuleOrigin::Dependency => 3,
+    };
+    let mod_depth = module.matches('.').count();
+    (bucket, mod_depth, name.len(), qualified)
 }
 
 impl SearchCache {
@@ -72,62 +286,85 @@ impl SearchCache {
             return &self.merged;
         }
 
-        // Merge active cached interfaces, deduplicating re-exported canonical
-        // entities (keeping the most visible module) and shadowing older session
-        // bindings by newer phrases.
-        let mut by_entity: BTreeMap<Entity, IndexedEntry> = BTreeMap::new();
-        let mut session_by_name: BTreeMap<(Namespace, String), IndexedEntry> = BTreeMap::new();
-        let mut known_types = BTreeSet::new();
-        let mut seen_instances: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut class_env = ClassEnv::default();
-
+        let mut builder = IndexBuilder::default();
         for key in &active_keys {
-            let Some(cached) = self.per_interface.get(key) else {
-                continue;
-            };
-            known_types.extend(cached.known_types.iter().cloned());
-            for (class_name, params, supers) in &cached.supers {
-                let list = class_env.supers.entry(class_name.clone()).or_default();
-                let item = (params.clone(), supers.clone());
-                if !list.contains(&item) {
-                    list.push(item);
-                }
-            }
-            for inst in &cached.instances {
-                if seen_instances.insert((inst.module.clone(), inst.name.clone())) {
-                    class_env.instances.push(inst.clone());
-                }
-            }
-            for entry in &cached.entries {
-                if let ModuleOrigin::Session { phrase } = entry.origin {
-                    let s_key = (entry.entity.namespace, entry.name.clone());
-                    let replace = session_by_name.get(&s_key).is_none_or(|prev| {
-                        matches!(prev.origin, ModuleOrigin::Session { phrase: old } if phrase >= old)
-                    });
-                    if replace {
-                        session_by_name.insert(s_key, entry.clone());
-                    }
-                    continue;
-                }
-                match by_entity.get(&entry.entity) {
-                    Some(prev) if tie_break(prev) <= tie_break(entry) => {}
-                    _ => {
-                        by_entity.insert(entry.entity.clone(), entry.clone());
-                    }
-                }
+            if let Some(cached) = self.per_interface.get(key) {
+                builder.ingest_cached(cached);
             }
         }
 
-        let mut entries: Vec<IndexedEntry> = by_entity.into_values().collect();
-        entries.extend(session_by_name.into_values());
-
-        self.merged = SearchIndex {
-            entries,
-            known_types,
-            class_env,
-        };
+        self.merged = builder.finish();
         self.combined_hash = Some(total_hash);
         &self.merged
+    }
+}
+
+fn build_service_op_entry(
+    iface: &Interface,
+    service_name: &str,
+    op: &Operation,
+    service_elem: &Elem,
+    service_ty: &Type,
+    origin: ModuleOrigin,
+    is_session: bool,
+) -> IndexedEntry {
+    let op_ty = attach_service_effect(&op.ty, service_elem, service_ty);
+    let op_name = format!("{service_name}.{}", op.name);
+    let qualified = if is_session || service_name == iface.module {
+        op_name.clone()
+    } else {
+        format!("{}.{op_name}", iface.module)
+    };
+    IndexedEntry {
+        entity: Entity {
+            module: iface.module.clone(),
+            namespace: Namespace::Value,
+            name: op_name.clone(),
+        },
+        module: iface.module.clone(),
+        name_lower: op_name.to_ascii_lowercase(),
+        qualified_lower: qualified.to_ascii_lowercase(),
+        name: op_name,
+        qualified,
+        decomposed: decompose_signature(&op_ty),
+        scheme: op_ty,
+        origin,
+    }
+}
+
+fn build_value_entry(
+    iface: &Interface,
+    entity: &Entity,
+    scheme: &Type,
+    origin: ModuleOrigin,
+) -> IndexedEntry {
+    let qualified = if matches!(origin, ModuleOrigin::Prelude | ModuleOrigin::Session { .. }) {
+        None
+    } else {
+        Some(format!("{}.{}", iface.module, entity.name))
+    };
+    build_value_entry_with_qualified(iface, entity, scheme, origin, qualified)
+}
+
+fn build_value_entry_with_qualified(
+    iface: &Interface,
+    entity: &Entity,
+    scheme: &Type,
+    origin: ModuleOrigin,
+    qualified: Option<String>,
+) -> IndexedEntry {
+    let name = entity.name.clone();
+    let qualified = qualified.unwrap_or_else(|| name.clone());
+    IndexedEntry {
+        entity: entity.clone(),
+        module: iface.module.clone(),
+        name_lower: name.to_ascii_lowercase(),
+        qualified_lower: qualified.to_ascii_lowercase(),
+        name,
+        qualified,
+        decomposed: decompose_signature(scheme),
+        scheme: scheme.clone(),
+        origin,
     }
 }
 
@@ -168,30 +405,15 @@ fn extract_interface(iface: &Interface, origin: ModuleOrigin, hash: u64) -> Cach
                                 Elem::Named(format!("{}.{}", iface.module, export.entity.name));
                             let service_ty = Type::con(&iface.module, &export.entity.name);
                             for op in operations {
-                                let op_ty =
-                                    attach_service_effect(&op.ty, &service_elem, &service_ty);
-                                let op_name = format!("{}.{}", export.entity.name, op.name);
-                                let qualified = if is_session || export.entity.name == iface.module
-                                {
-                                    op_name.clone()
-                                } else {
-                                    format!("{}.{op_name}", iface.module)
-                                };
-                                entries.push(IndexedEntry {
-                                    entity: Entity {
-                                        module: iface.module.clone(),
-                                        namespace: Namespace::Value,
-                                        name: op_name.clone(),
-                                    },
-                                    module: iface.module.clone(),
-                                    name_lower: op_name.to_ascii_lowercase(),
-                                    qualified_lower: qualified.to_ascii_lowercase(),
-                                    name: op_name,
-                                    qualified,
-                                    decomposed: decompose_signature(&op_ty),
-                                    scheme: op_ty,
+                                entries.push(Arc::new(build_service_op_entry(
+                                    iface,
+                                    &export.entity.name,
+                                    op,
+                                    &service_elem,
+                                    &service_ty,
                                     origin,
-                                });
+                                    is_session,
+                                )));
                             }
                         }
                         _ => {}
@@ -205,24 +427,12 @@ fn extract_interface(iface: &Interface, origin: ModuleOrigin, hash: u64) -> Cach
                 let Some(scheme) = &export.scheme else {
                     continue;
                 };
-                let name = export.entity.name.clone();
-                let qualified =
-                    if matches!(origin, ModuleOrigin::Prelude | ModuleOrigin::Session { .. }) {
-                        name.clone()
-                    } else {
-                        format!("{}.{name}", iface.module)
-                    };
-                entries.push(IndexedEntry {
-                    entity: export.entity.clone(),
-                    module: iface.module.clone(),
-                    name_lower: name.to_ascii_lowercase(),
-                    qualified_lower: qualified.to_ascii_lowercase(),
-                    name,
-                    qualified,
-                    decomposed: decompose_signature(scheme),
-                    scheme: scheme.clone(),
+                entries.push(Arc::new(build_value_entry(
+                    iface,
+                    &export.entity,
+                    scheme,
                     origin,
-                });
+                )));
             }
         }
     }

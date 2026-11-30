@@ -17,7 +17,10 @@ mod roots;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
-use facades::{FacadeUse, eager_facade_uses, item_facade_uses, module_facade_uses};
+use facades::{
+    FacadeUse, build_iface_map, eager_facade_uses, has_relevant_facades, item_facade_uses,
+    module_facade_uses,
+};
 pub(crate) use gated::needs_adapter;
 use gated::scan_item_gated_services;
 pub use gated::{
@@ -34,6 +37,7 @@ use super::builtins::builtin_preflight_of;
 use super::environment::ResolvedEnvironment;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::effects::bindings;
+use crate::iface::Interface;
 use crate::ir::{ItemKind, Module, reach};
 use crate::project::Compilation;
 use crate::source::{SourceMap, Span};
@@ -92,11 +96,11 @@ struct Preflight<'a> {
     /// The built-in modules, read apart from their IR.
     builtins: &'a BuiltinPreflight,
     seen_builtins: HashSet<usize>,
-    module_conditions: HashMap<String, Option<String>>,
+    module_conditions: HashMap<String, String>,
     /// Package name and `[package] when` condition for each module in `compilation`.
     package_conditions: HashMap<String, (String, String)>,
-    by_class: bool,
     check_adapter: bool,
+    iface_map: Option<HashMap<&'a str, &'a Interface>>,
     facade_cache: HashMap<String, Vec<FacadeUse>>,
     nodes: Vec<PathNode>,
     queue: VecDeque<WorkItem>,
@@ -130,10 +134,14 @@ pub(crate) fn check(
     let mut module_conditions = HashMap::new();
     let mut package_conditions = HashMap::new();
     for builtin in builtins_of(options.by_class) {
-        module_conditions.insert(builtin.module.clone(), builtin.when.clone());
+        if let Some(when) = &builtin.when {
+            module_conditions.insert(builtin.module.clone(), when.clone());
+        }
     }
     for compiled in &compilation.modules {
-        module_conditions.insert(compiled.name.clone(), compiled.interface.when.clone());
+        if let Some(when) = &compiled.interface.when {
+            module_conditions.insert(compiled.name.clone(), when.clone());
+        }
         if let Some(pkg) = &compiled.package {
             if let Some(cond) = compilation.package_when.get(pkg) {
                 package_conditions.insert(compiled.name.clone(), (pkg.clone(), cond.clone()));
@@ -146,6 +154,14 @@ pub(crate) fn check(
     let check_adapter = env.tags.contains("js")
         && !env.tags.contains("effect")
         && !env.tags.contains("effect-adapter");
+    let iface_map = has_relevant_facades(
+        compilation,
+        options.by_class,
+        env,
+        &module_conditions,
+        &package_conditions,
+    )
+    .then(|| build_iface_map(compilation, options.by_class));
 
     let mut state = Preflight {
         compilation,
@@ -158,8 +174,8 @@ pub(crate) fn check(
         seen_builtins: HashSet::new(),
         module_conditions,
         package_conditions,
-        by_class: options.by_class,
         check_adapter,
+        iface_map,
         facade_cache: HashMap::new(),
         nodes: Vec::new(),
         queue: VecDeque::new(),
@@ -210,7 +226,7 @@ impl Preflight<'_> {
     }
 
     fn module_unavailable(&self, module: &str) -> Option<Unavailable> {
-        if let Some(Some(cond)) = self.module_conditions.get(module)
+        if let Some(cond) = self.module_conditions.get(module)
             && !self.env.matches(cond)
         {
             return Some(Unavailable::ModuleWhen {
@@ -267,15 +283,17 @@ impl Preflight<'_> {
     }
 
     fn facades_of(&mut self, compiled_idx: usize) -> Vec<FacadeUse> {
+        let Some(iface_map) = &self.iface_map else {
+            return Vec::new();
+        };
         let name = &self.compilation.modules[compiled_idx].name;
         if let Some(cached) = self.facade_cache.get(name) {
             return cached.clone();
         }
         let computed = module_facade_uses(
             &self.compilation.modules[compiled_idx],
-            self.compilation,
             self.sources,
-            self.by_class,
+            iface_map,
         );
         self.facade_cache.insert(name.clone(), computed.clone());
         computed

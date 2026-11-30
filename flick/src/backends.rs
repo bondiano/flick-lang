@@ -9,6 +9,8 @@ mod execute;
 #[cfg(feature = "wasm-backends")]
 mod foreign;
 #[cfg(feature = "wasm-backends")]
+mod foreign_cache;
+#[cfg(feature = "wasm-backends")]
 pub(crate) mod launch;
 #[cfg(feature = "wasm-backends")]
 mod native;

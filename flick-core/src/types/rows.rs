@@ -300,3 +300,68 @@ fn written(mut row: Type, place: Written) -> Type {
     }
     row
 }
+
+impl super::unify::Store {
+    /// Zonks children of any non-atomic row tail (such as higher-kinded
+    /// `Type::App` tails) so normalized actual and declared rows agree on the
+    /// same canonical form during subrow growth, then deduplicates tails.
+    pub(super) fn normalize_compound_tails(&self, tails: &mut Vec<Type>) {
+        let mut zonked = false;
+        for tail in tails.iter_mut() {
+            let inner = match tail {
+                Type::Without { row, .. } => row.as_mut(),
+                other => other,
+            };
+            if !matches!(
+                inner,
+                Type::Meta(_)
+                    | Type::Skolem(_)
+                    | Type::Var(_)
+                    | Type::Con { .. }
+                    | Type::Symbol(_)
+                    | Type::Error
+            ) {
+                *inner = inner.map_children(&mut |c| self.zonk(c));
+                zonked = true;
+            }
+        }
+        if zonked {
+            let mut i = 0;
+            while i < tails.len() {
+                if tails[..i].contains(&tails[i]) {
+                    tails.remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod compound_tail_tests {
+    use crate::source::SourceMap;
+
+    #[test]
+    fn higher_kinded_error_row_tail_terminates_without_stack_overflow() {
+        let mut sources = SourceMap::default();
+        let file = sources.add(
+            "compound_row_tail.fl",
+            "\
+module CompoundRowTail exposing (main)
+type error Oops = Oops String
+reading : (String ->{; e} String) ->{; rary e + {Oops}} String
+let reading finish = finish \"hi\"
+main : Unit ->{; AppError} Unit
+let main () =
+  let _ = try reading (fun _ -> Fail.fail (Oops \"x\")) with | Oops _ -> \"\"
+  ()
+",
+        );
+        let checked = crate::check(&sources, file);
+        assert!(
+            checked.iter().any(|d| d.code.to_string() == "FLICK-E002"),
+            "expected clean E002 diagnostic, got: {checked:?}"
+        );
+    }
+}

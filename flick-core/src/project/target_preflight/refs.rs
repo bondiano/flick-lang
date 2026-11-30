@@ -349,9 +349,16 @@ pub(super) fn module_reexports(
     if reexports.is_empty() {
         return Vec::new();
     }
-    let text = &sources.get(module.file).text;
-    let parsed = syntax::parse(text, module.file);
-    let syntax = resolve::module_syntax(&parsed.tree, text, module.file);
+    let parsed_owned;
+    let syntax_owned;
+    let syntax = if let Some(cached) = module.syntax.as_deref() {
+        cached
+    } else {
+        let text = &sources.get(module.file).text;
+        parsed_owned = syntax::parse(text, module.file);
+        syntax_owned = resolve::module_syntax(&parsed_owned.tree, text, module.file);
+        &syntax_owned
+    };
     let mut out = Vec::new();
     for export in reexports {
         let Some(header) = &syntax.header else {
@@ -377,9 +384,16 @@ pub(super) fn module_reexports(
 }
 
 pub(super) fn reexport_span(module: &Compiled, name: &str, sources: &SourceMap) -> Option<Span> {
-    let text = &sources.get(module.file).text;
-    let parsed = syntax::parse(text, module.file);
-    let syntax = resolve::module_syntax(&parsed.tree, text, module.file);
+    let parsed_owned;
+    let syntax_owned;
+    let syntax = if let Some(cached) = module.syntax.as_deref() {
+        cached
+    } else {
+        let text = &sources.get(module.file).text;
+        parsed_owned = syntax::parse(text, module.file);
+        syntax_owned = resolve::module_syntax(&parsed_owned.tree, text, module.file);
+        &syntax_owned
+    };
     let header = syntax.header.as_ref()?;
     Some(
         header

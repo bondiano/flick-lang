@@ -66,6 +66,8 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
             declarations: Arc::new(interface.clone()),
             interface,
             expansion: None,
+            parse: None,
+            syntax: None,
         }],
         ..Compilation::default()
     };

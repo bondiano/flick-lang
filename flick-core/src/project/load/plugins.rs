@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use flick_plugin::Block;
 
+mod cache;
 mod derive;
 mod enums;
 mod groups;
@@ -19,6 +20,8 @@ mod results;
 mod sink;
 mod watching;
 
+#[cfg(feature = "native-project")]
+pub(crate) use cache::PluginCache;
 use published::Publications;
 use results::Results;
 use sink::Sink;
@@ -27,7 +30,7 @@ pub(super) use watching::{Watchers, Watching};
 use super::{Loaded, Loader, Root};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::plugin::derive::{Declared, declared};
-use crate::plugin::expansion::{Expanded, Expansion};
+use crate::plugin::expansion::Expanded;
 use crate::plugin::reach::{Gate, Reach, Used};
 use crate::plugin::render::{Rendered, render};
 use crate::plugin::source::BlockSource;
@@ -35,7 +38,6 @@ use crate::plugin::written::user_type;
 use crate::plugin::{EditorBlock, Expander, Failure, ROUNDS, blocks_under, first_party, placed};
 use crate::source::Span;
 use crate::syntax::cst::Node;
-use crate::syntax::kind::SyntaxKind as K;
 use crate::types;
 
 /// The plugin of each package a module imports, or why it does not load.
@@ -129,24 +131,19 @@ impl Loader<'_> {
                     continue;
                 };
                 // the user's code of the block, where blocks of its own are
-                let trees: Vec<Node> = (rendered.holes.iter())
-                    .filter_map(|&(_, hole)| f.source.hole_tree(hole))
-                    .collect();
-                let mut blocks = Vec::new();
-                for tree in &trees {
-                    if matches!(tree.kind, K::PluginExpr | K::PluginDecl) {
-                        blocks.push(tree);
-                    } else {
-                        blocks_under(tree, &mut blocks);
-                    }
-                }
+                let blocks = cache::nested_blocks_for(
+                    self.cache.as_deref_mut(),
+                    &self.modules[f.module],
+                    &f.source,
+                    &rendered.holes,
+                );
                 let mut sink = Sink {
                     plugins: &plugins,
                     heads: &heads[f.module],
                     found: &mut next,
                     editing: &mut editing,
                 };
-                for node in blocks {
+                for node in &blocks {
                     sink.take(
                         self,
                         f.module,
@@ -222,11 +219,13 @@ impl Loader<'_> {
         }
         for (i, mut blocks) in by_module {
             blocks.sort_by_key(|b| b.node.range());
-            let m = &self.modules[i];
-            let text = &self.sources.get(m.file).text;
-            let (expansion, failed) = Expansion::build(text, m.file, &m.parse.tree, blocks);
+            let (expansion, failed) = {
+                let m = &self.modules[i];
+                let text = &self.sources.get(m.file).text;
+                cache::build_module_expansion(self.cache.as_deref_mut(), m, text, blocks)
+            };
             diagnostics.extend(failed);
-            self.modules[i].expansion = expansion.map(Arc::new);
+            self.modules[i].expansion = expansion;
         }
     }
 
