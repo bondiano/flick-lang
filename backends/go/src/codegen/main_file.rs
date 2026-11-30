@@ -132,6 +132,7 @@ pub(super) fn module_inits<'a>(
     a: &'a DocumentArena<'a>,
     roots: &[String],
     deps: &HashMap<String, BTreeSet<String>>,
+    has_init: impl Fn(&str) -> bool,
 ) -> Vec<Document<'a>> {
     let mut order = Vec::new();
     let mut visited = HashSet::new();
@@ -140,7 +141,7 @@ pub(super) fn module_inits<'a>(
     }
     order
         .iter()
-        .filter(|m| deps.contains_key(*m))
+        .filter(|m| deps.contains_key(*m) && has_init(m))
         .map(|m| statement(a, docvec![a, names::init(m), "()"]))
         .collect()
 }

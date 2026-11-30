@@ -304,9 +304,7 @@ impl<'a> Gen<'a> {
             docvec![a, "(", go[0].doc, ".tag", cmp, go[1].doc, ".tag)"]
         } else {
             for code in go {
-                if !code.atomic {
-                    self.emit(docvec![a, "_ = ", code]);
-                }
+                self.discard_code(code);
             }
             a.text(if op == BinOp::NotSame {
                 "false"
@@ -461,7 +459,7 @@ impl<'a> Gen<'a> {
         }
         let t = self.temp();
         let test = if op == BinOp::And { "" } else { "!" };
-        rs.push(statement(a, docvec![a, t, " = ", r]));
+        rs.push(statement(a, docvec![a, t, " = ", r]).into());
         self.emit(docvec![a, "var ", t, " bool = ", l]);
         self.emit(docvec![a, "if ", test, t, " ", block(a, rs)]);
         Typed {

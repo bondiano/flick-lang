@@ -138,6 +138,7 @@ impl<'a> Gen<'a> {
         let temp = self.temp();
         let go_ty = self.go_type_name(t.ty.as_ref());
         self.emit(docvec![self.a, "var ", temp, " ", go_ty, " = ", t.code]);
+        self.emit_guard(temp);
         Typed {
             code: self.code(temp),
             ty: t.ty,
@@ -152,7 +153,7 @@ impl<'a> Gen<'a> {
         let l = self.a.alloc_str(&names::local(name));
         let go_ty = self.go_type_name(ty.as_ref());
         self.emit(docvec![self.a, "var ", l, " ", go_ty, " = ", value]);
-        self.emit(docvec![self.a, "_ = ", l]);
+        self.emit_guard(l);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);
@@ -311,7 +312,7 @@ impl<'a> Gen<'a> {
     /// fields over operands already compiled in their slot types.
     pub(super) fn typed_con_call(&self, make: &'a str, all: &[Code<'a>]) -> Typed<'a> {
         Typed {
-            code: call(self.a, make, all.iter().map(|arg| arg.doc)).into(),
+            code: Code::call(call(self.a, make, all.iter().map(|arg| arg.doc))),
             ty: None,
         }
     }
@@ -420,7 +421,7 @@ impl<'a> Gen<'a> {
             self.errors.push((message, Some(e.span)));
         }
         Typed {
-            code: call(a, f, args).into(),
+            code: Code::call(call(a, f, args)),
             ty: types.result().cloned(),
         }
     }
@@ -445,7 +446,7 @@ impl<'a> Gen<'a> {
                 stage = after;
             }
             let apply = ["flickrt.Apply", "flickrt.Apply2", "flickrt.Apply3"][group.len() - 3];
-            v = call(a, apply, group).into();
+            v = Code::call(call(a, apply, group));
             if stage != Stage::Pure {
                 v = self.run(v);
             }

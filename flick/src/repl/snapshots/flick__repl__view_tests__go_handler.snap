@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: handler
 ---
-… 6 lines of session code
+… 4 lines of session code
 var V_Repl_View__it flickrt.Value
 
 var K_Repl_View__0 = flickrt.NewOp("Repl.P1.Ask", "ask")

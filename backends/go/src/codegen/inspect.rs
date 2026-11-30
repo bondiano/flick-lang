@@ -76,7 +76,11 @@ pub fn go_module(input: &Input, module_name: &str) -> Output {
     g.fields = Some(&fields);
     g.decls = Some(&decls);
     g.derived = Some(&derived);
-    g.item_initializers = item_initializers;
+    g.init_mode = if item_initializers {
+        super::InitMode::PerItem
+    } else {
+        super::InitMode::ModuleWhenNonEmpty
+    };
     let order = item_order(module, &items, &index);
     let code = g.module(module, &order);
     diagnostics.extend(g.errors.into_iter().map(|(message, span)| Unsupported {

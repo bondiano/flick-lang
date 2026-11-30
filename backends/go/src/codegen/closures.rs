@@ -4,10 +4,13 @@
 
 use std::{iter, mem, slice};
 
+use crate::inline::used_outer_locals;
 use flick_backend_support::tail::Target;
 use flick_pretty::{Document, DocumentArena, docvec};
 
-use super::layout::{Code, block, call, closure, signature, single, statement};
+use super::layout::{
+    Code, StmtItem, block, call, closure, finish_stmts, signature, single, statement,
+};
 use super::shape::Types;
 use super::{Gen, names};
 use flick_ir::{Dict, Expr, ExprKind, Lit, Param, Pat, Stage, operation_arity};
@@ -34,10 +37,11 @@ pub(super) fn callee<'a>(
             }
         });
         let invoked = call(a, f, iter::once(a.text(fb)).chain(args));
-        match types.result() {
-            Some(gt) => gt.box_if_needed(a, invoked).into(),
-            None => invoked.into(),
-        }
+        let doc = match types.result() {
+            Some(gt) => gt.box_if_needed(a, invoked),
+            None => invoked,
+        };
+        Code::call(doc)
     })
 }
 
@@ -116,23 +120,28 @@ pub(super) fn curried<'a>(
     body.into()
 }
 
-/// `flickrt.Poly` of a function of the dictionaries, which binds them to
-/// `ds`, runs `stmts` and returns `value`.
+/// `flickrt.Poly` of a function of the dictionaries, which binds those read by
+/// `stmts` / `value` from `ds`, runs `stmts` and returns `value`.
 pub(super) fn poly<'a>(
     a: &'a DocumentArena<'a>,
     ds: &[&'a str],
-    stmts: Vec<Document<'a>>,
+    stmts: Vec<StmtItem<'a>>,
     value: Code<'a>,
 ) -> Document<'a> {
-    let takes = ds.iter().enumerate().flat_map(|(i, d)| {
-        [
-            statement(a, docvec![a, *d, " := ds[", i, "]"]),
-            statement(a, docvec![a, "_ = ", *d]),
-        ]
-    });
-    let body = takes
-        .chain(stmts)
-        .chain([statement(a, docvec![a, "return ", value])]);
+    let mut resolved = finish_stmts(a, stmts);
+    resolved.push(statement(a, docvec![a, "return ", value]));
+    let takes: Vec<Document<'a>> = if ds.is_empty() {
+        Vec::new()
+    } else {
+        let probe = block(a, resolved.iter().copied()).to_pretty_string(usize::MAX / 2);
+        let used = used_outer_locals(&probe);
+        ds.iter()
+            .enumerate()
+            .filter(|(_, d)| used.contains(**d))
+            .map(|(i, d)| statement(a, docvec![a, *d, " := ds[", i, "]"]))
+            .collect()
+    };
+    let body = takes.into_iter().chain(resolved);
     let f = docvec![
         a,
         "func(fb *flickrt.Fiber, ds ...flickrt.Value) flickrt.Value ",
