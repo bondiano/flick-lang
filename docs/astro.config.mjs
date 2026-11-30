@@ -7,6 +7,7 @@ import { defineConfig } from "astro/config";
 
 import { sidebar } from "./astro.sidebar.mjs";
 import { flickBlocks } from "./flick-blocks.mjs";
+import { tableCode } from "./table-code.mjs";
 import { flickDark, flickLight } from "./src/styles/code-themes.mjs";
 
 // the newest compiler of this checkout, unless FLICK_BIN names another
@@ -85,8 +86,12 @@ export default defineConfig({
     {
       name: "flick-blocks",
       hooks: {
-        // Sätteri, Astro's Markdown processor, takes mdast plugins as Starlight adds its own
-        "astro:config:setup": ({ config }) => config.markdown.processor.options.mdastPlugins.push(flickBlocks),
+        // Sätteri, Astro's Markdown processor, takes mdast and hast plugins as Starlight adds its own
+        "astro:config:setup": ({ config }) => {
+          const options = config.markdown.processor.options;
+          options.mdastPlugins.push(flickBlocks);
+          (options.hastPlugins ??= []).push(tableCode);
+        },
       },
     },
     starlight({

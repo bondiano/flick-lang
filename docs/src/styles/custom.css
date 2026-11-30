@@ -250,6 +250,8 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .sl-markdown-content table { font-size: 0.95rem; line-height: 1.5; font-variant-numeric: tabular-nums; border-collapse: collapse; }
 .sl-markdown-content :is(th, td) { padding: 0.55rem 0.9rem 0.45rem 0; background: transparent; border: 0; border-bottom: 1px solid var(--sl-color-hairline); }
 .sl-markdown-content th { color: var(--sl-color-white); font-weight: 600; border-bottom: 2px solid var(--sl-color-white); }
+/* Short code in a table cell stays whole (`table-code.mjs` marks it); a wide table scrolls inside itself. */
+.sl-markdown-content td code.nowrap { white-space: nowrap; }
 .sl-markdown-content pre { font-variant-ligatures: none; }
 .starlight-aside { padding: 0.85rem 1rem 0.7rem; background: var(--flick-panel); border: 1px solid var(--sl-color-hairline); color: var(--sl-color-text); }
 .starlight-aside__title { color: var(--sl-color-white); font-size: 1rem; font-weight: 600; }
