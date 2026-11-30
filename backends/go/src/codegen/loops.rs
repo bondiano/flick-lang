@@ -11,7 +11,7 @@ use std::mem;
 use flick_pretty::{Document, DocumentArena, Documentable, docvec};
 
 use super::go_type::{GoType, Typed};
-use super::layout::{INDENT, block, call, param_list, single, statement};
+use super::layout::{INDENT, StmtItem, block, call, finish_stmts, param_list, single, statement};
 use super::shape::Types;
 use super::{Gen, names};
 use flick_backend_support::tail::{
@@ -98,7 +98,7 @@ impl<'a> Gen<'a> {
         body: &Expr,
         target: Option<Target>,
         types: &Types,
-    ) -> (Vec<&'a str>, Vec<Document<'a>>) {
+    ) -> (Vec<&'a str>, Vec<StmtItem<'a>>) {
         let a = self.a;
         // what the body returns is of the function's Go type, and nothing
         // of a function around this one is: a function inside starts anew
@@ -158,31 +158,30 @@ impl<'a> Gen<'a> {
                     state: None,
                 };
                 let (inner, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
-                let mut stmts: Vec<Document<'a>> = vars
-                    .iter()
-                    .zip(&heads)
-                    .zip(&loop_types)
-                    .enumerate()
-                    .map(|(i, ((&var, &head), loop_ty))| {
-                        let init = self.coerce(
-                            Typed {
-                                code: self.code(head),
-                                ty: types.param(i).cloned(),
-                            },
-                            loop_ty.as_ref(),
-                        );
-                        let go_ty = self.go_type_name(loop_ty.as_ref());
-                        statement(a, docvec![a, "var ", var, " ", go_ty, " = ", init])
-                    })
-                    .collect();
-                // A wildcard/unit parameter can be carried only by jumps;
-                // assignments do not count as Go reads of a local variable.
-                stmts.extend(
-                    vars.iter()
-                        .map(|var| statement(a, docvec![a, "_ = ", *var])),
-                );
-                let body = checkpoint(a, self.fiber).into_iter().chain(inner);
-                stmts.push(statement(a, docvec![a, "for ", block(a, body)]));
+                let mut stmts: Vec<StmtItem<'a>> = Vec::with_capacity(vars.len() * 2 + 1);
+                for (i, ((&var, &head), loop_ty)) in
+                    vars.iter().zip(&heads).zip(&loop_types).enumerate()
+                {
+                    let init = self.coerce(
+                        Typed {
+                            code: self.code(head),
+                            ty: types.param(i).cloned(),
+                        },
+                        loop_ty.as_ref(),
+                    );
+                    let go_ty = self.go_type_name(loop_ty.as_ref());
+                    stmts.push(
+                        statement(a, docvec![a, "var ", var, " ", go_ty, " = ", init]).into(),
+                    );
+                    // A wildcard/unit parameter can be carried only by jumps;
+                    // `Guard` keeps `_ = var` only when `var` has zero Go reads.
+                    stmts.push(StmtItem::Guard(var));
+                }
+                let body = checkpoint(a, self.fiber)
+                    .into_iter()
+                    .map(StmtItem::from)
+                    .chain(inner);
+                stmts.push(statement(a, docvec![a, "for ", block(a, body)]).into());
                 (heads, stmts)
             }
         };
@@ -267,7 +266,7 @@ impl<'a> Gen<'a> {
                 state: Some("state"),
             };
             let (stmts, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
-            let stmts = a.concat(stmts).nest(a, INDENT);
+            let stmts = a.concat(finish_stmts(a, stmts)).nest(a, INDENT);
             cases.push(statement(a, docvec![a, "case ", k, ":", stmts]));
         }
         self.go_types.clear();

@@ -7,19 +7,18 @@
 //! regeneration of unchanged cached prefix phrase modules.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::mem;
 
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{Expr, ExprKind, FileId, ItemKind, Module, Span};
 use flick_pretty::{DocumentArena, docvec};
 
-use super::layout::{block, named_again, print, statement};
+use super::layout::{StmtItem, block, statement};
 use super::main_file::{dedup, item_order};
 use super::order::collect_shapes;
 use super::session_main::emit_session_main;
 use super::{
-    Gen, Input, RUNTIME_PACKAGE, Unsupported, adt, adt_derive, emit_type_files, go_type, main_file,
-    names, own, shape,
+    Gen, Input, Unsupported, adt, adt_derive, emit_type_files, go_type, main_file, names, own,
+    shape,
 };
 use crate::inline::imported_packages;
 
@@ -180,6 +179,7 @@ pub fn go_session(input: &Input, plan: &SessionCompilePlan) -> SessionOutput {
         g.fields = Some(&fields);
         g.decls = Some(&decls);
         g.derived = Some(&derived);
+        g.init_mode = super::InitMode::ModuleAlways;
         let order = item_order(module, &items, &index);
         let code = match plan.let_bangs.get(&module.name) {
             Some(mode) => g.let_bang_module(module, &order, mode),
@@ -322,7 +322,7 @@ impl Gen<'_> {
     #[allow(clippy::too_many_lines)]
     fn let_bang_module(&mut self, module: &Module, order: &[usize], mode: &LetBangMode) -> String {
         let a = self.a;
-        let (mut extra_imports, mut decls) = (Vec::new(), Vec::new());
+        let mut decls = Vec::new();
         let mut init = Vec::new();
         let mut live_binders = Vec::new();
         (self.groups, self.grouped) = super::loops::groups(self.module, &module.items);
@@ -372,19 +372,18 @@ impl Gen<'_> {
             let (mut rhs_stmts, rhs_code) = self.block(|g| g.expr(&rhs_expr));
             let val_var = a.alloc_str(&names::var(self.module, LET_BANG_VAL));
             let init_fn = a.alloc_str(&names::init(self.module));
-            let mut body_stmts = vec![statement(a, docvec![a, init_fn, "()"])];
+            let mut body_stmts: Vec<StmtItem<'_>> =
+                vec![statement(a, docvec![a, init_fn, "()"]).into()];
             body_stmts.append(&mut rhs_stmts);
             if *is_task {
-                body_stmts.push(statement(
-                    a,
-                    docvec![a, "v := flickrt.Run(fb, ", rhs_code, ")"],
-                ));
+                body_stmts
+                    .push(statement(a, docvec![a, "v := flickrt.Run(fb, ", rhs_code, ")"]).into());
             } else {
-                body_stmts.push(statement(a, docvec![a, "v := ", rhs_code]));
+                body_stmts.push(statement(a, docvec![a, "v := ", rhs_code]).into());
             }
-            body_stmts.push(statement(a, docvec![a, val_var, " = v"]));
-            body_stmts.append(&mut live_binders);
-            body_stmts.push(statement(a, "return v"));
+            body_stmts.push(statement(a, docvec![a, val_var, " = v"]).into());
+            body_stmts.extend(live_binders.into_iter().map(StmtItem::from));
+            body_stmts.push(statement(a, "return v").into());
             let runner = a.alloc_str(&let_bang_runner_name(self.module));
             decls.push((
                 docvec![
@@ -399,48 +398,8 @@ impl Gen<'_> {
         }
 
         decls.extend(self.once_decls().into_iter().map(|decl| (decl, false)));
-        let decls = decls.into_iter().map(|(decl, located)| {
-            let again = if located {
-                named_again(a, names::file(self.module))
-            } else {
-                a.empty()
-            };
-            docvec![a, decl, again, a.lines(2)]
-        });
+        self.has_init = true;
         let init_doc = docvec![a, "func ", names::init(self.module), "() ", block(a, init)];
-        for (alias, path) in mem::take(&mut self.go_extra_imports) {
-            let path_lit = names::string(&path);
-            let doc = match alias {
-                Some(alias) => docvec![
-                    a,
-                    "import ",
-                    a.alloc_str(&alias),
-                    " ",
-                    a.alloc_str(&path_lit)
-                ],
-                None => docvec![a, "import ", a.alloc_str(&path_lit)],
-            };
-            extra_imports.push(doc);
-        }
-        let extra_imports = a.concat(
-            extra_imports
-                .into_iter()
-                .map(|imp| docvec![a, imp, a.lines(2)]),
-        );
-        print(docvec![
-            a,
-            "package main",
-            a.lines(2),
-            "import \"",
-            RUNTIME_PACKAGE,
-            "\"",
-            a.lines(2),
-            extra_imports,
-            "var _ = flickrt.Unit",
-            a.lines(2),
-            a.concat(decls),
-            init_doc,
-            a.line()
-        ])
+        self.render_go_file(Vec::new(), decls, Some(init_doc))
     }
 }

@@ -5,6 +5,7 @@
 use flick_pretty::{Document, Documentable, docvec};
 
 use super::arith::Native;
+use super::decide::ArmOut;
 use super::expr::enum_literal;
 use super::go_type::{GoType, OptCon, Typed};
 use super::layout::{block, call, conjunction, inline, statement};
@@ -400,7 +401,7 @@ impl<'a> Gen<'a> {
             }
             let ty_name = self.go_type_name(go_ty.as_ref());
             self.emit(docvec![self.a, "var ", *local, " ", ty_name]);
-            self.emit(docvec![self.a, "_ = ", *local]);
+            self.emit_guard(local);
             match go_ty {
                 Some(gt) => {
                     self.go_types.insert((*raw).to_owned(), gt.clone());
@@ -430,16 +431,15 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// The arms of a `match` on `subject`: with `result`, the value goes
-    /// there; otherwise each arm is in tail position and returns.
+    /// The arms of a `match` on `subject`, delivering their values via `out_mode`.
     pub(super) fn arms(
         &mut self,
         subject: Document<'a>,
         subject_ty: Option<&GoType>,
         arms: &[Arm],
-        result: Option<&(&'a str, Option<GoType>)>,
+        out_mode: &ArmOut<'a>,
     ) {
-        if self.decide(subject, subject_ty, arms, result) {
+        if self.decide(subject, subject_ty, arms, out_mode) {
             return;
         }
         let a = self.a;
@@ -452,14 +452,14 @@ impl<'a> Gen<'a> {
                     &arm.pat,
                     arm.guard.as_ref(),
                     &arm.body,
-                    |g, body| g.arm_body(body, result.cloned()),
+                    |g, body| g.arm_body(body, out_mode),
                 );
             });
             out.extend(stmts);
         }
-        if result.is_some() {
+        if out_mode.uses_loop() {
             // a loop run once, so that an arm can leave it with `break`
-            out.push(statement(a, "flickrt.NoMatch()"));
+            out.push(statement(a, "flickrt.NoMatch()").into());
             self.emit(docvec![a, "for ", block(a, out)]);
         } else {
             self.buf.extend(out);
@@ -486,34 +486,38 @@ impl<'a> Gen<'a> {
         let saved_types = self.go_types.clone();
         let mut t = Test::default();
         self.test(pat, subject, subject_ty, &mut t);
-        let (lets, ()) = if t.lets.is_empty() {
-            (Vec::new(), ())
-        } else {
-            self.block(|g| g.declare_lets(&t.lets))
-        };
-        let (inner, ()) = self.block(|g| {
-            for (raw, _, path, go_ty) in &t.binds {
-                g.bind_typed(raw, (*path).into(), go_ty.clone());
-            }
-            match guard {
-                Some(guard) => {
-                    let test = g.expr_bool(guard).doc;
-                    let (b, ()) = g.block(|g| body(g, value));
-                    g.emit(docvec![a, "if ", test, " ", block(a, b)]);
+        let emit_inner = |g: &mut Self| {
+            let (inner, ()) = g.block(|g| {
+                for (raw, _, path, go_ty) in &t.binds {
+                    g.bind_typed(raw, (*path).into(), go_ty.clone());
                 }
-                None => body(g, value),
+                match guard {
+                    Some(guard) => {
+                        let test = g.expr_bool(guard).doc;
+                        let (b, ()) = g.block(|g| body(g, value));
+                        g.emit(docvec![a, "if ", test, " ", block(a, b)]);
+                    }
+                    None => body(g, value),
+                }
+            });
+            if t.conds.is_empty() {
+                block(a, inner)
+            } else {
+                docvec![a, "if ", conjunction(a, t.conds), " ", block(a, inner)]
             }
-        });
-        self.go_types = saved_types;
-        let arm = if t.conds.is_empty() {
-            block(a, inner)
-        } else {
-            docvec![a, "if ", conjunction(a, t.conds), " ", block(a, inner)]
         };
-        if lets.is_empty() {
-            self.emit(arm);
+        if t.lets.is_empty() {
+            let arm_doc = emit_inner(self);
+            self.go_types = saved_types;
+            self.emit(arm_doc);
         } else {
-            self.emit(block(a, lets.into_iter().chain([statement(a, arm)])));
+            let (outer, ()) = self.block(|g| {
+                g.declare_lets(&t.lets);
+                let arm_doc = emit_inner(g);
+                g.emit(arm_doc);
+            });
+            self.go_types = saved_types;
+            self.emit(block(a, outer));
         }
     }
 }

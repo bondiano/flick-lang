@@ -138,7 +138,7 @@ impl<'a> Gen<'a> {
         let v = if stmts.is_empty() {
             v.doc
         } else {
-            let ret = statement(a, docvec![a, "return ", v]);
+            let ret = statement(a, docvec![a, "return ", v]).into();
             let body = block(a, stmts.into_iter().chain([ret]));
             docvec![
                 a,

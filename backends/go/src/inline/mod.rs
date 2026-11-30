@@ -4,6 +4,7 @@
 mod expr;
 mod lex;
 mod parse;
+mod uses;
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,7 @@ use flick_ir::{Binding, ItemKind, Program, Span};
 use crate::foreign_meta::ForeignDiagnostic;
 
 pub use parse::{ImportSpec, ParsedPreamble};
+pub(crate) use uses::{used_outer_locals, uses_package_ident};
 
 /// Validate a single `foreign ... from inline "..."` Go expression.
 pub fn validate_binding(code: &str, span: Span, source: &str) -> Option<ForeignDiagnostic> {
@@ -44,55 +46,8 @@ pub fn imported_packages(src: &str) -> Vec<String> {
     let Ok(tokens) = lex::lex(src) else {
         return Vec::new();
     };
-    let mut pos = 0usize;
-    let skip_semi = |pos: &mut usize| {
-        while tokens.get(*pos).is_some_and(|t| t.kind == lex::Kind::Semi) {
-            *pos += 1;
-        }
-    };
-    skip_semi(&mut pos);
-    if tokens
-        .get(pos)
-        .is_some_and(|t| t.kind == lex::Kind::Ident && t.text == "package")
-    {
-        pos += 1;
-        if tokens.get(pos).is_some_and(|t| t.kind == lex::Kind::Ident) {
-            pos += 1;
-        }
-    }
     let mut imports = Vec::new();
-    loop {
-        skip_semi(&mut pos);
-        let Some(tok) = tokens.get(pos) else {
-            break;
-        };
-        if tok.kind != lex::Kind::Ident || tok.text != "import" {
-            break;
-        }
-        pos += 1;
-        if tokens.get(pos).is_some_and(|t| t.kind == lex::Kind::LParen) {
-            pos += 1;
-            while let Some(t) = tokens.get(pos) {
-                if t.kind == lex::Kind::RParen || t.kind == lex::Kind::Eof {
-                    pos += 1;
-                    break;
-                }
-                if t.kind == lex::Kind::Semi {
-                    pos += 1;
-                    continue;
-                }
-                if let Some(path) = eat_import_spec(&tokens, &mut pos) {
-                    imports.push(path);
-                } else {
-                    break;
-                }
-            }
-        } else if let Some(path) = eat_import_spec(&tokens, &mut pos) {
-            imports.push(path);
-        } else {
-            break;
-        }
-    }
+    uses::skip_package_and_imports(&tokens, |path| imports.push(path.to_owned()));
     imports
 }
 
@@ -374,5 +329,57 @@ func Helper() string {
                 "example.com/acme/raw".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn uses_package_ident_ignores_imports_strings_comments_and_field_selectors() {
+        let unused = r#"
+package main
+
+import "flick.app/flickrt"
+
+// flickrt.Unit in a comment
+func pureAdd(a int32, b int32) string {
+	_ = "flickrt.Perform"
+	return "ok"
+}
+"#;
+        assert!(!uses_package_ident(unused, "flickrt"));
+
+        let field_chain = "package main\nfunc f(x S) int { return x.flickrt.y }\n";
+        assert!(!uses_package_ident(field_chain, "flickrt"));
+
+        let used = "package main\nimport \"flick.app/flickrt\"\nfunc f(fb *flickrt.Fiber) {}\n";
+        assert!(uses_package_ident(used, "flickrt"));
+    }
+
+    #[test]
+    fn used_outer_locals_distinguishes_reads_from_assignments_and_shadowing() {
+        let block = r"{
+	var l_read int32 = int32(1)
+	var l_write_only int32 = int32(0)
+	var l_self_inc int32 = int32(0)
+	var l_shadowed int32 = int32(2)
+	var l_or int32
+	var t2 int32 = int32(5)
+	l_write_only = int32(9)
+	t2, l_write_only = int32(7), int32(8)
+	l_self_inc = l_self_inc + int32(1)
+	_ = S{l_write_only: l_read}.l_write_only
+	if func(_ *flickrt.Fiber) bool { l_or = int32(3); return true }(fb) {
+		f := func(fb *flickrt.Fiber, l_shadowed int32) int32 {
+			return l_shadowed
+		}
+		_ = f
+	}
+	return l_read
+}";
+        let used = used_outer_locals(block);
+        assert!(used.contains("l_read"));
+        assert!(used.contains("l_self_inc"));
+        assert!(!used.contains("l_write_only"));
+        assert!(!used.contains("l_shadowed"));
+        assert!(!used.contains("l_or"));
+        assert!(!used.contains("t2"));
     }
 }

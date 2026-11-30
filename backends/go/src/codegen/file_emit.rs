@@ -1,0 +1,257 @@
+//! Module file assembly, conditional `flickrt` import emission, and final
+//! Go program output packaging.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
+
+use flick_backend_support::reach::Key;
+use flick_ir::{Binding, ItemKind, Module};
+use flick_pretty::{Document, DocumentArena, docvec};
+
+use super::items::Decls;
+use super::layout::{block, call, named_again, print, statement};
+use super::main_file::{dedup, initialization_order, module_inits};
+use super::order::has_initializer;
+use super::{
+    Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt, adt_emit, go_type, loops, main_file,
+    names, order, own, record, record_emit,
+};
+use crate::inline::{imported_packages, uses_package_ident};
+
+/// How top-level module initialization functions are emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InitMode {
+    /// Emit per-item `init_M_<i>()` functions for non-empty item initializers.
+    PerItem,
+    /// Emit `init_M()` only when the module has at least one init statement.
+    ModuleWhenNonEmpty,
+    /// Always emit `init_M()`, even when empty (used by REPL session modules).
+    ModuleAlways,
+}
+
+impl<'a> Gen<'a> {
+    /// The Go file of `module` with the items at `order`.
+    pub(super) fn module(&mut self, module: &Module, order: &[usize]) -> String {
+        let a = self.a;
+        let has_inline = order.iter().any(|&i| {
+            matches!(
+                module.items[i].kind,
+                ItemKind::Foreign(ref f) if matches!(f.binding, Binding::Inline(_))
+            )
+        });
+        let (extra_imports, mut decls) = if has_inline {
+            self.preambles(&module.preambles)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut init = Vec::new();
+        (self.groups, self.grouped) = loops::groups(self.module, &module.items);
+        // every member of a group reaches the others: all are reached or none
+        for g in 0..self.groups.len() {
+            if order.contains(&self.groups[g].first()) {
+                let lines = self.lines;
+                let decl = self.group(g, &module.items);
+                decls.push((decl, self.lines > lines));
+            }
+        }
+        for &i in order {
+            if self.init_mode == InitMode::PerItem {
+                let mut statements = Vec::new();
+                self.item(&module.items[i], &mut decls, &mut statements);
+                if !statements.is_empty() {
+                    let initializer = docvec![
+                        a,
+                        "func ",
+                        names::item_init(self.module, i),
+                        "() ",
+                        block(a, statements)
+                    ];
+                    decls.push((initializer, false));
+                }
+            } else {
+                self.item(&module.items[i], &mut decls, &mut init);
+            }
+        }
+        decls.extend(self.once_decls().into_iter().map(|decl| (decl, false)));
+        let emit_init = match self.init_mode {
+            InitMode::PerItem => false,
+            InitMode::ModuleWhenNonEmpty => !init.is_empty(),
+            InitMode::ModuleAlways => true,
+        };
+        self.has_init = emit_init;
+        let init_doc =
+            emit_init.then(|| docvec![a, "func ", names::init(self.module), "() ", block(a, init)]);
+        self.render_go_file(extra_imports, decls, init_doc)
+    }
+
+    /// Formats a Go module file, emitting `import "flick.app/flickrt"` only
+    /// when `flickrt.` is actually referenced outside imports and preserving
+    /// exact line numbers for `//line` restoration directives.
+    pub(super) fn render_go_file(
+        &mut self,
+        mut extra_imports: Vec<Document<'a>>,
+        decls: Decls<'a>,
+        init_doc: Option<Document<'a>>,
+    ) -> String {
+        let a = self.a;
+        for (alias, path) in mem::take(&mut self.go_extra_imports) {
+            let path_lit = names::string(&path);
+            let doc = match alias {
+                Some(alias) => docvec![
+                    a,
+                    "import ",
+                    a.alloc_str(&alias),
+                    " ",
+                    a.alloc_str(&path_lit)
+                ],
+                None => docvec![a, "import ", a.alloc_str(&path_lit)],
+            };
+            extra_imports.push(doc);
+        }
+        let decl_docs: Vec<Document<'a>> = decls
+            .into_iter()
+            .map(|(decl, located)| {
+                // the lines after a `//line` count from it: name the Go file again
+                let again = if located {
+                    named_again(a, names::file(self.module))
+                } else {
+                    a.empty()
+                };
+                docvec![a, decl, again]
+            })
+            .collect();
+        let build = |include_runtime: bool| {
+            let mut sections = Vec::with_capacity(2 + extra_imports.len() + decl_docs.len() + 1);
+            sections.push(a.text("package main"));
+            if include_runtime {
+                sections.push(docvec![a, "import \"", RUNTIME_PACKAGE, "\""]);
+            }
+            sections.extend(extra_imports.iter().copied());
+            sections.extend(decl_docs.iter().copied());
+            if let Some(init_doc) = init_doc {
+                sections.push(init_doc);
+            }
+            docvec![a, a.join(sections, a.lines(2)), a.line()]
+        };
+        if self.go_import_idents.contains("flickrt") {
+            return print(build(false));
+        }
+        let with_runtime = print(build(true));
+        if uses_package_ident(&with_runtime, "flickrt") {
+            with_runtime
+        } else {
+            print(build(false))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_output<'a>(
+    a: &'a DocumentArena<'a>,
+    modules: &[&Module],
+    reached: &HashSet<(usize, usize)>,
+    run: Document<'a>,
+    mut files: Vec<(String, String)>,
+    sources: BTreeMap<String, String>,
+    mut owned: own::Owned,
+    mut record_shapes: BTreeSet<record::RecordShape>,
+    mut adt_shapes: BTreeMap<adt::AdtShape, adt::AdtOps>,
+    records: &own::Records,
+    fields: &own::CtorFields,
+    mut diagnostics: Vec<Unsupported>,
+    mut go_imports: BTreeSet<String>,
+) -> Output {
+    let packages = main_file::packages(modules, reached);
+    let zones = main_file::zones(modules, reached);
+    files.push((
+        "main.go".to_owned(),
+        main_file::main_go(a, run, &packages, zones),
+    ));
+    for text in sources.values() {
+        go_imports.extend(imported_packages(text));
+    }
+    files.extend(sources);
+    emit_type_files(
+        &mut files,
+        &mut owned,
+        &mut record_shapes,
+        &mut adt_shapes,
+        records,
+        fields,
+    );
+    dedup(&mut diagnostics);
+    Output {
+        files,
+        diagnostics,
+        packages,
+        go_imports,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn main_run_call<'a>(
+    a: &'a DocumentArena<'a>,
+    input: &Input,
+    modules: &[&Module],
+    decls: &go_type::TypeDecls<'_>,
+    index: &HashMap<Key, (usize, usize)>,
+    reached: &HashSet<(usize, usize)>,
+    item_initializers: bool,
+    roots: &[String],
+    deps: &HashMap<String, BTreeSet<String>>,
+    has_init: &HashSet<String>,
+    start: Document<'a>,
+) -> Document<'a> {
+    let inits: Vec<_> = if item_initializers {
+        initialization_order(modules, index, reached)
+            .into_iter()
+            .filter(|&(m, i)| has_initializer(input, decls, &modules[m].items[i].kind))
+            .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
+            .collect()
+    } else {
+        module_inits(a, roots, deps, |m| has_init.contains(m))
+    };
+    let run = block(a, inits.into_iter().chain([statement(a, start)]));
+    call(
+        a,
+        "flickrt.Main",
+        [docvec![a, "func(fb *flickrt.Fiber) ", run]],
+    )
+}
+
+pub(super) fn root_keys(input: &Input, roots: &[String]) -> Vec<Key> {
+    if !input.test && input.suites.is_empty() {
+        vec![(input.entry.to_owned(), "main".to_owned())]
+    } else {
+        roots
+            .iter()
+            .map(|m| (m.clone(), "tests".to_owned()))
+            .collect()
+    }
+}
+
+pub(super) fn emit_type_files(
+    files: &mut Vec<(String, String)>,
+    owned: &mut own::Owned,
+    record_shapes: &mut BTreeSet<record::RecordShape>,
+    adt_shapes: &mut BTreeMap<adt::AdtShape, adt::AdtOps>,
+    records: &own::Records,
+    fields: &own::CtorFields,
+) {
+    order::close_shapes(adt_shapes, record_shapes, owned, records, fields);
+    if !owned.is_empty() {
+        files.push(("own_types.go".to_owned(), own::file(owned)));
+    }
+    if !record_shapes.is_empty() {
+        files.push((
+            "record_types.go".to_owned(),
+            record_emit::file(record_shapes),
+        ));
+    }
+    if !adt_shapes.is_empty() {
+        files.push((
+            "adt_types.go".to_owned(),
+            adt_emit::file(adt_shapes, records, fields),
+        ));
+    }
+}

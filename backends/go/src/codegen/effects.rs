@@ -7,7 +7,7 @@ use flick_pretty::{Document, Documentable, docvec};
 
 use super::closures::Call;
 use super::go_type::{GoType, Typed};
-use super::layout::{Code, block, call, single, statement};
+use super::layout::{Code, StmtItem, block, call, single, statement};
 use super::{Gen, names};
 use flick_ir::{Arm, Expr, Stage};
 
@@ -21,7 +21,7 @@ impl<'a> Gen<'a> {
     }
 
     /// The statements of a Go function of a fiber `fb` that returns `body`.
-    fn effectful_body(&mut self, body: &Expr) -> Vec<Document<'a>> {
+    fn effectful_body(&mut self, body: &Expr) -> Vec<StmtItem<'a>> {
         let saved = (
             self.tail.take(),
             mem::replace(&mut self.generator, false),
@@ -54,17 +54,41 @@ impl<'a> Gen<'a> {
             "flickrt.Within",
             [a.text(fb), names::local(owner).to_doc(a)],
         );
-        let stmts = [statement(a, docvec![a, "fbw := ", region])]
-            .into_iter()
-            .chain(stmts)
-            .chain([statement(a, docvec![a, r, " = ", v])]);
+        let stmts = [
+            StmtItem::from(statement(a, docvec![a, "fbw := ", region])),
+            StmtItem::Guard("fbw"),
+        ]
+        .into_iter()
+        .chain(stmts)
+        .chain([statement(a, docvec![a, r, " = ", v]).into()]);
         self.emit(docvec![a, "var ", r, " flickrt.Value"]);
+        self.emit_guard(r);
         self.emit(block(a, stmts));
         self.code(r)
     }
 
+    pub(super) fn discard_within(&mut self, owner: &str, inner: &Expr) {
+        let a = self.a;
+        let fb = self.fiber.expect("`Within` runs where a fiber is in scope");
+        let saved = (self.fiber.replace("fbw"), self.context.replace("fbw"));
+        let (stmts, ()) = self.block(|g| g.discard(inner));
+        (self.fiber, self.context) = saved;
+        let region = call(
+            a,
+            "flickrt.Within",
+            [a.text(fb), names::local(owner).to_doc(a)],
+        );
+        let stmts = [
+            StmtItem::from(statement(a, docvec![a, "fbw := ", region])),
+            StmtItem::Guard("fbw"),
+        ]
+        .into_iter()
+        .chain(stmts);
+        self.emit(block(a, stmts));
+    }
+
     pub(super) fn read_owner_evidence(&self) -> Code<'a> {
-        call(self.a, "flickrt.ReadOwnerEvidence", [self.context()]).into()
+        Code::call(call(self.a, "flickrt.ReadOwnerEvidence", [self.context()]))
     }
 
     pub(super) fn with_owner_evidence(&mut self, owner: &Expr, inner: &Expr) -> Code<'a> {
@@ -77,12 +101,33 @@ impl<'a> Gen<'a> {
         (self.fiber, self.context) = saved;
         let result = self.temp();
         self.emit(docvec![a, "var ", result, " flickrt.Value"]);
-        let stmts = [statement(a, docvec![a, "fbe := ", region])]
-            .into_iter()
-            .chain(stmts)
-            .chain([statement(a, docvec![a, result, " = ", value])]);
+        self.emit_guard(result);
+        let stmts = [
+            StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
+            StmtItem::Guard("fbe"),
+        ]
+        .into_iter()
+        .chain(stmts)
+        .chain([statement(a, docvec![a, result, " = ", value]).into()]);
         self.emit(block(a, stmts));
         self.code(result)
+    }
+
+    pub(super) fn discard_with_owner_evidence(&mut self, owner: &Expr, inner: &Expr) {
+        let a = self.a;
+        let owner = self.expr(owner);
+        let fb = self.fiber.expect("owner evidence brackets an execution");
+        let region = call(a, "flickrt.WithOwnerEvidence", [a.text(fb), owner.doc]);
+        let saved = (self.fiber.replace("fbe"), self.context.replace("fbe"));
+        let (stmts, ()) = self.block(|g| g.discard(inner));
+        (self.fiber, self.context) = saved;
+        let stmts = [
+            StmtItem::from(statement(a, docvec![a, "fbe := ", region])),
+            StmtItem::Guard("fbe"),
+        ]
+        .into_iter()
+        .chain(stmts);
+        self.emit(block(a, stmts));
     }
 
     /// `try body with arms`: the body as a task, and a handler of its typed
@@ -92,7 +137,7 @@ impl<'a> Gen<'a> {
         let body = self.task(body);
         let handler = self.error_handler(arms);
         let fb = self.fiber.expect("a `try` with arms runs in a fiber");
-        call(a, "flickrt.Try", [a.text(fb), body.doc, handler]).into()
+        Code::call(call(a, "flickrt.Try", [a.text(fb), body.doc, handler]))
     }
 
     /// The handler of the typed errors of `arms`: a Go function of the fiber
@@ -129,7 +174,7 @@ impl<'a> Gen<'a> {
             self.context,
             self.returns,
         ) = saved;
-        stmts.push(statement(a, "return flickrt.Unmatched"));
+        stmts.push(statement(a, "return flickrt.Unmatched").into());
         docvec![
             a,
             "func(fb *flickrt.Fiber, ",
@@ -209,7 +254,7 @@ impl<'a> Gen<'a> {
             let args = [a.text(fb), a.text(op)]
                 .into_iter()
                 .chain(args.iter().map(|arg| arg.doc));
-            call(a, "flickrt.Perform", args).into()
+            Code::call(call(a, "flickrt.Perform", args))
         })
     }
 }

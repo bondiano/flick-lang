@@ -96,12 +96,11 @@ impl<'a> Gen<'a> {
                 // or gives a Go type is wrapped in one that converts them
                 let plain = n == 0 && effects == 0 && !types.any();
                 match params {
-                    0 => call(
+                    0 => Code::call(call(
                         a,
                         f,
                         iter::once(self.context()).chain(dicts.into_iter().map(|d| d.doc)),
-                    )
-                    .into(),
+                    )),
                     1 if plain => self.code(&f),
                     // the Go function itself is the value: nothing wraps it
                     2 | 3 if plain => call(
@@ -461,7 +460,7 @@ impl<'a> Gen<'a> {
     /// The task `task` run in the fiber in scope.
     pub(super) fn run(&self, task: Code<'a>) -> Code<'a> {
         let fb = self.fiber.expect("effects run where a fiber is in scope");
-        call(self.a, "flickrt.Run", [self.a.text(fb), task.doc]).into()
+        Code::call(call(self.a, "flickrt.Run", [self.a.text(fb), task.doc]))
     }
 
     /// How a known function of `module` is called with `dicts` dictionaries

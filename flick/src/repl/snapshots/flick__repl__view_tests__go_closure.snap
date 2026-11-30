@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: closure
 ---
-… 6 lines of session code
+… 4 lines of session code
 var V_Repl_View__it flickrt.Value
 
 func init_Repl_View() {

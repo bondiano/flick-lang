@@ -2,119 +2,25 @@
 //! init function that assign its values.
 
 use std::iter;
-use std::mem;
 
-use flick_ir::{Binding, Constructor, Dict, InstanceInfo, Rep, STRUCTURAL, default_method};
+use flick_ir::{Constructor, Dict, InstanceInfo, Rep, STRUCTURAL, default_method};
 use flick_pretty::{Document, docvec};
 
 use super::layout::{
-    Code, block, call, closure, list, named_again, print, signature, statement, typed_signature,
+    Code, StmtItem, block, call, closure, list, signature, statement, typed_signature,
 };
 use super::shape::Types;
-use super::{Gen, RUNTIME_PACKAGE, Shape, loops, names};
+use super::{Gen, Shape, names};
 use flick_backend_support::names as js_names;
 use flick_backend_support::tail::{Callee, Target};
 use flick_ir::Span;
-use flick_ir::{Expr, ExprKind, Item, ItemKind, Module};
+use flick_ir::{Expr, ExprKind, Item, ItemKind};
 
 /// The declarations of a module, each with whether it holds a `//line`
 /// directive; the statements of its init function.
 pub(super) type Decls<'a> = Vec<(Document<'a>, bool)>;
 
 impl<'a> Gen<'a> {
-    /// The Go file of `module` with the items at `order`.
-    pub(super) fn module(&mut self, module: &Module, order: &[usize]) -> String {
-        let a = self.a;
-        let has_inline = order.iter().any(|&i| {
-            matches!(
-                module.items[i].kind,
-                ItemKind::Foreign(ref f) if matches!(f.binding, Binding::Inline(_))
-            )
-        });
-        let (mut extra_imports, mut decls) = if has_inline {
-            self.preambles(&module.preambles)
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let mut init = Vec::new();
-        (self.groups, self.grouped) = loops::groups(self.module, &module.items);
-        // every member of a group reaches the others: all are reached or none
-        for g in 0..self.groups.len() {
-            if order.contains(&self.groups[g].first()) {
-                let lines = self.lines;
-                let decl = self.group(g, &module.items);
-                decls.push((decl, self.lines > lines));
-            }
-        }
-        for &i in order {
-            if self.item_initializers {
-                let mut statements = Vec::new();
-                self.item(&module.items[i], &mut decls, &mut statements);
-                if !statements.is_empty() {
-                    let initializer = docvec![
-                        a,
-                        "func ",
-                        names::item_init(self.module, i),
-                        "() ",
-                        block(a, statements)
-                    ];
-                    decls.push((initializer, false));
-                }
-            } else {
-                self.item(&module.items[i], &mut decls, &mut init);
-            }
-        }
-        decls.extend(self.once_decls().into_iter().map(|decl| (decl, false)));
-        let decls = decls.into_iter().map(|(decl, located)| {
-            // the lines after a `//line` count from it: name the Go file again
-            let again = if located {
-                named_again(a, names::file(self.module))
-            } else {
-                a.empty()
-            };
-            docvec![a, decl, again, a.lines(2)]
-        });
-        let init = if self.item_initializers {
-            a.empty()
-        } else {
-            docvec![a, "func ", names::init(self.module), "() ", block(a, init)]
-        };
-        for (alias, path) in mem::take(&mut self.go_extra_imports) {
-            let path_lit = names::string(&path);
-            let doc = match alias {
-                Some(alias) => docvec![
-                    a,
-                    "import ",
-                    a.alloc_str(&alias),
-                    " ",
-                    a.alloc_str(&path_lit)
-                ],
-                None => docvec![a, "import ", a.alloc_str(&path_lit)],
-            };
-            extra_imports.push(doc);
-        }
-        let extra_imports = a.concat(
-            extra_imports
-                .into_iter()
-                .map(|imp| docvec![a, imp, a.lines(2)]),
-        );
-        print(docvec![
-            a,
-            "package main",
-            a.lines(2),
-            "import \"",
-            RUNTIME_PACKAGE,
-            "\"",
-            a.lines(2),
-            extra_imports,
-            "var _ = flickrt.Unit",
-            a.lines(2),
-            a.concat(decls),
-            init,
-            a.line()
-        ])
-    }
-
     pub(super) fn item(
         &mut self,
         item: &Item,
@@ -137,7 +43,7 @@ impl<'a> Gen<'a> {
                         let var = a.alloc_str(&names::var(self.module, name));
                         decls.push((docvec![a, "var ", var, " flickrt.Value"], false));
                         let (mut stmts, v) = self.block(|g| g.expr(body));
-                        stmts.push(statement(a, docvec![a, var, " = ", v]));
+                        stmts.push(statement(a, docvec![a, var, " = ", v]).into());
                         init.push(statement(a, block(a, stmts)));
                     }
                     Shape::Func { .. } => {
@@ -149,21 +55,25 @@ impl<'a> Gen<'a> {
             ItemKind::Destructure { pattern, body, .. } => {
                 let mut binders = Vec::new();
                 pattern.binders(&mut binders);
-                let (mut stmts, ()) = self.block(|g| {
+                let mut vars = Vec::with_capacity(binders.len());
+                for &b in &binders {
+                    let var = a.alloc_str(&names::var(self.module, b));
+                    decls.push((docvec![a, "var ", var, " flickrt.Value"], false));
+                    vars.push((b, var));
+                }
+                let (stmts, ()) = self.block(|g| {
                     let v = g.expr_typed(body);
                     let v = g.spill_typed(v);
                     g.destructure(pattern, v.code.doc, v.ty);
+                    for &(b, var) in &vars {
+                        let local = a.text(a.alloc_str(&names::local(b)));
+                        let val = match g.go_types.get(b) {
+                            Some(gt) => gt.box_if_needed(a, local),
+                            None => local,
+                        };
+                        g.emit(docvec![a, var, " = ", val]);
+                    }
                 });
-                for b in binders {
-                    let var = a.alloc_str(&names::var(self.module, b));
-                    decls.push((docvec![a, "var ", var, " flickrt.Value"], false));
-                    let local = a.text(a.alloc_str(&names::local(b)));
-                    let val = match self.go_types.get(b) {
-                        Some(gt) => gt.box_if_needed(a, local),
-                        None => local,
-                    };
-                    stmts.push(statement(a, docvec![a, var, " = ", val]));
-                }
                 init.push(statement(a, block(a, stmts)));
             }
             ItemKind::Foreign(f) => {
@@ -179,7 +89,7 @@ impl<'a> Gen<'a> {
                 let (mut stmts, ()) = self.block(|g| g.instance(info, methods, item.span));
                 self.context = context;
                 self.givens.clear();
-                stmts.push(statement(a, "return d"));
+                stmts.push(statement(a, "return d").into());
                 let body = block(a, stmts);
                 if dicts.is_empty() {
                     decls.push((docvec![a, "var ", id, " flickrt.Value"], false));
@@ -217,11 +127,11 @@ impl<'a> Gen<'a> {
         self.fiber = effectful.then_some("fb");
         self.context = Some("fb");
         let mut heads = self.bind_givens(dicts);
-        let stmts = match &body.kind {
+        let stmts: Vec<StmtItem<'a>> = match &body.kind {
             ExprKind::Lambda { params, body } => {
                 if let Some((bound, go)) = self.group_call(name, params, &types) {
                     heads.extend(bound);
-                    vec![go]
+                    vec![go.into()]
                 } else {
                     let target = Target {
                         callee: Callee::Global(format!("{}.{name}", self.module)),

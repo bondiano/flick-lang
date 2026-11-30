@@ -4,7 +4,7 @@ use std::mem;
 
 use flick_backend_support::loops;
 use flick_backend_support::tail::{Callee, Target};
-use flick_ir::{Expr, ExprKind, Pat, Stmt};
+use flick_ir::{Expr, ExprKind, Lit, Pat, Stmt};
 use flick_pretty::docvec;
 
 use super::closures::poly;
@@ -63,12 +63,11 @@ impl<'a> Gen<'a> {
                 self.bind_typed(name, v.code, v.ty);
             }
             Stmt::Let {
-                pat: Pat::Wild,
+                pat: Pat::Wild | Pat::Lit(Lit::Unit),
                 value,
                 ..
             } => {
-                let v = self.expr_typed(value).code;
-                self.emit(docvec![a, "_ = ", v]);
+                self.discard(value);
             }
             Stmt::Var { name, ty, value } => {
                 let target = self.go_type_of(ty.as_deref().or(value.ty.as_deref()));
@@ -102,7 +101,7 @@ impl<'a> Gen<'a> {
                 let l = a.alloc_str(&names::local(name));
                 // declared first: a recursive function refers to itself
                 self.emit(docvec![a, "var ", l, " flickrt.Value"]);
-                self.emit(docvec![a, "_ = ", l]);
+                self.emit_guard(l);
                 let mark = self.givens.len();
                 let ds = self.bind_givens(dicts);
                 let target = rec.then(|| Target {
@@ -140,10 +139,62 @@ impl<'a> Gen<'a> {
                 }
             }
             Stmt::Expr(e) => {
-                let v = self.expr_typed(e).code;
-                // a result read by nothing: Go refuses a variable nobody reads
-                self.emit(docvec![a, "_ = ", v]);
+                self.discard(e);
             }
+        }
+    }
+
+    /// Emits block statements, lowering dead immutable `Stmt::Let` bindings
+    /// directly via `discard` without declaring unused Go locals.
+    pub(super) fn emit_block_stmts(&mut self, stmts: &[Stmt], result: &Expr) {
+        for (i, stmt) in stmts.iter().enumerate() {
+            if let Stmt::Let {
+                pat: Pat::Bind(name),
+                value,
+                ..
+            } = stmt
+                && !block_rest_uses(name, &stmts[i + 1..], result)
+            {
+                self.line(value.span);
+                self.discard(value);
+                continue;
+            }
+            self.stmt(stmt);
+        }
+    }
+}
+
+/// Whether `name` is referenced anywhere in `rest` or `result`.
+fn block_rest_uses(name: &str, rest: &[Stmt], result: &Expr) -> bool {
+    rest.iter().any(|stmt| match stmt {
+        Stmt::Let { value: v, .. }
+        | Stmt::Var { value: v, .. }
+        | Stmt::Expr(v)
+        | Stmt::Fun { value: v, .. } => expr_mentions(v, name),
+        Stmt::Assign(lhs, v) => lhs == name || expr_mentions(v, name),
+    }) || expr_mentions(result, name)
+}
+
+fn expr_mentions(e: &Expr, name: &str) -> bool {
+    e.uses(name) > 0 || mentions_var(e, name)
+}
+
+fn mentions_var(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Var(v) => v == name,
+        ExprKind::Block(stmts, res) => {
+            stmts.iter().any(|s| match s {
+                Stmt::Assign(lhs, v) => lhs == name || mentions_var(v, name),
+                Stmt::Let { value: v, .. }
+                | Stmt::Var { value: v, .. }
+                | Stmt::Expr(v)
+                | Stmt::Fun { value: v, .. } => mentions_var(v, name),
+            }) || mentions_var(res, name)
+        }
+        _ => {
+            let mut found = false;
+            e.each_child(&mut |c| found |= mentions_var(c, name));
+            found
         }
     }
 }

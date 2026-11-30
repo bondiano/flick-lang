@@ -19,9 +19,11 @@ mod arith;
 mod call;
 mod closures;
 mod decide;
+mod decide_place;
 mod direct;
 mod effects;
 mod expr;
+mod file_emit;
 mod foreign;
 mod foreign_global;
 mod foreign_inline;
@@ -72,15 +74,15 @@ pub use shape::Types;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{mem, slice};
 
-use crate::inline::imported_packages;
-use flick_pretty::{Document, DocumentArena, Documentable, docvec};
+use file_emit::{InitMode, emit_type_files, finish_output, main_run_call, root_keys};
+use flick_pretty::{Document, DocumentArena, Documentable};
 
 use flick_backend_support::reach;
 use flick_backend_support::suites::suite_name;
 use flick_ir::{Module, Span};
-use layout::{Code, block, call, directive, list, statement};
-use main_file::{dedup, initialization_order, item_order, module_inits};
-use order::{collect_shapes, has_initializer};
+use layout::{Code, StmtItem, call, directive, list, statement};
+use main_file::{dedup, item_order};
+use order::collect_shapes;
 use reach::Key;
 use shape::{Shape, shape};
 
@@ -208,6 +210,7 @@ fn compile<'a>(
     let mut go_imports = BTreeSet::new();
     // the modules each module's initialization reads
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut has_init: HashSet<String> = HashSet::new();
     let mut seen = HashSet::new();
     let (mut owned, mut record_shapes, mut adt_shapes, records, fields) = (
         own::Owned::new(),
@@ -230,7 +233,11 @@ fn compile<'a>(
         g.fields = Some(&fields);
         g.decls = Some(decls);
         g.derived = Some(&derived);
-        g.item_initializers = item_initializers;
+        g.init_mode = if item_initializers {
+            InitMode::PerItem
+        } else {
+            InitMode::ModuleWhenNonEmpty
+        };
         let order = item_order(module, &items, index);
         let code = g.module(module, &order);
         // the spans of a built-in module are in no source of the build
@@ -238,6 +245,9 @@ fn compile<'a>(
             message,
             span: span.filter(|_| m < input.own.len()),
         }));
+        if g.has_init {
+            has_init.insert(module.name.clone());
+        }
         deps.insert(module.name.clone(), g.modules);
         owned.extend(g.owned);
         record_shapes.extend(g.record_shapes);
@@ -258,6 +268,7 @@ fn compile<'a>(
         item_initializers,
         roots,
         &deps,
+        &has_init,
         start,
     );
     finish_output(
@@ -277,125 +288,17 @@ fn compile<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn finish_output<'a>(
-    a: &'a DocumentArena<'a>,
-    modules: &[&Module],
-    reached: &HashSet<(usize, usize)>,
-    run: Document<'a>,
-    mut files: Vec<(String, String)>,
-    sources: BTreeMap<String, String>,
-    mut owned: own::Owned,
-    mut record_shapes: BTreeSet<record::RecordShape>,
-    mut adt_shapes: BTreeMap<adt::AdtShape, adt::AdtOps>,
-    records: &own::Records,
-    fields: &own::CtorFields,
-    mut diagnostics: Vec<Unsupported>,
-    mut go_imports: BTreeSet<String>,
-) -> Output {
-    let packages = main_file::packages(modules, reached);
-    let zones = main_file::zones(modules, reached);
-    files.push((
-        "main.go".to_owned(),
-        main_file::main_go(a, run, &packages, zones),
-    ));
-    for text in sources.values() {
-        go_imports.extend(imported_packages(text));
-    }
-    files.extend(sources);
-    emit_type_files(
-        &mut files,
-        &mut owned,
-        &mut record_shapes,
-        &mut adt_shapes,
-        records,
-        fields,
-    );
-    dedup(&mut diagnostics);
-    Output {
-        files,
-        diagnostics,
-        packages,
-        go_imports,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn main_run_call<'a>(
-    a: &'a DocumentArena<'a>,
-    input: &Input,
-    modules: &[&Module],
-    decls: &go_type::TypeDecls<'_>,
-    index: &HashMap<Key, (usize, usize)>,
-    reached: &HashSet<(usize, usize)>,
-    item_initializers: bool,
-    roots: &[String],
-    deps: &HashMap<String, BTreeSet<String>>,
-    start: Document<'a>,
-) -> Document<'a> {
-    let inits: Vec<_> = if item_initializers {
-        initialization_order(modules, index, reached)
-            .into_iter()
-            .filter(|&(m, i)| has_initializer(input, decls, &modules[m].items[i].kind))
-            .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
-            .collect()
-    } else {
-        module_inits(a, roots, deps)
-    };
-    let run = block(a, inits.into_iter().chain([statement(a, start)]));
-    call(
-        a,
-        "flickrt.Main",
-        [docvec![a, "func(fb *flickrt.Fiber) ", run]],
-    )
-}
-
-fn root_keys(input: &Input, roots: &[String]) -> Vec<Key> {
-    if !input.test && input.suites.is_empty() {
-        vec![(input.entry.to_owned(), "main".to_owned())]
-    } else {
-        roots
-            .iter()
-            .map(|m| (m.clone(), "tests".to_owned()))
-            .collect()
-    }
-}
-
-fn emit_type_files(
-    files: &mut Vec<(String, String)>,
-    owned: &mut own::Owned,
-    record_shapes: &mut BTreeSet<record::RecordShape>,
-    adt_shapes: &mut BTreeMap<adt::AdtShape, adt::AdtOps>,
-    records: &own::Records,
-    fields: &own::CtorFields,
-) {
-    order::close_shapes(adt_shapes, record_shapes, owned, records, fields);
-    if !owned.is_empty() {
-        files.push(("own_types.go".to_owned(), own::file(owned)));
-    }
-    if !record_shapes.is_empty() {
-        files.push((
-            "record_types.go".to_owned(),
-            record_emit::file(record_shapes),
-        ));
-    }
-    if !adt_shapes.is_empty() {
-        files.push((
-            "adt_types.go".to_owned(),
-            adt_emit::file(adt_shapes, records, fields),
-        ));
-    }
-}
 /// The code generator of one module, building documents in `a`.
 struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
-    item_initializers: bool,
+    init_mode: InitMode,
+    has_init: bool,
     shapes: &'a HashMap<Key, Shape>,
     /// The program: its modules, the data of the build and its lang items.
     input: &'a Input<'a>,
-    /// Statements of the block being emitted, each with its newline.
-    buf: Vec<Document<'a>>,
+    /// Statements and deferred unused-variable guards of the block being emitted.
+    buf: Vec<StmtItem<'a>>,
     temps: u32,
     /// How many `//line` directives the module has so far.
     lines: usize,
@@ -463,7 +366,8 @@ impl<'a> Gen<'a> {
         Gen {
             a,
             module,
-            item_initializers: false,
+            init_mode: InitMode::ModuleWhenNonEmpty,
+            has_init: false,
             shapes,
             input,
             buf: Vec::new(),
@@ -524,7 +428,13 @@ impl<'a> Gen<'a> {
     /// Adds a statement to the current statement list.
     fn emit(&mut self, stmt: impl Documentable<'a>) {
         let stmt = statement(self.a, stmt);
-        self.buf.push(stmt);
+        self.buf.push(StmtItem::Doc(stmt));
+    }
+
+    /// Defers a `_ = ident` guard, emitted only if `ident` has zero reads in
+    /// the enclosing lexical Go block.
+    fn emit_guard(&mut self, ident: &'a str) {
+        self.buf.push(StmtItem::Guard(ident));
     }
 
     /// Records a construct the target cannot compile; the placeholder
@@ -551,7 +461,7 @@ impl<'a> Gen<'a> {
             let starts = self.input.lines[span.file.index() as usize];
             let line = starts.partition_point(|&start| start <= span.start);
             let line = u32::try_from(line).expect("fewer than 2^32 lines");
-            self.buf.push(directive(self.a, path, line));
+            self.buf.push(StmtItem::Doc(directive(self.a, path, line)));
             self.lines += 1;
         }
     }
@@ -576,7 +486,7 @@ impl<'a> Gen<'a> {
     }
 
     /// Runs `f` with an empty statement list; its statements and result.
-    fn block<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (Vec<Document<'a>>, T) {
+    fn block<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (Vec<StmtItem<'a>>, T) {
         let saved = mem::take(&mut self.buf);
         let result = f(self);
         (mem::replace(&mut self.buf, saved), result)

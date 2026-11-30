@@ -15,18 +15,22 @@ use flick_pretty::{
 
 use super::go_type::GoType;
 use super::shape::Types;
+use crate::inline::used_outer_locals;
 
 /// The columns of one level of nesting, written as a tab.
 pub(super) const INDENT: usize = 4;
 /// The width the printer keeps lines to where it can.
 const WIDTH: usize = 100;
 
-/// A Go expression, and whether it is atomic: a name or a literal, whose
-/// evaluation can move later without anyone noticing.
+/// A Go expression, whether it is atomic (a name or a literal whose evaluation
+/// can move later without anyone noticing), and whether Go permits it as a
+/// standalone expression statement (`f(...)`, never a type conversion or built-in
+/// `len`/`append`/`make`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Code<'a> {
     pub(super) doc: Document<'a>,
     pub(super) atomic: bool,
+    pub(super) call_stmt: bool,
 }
 
 impl<'a> Code<'a> {
@@ -35,14 +39,42 @@ impl<'a> Code<'a> {
         Code {
             doc: a.text(a.alloc_str(text)),
             atomic: atomic(text),
+            call_stmt: false,
+        }
+    }
+
+    /// A Go function or method call valid in statement position.
+    pub(super) fn call(doc: Document<'a>) -> Self {
+        Code {
+            doc,
+            atomic: false,
+            call_stmt: true,
         }
     }
 }
 
-/// Code built of parts is never atomic.
+/// Code built of parts is neither atomic nor assumed to be a call statement.
 impl<'a> From<Document<'a>> for Code<'a> {
     fn from(doc: Document<'a>) -> Self {
-        Code { doc, atomic: false }
+        Code {
+            doc,
+            atomic: false,
+            call_stmt: false,
+        }
+    }
+}
+
+/// An item in a block's statement buffer: an emitted statement/directive or a
+/// candidate `_ = ident` guard kept only if `ident` has zero reads in the block.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum StmtItem<'a> {
+    Doc(Document<'a>),
+    Guard(&'a str),
+}
+
+impl<'a> From<Document<'a>> for StmtItem<'a> {
+    fn from(doc: Document<'a>) -> Self {
+        StmtItem::Doc(doc)
     }
 }
 
@@ -114,8 +146,7 @@ pub(super) fn directive<'a>(a: &'a DocumentArena<'a>, path: &'a str, line: u32) 
     docvec![a, a.line(), "//line ", path, ":", line].set_nesting(a, 0)
 }
 
-/// A block of statements, each on its own line.
-pub(super) fn block<'a>(
+fn raw_block_doc<'a>(
     a: &'a DocumentArena<'a>,
     stmts: impl IntoIterator<Item = Document<'a>>,
 ) -> Document<'a> {
@@ -126,18 +157,75 @@ pub(super) fn block<'a>(
     docvec![a, "{", a.concat(stmts).nest(a, INDENT), a.line(), "}"]
 }
 
+/// Resolves deferred `StmtItem::Guard` entries against actual Go reads in the
+/// lexical block, emitting `_ = ident` only when `ident` has zero reads.
+pub(super) fn finish_stmts<'a, I>(
+    a: &'a DocumentArena<'a>,
+    stmts: impl IntoIterator<Item = I>,
+) -> Vec<Document<'a>>
+where
+    I: Into<StmtItem<'a>>,
+{
+    let items: Vec<StmtItem<'a>> = stmts.into_iter().map(Into::into).collect();
+    if !items.iter().any(|item| matches!(item, StmtItem::Guard(_))) {
+        return items
+            .into_iter()
+            .filter_map(|item| match item {
+                StmtItem::Doc(doc) => Some(doc),
+                StmtItem::Guard(_) => None,
+            })
+            .collect();
+    }
+    let docs_only: Vec<Document<'a>> = items
+        .iter()
+        .filter_map(|item| match item {
+            StmtItem::Doc(doc) => Some(*doc),
+            StmtItem::Guard(_) => None,
+        })
+        .collect();
+    let probe = raw_block_doc(a, docs_only).to_pretty_string(usize::MAX / 2);
+    let used = used_outer_locals(&probe);
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            StmtItem::Doc(doc) => out.push(doc),
+            StmtItem::Guard(ident) => {
+                if !used.contains(ident) {
+                    out.push(statement(a, docvec![a, "_ = ", ident]));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A block of statements, each on its own line.
+pub(super) fn block<'a, I>(
+    a: &'a DocumentArena<'a>,
+    stmts: impl IntoIterator<Item = I>,
+) -> Document<'a>
+where
+    I: Into<StmtItem<'a>>,
+{
+    raw_block_doc(a, finish_stmts(a, stmts))
+}
+
 /// A block of the one statement `stmt`.
 pub(super) fn single<'a>(a: &'a DocumentArena<'a>, stmt: impl Documentable<'a>) -> Document<'a> {
-    block(a, [statement(a, stmt)])
+    raw_block_doc(a, [statement(a, stmt)])
 }
 
 /// `if test { then } else { other }`, of a test that is a Go `bool`.
-pub(super) fn if_else<'a>(
+pub(super) fn if_else<'a, I1, I2>(
     a: &'a DocumentArena<'a>,
     test: Document<'a>,
-    then: Vec<Document<'a>>,
-    other: Vec<Document<'a>>,
-) -> Document<'a> {
+    then: impl IntoIterator<Item = I1>,
+    other: impl IntoIterator<Item = I2>,
+) -> Document<'a>
+where
+    I1: Into<StmtItem<'a>>,
+    I2: Into<StmtItem<'a>>,
+{
     docvec![
         a,
         "if ",

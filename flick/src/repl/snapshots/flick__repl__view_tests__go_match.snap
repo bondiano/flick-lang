@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: matched
 ---
-… 6 lines of session code
+… 4 lines of session code
 var V_Repl_View__it flickrt.Value
 
 func init_Repl_View() {
@@ -12,7 +12,6 @@ func init_Repl_View() {
 		for {
 			if t1.Ok {
 				var l_n int32 = t1.Val
-				_ = l_n
 				t2 = flickrt.AddInt(l_n, int32(1))
 				break
 			}

@@ -74,6 +74,7 @@ impl<'a> Gen<'a> {
                 code: Code {
                     doc: docvec![a, ty, "{}"],
                     atomic: true,
+                    call_stmt: false,
                 },
                 ty: Some(GoType::Record(shape)),
             };
@@ -147,6 +148,7 @@ impl<'a> Gen<'a> {
         let t = self.temp();
         let ty = a.alloc_str(&shape.go_type());
         self.emit(docvec![a, "var ", t, " ", ty, " = ", base_code]);
+        self.emit_guard(t);
         for (place, v) in places.into_iter().zip(go) {
             self.emit(docvec![a, t, ".f", place, " = ", v]);
         }
@@ -215,6 +217,7 @@ impl<'a> Gen<'a> {
             let code = Code {
                 doc: docvec![a, values[operand].doc, ".f", position],
                 atomic: true,
+                call_stmt: false,
             };
             let value = self.coerce(
                 Typed {
@@ -256,6 +259,7 @@ impl<'a> Gen<'a> {
                 code: Code {
                     doc: docvec![a, recv, ".f", place],
                     atomic: r.code.atomic,
+                    call_stmt: false,
                 },
                 ty: shape.field_go_type(place),
             };
@@ -265,15 +269,15 @@ impl<'a> Gen<'a> {
         {
             self.register_adt_ops(shape, AdtOps::TAG);
             return Typed {
-                code: call(a, a.alloc_str(&shape.tag_fn()), [r.code.doc]).into(),
+                code: Code::call(call(a, a.alloc_str(&shape.tag_fn()), [r.code.doc])),
                 ty: Some(GoType::Scalar(Native::String)),
             };
         }
         let v = self.to_value(r);
         let code = if label == "_tag" {
-            call(a, "flickrt.TagField", [v.doc]).into()
+            Code::call(call(a, "flickrt.TagField", [v.doc]))
         } else {
-            call(a, "flickrt.Field", [v.doc, self.string(label)]).into()
+            Code::call(call(a, "flickrt.Field", [v.doc, self.string(label)]))
         };
         Typed { code, ty: None }
     }

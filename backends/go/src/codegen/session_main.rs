@@ -28,7 +28,7 @@ pub(super) fn emit_session_main(
         .filter(|m| !m.starts_with("Repl."))
         .cloned()
         .collect();
-    let builtin_inits = module_inits(a, &builtin_roots, deps);
+    let builtin_inits = module_inits(a, &builtin_roots, deps, |_| true);
 
     let active = plan.steps.last();
     let is_decl = matches!(active.map(|s| &s.action), Some(StepAction::ActiveDecl));
