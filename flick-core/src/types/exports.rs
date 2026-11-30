@@ -12,6 +12,9 @@ use crate::doc;
 use crate::iface::{self, Decl, Entity, Export, Interface, Namespace};
 use crate::syntax::ts_mark;
 
+#[cfg(test)]
+mod capture_tests;
+mod captures;
 mod support;
 
 impl Checker<'_> {
@@ -361,7 +364,24 @@ impl Checker<'_> {
             let rest = args[params.len()..].iter().map(|a| (*a).clone());
             return self.exported(&Type::apps(body.substitute(&subst), rest));
         }
-        t.map_children(&mut |c| self.exported(c))
+        match t.map_children(&mut |c| self.exported(c)) {
+            Type::Captured {
+                ty,
+                captures,
+                value,
+                elided,
+            } => Type::Captured {
+                ty,
+                captures: Box::new(self.exported_capture_bound(&captures)),
+                value,
+                elided,
+            },
+            Type::Bounded { ty, captures } => Type::Bounded {
+                ty,
+                captures: Box::new(self.exported_capture_bound(&captures)),
+            },
+            other => other,
+        }
     }
 }
 

@@ -10,6 +10,8 @@
 
 mod compile;
 mod js_emit;
+#[cfg(test)]
+mod persistent_spread_tests;
 mod queries;
 #[cfg(test)]
 mod tests;
