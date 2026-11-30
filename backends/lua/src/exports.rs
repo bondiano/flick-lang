@@ -9,6 +9,7 @@ use flick_backend::{BuildRequest, Diagnostic, Span as WireSpan};
 use flick_ir::{ItemKind, Module, Program, Stage};
 
 use crate::emit::names::is_identifier;
+use crate::emit::sync_analysis::SyncAnalysis;
 use crate::refusal;
 
 /// One validated host export ready for emission into `_flick/exports.lua`.
@@ -55,6 +56,7 @@ fn collect_entries<'a>(program: &'a Program, request: &'a BuildRequest) -> Vec<V
 pub(crate) fn validate<'a>(
     program: &'a Program,
     request: &'a BuildRequest,
+    sync: &SyncAnalysis,
 ) -> Result<Vec<ValidExport<'a>>, Vec<Diagnostic>> {
     let entries = collect_entries(program, request);
     let modules: BTreeMap<&str, &Module> = program
@@ -66,7 +68,7 @@ pub(crate) fn validate<'a>(
     let mut diagnostics = Vec::new();
 
     for entry in &entries {
-        validate_one(entry, &modules, &mut seen, &mut diagnostics);
+        validate_one(entry, &modules, sync, &mut seen, &mut diagnostics);
     }
 
     if diagnostics.is_empty() {
@@ -79,6 +81,7 @@ pub(crate) fn validate<'a>(
 fn validate_one<'a>(
     entry: &ValidExport<'a>,
     modules: &BTreeMap<&'a str, &'a Module>,
+    sync: &SyncAnalysis,
     seen: &mut BTreeMap<&'a str, (&'a str, &'a str)>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -156,11 +159,12 @@ fn validate_one<'a>(
             .fun_stages()
             .0
             .iter()
-            .any(|(_, stage)| *stage != Stage::Pure)
+            .any(|(_, stage)| *stage == Stage::Runtime)
+        && sync.item_behavior(entry.module, entry.symbol).may_suspend()
     {
         diagnostics.push(refusal(
             format!(
-                "cannot `@export \"{}\"` on effectful function `{}.{}` yet: effectful host exports need the Lua runtime",
+                "cannot `@export \"{}\"` on suspending function `{}.{}`: host exports must run synchronously to completion",
                 entry.export_name, entry.module, entry.symbol
             ),
             Some(wire),

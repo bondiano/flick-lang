@@ -7,6 +7,10 @@ pub(crate) struct HostProfile {
     pub platform: &'static str,
     /// The client or release the profile pins, for messages.
     pub title: &'static str,
+    /// Exact pinned host build version string (from `profiles/<id>.toml`).
+    pub build: &'static str,
+    /// World of Warcraft `.toc` `## Interface:` number, when targeting World of Warcraft.
+    pub interface: Option<u32>,
     /// The profile file, `profiles/<id>.toml`.
     pub id: &'static str,
     /// Full pinned build/version string (e.g., `12.1.5.70961`, `11.5`).
@@ -32,6 +36,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
     HostProfile {
         platform: "love",
         title: "LÖVE 11.5",
+        build: "nixpkgs 0bb2eedc20e4739f29e8045034f2828ad7054f8f love 11.5, linked to LuaJIT 2.1.1785763465",
+        interface: None,
         id: "love-11.5",
         version: "11.5",
         short_version: "11.5",
@@ -45,6 +51,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
     HostProfile {
         platform: "wow-forever",
         title: "World of Warcraft: Forever 1.60.1.71037",
+        build: "1.60.1.71037",
+        interface: Some(16001),
         id: "wow-forever",
         version: "1.60.1.71037",
         short_version: "1.60.1",
@@ -58,6 +66,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
     HostProfile {
         platform: "wow-retail",
         title: "World of Warcraft Retail 12.1.5.70961",
+        build: "12.1.5.70961",
+        interface: Some(120_105),
         id: "wow-retail",
         version: "12.1.5.70961",
         short_version: "12.1.5",
@@ -78,6 +88,11 @@ impl HostProfile {
     /// Whether the API snapshot defines the global path `name`.
     pub fn defines(&self, name: &str) -> bool {
         self.api.lines().any(|line| line == name)
+    }
+
+    /// Whether this profile targets a World of Warcraft addon host.
+    pub fn is_wow(&self) -> bool {
+        self.interface.is_some()
     }
 }
 

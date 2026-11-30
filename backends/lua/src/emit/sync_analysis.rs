@@ -14,6 +14,7 @@ use flick_ir::{
 };
 
 use crate::kernel::Table;
+use crate::reach::Reached;
 
 /// Transitive execution summary for an IR expression or callable item,
 /// packed as bitflags (`SUSPEND`, `CONTROL`, `FAIL`, `ENV`).
@@ -72,19 +73,31 @@ pub(crate) struct SyncAnalysis {
 
 impl SyncAnalysis {
     /// Computes the fixed-point transitive effect summary for `program`.
+    #[cfg(test)]
     pub(crate) fn analyze(program: &Program, kernel: &Table<'_>) -> Self {
+        Self::analyze_reached(program, kernel, None)
+    }
+
+    /// Computes the fixed-point transitive effect summary over `program`,
+    /// scoping `control_ops` and `has_suspending_def` to `reached` items when
+    /// provided so unreached stdlib suspending definitions never poison
+    /// proved-synchronous higher-order callers.
+    pub(crate) fn analyze_reached(
+        program: &Program,
+        kernel: &Table<'_>,
+        reached: Option<&Reached>,
+    ) -> Self {
         let mut analysis = Self {
             control_ops: BTreeSet::new(),
             has_suspending_def: false,
             items: BTreeMap::new(),
         };
-        analysis.seed(program, kernel);
+        analysis.seed(program, kernel, reached);
         analysis.solve(program);
         analysis
     }
 
     /// Transitive behavior of calling or awaiting `(module, name)`.
-    #[cfg(test)]
     pub(crate) fn item_behavior(&self, module: &str, name: &str) -> EffectBehavior {
         self.items
             .get(&(module.to_owned(), name.to_owned()))
@@ -182,14 +195,17 @@ impl SyncAnalysis {
         out
     }
 
-    fn seed(&mut self, program: &Program, kernel: &Table<'_>) {
-        for module in &program.modules {
+    fn seed(&mut self, program: &Program, kernel: &Table<'_>, reached: Option<&Reached>) {
+        for (mi, module) in program.modules.iter().enumerate() {
             let m = module.name.as_str();
-            for item in &module.items {
-                item.each_body(&mut |body| self.collect_control_ops(body));
+            for (ii, item) in module.items.iter().enumerate() {
+                let active = reached.is_none_or(|r| r.contains_key(&(mi, ii)));
+                if active {
+                    item.each_body(&mut |body| self.collect_control_ops(body));
+                }
                 if let ItemKind::Foreign(f) = &item.kind {
                     let b = foreign_behavior(f, kernel);
-                    if b.may_suspend() {
+                    if active && b.may_suspend() {
                         self.has_suspending_def = true;
                     }
                     self.items.insert((m.to_owned(), f.name.clone()), b);

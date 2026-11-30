@@ -17,6 +17,7 @@ pub(crate) mod lower;
 pub(crate) mod names;
 pub(crate) mod print;
 pub(crate) mod sync_analysis;
+pub(crate) mod wow;
 
 use flick_backend::{Diagnostic, Span as SourceSpan};
 use flick_ir::Span;

@@ -116,11 +116,13 @@ fn a_module_loads_after_the_modules_it_uses() {
     assert_eq!(
         paths[k..],
         [
+            "_flick/sourcemap.lua",
             "_flick/List.lua",
             "_flick/List.lua.map",
             "App.lua",
             "App.lua.map",
-            "chunks.txt"
+            "chunks.txt",
+            "App.toc"
         ]
     );
     let text = |i: usize| String::from_utf8(built.artifacts[i].bytes.clone()).expect("UTF-8");
@@ -130,9 +132,9 @@ fn a_module_loads_after_the_modules_it_uses() {
         order.push('\n');
     }
     assert_eq!(
-        text(k + 4),
-        format!("{order}_flick/List.lua\nApp.lua\n"),
-        "the load order: the kernel first"
+        text(k + 5),
+        format!("{order}_flick/sourcemap.lua\n_flick/List.lua\nApp.lua\n"),
+        "the load order: the kernel first, then embedded sourcemap, then reached modules"
     );
     // a program without the built-in constructors gives the kernel none
     assert_eq!(
@@ -141,24 +143,41 @@ fn a_module_loads_after_the_modules_it_uses() {
         "lang.lua"
     );
     assert_eq!(
-        text(k),
+        text(k + 1),
         "local _, ns = ...\nlocal K = ns.k\nlocal M = {}\nns.List = M\nM.id = function(x)\n  \
          return x\nend\n"
     );
     assert_eq!(
-        text(k + 2),
+        text(k + 3),
         "local _, ns = ...\nlocal K = ns.k\nlocal M = {}\nns.App = M\nM.main = function(_)\n  \
          return ns.List.id(true)\nend\n"
     );
     // the prologue and the definition map to `main`, at line 1 column 0;
     // the return to `List.id ()`, 14 columns on
-    let map = text(k + 3);
+    let map = text(k + 4);
     assert!(
         map.contains(r#""mappings":"AACA;AAAA;AAAA;AAAA;AAAA;AAAc""#),
         "{map}"
     );
     assert!(map.contains(r#""sources":["src/App.fl"]"#), "{map}");
     assert!(map.contains(r#""file":"App.lua""#), "{map}");
+    // Embedded sourcemap chunk maps App.lua back to src/App.fl without io/debug
+    let sm = text(k);
+    assert!(sm.contains("local addonName, ns = ..."), "{sm}");
+    assert!(sm.contains("\"src/App.fl\""), "{sm}");
+    assert!(sm.contains("ns.__flick_source_map = SM"), "{sm}");
+    let sm_code: String = sm
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("--"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !sm_code.contains("require(")
+            && !sm_code.contains("loadfile")
+            && !sm_code.contains("debug.getinfo")
+            && !sm_code.contains("io.open"),
+        "{sm_code}"
+    );
 }
 
 fn refused(program: &Program) -> Vec<Diagnostic> {

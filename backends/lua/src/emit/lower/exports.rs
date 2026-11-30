@@ -51,7 +51,12 @@ impl Lowering<'_> {
                 continue;
             };
             let (stages, result_ty) = ty.fun_stages();
-            if stages.iter().any(|(_, s)| *s != Stage::Pure) {
+            if stages.iter().any(|(_, s)| *s == Stage::Runtime)
+                && self
+                    .sync
+                    .item_behavior(entry.module, entry.symbol)
+                    .may_suspend()
+            {
                 let what = format!(
                     "`@export \"{}\"` on `{}.{}`",
                     entry.export_name, entry.module, entry.symbol
@@ -59,7 +64,7 @@ impl Lowering<'_> {
                 self.unsupported(
                     entry.span,
                     &what,
-                    "effectful host exports need the Lua runtime, which is not implemented",
+                    "suspending host exports cannot cross a synchronous Lua host callback",
                 );
                 continue;
             }

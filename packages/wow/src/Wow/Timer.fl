@@ -1,0 +1,62 @@
+/// Typed World of Warcraft `C_Timer` bindings (`After`, `NewTimer`,
+/// `NewTicker`) with `Scope`-owned cancellation cleanup.
+///
+/// Gated via `@when` to WoW flavors whose API snapshot defines `C_Timer`.
+@when "lua && (wow-retail || wow-forever)"
+module Wow.Timer exposing (
+  TimerHandle,
+  after,
+  cancel,
+  is_cancelled,
+  new_ticker,
+  new_ticker_scoped,
+  new_timer,
+  new_timer_scoped,
+)
+
+import Scope
+
+/// Opaque WoW `FunctionContainer` handle returned by `C_Timer.NewTimer` / `NewTicker`.
+type TimerHandle
+
+/// Schedules a one-shot callback after `seconds` (`C_Timer.After`).
+after : Float -> (Unit ->{} Unit) ->{} Unit
+foreign after from global "C_Timer.After"
+  arity 2
+
+/// Creates a cancellable one-shot timer (`C_Timer.NewTimer`).
+new_timer : Float -> (Unit ->{} Unit) ->{} TimerHandle
+foreign new_timer from global "C_Timer.NewTimer"
+  arity 2
+
+/// Creates a cancellable repeating ticker (`C_Timer.NewTicker(sec, cb, iterations)`).
+new_ticker : Float -> (Unit ->{} Unit) -> Option Int ->{} TimerHandle
+foreign new_ticker from global "C_Timer.NewTicker"
+  arity 3
+  optional 2
+
+/// Cancels an active timer or ticker handle (`handle:Cancel()`).
+cancel : TimerHandle ->{} Unit
+foreign cancel from global "Cancel"
+  arity 1
+  this
+
+/// Returns whether the timer or ticker handle was cancelled (`handle:IsCancelled()`).
+is_cancelled : TimerHandle ->{} Bool
+foreign is_cancelled from global "IsCancelled"
+  arity 1
+  this
+
+/// Creates a one-shot timer that automatically cancels when the enclosing `Scope` closes.
+new_timer_scoped : Float -> (Unit ->{} Unit) ->{Scope s} TimerHandle
+let new_timer_scoped seconds cb =
+  let handle = new_timer seconds cb
+  Scope.defer (fun _ -> cancel handle)
+  handle
+
+/// Creates a repeating ticker that automatically cancels when the enclosing `Scope` closes.
+new_ticker_scoped : Float -> (Unit ->{} Unit) -> Option Int ->{Scope s} TimerHandle
+let new_ticker_scoped seconds cb iterations =
+  let handle = new_ticker seconds cb iterations
+  Scope.defer (fun _ -> cancel handle)
+  handle
