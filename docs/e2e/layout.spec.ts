@@ -98,13 +98,14 @@ test("table of contents highlights the section being read across scroll, clicks,
   await page.locator(".flick-toc a[href='#ограничения']").click();
   await expect(currentDesktop).toHaveAttribute("href", "#ограничения");
 
-  // Interrupt a fresh anchor jump at hashchange, before its pin settles.
-  // Scrolling back to the top must return the highlight to Overview (`#_top`).
+  await expect(page.locator("#ограничения")).toBeInViewport();
+
+  // A late hashchange pins the anchor again. Interrupt it without starting a second native navigation.
   await page.evaluate(() => {
-    history.replaceState(null, "", location.pathname);
-    window.addEventListener("hashchange", () => window.scrollTo(0, 0), { once: true });
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    window.scrollTo({ top: 0, behavior: "instant" });
   });
-  await page.locator(".flick-toc a[href='#ограничения']").click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(currentDesktop).toHaveAttribute("href", "#_top");
 
   // Mobile TOC highlights the parent H2 even when reading a nested H3 subsection.
