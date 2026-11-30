@@ -304,6 +304,7 @@ pub(super) fn emit(dialect: &str, items: Vec<Item>) -> Result<Printed, Vec<Refus
             .iter()
             .find(|d| d.tag == dialect)
             .expect("a dialect"),
+        release: false,
     };
     let all: Vec<usize> = (0..program.modules[1].items.len()).collect();
     chunk(&program, 1, &all, &target)

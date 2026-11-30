@@ -2,8 +2,8 @@
 //! and backend-declared Lua foreign adapter words.
 
 use flick_backend::{
-    Abi, AbiConversion, AbiDirection, AdapterArg, AdapterArgKind, AdapterWord, ValueAbi,
-    ValueAbiEntry, ValueAbiRefusal,
+    Abi, AbiConversion, AbiDirection, AdapterArg, AdapterArgKind, AdapterWord, TypeFormAttribute,
+    ValueAbi, ValueAbiEntry, ValueAbiRefusal,
 };
 
 pub(crate) const ABI_NAME: &str = "flick.lua-ffi";
@@ -240,9 +240,17 @@ pub(crate) fn table() -> ValueAbi {
     }
 }
 
+/// Lua-specific type-form attributes declared in `Descriptor.type_form_attributes`.
+pub(crate) fn type_form_attributes() -> Vec<TypeFormAttribute> {
+    vec![TypeFormAttribute {
+        name: "lua".into(),
+        doc: "Declare a Lua host type contract (`@lua \"secret\"` for an opaque Blizzard Midnight combat-state secret value that flows only to approved sinks).".into(),
+    }]
+}
+
 /// Lua-specific foreign metadata adapter words declared in `Descriptor.foreign_adapters`.
 pub(crate) fn adapters() -> Vec<AdapterWord> {
-    vec![
+    let mut words = vec![
         AdapterWord {
             name: "this".into(),
             args: vec![],
@@ -267,6 +275,109 @@ pub(crate) fn adapters() -> Vec<AdapterWord> {
             }],
             repeatable: false,
             doc: "Multi-return FFI result convention: `multi` (fixed tuple via `select('#', ...)`), `nil_err` (`(val…, err)` like `love.filesystem.read`), or `ok_err` (`(ok, val_or_err)` like `pcall`).".into(),
+        },
+    ];
+    words.extend(observation_adapters());
+    words
+}
+
+fn observation_adapters() -> Vec<AdapterWord> {
+    vec![
+        AdapterWord {
+            name: "lookup".into(),
+            args: vec![AdapterArg {
+                name: "mode".into(),
+                kind: AdapterArgKind::Keyword(vec![
+                    "dynamic".into(),
+                    "snapshot".into(),
+                    "stable".into(),
+                ]),
+            }],
+            repeatable: false,
+            doc: "Host global lookup contract: `dynamic` (default; always look up at each call site), `snapshot` (capture chunk-local alias at load), or `stable` (immutable after load; release lowering may capture a chunk-local alias).".into(),
+        },
+        AdapterWord {
+            name: "metamethod".into(),
+            args: vec![AdapterArg {
+                name: "mode".into(),
+                kind: AdapterArgKind::Keyword(vec!["observable".into(), "raw".into()]),
+            }],
+            repeatable: false,
+            doc: "Metamethod observation contract: `observable` (default; `__index`/`__eq` side effects are preserved) or `raw` (no observable metamethods).".into(),
+        },
+        AdapterWord {
+            name: "reentrancy".into(),
+            args: vec![AdapterArg {
+                name: "mode".into(),
+                kind: AdapterArgKind::Keyword(vec!["reentrant".into(), "non_reentrant".into()]),
+            }],
+            repeatable: false,
+            doc: "Callback reentrancy contract: `reentrant` (default; host callbacks may re-enter Flick) or `non_reentrant`.".into(),
+        },
+        AdapterWord {
+            name: "caller".into(),
+            args: vec![AdapterArg {
+                name: "context".into(),
+                kind: AdapterArgKind::Keyword(vec![
+                    "sensitive".into(),
+                    "intrinsic".into(),
+                    "restricted_snippet".into(),
+                ]),
+            }],
+            repeatable: false,
+            doc: "Caller/security context contract: `sensitive` (preserve calling frame and error/taint barriers), `intrinsic` (direct caller-site emission only; wrappers refused), or `restricted_snippet` (explicitly refused for ordinary Flick code).".into(),
+        },
+        AdapterWord {
+            name: "combat".into(),
+            args: vec![AdapterArg {
+                name: "policy".into(),
+                kind: AdapterArgKind::Keyword(vec![
+                    "runtime_check".into(),
+                    "protected".into(),
+                    "static_capability".into(),
+                ]),
+            }],
+            repeatable: false,
+            doc: "WoW combat lockdown/taint contract: `runtime_check`, `protected`, or `static_capability` (explicitly refused; static capabilities never bypass runtime combat/taint checks).".into(),
+        },
+        AdapterWord {
+            name: "secret_result".into(),
+            args: vec![],
+            repeatable: false,
+            doc: "Binding returns an opaque Blizzard Midnight combat-state secret value (`@lua \"secret\"`).".into(),
+        },
+        AdapterWord {
+            name: "secret_sink".into(),
+            args: vec![],
+            repeatable: false,
+            doc: "Binding is an approved host sink accepting opaque `@lua \"secret\"` values untouched.".into(),
+        },
+        AdapterWord {
+            name: "secret_arg".into(),
+            args: vec![AdapterArg {
+                name: "index".into(),
+                kind: AdapterArgKind::ParamIndex,
+            }],
+            repeatable: true,
+            doc: "Parameter `index` (0-based) is an approved host sink for an opaque `@lua \"secret\"` value.".into(),
+        },
+        AdapterWord {
+            name: "requires".into(),
+            args: vec![AdapterArg {
+                name: "observation".into(),
+                kind: AdapterArgKind::Text,
+            }],
+            repeatable: true,
+            doc: "Mandatory host observation requirement from imported metadata; unknown requirements fail closed.".into(),
+        },
+        AdapterWord {
+            name: "provenance".into(),
+            args: vec![AdapterArg {
+                name: "profile_version".into(),
+                kind: AdapterArgKind::Text,
+            }],
+            repeatable: false,
+            doc: "Host profile and version provenance (`\"<profile>@<version> [sha256:...]\"`), checked against the active Lua profile.".into(),
         },
     ]
 }

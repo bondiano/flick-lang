@@ -13,6 +13,15 @@ use super::ops::kernel_call;
 use crate::reach::is_effect_test;
 
 impl Lowering<'_> {
+    /// Builds the callee expression for a non-method target, using a chunk-level
+    /// captured alias ONLY when explicitly permitted by `host.alias`.
+    fn host_callee(host: &HostFn<'_>, span: Span) -> Expr {
+        if let Some(alias) = &host.alias {
+            return Expr::name(alias, span);
+        }
+        Self::target_callee(&host.target, span)
+    }
+
     /// Builds the callee expression for a non-method target.
     fn target_callee(target: &TargetKind<'_>, span: Span) -> Expr {
         match target {
@@ -88,7 +97,7 @@ impl Lowering<'_> {
                 let recv = self.local("recv", converted[0].clone());
                 converted[0] = Expr::name(&recv, span);
             }
-            let callee = Self::target_callee(&host.target, span);
+            let callee = Self::host_callee(host, span);
             Expr::new(
                 ExprKind::Call(Box::new(callee), converted, Results::Any),
                 span,
@@ -133,7 +142,7 @@ impl Lowering<'_> {
                 span,
             )
         } else {
-            let callee = Self::target_callee(&host.target, span);
+            let callee = Self::host_callee(host, span);
             let (fixed, fixed_n) = make_fixed(converted);
             Expr::new(
                 ExprKind::Call(
@@ -153,12 +162,16 @@ impl Lowering<'_> {
     }
 
     /// Calls `host` with `args`, applying argument and result conversions
-    /// (and `K.rt_pcall_catch` when `catch` is present on a sync foreign call).
+    /// (direct `pcall` barrier without an extra closure wrapper for
+    /// `caller sensitive` + `catch`, or `K.rt_pcall_catch` otherwise).
     fn host_call(&mut self, host: &HostFn<'_>, args: Vec<Expr>, span: Span) -> Expr {
         let Some(err_map_ir) = host.catch else {
             let call = self.raw_host_call(host, args, span);
             return self.convert_host_result(call, &host.result, span);
         };
+        if host.obs.is_caller_sensitive() && !host.variadic {
+            return self.caller_sensitive_pcall_catch(host, args, err_map_ir, span);
+        }
         let err_map = self.expr(err_map_ir);
         let body = self.function_body(|g| {
             let call = g.raw_host_call(host, args, span);
@@ -174,6 +187,118 @@ impl Lowering<'_> {
             span,
         );
         kernel_call("rt_pcall_catch", vec![thunk, err_map], span)
+    }
+
+    /// Direct `K.pack(pcall(callee, args...))` error/taint barrier for
+    /// `caller sensitive` foreign bindings with `catch`, avoiding any extra
+    /// anonymous closure or `K.rt_pcall_catch` stack frame.
+    fn caller_sensitive_pcall_catch(
+        &mut self,
+        host: &HostFn<'_>,
+        args: Vec<Expr>,
+        err_map_ir: &IrExpr,
+        span: Span,
+    ) -> Expr {
+        let err_map = self.expr(err_map_ir);
+        let mut converted: Vec<Expr> = args
+            .into_iter()
+            .take(host.arity)
+            .enumerate()
+            .map(|(i, arg)| self.convert_host_arg(arg, i, host, span))
+            .collect();
+        let mut pcall_args = Vec::with_capacity(converted.len() + 2);
+        if let TargetKind::Method(method) = &host.target {
+            let recv = self.local("recv", converted.remove(0));
+            let recv_expr = Expr::name(&recv, span);
+            pcall_args.push(recv_expr.clone().field(method));
+            pcall_args.push(recv_expr);
+            pcall_args.extend(converted);
+        } else {
+            if host.this && !converted.is_empty() {
+                let recv = self.local("recv", converted[0].clone());
+                converted[0] = Expr::name(&recv, span);
+            }
+            pcall_args.push(Self::host_callee(host, span));
+            pcall_args.extend(converted);
+        }
+        let pcall_expr = Expr::new(
+            ExprKind::Call(
+                Box::new(Expr::name(&Name::new("pcall".to_owned()), span)),
+                pcall_args,
+                Results::Any,
+            ),
+            span,
+        );
+        let packed = self.local(
+            "packed",
+            kernel_call(
+                "pack",
+                vec![Expr::new(ExprKind::Spread(Box::new(pcall_expr)), span)],
+                span,
+            ),
+        );
+        let ok_slot = Expr::name(&packed, span).index(Expr::number(1, span));
+        let err_slot = Expr::name(&packed, span).index(Expr::number(2, span));
+        let mut fail_block = Block::default();
+        fail_block.push(super::super::ast::Stmt::new(
+            StmtKind::Call(kernel_call("rt_fail_host", vec![err_slot, err_map], span)),
+            span,
+        ));
+        self.push(
+            StmtKind::If(
+                vec![(Expr::unary(UnOp::Not, ok_slot, span), fail_block)],
+                None,
+            ),
+            span,
+        );
+        self.convert_pcall_result(&packed, &host.result, span)
+    }
+
+    fn convert_pcall_result(&mut self, packed: &Name, result: &ResultKind, span: Span) -> Expr {
+        let first_val = Expr::name(packed, span).index(Expr::number(2, span));
+        match result {
+            ResultKind::Statement => Self::unit(span),
+            ResultKind::Kernel => first_val,
+            ResultKind::Single(abi) => self.convert_from_host(first_val, abi, span),
+            ResultKind::Nullable(inner) => {
+                let mut args = vec![first_val];
+                if let Some(f) = self.host_in_converter(inner, span) {
+                    args.push(f);
+                }
+                kernel_call("from_nullable", args, span)
+            }
+            ResultKind::MultiTuple(items) => {
+                let fields = items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| {
+                        let slot = Expr::name(packed, span).index(Expr::number(i + 2, span));
+                        Field::Item(self.convert_multi_slot(slot, ty, span))
+                    })
+                    .collect();
+                Expr::new(ExprKind::Table(fields), span)
+            }
+            ResultKind::NilErr { err, ok } | ResultKind::OkErr { err, ok } => {
+                let (helper, start) = if matches!(result, ResultKind::NilErr { .. }) {
+                    ("from_nil_err", 1)
+                } else {
+                    ("from_ok_err", 2)
+                };
+                let unwrapped = self.local(
+                    "res",
+                    kernel_call("unpack_pcall", vec![Expr::name(packed, span)], span),
+                );
+                let ok_conv = self.packed_ok_converter(start, ok, span);
+                let err_conv = self
+                    .host_in_converter(err, span)
+                    .unwrap_or_else(|| Expr::new(ExprKind::Nil, span));
+                kernel_call(
+                    helper,
+                    vec![Expr::name(&unwrapped, span), ok_conv, err_conv],
+                    span,
+                )
+            }
+        }
     }
 
     /// Converts the host call (or foreign value read) `expr` according to `result`.
@@ -326,7 +451,7 @@ impl Lowering<'_> {
     /// A foreign function or value as a module definition.
     pub(super) fn host_value(&mut self, host: &HostFn<'_>, span: Span) -> Expr {
         if host.taken == 0 {
-            let value = Self::target_callee(&host.target, span);
+            let value = Self::host_callee(host, span);
             return self.convert_host_result(value, &host.result, span);
         }
         let dicts: Vec<Name> = (0..host.dicts).map(|_| self.names.fresh("dict")).collect();

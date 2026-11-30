@@ -94,11 +94,19 @@ impl Checker<'_> {
                     info.arity = number(0);
                     pending.arity.push((item.clone(), info.arity));
                 }
-                "reviewed" if !word(0).is_some_and(|w| w.starts_with('"')) => self.bad_meta(
-                    item,
-                    "`reviewed` takes the package and fingerprint the binding was checked against, as a string",
-                ),
-                "reviewed" => {}
+                "reviewed" => match args.first().and_then(|n| plain_string_literal(self.text, n)) {
+                    Some(raw) => {
+                        info.adapter.words.push(BackendAdapter {
+                            name: "reviewed".to_owned(),
+                            args: vec![AdapterArg::String(literal::string_value(raw))],
+                            span: self.span(item),
+                        });
+                    }
+                    None => self.bad_meta(
+                        item,
+                        "`reviewed` takes the package and fingerprint the binding was checked against, as a string",
+                    ),
+                },
                 "nullable" => info.adapter.result.nullable = true,
                 "optional" => match number(0) {
                     Some(i) => info.adapter.optional.push(i),

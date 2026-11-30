@@ -50,6 +50,9 @@ mod library_exports;
 #[path = "backends/library_exports_diag.rs"]
 mod library_exports_diag;
 #[cfg(feature = "wasm-backends")]
+#[path = "backends/lua_observations.rs"]
+mod lua_observations;
+#[cfg(feature = "wasm-backends")]
 #[path = "backends/lua_profiles.rs"]
 mod lua_profiles;
 #[cfg(feature = "wasm-backends")]

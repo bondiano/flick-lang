@@ -25,6 +25,7 @@ pub(crate) enum Fact<'p> {
     Foreign {
         module: &'p str,
         foreign: &'p Foreign,
+        decl_span: Span,
     },
 }
 
@@ -238,7 +239,16 @@ impl<'p> Walker<'p, '_> {
         let target = &program.modules[mi];
         if let ItemKind::Foreign(foreign) = &target.items[ii].kind {
             let module = target.name.as_str();
-            self.fact(Fact::Foreign { module, foreign }, span, blame);
+            let decl_span = target.items[ii].span;
+            self.fact(
+                Fact::Foreign {
+                    module,
+                    foreign,
+                    decl_span,
+                },
+                span,
+                blame,
+            );
         }
         self.reach(mi, ii, span, blame);
     }

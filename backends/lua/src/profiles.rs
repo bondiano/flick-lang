@@ -9,6 +9,10 @@ pub(crate) struct HostProfile {
     pub title: &'static str,
     /// The profile file, `profiles/<id>.toml`.
     pub id: &'static str,
+    /// Full pinned build/version string (e.g., `12.1.5.70961`, `11.5`).
+    pub version: &'static str,
+    /// Short release version string (e.g., `12.1.5`, `11.5`).
+    pub short_version: &'static str,
     /// The dialects the host runs.
     pub dialects: &'static [&'static str],
     /// Whether the host runs `LuaJIT`, with its `jit` library and FFI.
@@ -29,6 +33,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
         platform: "love",
         title: "LÖVE 11.5",
         id: "love-11.5",
+        version: "11.5",
+        short_version: "11.5",
         dialects: &["lua51", "luajit"],
         luajit: true,
         require: true,
@@ -40,6 +46,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
         platform: "wow-forever",
         title: "World of Warcraft: Forever 1.60.1.71037",
         id: "wow-forever",
+        version: "1.60.1.71037",
+        short_version: "1.60.1",
         dialects: &["lua51"],
         luajit: false,
         require: false,
@@ -51,6 +59,8 @@ pub(crate) const PROFILES: &[HostProfile] = &[
         platform: "wow-retail",
         title: "World of Warcraft Retail 12.1.5.70961",
         id: "wow-retail",
+        version: "12.1.5.70961",
+        short_version: "12.1.5",
         dialects: &["lua51"],
         luajit: false,
         require: false,

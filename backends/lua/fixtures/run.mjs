@@ -180,49 +180,58 @@ const results = [];
 let failed = 0;
 for (const fixture of names) {
   const dir = join(fixtures, fixture);
-  const expected = readFileSync(join(dir, "expected"), "utf8");
+  const expectedDefault = readFileSync(join(dir, "expected"), "utf8");
+  const expectedRelease = existsSync(join(dir, "expected.release"))
+    ? readFileSync(join(dir, "expected.release"), "utf8")
+    : expectedDefault;
   const error = existsSync(join(dir, "error")) ? readFileSync(join(dir, "error"), "utf8").trim() : undefined;
   const meta = existsSync(join(dir, "fixture.json"))
     ? JSON.parse(readFileSync(join(dir, "fixture.json"), "utf8"))
     : {};
+  const buildProfiles = meta.build_profiles || ["debug"];
   const postFile = join(dir, "post.lua");
-  for (const profile of profiles) {
-    if (meta.profiles && !meta.profiles.includes(profile.name)) continue;
-    const project = join(out, fixture, profile.name);
-    mkdirSync(project, { recursive: true });
-    cpSync(join(dir, "src"), join(project, "src"), { recursive: true });
-    writeFileSync(join(project, "flick.toml"), config(profile));
-    writeFileSync(join(project, "backend.wasm"), component);
-    const built = run(flick, ["build", "--offline"], { cwd: project, env, timeout: 600_000 });
-    if (built.status !== 0) {
-      failed++;
-      console.error(`FAIL ${fixture} on ${profile.name}: the build failed\n${built.stdout}${built.stderr}`);
-      results.push({ fixture, profile: profile.name, host: "build", pass: false });
-      continue;
-    }
-    const dist = join(project, "dist");
-    if (existsSync(postFile)) {
-      cpSync(postFile, join(dist, "post.lua"));
-    }
-    const chunks = readFileSync(join(dist, "chunks.txt"), "utf8").split("\n").filter(Boolean);
-    for (const h of profile.hosts) {
-      if (meta.hosts && !meta.hosts.includes(h)) continue;
-      const got = runOn(h, dist, chunks);
-      let pass;
-      let detail = "";
-      if (h === "luac") {
-        pass = got.status === 0;
-        detail = got.stderr;
-      } else {
-        const where = got.status === 0 ? undefined : located(got.stderr, dist);
-        pass = got.stdout === expected && where === error;
-        detail = `--- got\n${got.stdout}${where ? `error ${where}\n` : ""}--- want\n${expected}${error ? `error ${error}\n` : ""}${got.status !== 0 && !error ? got.stderr : ""}`;
-      }
-      if (!pass) {
+  for (const buildProfile of buildProfiles) {
+    const expected = buildProfile === "release" ? expectedRelease : expectedDefault;
+    for (const profile of profiles) {
+      if (meta.profiles && !meta.profiles.includes(profile.name)) continue;
+      const label = buildProfile === "debug" ? profile.name : `${profile.name}:${buildProfile}`;
+      const project = join(out, fixture, label);
+      mkdirSync(project, { recursive: true });
+      cpSync(join(dir, "src"), join(project, "src"), { recursive: true });
+      writeFileSync(join(project, "flick.toml"), config(profile));
+      writeFileSync(join(project, "backend.wasm"), component);
+      const buildArgs = buildProfile === "release" ? ["build", "--profile", "release", "--offline"] : ["build", "--offline"];
+      const built = run(flick, buildArgs, { cwd: project, env, timeout: 600_000 });
+      if (built.status !== 0) {
         failed++;
-        console.error(`FAIL ${fixture} on ${profile.name}/${h} (exit ${got.status})\n${detail}`);
+        console.error(`FAIL ${fixture} on ${label}: the build failed\n${built.stdout}${built.stderr}`);
+        results.push({ fixture, profile: label, host: "build", pass: false });
+        continue;
       }
-      results.push({ fixture, profile: profile.name, host: h, pass });
+      const dist = join(project, "dist");
+      if (existsSync(postFile)) {
+        cpSync(postFile, join(dist, "post.lua"));
+      }
+      const chunks = readFileSync(join(dist, "chunks.txt"), "utf8").split("\n").filter(Boolean);
+      for (const h of profile.hosts) {
+        if (meta.hosts && !meta.hosts.includes(h)) continue;
+        const got = runOn(h, dist, chunks);
+        let pass;
+        let detail = "";
+        if (h === "luac") {
+          pass = got.status === 0;
+          detail = got.stderr;
+        } else {
+          const where = got.status === 0 ? undefined : located(got.stderr, dist);
+          pass = got.stdout === expected && where === error;
+          detail = `--- got\n${got.stdout}${where ? `error ${where}\n` : ""}--- want\n${expected}${error ? `error ${error}\n` : ""}${got.status !== 0 && !error ? got.stderr : ""}`;
+        }
+        if (!pass) {
+          failed++;
+          console.error(`FAIL ${fixture} on ${label}/${h} (exit ${got.status})\n${detail}`);
+        }
+        results.push({ fixture, profile: label, host: h, pass });
+      }
     }
   }
 }

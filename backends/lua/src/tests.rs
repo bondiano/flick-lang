@@ -80,6 +80,14 @@ fn the_profile_table_is_what_the_profile_files_record() {
             table["environment"].as_str(),
             Some(format!("lua/{}", p.platform).as_str())
         );
+        assert_eq!(table["version"].as_str(), Some(p.short_version), "{}", p.id);
+        let build = table["build"].as_str().expect("build");
+        assert!(
+            build == p.version || p.version == p.short_version,
+            "{}: build `{build}` vs version `{}`",
+            p.id,
+            p.version
+        );
         let facts = facts(&table);
         let dialects: Vec<&str> = (facts["dialects"].as_array().expect("dialects").iter())
             .map(|d| d.as_str().expect("a dialect"))

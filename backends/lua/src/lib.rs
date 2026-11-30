@@ -7,8 +7,11 @@ mod check;
 mod emit;
 mod exports;
 mod kernel;
+mod observations;
+mod optimize;
 mod profiles;
 mod reach;
+mod secrets;
 mod session;
 mod value_abi;
 
@@ -158,7 +161,7 @@ impl Backend for Lua {
             foreign_suffixes: vec![],
             handled_services: vec![],
             foreign_adapters: value_abi::adapters(),
-            type_form_attributes: vec![],
+            type_form_attributes: value_abi::type_form_attributes(),
             value_abi: Some(value_abi::table()),
         }
     }
@@ -188,10 +191,16 @@ impl Backend for Lua {
             Some("test") => Some(interpreter(request, &name, dialect.tag)?),
             _ => None,
         };
-        let (program, reached) = check::check(request)?;
+        let (mut program, mut reached) = check::check(request)?;
+        let release = request.target.profile == Profile::Release;
+        if release {
+            optimize::optimize(&mut program, request);
+            reached = reach::walk(&program, request, &mut |_, _| {});
+        }
         let target = emit::Target {
             name: &name,
             dialect,
+            release,
         };
         let suites: Vec<&str> = (request.test_roots.iter())
             .map(|root| root.module.as_str())
@@ -340,3 +349,5 @@ mod guest {
 mod tests;
 #[cfg(test)]
 mod tests_abi;
+#[cfg(test)]
+mod tests_observations;

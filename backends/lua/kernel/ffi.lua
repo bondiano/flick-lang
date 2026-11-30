@@ -15,6 +15,20 @@ function K.pack(...)
   return { n = select("#", ...), ... }
 end
 
+-- Drops the leading `ok` slot from a `K.pack(pcall(...))` result while
+-- preserving exact return count and interior/trailing nil holes.
+function K.unpack_pcall(packed)
+  local count = packed.n - 1
+  if count < 0 then
+    count = 0
+  end
+  local out = { n = count }
+  for i = 1, count do
+    out[i] = packed[i + 1]
+  end
+  return out
+end
+
 -- Calls `fn` with `fixed[1..fixed_n]` followed by `rest[1..rest_n]`, preserving
 -- interior and trailing `nil` holes and returning all host results unadjusted.
 function K.call_var(fn, fixed, fixed_n, rest, rest_n)

@@ -64,6 +64,7 @@ pub(super) fn emit_phrase(request: &PhraseRequest) -> Result<PhraseOutput, Vec<D
     let target = Target {
         name: "lua/repl",
         dialect,
+        release: false,
     };
     let index = build_item_index(&program);
     let mut lowering = Lowering::new(&program, &target, &builtins);

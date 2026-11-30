@@ -1,6 +1,7 @@
 //! Top-level items, each the assignment of its value to the module's table.
 
 use flick_backend_support::names::instance;
+use flick_ffi::ffi::observations::CallerContext;
 use flick_ir::{Expr as IrExpr, InstanceInfo, ItemKind, Span, default_method};
 
 use super::super::ast::{BinOp, Block, Expr, ExprKind, Field, Function, LastKind, Name, StmtKind};
@@ -43,8 +44,12 @@ impl Lowering<'_> {
             ItemKind::Instance { info, methods } => self.instance(info, methods, span),
             ItemKind::Foreign(f) => match self.host_function(self.module, f) {
                 Ok(host) => {
-                    let value = self.host_value(&host, span);
-                    self.define(&f.name, value, span);
+                    // `caller intrinsic` bindings emit directly at saturated call sites
+                    // with no module-level wrapper function.
+                    if host.obs.caller != CallerContext::Intrinsic {
+                        let value = self.host_value(&host, span);
+                        self.define(&f.name, value, span);
+                    }
                 }
                 Err(why) => {
                     let what = format!("the foreign function `{}.{}`", self.module, f.name);
