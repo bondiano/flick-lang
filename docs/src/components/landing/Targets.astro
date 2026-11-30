@@ -3,6 +3,7 @@
 import RouteBend from "../RouteBend.astro";
 import Icon from "../Icon.astro";
 import Sample from "./Sample.astro";
+import Seam from "./Seam.astro";
 import { highlight } from "../highlight.ts";
 import { inlineCode, texts } from "./copy.ts";
 
@@ -23,19 +24,14 @@ const manifest = text(
       <p class="stop-lead" set:html={inlineCode(text("`flick/js` and `flick/go` are WebAssembly components as well. `--target` picks one, and `flick.lock` pins it by hash. A backend reads the checked program and the inputs its request lists, nothing else: no files of its own, no clock, no network.", "`flick/js` и `flick/go` — тоже компоненты WebAssembly. `--target` выбирает бэкенд, а `flick.lock` закрепляет его по хешу. Бэкенд читает проверенную программу и входные данные из своего запроса, и больше ничего: ни своих файлов, ни часов, ни сети."))} />
       <p class="stop-text" set:html={inlineCode(text("Each backend declares its own options, templates and commands: `flick build --target go --help` lists them, and `[target.go]` keeps them in `flick.toml`. Another backend plugs in the same way, pinned with `[build.backend]`.", "Каждый бэкенд сам объявляет свои опции, шаблоны и команды: `flick build --target go --help` их покажет, а `[target.go]` сохранит в `flick.toml`. Сторонний бэкенд подключается так же и закрепляется через `[build.backend]`."))} />
     </div>
-    <svg class="seam-map" viewBox="0 0 460 170" role="img" aria-label={text("The checked program goes to the flick/js backend, for Node, the browser, Bun and Cloudflare, or to the flick/go backend, for native programs", "Проверенная программа идёт в бэкенд flick/js — для Node, браузера, Bun и Cloudflare — или в бэкенд flick/go — для нативных программ")}>
-      <path d="M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300" />
-      <path d="M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300" />
-      <circle class="map-station" cx="28" cy="85" r="20" />
-      <circle class="map-station" cx="300" cy="29" r="17" />
-      <circle class="map-station" cx="300" cy="141" r="17" />
-      <text x="8" y="130">IR</text>
-      <text x="328" y="27">flick/js</text>
-      <text class="map-prose" x="328" y="47">{text("Node, browser,", "Node, браузер,")}</text>
-      <text class="map-prose" x="328" y="65">Bun, Cloudflare</text>
-      <text x="328" y="139">flick/go</text>
-      <text class="map-prose" x="328" y="159">{text("native programs", "нативный код")}</text>
-    </svg>
+    <Seam
+      label={text("The checked program goes to the flick/js backend, for Node, the browser, Bun and Cloudflare, or to the flick/go backend, for native programs", "Проверенная программа идёт в бэкенд flick/js — для Node, браузера, Bun и Cloudflare — или в бэкенд flick/go — для нативных программ")}
+      from="IR"
+      to={[
+        { name: "flick/js", note: [text("Node, browser,", "Node, браузер,"), "Bun, Cloudflare"] },
+        { name: "flick/go", note: [text("native programs", "нативный код")] },
+      ]}
+    />
   </div>
   <h3>{text("Where it runs", "Где работает программа")}</h3>
   <div class="split">

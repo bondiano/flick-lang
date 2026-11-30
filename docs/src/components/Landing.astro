@@ -16,6 +16,7 @@ import Plugins from "./landing/Plugins.astro";
 import Targets from "./landing/Targets.astro";
 import Contracts from "./landing/Contracts.astro";
 import Depot from "./landing/Depot.astro";
+import Seam from "./landing/Seam.astro";
 import { inlineCode, texts } from "./landing/copy.ts";
 import { highlight, sampleSources, shown } from "./highlight.ts";
 import { runPromise } from "@flick-lang/runtime/rt";
@@ -52,7 +53,7 @@ const signatures = [
   },
   {
     name: "TypeScript + Effect",
-    code: highlight("const loadView = (id: UserId): Effect<UserView, NotFound, Users | Log> =>\n  Effect.gen(function* () {\n    const user = yield* Users.get(id);\n    yield* Log.info(`Loaded ${user.name}`);\n    return toView(user);\n  });", "typescript", 1),
+    code: highlight("const loadView = (\n  id: UserId,\n): Effect<UserView, NotFound, Users | Log> =>\n  Effect.gen(function* () {\n    const user = yield* Users.get(id);\n    yield* Log.info(`Loaded ${user.name}`);\n    return toView(user);\n  });", "typescript", 3),
     verdict: text("Says all of it, in the TypeScript and with the ecosystem you already have. The body is written with `yield*`.", "Описывает результат, зависимости и ошибки средствами TypeScript, сохраняя доступ к его экосистеме. В реализации используется `yield*`."),
   },
   {
@@ -70,6 +71,20 @@ const from = (stop: Stop) => columns[order[Math.max(0, order.indexOf(stop) - 1)]
 const bendHeight = (stop: Stop) => columns[stop] === from(stop) ? 0 : Math.abs(columns[stop] - from(stop)) * 120 + 32;
 const place = (stop: Stop) => `--shift: ${columns[stop]}; --bend: ${bendHeight(stop)}`;
 const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: columns[stop] });
+// Short names of the stations, for the list under the hero: on a phone the page is some 20 screens long.
+const names: Record<Stop, string> = {
+  read: text("Signature", "Сигнатура"),
+  three: text("Three signatures", "Три сигнатуры"),
+  language: text("Language", "Язык"),
+  app: text("Whole app", "Приложение целиком"),
+  plugins: text("Plugins", "Плагины"),
+  targets: text("Backends", "Бэкенды"),
+  host: text("Host libraries", "Библиотеки хоста"),
+  unread: text("Code review", "Чужой код"),
+  contracts: text("Contracts", "Контракты"),
+  proved: text("Proofs", "Доказательства"),
+  depot: text("Docs", "Документация"),
+};
 ---
 <!doctype html>
 <html lang={locale} data-theme="light">
@@ -120,6 +135,10 @@ const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: col
       </section>
 
       <div class="route">
+        <nav class="stop stop-nav" aria-labelledby="stations-title" data-pagefind-ignore>
+          <p id="stations-title">{text("On this page", "На этой странице")}</p>
+          <ol>{order.map((stop) => <li><a href={`#${stop}-title`}>{names[stop]}</a></li>)}</ol>
+        </nav>
         <section class="stop" style={place("read")} aria-labelledby="read-title">
           <h2 id="read-title">{text("Read the signature", "Прочитайте сигнатуру")}</h2>
           <p class="stop-lead" set:html={inlineCode(text("Every named function has one, right above its `let`. It is the whole contract: what the function takes, what it needs, how it can fail and what it returns.", "Она есть у каждой именованной функции, прямо над `let`. Это весь контракт: что функция принимает, что ей нужно, как она может упасть и что возвращает."))} />
@@ -167,18 +186,14 @@ const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: col
           <RouteBend from={from("app")} to={columns.app} />
           <h2 id="app-title">{text("One app. One language. No unchecked seams.", "Одно приложение. Один язык. Проверяемые контракты между частями.")}</h2>
           <p class="stop-lead" set:html={inlineCode(text("Conduit, the RealWorld demo app, is a Go server over PostgreSQL and a React client. Both depend on one package with the API contract, so a route that does not exist is a compile error on both sides.", "Conduit, демонстрационное приложение RealWorld, — это Go-сервер на PostgreSQL и клиент на React. Оба зависят от одного пакета с контрактом API, поэтому несуществующий маршрут — ошибка компиляции с обеих сторон."))} />
-          <svg class="seam-map" viewBox="0 0 460 170" role="img" aria-label={text("One contract package, used by the Go server and the React client", "Один пакет с контрактом, его используют Go-сервер и клиент на React")}>
-            <path d="M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300" />
-            <path d="M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300" />
-            <circle class="map-station" cx="28" cy="85" r="20" />
-            <circle class="map-station" cx="300" cy="29" r="17" />
-            <circle class="map-station" cx="300" cy="141" r="17" />
-            <text x="8" y="130">contract</text>
-            <text x="328" y="27">server</text>
-            <text class="map-prose" x="328" y="47">Go, PostgreSQL</text>
-            <text x="328" y="139">client</text>
-            <text class="map-prose" x="328" y="159">{text("React, in the browser", "React, в браузере")}</text>
-          </svg>
+          <Seam
+            label={text("One contract package, used by the Go server and the React client", "Один пакет с контрактом, его используют Go-сервер и клиент на React")}
+            from="contract"
+            to={[
+              { name: "server", note: ["Go, PostgreSQL"] },
+              { name: "client", note: [text("React, in the browser", "React, в браузере")] },
+            ]}
+          />
           <div class="seams">
             <div class="sign-panel">
               <p class="sign-caption">{text("A stale column, checked against your migrations", "Проверка столбца по схеме из миграций")}</p>
