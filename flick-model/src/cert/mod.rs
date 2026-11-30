@@ -42,11 +42,12 @@ pub fn certificate(
     sig: &Sig,
 ) -> Result<String, Unsupported> {
     if subst::any(&p.term, &|term| matches!(term, Term::Overlay(..))) {
-        let expanded = spread::elaborate(p, trace)?;
-        let checked = Checker::new(&sig.decls)
+        let mut checker = Checker::new(&sig.decls);
+        let expanded = spread::elaborate(p, trace, &mut checker)?;
+        let reconstructed = checker
             .check_top_traced(&expanded.term, &expanded.scheme)
             .map_err(|error| format!("record spread elaboration: {error:?}"))?;
-        return certificate_core(name, &expanded, &checked, sig);
+        return certificate_core(name, &expanded, &reconstructed, sig);
     }
     certificate_core(name, p, trace, sig)
 }
