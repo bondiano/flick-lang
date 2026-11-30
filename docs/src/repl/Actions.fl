@@ -27,6 +27,7 @@ import Bridge exposing (
   eval_phrase,
   focus_editor,
   inspect_query,
+  scroll_transcript,
   interrupt_eval,
   mount_console_editor,
   preview_last_fix,
@@ -69,13 +70,15 @@ let boot model =
       true
     with
     | JsError _ -> false
-  if editor_ok then update model (fun cur -> { cur with editor_open = true })
+  if editor_ok then
+    update model (fun cur -> { cur with editor_open = true })
+    ignore (focus_editor ())
   try
     boot_runtime ()
     update model (fun cur -> { cur with loading = false; load_error = "" })
+    ignore (focus_editor ())
   with
-  | JsError err ->
-    update model (fun cur -> { cur with loading = false; load_error = err.message })
+  | JsError err -> update model (fun cur -> { cur with loading = false; load_error = err.message })
 
 sync_from_editor : Atom.Writable Model ->{Atom.Write} Unit
 let sync_from_editor model =
@@ -109,6 +112,7 @@ let append_cell model input output =
       live_stderr = ""
     }
   )
+  scroll_transcript ()
 
 push_history : Atom.Writable Model -> String ->{Atom.Write} Unit
 let push_history model trimmed =
@@ -149,7 +153,13 @@ let run_fix_preview model raw =
 
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
-  update model (fun cur -> { cur with running = true; live_stdout = ""; live_stderr = ""; status_note = "" })
+  update model (fun cur -> {
+    cur with
+    running = true
+    live_stdout = ""
+    live_stderr = ""
+    status_note = ""
+  })
   let output =
     try eval_phrase raw with
     | JsError err -> info_output "fault" err.message
@@ -158,16 +168,26 @@ let run_eval model raw =
 
 inspect_pair : String -> Option (String, String)
 let inspect_pair trimmed =
-  if String.starts_with ":t " trimmed then Some ("type", drop_prefix ":t " trimmed)
-  else if String.starts_with ":type " trimmed then Some ("type", drop_prefix ":type " trimmed)
-  else if String.starts_with ":k " trimmed then Some ("kind", drop_prefix ":k " trimmed)
-  else if String.starts_with ":kind " trimmed then Some ("kind", drop_prefix ":kind " trimmed)
-  else if String.starts_with ":i " trimmed then Some ("info", drop_prefix ":i " trimmed)
-  else if String.starts_with ":info " trimmed then Some ("info", drop_prefix ":info " trimmed)
-  else if trimmed == ":browse" then Some ("browse", "")
-  else if String.starts_with ":browse " trimmed then Some ("browse", drop_prefix ":browse " trimmed)
-  else if String.starts_with ":doc " trimmed then Some ("doc", drop_prefix ":doc " trimmed)
-  else None
+  if String.starts_with ":t " trimmed then
+    Some ("type", drop_prefix ":t " trimmed)
+  else if String.starts_with ":type " trimmed then
+    Some ("type", drop_prefix ":type " trimmed)
+  else if String.starts_with ":k " trimmed then
+    Some ("kind", drop_prefix ":k " trimmed)
+  else if String.starts_with ":kind " trimmed then
+    Some ("kind", drop_prefix ":kind " trimmed)
+  else if String.starts_with ":i " trimmed then
+    Some ("info", drop_prefix ":i " trimmed)
+  else if String.starts_with ":info " trimmed then
+    Some ("info", drop_prefix ":info " trimmed)
+  else if trimmed == ":browse" then
+    Some ("browse", "")
+  else if String.starts_with ":browse " trimmed then
+    Some ("browse", drop_prefix ":browse " trimmed)
+  else if String.starts_with ":doc " trimmed then
+    Some ("doc", drop_prefix ":doc " trimmed)
+  else
+    None
 
 dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
 let dispatch_command model m raw trimmed =
@@ -193,6 +213,7 @@ let submit_pending model =
   if String.trim raw != "" && not m.running && not m.loading then
     clear_pending model
     submit_input model raw
+    ignore (focus_editor ())
 
 submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let submit_input model raw =
@@ -207,12 +228,10 @@ let start_edit_cell model cell =
   update model (fun m -> { m with editing_cell = cell.id; editing_text = cell.input })
 
 cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
-let cancel_edit_cell model =
-  update model (fun m -> { m with editing_cell = -1; editing_text = "" })
+let cancel_edit_cell model = update model (fun m -> { m with editing_cell = -1; editing_text = "" })
 
 update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
-let update_edit_text model text =
-  update model (fun m -> { m with editing_text = text })
+let update_edit_text model text = update model (fun m -> { m with editing_text = text })
 
 resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
 let resubmit_edited_cell model =
@@ -289,11 +308,7 @@ let reset_session model =
     running = false
     live_stdout = ""
     live_stderr = ""
-    status_note =
-      if err != "" then
-        err
-      else
-        tr m.locale "Session reset" "Сессия сброшена"
+    status_note = if err != "" then err else tr m.locale "Session reset" "Сессия сброшена"
   })
   ignore (focus_editor ())
 

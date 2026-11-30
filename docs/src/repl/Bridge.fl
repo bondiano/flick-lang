@@ -6,6 +6,7 @@ module Bridge exposing (
   editor_text,
   set_editor_text,
   focus_editor,
+  scroll_transcript,
   take_live_streams,
   eval_phrase,
   inspect_query,
@@ -49,6 +50,10 @@ focus_editor : Unit ->{} Bool
 foreign focus_editor from "./bridge.ts" "focusEditor"
   arity 0
 
+scroll_transcript : Unit ->{} Unit
+foreign scroll_transcript from "./bridge.ts" "scrollTranscript"
+  arity 0
+
 take_live_streams : Unit ->{} { stdout : String; stderr : String }
 foreign take_live_streams from "./bridge.ts" "takeLiveStreams"
   arity 0
@@ -73,12 +78,14 @@ foreign interrupt_eval from "./bridge.ts" "interruptEval"
   arity 0
   catch JsError.from_js
 
-switch_engine : String ->{Async; JsError} {
-  backend : String
-  replayed : Int
-  restored : List String
-  lost : List String
-}
+switch_engine :
+  String ->{Async; JsError}
+  {
+    backend : String
+    replayed : Int
+    restored : List String
+    lost : List String
+  }
 foreign switch_engine from "./bridge.ts" "switchEngine"
   arity 1
   catch JsError.from_js

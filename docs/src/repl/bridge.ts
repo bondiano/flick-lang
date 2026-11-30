@@ -133,9 +133,19 @@ export const setEditorText = (text: string): void => {
   }
 };
 
+const focusWhenVisible = (attempt = 0): void => {
+  if (editorView === undefined) return;
+  if (editorView.dom.offsetParent === null && attempt < 10) {
+    requestAnimationFrame(() => focusWhenVisible(attempt + 1));
+    return;
+  }
+  editorView.requestMeasure();
+  editorView.focus();
+};
+
 export const focusEditor = (): boolean => {
   if (editorView !== undefined) {
-    editorView.focus();
+    focusWhenVisible();
     return true;
   }
   const field = document.getElementById("fr-fallback-input");
@@ -144,6 +154,15 @@ export const focusEditor = (): boolean => {
     return true;
   }
   return false;
+};
+
+export const scrollTranscript = (): void => {
+  requestAnimationFrame(() => {
+    const transcript = document.querySelector("#flick-repl .fr-transcript");
+    if (transcript instanceof HTMLElement) {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+  });
 };
 
 export const takeLiveStreams = (): { readonly stdout: string; readonly stderr: string } => {
