@@ -104,7 +104,7 @@ pub fn disassemble(prepared: &Prepared, phrase_module: &str, scope: DisasmScope)
     out
 }
 
-fn count_folded_lines(blocks: &[String]) -> usize {
+pub(super) fn count_folded_lines(blocks: &[String]) -> usize {
     if blocks.is_empty() {
         return 0;
     }
@@ -112,7 +112,7 @@ fn count_folded_lines(blocks: &[String]) -> usize {
     body_lines + blocks.len().saturating_sub(1)
 }
 
-fn collect_global_owners(prepared: &Prepared) -> BTreeMap<usize, &Name> {
+pub(super) fn collect_global_owners(prepared: &Prepared) -> BTreeMap<usize, &Name> {
     let mut owners = BTreeMap::new();
     for (g_idx, &code_idx) in prepared.globals.iter().enumerate() {
         if let Some(name) = prepared.global_names.get(g_idx) {
@@ -122,7 +122,7 @@ fn collect_global_owners(prepared: &Prepared) -> BTreeMap<usize, &Name> {
     owners
 }
 
-fn collect_phrase_codes(
+pub(super) fn collect_phrase_codes(
     prepared: &Prepared,
     phrase_module: &str,
     global_owners: &BTreeMap<usize, &Name>,
@@ -165,7 +165,7 @@ fn collect_phrase_codes(
     phrase_codes
 }
 
-const fn direct_code_ref(instr: &Instr) -> Option<usize> {
+pub(super) const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
@@ -233,7 +233,7 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
     }
 }
 
-fn format_function(
+pub(super) fn format_function(
     prepared: &Prepared,
     idx: usize,
     func: &CompiledFunction,

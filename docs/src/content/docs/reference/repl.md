@@ -269,6 +269,19 @@ limits and a browser host without filesystem or C ABI) and can switch to a live
 `rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
 plain-data `let!` transfer rules.
 
+`:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) compiles the
+phrase without committing it or evaluating effects and opens an interactive
+Tier-1 register VM inspector regardless of which execution backend is active.
+Each cell shows function frames, slot counts, native-region classifications
+(`candidate`, `loop-candidate`, `vm-only`), jump targets, opcode families,
+peephole-fusion markers, Perceus reference-counting annotations (`reuse`,
+`dup`, `drop`), and collapsible VM image pools (globals, constructor tags,
+effect operations, dictionary fields, and loop descriptors), with live toggles
+between `Debug` and `Release`, `Phrase` and `All` session functions, and the
+structured `Inspector` or CLI `Raw` text. `:doc <name>` renders `///`
+documentation comments as formatted Markdown with highlighted code blocks and
+clickable type signatures.
+
 ## Command reference
 
 The table below matches `flick repl --eval ':help'`:

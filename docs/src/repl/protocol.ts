@@ -180,10 +180,115 @@ export interface DocLink {
   readonly kind: string;
 }
 
+export interface DocSectionPayload {
+  readonly header: string;
+  readonly links: ReadonlyArray<DocLink>;
+  readonly markdown: string | null;
+}
+
 export interface InspectResult {
   readonly ok: boolean;
   readonly text?: string | undefined;
   readonly links?: ReadonlyArray<DocLink> | undefined;
+  readonly sections?: ReadonlyArray<DocSectionPayload> | undefined;
+  readonly diagnostics?: ReadonlyArray<unknown> | undefined;
+}
+
+export interface DisasmStats {
+  readonly phrase_functions: number;
+  readonly session_functions: number;
+  readonly folded_session_lines: number;
+  readonly phrase_instructions: number;
+  readonly total_instructions: number;
+  readonly max_slots: number;
+  readonly phrase_fused: number;
+  readonly total_fused: number;
+  readonly fused_compute: number;
+  readonly fused_compare_branch: number;
+  readonly fused_match: number;
+  readonly fused_tail: number;
+  readonly fused_cell: number;
+  readonly fused_other: number;
+  readonly perceus_dups: number;
+  readonly perceus_drops: number;
+  readonly perceus_reuses: number;
+  readonly candidate_functions: number;
+  readonly loop_candidate_functions: number;
+  readonly vm_only_functions: number;
+}
+
+export interface DisasmInstr {
+  readonly pc: number;
+  readonly opcode: string;
+  readonly family: string;
+  readonly operands: string;
+  readonly fused: string | null;
+  readonly loop_region: boolean;
+  readonly perceus: string | null;
+  readonly target_fn: number | null;
+  readonly jumps: ReadonlyArray<number>;
+}
+
+export interface DisasmFunction {
+  readonly index: number;
+  readonly ir_code: number;
+  readonly in_phrase: boolean;
+  readonly is_entry: boolean;
+  readonly is_root: boolean;
+  readonly symbol: string | null;
+  readonly params: ReadonlyArray<number>;
+  readonly slots: number;
+  readonly native_region: string;
+  readonly vm_only_reason: string | null;
+  readonly fused_count: number;
+  readonly jump_targets: ReadonlyArray<number>;
+  readonly instructions: ReadonlyArray<DisasmInstr>;
+}
+
+export interface DisasmGlobal {
+  readonly index: number;
+  readonly code: number;
+  readonly module: string;
+  readonly name: string;
+  readonly in_phrase: boolean;
+}
+
+export interface DisasmOp {
+  readonly index: number;
+  readonly effect: string;
+  readonly op: string;
+  readonly console_fallback: boolean;
+}
+
+export interface DisasmPools {
+  readonly globals: ReadonlyArray<DisasmGlobal>;
+  readonly tags: ReadonlyArray<string>;
+  readonly operations: ReadonlyArray<DisasmOp>;
+  readonly dictionary_fields: ReadonlyArray<string>;
+  readonly loops: ReadonlyArray<string>;
+}
+
+export interface DisasmView {
+  readonly phrase_module: string;
+  readonly entry: number;
+  readonly root: number | null;
+  readonly stats: DisasmStats;
+  readonly functions: ReadonlyArray<DisasmFunction>;
+  readonly pools: DisasmPools;
+  readonly text_phrase: string;
+  readonly text_all: string;
+}
+
+export interface BytecodeResult {
+  readonly ok: boolean;
+  readonly phrase?: string | undefined;
+  readonly release?: boolean | undefined;
+  readonly expression?: boolean | undefined;
+  readonly isTask?: boolean | undefined;
+  readonly signature?: string | null | undefined;
+  readonly signatureLinks?: ReadonlyArray<DocLink> | undefined;
+  readonly view?: DisasmView | undefined;
+  readonly message?: string | undefined;
   readonly diagnostics?: ReadonlyArray<unknown> | undefined;
 }
 
@@ -246,6 +351,11 @@ export type VmWorkerOperation =
       readonly command: "type" | "kind" | "info" | "browse" | "doc";
       readonly arg: string;
       readonly width?: number | undefined;
+    }
+  | {
+      readonly action: "bytecode";
+      readonly expr: string;
+      readonly release: boolean;
     }
   | { readonly action: "complete"; readonly input: string; readonly at: number; readonly dotted: boolean }
   | { readonly action: "hover"; readonly input: string; readonly at: number }

@@ -1,16 +1,18 @@
 // Thin TypeScript bridge connecting Flick (`Bridge.fl`) to `ReplSessionHost`
 // (`vm.worker.ts` + `js.worker.ts`) and CodeMirror (`editor.ts`).
-// All console state, cell history, folding state, `:help`, and view rendering
-// live in Flick (`docs/src/repl/*.fl`).
+// All console state, cell history, folding state, `:help`, `:bc` inspector
+// controls, and view rendering live in Flick (`docs/src/repl/*.fl`).
 
 import type { EditorView } from "@codemirror/view";
 
 import { loadHighlighting } from "../playground/highlight.ts";
+import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown-lazy.ts";
 import { buildValueDisplay, toDiagnosticViews, type DiagnosticView } from "./excerpt.ts";
-import type { DocLink, ReplBackend, ReplEvalOutcome } from "./protocol.ts";
+import type { BytecodeResult, DocLink, DocSectionPayload, ReplBackend, ReplEvalOutcome } from "./protocol.ts";
 import { ReplSessionHost } from "./session-host.ts";
 
-export { attributes } from "../widgets/dom.ts";
+export { attributes, inlineCode } from "../widgets/dom.ts";
+export { renderMarkdownUi as renderMarkdown };
 
 export interface FlickDocLink {
   readonly start: number;
@@ -19,12 +21,120 @@ export interface FlickDocLink {
   readonly tag: string;
 }
 
+export interface FlickDocSection {
+  readonly header: string;
+  readonly links: ReadonlyArray<FlickDocLink>;
+  readonly has_markdown: boolean;
+  readonly markdown: string;
+}
+
+export interface BcOperandToken {
+  readonly tok_kind: string;
+  readonly text: string;
+  readonly fn_index: number;
+}
+
+export interface BcInstrView {
+  readonly pc: number;
+  readonly pc_label: string;
+  readonly opcode: string;
+  readonly family: string;
+  readonly operands: string;
+  readonly tokens: ReadonlyArray<BcOperandToken>;
+  readonly fused: string;
+  readonly loop_region: boolean;
+  readonly perceus: string;
+  readonly target_fn: number;
+  readonly is_jump_target: boolean;
+}
+
+export interface BcFuncView {
+  readonly index: number;
+  readonly ir_code: number;
+  readonly in_phrase: boolean;
+  readonly is_entry: boolean;
+  readonly is_root: boolean;
+  readonly symbol: string;
+  readonly params_label: string;
+  readonly slots: number;
+  readonly native_region: string;
+  readonly vm_only_reason: string;
+  readonly fused_count: number;
+  readonly instructions: ReadonlyArray<BcInstrView>;
+}
+
+export interface BcGlobalView {
+  readonly index: number;
+  readonly code: number;
+  readonly module_name: string;
+  readonly name: string;
+  readonly in_phrase: boolean;
+}
+
+export interface BcOpView {
+  readonly index: number;
+  readonly effect_name: string;
+  readonly op_name: string;
+  readonly console_fallback: boolean;
+}
+
+export interface BcStatsView {
+  readonly phrase_functions: number;
+  readonly session_functions: number;
+  readonly folded_session_lines: number;
+  readonly phrase_instructions: number;
+  readonly total_instructions: number;
+  readonly max_slots: number;
+  readonly phrase_fused: number;
+  readonly total_fused: number;
+  readonly fused_compute: number;
+  readonly fused_compare_branch: number;
+  readonly fused_match: number;
+  readonly fused_tail: number;
+  readonly fused_cell: number;
+  readonly fused_other: number;
+  readonly perceus_dups: number;
+  readonly perceus_drops: number;
+  readonly perceus_reuses: number;
+  readonly candidate_functions: number;
+  readonly loop_candidate_functions: number;
+  readonly vm_only_functions: number;
+}
+
+export interface BcView {
+  readonly phrase: string;
+  readonly phrase_module: string;
+  readonly release: boolean;
+  readonly bc_scope: string;
+  readonly view_mode: string;
+  readonly copied: boolean;
+  readonly focused_fn: number;
+  readonly expression: boolean;
+  readonly is_task: boolean;
+  readonly signature: string;
+  readonly signature_links: ReadonlyArray<FlickDocLink>;
+  readonly entry: number;
+  readonly root: number;
+  readonly stats: BcStatsView;
+  readonly functions: ReadonlyArray<BcFuncView>;
+  readonly globals: ReadonlyArray<BcGlobalView>;
+  readonly tags: ReadonlyArray<string>;
+  readonly operations: ReadonlyArray<BcOpView>;
+  readonly dictionary_fields: ReadonlyArray<string>;
+  readonly loops: ReadonlyArray<string>;
+  readonly pools_open: boolean;
+  readonly text_phrase: string;
+  readonly text_all: string;
+}
+
 export interface CellOutputRecord {
   readonly tag: string;
   readonly formatted: string;
   readonly value_text: string;
   readonly display_type: string;
   readonly type_links: ReadonlyArray<FlickDocLink>;
+  readonly doc_sections: ReadonlyArray<FlickDocSection>;
+  readonly bytecode: BcView;
   readonly foldable: boolean;
   readonly fold_summary: string;
   readonly fold_full: string;
@@ -38,6 +148,166 @@ export interface CellOutputRecord {
 
 const mapDocLinks = (links: ReadonlyArray<DocLink>): ReadonlyArray<FlickDocLink> =>
   links.map((l) => ({ start: l.from, end: l.to, target: l.target, tag: l.kind }));
+
+const mapDocSections = (sections: ReadonlyArray<DocSectionPayload>): ReadonlyArray<FlickDocSection> =>
+  sections.map((s) => ({
+    header: s.header,
+    links: mapDocLinks(s.links),
+    has_markdown: s.markdown !== null && s.markdown.trim().length > 0,
+    markdown: s.markdown ?? "",
+  }));
+
+const OPERAND_RE =
+  /"(?:\\.|[^"\\])*"|<[^>]+>|->\s*\d{4,}|\b(?:else|default)\s*(?:->\s*)?\d{4,}|\bcell\[r\d+\]|\br\d+\b|\bf(\d+)\b|\b(?:g\d+|op#\d+|loop#\d+|[A-Z][A-Za-z0-9_.]*#\d+)\b|-?\b\d+(?:\.\d+)?\b/g;
+
+export const tokenizeOperands = (operands: string): ReadonlyArray<BcOperandToken> => {
+  if (operands.length === 0) return [];
+  const tokens: Array<BcOperandToken> = [];
+  let cursor = 0;
+  for (const match of operands.matchAll(OPERAND_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) {
+      tokens.push({ tok_kind: "plain", text: operands.slice(cursor, idx), fn_index: -1 });
+    }
+    const raw = match[0];
+    const fnGroup = match[1];
+    let tokKind = "plain";
+    let fnIndex = -1;
+    if (raw.startsWith('"')) tokKind = "str";
+    else if (raw.startsWith("<")) tokKind = "sym";
+    else if (raw.startsWith("->") || raw.startsWith("else") || raw.startsWith("default")) tokKind = "jump";
+    else if (fnGroup !== undefined) {
+      tokKind = "fn";
+      fnIndex = Number(fnGroup);
+    } else if (raw.startsWith("r") || raw.startsWith("cell[")) tokKind = "reg";
+    else if (/^(?:g\d+|op#\d+|loop#\d+|[A-Z])/.test(raw)) tokKind = "tag";
+    else tokKind = "num";
+    tokens.push({ tok_kind: tokKind, text: raw, fn_index: fnIndex });
+    cursor = idx + raw.length;
+  }
+  if (cursor < operands.length) {
+    tokens.push({ tok_kind: "plain", text: operands.slice(cursor), fn_index: -1 });
+  }
+  return tokens;
+};
+
+const EMPTY_STATS: BcStatsView = {
+  phrase_functions: 0,
+  session_functions: 0,
+  folded_session_lines: 0,
+  phrase_instructions: 0,
+  total_instructions: 0,
+  max_slots: 0,
+  phrase_fused: 0,
+  total_fused: 0,
+  fused_compute: 0,
+  fused_compare_branch: 0,
+  fused_match: 0,
+  fused_tail: 0,
+  fused_cell: 0,
+  fused_other: 0,
+  perceus_dups: 0,
+  perceus_drops: 0,
+  perceus_reuses: 0,
+  candidate_functions: 0,
+  loop_candidate_functions: 0,
+  vm_only_functions: 0,
+};
+
+const EMPTY_BYTECODE: BcView = {
+  phrase: "",
+  phrase_module: "",
+  release: false,
+  bc_scope: "phrase",
+  view_mode: "inspector",
+  copied: false,
+  focused_fn: -1,
+  expression: false,
+  is_task: false,
+  signature: "",
+  signature_links: [],
+  entry: 0,
+  root: -1,
+  stats: EMPTY_STATS,
+  functions: [],
+  globals: [],
+  tags: [],
+  operations: [],
+  dictionary_fields: [],
+  loops: [],
+  pools_open: false,
+  text_phrase: "",
+  text_all: "",
+};
+
+const mapBytecodeResult = (res: BytecodeResult, bcScope: string): BcView => {
+  const view = res.view;
+  if (view === undefined) return EMPTY_BYTECODE;
+  return {
+    phrase: res.phrase ?? "",
+    phrase_module: view.phrase_module,
+    release: res.release ?? false,
+    bc_scope: bcScope,
+    view_mode: "inspector",
+    copied: false,
+    focused_fn: -1,
+    expression: res.expression ?? false,
+    is_task: res.isTask ?? false,
+    signature: res.signature ?? "",
+    signature_links: mapDocLinks(res.signatureLinks ?? []),
+    entry: view.entry,
+    root: view.root ?? -1,
+    stats: view.stats,
+    functions: view.functions.map((fn) => {
+      const jumpSet = new Set(fn.jump_targets);
+      return {
+        index: fn.index,
+        ir_code: fn.ir_code,
+        in_phrase: fn.in_phrase,
+        is_entry: fn.is_entry,
+        is_root: fn.is_root,
+        symbol: fn.symbol ?? "",
+        params_label: fn.params.map((r) => `r${r}`).join(", "),
+        slots: fn.slots,
+        native_region: fn.native_region,
+        vm_only_reason: fn.vm_only_reason ?? "",
+        fused_count: fn.fused_count,
+        instructions: fn.instructions.map((ins) => ({
+          pc: ins.pc,
+          pc_label: String(ins.pc).padStart(4, "0"),
+          opcode: ins.opcode,
+          family: ins.family,
+          operands: ins.operands,
+          tokens: tokenizeOperands(ins.operands),
+          fused: ins.fused ?? "",
+          loop_region: ins.loop_region,
+          perceus: ins.perceus ?? "",
+          target_fn: ins.target_fn ?? -1,
+          is_jump_target: jumpSet.has(ins.pc),
+        })),
+      };
+    }),
+    globals: view.pools.globals.map((g) => ({
+      index: g.index,
+      code: g.code,
+      module_name: g.module,
+      name: g.name,
+      in_phrase: g.in_phrase,
+    })),
+    tags: view.pools.tags,
+    operations: view.pools.operations.map((op) => ({
+      index: op.index,
+      effect_name: op.effect,
+      op_name: op.op,
+      console_fallback: op.console_fallback,
+    })),
+    dictionary_fields: view.pools.dictionary_fields,
+    loops: view.pools.loops,
+    pools_open: false,
+    text_phrase: view.text_phrase,
+    text_all: view.text_all,
+  };
+};
 
 interface RawFixPlan {
   readonly rewritten?: string | null | undefined;
@@ -76,6 +346,8 @@ const emptyOutput = (overrides: Partial<CellOutputRecord>): CellOutputRecord => 
   value_text: "",
   display_type: "",
   type_links: [],
+  doc_sections: [],
+  bytecode: EMPTY_BYTECODE,
   foldable: false,
   fold_summary: "",
   fold_full: "",
@@ -99,11 +371,12 @@ export const bootRuntime = async (): Promise<void> => {
   await getHost().ready();
 };
 
-/** Loads CodeMirror + highlighter and mounts into `#fr-cm`. */
+/** Loads CodeMirror + highlighter + Markdown renderer and mounts into `#fr-cm`. */
 export const mountConsoleEditor = async (initialText: string, label: string): Promise<void> => {
   const [loaded] = await Promise.all([
     import("./editor.ts"),
     loadHighlighting().catch(() => undefined),
+    ensureMarkdownRenderer().catch(() => undefined),
   ]);
   editorMod = loaded;
   const parent = document.getElementById("fr-cm");
@@ -163,6 +436,25 @@ export const scrollTranscript = (): void => {
       transcript.scrollTop = transcript.scrollHeight;
     }
   });
+};
+
+export const scrollToElement = (id: string): void => {
+  requestAnimationFrame(() => {
+    const target = document.getElementById(id);
+    if (target instanceof HTMLElement) {
+      const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "nearest" });
+    }
+  });
+};
+
+export const copyText = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export const takeLiveStreams = (): { readonly stdout: string; readonly stderr: string } => {
@@ -267,17 +559,48 @@ export const evalPhrase = async (input: string): Promise<CellOutputRecord> => {
 
 export const inspectQuery = async (command: string, arg: string): Promise<CellOutputRecord> => {
   const cmd = command as "type" | "kind" | "info" | "browse" | "doc";
+  if (cmd === "doc") {
+    await ensureMarkdownRenderer().catch(() => undefined);
+  }
   const res = await getHost().inspect(cmd, arg, 80);
   if (res.ok) {
+    const sections = res.sections !== undefined ? mapDocSections(res.sections) : [];
     return emptyOutput({
-      tag: "inspect",
+      tag: cmd === "doc" && sections.length > 0 ? "doc" : "inspect",
       formatted: res.text ?? "",
       type_links: mapDocLinks(res.links ?? []),
+      doc_sections: sections,
     });
   }
   return emptyOutput({
     tag: "diagnostics",
     diagnostics: toDiagnosticViews(arg, res.diagnostics ?? []),
+  });
+};
+
+export const bytecodeQuery = async (
+  expr: string,
+  release: boolean,
+  initialScope: string,
+): Promise<CellOutputRecord> => {
+  const res = await getHost().bytecode(expr, release);
+  if (res.ok && res.view !== undefined) {
+    const bc = mapBytecodeResult(res, initialScope);
+    return emptyOutput({
+      tag: "bytecode",
+      formatted: initialScope === "all" ? bc.text_all : bc.text_phrase,
+      bytecode: bc,
+    });
+  }
+  if (res.diagnostics !== undefined && res.diagnostics.length > 0) {
+    return emptyOutput({
+      tag: "diagnostics",
+      diagnostics: toDiagnosticViews(expr, res.diagnostics),
+    });
+  }
+  return emptyOutput({
+    tag: "fault",
+    message: res.message ?? "Bytecode disassembly failed.",
   });
 };
 

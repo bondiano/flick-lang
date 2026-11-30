@@ -2,7 +2,11 @@
 //! pending-phrase IDE queries (`complete`, `hover`, `signature_help`,
 //! `semantic_tokens`) on [`ReplSession`].
 
-use flick_core::repl::{PrintOptions, PrintableValue, REPL_TOKEN_TYPES, format_value_with_type};
+use flick_core::ir::memory::Name as MemoryName;
+use flick_core::repl::{
+    PrintOptions, PrintableValue, REPL_TOKEN_TYPES, format_doc_sections, format_value_with_type,
+    lower_compilation,
+};
 use flick_core::types::show_signature;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +15,7 @@ use wasm_bindgen::prelude::*;
 use crate::utf16::{byte_offset, utf16_offset};
 
 use super::ReplSession;
-use super::compile::fix_plan_json;
+use super::compile::{doc_links_json, encode_memory_ir_cbor_b64, fix_plan_json, memory_name_json};
 
 #[wasm_bindgen]
 impl ReplSession {
@@ -51,17 +55,100 @@ impl ReplSession {
         }
     }
 
-    /// `:doc <name>` — returns `{ "ok": true, "text", "links" }` with text
-    /// byte-identical to `flick repl --color never`, or `{ "ok": false, "diagnostics" }`.
+    /// `:doc <name>` — returns `{ "ok": true, "text", "links", "sections" }`
+    /// with `text` byte-identical to `flick repl --color never` and structured
+    /// Markdown `sections` for rich web rendering, or `{ "ok": false, "diagnostics" }`.
     pub fn doc_of(&mut self, name: &str, width: Option<u32>) -> String {
         let mut options = PrintOptions::plain();
         if let Some(cols) = width {
             options = options.with_width(cols as usize);
         }
-        match self.session.doc_of(name, &options) {
-            Ok(text) => self.inspect_ok(&text),
+        match self.session.doc_sections(name) {
+            Ok(sections) => {
+                let text = format_doc_sections(&sections, &options);
+                let links = doc_links_json(&text, &self.session.doc_links_for(&text));
+                let sections_json: Vec<Value> = sections
+                    .into_iter()
+                    .map(|section| {
+                        let header_links = doc_links_json(
+                            &section.header,
+                            &self.session.doc_links_for(&section.header),
+                        );
+                        json!({
+                            "header": section.header,
+                            "links": header_links,
+                            "markdown": section.markdown,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "ok": true,
+                    "text": text,
+                    "links": links,
+                    "sections": sections_json,
+                })
+                .to_string()
+            }
             Err(diagnostics) => self.inspect_error(&diagnostics),
         }
+    }
+
+    /// Non-committing `:bc` compilation: checks and lowers `expr` against the
+    /// live session under the `vm` target without mutating session state.
+    pub fn compile_bytecode_view(&mut self, expr: &str, release: bool) -> String {
+        let checked = match self.session.check_view(expr, None) {
+            Ok(checked) => checked,
+            Err(diagnostics) => return self.inspect_error(&diagnostics),
+        };
+        let Some(last_name) = checked.entry_names.last() else {
+            return json!({
+                "ok": false,
+                "message": "phrase defines no value binding to disassemble",
+            })
+            .to_string();
+        };
+        let entries: Vec<MemoryName> = checked
+            .entry_names
+            .iter()
+            .map(|name| MemoryName::new(&checked.module, name))
+            .collect();
+        let entry = MemoryName::new(&checked.module, last_name);
+        let lowered = match lower_compilation(&checked.compilation, &entries, release) {
+            Ok(lowered) => lowered,
+            Err(err) => {
+                return json!({
+                    "ok": false,
+                    "message": err,
+                })
+                .to_string();
+            }
+        };
+        let cbor_b64 = match encode_memory_ir_cbor_b64(&lowered.program) {
+            Ok(encoded) => encoded,
+            Err(err) => {
+                return json!({
+                    "ok": false,
+                    "message": err,
+                })
+                .to_string();
+            }
+        };
+        let sig_links = checked.signature.as_deref().map_or_else(
+            || Value::Array(Vec::new()),
+            |sig| doc_links_json(sig, &self.session.doc_links_for(sig)),
+        );
+        json!({
+            "ok": true,
+            "module": checked.module,
+            "expression": checked.expression,
+            "is_task": checked.is_task,
+            "signature": checked.signature,
+            "signature_links": sig_links,
+            "entry": memory_name_json(&entry),
+            "root": lowered.root.as_ref().map(memory_name_json),
+            "memory_ir_cbor_b64": cbor_b64,
+        })
+        .to_string()
     }
 
     /// Returns the `:fix` plan for the most recent failed phrase as JSON, or

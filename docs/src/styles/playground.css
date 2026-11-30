@@ -429,23 +429,40 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-diagnostic-at { margin-left: 0.75rem; color: var(--sl-color-gray-3); }
 .fp .fp-explain { min-height: 1.75rem; margin-left: 0.75rem; padding: 0.125rem 0.5rem; border-color: var(--fp-rule); font-size: 0.8125rem; }
 .fp .fp-explanation {
+  --fp-surface: var(--sl-color-bg-inline-code);
   max-width: 80ch;
-  max-height: 20rem;
+  max-height: 22rem;
   margin-top: 0.75rem;
   padding: 0.75rem 1rem;
   overflow: auto;
   border: 1px solid var(--fp-rule);
-  background: var(--fp-surface);
+  background: color-mix(in srgb, var(--sl-color-gray-6) 45%, var(--sl-color-bg));
+  font-family: var(--sl-font);
   font-size: 0.8125rem;
-  white-space: pre-wrap;
+  line-height: 1.55;
+  color: var(--sl-color-text);
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-/* a message quotes code in backticks, which Overpass draws as accents */
-.fp-diagnostics li p {
+.fp .fp-explanation .fp-hover pre {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--fp-rule);
+  background: var(--sl-color-bg);
+  font-size: 0.8rem;
+}
+/* Diagnostic messages render backticked identifiers as semantic `<code>` spans. */
+.fp-diagnostics > ul > li > p {
   margin-top: 0.375rem;
-  font-family: var(--__sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.8125rem;
+  color: var(--sl-color-white);
   overflow-wrap: anywhere;
+}
+.fp-diagnostics > ul > li > p code {
+  padding: 0.08em 0.28em;
+  background: var(--sl-color-bg-inline-code);
+  color: var(--sl-color-white);
+  font-family: var(--__sl-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.94em;
 }
 .fp-recovery, .fp-notice { padding: 1rem 1.25rem; border-bottom: 1px solid var(--fp-rule); background: var(--sl-color-bg); }
 .fp-recovery .fp-notice { padding: 0; border: 0; }

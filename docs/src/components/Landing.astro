@@ -197,11 +197,11 @@ const names: Record<Stop, string> = {
           <div class="seams">
             <div class="sign-panel">
               <p class="sign-caption">{text("A stale column, checked against your migrations", "Проверка столбца по схеме из миграций")}</p>
-              <p><span class="sign-fails">std/Q001</span> `Users` has no column `nmae`</p>
+              <p><span class="sign-fails">std/Q001</span> <code>Users</code> has no column <code>nmae</code></p>
             </div>
             <div class="sign-panel">
               <p class="sign-caption">{text("A path that disagrees with its parameters", "Несоответствие параметров шаблону пути")}</p>
-              <p><span class="sign-fails">FLICK-C001</span> `PathParams "/items/:id/:rev" &#123; id : String &#125;` does not hold</p>
+              <p><span class="sign-fails">FLICK-C001</span> <code>PathParams "/items/:id/:rev" &#123; id : String &#125;</code> does not hold</p>
             </div>
           </div>
           <p class="stop-text" set:html={inlineCode(text("`sql` blocks are checked against the migrations in your project, not against a live database. `ui` runs only on JavaScript, and when part of the standard library does not compile to Go yet, the build says so with `FLICK-P012`, never at run time.", "Блоки `sql` сверяются с миграциями проекта, а не с живой базой. `ui` работает только на JavaScript, а если используемая часть стандартной библиотеки ещё не поддерживает Go, компилятор сообщает об этом кодом `FLICK-P012` при сборке, а не во время работы программы."))} />
@@ -233,8 +233,8 @@ const names: Record<Stop, string> = {
           <p class="stop-text" set:html={inlineCode(text("Mistakes are compile errors with codes. `flick explain FLICK-E002` explains one, and `--diagnostics json` gives tools one event per line. The source stays about as long as the same app in Go and React: 29,979 tokens against 29,778 by GPT's tokenizer on 2026-11-18, for this one app. `node tools/tokens/index.mjs` repeats the count.", "Нарушения контракта выявляются при компиляции. `flick explain FLICK-E002` объясняет сообщение об ошибке, а `--diagnostics json` выводит диагностические события для инструментов, по одному на строку. Исходник остаётся примерно такой же длины, как то же приложение на Go и React: 29 979 токенов против 29 778 по токенизатору GPT на 18.11.2026 для этого одного приложения. `node tools/tokens/index.mjs` повторяет подсчёт."))} />
             </div>
             <div class="sign-panel sign-output">
-              <p><span class="sign-fails">error[FLICK-E002]</span>: the signature of `load_view` does not allow service `Log`, which its body needs</p>
-              <p class="sign-help">help: add service `Log` to the signature of `load_view`</p>
+              <p><span class="sign-fails">error[FLICK-E002]</span>: the signature of <code>load_view</code> does not allow service <code>Log</code>, which its body needs</p>
+              <p class="sign-help">help: add service <code>Log</code> to the signature of <code>load_view</code></p>
               <p>load_view : UserId -&gt;&#123;<span class="sign-log">Log</span>, <span class="sign-users">Users</span>; <span class="sign-fails">NotFound</span>&#125; <span class="sign-returns">UserView</span></p>
             </div>
           </div>

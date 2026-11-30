@@ -1,5 +1,7 @@
 module Bridge exposing (
   attributes,
+  inline_code,
+  render_markdown,
   configuration,
   boot_runtime,
   mount_console_editor,
@@ -7,9 +9,12 @@ module Bridge exposing (
   set_editor_text,
   focus_editor,
   scroll_transcript,
+  scroll_to_element,
+  copy_text,
   take_live_streams,
   eval_phrase,
   inspect_query,
+  bytecode_query,
   preview_last_fix,
   interrupt_eval,
   switch_engine,
@@ -22,6 +27,15 @@ import State exposing (CellOutput, Configuration)
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./bridge.ts" "attributes"
   arity 2
+  retention call
+
+inline_code : String -> String -> Ui
+foreign pure inline_code from "./bridge.ts" "inlineCode"
+  arity 2
+
+render_markdown : String -> Ui^c
+foreign pure render_markdown from "./bridge.ts" "renderMarkdown"
+  arity 1
   retention call
 
 configuration : Unit ->{} Configuration
@@ -54,6 +68,15 @@ scroll_transcript : Unit ->{} Unit
 foreign scroll_transcript from "./bridge.ts" "scrollTranscript"
   arity 0
 
+scroll_to_element : String ->{} Unit
+foreign scroll_to_element from "./bridge.ts" "scrollToElement"
+  arity 1
+
+copy_text : String ->{Async; JsError} Bool
+foreign copy_text from "./bridge.ts" "copyText"
+  arity 1
+  catch JsError.from_js
+
 take_live_streams : Unit ->{} { stdout : String; stderr : String }
 foreign take_live_streams from "./bridge.ts" "takeLiveStreams"
   arity 0
@@ -66,6 +89,11 @@ foreign eval_phrase from "./bridge.ts" "evalPhrase"
 inspect_query : String -> String ->{Async; JsError} CellOutput
 foreign inspect_query from "./bridge.ts" "inspectQuery"
   arity 2
+  catch JsError.from_js
+
+bytecode_query : String -> Bool -> String ->{Async; JsError} CellOutput
+foreign bytecode_query from "./bridge.ts" "bytecodeQuery"
+  arity 3
   catch JsError.from_js
 
 preview_last_fix : Unit ->{Async; JsError} CellOutput
