@@ -59,14 +59,14 @@ fn class_rename_refuses_capture_by_a_named_scope_owner() {
 
 #[test]
 fn class_rename_refuses_type_recovery_that_skips_a_method_use() {
-    let user = "module App.Use exposing (..)\nimport App.Named exposing (describe)\nlet broken = { ...{}; missing = describe 1 }\n";
+    let user = "module App.Use exposing (..)\nimport App.Named exposing (describe)\nlet broken = if true then { missing = describe 1 } else {}\n";
     let f = fixture_of(&[("src/App/Named.fl", NAMED), ("src/App/Use.fl", user)]);
     assert!(
         f.ide()
             .analysis
             .diagnostics
             .iter()
-            .any(|d| d.code == codes::T003)
+            .any(|d| d.code == codes::T074)
     );
     assert!(!f.ide().analysis.module("App.Use").expect("use module").typing.names.values()
         .any(|r| matches!(r, Ref::Method { module, name } if module == "App.Named" && name == "describe")),

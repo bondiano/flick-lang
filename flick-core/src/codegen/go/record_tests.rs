@@ -81,11 +81,20 @@ let main () =
     );
     // Reversed literal preserves source order (`f1` before `f0`) on the same struct type.
     assert!(go.contains("{f1: l_y, f0: l_x}"), "{go}");
-    // Update copies on stack and assigns `.f0` directly.
+    // Spread evaluates the replacement once and constructs a by-value result.
     assert!(
-        go.contains("t1.f0 = flickrt.AddFloat(l_p.f0, float64(1e0))"),
+        go.lines().any(|line| {
+            line.starts_with("func F_App__bump(fb *flickrt.Fiber, l_p R_x_y_")
+                && line.contains(") R_x_y_")
+        }),
         "{go}"
     );
+    assert_eq!(
+        go.matches("flickrt.AddFloat(l_p.f0, float64(1e0))").count(),
+        1,
+        "{go}"
+    );
+    assert!(go.contains("{f0: t1.f0, f1: l_p.f1}"), "{go}");
     // Destructured record parameter stays typed by value.
     assert!(
         go.contains("func F_App__dot(fb *flickrt.Fiber, t") && go.contains("var l_x float64 = t"),
@@ -96,6 +105,7 @@ let main () =
     assert!(!go.contains("flickrt.Field("), "{go}");
     assert!(!go.contains("flickrt.Shaped("), "{go}");
     assert!(!go.contains("flickrt.With("), "{go}");
+    assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
 }
 
 #[test]
