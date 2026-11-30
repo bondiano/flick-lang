@@ -71,6 +71,20 @@ const from = (stop: Stop) => columns[order[Math.max(0, order.indexOf(stop) - 1)]
 const bendHeight = (stop: Stop) => columns[stop] === from(stop) ? 0 : Math.abs(columns[stop] - from(stop)) * 120 + 32;
 const place = (stop: Stop) => `--shift: ${columns[stop]}; --bend: ${bendHeight(stop)}`;
 const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: columns[stop] });
+// Short names of the stations, for the list under the hero: on a phone the page is some 20 screens long.
+const names: Record<Stop, string> = {
+  read: text("Signature", "Сигнатура"),
+  three: text("Three signatures", "Три сигнатуры"),
+  language: text("Language", "Язык"),
+  app: text("Whole app", "Приложение целиком"),
+  plugins: text("Plugins", "Плагины"),
+  targets: text("Backends", "Бэкенды"),
+  host: text("Host libraries", "Библиотеки хоста"),
+  unread: text("Code review", "Чужой код"),
+  contracts: text("Contracts", "Контракты"),
+  proved: text("Proofs", "Доказательства"),
+  depot: text("Docs", "Документация"),
+};
 ---
 <!doctype html>
 <html lang={locale} data-theme="light">
@@ -121,6 +135,10 @@ const station = (stop: Stop) => ({ style: place(stop), from: from(stop), to: col
       </section>
 
       <div class="route">
+        <nav class="stop stop-nav" aria-labelledby="stations-title" data-pagefind-ignore>
+          <p id="stations-title">{text("On this page", "На этой странице")}</p>
+          <ol>{order.map((stop) => <li><a href={`#${stop}-title`}>{names[stop]}</a></li>)}</ol>
+        </nav>
         <section class="stop" style={place("read")} aria-labelledby="read-title">
           <h2 id="read-title">{text("Read the signature", "Прочитайте сигнатуру")}</h2>
           <p class="stop-lead" set:html={inlineCode(text("Every named function has one, right above its `let`. It is the whole contract: what the function takes, what it needs, how it can fail and what it returns.", "Она есть у каждой именованной функции, прямо над `let`. Это весь контракт: что функция принимает, что ей нужно, как она может упасть и что возвращает."))} />
