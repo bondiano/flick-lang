@@ -9,6 +9,7 @@ use flick_pretty::docvec;
 
 use super::Gen;
 use super::decide::ArmOut;
+use super::go_type::unfold_head;
 use super::layout::{Code, StmtItem, block, call, if_else, single, statement};
 use flick_ir::{Expr, ExprKind, IrType, Lang, Lit, Pat};
 
@@ -156,9 +157,20 @@ impl<'a> Gen<'a> {
 
     /// Whether `e` is known to be a `List`, by its type.
     fn is_list(&self, e: &Expr) -> bool {
+        let Some(ty) = e.ty.as_deref() else {
+            return false;
+        };
+        if let Some(decls) = self.decls
+            && let Ok(unfolded) = unfold_head(decls, ty)
+        {
+            return matches!(
+                &*unfolded,
+                IrType::Named { module, name, .. } if self.input.lang.is(Lang::List, module, name)
+            );
+        }
         matches!(
-            e.ty.as_deref(),
-            Some(IrType::Named { module, name, .. }) if self.input.lang.is(Lang::List, module, name)
+            ty,
+            IrType::Named { module, name, .. } if self.input.lang.is(Lang::List, module, name)
         )
     }
 

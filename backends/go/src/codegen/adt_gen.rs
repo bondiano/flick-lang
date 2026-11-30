@@ -9,7 +9,7 @@ use flick_pretty::{Document, docvec};
 
 use super::Gen;
 use super::adt::{AdtField, AdtOps, AdtShape, AdtSlot, AdtVariant, struct_size_align};
-use super::go_type::{GoType, TypeDecls, Typed, Want};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, Typed, Want, unfold_head};
 use super::layout::{Code, list};
 
 /// Maximum number of constructors supported by a `uint8` discriminant.
@@ -133,17 +133,29 @@ fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bo
 }
 
 /// Whether `ty` is ground and agreement-invariant as a concrete ADT type argument.
-fn is_concrete_arg(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool {
-    match ty {
+fn is_concrete_arg(lang: &Known, decls: &TypeDecls, ty: &IrType, depth: usize) -> bool {
+    if depth > MAX_LAYOUT_DEPTH {
+        return false;
+    }
+    let Ok(unfolded) = unfold_head(decls, ty) else {
+        return false;
+    };
+    match &*unfolded {
         IrType::Var(_) | IrType::App { .. } | IrType::Exists { .. } | IrType::Forall { .. } => {
             false
         }
         IrType::Fun { param, result, .. } => {
-            is_concrete_arg(lang, decls, param) && is_concrete_arg(lang, decls, result)
+            is_concrete_arg(lang, decls, param, depth + 1)
+                && is_concrete_arg(lang, decls, result, depth + 1)
         }
-        IrType::Tuple(items) => items.iter().all(|t| is_concrete_arg(lang, decls, t)),
+        IrType::Tuple(items) => items
+            .iter()
+            .all(|t| is_concrete_arg(lang, decls, t, depth + 1)),
         IrType::Record { fields, tail } => {
-            tail.is_none() && fields.iter().all(|(_, t)| is_concrete_arg(lang, decls, t))
+            tail.is_none()
+                && fields
+                    .iter()
+                    .all(|(_, t)| is_concrete_arg(lang, decls, t, depth + 1))
         }
         IrType::Named { module, name, args } => {
             if lang.is(Lang::Errors, module, name)
@@ -152,13 +164,8 @@ fn is_concrete_arg(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool {
             {
                 return false;
             }
-            if decls
-                .get(&(module.clone(), name.clone()))
-                .is_some_and(|info| info.decl.alias.is_some())
-            {
-                return false;
-            }
-            args.iter().all(|a| is_concrete_arg(lang, decls, a))
+            args.iter()
+                .all(|a| is_concrete_arg(lang, decls, a, depth + 1))
         }
     }
 }
@@ -196,7 +203,10 @@ impl AdtShape {
     /// Whether `ty` names a parameterized eligible ADT template that could
     /// instantiate to a by-value `AdtShape` under some type substitution.
     pub(super) fn could_be_adt_under_subst(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool {
-        let IrType::Named { module, name, .. } = ty else {
+        let Ok(unfolded) = unfold_head(decls, ty) else {
+            return true;
+        };
+        let IrType::Named { module, name, .. } = &*unfolded else {
             return false;
         };
         let Some((decl, _, _)) = check_template(lang, decls, module, name) else {
@@ -211,14 +221,30 @@ impl AdtShape {
     /// is concrete and agreement-invariant, so `of(σ(T)) == of(T)` whenever
     /// `of(T)` is `Some`.
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<AdtShape> {
-        let IrType::Named { module, name, args } = ty? else {
+        Self::of_depth(lang, decls, ty, 0)
+    }
+
+    pub(super) fn of_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+    ) -> Option<AdtShape> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };
         let (decl, package, is_result) = check_template(lang, decls, module, name)?;
         if args.len() != decl.params.len() {
             return None;
         }
-        if !args.iter().all(|a| is_concrete_arg(lang, decls, a)) {
+        if !args
+            .iter()
+            .all(|a| is_concrete_arg(lang, decls, a, depth + 1))
+        {
             return None;
         }
 
@@ -240,7 +266,7 @@ impl AdtShape {
                 } else {
                     fty.substitute(&subst, &mut interner)
                 };
-                field_slots.push(AdtSlot::of(lang, decls, &resolved)?);
+                field_slots.push(AdtSlot::of_depth(lang, decls, &resolved, depth + 1)?);
             }
             let tag = variant_tag(lang, module, name, &ctor.name, package, is_result);
             raw_variants.push((ctor.name.clone(), tag, field_slots));

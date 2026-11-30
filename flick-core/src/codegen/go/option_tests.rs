@@ -474,26 +474,36 @@ let main () =
 "#;
 
 #[test]
-fn opaque_alias_errors_and_service_impl_options_stay_erased() {
+fn opaque_alias_options_unfold_while_errors_and_service_impl_stay_erased() {
     let out = build(ALIAS_AND_ERRORS_SRC);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let go = file(&out.files, "m_App.go");
 
-    // Opaque aliases, Errors, and ServiceImpl stay erased `flickrt.Value`.
-    for name in [
-        "read_uid",
-        "read_id_poly",
-        "read_id_int",
-        "read_maybe",
-        "read_stream",
-        "read_err",
-        "read_svc",
-    ] {
+    let sig_line = |name: &str| -> &str {
         let sig = format!("func F_App__{name}(fb *flickrt.Fiber, ");
         let start = go
             .find(&sig)
             .unwrap_or_else(|| panic!("missing {sig}\n{go}"));
-        let line = &go[start..go[start..].find('\n').unwrap_or(go.len() - start) + start];
+        &go[start..go[start..].find('\n').unwrap_or(go.len() - start) + start]
+    };
+
+    // Concrete opaque aliases unfold to their underlying `Option` Go layout.
+    for (name, expected) in [
+        ("read_uid", "flickrt.Opt[string]) string"),
+        ("read_id_int", "flickrt.Opt[int32]) int32"),
+        ("read_maybe", "flickrt.Opt[flickrt.Opt[int32]]) int32"),
+        ("read_stream", "flickrt.Opt[flickrt.OptRef]) float64"),
+    ] {
+        let line = sig_line(name);
+        assert!(
+            line.contains(expected),
+            "expected `{expected}` for `{name}`, got: {line}"
+        );
+    }
+
+    // Polymorphic aliases, `Errors`, and `ServiceImpl` stay erased `flickrt.Value`.
+    for name in ["read_id_poly", "read_err", "read_svc"] {
+        let line = sig_line(name);
         assert!(
             line.contains("flickrt.Value)"),
             "expected erased Option parameter for `{name}`, got: {line}"

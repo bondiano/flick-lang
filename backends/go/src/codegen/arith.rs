@@ -8,7 +8,7 @@ use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::Gen;
 use super::adt::AdtShape;
-use super::go_type::{GoType, OptRepr, Typed};
+use super::go_type::{GoType, OptRepr, TypeDecls, Typed, unfold_head};
 use super::layout::{block, call, statement};
 use super::record::RecordShape;
 use flick_backend_support::Known;
@@ -146,6 +146,12 @@ impl Native {
         .find(|&(item, _)| lang.is(item, module, name))
         .map(|(_, native)| native)
     }
+
+    /// Like [`Native::of`], unfolding `opaque type alias` declarations first.
+    pub(super) fn of_decls(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<Native> {
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        Self::of(lang, Some(&unfolded))
+    }
 }
 
 fn arith_name(arith: Arith) -> &'static str {
@@ -200,7 +206,10 @@ impl<'a> Gen<'a> {
     fn compared_scalar(&self, lhs: &Expr, rhs: &Expr) -> Option<Native> {
         let known = |e: &Expr| match self.predict_go_type(e, &[]) {
             Some(GoType::Scalar(n)) => Some(n),
-            _ => Native::of(self.input.lang, e.ty.as_deref()),
+            _ => match self.decls {
+                Some(decls) => Native::of_decls(self.input.lang, decls, e.ty.as_deref()),
+                None => Native::of(self.input.lang, e.ty.as_deref()),
+            },
         };
         known(lhs).filter(|&n| known(rhs) == Some(n))
     }
