@@ -248,21 +248,13 @@ fn reads(root: Expr, labels: &[String], ty: Option<TypeRef>) -> Expr {
     let (last, path) = labels.split_last().expect("a projection reads a field");
     let mut value = root;
     for label in path {
-        let field_ty = field(value.ty.as_ref(), label);
-        let kind = ExprKind::Field(Box::new(value), label.clone());
-        value = Expr::with_ty(kind, span, field_ty);
+        value = value.read_field(label.clone(), span);
     }
-    Expr::with_ty(ExprKind::Field(Box::new(value), last.clone()), span, ty)
-}
-
-/// The type of `label` in the record type `ty`.
-fn field(ty: Option<&TypeRef>, label: &str) -> Option<TypeRef> {
-    match ty.map(|t| &**t) {
-        Some(IrType::Record { fields, .. }) => (fields.iter())
-            .find(|(l, _)| l == label)
-            .map(|(_, t)| t.clone()),
-        _ => None,
-    }
+    Expr::with_ty(
+        ExprKind::Field(Box::new(value), last.clone().into()),
+        span,
+        ty,
+    )
 }
 
 /// The element type of the list type `ty`.

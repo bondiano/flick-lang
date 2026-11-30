@@ -104,7 +104,7 @@ pub const fn lean_rule_for_operation(op: &Operation) -> LeanRule {
         Operation::ConstructWithDicts { .. } => LeanRule::OpConstructWithDicts,
         Operation::Project { .. } => LeanRule::OpProject,
         Operation::Record { .. } => LeanRule::OpRecord,
-        Operation::Field { .. } => LeanRule::OpField,
+        Operation::Field { .. } | Operation::FieldSlot { .. } => LeanRule::OpField,
         Operation::Match { .. } => LeanRule::OpMatch,
         Operation::Update { .. } => LeanRule::OpUpdate,
         Operation::Closure { .. } => LeanRule::OpClosure,

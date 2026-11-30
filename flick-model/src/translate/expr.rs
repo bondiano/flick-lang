@@ -218,10 +218,10 @@ impl Tr<'_> {
                 Term::Update(rc(r), l.as_str().into(), rc(self.expr(x)))
             }),
             // `x._tag` compares constructors of types without fields
-            ExprKind::Field(x, l) if l == "_tag" => {
+            ExprKind::Field(x, l) if l.label == "_tag" => {
                 Term::app(Term::prim(Prim::TagOf), self.expr(x))
             }
-            ExprKind::Field(x, l) => Term::Field(rc(self.expr(x)), l.as_str().into()),
+            ExprKind::Field(x, l) => Term::Field(rc(self.expr(x)), l.label.as_str().into()),
             ExprKind::Binary(op, a, b) => {
                 let (a, b) = (self.expr(a), self.expr(b));
                 binary(*op, a, b)

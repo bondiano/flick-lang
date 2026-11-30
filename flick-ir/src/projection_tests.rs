@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
 use crate::{
     Exported, Exports, Expr, ExprKind, FileId, Initialization, IrType, Module, Param, Pat, Program,
-    Span, Stage, TypeRef,
+    RecordField, Span, Stage, TypeRef,
 };
 
 fn span() -> Span {
@@ -25,7 +25,7 @@ fn named(name: &str) -> TypeRef {
 fn reads(labels: &[&str], stage: Stage) -> Expr {
     let mut body = Expr::new(ExprKind::Local("r".to_owned()), span());
     for label in labels {
-        body = Expr::new(ExprKind::Field(Box::new(body), (*label).to_owned()), span());
+        body = Expr::new(ExprKind::Field(Box::new(body), (*label).into()), span());
     }
     body.ty = Some(named("String"));
     let param = Param {
@@ -133,4 +133,43 @@ fn a_summary_survives_both_forms_and_its_absence_reads_as_none() {
     let old = serde_json::json!({ "name": "plain", "sync": null });
     let read: Exported = serde_json::from_value(old).expect("an export without a summary");
     assert_eq!(read.projection, None);
+}
+
+#[test]
+fn a_specialized_field_keeps_the_portable_label_encoding() {
+    let field = RecordField {
+        label: "x".into(),
+        slot: Some(3),
+    };
+    assert_eq!(
+        serde_json::to_value(&field).expect("serialize field"),
+        serde_json::json!("x")
+    );
+    let plain: RecordField = serde_json::from_str("\"x\"").expect("read portable label");
+    assert_eq!(plain.label, "x");
+    assert_eq!(plain.slot, None);
+    #[cfg(feature = "cbor")]
+    {
+        let mut bytes = vec![];
+        ciborium::into_writer(&field, &mut bytes).expect("serialize field as CBOR");
+        let label: String = ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a label");
+        assert_eq!(label, "x");
+        let decoded: RecordField =
+            ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a field");
+        assert_eq!(decoded, plain);
+    }
+}
+
+#[test]
+fn slots_follow_utf16_order_even_for_an_unsorted_input_row() {
+    let row = IrType::Record {
+        fields: ["\u{e000}", "a", "\u{10000}"]
+            .map(|label| (label.into(), named("Int")))
+            .to_vec(),
+        tail: None,
+    };
+    assert_eq!(row.record_field_slot("a"), Some(0));
+    assert_eq!(row.record_field_slot("\u{10000}"), Some(1));
+    assert_eq!(row.record_field_slot("\u{e000}"), Some(2));
+    assert_eq!(row.record_field_slot("absent"), None);
 }

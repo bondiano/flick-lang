@@ -194,7 +194,7 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Record(f) => format!("{{{}}}", fields(f)),
         ExprKind::Dictionary(f) => format!("dictionary {{{}}}", fields(f)),
         ExprKind::Update(r, f) => format!("{{{} with {}}}", expr(r), fields(f)),
-        ExprKind::Field(r, l) => format!("{}.{l}", expr(r)),
+        ExprKind::Field(r, l) => format!("{}.{}", expr(r), l.label),
         ExprKind::Binary(op, l, r) => format!("({} {} {})", expr(l), op.symbol(), expr(r)),
         ExprKind::Unwrap(e) => format!("{}?", expr(e)),
         ExprKind::Not(e) => format!("(not {})", expr(e)),

@@ -386,8 +386,8 @@ impl<'a> Gen<'a> {
         if matches!(op, BinOp::Same | BinOp::NotSame)
             && let ExprKind::Field(l_inner, l_lbl) = &lhs.kind
             && let ExprKind::Field(r_inner, r_lbl) = &rhs.kind
-            && l_lbl == "_tag"
-            && r_lbl == "_tag"
+            && l_lbl.label == "_tag"
+            && r_lbl.label == "_tag"
             && let Some(shape) = self.compared_adt(l_inner, r_inner)
         {
             return self.compare_adt_tag(op, l_inner, r_inner, &shape);

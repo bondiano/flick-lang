@@ -2,7 +2,7 @@ import Formal.MemoryMachine.StepIntrinsics
 import Formal.MemoryMachine.StepOpsData
 
 /-!
-# Operational Step Rules for All 49 `flick_ir::memory::Operation` Variants (#979)
+# Operational Step Rules for Every `flick_ir::memory::Operation` Variant (#979)
 
 Dispatches every `MemOp` constructor to its exact operational rule, including
 data/reuse/aggregate operations, calls/closures/tasks/globals, `Handle`/`Perform`
@@ -13,7 +13,7 @@ dictionaries/methods, frame variables, loops, `Option?`, sequences, and
 
 namespace Flick.MemoryMachine
 
-/-- Execute any of the 49 `MemOp` variants in the running top frame `f :: rest`. -/
+/-- Execute any `MemOp` variant in the running top frame `f :: rest`. -/
 def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
     (binding : Local) (op : MemOp) : StepAction :=
   let sBase := { s with frames := f :: rest }
@@ -31,7 +31,7 @@ def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
       | some (vs, f1) =>
           let (h', v) := sBase.heap.alloc (.record ((fields.map Prod.fst).zip vs))
           .pure .op_record (storeTop { sBase with heap := h' } f1 rest binding v)
-  | .field obj label => stepField sBase f rest binding obj label
+  | .field obj label | .fieldSlot obj label _ => stepField sBase f rest binding obj label
   | .match_ obj _ _ =>
       match f.getLocal obj with
       | none => .pure .op_match (sBase.halt (.fault .invalidLocal))

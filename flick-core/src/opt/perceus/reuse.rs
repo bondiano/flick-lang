@@ -320,7 +320,9 @@ fn record_let_shapes(
     match_conds: &mut BTreeMap<Local, Local>,
 ) {
     match value {
-        Operation::Field { object, field } if field != "_tag" => {
+        Operation::Field { object, field } | Operation::FieldSlot { object, field, .. }
+            if field != "_tag" =>
+        {
             let current = shapes
                 .get(object)
                 .cloned()

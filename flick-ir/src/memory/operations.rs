@@ -97,6 +97,7 @@ impl Operation {
             | Self::ReadOwnerEvidence
             | Self::Project { .. }
             | Self::Field { .. }
+            | Self::FieldSlot { .. }
             | Self::Method { .. }
             | Self::Structure { .. }
             | Self::Match { .. }
@@ -186,6 +187,7 @@ impl Operation {
         match self {
             Self::Project { object, .. }
             | Self::Field { object, .. }
+            | Self::FieldSlot { object, .. }
             | Self::Structure { object, .. }
             | Self::Match { object, .. }
             | Self::UnboxBorrow { object } => Some(*object),
@@ -226,6 +228,7 @@ impl Operation {
             | Self::Label(_) => Some(ValueRep::Cell),
             Self::Project { .. }
             | Self::Field { .. }
+            | Self::FieldSlot { .. }
             | Self::Await(_)
             | Self::Apply { .. }
             | Self::Call { .. }

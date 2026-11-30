@@ -424,7 +424,9 @@ fn operation(heap: &mut Heap, locals: &mut Locals, value: &Operation) -> Result<
                 .collect::<Result<Vec<_>, Error>>()?;
             heap.record(values)
         }
-        Operation::Field { object, field } => heap.project_named(peek(locals, *object)?, field),
+        Operation::Field { object, field } | Operation::FieldSlot { object, field, .. } => {
+            heap.project_named(peek(locals, *object)?, field)
+        }
         Operation::Binary { op, left, right } => {
             let left = take(locals, *left)?;
             let right = take(locals, *right)?;

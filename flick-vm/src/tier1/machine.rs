@@ -408,9 +408,6 @@ impl Machine<'_, '_> {
                 self.apply_reg(callee, RegVal::Value(arg), End::Top, false)?;
             } else if !self.frames.is_empty() {
                 let prev_depth = if INSTRUMENTED { self.frames.len() } else { 0 };
-                if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
-                    inst.on_dispatch(&self.frames);
-                }
                 let (code, pc) = {
                     let frame = self.frames.last_mut().expect("running frame");
                     let at = frame.pc;
@@ -418,6 +415,9 @@ impl Machine<'_, '_> {
                     (frame.code, at)
                 };
                 let instr = &image.functions[code].instructions[pc];
+                if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
+                    inst.on_dispatch(&self.frames, instr);
+                }
                 if let Err(error) = self.step_at(code, pc, instr) {
                     match StepFailure::classify(error) {
                         StepFailure::Language(spec) => {

@@ -115,6 +115,14 @@ fn format_data_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
         }
         Instr::Record { dst, fields } => format!("record r{dst}, {{{}}}", fmt_named(fields)),
         Instr::Field { dst, object, field } => format!("field r{dst}, r{object}.{field}"),
+        Instr::FieldSlot {
+            dst,
+            object,
+            field,
+            slot,
+        } => {
+            format!("field_slot r{dst}, r{object}.{field} [{slot}]")
+        }
         Instr::Update {
             dst,
             object,

@@ -64,8 +64,8 @@ pub(super) fn extract_binary(
             let eq = op == BinOp::Same;
             if let (ExprKind::Field(l_inner, lf), ExprKind::Field(r_inner, rf)) =
                 (&lhs.kind, &rhs.kind)
-                && lf == "_tag"
-                && rf == "_tag"
+                && lf.label == "_tag"
+                && rf.label == "_tag"
                 && lhs.ty.is_none()
                 && rhs.ty.is_none()
             {

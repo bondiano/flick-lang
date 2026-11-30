@@ -2,6 +2,7 @@
 //! stage, dictionary and lift explicit, patterns and literals.
 
 use std::collections::BTreeMap;
+use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +136,36 @@ pub struct Expr {
     pub ty: Option<TypeRef>,
 }
 
+/// A record projection and its logical slot when selected by native specialization.
+/// Portable typed IR stores the label. Consumers choose their own representation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecordField {
+    pub label: String,
+    #[serde(skip)]
+    pub slot: Option<usize>,
+}
+
+impl From<String> for RecordField {
+    fn from(label: String) -> Self {
+        Self { label, slot: None }
+    }
+}
+
+impl From<&str> for RecordField {
+    fn from(label: &str) -> Self {
+        label.to_owned().into()
+    }
+}
+
+impl Deref for RecordField {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.label
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExprKind {
     Lit(Lit),
@@ -243,7 +274,7 @@ pub enum ExprKind {
     /// A class dictionary assembled from explicit methods and superclasses.
     Dictionary(Vec<(String, Expr)>),
     Update(Box<Expr>, Vec<(String, Expr)>),
-    Field(Box<Expr>, String),
+    Field(Box<Expr>, RecordField),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
     /// `o?`: the value of the `Some`; a `None` returns from the function.
@@ -467,6 +498,19 @@ impl Expr {
         }
     }
 
+    /// Reads a named field and carries its declared type into the next projection.
+    #[must_use]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn read_field(self, label: String, span: Span) -> Self {
+        let ty = self
+            .ty
+            .as_ref()
+            .and_then(|ty| ty.record_field_type(&label))
+            .cloned();
+        Self::with_ty(ExprKind::Field(Box::new(self), label.into()), span, ty)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn with_ty(kind: ExprKind, span: Span, ty: Option<TypeRef>) -> Self {
         Expr { kind, span, ty }
     }

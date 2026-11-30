@@ -41,7 +41,7 @@ fn read(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Field(r, label) => match &r.kind {
             ExprKind::Block(..) => true,
-            ExprKind::Record(fields) => fields.iter().any(|(l, _)| l == label),
+            ExprKind::Record(fields) => fields.iter().any(|(l, _)| l == &label.label),
             _ => false,
         },
         _ => false,
