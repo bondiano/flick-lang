@@ -2,13 +2,21 @@ import { defineRouteMiddleware } from "@astrojs/starlight/route-data";
 
 const plain = (text: string): string => text.replaceAll("`", "");
 
-// A title may mark code with backticks. A browser tab and a link preview cannot show code.
+const META_TEXT_PROPS = new Set(["og:title", "og:description", "twitter:title", "twitter:description"]);
+const META_TEXT_NAMES = new Set(["description", "twitter:title", "twitter:description"]);
+
+// A title or frontmatter description may mark code with backticks. Browser tabs, search snippets,
+// and social link previews do not render Markdown inline code.
 export const onRequest = defineRouteMiddleware(({ locals }) => {
   const route = locals.starlightRoute;
   route.head = route.head.map((entry) => {
     if (entry.tag === "title" && entry.content !== undefined) return { ...entry, content: plain(entry.content) };
-    if (entry.tag === "meta" && entry.attrs?.property === "og:title" && typeof entry.attrs.content === "string") {
-      return { ...entry, attrs: { ...entry.attrs, content: plain(entry.attrs.content) } };
+    if (entry.tag === "meta" && typeof entry.attrs?.content === "string") {
+      const prop = typeof entry.attrs.property === "string" ? entry.attrs.property : "";
+      const name = typeof entry.attrs.name === "string" ? entry.attrs.name : "";
+      if (META_TEXT_PROPS.has(prop) || META_TEXT_NAMES.has(name)) {
+        return { ...entry, attrs: { ...entry.attrs, content: plain(entry.attrs.content) } };
+      }
     }
     return entry;
   });

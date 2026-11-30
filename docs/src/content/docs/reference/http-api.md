@@ -230,7 +230,7 @@ After the default 20-second grace period it interrupts remaining requests
 and waits for their cleanup before releasing the server owner's resources.
 Cleanup can outlast that period, including when a handler is uninterruptible.
 A missing or extra handler is a type error naming the endpoint and its
-group (`field \`ping\` is missing from \`users\``). A request whose parts do
+group (``field `ping` is missing from `users` ``). A request whose parts do
 not decode is answered 400 with `{ error, issues }` — the path and message of
 each issue, never the input. `options` give the host and port (0 for any) and the paths of the
 OpenAPI document, Swagger UI and Scalar, which all serve the document

@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: 9e7411440d93cf4b
+source_hash: b4ef51a50721609e
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -239,7 +239,7 @@ let server = HttpApi.listen options api { users = { get_user = find_user } }
 
 Если обработчик отсутствует или указан лишний, возникает ошибка типов
 с именами эндпоинта и группы
-(`field \`ping\` is missing from \`users\``). Если часть запроса не удалось
+(``field `ping` is missing from `users` ``). Если часть запроса не удалось
 декодировать, сервер отвечает статусом 400 с `{ error, issues }`.
 Для каждой проблемы передаются путь и сообщение, но не входные данные.
 

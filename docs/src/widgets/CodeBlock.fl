@@ -112,11 +112,10 @@ let view input model m =
       ++ (if input.go_source != "" then [tab_button input model m.tab "go" "Go"] else [])
   let copy = copy_label input m
   let tabs_label = if input.ru then "Целевой язык примера" else "Example target language"
+  let tab_list = Ui.div { class_name = "flick-code-tabs" } tabs
   ui {
     div { class_name = "flick-code-bar" }
-      attributes
-        [("role", "tablist"), ("aria-label", tabs_label)]
-        (Ui.div { class_name = "flick-code-tabs" } tabs)
+      attributes [("role", "tablist"), ("aria-label", tabs_label)] tab_list
       div { class_name = "flick-code-actions" }
         playground_button input model
         attributes

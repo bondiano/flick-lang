@@ -1,0 +1,424 @@
+module Bytecode exposing (
+  render_bytecode_body,
+  render_linked_text,
+  render_inline_code,
+)
+
+import Actions exposing (
+  copy_bc_text,
+  focus_bc_function,
+  run_doc_target,
+  set_bc_scope,
+  set_bc_view_mode,
+  switch_bc_profile,
+  toggle_bc_pools,
+)
+import Bridge exposing (attributes, inline_code)
+import BytecodeMetrics exposing (render_bc_telemetry)
+import State exposing (
+  BcFuncView,
+  BcGlobalView,
+  BcInstrView,
+  BcOpView,
+  BcOperandToken,
+  BcView,
+  Cell,
+  DocLink,
+  Locale(..),
+  Model,
+  tr,
+)
+
+/// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.
+render_linked_text : Atom.Writable Model -> String -> List DocLink -> List Ui
+let render_linked_text model source links =
+  let total = String.length source
+  go : Int -> List DocLink -> List Ui -> List Ui
+  let rec go cursor rest acc =
+    match rest with
+    | [] -> if cursor < total then acc ++ [Ui.text (String.slice cursor total source)] else acc
+    | [link, ...tail] ->
+      if link.start < cursor || link.end <= link.start || link.end > total then
+        go cursor tail acc
+      else
+        let before =
+          if link.start > cursor then [Ui.text (String.slice cursor link.start source)] else []
+        let label = String.slice link.start link.end source
+        let btn =
+          Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "fr-type-link"
+              aria_label = Some (":doc " ++ link.target)
+            }
+            (Ui.button
+              {
+                disabled = false
+                on_click = Ui.Event.exhaust (fun _ -> task { run_doc_target model link.target })
+              }
+              [Ui.text label])
+        go link.end tail (acc ++ before ++ [btn])
+  go 0 links []
+
+/// Splits paired backtick spans into semantic `<code>` elements.
+render_inline_code : String -> String -> List Ui
+let render_inline_code class_name source =
+  let parts = String.split "`" source
+  let total = List.length parts
+  if total < 3 then
+    [Ui.text source]
+  else
+    let limit = if total % 2 == 0 then total - 2 else total
+    walk : Int -> List String -> List Ui -> List Ui
+    let rec walk idx rest acc =
+      match rest with
+      | [] -> acc
+      | [seg, ...tail] ->
+        if idx >= limit then
+          let trailing = String.join "`" ([seg] ++ tail)
+          if trailing == "" then acc else acc ++ [Ui.text trailing]
+        else if idx % 2 == 1 then
+          walk (idx + 1) tail (acc ++ [inline_code class_name seg])
+        else if seg == "" then
+          walk (idx + 1) tail acc
+        else
+          walk (idx + 1) tail (acc ++ [Ui.text seg])
+    walk 0 parts []
+
+seg_btn : Bool -> Bool -> String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+let seg_btn active disabled label act =
+  Ui.with_host
+    {
+      ...Ui.host
+      class_name = Some (if active then "fr-bc-seg fr-on" else "fr-bc-seg")
+      aria_pressed = Some active
+    }
+    (Ui.button
+      {
+        disabled = disabled
+        on_click = Ui.Event.exhaust (fun _ -> task { act () })
+      }
+      [Ui.text label])
+
+render_bc_header : Atom.Writable Model -> Model -> Int -> BcView -> String -> Ui
+let render_bc_header model m cell_id bc raw_text =
+  let total_fns = bc.stats.phrase_functions + bc.stats.session_functions
+  let all_mode = bc.bc_scope == "all"
+  let raw_mode = bc.view_mode == "raw"
+  ui {
+    div { class_name = "fr-bc-head" }
+      div { class_name = "fr-bc-title" }
+        span { class_name = "fr-bc-station" } (text (tr m.locale "TIER-1 VM" "ВМ TIER-1"))
+        span { class_name = if bc.release then "fr-bc-profile fr-bc-profile-rel" else "fr-bc-profile" }
+          (text (if bc.release then "RELEASE" else "DEBUG"))
+        if bc.is_task then
+          span { class_name = "fr-bc-kind-pill" } (text "task")
+        else
+          empty
+        if bc.signature != "" then
+          span { class_name = "fr-bc-sig" }
+            (Ui.fragment (render_linked_text model bc.signature bc.signature_links))
+        else
+          span { class_name = "fr-bc-sig" } (text bc.phrase)
+      div { class_name = "fr-bc-controls" }
+        Ui.with_host
+          { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Optimization profile" "Профиль оптимизации") }
+          div { class_name = "fr-bc-seg-group" }
+            (seg_btn (not bc.release) (m.running || not bc.release) "Debug" (fun () -> switch_bc_profile model cell_id false))
+            (seg_btn bc.release (m.running || bc.release) "Release" (fun () -> switch_bc_profile model cell_id true))
+        if bc.stats.session_functions > 0 then
+          Ui.with_host
+            { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Disassembly scope" "Область дизассемблера") }
+            div { class_name = "fr-bc-seg-group" }
+              (seg_btn
+                (not all_mode)
+                false
+                (tr m.locale "Phrase" "Фраза" ++ " (" ++ show bc.stats.phrase_functions ++ ")")
+                (fun () -> set_bc_scope model cell_id "phrase"))
+              (seg_btn
+                all_mode
+                false
+                (tr m.locale "All" "Все" ++ " (" ++ show total_fns ++ ")")
+                (fun () -> set_bc_scope model cell_id "all"))
+        else
+          empty
+        Ui.with_host
+          { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Display mode" "Режим отображения") }
+          div { class_name = "fr-bc-seg-group" }
+            (seg_btn (not raw_mode) false (tr m.locale "Inspector" "Инспектор") (fun () -> set_bc_view_mode model cell_id "inspector"))
+            (seg_btn raw_mode false (tr m.locale "Raw" "Текст") (fun () -> set_bc_view_mode model cell_id "raw"))
+        Ui.with_host
+          { ...Ui.host; class_name = Some (if bc.copied then "fr-bc-copy fr-bc-copied" else "fr-bc-copy") }
+          (button
+            {
+              disabled = false
+              on_click = Ui.Event.latest (fun _ -> task { copy_bc_text model cell_id raw_text })
+            }
+            (text
+              (
+                if bc.copied then
+                  tr m.locale "✓ Copied" "✓ Скопировано"
+                else
+                  tr m.locale "Copy" "Копировать"
+              )))
+  }
+
+render_operand_token : Atom.Writable Model -> Int -> BcOperandToken -> Ui
+let render_operand_token model cell_id tok =
+  if tok.tok_kind == "fn" && tok.fn_index >= 0 then
+    Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some "fr-bc-tok-fn"
+        aria_label = Some ("fn f" ++ show tok.fn_index)
+      }
+      (Ui.button
+        {
+          disabled = false
+          on_click =
+            Ui.Event.latest (fun _ -> task { focus_bc_function model cell_id tok.fn_index })
+        }
+        [Ui.text tok.text])
+  else if tok.tok_kind == "plain" then
+    Ui.text tok.text
+  else
+    ui { span { class_name = "fr-bc-tok-" ++ tok.tok_kind } (text tok.text) }
+
+render_instr : Atom.Writable Model -> Locale -> Int -> BcInstrView -> Ui
+let render_instr model locale cell_id ins =
+  let row_cls =
+    "fr-bc-ins fr-bc-fam-"
+      ++ ins.family
+      ++ (if ins.is_jump_target then " fr-bc-ins-target" else "")
+      ++ (if ins.fused != "" then " fr-bc-ins-fused" else "")
+  ui {
+    div { class_name = row_cls }
+      span { class_name = "fr-bc-pc" }
+        span { class_name = if ins.is_jump_target then "fr-bc-jdot fr-bc-jdot-on" else "fr-bc-jdot" }
+          (text (if ins.is_jump_target then "●" else " "))
+        (text ins.pc_label)
+      span { class_name = "fr-bc-op" } (text ins.opcode)
+      span { class_name = "fr-bc-args" }
+        (Ui.fragment (List.map (render_operand_token model cell_id) ins.tokens))
+      div { class_name = "fr-bc-notes" }
+        if ins.fused != "" then
+          span { class_name = "fr-bc-pill fr-bc-pill-fused" }
+            (text (tr locale "◆ fused: " "◆ слияние: " ++ ins.fused))
+        else
+          empty
+        if ins.perceus == "reuse" then
+          span { class_name = "fr-bc-pill fr-bc-pill-reuse" } (text "↺ perceus: reuse")
+        else if ins.perceus != "" then
+          span { class_name = "fr-bc-pill fr-bc-pill-rc" } (text ("perceus: " ++ ins.perceus))
+        else
+          empty
+        if ins.loop_region then
+          span { class_name = "fr-bc-pill fr-bc-pill-loop" } (text (tr locale "↻ loop" "↻ цикл"))
+        else
+          empty
+  }
+
+render_region_badge : Locale -> BcFuncView -> Ui
+let render_region_badge locale fn =
+  if fn.native_region == "candidate" then
+    ui {
+      span { class_name = "fr-bc-region fr-bc-region-cand" }
+        (text (tr locale "native: candidate" "регион: candidate"))
+    }
+  else if fn.native_region == "loop-candidate" then
+    ui {
+      span { class_name = "fr-bc-region fr-bc-region-loop" }
+        (text (tr locale "native: loop-candidate" "регион: loop-candidate"))
+    }
+  else
+    let reason = if fn.vm_only_reason != "" then ": " ++ fn.vm_only_reason else ""
+    ui {
+      span { class_name = "fr-bc-region fr-bc-region-vm" }
+        (text (tr locale ("vm-only" ++ reason) ("только ВМ" ++ reason)))
+    }
+
+render_function_card : Atom.Writable Model -> Locale -> Int -> Int -> BcFuncView -> Ui
+let render_function_card model locale cell_id focused_fn fn =
+  let card_id = "fr-bc-fn-" ++ show cell_id ++ "-" ++ show fn.index
+  let cls =
+    "fr-bc-fn"
+      ++ (if fn.in_phrase then "" else " fr-bc-fn-session")
+      ++ (if focused_fn == fn.index then " fr-bc-fn-focused" else "")
+  let sym_label = if fn.symbol != "" then "<" ++ fn.symbol ++ ">" else "<closure>"
+  Ui.keyed (show fn.index) (Ui.with_host { ...Ui.host; id = Some card_id } (ui {
+    div { class_name = cls }
+      div { class_name = "fr-bc-fn-head" }
+        div { class_name = "fr-bc-fn-ident" }
+          span { class_name = "fr-bc-kw" } (text "fn")
+          span { class_name = "fr-bc-fn-idx" } (text ("f" ++ show fn.index))
+          if fn.is_entry then
+            span { class_name = "fr-bc-badge-entry" } (text (tr locale "ENTRY" "ВХОД"))
+          else
+            empty
+          if fn.is_root then
+            span { class_name = "fr-bc-badge-root" } (text "Σ₀ ROOT")
+          else
+            empty
+          if fn.in_phrase then
+            empty
+          else
+            span { class_name = "fr-bc-badge-session" } (text (tr locale "session" "сессия"))
+          span { class_name = "fr-bc-fn-sym" } (text sym_label)
+          span { class_name = "fr-bc-fn-params" } (text ("(" ++ fn.params_label ++ ")"))
+        div { class_name = "fr-bc-fn-meta" }
+          span { class_name = "fr-bc-fn-slots" } (text ("slots=" ++ show fn.slots))
+          span { class_name = "fr-bc-fn-ir" } (text ("ir#" ++ show fn.ir_code))
+          if fn.fused_count > 0 then
+            span { class_name = "fr-bc-mini-pill fr-bc-mini-violet" }
+              (text ("◆ ×" ++ show fn.fused_count))
+          else
+            empty
+          render_region_badge locale fn
+      div { class_name = "fr-bc-ins-list" }
+        (Ui.fragment (List.map (render_instr model locale cell_id) fn.instructions))
+  }))
+
+render_global_row : Atom.Writable Model -> Int -> BcGlobalView -> Ui
+let render_global_row model cell_id g = ui {
+  div { class_name = if g.in_phrase then "fr-bc-pool-row fr-bc-pool-phrase" else "fr-bc-pool-row" }
+    span { class_name = "fr-bc-pool-idx" } (text ("g" ++ show g.index))
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fr-bc-tok-fn" }
+      (button
+        {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { focus_bc_function model cell_id g.code })
+        }
+        (text ("f" ++ show g.code)))
+    span { class_name = "fr-bc-pool-val" } (text (g.module_name ++ "." ++ g.name))
+}
+
+render_op_row : BcOpView -> Ui
+let render_op_row op = ui {
+  div { class_name = "fr-bc-pool-row" }
+    span { class_name = "fr-bc-pool-idx" } (text ("op#" ++ show op.index))
+    span { class_name = "fr-bc-pool-val" } (text (op.effect_name ++ "." ++ op.op_name))
+    if op.console_fallback then
+      span { class_name = "fr-bc-mini-pill fr-bc-mini-cobalt" } (text "console")
+    else
+      empty
+}
+
+render_indexed_strings : String -> List String -> List Ui
+let render_indexed_strings prefix items = List.map_indexed (fun idx item -> ui {
+          div { class_name = "fr-bc-pool-row" }
+            span { class_name = "fr-bc-pool-idx" } (text (prefix ++ show idx))
+            span { class_name = "fr-bc-pool-val" } (text item)
+        }) items
+
+render_pool_box : String -> List Ui -> Ui
+let render_pool_box title rows = if List.is_empty rows then Ui.empty else ui {
+              div { class_name = "fr-bc-pool-box" }
+                div { class_name = "fr-bc-pool-title" } (text title)
+                div { class_name = "fr-bc-pool-list" }
+                  (Ui.fragment rows)
+            }
+
+pools_summary : Locale -> BcView -> String
+let pools_summary locale bc =
+  let d_count = List.length bc.dictionary_fields
+  let l_count = List.length bc.loops
+  (if bc.pools_open then "▾ " else "▸ ")
+    ++ tr locale "VM Image Pools" "Пулы образа ВМ"
+    ++ " · "
+    ++ show (List.length bc.globals)
+    ++ tr locale " globals · " " глоб. · "
+    ++ show (List.length bc.tags)
+    ++ tr locale " tags · " " тегов · "
+    ++ show (List.length bc.operations)
+    ++ tr locale " effect ops" " эфф. оп."
+    ++ (if d_count > 0 then " · " ++ show d_count ++ " dict" else "")
+    ++ (if l_count > 0 then " · " ++ show l_count ++ " loops" else "")
+
+render_pools_drawer : Atom.Writable Model -> Locale -> Int -> BcView -> Ui
+let render_pools_drawer model locale cell_id bc =
+  let total =
+    List.length bc.globals
+      + List.length bc.tags
+      + List.length bc.operations
+      + List.length bc.dictionary_fields
+      + List.length bc.loops
+  if total == 0 then
+    Ui.empty
+  else
+    let summary = pools_summary locale bc
+    ui {
+      div { class_name = "fr-bc-pools" }
+        attributes
+          [("aria-expanded", if bc.pools_open then "true" else "false")]
+          (Ui.with_host
+            { ...Ui.host; class_name = Some "fr-bc-pools-toggle" }
+            (button
+              {
+                disabled = false
+                on_click = Ui.Event.latest (fun _ -> task { toggle_bc_pools model cell_id })
+              }
+              (text summary)))
+        if bc.pools_open then
+          div { class_name = "fr-bc-pools-grid" }
+            render_pool_box
+              (tr locale "Globals" "Глобалы")
+              (List.map (render_global_row model cell_id) bc.globals)
+            render_pool_box
+              (tr locale "Constructor Tags" "Теги конструкторов")
+              (render_indexed_strings "t" bc.tags)
+            render_pool_box
+              (tr locale "Effect Operations" "Операции эффектов")
+              (List.map render_op_row bc.operations)
+            render_pool_box
+              (tr locale "Dictionary Fields" "Поля словарей")
+              (render_indexed_strings "#" bc.dictionary_fields)
+            render_pool_box
+              (tr locale "Loop Descriptors" "Дескрипторы циклов")
+              (render_indexed_strings "loop#" bc.loops)
+        else
+          empty
+    }
+
+render_bytecode_body : Atom.Writable Model -> Model -> Cell -> Ui
+let render_bytecode_body model m cell =
+  let bc = cell.output.bytecode
+  let all_mode = bc.bc_scope == "all"
+  let raw_text = if all_mode then bc.text_all else bc.text_phrase
+  let visible_fns =
+    if all_mode then bc.functions else List.filter (fun f -> f.in_phrase) bc.functions
+  ui {
+    div { class_name = "fr-bc" }
+      render_bc_header model m cell.id bc raw_text
+      render_bc_telemetry m.locale all_mode bc.stats
+      if bc.view_mode == "raw" then
+        pre { class_name = "fr-bc-raw" } (text raw_text)
+      else
+        div { class_name = "fr-bc-body" }
+          if not all_mode && bc.stats.folded_session_lines > 0 then
+            Ui.with_host
+              { ...Ui.host; class_name = Some "fr-bc-fold-banner" }
+              (button
+                {
+                  disabled = false
+                  on_click = Ui.Event.latest (fun _ -> task { set_bc_scope model cell.id "all" })
+                }
+                (text
+                  (tr
+                    m.locale
+                    ("▸ … "
+                      ++ show bc.stats.folded_session_lines
+                      ++ " lines of session / stdlib bytecode ("
+                      ++ show bc.stats.session_functions
+                      ++ " functions) — click to show --all")
+                    ("▸ … скрыто строк сессии и stdlib: "
+                      ++ show bc.stats.folded_session_lines
+                      ++ " (функций: "
+                      ++ show bc.stats.session_functions
+                      ++ ") — нажмите, чтобы показать --all"))))
+          else
+            empty
+          div { class_name = "fr-bc-fn-list" }
+            (Ui.fragment (List.map (render_function_card model m.locale cell.id bc.focused_fn) visible_fns))
+          render_pools_drawer model m.locale cell.id bc
+  }

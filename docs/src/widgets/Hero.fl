@@ -1,6 +1,6 @@
 module Hero exposing (main, initial_view, honest_source, lying_source)
 
-import Elements exposing (attributes)
+import Elements exposing (attributes, render_inline_code)
 import JsError exposing (JsError(..))
 
 type alias Diagnostic = { code : String; severity : String; message : String; at : String }
@@ -157,12 +157,14 @@ let status m =
             "The compiler could not load. Check your connection and try again."
         )
   }
-  | Caught diagnostic -> ui {
-    div { class_name = "status-text is-error" }
-      span { class_name = "status-code" } (text diagnostic.code)
-      text " "
-      span { class_name = "status-message" } (text diagnostic.message)
-  }
+  | Caught diagnostic ->
+    let msg_view = Ui.fragment (render_inline_code "status-inline-code" diagnostic.message)
+    ui {
+      div { class_name = "status-text is-error" }
+        span { class_name = "status-code" } (text diagnostic.code)
+        text " "
+        span { class_name = "status-message" } msg_view
+    }
 
 view : Atom.Writable Model -> Model -> Ui
 let view model m =

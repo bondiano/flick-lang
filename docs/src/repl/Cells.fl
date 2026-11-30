@@ -24,7 +24,7 @@ hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
 let hidden_trigger id act =
   Ui.with_host
     {
-      ...Ui.host;
+      ...Ui.host
       id = Some id
       class_name = Some "fr-hidden"
       aria_hidden = Some true
@@ -37,7 +37,7 @@ let backend_choice model m target label =
   let active = m.backend == target
   Ui.with_host
     {
-      ...Ui.host;
+      ...Ui.host
       class_name = Some (if active then "fr-choice fr-on" else "fr-choice")
       aria_pressed = Some active
     }
@@ -90,7 +90,7 @@ let toolbar model m = ui {
         (text (status_text m))
     Ui.with_host
       {
-        ...Ui.host;
+        ...Ui.host
         role = Some "group"
         aria_label = Some (tr m.locale "Execution backend" "Движок выполнения")
       }
@@ -102,59 +102,57 @@ let toolbar model m = ui {
 cell_view : Atom.Writable Model -> Model -> Cell -> Ui
 let cell_view model m cell =
   let editing = m.editing_cell == cell.id
-  Ui.keyed
-    (show cell.id)
-    (ui {
-      div { class_name = "fr-cell" }
-        div { class_name = "fr-cell-input-row" }
-          span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
-          if editing then
-            div { class_name = "fr-cell-edit-form" }
-              Ui.with_host
-                {
-                  ...Ui.host;
-                  aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
-                  class_name = Some "fr-cell-edit-area"
-                }
-                (textarea {
-                  value = m.editing_text
-                  placeholder = ""
-                  on_input =
-                    Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
-                })
-              div { class_name = "fr-cell-edit-actions" }
-                Ui.with_host
-                  { ...Ui.host; class_name = Some "fr-btn fr-primary" }
-                  (button
-                    {
-                      disabled = m.running
-                      on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
-                    }
-                    (text (tr m.locale "Run as new phrase" "Выполнить новой фразой")))
-                Ui.with_host
-                  { ...Ui.host; class_name = Some "fr-btn" }
-                  (button
-                    {
-                      disabled = false
-                      on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
-                    }
-                    (text (tr m.locale "Cancel" "Отмена")))
-          else
+  Ui.keyed (show cell.id) (ui {
+    div { class_name = "fr-cell" }
+      div { class_name = "fr-cell-input-row" }
+        span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
+        if editing then
+          div { class_name = "fr-cell-edit-form" }
             Ui.with_host
               {
-                ...Ui.host;
-                class_name = Some "fr-cell-input-btn"
-                aria_label = Some (tr m.locale "Edit and re-submit phrase" "Изменить и отправить заново")
+                ...Ui.host
+                aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
+                class_name = Some "fr-cell-edit-area"
               }
-              (button
-                {
-                  disabled = m.running
-                  on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
-                }
-                (pre { class_name = "fr-cell-code" } (text cell.input)))
-          span { class_name = "fr-cell-engine" } (text cell.backend)
-        render_cell_output model m cell
-    })
+              (textarea {
+                value = m.editing_text
+                placeholder = ""
+                on_input =
+                  Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
+              })
+            div { class_name = "fr-cell-edit-actions" }
+              Ui.with_host
+                { ...Ui.host; class_name = Some "fr-btn fr-primary" }
+                (button
+                  {
+                    disabled = m.running
+                    on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
+                  }
+                  (text (tr m.locale "Run as new phrase" "Выполнить новой фразой")))
+              Ui.with_host
+                { ...Ui.host; class_name = Some "fr-btn" }
+                (button
+                  {
+                    disabled = false
+                    on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
+                  }
+                  (text (tr m.locale "Cancel" "Отмена")))
+        else
+          Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "fr-cell-input-btn"
+              aria_label = Some (tr m.locale "Edit and re-submit phrase" "Изменить и отправить заново")
+            }
+            (button
+              {
+                disabled = m.running
+                on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+              }
+              (pre { class_name = "fr-cell-code" } (text cell.input)))
+        span { class_name = "fr-cell-engine" } (text cell.backend)
+      render_cell_output model m cell
+  })
 
 prompt_area : Atom.Writable Model -> Model -> Ui
 let prompt_area model m = ui {
@@ -167,7 +165,7 @@ let prompt_area model m = ui {
           (show m.revision)
           (Ui.with_host
             {
-              ...Ui.host;
+              ...Ui.host
               id = Some "fr-fallback-input"
               aria_label = Some (tr m.locale "Flick REPL phrase" "Фраза Flick REPL")
               auto_capitalize = Some false
@@ -179,8 +177,8 @@ let prompt_area model m = ui {
               placeholder =
                 tr
                   m.locale
-                  "Type a Flick expression, declaration, or :help…"
-                  "Введите выражение Flick, объявление или :help…"
+                  "Type a Flick expression, declaration, :bc <expr>, or :help…"
+                  "Введите выражение Flick, объявление, :bc <выр> или :help…"
               on_input = Ui.Event.latest (fun ev -> task { set_pending model ev.value })
             })))
       Ui.with_host
@@ -231,6 +229,8 @@ let view model m = ui {
             span { class_name = "fr-code" } (text "let double x = x * 2")
             text (tr m.locale ", then " ", затем ")
             span { class_name = "fr-code" } (text "double 21")
+            text (tr m.locale ", " ", ")
+            span { class_name = "fr-code" } (text ":bc double 21")
             text (tr m.locale ", or " ", или ")
             span { class_name = "fr-code" } (text ":help")
             text "."

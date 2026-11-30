@@ -13,6 +13,7 @@
 
 mod disasm;
 mod disasm_instr;
+mod disasm_view;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;
@@ -67,6 +68,10 @@ pub use crate::tier0::{
     DiscoveredTest, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome, format_forbid_only,
 };
 pub use disasm::{DisasmScope, disassemble};
+pub use disasm_view::{
+    DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools, DisasmStats, DisasmView,
+    inspect_disassembly,
+};
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};

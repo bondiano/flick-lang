@@ -16,9 +16,27 @@ use crate::types::{Form, Kind, Operation, Type, TypeDef, builtins, infer_type_ki
 mod doc_and_format;
 mod info;
 
-use doc_and_format::{desugar_operator_section, phrase_number_of};
+use doc_and_format::{desugar_operator_section, format_doc_body, phrase_number_of};
 
 const TYPE_QUERY_BINDING: &str = "__repl_type";
+
+/// One resolved section of `:doc <name>`, pairing its plain signature/header
+/// with its raw Markdown documentation comment (if documented).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocSection {
+    pub header: String,
+    pub markdown: Option<String>,
+}
+
+/// Formats resolved `:doc` sections into terminal text within `options.width`.
+#[must_use]
+pub fn format_doc_sections(sections: &[DocSection], options: &PrintOptions) -> String {
+    sections
+        .iter()
+        .map(|s| format_doc_body(&s.header, s.markdown.as_deref(), options))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
 
 /// A resolved target of `:i` or `:doc`.
 pub(super) enum ResolvedSymbol {
@@ -173,14 +191,9 @@ impl Session {
         Ok(self.format_interface_browse(iface))
     }
 
-    /// Formats `:doc <name>` rendering its Markdown doc comment for a terminal
-    /// within `options.width` (using ANSI styling only when `options.color` is
-    /// true), or printing its signature and noting the absence of documentation.
-    pub fn doc_of(
-        &mut self,
-        name: &str,
-        options: &PrintOptions,
-    ) -> Result<String, Vec<Diagnostic>> {
+    /// Resolves `:doc <name>` into structured signature headers and raw Markdown
+    /// doc comments without mutating session state.
+    pub fn doc_sections(&mut self, name: &str) -> Result<Vec<DocSection>, Vec<Diagnostic>> {
         let trimmed = name.trim();
         let q = self.next_query_id();
         let file = self.sources.add(format!("repl:doc:{q}"), trimmed);
@@ -191,15 +204,27 @@ impl Session {
         }
 
         if let Some(resolved) = self.resolve_symbol(trimmed) {
-            return Ok(self.format_symbol_doc(&resolved, options));
+            return Ok(self.collect_symbol_doc_sections(&resolved));
         }
 
         let resolved_mod = self.resolve_module_name(trimmed);
         if let Some(iface) = self.find_module_interface(&resolved_mod) {
-            return Ok(self.format_module_doc(iface, options));
+            return Ok(vec![self.collect_module_doc_section(iface)]);
         }
 
         Err(vec![self.unknown_symbol_diagnostic(file, trimmed)])
+    }
+
+    /// Formats `:doc <name>` rendering its Markdown doc comment for a terminal
+    /// within `options.width` (using ANSI styling only when `options.color` is
+    /// true), or printing its signature and noting the absence of documentation.
+    pub fn doc_of(
+        &mut self,
+        name: &str,
+        options: &PrintOptions,
+    ) -> Result<String, Vec<Diagnostic>> {
+        let sections = self.doc_sections(name)?;
+        Ok(format_doc_sections(&sections, options))
     }
 
     pub(super) fn phrase_interface(&self, module: &str) -> Option<&Interface> {

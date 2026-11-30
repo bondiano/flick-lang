@@ -147,8 +147,8 @@ export const complete = (source: string, at: number, dotted: boolean, signal?: A
 export const formatSource = async (source: string): Promise<string> =>
   (await request<{ readonly text?: string }>({ action: "format", source })).text ?? source;
 
-/** What the diagnostic `code` means, as plain text; empty for a code the compiler does not have. */
-export const explainCode = async (code: string): Promise<string> => plain(await request<string>({ action: "explain", code }));
+/** What the diagnostic `code` means, as compiler Markdown; empty for a code the compiler does not have. */
+export const explainCode = async (code: string): Promise<string> => (await request<string>({ action: "explain", code })).trim();
 
 let disposePreview: (() => void) | undefined;
 let previewMessages: Array<Line> = [];

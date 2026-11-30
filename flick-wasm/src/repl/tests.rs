@@ -347,6 +347,110 @@ fn classify_reports_incomplete_phrases_not_errors() {
     }
     assert_eq!(wasm.continuation_indent("let f x =", 9), "  ");
 }
+#[test]
+fn bytecode_view_of_generic_record_spread_does_not_commit_a_phrase() {
+    let mut wasm = ReplSession::new();
+    assert_eq!(json(&wasm.submit("let anchor = 7"))["ok"], true);
+    let count = wasm.phrase_count();
+    let source = "(fun () ->\n  let merge a b = { ...a; ...b }\n  merge { value = anchor; kept = true } { value = \"right\" }) ()";
+    for release in [false, true] {
+        let payload = json(&wasm.compile_bytecode_view(source, release));
+        assert_eq!(payload["ok"], true, "{payload}");
+        let signature = payload["signature"].as_str().expect("record signature");
+        assert!(signature.contains("value : String"), "{signature}");
+        assert!(signature.contains("kept : Bool"), "{signature}");
+        let program = decode_memory_ir(&serde_json::json!({"vm": payload}));
+        assert_eq!(memory::validate_program(&program), Ok(()));
+        if !release {
+            assert!(
+                program.functions.values().any(|function| {
+                    function.body.instructions.iter().any(|instruction| {
+                        matches!(
+                            instruction,
+                            memory::Instruction::Let {
+                                value: memory::Operation::Intrinsic {
+                                    kind: memory::Intrinsic::RecordOverlay,
+                                    ..
+                                },
+                                ..
+                            }
+                        )
+                    })
+                }),
+                "generic merge must retain the erased overlay"
+            );
+        }
+        assert_eq!(wasm.phrase_count(), count);
+        assert_eq!(json(&wasm.type_of("anchor"))["ok"], true);
+        assert_eq!(json(&wasm.type_of("merge"))["ok"], false);
+        assert_eq!(json(&wasm.type_of("it"))["ok"], false);
+    }
+}
+
+#[test]
+fn compile_bytecode_view_and_doc_sections_preserve_session_and_markdown() {
+    let mut wasm = ReplSession::new();
+    let decl = "/// Doubles an integer.\n///\n/// ```flick\n/// double 21\n/// ```\ndouble : Int -> Int\nlet double x = x + x";
+    assert_eq!(json(&wasm.submit(decl))["ok"], true);
+
+    let doc = json(&wasm.doc_of("double", None));
+    assert_eq!(doc["ok"], true, "{doc}");
+    let sections = doc["sections"].as_array().expect("doc sections array");
+    assert_eq!(sections.len(), 1, "{doc}");
+    assert!(
+        sections[0]["header"]
+            .as_str()
+            .is_some_and(|h| h.contains("double : Int -> Int")),
+        "{doc}"
+    );
+    assert!(
+        sections[0]["links"]
+            .as_array()
+            .is_some_and(|links| links.iter().any(|l| l["target"] == "Int")),
+        "{doc}"
+    );
+    assert!(
+        sections[0]["markdown"]
+            .as_str()
+            .is_some_and(|m| m.contains("Doubles an integer.") && m.contains("```flick")),
+        "{doc}"
+    );
+
+    let bc_dbg = json(&wasm.compile_bytecode_view("double 21", false));
+    assert_eq!(bc_dbg["ok"], true, "{bc_dbg}");
+    assert_eq!(bc_dbg["is_task"], false);
+    assert_eq!(bc_dbg["expression"], true);
+    assert_eq!(bc_dbg["signature"], "Int");
+    assert_eq!(bc_dbg["entry"]["name"], "it");
+    assert!(
+        bc_dbg["memory_ir_cbor_b64"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+
+    let bc_rel = json(&wasm.compile_bytecode_view("double 21", true));
+    assert_eq!(bc_rel["ok"], true, "{bc_rel}");
+    assert_ne!(
+        bc_dbg["memory_ir_cbor_b64"], bc_rel["memory_ir_cbor_b64"],
+        "release lowering must optimize double 21 relative to debug"
+    );
+
+    // `:bc` must never commit `it` into the live REPL session.
+    let it_lookup = json(&wasm.type_of("it"));
+    assert_eq!(
+        it_lookup["ok"], false,
+        "`:bc` must not bind `it`: {it_lookup}"
+    );
+
+    let bc_err = json(&wasm.compile_bytecode_view("\"bad\" + 1", false));
+    assert_eq!(bc_err["ok"], false, "{bc_err}");
+    assert!(
+        bc_err["diagnostics"]
+            .as_array()
+            .is_some_and(|d| !d.is_empty()),
+        "{bc_err}"
+    );
+}
 
 #[test]
 fn typed_holes_fix_preview_let_bang_drop_last_and_reset() {

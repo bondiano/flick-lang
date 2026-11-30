@@ -1,8 +1,32 @@
 module Results exposing (current_problems, output_pane, diagnostic_label)
 
 import Actions exposing (explain)
-import Dom exposing (attributes)
+import Dom exposing (attributes, inline_code, render_markdown)
 import State exposing (Diagnostic, Locale(..), Model, profile_name, tr)
+
+render_inline_code : String -> List Ui
+let render_inline_code source =
+  let parts = String.split "`" source
+  let total = List.length parts
+  if total < 3 then
+    [Ui.text source]
+  else
+    let limit = if total % 2 == 0 then total - 2 else total
+    walk : Int -> List String -> List Ui -> List Ui
+    let rec walk idx rest acc =
+      match rest with
+      | [] -> acc
+      | [seg, ...tail] ->
+        if idx >= limit then
+          let trailing = String.join "`" ([seg] ++ tail)
+          if trailing == "" then acc else acc ++ [Ui.text trailing]
+        else if idx % 2 == 1 then
+          walk (idx + 1) tail (acc ++ [inline_code "" seg])
+        else if seg == "" then
+          walk (idx + 1) tail acc
+        else
+          walk (idx + 1) tail (acc ++ [Ui.text seg])
+    walk 0 parts []
 
 severity_label : Locale -> String -> String
 let severity_label locale severity =
@@ -19,6 +43,8 @@ let problem model m diagnostic =
   // two diagnostics of one code each open their own
   let key = code ++ " " ++ diagnostic.at ++ " " ++ diagnostic.message
   let open = m.explained == key
+  let msg_view = Ui.fragment (render_inline_code diagnostic.message)
+  let exp_view = render_markdown m.explanation
   ui {
     item
       span { class_name = "fp-diagnostic-code fp-" ++ diagnostic.severity } (text code)
@@ -32,8 +58,8 @@ let problem model m diagnostic =
             on_click = Ui.Event.exhaust (fun _ -> task { explain model key code })
           }
             text (if open then tr m.locale "Hide" "Скрыть" else tr m.locale "Explain" "Объяснить")
-      paragraph (text diagnostic.message)
-      if open then pre { class_name = "fp-explanation" } (text m.explanation) else empty
+      paragraph msg_view
+      if open && m.explanation != "" then div { class_name = "fp-explanation" } exp_view else empty
       if String.starts_with "FLICK-" code then
         match
           Ui.safe_url

@@ -106,3 +106,51 @@ test("the REPL editor shows a visible caret, readable completions in dark and li
   expect(lightCaret).not.toBeNull();
   expect(lightCaret?.caretColor).not.toBe(lightCaret?.bgColor);
 });
+test("the REPL :bc inspector and :doc Markdown view render rich interactive output without raw fences", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/flick-lang/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  const content = page.locator("#fr-cm .cm-content");
+  await content.click();
+
+  // Submit a documented function declaration.
+  await page.keyboard.insertText(
+    "/// Doubles an integer.\n///\n/// ```flick\n/// double 21\n/// ```\ndouble : Int -> Int\nlet double x = x + x",
+  );
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell").first()).toContainText("Added to the session", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").first().locator("code.fr-inline-code")).toContainText(":t <name>");
+
+  // `:doc double` renders signature header + formatted Markdown without literal triple backticks.
+  await page.keyboard.insertText(":doc double");
+  await page.keyboard.press("Enter");
+  const docCell = page.locator(".fr-cell").nth(1);
+  await expect(docCell.locator(".fr-doc-header")).toContainText("double : Int -> Int", { timeout: 20_000 });
+  await expect(docCell.locator(".fr-doc-body")).toContainText("Doubles an integer.");
+  await expect(docCell.locator(".fr-doc-body pre code")).toContainText("double 21");
+  expect(await docCell.locator(".fr-doc-body").textContent()).not.toContain("```");
+
+  // `:bc double 21` opens the interactive Tier-1 register VM inspector.
+  await page.keyboard.insertText(":bc double 21");
+  await page.keyboard.press("Enter");
+  const bcCell = page.locator(".fr-cell").nth(2);
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 20_000 });
+  await expect(bcCell.locator(".fr-bc-profile")).toHaveText("DEBUG");
+  await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
+  await expect(bcCell.locator(".fr-bc-ins").first()).toBeVisible();
+
+  // Toggle Debug -> Release in place on the same cell.
+  await bcCell.getByRole("button", { name: "Release", exact: true }).click();
+  await expect(bcCell.locator(".fr-bc-profile")).toHaveText("RELEASE", { timeout: 20_000 });
+
+  // Open the collapsible VM Image Pools drawer and switch to Raw CLI disassembly and back.
+  await bcCell.locator(".fr-bc-pools-toggle").click();
+  await expect(bcCell.locator(".fr-bc-pools-grid")).toBeVisible();
+  await bcCell.getByRole("button", { name: "Raw", exact: true }).click();
+  await expect(bcCell.locator(".fr-bc-raw")).toContainText("fn f");
+  await bcCell.getByRole("button", { name: "Inspector", exact: true }).click();
+  await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
+});

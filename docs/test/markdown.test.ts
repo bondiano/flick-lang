@@ -38,3 +38,39 @@ test("hover references find nested definitions and keep the first definition", (
   assert.deepEqual([...dom.querySelectorAll("a")].map(a => a.getAttribute("href")), ["../quote/", "https://example.com/list", "/first/", null]);
   assert.equal(dom.querySelector("a")?.getAttribute("title"), "Quoted");
 });
+test("markdownToUi builds Flick Ui nodes with highlighted code and safe links", async () => {
+  await loadHighlighting();
+  const { markdownToUi } = await import("../src/playground/markdown.ts");
+  const ui = markdownToUi(
+    '```flick\ninc : Int -> Int\n```\n\nCalls `inc` with **care**.\n\n[Guide](/guide/) [Bad](javascript:alert(1))',
+  ) as {
+    readonly kind: string;
+    readonly tag?: string;
+    readonly attrs?: Record<string, unknown>;
+    readonly children?: ReadonlyArray<unknown>;
+  };
+
+  const collectTags = (node: unknown, out: Array<string> = []): Array<string> => {
+    if (typeof node !== "object" || node === null) return out;
+    const rec = node as { kind?: string; tag?: string; children?: ReadonlyArray<unknown> };
+    if (rec.kind === "element" && typeof rec.tag === "string") out.push(rec.tag);
+    for (const child of rec.children ?? []) collectTags(child, out);
+    return out;
+  };
+  const collectTexts = (node: unknown, out: Array<string> = []): Array<string> => {
+    if (typeof node !== "object" || node === null) return out;
+    const rec = node as { kind?: string; value?: string; children?: ReadonlyArray<unknown> };
+    if (rec.kind === "text" && typeof rec.value === "string") out.push(rec.value);
+    for (const child of rec.children ?? []) collectTexts(child, out);
+    return out;
+  };
+
+  const tags = collectTags(ui);
+  const fullText = collectTexts(ui).join("");
+  assert.ok(tags.includes("pre"));
+  assert.ok(tags.includes("code"));
+  assert.ok(tags.includes("strong"));
+  assert.ok(tags.includes("a"));
+  assert.ok(fullText.includes("inc : Int -> Int"));
+  assert.ok(!fullText.includes("```"));
+});

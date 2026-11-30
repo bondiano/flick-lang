@@ -1,57 +1,20 @@
 module Render exposing (render_cell_output, render_linked_text)
 
-import Actions exposing (apply_safe_fix, run_doc_target, toggle_fold)
-import Bridge exposing (attributes)
+import Actions exposing (apply_safe_fix, toggle_fold)
+import Bridge exposing (attributes, render_markdown)
+import Bytecode exposing (render_bytecode_body, render_inline_code, render_linked_text)
 import State exposing (
   Cell,
   CellOutput,
   DiagExcerptLine,
   DiagFix,
   DiagnosticView,
-  DocLink,
+  DocSectionView,
   Locale(..),
   Model,
   is_expanded,
   tr,
 )
-
-/// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.
-render_linked_text : Atom.Writable Model -> String -> List DocLink -> List Ui
-let render_linked_text model source links =
-  let total = String.length source
-  go : Int -> List DocLink -> List Ui -> List Ui
-  let rec go cursor rest acc =
-    match rest with
-    | [] ->
-      if cursor < total then
-        acc ++ [Ui.text (String.slice cursor total source)]
-      else
-        acc
-    | [link, ...tail] ->
-      if link.start < cursor || link.end <= link.start || link.end > total then
-        go cursor tail acc
-      else
-        let before =
-          if link.start > cursor then
-            [Ui.text (String.slice cursor link.start source)]
-          else
-            []
-        let label = String.slice link.start link.end source
-        let btn =
-          Ui.with_host
-            {
-              ...Ui.host;
-              class_name = Some "fr-type-link"
-              aria_label = Some (":doc " ++ link.target)
-            }
-            (Ui.button
-              {
-                disabled = false
-                on_click = Ui.Event.exhaust (fun _ -> task { run_doc_target model link.target })
-              }
-              [Ui.text label])
-        go link.end tail (acc ++ before ++ [btn])
-  go 0 links []
 
 excerpt_line : DiagExcerptLine -> Ui
 let excerpt_line line = ui {
@@ -76,11 +39,12 @@ let fix_button model locale fix =
           disabled = false
           on_click = Ui.Event.exhaust (fun _ -> task { apply_safe_fix model fix.rewritten })
         }
-        [Ui.text (":fix · " ++ fix.message)])
+        ([Ui.text ":fix · "] ++ render_inline_code "fr-inline-code" fix.message))
   else
     ui {
       span { class_name = "fr-fix-hint" }
-        (text (tr locale "hint: " "подсказка: " ++ fix.message))
+        (text (tr locale "hint: " "подсказка: "))
+        (Ui.fragment (render_inline_code "fr-inline-code" fix.message))
     }
 
 render_diagnostic : Atom.Writable Model -> Locale -> DiagnosticView -> Ui
@@ -90,7 +54,9 @@ let render_diagnostic model locale diag =
     div { class_name = "fr-diag " ++ sev_cls }
       div { class_name = "fr-diag-head" }
         span { class_name = "fr-diag-code" } (text (diag.severity ++ "[" ++ diag.code ++ "]"))
-        span { class_name = "fr-diag-msg" } (text (": " ++ diag.message))
+        span { class_name = "fr-diag-msg" }
+          (text ": ")
+          (Ui.fragment (render_inline_code "fr-inline-code" diag.message))
       if diag.at != "" then
         div { class_name = "fr-diag-loc" } (text ("  --> " ++ diag.at))
       else
@@ -151,6 +117,19 @@ let render_value_body model m cell =
           empty
   }
 
+render_doc_section : Atom.Writable Model -> Locale -> DocSectionView -> Ui
+let render_doc_section model locale sec = ui {
+  div { class_name = "fr-doc-section" }
+    pre { class_name = "fr-doc-header" }
+      (Ui.fragment (render_linked_text model sec.header sec.links))
+    if sec.has_markdown then
+      div { class_name = "fr-doc-body" }
+        (render_markdown sec.markdown)
+    else
+      div { class_name = "fr-doc-empty" }
+        (text (tr locale "(no documentation comment)" "(нет комментария документации)"))
+}
+
 render_diagnostics_body : Atom.Writable Model -> Model -> CellOutput -> Ui
 let render_diagnostics_body model m out = ui {
   div { class_name = "fr-diag-list" }
@@ -177,7 +156,8 @@ runtime_error_view : String -> String -> Ui
 let runtime_error_view tag_text body = ui {
   div { class_name = "fr-runtime-err" }
     span { class_name = "fr-err-tag" } (text tag_text)
-    span { class_name = "fr-err-body" } (text body)
+    span { class_name = "fr-err-body" }
+      (Ui.fragment (render_inline_code "fr-inline-code" body))
 }
 
 render_runtime_outcome : Locale -> CellOutput -> Ui
@@ -187,42 +167,60 @@ let render_runtime_outcome locale out =
   | "unhandled_effect" ->
     runtime_error_view (tr locale "unhandled effect: " "необработанный эффект: ") out.message
   | "capability_denied" ->
-    runtime_error_view (tr locale "sandbox capability denied: " "доступ запрещён песочницей: ") out.message
+    runtime_error_view
+      (tr locale "sandbox capability denied: " "доступ запрещён песочницей: ")
+      out.message
   | "limit_exceeded" ->
     runtime_error_view (tr locale "sandbox limit: " "лимит песочницы: ") out.message
   | "interrupted" -> ui { div { class_name = "fr-note" } (text (tr locale "Interrupted." "Прервано.")) }
-  | _ -> ui { div { class_name = "fr-runtime-err" } (text out.message) }
+  | _ -> ui {
+    div { class_name = "fr-runtime-err" }
+      (Ui.fragment (render_inline_code "fr-inline-code" out.message))
+  }
 
 render_note_if_present : String -> Ui
-let render_note_if_present msg =
-  if msg != "" then ui { div { class_name = "fr-note" } (text msg) } else Ui.fragment []
+let render_note_if_present msg = if msg != "" then ui {
+          div { class_name = "fr-note" }
+            (Ui.fragment (render_inline_code "fr-inline-code" msg))
+        } else Ui.fragment []
+
+declaration_note : Locale -> String -> String
+let declaration_note locale msg =
+  if msg != "" then
+    msg
+  else
+    tr
+      locale
+      "Added to the session; `:t <name>` shows its type."
+      "Добавлено в сессию; `:t <имя>` покажет тип."
+
+cell_body : Atom.Writable Model -> Model -> Cell -> Ui
+let cell_body model m cell =
+  let out = cell.output
+  match out.tag with
+  | "value" -> render_value_body model m cell
+  | "bytecode" -> render_bytecode_body model m cell
+  | "doc" -> ui {
+    div { class_name = "fr-doc" }
+      (Ui.fragment (List.map (render_doc_section model m.locale) out.doc_sections))
+  }
+  | "inspect" -> ui {
+    pre { class_name = "fr-inspect" }
+      (Ui.fragment (render_linked_text model out.formatted out.type_links))
+  }
+  | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
+  | "declaration" -> render_note_if_present (declaration_note m.locale out.message)
+  | "let_bang" | "info" -> render_note_if_present out.message
+  | "diagnostics" -> render_diagnostics_body model m out
+  | _ -> render_runtime_outcome m.locale out
 
 render_cell_output : Atom.Writable Model -> Model -> Cell -> Ui
 let render_cell_output model m cell =
   let out = cell.output
-  let body =
-    match out.tag with
-    | "value" -> render_value_body model m cell
-    | "inspect" ->
-      ui {
-        pre { class_name = "fr-inspect" }
-          (Ui.fragment (render_linked_text model out.formatted out.type_links))
-      }
-    | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
-    | "declaration" ->
-      render_note_if_present
-        (
-          if out.message != "" then
-            out.message
-          else
-            tr m.locale "Added to the session; :t <name> shows its type." "Добавлено в сессию; :t <имя> покажет тип."
-        )
-    | "let_bang" -> render_note_if_present out.message
-    | "info" -> render_note_if_present out.message
-    | "diagnostics" -> render_diagnostics_body model m out
-    | _ -> render_runtime_outcome m.locale out
+  let cell_cls =
+    if out.tag == "bytecode" then "fr-cell-output fr-cell-output-bc" else "fr-cell-output"
   ui {
-    div { class_name = "fr-cell-output" }
+    div { class_name = cell_cls }
       render_streams out.stdout out.stderr
-      body
+      cell_body model m cell
   }

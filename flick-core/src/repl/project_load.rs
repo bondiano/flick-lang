@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -431,6 +432,24 @@ impl Session {
         use_session_cache: bool,
         use_pinned: bool,
     ) -> (Vec<Diagnostic>, Compilation) {
+        if use_session_cache {
+            let mut cache = mem::take(&mut self.cache);
+            let out = self.compile_roots_with(roots, None, &mut cache, use_pinned);
+            self.cache = cache;
+            out
+        } else {
+            let mut local_cache = ModuleCache::default();
+            self.compile_roots_with(roots, None, &mut local_cache, use_pinned)
+        }
+    }
+
+    pub(super) fn compile_roots_with(
+        &mut self,
+        roots: &[PathBuf],
+        target_override: Option<&TargetOverride>,
+        cache: &mut ModuleCache,
+        use_pinned: bool,
+    ) -> (Vec<Diagnostic>, Compilation) {
         let current_repl_mod = roots
             .first()
             .filter(|r| self.files.contains_key(*r))
@@ -441,24 +460,36 @@ impl Session {
                     .ok()?;
                 module_name(rel)
             });
+        let target = match target_override {
+            Some(ov) => {
+                let mut cloned = ov.clone();
+                if cloned.repl_private_access.is_empty() {
+                    cloned.repl_private_access.clone_from(&self.focused_phrases);
+                    if let (Some(repl_mod), Some(focus)) =
+                        (current_repl_mod.as_deref(), self.active_module.as_ref())
+                    {
+                        cloned
+                            .repl_private_access
+                            .insert(repl_mod.to_owned(), focus.clone());
+                    }
+                }
+                Some(cloned)
+            }
+            None => self.effective_target(current_repl_mod.as_deref()),
+        };
         let host = SessionHost {
             files: &self.files,
             pinned: use_pinned.then_some(&self.pinned_modules),
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
         };
-        let target = self.effective_target(current_repl_mod.as_deref());
         let project = if self.has_external_project || self.external_host.is_none() {
             Some(&self.project)
         } else {
-            let has_repl = roots.iter().any(|r| self.files.contains_key(r));
-            has_repl.then_some(&self.project)
-        };
-        let mut local_cache = ModuleCache::default();
-        let cache = if use_session_cache {
-            &mut self.cache
-        } else {
-            &mut local_cache
+            roots
+                .iter()
+                .any(|r| self.files.contains_key(r))
+                .then_some(&self.project)
         };
         let (diagnostics, compilation, _) = compile_for(
             &host,

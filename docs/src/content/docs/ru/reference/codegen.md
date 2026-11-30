@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: 72333fb2a4462988
+source_hash: a1755537940602e0
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
