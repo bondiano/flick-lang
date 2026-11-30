@@ -639,7 +639,7 @@ fn exact_operators_are_lua_operators() {
     let expected = r#"M.sum = function(a)
   return function(b)
     return function(c)
-      return (a + b) * c
+      return K.fmul(a + b, c)
     end
   end
 end
