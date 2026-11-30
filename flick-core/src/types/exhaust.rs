@@ -15,8 +15,8 @@ use std::{iter, slice};
 
 pub(super) use matrix::arity;
 use matrix::{
-    covers, expand, labels, list_ctors, rebuild, rebuild_record, record_args, specialize,
-    specialize_record,
+    VariantRows, covers, distinct_heads, expand, labels, list_ctors, rebuild, rebuild_record,
+    record_args, specialize, specialize_record,
 };
 
 use super::Checker;
@@ -36,11 +36,25 @@ const MISSING_SHOWN: usize = 8;
 
 impl Checker<'_> {
     pub fn exhaustive(&mut self, node: &Node, arms: &[(Pat, bool, Span)], ty: &Type) {
-        let mut rows: Vec<Vec<Pat>> = Vec::new();
+        let rows: Vec<Vec<Pat>> = arms
+            .iter()
+            .filter(|(_, guarded, _)| !guarded)
+            .map(|(pat, _, _)| vec![pat.clone()])
+            .collect();
+        let variants = VariantRows::new(&rows);
+        let mut count = 0;
         let tys = slice::from_ref(ty);
         for (pat, guarded, span) in arms {
+            let prior = &rows[..count];
+            let matching: Option<Vec<Vec<Pat>>> = match (variants.as_ref(), pat) {
+                (Some(index), Pat::Ctor(ctor @ Ctor::Variant { .. }, _)) => {
+                    Some(index.matching(prior, ctor).cloned().collect())
+                }
+                _ => None,
+            };
+            let prior = matching.as_deref().unwrap_or(prior);
             if self
-                .useful_at(&rows, slice::from_ref(pat), tys, &Coverage::new(self))
+                .useful_at(prior, slice::from_ref(pat), tys, &Coverage::new(self))
                 .is_none()
             {
                 let message = if self
@@ -54,7 +68,7 @@ impl Checker<'_> {
                 self.warning(codes::T010, *span, message);
             }
             if !guarded {
-                rows.push(vec![pat.clone()]);
+                count += 1;
             }
         }
         let (missing, _) = self.missing_at(rows, tys);
@@ -147,14 +161,18 @@ impl Checker<'_> {
         let (ty, tys) = tys
             .split_first()
             .map_or((&Type::Error, &[][..]), |(t, r)| (t, r));
-        let rows: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand(r)).collect();
+        let expanded = rows
+            .iter()
+            .any(|row| matches!(&row[0], Pat::Or(_)))
+            .then(|| rows.iter().flat_map(|r| expand(r)).collect::<Vec<_>>());
+        let rows = expanded.as_deref().unwrap_or(rows);
         match first {
             Pat::Or(alternatives) => alternatives.iter().find_map(|alt| {
                 let v: Vec<Pat> = iter::once(alt.clone())
                     .chain(rest.iter().cloned())
                     .collect();
                 let tys: Vec<Type> = iter::once(ty.clone()).chain(tys.iter().cloned()).collect();
-                self.useful_at(&rows, &v, &tys, facts)
+                self.useful_at(rows, &v, &tys, facts)
             }),
             Pat::Ctor(Ctor::ListRest(m), args) => {
                 let heads = rows.iter().filter_map(|r| match &r[0] {
@@ -165,7 +183,7 @@ impl Checker<'_> {
                 all.iter()
                     .filter(|(c, _)| covers(&Ctor::ListRest(*m), c))
                     .find_map(|(ctor, arity)| {
-                        let specialized = specialize(&rows, ctor, *arity);
+                        let specialized = specialize(rows, ctor, *arity);
                         let v: Vec<Pat> = args
                             .iter()
                             .cloned()
@@ -179,15 +197,15 @@ impl Checker<'_> {
                     })
             }
             Pat::Ctor(ctor, args) => {
-                let specialized = specialize(&rows, ctor, args.len());
+                let specialized = specialize(rows, ctor, args.len());
                 let v: Vec<Pat> = args.iter().chain(rest).cloned().collect();
                 let columns = self.columns_after(ctor, ty, args.len(), tys, facts)?;
                 let witness = self.useful_at(&specialized, &v, &columns.types, &columns.facts)?;
                 Some(rebuild(ctor, witness, args.len()))
             }
             Pat::Record(fields) => {
-                let labels = labels(&rows, Some(fields));
-                let specialized = specialize_record(&rows, &labels);
+                let labels = labels(rows, Some(fields));
+                let specialized = specialize_record(rows, &labels);
                 let v: Vec<Pat> = record_args(first, &labels)
                     .into_iter()
                     .chain(rest.iter().cloned())
@@ -200,7 +218,7 @@ impl Checker<'_> {
                 let witness = self.useful_at(&specialized, &v, &tys, facts)?;
                 Some(rebuild_record(&labels, witness))
             }
-            Pat::Wild => self.useful_wild(&rows, rest, ty, tys, facts),
+            Pat::Wild => self.useful_wild(rows, rest, ty, tys, facts),
         }
     }
 
@@ -212,8 +230,7 @@ impl Checker<'_> {
         tys: &[Type],
         facts: &Coverage,
     ) -> Option<Vec<Pat>> {
-        let heads: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
-        if heads.iter().any(|h| matches!(h, Pat::Record(_))) {
+        if rows.iter().any(|row| matches!(&row[0], Pat::Record(_))) {
             let labels = labels(rows, None);
             let specialized = specialize_record(rows, &labels);
             let v: Vec<Pat> = labels
@@ -229,14 +246,10 @@ impl Checker<'_> {
             let witness = self.useful_at(&specialized, &v, &tys, facts)?;
             return Some(rebuild_record(&labels, witness));
         }
-        let mut seen: Vec<&Ctor> = Vec::new();
-        for head in &heads {
-            if let Pat::Ctor(c, _) = head
-                && !seen.contains(&c)
-            {
-                seen.push(c);
-            }
-        }
+        let variants = VariantRows::new(rows);
+        let seen = variants
+            .as_ref()
+            .map_or_else(|| distinct_heads(rows), |index| index.seen().to_vec());
         let all = seen.first().and_then(|c| {
             let all = list_ctors(seen.iter().copied()).or_else(|| self.constructors(c, ty))?;
             // the constructors that build values of the column's type
@@ -246,12 +259,20 @@ impl Checker<'_> {
                     .collect::<Vec<_>>(),
             )
         });
-        let covered = |c: &Ctor| seen.iter().any(|s| covers(s, c));
+        let covered = |c: &Ctor| {
+            variants.as_ref().map_or_else(
+                || seen.iter().any(|s| covers(s, c)),
+                |index| index.contains(c),
+            )
+        };
         if let Some(all) = &all
             && all.iter().all(|(c, _)| covered(c))
         {
             return all.iter().find_map(|(ctor, arity)| {
-                let specialized = specialize(rows, ctor, *arity);
+                let specialized = match &variants {
+                    Some(index) => specialize(index.matching(rows, ctor), ctor, *arity),
+                    None => specialize(rows, ctor, *arity),
+                };
                 let v: Vec<Pat> = iter::repeat_n(Pat::Wild, *arity)
                     .chain(rest.iter().cloned())
                     .collect();

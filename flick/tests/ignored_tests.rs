@@ -97,6 +97,16 @@ const MANUAL: &[(&str, &str, &str)] = &[
         "printing_time_grows_linearly",
         "a timing probe; run it in release with `--nocapture`",
     ),
+    (
+        "flick-core",
+        "measure_large_adts",
+        "a CPU timing probe; run alone in the e2e profile with `--nocapture`",
+    ),
+    (
+        "flick-backend-support",
+        "measure_large_tagged_matches",
+        "a decision-graph timing probe; run alone in the e2e profile with `--nocapture`",
+    ),
 ];
 
 /// The recipe that runs each kind, and what its body must contain to do so.
@@ -147,8 +157,16 @@ fn runner(test: &Ignored) -> Runner {
         ) => Runner::Backends,
         ("flick", "flick", name) if name.starts_with("lua_live_session_") => Runner::LuaRepl,
         ("flick-model" | "flick-vm", _, _) => Runner::Model,
-        ("flick-core", _, "dump" | "dump_explanations" | "write_fixes_of_built_in_signatures")
-        | ("flick-pretty", _, "printing_time_grows_linearly") => Runner::Manual,
+        (
+            "flick-core",
+            _,
+            "dump"
+            | "dump_explanations"
+            | "write_fixes_of_built_in_signatures"
+            | "measure_large_adts",
+        )
+        | ("flick-pretty", _, "printing_time_grows_linearly")
+        | ("flick-backend-support", _, "measure_large_tagged_matches") => Runner::Manual,
         _ => Runner::E2eTests,
     }
 }

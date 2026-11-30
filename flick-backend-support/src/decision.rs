@@ -17,7 +17,7 @@
 //! goes to it. A match whose graph would be too big has none: the emitter
 //! tries its arms one by one instead.
 
-use std::mem;
+use std::{collections::HashMap, mem};
 
 use crate::ir::{Arm, Constructor, Lit, Pat, Rep};
 use tests_of::{exclusive, parts, same, same_step, test};
@@ -174,6 +174,7 @@ pub fn build(arms: &[Arm]) -> Option<Graph<'_>> {
     let mut builder = Builder {
         arms,
         places: vec![None],
+        field_places: HashMap::new(),
         nodes: Vec::new(),
         budget: 32 + 16 * arms.len(),
     };
@@ -203,9 +204,47 @@ struct Row<'p> {
     binds: Vec<(&'p str, Place)>,
 }
 
+type ConstructorKey<'p> = (&'p str, &'p str, &'p str);
+
+fn constructor_key(c: &Constructor) -> ConstructorKey<'_> {
+    (&c.module, &c.ty, &c.name)
+}
+
+struct TaggedRows<'p> {
+    constructor: &'p Constructor,
+    rows: Vec<Row<'p>>,
+}
+
+/// Disjoint tagged constructors need only the rows for their own tag.
+/// Keep first-occurrence order rather than iterating the lookup table.
+fn tagged_groups<'p>(rows: &[Row<'p>], col: usize) -> Option<Vec<TaggedRows<'p>>> {
+    let mut groups: Vec<TaggedRows<'p>> = Vec::new();
+    let mut indexes = HashMap::new();
+    for row in rows {
+        let Pat::Con(constructor, _) = row.pats[col] else {
+            return None;
+        };
+        if constructor.rep != Rep::Tagged {
+            return None;
+        }
+        let index = *indexes
+            .entry(constructor_key(constructor))
+            .or_insert_with(|| {
+                groups.push(TaggedRows {
+                    constructor,
+                    rows: Vec::new(),
+                });
+                groups.len() - 1
+            });
+        groups[index].rows.push(row.clone());
+    }
+    Some(groups)
+}
+
 struct Builder<'p> {
     arms: &'p [Arm],
     places: Vec<Option<(Place, Step<'p>)>>,
+    field_places: HashMap<(Place, ConstructorKey<'p>, usize), Place>,
     nodes: Vec<Node<'p>>,
     /// How many more nodes the graph may have.
     budget: usize,
@@ -220,6 +259,14 @@ impl<'p> Builder<'p> {
 
     /// The place `step` leads to from `from`, the same for every arm.
     fn place(&mut self, from: Place, step: Step<'p>) -> Place {
+        if let Step::Field(constructor, field) = step {
+            let key = (from, constructor_key(constructor), field);
+            return *self.field_places.entry(key).or_insert_with(|| {
+                let place = self.places.len();
+                self.places.push(Some((from, step)));
+                place
+            });
+        }
         let found = self.places.iter().position(|p| match p {
             Some((f, s)) => *f == from && same_step(*s, step),
             None => false,
@@ -261,18 +308,27 @@ impl<'p> Builder<'p> {
             });
         };
         let place = cols[col];
+        let groups = tagged_groups(&rows, col);
         let mut chosen: Vec<Test<'p>> = Vec::new();
-        for row in &rows {
-            if let Some(t) = test(row.pats[col])
-                && chosen.iter().all(|c| exclusive(*c, t))
-            {
-                chosen.push(t);
+        if let Some(groups) = &groups {
+            chosen.extend(groups.iter().map(|group| Test::Tag(group.constructor)));
+        } else {
+            for row in &rows {
+                if let Some(t) = test(row.pats[col])
+                    && chosen.iter().all(|c| exclusive(*c, t))
+                {
+                    chosen.push(t);
+                }
             }
         }
         let mut cases: Vec<(Vec<Test<'p>>, NodeId)> = Vec::new();
-        for &case in &chosen {
+        let mut leaves: HashMap<usize, usize> = HashMap::new();
+        for (index, &case) in chosen.iter().enumerate() {
+            let rows = groups
+                .as_ref()
+                .map_or(&rows[..], |groups| &groups[index].rows);
             let mut width = 0;
-            for row in &rows {
+            for row in rows {
                 if test(row.pats[col]).is_some_and(|t| same(t, case)) {
                     let (items, rest) = parts(row.pats[col]);
                     width = width.max(items.len() + usize::from(rest.is_some()));
@@ -284,7 +340,7 @@ impl<'p> Builder<'p> {
             }
             let sub_cols = spliced(&cols, col + 1, 0, &subplaces);
             let mut sub_rows = Vec::with_capacity(rows.len());
-            for row in &rows {
+            for row in rows {
                 if let Some(r) = specialize(row, col, case, width) {
                     sub_rows.push(r);
                 }
@@ -292,23 +348,28 @@ impl<'p> Builder<'p> {
             let node = self.compile(sub_cols, sub_rows)?;
             // cases that end in one arm binding nothing are one case: the
             // alternatives of `| B | KB -> 0`
-            let leaf = matches!(&self.nodes[node], Node::Leaf { binds, .. } if binds.is_empty());
-            let merged = cases
-                .iter()
-                .position(|(_, other)| leaf && same_end(&self.nodes[*other], &self.nodes[node]));
-            match merged {
-                Some(at) => {
-                    cases[at].0.push(case);
-                    self.nodes.pop();
-                    self.budget += 1;
+            let leaf = match &self.nodes[node] {
+                Node::Leaf { arm, binds } if binds.is_empty() => Some(*arm),
+                _ => None,
+            };
+            let merged = leaf.and_then(|arm| leaves.get(&arm).copied());
+            if let Some(at) = merged {
+                cases[at].0.push(case);
+                self.nodes.pop();
+                self.budget += 1;
+            } else {
+                if let Some(arm) = leaf {
+                    leaves.insert(arm, cases.len());
                 }
-                None => cases.push((vec![case], node)),
+                cases.push((vec![case], node));
             }
         }
         let mut rest = Vec::with_capacity(rows.len());
-        for r in rows {
-            if test(r.pats[col]).is_none_or(|t| !chosen.iter().any(|c| same(*c, t))) {
-                rest.push(r);
+        if groups.is_none() {
+            for r in rows {
+                if test(r.pats[col]).is_none_or(|t| !chosen.iter().any(|c| same(*c, t))) {
+                    rest.push(r);
+                }
             }
         }
         let default = self.compile(cols, rest)?;

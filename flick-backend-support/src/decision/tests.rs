@@ -499,3 +499,94 @@ fn constructors_of_one_name_in_two_modules_are_two_tests() {
     let graph = agrees(&arms, &values);
     assert_eq!(graph.places.len(), 3, "{graph:#?}");
 }
+
+#[test]
+fn tagged_rows_preserve_guards_and_field_bindings_without_a_default() {
+    let arms = [
+        arm(c("D", vec![bind("first")]), true),
+        arm(c("B", vec![bind("outer")]), true),
+        arm(c("D", vec![bind("second")]), false),
+        arm(c("B", vec![bind("inner")]), false),
+        arm(c("C", vec![bind("left"), bind("right")]), false),
+        arm(c("A", vec![]), false),
+    ];
+    let graph = agrees(&arms, &ts(2));
+    let Node::Switch { cases, .. } = &graph.nodes[graph.root] else {
+        panic!("{graph:#?}");
+    };
+    let names: Vec<_> = cases
+        .iter()
+        .flat_map(|(tests, _)| tests)
+        .map(|test| match test {
+            Test::Tag(c) => c.name.as_str(),
+            test => panic!("{test:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["D", "B", "C", "A"]);
+}
+
+fn large_tagged_match(variants: usize, bind_fields: bool) -> Vec<Arm> {
+    (0..variants)
+        .map(|i| {
+            let fields = if bind_fields {
+                vec![bind("value")]
+            } else {
+                Vec::new()
+            };
+            arm(c(&format!("V{i}"), fields), false)
+        })
+        .collect()
+}
+
+#[test]
+fn large_tagged_matches_keep_distinct_cases_and_field_bindings() {
+    for bind_fields in [false, true] {
+        let arms = large_tagged_match(1024, bind_fields);
+        let fields = if bind_fields {
+            vec![V::Int(42)]
+        } else {
+            vec![]
+        };
+        let values =
+            ["V0", "V31", "V255", "V1023", "Missing"].map(|name| V::Con(name, fields.clone()));
+        let graph = agrees(&arms, &values);
+        let bindings = if bind_fields {
+            vec![("value".to_owned(), V::Int(42))]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            walk(&graph, &values[0]),
+            (Some((0, bindings.clone())), vec![])
+        );
+        assert_eq!(walk(&graph, &values[3]), (Some((1023, bindings)), vec![]));
+        assert_eq!(walk(&graph, &values[4]), (None, vec![]));
+    }
+}
+
+#[test]
+#[ignore = "manual decision-graph measurement; run without other benchmarks"]
+fn measure_large_tagged_matches() {
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+
+    for bind_fields in [false, true] {
+        let sizes = [64, 256, 1024, 4096];
+        let arms = sizes.map(|size| large_tagged_match(size, bind_fields));
+        let mut best = [Duration::MAX; 4];
+        for _ in 0..5 {
+            for (i, arms) in arms.iter().enumerate() {
+                let start = Instant::now();
+                let graph = build(black_box(arms)).expect("a flat match has a graph");
+                black_box(&graph);
+                best[i] = best[i].min(start.elapsed());
+            }
+        }
+        for (size, elapsed) in sizes.into_iter().zip(best) {
+            println!(
+                "decision,{size},bind_fields={bind_fields},{:.3} ms",
+                elapsed.as_secs_f64() * 1000.0
+            );
+        }
+    }
+}

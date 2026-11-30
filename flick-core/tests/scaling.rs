@@ -1,5 +1,5 @@
 //! Syntax, checking, lowering and both backends scale with long lines,
-//! records and functions, and the deepest nesting the parser accepts
+//! records, ADTs and functions, and the deepest nesting the parser accepts
 //! checks on the stack of a test thread.
 //! Checking budgets cover the target sizes (200 fields, 2000 lines);
 //! growth ratios catch quadratic behavior without a machine-specific syntax budget.
@@ -313,6 +313,9 @@ fn long_program(lines: usize) -> String {
         "{function}\nmain : Unit ->{{Host.Console}} Unit\nlet main () = Platform.stdout_line (show (run 1))\n"
     )
 }
+
+#[path = "scaling/adt.rs"]
+mod adt;
 
 /// A stage of a build after checking, timed on a compiled module.
 type Stage = fn(&Compilation, &SourceMap) -> Duration;

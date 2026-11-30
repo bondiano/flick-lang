@@ -178,7 +178,7 @@ e2e-js: docs-wasm e2e-prepare
 # beside it, and `flick/tests/ignored_tests.rs` holds this recipe to that.
 e2e-tests: e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
-      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures))'
+      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts))'
 
 # The cases of tests/run, and the same cases on Flick's own runtime: all of
 # them, or the shard `k/n` of them

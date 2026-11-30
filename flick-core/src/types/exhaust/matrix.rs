@@ -3,6 +3,114 @@ use std::iter;
 use super::super::patterns::{Ctor, Pat};
 use super::super::ty::Type;
 
+type VariantKey<'a> = (&'a str, &'a str, &'a str);
+
+fn variant_key(ctor: &Ctor) -> Option<VariantKey<'_>> {
+    match ctor {
+        Ctor::Variant { module, ty, name } => Some((module, ty, name)),
+        _ => None,
+    }
+}
+
+/// Named constructors are disjoint, so only their own rows and wildcards
+/// can cover them. Other heads keep the general matrix algorithm.
+pub(super) struct VariantRows<'p> {
+    named: Vec<(VariantKey<'p>, usize)>,
+    wildcards: Vec<usize>,
+    seen: Vec<&'p Ctor>,
+}
+
+impl<'p> VariantRows<'p> {
+    pub(super) fn new(rows: &'p [Vec<Pat>]) -> Option<Self> {
+        let mut named = Vec::new();
+        let mut wildcards = Vec::new();
+        for (at, row) in rows.iter().enumerate() {
+            match &row[0] {
+                Pat::Wild => wildcards.push(at),
+                Pat::Ctor(ctor, _) => named.push((variant_key(ctor)?, at)),
+                _ => return None,
+            }
+        }
+        named.sort_unstable();
+        let mut first: Vec<usize> = named
+            .iter()
+            .enumerate()
+            .filter(|(i, (key, _))| *i == 0 || named[i - 1].0 != *key)
+            .map(|(_, (_, at))| *at)
+            .collect();
+        // Missing-pattern diagnostics use first-seen constructor order.
+        first.sort_unstable();
+        let seen = first
+            .into_iter()
+            .map(|at| match &rows[at][0] {
+                Pat::Ctor(ctor, _) => ctor,
+                _ => unreachable!("only named constructors have an index"),
+            })
+            .collect();
+        Some(Self {
+            named,
+            wildcards,
+            seen,
+        })
+    }
+
+    pub(super) fn seen(&self) -> &[&'p Ctor] {
+        &self.seen
+    }
+
+    pub(super) fn contains(&self, ctor: &Ctor) -> bool {
+        variant_key(ctor).is_some_and(|key| {
+            self.named
+                .binary_search_by(|(other, _)| other.cmp(&key))
+                .is_ok()
+        })
+    }
+
+    /// Matching rows from a prefix of the indexed matrix, in their original order.
+    pub(super) fn matching<'r>(
+        &'r self,
+        rows: &'r [Vec<Pat>],
+        ctor: &'r Ctor,
+    ) -> impl Iterator<Item = &'r Vec<Pat>> {
+        let named = variant_key(ctor).map_or(&[][..], |key| {
+            let start = self.named.partition_point(|(other, _)| *other < key);
+            let count = self.named[start..].partition_point(|(other, _)| *other == key);
+            &self.named[start..start + count]
+        });
+        let limit = rows.len();
+        let mut named = named
+            .iter()
+            .map(|(_, at)| *at)
+            .take_while(move |at| *at < limit)
+            .peekable();
+        let mut wildcards = self
+            .wildcards
+            .iter()
+            .copied()
+            .take_while(move |at| *at < limit)
+            .peekable();
+        // Merge the two ordered lists to retain the matrix's witness order.
+        iter::from_fn(move || match (named.peek(), wildcards.peek()) {
+            (Some(a), Some(b)) if a < b => named.next(),
+            (_, Some(_)) => wildcards.next(),
+            _ => named.next(),
+        })
+        .map(move |at| &rows[at])
+    }
+}
+
+pub(super) fn distinct_heads(rows: &[Vec<Pat>]) -> Vec<&Ctor> {
+    let mut seen = Vec::new();
+    for row in rows {
+        if let Pat::Ctor(ctor, _) = &row[0]
+            && !seen.contains(&ctor)
+        {
+            seen.push(ctor);
+        }
+    }
+    seen
+}
+
 pub(in crate::types) fn arity(scheme: &Type) -> usize {
     let mut t = scheme;
     while let Type::Forall { body, .. } = t {
@@ -32,8 +140,12 @@ pub(super) fn expand(row: &[Pat]) -> Vec<Vec<Pat>> {
     }
 }
 
-pub(super) fn specialize(rows: &[Vec<Pat>], ctor: &Ctor, arity: usize) -> Vec<Vec<Pat>> {
-    rows.iter()
+pub(super) fn specialize<'p>(
+    rows: impl IntoIterator<Item = &'p Vec<Pat>>,
+    ctor: &Ctor,
+    arity: usize,
+) -> Vec<Vec<Pat>> {
+    rows.into_iter()
         .filter_map(|row| {
             let args = match &row[0] {
                 Pat::Ctor(c, args) if covers(c, ctor) => {

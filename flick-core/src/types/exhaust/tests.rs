@@ -153,3 +153,97 @@ let only_gone r =
     assert_eq!(diags[0].0, codes::T009);
     assert!(diags[0].1.contains("`{ cause = Busy }`"), "{diags:?}");
 }
+
+#[test]
+fn constructor_rows_keep_partial_payloads_and_ignore_guarded_coverage() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Choice = A Bool | B
+
+pick : Choice -> Int
+let pick value =
+  match value with
+  | _ when false -> 0
+  | A true -> 1
+  | B -> 2
+  | A false -> 3
+";
+    assert_eq!(check(source), Vec::new());
+}
+
+#[test]
+fn constructor_rows_report_redundancy_after_an_or_pattern() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Choice = A Bool | B Bool | C
+
+pick : Choice -> Int
+let pick value =
+  match value with
+  | A true -> 0
+  | A _ | B _ -> 1
+  | C -> 2
+  | B false -> 3
+";
+    let diags = check(source);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].0, codes::T010);
+    assert_eq!(
+        diags[0].1,
+        "this arm is never reached: the arms above match every value it matches"
+    );
+}
+
+#[test]
+fn missing_constructor_fix_keeps_declaration_order() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Choice = Z Int | A Int | M Int
+
+pick : Choice -> Int
+let pick value =
+  match value with
+  | A n -> n
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("RecordExhaust.fl", source);
+    let diags = crate::check(&sources, file);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, codes::T009);
+    assert_eq!(
+        diags[0].message,
+        "`match` does not cover every value: `Z _` is not matched"
+    );
+    let [fix] = diags[0].fixes.as_slice() else {
+        panic!("one missing-constructor fix: {diags:?}");
+    };
+    let [edit] = fix.edits.as_slice() else {
+        panic!("one missing-constructor edit: {fix:?}");
+    };
+    assert_eq!(edit.replacement, "\n  | Z _ -> todo\n  | M _ -> todo");
+    let end = u32::try_from(source.trim_end().len()).expect("small fixture");
+    assert_eq!((edit.span.start, edit.span.end), (end, end));
+}
+
+#[test]
+fn named_constructor_fields_keep_gadt_correlations() {
+    let source = "\
+module RecordExhaust exposing (..)
+
+type Tag a =
+  | IsNat : Tag Int
+  | IsBool : Tag Bool
+
+type Pair a = Pair (Tag a) (Tag a)
+
+agree : Pair a -> Bool
+let agree pair =
+  match pair with
+  | Pair IsNat IsNat -> true
+  | Pair IsBool IsBool -> false
+";
+    assert_eq!(check(source), Vec::new());
+}
