@@ -11,6 +11,23 @@ fn check(source: &str) -> Vec<(Code, String)> {
 }
 
 #[test]
+fn missing_match_subject_reports_a_syntax_error() {
+    let source = "module App exposing (..)\nvalue : Int\nlet value = match ...value;\n";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == codes::S007),
+        "{diagnostics:?}"
+    );
+    for span in diagnostics.iter().filter_map(|diagnostic| diagnostic.span) {
+        assert!(span.end as usize <= source.len());
+    }
+}
+
+#[test]
 fn record_with_closed_error_row_reports_missing_variant() {
     let source = "\
 module RecordExhaust exposing (..)

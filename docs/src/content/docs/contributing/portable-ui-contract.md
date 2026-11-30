@@ -30,8 +30,8 @@ command reset_after (delay : Duration) : {Clock} Unit   // policy: exhaust
 component counter (start : Int) =
   init = { count = start, pending = false }
   update model msg = match msg
-    | Increment  -> { model with count = model.count + 1 }
-    | ResetLater -> ({ model with pending = true }, [reset_after 1s |> done ResetDone])
+    | Increment  -> { ...model; count = model.count + 1 }
+    | ResetLater -> ({ ...model; pending = true }, [reset_after 1s |> done ResetDone])
     | ResetDone  -> { count = 0, pending = false }
   view model = ui {
     stack { gap = Space.s }
@@ -54,7 +54,7 @@ Flick has one state mechanism: a Model changed by messages. Shared state is a **
 store Cart =
   init = { items = [] }
   update model msg = match msg
-    | Added item -> { model with items = item :: model.items }
+    | Added item -> { ...model; items = item :: model.items }
 
 Cart.count : () ->{Cart.Read} Int      // read in a view; holes track it
 Cart.send  : Cart.Msg ->{Cart.Write} Unit   // used inside commands

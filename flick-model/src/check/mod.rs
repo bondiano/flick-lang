@@ -24,6 +24,7 @@ mod handle;
 mod handlers;
 mod match_errors;
 mod modules;
+mod overlay;
 mod pattern;
 mod regions;
 mod row_facts;
@@ -133,6 +134,9 @@ pub struct Checker<'d> {
     solving_row_upper: bool,
     /// Compiler-owned instances waiting for the type of their record.
     structural: Vec<StructuralPending>,
+    /// Erased record-union premises with their lexical assumptions.
+    overlays: Vec<([Type; 3], Vec<[Type; 3]>)>,
+    overlay_givens: Vec<[Type; 3]>,
     /// Operands of `<`, `<=`, `>`, `>=`, checked once their type is known.
     ordered: Vec<Type>,
     /// `for` sources whose container type was still a meta at `Const::SeqIter`:
@@ -199,6 +203,8 @@ impl<'d> Checker<'d> {
             row_instances: Vec::new(),
             solving_row_upper: false,
             structural: Vec::new(),
+            overlays: Vec::new(),
+            overlay_givens: Vec::new(),
             ordered: Vec::new(),
             iterables: Vec::new(),
             rigid: 0,
@@ -262,6 +268,7 @@ impl<'d> Checker<'d> {
 
     /// Settles the rows and checks what waited for a type.
     fn finish(&mut self) -> Check<()> {
+        self.solve_overlays(false)?;
         for (src, elem, givens) in mem::take(&mut self.iterables) {
             let found = self
                 .iterable_element(&src, &givens, true)?
@@ -282,6 +289,7 @@ impl<'d> Checker<'d> {
         self.settle()?;
         self.check_row_instances()?;
         self.close_widened_rows()?;
+        self.solve_overlays(true)?;
         self.solve_regions()
     }
 }

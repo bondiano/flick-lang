@@ -224,6 +224,7 @@ fn nothing() -> Rc<Con> {
 
 fn mono(body: Type) -> Scheme {
     Scheme {
+        overlays: Vec::new(),
         vars: Vec::new(),
         body,
         outlives: Vec::new(),

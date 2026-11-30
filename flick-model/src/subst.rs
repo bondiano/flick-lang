@@ -108,6 +108,7 @@ fn walk(e: &Term, s: &Subst, opened: Opened) -> Term {
         ),
         Term::Field(e, l) => Term::Field(go(e), l.clone()),
         Term::Update(e, l, v) => Term::Update(go(e), l.clone(), go(v)),
+        Term::Overlay(a, b) => Term::Overlay(go(a), go(b)),
         Term::Task(e) => Term::Task(go(e)),
         Term::Await(e) => Term::Await(go(e)),
         Term::Try(e, arms) => Term::Try(go(e), arms_subst(arms, s, opened)),
@@ -258,6 +259,7 @@ pub fn any(e: &Term, f: &dyn Fn(&Term) -> bool) -> bool {
         | Term::ActivateOwner(a, b)
         | Term::App(a, b)
         | Term::Update(a, _, b)
+        | Term::Overlay(a, b)
         | Term::Provide(a, b)
         | Term::Join(a, b) => any(a, f) || any(b, f),
         Term::Match(x, a) | Term::Try(x, a) | Term::Handle(x, a) => arms(x, a),
@@ -344,6 +346,7 @@ fn free(e: &Term, bound: &mut Vec<Name>, out: &mut BTreeSet<Name>) {
         | Term::ActivateOwner(a, b)
         | Term::App(a, b)
         | Term::Update(a, _, b)
+        | Term::Overlay(a, b)
         | Term::Provide(a, b)
         | Term::Join(a, b) => {
             free(a, bound, out);

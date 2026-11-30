@@ -197,7 +197,13 @@ impl Checker<'_> {
                 .facts
                 .push((substitute_caps(c, &map_t), super::substitute(r, &map_t)));
         }
+        let overlay_mark = self.overlay_givens.len();
+        self.overlay_givens
+            .extend(t.map_overlays(|x| super::substitute(x, &map_t)));
         let map_s = inst_names(&s.vars, &names);
+        for relation in s.map_overlays(|x| super::substitute(x, &map_s)) {
+            self.need_overlay(relation);
+        }
         for (c, r) in &s.outlives {
             self.need_outlives(substitute_caps(c, &map_s), super::substitute(r, &map_s));
         }
@@ -208,6 +214,7 @@ impl Checker<'_> {
         let result = self.subsume(&x, &y);
         self.forget_givens(givens);
         self.regions.facts.truncate(facts);
+        self.overlay_givens.truncate(overlay_mark);
         result
     }
 

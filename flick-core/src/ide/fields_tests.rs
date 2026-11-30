@@ -25,7 +25,7 @@ make : String -> User
 let make n = { name = n; age = 0 }
 
 rename : User -> User
-let rename u = { u with age = 2 }
+let rename u = { ...u; age = 2 }
 
 years : User -> Float
 let years { age } = age
@@ -92,6 +92,30 @@ fn a_field_leads_to_its_declaration() {
             .1;
         assert_eq!(&text[at.start as usize..at.end as usize], label);
     }
+}
+
+#[test]
+fn a_field_before_a_non_overriding_spread_keeps_its_declared_record() {
+    let source = "module App.Main exposing (..)\ntype alias User = { name : String; age : Int }\nmake : User\nlet make = { name = \"Ada\"; ...{ age = 1 } }\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let declared = f.at("App.Main", "name :", 0);
+    let written = f.at("App.Main", "name =", 0) + 1;
+    assert_eq!(
+        ide.field_definitions(file, written),
+        [Location {
+            target: Target::File(file),
+            start: declared,
+            end: declared + 4
+        }]
+    );
+    assert!(
+        ide.hover(file, written)
+            .expect("field hover")
+            .0
+            .contains("field of `User`")
+    );
 }
 
 #[test]

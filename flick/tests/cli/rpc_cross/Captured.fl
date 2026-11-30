@@ -38,7 +38,7 @@ let main () =
           Platform.stdout_line (Rpc.call (base ++ "/rpc") me ())
           Platform.stdout_line (Rpc.call (base ++ "/rpc") me ())
           let socket = String.replace_all "http://" "ws://" base ++ "/ws"
-          let options = { Rpc.call_defaults with transport = Rpc.websocket }
+          let options = { ...Rpc.call_defaults; transport = Rpc.websocket }
           Platform.stdout_line (Rpc.call_with options socket me ())
           Platform.stdout_line (Rpc.call_with options socket me ())
         }

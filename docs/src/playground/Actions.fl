@@ -173,7 +173,7 @@ let update model f = Atom.update model f
 syntax_failure : Atom.Writable Model -> String ->{Atom.Write} Unit
 let syntax_failure model message =
   update model (fun m -> {
-    m with
+    ...m
     highlighting = false
     generated_tokens = []
     syntax_error = message
@@ -185,7 +185,7 @@ let paint_generated model =
   if m.highlighting then
     try
       let tokens = highlight m.emitted.code "javascript"
-      update model (fun m -> { m with generated_tokens = tokens })
+      update model (fun m -> { ...m; generated_tokens = tokens })
     with
     | JsError failure -> syntax_failure model failure.message
 
@@ -195,13 +195,13 @@ let adopt_source model =
   // A later example selection may not have committed its textarea yet.
   if m.revision == 0 && m.source == first_source m.examples then
     let source = source_value ()
-    if source != m.source then update model (fun m -> { m with source = source })
+    if source != m.source then update model (fun m -> { ...m; source = source })
 
 prepare_highlighting : Atom.Writable Model ->{Async, Atom.Write} Unit
 let prepare_highlighting model =
   try
     load_highlighting ()
-    update model (fun m -> { m with highlighting = true; syntax_error = "" })
+    update model (fun m -> { ...m; highlighting = true; syntax_error = "" })
     paint_generated model
   with
   | JsError failure -> syntax_failure model failure.message
@@ -222,9 +222,9 @@ let prepare_editor model label =
       try Ok (mount_editor m.source label) with
       | JsError failure -> Err failure.message
   match opened with
-  | Err message -> update model (fun m -> { m with syntax_error = message })
+  | Err message -> update model (fun m -> { ...m; syntax_error = message })
   | Ok () ->
-    update model (fun m -> { m with editor_open = true })
+    update model (fun m -> { ...m; editor_open = true })
     mark_diagnostics m.source m.diagnostics
 
 /// Checks the source after an edit, which is quick, and emits it only when a
@@ -235,7 +235,7 @@ let refresh model =
   if m.version == "" then
     ()
   else
-    update model (fun m -> { m with checking = true; compile_error = "" })
+    update model (fun m -> { ...m; checking = true; compile_error = "" })
     let result =
       try Ok (check m.source) with
       | JsError failure -> Err failure.message
@@ -243,12 +243,12 @@ let refresh model =
       ()
     else
       match result with
-      | Err message -> update model (fun m -> { m with checking = false; compile_error = message })
+      | Err message -> update model (fun m -> { ...m; checking = false; compile_error = message })
       | Ok diagnostics ->
         let failing = List.any (fun d -> d.severity == "error") diagnostics
         let shown = (Atom.current model).tab
         let tab = if failing && shown == Output then Problems else shown
-        update model (fun m -> { m with checking = false; diagnostics = diagnostics; tab = tab })
+        update model (fun m -> { ...m; checking = false; diagnostics = diagnostics; tab = tab })
         mark_diagnostics m.source diagnostics
         let current = Atom.current model
         if wants_code current && not failing && current.emitted_key != emit_key current then
@@ -276,7 +276,7 @@ let rerun model =
 emit : Atom.Writable Model ->{Async, Atom.Write} Unit
 let emit model =
   let m = Atom.current model
-  update model (fun m -> { m with checking = true })
+  update model (fun m -> { ...m; checking = true })
   let result =
     try Ok (compile m.source (profile_name m.profile)) with
     | JsError failure -> Err failure.message
@@ -285,10 +285,10 @@ let emit model =
     ()
   else
     match result with
-    | Err message -> update model (fun m -> { m with checking = false; compile_error = message })
+    | Err message -> update model (fun m -> { ...m; checking = false; compile_error = message })
     | Ok emitted ->
       update model (fun m -> {
-        m with
+        ...m
         checking = false
         emitted = emitted
         emitted_key = emit_key m
@@ -301,7 +301,7 @@ let emit model =
 load_compiler : Atom.Writable Model ->{Async, Atom.Write} Unit
 let load_compiler model =
   update model (fun m -> {
-    m with
+    ...m
     loading = true
     checking = false
     load_error = ""
@@ -311,16 +311,16 @@ let load_compiler model =
     let version = load ()
     // a link's `?tab=` takes effect here, after hydration, and its tabs need the compiler
     let tab = requested_tab (tab_in_address ())
-    update model (fun m -> { m with loading = false; checking = true; version = version; tab = tab })
+    update model (fun m -> { ...m; loading = false; checking = true; version = version; tab = tab })
     adopt_source model
     notify "fp-compile"
   with
   | JsError failure ->
-    update model (fun m -> { m with loading = false; version = ""; load_error = failure.message })
+    update model (fun m -> { ...m; loading = false; version = ""; load_error = failure.message })
 
 edit : Atom.Writable Model -> String ->{Atom.Write} Unit
 let edit model source =
-  update model (fun m -> { m with source = source; lesson_result = "" })
+  update model (fun m -> { ...m; source = source; lesson_result = "" })
   save_draft source
   notify "fp-compile"
 
@@ -339,14 +339,14 @@ let restore_source model =
   try
     let restored = restore_draft ()
     // code from a link, or a broken link, never runs by itself
-    if restored.status != "" then update model (fun m -> { m with autorun = false })
+    if restored.status != "" then update model (fun m -> { ...m; autorun = false })
     if restored.source != "" && (Atom.current model).revision == 0 then
       set_editor_text restored.source
-      update model (fun m -> { m with source = restored.source; revision = 1 })
+      update model (fun m -> { ...m; source = restored.source; revision = 1 })
       notify "fp-compile"
     if restored.status == "invalid-link" then
       update model (fun m -> {
-        m with
+        ...m
         storage_notice = tr m.locale "This shared link is invalid." "Ссылка на код повреждена."
       })
   with
@@ -370,7 +370,7 @@ let share model =
         m.locale
         "Sharing is unavailable in this browser."
         "Не удалось создать ссылку в этом браузере."
-  update model (fun m -> { m with storage_notice = message })
+  update model (fun m -> { ...m; storage_notice = message })
 
 download : Atom.Writable Model ->{Atom.Write} Unit
 let download model = download_source (Atom.current model).source
@@ -381,7 +381,7 @@ let discard_draft model =
   let source = first_source (Atom.current model).examples
   set_editor_text source
   update model (fun m -> {
-    m with
+    ...m
     source = source
     revision = m.revision + 1
     storage_notice = tr m.locale "Draft cleared." "Черновик удалён."
@@ -409,14 +409,14 @@ let check_lesson model =
           m.locale
           "That answer is not right. Look again at what the compiler says."
           "Этот ответ неверный. Посмотрите ещё раз, что говорит компилятор."
-    update model (fun m -> { m with lesson_result = message })
+    update model (fun m -> { ...m; lesson_result = message })
   else
     check_code model
 
 check_code : Atom.Writable Model ->{Async, Atom.Write} Unit
 let check_code model =
   let m = Atom.current model
-  update model (fun m -> { m with lesson_checking = true; lesson_result = "" })
+  update model (fun m -> { ...m; lesson_checking = true; lesson_result = "" })
   let result =
     try evaluate_lesson m.source with
     | JsError _ -> "failed"
@@ -444,7 +444,7 @@ let check_code model =
   let fresh = current.source == m.source && current.revision == m.revision
   if fresh && result == "passed" then complete_lesson ()
   update model (fun m -> {
-    m with
+    ...m
     lesson_checking = false
     lesson_result = if fresh then message else ""
     lesson_done = m.lesson_done || (fresh && result == "passed")
@@ -452,27 +452,27 @@ let check_code model =
 
 reveal_lesson_hint : Atom.Writable Model ->{Atom.Write} Unit
 let reveal_lesson_hint model =
-  update model (fun m -> { m with lesson_hints_shown = m.lesson_hints_shown + 1 })
+  update model (fun m -> { ...m; lesson_hints_shown = m.lesson_hints_shown + 1 })
 
 choose_answer : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let choose_answer model choice =
-  update model (fun m -> { m with lesson_choice = choice; lesson_result = "" })
+  update model (fun m -> { ...m; lesson_choice = choice; lesson_result = "" })
 
 show_lesson_solution : Atom.Writable Model ->{Atom.Write} Unit
 let show_lesson_solution model =
   replace model (Atom.current model).lesson_solution
-  update model (fun m -> { m with lesson_result = "" })
+  update model (fun m -> { ...m; lesson_result = "" })
 
 reset_lesson : Atom.Writable Model ->{Atom.Write} Unit
 let reset_lesson model =
   replace model (first_source (Atom.current model).examples)
-  update model (fun m -> { m with lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
+  update model (fun m -> { ...m; lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
 
 choose : Atom.Writable Model -> Example ->{Atom.Write} Unit
 let choose model example =
   close_preview ()
   update model (fun m -> {
-    m with
+    ...m
     revision = m.revision + 1
     execution = empty_execution
     tab = Output
@@ -483,10 +483,10 @@ let choose model example =
 explain : Atom.Writable Model -> String -> String ->{Async, Atom.Write} Unit
 let explain model key code =
   if (Atom.current model).explained == key then
-    update model (fun m -> { m with explained = ""; explain_revision = m.explain_revision + 1 })
+    update model (fun m -> { ...m; explained = ""; explain_revision = m.explain_revision + 1 })
   else
     update model (fun m -> {
-      m with
+      ...m
       explained = key
       explanation = ""
       explain_revision = m.explain_revision + 1
@@ -498,7 +498,7 @@ let explain model key code =
       try explain_code code with
       | JsError failure -> failure.message
     if (Atom.current model).explain_revision == request.explain_revision then
-      update model (fun m -> { m with explanation = text })
+      update model (fun m -> { ...m; explanation = text })
 
 /// Formats the source as `flick fmt` does; a source that does not parse stays.
 format : Atom.Writable Model ->{Async, Atom.Write} Unit
@@ -508,7 +508,7 @@ let format model =
     let text = format_source m.source
     if text != m.source && (Atom.current model).source == m.source then replace model text
   with
-  | JsError failure -> update model (fun m -> { m with compile_error = failure.message })
+  | JsError failure -> update model (fun m -> { ...m; compile_error = failure.message })
 
 // `latest` on the same button aborts and joins the worker before this Stop action.
 run_program : Atom.Writable Model ->{Async, Atom.Write} Unit
@@ -516,13 +516,13 @@ let run_program model =
   let m = Atom.current model
   if m.running then
     update model (fun m -> {
-      m with
+      ...m
       running = false
-      execution = { empty_execution with status = "stopped" }
+      execution = { ...empty_execution; status = "stopped" }
     })
   else
     update model (fun m -> {
-      m with
+      ...m
       running = true
       tab = Output
       execution = empty_execution
@@ -539,9 +539,9 @@ let run_program model =
             prepare_tests m.source (profile_name m.profile) m.test_filter (m.run_mode == ListTests)
         timeout 10000 (task { run_prepared prepared })
       with
-      | TimeoutError -> { empty_execution with status = "timeout" }
-      | JsError failure -> { empty_execution with status = "failure"; detail = failure.message }
-    update model (fun m -> { m with running = false; execution = execution })
+      | TimeoutError -> { ...empty_execution; status = "timeout" }
+      | JsError failure -> { ...empty_execution; status = "failure"; detail = failure.message }
+    update model (fun m -> { ...m; running = false; execution = execution })
     runtime_messages model
     // an edit made while this ran waits for its own pause, through a new check
     let current = Atom.current model
@@ -556,11 +556,11 @@ let runtime_messages model =
     let crashes = List.filter (fun line -> line.stream == "crash") messages
     update model (fun m ->
       match crashes with
-      | [] -> { m with execution = { m.execution with lines = m.execution.lines ++ output } }
+      | [] -> { ...m; execution = { ...m.execution; lines = m.execution.lines ++ output } }
       | [first, ..._] -> {
-        m with
+        ...m
         execution = {
-          m.execution with
+          ...m.execution
           lines = m.execution.lines ++ output
           status = "failure"
           detail = first.text
@@ -572,5 +572,5 @@ let runtime_messages model =
 report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
 let report model failure =
   let message = RawCause.describe (Failure.inspect failure)
-  update model (fun m -> { m with fault = message; running = false; loading = false })
+  update model (fun m -> { ...m; fault = message; running = false; loading = false })
   Platform.stderr_line message

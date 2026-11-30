@@ -24,7 +24,7 @@ hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
 let hidden_trigger id act =
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       id = Some id
       class_name = Some "fr-hidden"
       aria_hidden = Some true
@@ -37,7 +37,7 @@ let backend_choice model m target label =
   let active = m.backend == target
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       class_name = Some (if active then "fr-choice fr-on" else "fr-choice")
       aria_pressed = Some active
     }
@@ -53,7 +53,7 @@ let toolbar model m = ui {
   div { class_name = "fr-toolbar" }
     div { class_name = "fr-toolbar-actions" }
       Ui.with_host
-        { Ui.host with id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
+        { ...Ui.host; id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
         (button
           {
             disabled = not m.running
@@ -61,7 +61,7 @@ let toolbar model m = ui {
           }
           (text (tr m.locale "Stop" "Стоп")))
       Ui.with_host
-        { Ui.host with class_name = Some "fr-btn" }
+        { ...Ui.host; class_name = Some "fr-btn" }
         (button
           {
             disabled = m.loading
@@ -69,7 +69,7 @@ let toolbar model m = ui {
           }
           (text (tr m.locale "Reset" "Сброс")))
       Ui.with_host
-        { Ui.host with class_name = Some "fr-btn" }
+        { ...Ui.host; class_name = Some "fr-btn" }
         (button
           {
             disabled = m.loading || m.running
@@ -77,7 +77,7 @@ let toolbar model m = ui {
           }
           (text ":help"))
     Ui.with_host
-      { Ui.host with role = Some "status"; aria_live = Some Ui.Polite }
+      { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
       span {
         class_name =
           if m.load_error != "" then
@@ -90,7 +90,7 @@ let toolbar model m = ui {
         (text (status_text m))
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         role = Some "group"
         aria_label = Some (tr m.locale "Execution backend" "Движок выполнения")
       }
@@ -110,7 +110,7 @@ let cell_view model m cell =
           div { class_name = "fr-cell-edit-form" }
             Ui.with_host
               {
-                Ui.host with
+                ...Ui.host
                 aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
                 class_name = Some "fr-cell-edit-area"
               }
@@ -122,7 +122,7 @@ let cell_view model m cell =
               })
             div { class_name = "fr-cell-edit-actions" }
               Ui.with_host
-                { Ui.host with class_name = Some "fr-btn fr-primary" }
+                { ...Ui.host; class_name = Some "fr-btn fr-primary" }
                 (button
                   {
                     disabled = m.running
@@ -130,7 +130,7 @@ let cell_view model m cell =
                   }
                   (text (tr m.locale "Run as new phrase" "Выполнить новой фразой")))
               Ui.with_host
-                { Ui.host with class_name = Some "fr-btn" }
+                { ...Ui.host; class_name = Some "fr-btn" }
                 (button
                   {
                     disabled = false
@@ -140,7 +140,7 @@ let cell_view model m cell =
         else
           Ui.with_host
             {
-              Ui.host with
+              ...Ui.host
               class_name = Some "fr-cell-input-btn"
               aria_label = Some (tr m.locale "Edit and re-submit phrase" "Изменить и отправить заново")
             }
@@ -160,12 +160,12 @@ let prompt_area model m = ui {
     div { class_name = "fr-prompt-row" }
       span { class_name = "fr-prompt-glyph" } (text "λ>")
       div { class_name = if m.editor_open then "fr-editor fr-editor-open" else "fr-editor" }
-        (Ui.with_host { Ui.host with id = Some "fr-cm" } (div { class_name = "fr-cm" }))
+        (Ui.with_host { ...Ui.host; id = Some "fr-cm" } (div { class_name = "fr-cm" }))
         (keyed
           (show m.revision)
           (Ui.with_host
             {
-              Ui.host with
+              ...Ui.host
               id = Some "fr-fallback-input"
               aria_label = Some (tr m.locale "Flick REPL phrase" "Фраза Flick REPL")
               auto_capitalize = Some false
@@ -182,7 +182,7 @@ let prompt_area model m = ui {
               on_input = Ui.Event.latest (fun ev -> task { set_pending model ev.value })
             })))
       Ui.with_host
-        { Ui.host with id = Some "fr-run-btn"; class_name = Some "fr-btn fr-primary" }
+        { ...Ui.host; id = Some "fr-run-btn"; class_name = Some "fr-btn fr-primary" }
         (button
           {
             disabled = m.running || m.loading
@@ -209,7 +209,7 @@ let view model m = ui {
     toolbar model m
     if m.load_error != "" then
       Ui.with_host
-        { Ui.host with role = Some "alert" }
+        { ...Ui.host; role = Some "alert" }
         div { class_name = "fr-load-error" }
           paragraph (text (tr m.locale "Could not initialize the browser REPL engine." "Не удалось загрузить движок веб-REPL."))
           pre { class_name = "fr-stderr" } (text m.load_error)

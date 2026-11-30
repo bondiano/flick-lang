@@ -176,6 +176,10 @@ impl<'p> Machine<'p> {
                 self.push(Frame::UpdateRecord(l, v));
                 Control::Eval((*e).clone())
             }
+            Term::Overlay(left, right) => {
+                self.push(Frame::OverlayLeft(right));
+                Control::Eval((*left).clone())
+            }
             Term::Await(e) => {
                 self.push(Frame::Await);
                 Control::Eval((*e).clone())

@@ -233,9 +233,9 @@ fn t051_parenthesizes_application_and_compound_scrutinees_only_when_needed() {
         "pick : Option Int -> Int\nlet pick opt =\n  Option.with_default 0 { opt = opt }.opt\n",
     );
     assert_clean_fix(
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  match { r with opt = Some 1 }.opt with\n  | Some x -> x\n  | None -> 0\n",
+        "pick : { opt : Option Int } -> Int\nlet pick r =\n  match { ...r; opt = Some 1 }.opt with\n  | Some x -> x\n  | None -> 0\n",
         "FLICK-T051",
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  Option.with_default 0 { r with opt = Some 1 }.opt\n",
+        "pick : { opt : Option Int } -> Int\nlet pick r =\n  Option.with_default 0 { ...r; opt = Some 1 }.opt\n",
     );
     assert_clean_fix(
         "pick : Option Int -> Int\nlet pick opt =\n  match (opt : Option Int) with\n  | Some x -> x\n  | None -> 0\n",

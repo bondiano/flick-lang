@@ -10,7 +10,7 @@
 
 mod rewrite;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use self::rewrite::{
@@ -62,7 +62,7 @@ impl Checker<'_> {
             .map(|(name, scheme)| {
                 let s = substitute_contract_scheme(scheme, &abstract_map);
                 let s = self.live_scheme(&s);
-                let ty = if s.vars.is_empty() && s.outlives.is_empty() {
+                let ty = if s.vars.is_empty() && s.outlives.is_empty() && s.overlays.is_empty() {
                     s.body
                 } else {
                     Type::Forall(Rc::new(s))
@@ -70,7 +70,11 @@ impl Checker<'_> {
                 (name.clone(), ty)
             })
             .collect();
-        Ok(Fields { fields, tail: None })
+        Ok(Fields {
+            excluded: BTreeSet::new(),
+            fields,
+            tail: None,
+        })
     }
 
     /// Field `label` of `Module sig`, at `witness` (or a fresh witness if

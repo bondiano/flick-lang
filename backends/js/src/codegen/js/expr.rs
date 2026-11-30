@@ -128,6 +128,11 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Record(_) | ExprKind::Dictionary(_) | ExprKind::Update(..) => {
                 self.record_expr(e)
             }
+            ExprKind::RecordOverlay(left, right) => {
+                let values = self.ordered(&[left, right]);
+                let overlay = self.rt("recordOverlay");
+                call(self.a, overlay, &values)
+            }
             ExprKind::Field(record, label) => {
                 let r = self.expr(record);
                 self.field(r, label)
@@ -314,7 +319,7 @@ impl<'d> Gen<'_, 'd> {
         }
     }
 
-    /// A record literal, a dictionary literal, or `{ base with … }`.
+    /// A record literal, a dictionary literal, or an internal same-shape update.
     /// Structural record literals (`canonical == true`) evaluate field
     /// expressions in source order and emit properties in canonical sorted
     /// UTF-16 label order so written field order is not observable.

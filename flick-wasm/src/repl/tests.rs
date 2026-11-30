@@ -348,6 +348,46 @@ fn classify_reports_incomplete_phrases_not_errors() {
     assert_eq!(wasm.continuation_indent("let f x =", 9), "  ");
 }
 #[test]
+fn bytecode_view_of_generic_record_spread_does_not_commit_a_phrase() {
+    let mut wasm = ReplSession::new();
+    assert_eq!(json(&wasm.submit("let anchor = 7"))["ok"], true);
+    let count = wasm.phrase_count();
+    let source = "(fun () ->\n  let merge a b = { ...a; ...b }\n  merge { value = anchor; kept = true } { value = \"right\" }) ()";
+    for release in [false, true] {
+        let payload = json(&wasm.compile_bytecode_view(source, release));
+        assert_eq!(payload["ok"], true, "{payload}");
+        let signature = payload["signature"].as_str().expect("record signature");
+        assert!(signature.contains("value : String"), "{signature}");
+        assert!(signature.contains("kept : Bool"), "{signature}");
+        let program = decode_memory_ir(&serde_json::json!({"vm": payload}));
+        assert_eq!(memory::validate_program(&program), Ok(()));
+        if !release {
+            assert!(
+                program.functions.values().any(|function| {
+                    function.body.instructions.iter().any(|instruction| {
+                        matches!(
+                            instruction,
+                            memory::Instruction::Let {
+                                value: memory::Operation::Intrinsic {
+                                    kind: memory::Intrinsic::RecordOverlay,
+                                    ..
+                                },
+                                ..
+                            }
+                        )
+                    })
+                }),
+                "generic merge must retain the erased overlay"
+            );
+        }
+        assert_eq!(wasm.phrase_count(), count);
+        assert_eq!(json(&wasm.type_of("anchor"))["ok"], true);
+        assert_eq!(json(&wasm.type_of("merge"))["ok"], false);
+        assert_eq!(json(&wasm.type_of("it"))["ok"], false);
+    }
+}
+
+#[test]
 fn compile_bytecode_view_and_doc_sections_preserve_session_and_markdown() {
     let mut wasm = ReplSession::new();
     let decl = "/// Doubles an integer.\n///\n/// ```flick\n/// double 21\n/// ```\ndouble : Int -> Int\nlet double x = x + x";

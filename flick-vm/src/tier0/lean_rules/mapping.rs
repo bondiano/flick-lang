@@ -61,6 +61,7 @@ pub const fn lean_rule_for_intrinsic(kind: Intrinsic) -> LeanRule {
         | Intrinsic::RecordRemove
         | Intrinsic::RecordProject
         | Intrinsic::RecordMergeDisjoint
+        | Intrinsic::RecordOverlay
         | Intrinsic::RecordLabels
         | Intrinsic::SeqOfList
         | Intrinsic::SeqToList

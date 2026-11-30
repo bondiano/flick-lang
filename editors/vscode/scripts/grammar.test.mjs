@@ -245,3 +245,11 @@ test("REPL-only `let!` highlights as a keyword for variable and pattern bindings
   const spaced = "let !x = 1";
   assert.ok(!tokenizeLine(spaced).some((t) => t.text === "let!"), spaced);
 });
+
+test("record spreads share ellipsis tokens without changing with handlers", () => {
+  const source = "let value = { ...base; name = \"Ada\"; ...overrides }";
+  const spreads = tokenizeLine(source).filter((token) => token.text === "...");
+  assert.equal(spreads.length, 2);
+  for (const token of spreads) assert.ok(token.scopes.includes("keyword.operator.flick"));
+  assert.ok(scopesFor("try work () with | _ -> ()", "with").includes("keyword.control.flick"));
+});

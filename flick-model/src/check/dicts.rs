@@ -2,6 +2,7 @@
 //! fields of `S.Impl` and `C.Dict τ̄` that (Field-Impl) instantiates, and
 //! records checked as either.
 
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -35,6 +36,7 @@ pub(super) fn at_args(op: &Scheme, args: &[Type]) -> Scheme {
         .zip(args.iter().map(arg))
         .collect();
     Scheme {
+        overlays: op.map_overlays(|t| substitute(t, &map)),
         vars: op.vars[n..].to_vec(),
         body: substitute(&op.body, &map),
         outlives: op
@@ -103,6 +105,7 @@ impl Checker<'_> {
         }
         match self.decls.method(c, l) {
             Some((_, s)) => Ok(Scheme {
+                overlays: s.map_overlays(|t| substitute(t, &map)),
                 vars: s.vars.clone(),
                 body: substitute(&s.body, &map),
                 outlives: Vec::new(),
@@ -129,7 +132,11 @@ impl Checker<'_> {
                 (l.clone(), t)
             })
             .collect();
-        Ok(Fields { fields, tail: None })
+        Ok(Fields {
+            excluded: BTreeSet::new(),
+            fields,
+            tail: None,
+        })
     }
 
     /// A record checked as `C.Dict τ̄`: each method and superclass.

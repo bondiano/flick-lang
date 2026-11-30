@@ -190,6 +190,7 @@
 @flick-lang/runtime/core/data none
 @flick-lang/runtime/core/data ok
 @flick-lang/runtime/core/data optionalArg
+@flick-lang/runtime/core/data recordOverlay
 @flick-lang/runtime/core/data runtimeEquals
 @flick-lang/runtime/core/data runtimeHash
 @flick-lang/runtime/core/data runtimeSequence
@@ -396,6 +397,7 @@
 @flick-lang/runtime/core/index raceFirst
 @flick-lang/runtime/core/index raceSuccess
 @flick-lang/runtime/core/index readOwnerEvidence
+@flick-lang/runtime/core/index recordOverlay
 @flick-lang/runtime/core/index remBigInt
 @flick-lang/runtime/core/index remInt
 @flick-lang/runtime/core/index remInt16
@@ -1083,6 +1085,7 @@
 @flick-lang/runtime/rt recordLabel
 @flick-lang/runtime/rt recordLabels
 @flick-lang/runtime/rt recordMergeDisjoint
+@flick-lang/runtime/rt recordOverlay
 @flick-lang/runtime/rt recordProject
 @flick-lang/runtime/rt recordRemove
 @flick-lang/runtime/rt redactedMake

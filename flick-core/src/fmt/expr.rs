@@ -24,7 +24,7 @@ pub(super) enum Part {
 fn hugs(n: &Node) -> bool {
     match n.kind {
         K::ParenExpr => n.nodes().next().is_some_and(|c| c.kind == K::FunExpr),
-        K::ListExpr | K::RecordExpr | K::RecordUpdate | K::TupleExpr => n.nodes().next().is_some(),
+        K::ListExpr | K::RecordExpr | K::TupleExpr => n.nodes().next().is_some(),
         K::TaskExpr | K::ScopeExpr | K::ProvideExpr | K::DeferStmt | K::ResultExpr | K::DoExpr => {
             true
         }
@@ -264,9 +264,7 @@ impl<'a> Printer<'a> {
             K::ListExpr | K::TupleExpr | K::ListPat | K::TuplePat | K::TupleType => {
                 self.bracket(n, suffix)
             }
-            K::RecordExpr | K::RecordUpdate | K::RecordType | K::RecordPat => {
-                self.record(n, suffix)
-            }
+            K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, suffix),
             K::TaskExpr
             | K::LazyExpr
             | K::ScopeExpr

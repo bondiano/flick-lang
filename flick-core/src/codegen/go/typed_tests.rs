@@ -15,6 +15,52 @@ use crate::syntax::when;
 use crate::types::builtins;
 
 #[test]
+fn record_spreads_keep_overwritten_typed_option_calls_and_winning_types() {
+    let go = app(r#"module App exposing (main)
+
+note : String -> Int ->{Host.Console} Int
+let note label value =
+  Platform.stdout_line label
+  value
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let changed = {
+    ...{
+      value = Option.with_default (note "fallback" 5) (Some (Int.abs (note "some" (-7))))
+      kept = String.length "ok"
+    }
+    value = Option.is_some (Some (String.length "win"))
+    count = Int.abs (note "count" (-4))
+  }
+  Platform.stdout_line "\{changed.value}:\{changed.kept}:\{changed.count}"
+  let parsed = { parsed = Int.parse "41"; value = 0 }
+  let preserved = { ...parsed; value = true }
+  let direct = Option.with_default (note "preserved-fallback" 9) preserved.parsed
+  let piped = preserved.parsed |> Option.with_default (note "piped-fallback" 10)
+  Platform.stdout_line "\{direct}:\{piped}:\{preserved.value}"
+"#);
+    assert!(go.contains("flickrt.WithDefaultOpt"), "{go}");
+    assert!(go.contains("flickrt.IsSomeOpt"), "{go}");
+    assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
+    assert!(!go.contains("flickrt.Field("), "{go}");
+    let mut previous = 0;
+    for label in [
+        "fallback",
+        "some",
+        "count",
+        "preserved-fallback",
+        "piped-fallback",
+    ] {
+        let literal = format!("\"{label}\"");
+        assert_eq!(go.matches(&literal).count(), 1, "{go}");
+        let position = go.find(&literal).expect("operand effect remains");
+        assert!(position > previous, "{go}");
+        previous = position;
+    }
+}
+
+#[test]
 fn a_binding_of_numbers_takes_and_gives_them_in_their_go_type() {
     let go = app("module App exposing (main)\n\n\
          root : Int -> Float\nlet root n = Float.floor (Float.sqrt (Int.to_float n))\n\n\

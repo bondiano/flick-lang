@@ -13,7 +13,7 @@ use crate::syntax::kind::SyntaxKind as K;
 
 impl Checker<'_> {
     /// Whether `block`, a branch of the `if` at `node`, is a record where
-    /// braces hold statements: `{ r with f = v }`, or assignments of which
+    /// braces hold statements: `{ ...r; f = v }`, or assignments of which
     /// none names a `let mut` variable and one is a field's: it names
     /// nothing in scope (`{ id = 1; name = "Ada" }`), or, when the `if` has
     /// an `else` and so a value, a parameter, a pattern variable or a
@@ -25,7 +25,10 @@ impl Checker<'_> {
         let braces = match statements.next() {
             // the parser keeps the old record update whole, braces included;
             // one in the braces of a branch is that block's value
-            Some(one) if one.kind == K::RecordUpdate => {
+            Some(one)
+                if one.kind == K::RecordExpr
+                    && one.nodes().any(|child| child.kind == K::RecordSpread) =>
+            {
                 (around.is_none() && statements.next().is_none()).then(|| one.range())
             }
             Some(_) if self.assigns_fields(block, node.has_token(K::ElseKw)) => around,

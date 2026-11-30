@@ -14,13 +14,13 @@ import Actions exposing (
   toggle_bc_pools,
 )
 import Bridge exposing (attributes, inline_code)
+import BytecodeMetrics exposing (render_bc_telemetry)
 import State exposing (
   BcFuncView,
   BcGlobalView,
   BcInstrView,
   BcOpView,
   BcOperandToken,
-  BcStatsView,
   BcView,
   Cell,
   DocLink,
@@ -47,7 +47,7 @@ let render_linked_text model source links =
         let btn =
           Ui.with_host
             {
-              Ui.host with
+              ...Ui.host
               class_name = Some "fr-type-link"
               aria_label = Some (":doc " ++ link.target)
             }
@@ -89,7 +89,7 @@ seg_btn : Bool -> Bool -> String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
 let seg_btn active disabled label act =
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       class_name = Some (if active then "fr-bc-seg fr-on" else "fr-bc-seg")
       aria_pressed = Some active
     }
@@ -122,13 +122,13 @@ let render_bc_header model m cell_id bc raw_text =
           span { class_name = "fr-bc-sig" } (text bc.phrase)
       div { class_name = "fr-bc-controls" }
         Ui.with_host
-          { Ui.host with role = Some "group"; aria_label = Some (tr m.locale "Optimization profile" "Профиль оптимизации") }
+          { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Optimization profile" "Профиль оптимизации") }
           div { class_name = "fr-bc-seg-group" }
             (seg_btn (not bc.release) (m.running || not bc.release) "Debug" (fun () -> switch_bc_profile model cell_id false))
             (seg_btn bc.release (m.running || bc.release) "Release" (fun () -> switch_bc_profile model cell_id true))
         if bc.stats.session_functions > 0 then
           Ui.with_host
-            { Ui.host with role = Some "group"; aria_label = Some (tr m.locale "Disassembly scope" "Область дизассемблера") }
+            { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Disassembly scope" "Область дизассемблера") }
             div { class_name = "fr-bc-seg-group" }
               (seg_btn
                 (not all_mode)
@@ -143,12 +143,12 @@ let render_bc_header model m cell_id bc raw_text =
         else
           empty
         Ui.with_host
-          { Ui.host with role = Some "group"; aria_label = Some (tr m.locale "Display mode" "Режим отображения") }
+          { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Display mode" "Режим отображения") }
           div { class_name = "fr-bc-seg-group" }
             (seg_btn (not raw_mode) false (tr m.locale "Inspector" "Инспектор") (fun () -> set_bc_view_mode model cell_id "inspector"))
             (seg_btn raw_mode false (tr m.locale "Raw" "Текст") (fun () -> set_bc_view_mode model cell_id "raw"))
         Ui.with_host
-          { Ui.host with class_name = Some (if bc.copied then "fr-bc-copy fr-bc-copied" else "fr-bc-copy") }
+          { ...Ui.host; class_name = Some (if bc.copied then "fr-bc-copy fr-bc-copied" else "fr-bc-copy") }
           (button
             {
               disabled = false
@@ -163,101 +163,12 @@ let render_bc_header model m cell_id bc raw_text =
               )))
   }
 
-fused_chip : String -> Int -> List Ui
-let fused_chip label count =
-  if count > 0 then
-    [
-      ui { span { class_name = "fr-bc-mini-pill fr-bc-mini-violet" } (text (label ++ " ×" ++ show count)) },
-    ]
-  else
-    []
-
-region_chip : String -> String -> Int -> List Ui
-let region_chip cls label count =
-  if count > 0 then
-    [ui { span { class_name = "fr-bc-mini-pill " ++ cls } (text (label ++ " " ++ show count)) }]
-  else
-    []
-
-render_bc_frame_metrics : Locale -> Bool -> BcStatsView -> Ui
-let render_bc_frame_metrics locale all_mode st =
-  let shown_ins = if all_mode then st.total_instructions else st.phrase_instructions
-  ui {
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text (tr locale "Functions" "Функции"))
-      span { class_name = "fr-bc-metric-v" }
-        (text (show st.phrase_functions))
-        if st.session_functions > 0 then
-          span { class_name = "fr-bc-metric-sub" }
-            (text (" +" ++ show st.session_functions ++ tr locale " session" " сессии"))
-        else
-          empty
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text (tr locale "Instructions" "Инструкции"))
-      span { class_name = "fr-bc-metric-v" }
-        (text (show shown_ins))
-        if not all_mode && st.total_instructions > st.phrase_instructions then
-          span { class_name = "fr-bc-metric-sub" } (text (" / " ++ show st.total_instructions))
-        else
-          empty
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text (tr locale "Register Frame" "Кадр регистров"))
-      span { class_name = "fr-bc-metric-v" }
-        (text (show st.max_slots ++ tr locale " slots" " слотов"))
-        if st.max_slots > 0 then
-          span { class_name = "fr-bc-metric-sub" }
-            (text (" (r0..r" ++ show (st.max_slots - 1) ++ ")"))
-        else
-          empty
-  }
-
-render_bc_opt_metrics : Locale -> Bool -> BcStatsView -> Ui
-let render_bc_opt_metrics locale all_mode st =
-  let shown_fused = if all_mode then st.total_fused else st.phrase_fused
-  let fused_breakdown =
-    fused_chip "compute" st.fused_compute
-      ++ fused_chip "cmp+br" st.fused_compare_branch
-      ++ fused_chip "match" st.fused_match
-      ++ fused_chip "tail" st.fused_tail
-      ++ fused_chip "cell" st.fused_cell
-      ++ fused_chip "other" st.fused_other
-  let region_pills =
-    region_chip "fr-bc-mini-green" "candidate" st.candidate_functions
-      ++ region_chip "fr-bc-mini-cobalt" "loop" st.loop_candidate_functions
-      ++ region_chip "fr-bc-mini-coral" "vm-only" st.vm_only_functions
-  ui {
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text (tr locale "Peephole Fused" "Слияния (peephole)"))
-      div { class_name = "fr-bc-metric-row" }
-        span { class_name = if shown_fused > 0 then "fr-bc-metric-v fr-bc-ink-violet" else "fr-bc-metric-v" }
-          (text (show shown_fused))
-        (Ui.fragment fused_breakdown)
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text "Perceus RC")
-      div { class_name = "fr-bc-metric-row" }
-        span { class_name = if st.perceus_reuses > 0 then "fr-bc-mini-pill fr-bc-mini-green" else "fr-bc-mini-pill" }
-          (text ("reuse " ++ show st.perceus_reuses))
-        span { class_name = "fr-bc-mini-pill" } (text ("dup " ++ show st.perceus_dups))
-        span { class_name = "fr-bc-mini-pill" } (text ("drop " ++ show st.perceus_drops))
-    div { class_name = "fr-bc-metric" }
-      span { class_name = "fr-bc-metric-k" } (text (tr locale "Native Regions" "Нативные регионы"))
-      div { class_name = "fr-bc-metric-row" }
-        (Ui.fragment region_pills)
-  }
-
-render_bc_telemetry : Locale -> Bool -> BcStatsView -> Ui
-let render_bc_telemetry locale all_mode st = ui {
-  div { class_name = "fr-bc-rail" }
-    render_bc_frame_metrics locale all_mode st
-    render_bc_opt_metrics locale all_mode st
-}
-
 render_operand_token : Atom.Writable Model -> Int -> BcOperandToken -> Ui
 let render_operand_token model cell_id tok =
   if tok.tok_kind == "fn" && tok.fn_index >= 0 then
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         class_name = Some "fr-bc-tok-fn"
         aria_label = Some ("fn f" ++ show tok.fn_index)
       }
@@ -334,7 +245,7 @@ let render_function_card model locale cell_id focused_fn fn =
       ++ (if fn.in_phrase then "" else " fr-bc-fn-session")
       ++ (if focused_fn == fn.index then " fr-bc-fn-focused" else "")
   let sym_label = if fn.symbol != "" then "<" ++ fn.symbol ++ ">" else "<closure>"
-  Ui.keyed (show fn.index) (Ui.with_host { Ui.host with id = Some card_id } (ui {
+  Ui.keyed (show fn.index) (Ui.with_host { ...Ui.host; id = Some card_id } (ui {
     div { class_name = cls }
       div { class_name = "fr-bc-fn-head" }
         div { class_name = "fr-bc-fn-ident" }
@@ -372,7 +283,7 @@ let render_global_row model cell_id g = ui {
   div { class_name = if g.in_phrase then "fr-bc-pool-row fr-bc-pool-phrase" else "fr-bc-pool-row" }
     span { class_name = "fr-bc-pool-idx" } (text ("g" ++ show g.index))
     Ui.with_host
-      { Ui.host with class_name = Some "fr-bc-tok-fn" }
+      { ...Ui.host; class_name = Some "fr-bc-tok-fn" }
       (button
         {
           disabled = false
@@ -441,7 +352,7 @@ let render_pools_drawer model locale cell_id bc =
         attributes
           [("aria-expanded", if bc.pools_open then "true" else "false")]
           (Ui.with_host
-            { Ui.host with class_name = Some "fr-bc-pools-toggle" }
+            { ...Ui.host; class_name = Some "fr-bc-pools-toggle" }
             (button
               {
                 disabled = false
@@ -486,7 +397,7 @@ let render_bytecode_body model m cell =
         div { class_name = "fr-bc-body" }
           if not all_mode && bc.stats.folded_session_lines > 0 then
             Ui.with_host
-              { Ui.host with class_name = Some "fr-bc-fold-banner" }
+              { ...Ui.host; class_name = Some "fr-bc-fold-banner" }
               (button
                 {
                   disabled = false

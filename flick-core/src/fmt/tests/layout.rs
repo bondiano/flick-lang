@@ -174,7 +174,7 @@ fn keeps_a_last_branch_on_its_line_before_a_comma() {
 /// A trailing `;` is no choice: a record breaks by its width or a line break after its `{`.
 #[test]
 fn follows_trailing_separators_and_blank_lines() {
-    let src = "let xs = [1,\n  2]\nlet ys = [1, 2,]\nlet filled = [\n  \"one\", \"two\", \"three\", \"four\", \"five\", \"six\", \"seven\", \"eight\", \"nine\", \"ten\", \"eleven\",\n  \"twelve\", \"thirteen\",\n]\nlet spaced = [\n  1,\n\n  2,\n]\nlet r = { a = 1; b = 2; }\nlet u = { base with a = 1; b = 2 }\nlet long = { base_record_with_a_long_name with first_field = 1; second_field = \"two\"; third = 3 }\nlet one = (1,)\nlet [ x ,  ...  rest ] = xs\n";
+    let src = "let xs = [1,\n  2]\nlet ys = [1, 2,]\nlet filled = [\n  \"one\", \"two\", \"three\", \"four\", \"five\", \"six\", \"seven\", \"eight\", \"nine\", \"ten\", \"eleven\",\n  \"twelve\", \"thirteen\",\n]\nlet spaced = [\n  1,\n\n  2,\n]\nlet r = { a = 1; b = 2; }\nlet u = { ...base; a = 1; b = 2 }\nlet long = { ...base_record_with_a_long_name; first_field = 1; second_field = \"two\"; third = 3 }\nlet one = (1,)\nlet [ x ,  ...  rest ] = xs\n";
     insta::assert_snapshot!(fmt(src), @r#"
     let xs = [1, 2]
     let ys = [1, 2]
@@ -188,8 +188,8 @@ fn follows_trailing_separators_and_blank_lines() {
       2,
     ]
     let r = { a = 1; b = 2 }
-    let u = { base with a = 1; b = 2 }
-    let long = { base_record_with_a_long_name with first_field = 1; second_field = "two"; third = 3 }
+    let u = { ...base; a = 1; b = 2 }
+    let long = { ...base_record_with_a_long_name; first_field = 1; second_field = "two"; third = 3 }
     let one = (1,)
     let [x, ...rest] = xs
     "#);
@@ -199,7 +199,7 @@ fn follows_trailing_separators_and_blank_lines() {
 /// field whatever its value ends with, as it ends a statement.
 #[test]
 fn breaks_records_by_lines() {
-    let src = "let users_live =\n  Layer.succeed Users {\n    get = fun id ->\n      match find_name id with\n      | Some name -> { id = id; name = name }\n      | None -> Fail.fail (NotFound id);\n    count = fun () -> total;\n  }\nlet steps = {\n  names = users\n    |> List.map name\n    |> List.filter long;\n  run = task {\n    load ()\n    save ()\n  };\n  sum = 1 + 2 }\nlet nested = [\n  { base with\n    a = try load () with | NotFound _ -> 0;\n    b = { c = 1; d = 2 };\n  },\n]\ntype alias Open r = {\n  a : Int;\n  b : String\n  | r\n}\nlet f r =\n  let {\n    a;\n    b = p\n  } = r\n  a + p\nlet commented = {\n  a = 1; // one\n  b = 2\n}\nlet kept = {\n  a = 1; b = 2 }\nlet joined = { a = 1\n               b = 2 }\n";
+    let src = "let users_live =\n  Layer.succeed Users {\n    get = fun id ->\n      match find_name id with\n      | Some name -> { id = id; name = name }\n      | None -> Fail.fail (NotFound id);\n    count = fun () -> total;\n  }\nlet steps = {\n  names = users\n    |> List.map name\n    |> List.filter long;\n  run = task {\n    load ()\n    save ()\n  };\n  sum = 1 + 2 }\nlet nested = [\n  { ...base;\n    a = try load () with | NotFound _ -> 0;\n    b = { c = 1; d = 2 };\n  },\n]\ntype alias Open r = {\n  a : Int;\n  b : String\n  | r\n}\nlet f r =\n  let {\n    a;\n    b = p\n  } = r\n  a + p\nlet commented = {\n  a = 1; // one\n  b = 2\n}\nlet kept = {\n  a = 1; b = 2 }\nlet joined = { a = 1\n               b = 2 }\n";
     insta::assert_snapshot!(fmt(src), @r#"
     let users_live =
       Layer.succeed Users {
@@ -222,7 +222,7 @@ fn breaks_records_by_lines() {
     }
     let nested = [
       {
-        base with
+        ...base
         a =
           try load () with
           | NotFound _ -> 0
@@ -384,7 +384,7 @@ fn moves_a_block_without_a_layout_with_its_head() {
 /// record there keeps its parentheses.
 #[test]
 fn keeps_the_braces_of_an_if_branch() {
-    let src = "let f n =\n  if n > 0 then {\n        a = 1\n        b = 2\n     }\n  else {   a = 3;  b = 4 }\n  if n > 9 then {  a = a + b } else    {\n      b = a\n  }\n  a\nlet g r = if r.x > 0 then ( { r with x = 0 } ) else r\n";
+    let src = "let f n =\n  if n > 0 then {\n        a = 1\n        b = 2\n     }\n  else {   a = 3;  b = 4 }\n  if n > 9 then {  a = a + b } else    {\n      b = a\n  }\n  a\nlet g r = if r.x > 0 then ( { ...r; x = 0 } ) else r\n";
     insta::assert_snapshot!(fmt(src), @r#"
     let f n =
       if n > 0 then {
@@ -396,7 +396,7 @@ fn keeps_the_braces_of_an_if_branch() {
       }
       if n > 9 then { a = a + b } else { b = a }
       a
-    let g r = if r.x > 0 then ({ r with x = 0 }) else r
+    let g r = if r.x > 0 then ({ ...r; x = 0 }) else r
     "#);
 }
 
@@ -464,7 +464,7 @@ let with_comments id =
 
 let labels r =
   let a = { catch = fun x -> x }
-  let b = { a with catch = fun x -> x + 1 }
+  let b = { ...a; catch = fun x -> x + 1 }
   let { catch = h } = b
   (r.catch, (id r).catch, { catch = 1 }.catch, h)
 ";
@@ -534,8 +534,23 @@ let labels r =
 
     let labels r =
       let a = { catch = fun x -> x }
-      let b = { a with catch = fun x -> x + 1 }
+      let b = { ...a; catch = fun x -> x + 1 }
       let { catch = h } = b
       (r.catch, (id r).catch, { catch = 1 }.catch, h)
     "#);
+}
+
+#[test]
+fn formats_ordered_record_spreads() {
+    let source = "let r={a=1;...base; b=2;...next ()}\nlet multiline = {\n ...base\n value = 2\n ...next ()\n}\n";
+    let formatted = fmt(source);
+    assert!(
+        formatted.contains("{ a = 1; ...base; b = 2; ...next () }"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("  ...base\n  value = 2\n  ...next ()\n}"),
+        "{formatted}"
+    );
+    assert_eq!(fmt(&formatted), formatted);
 }

@@ -405,6 +405,7 @@ fn stage2_operations_and_intrinsics_round_trip() {
             Intrinsic::RecordRemove,
             Intrinsic::RecordProject,
             Intrinsic::RecordMergeDisjoint,
+            Intrinsic::RecordOverlay,
             Intrinsic::RecordLabels,
             Intrinsic::SeqOfList,
             Intrinsic::SeqToList,

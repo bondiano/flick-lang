@@ -15,7 +15,7 @@ let result_pane model m =
   // a tab of the compiler's output asks for an emit, which edits alone no longer make
   let tab name label =
     choice label (m.tab == name) false (fun () ->
-      update model (fun m -> { m with tab = name })
+      update model (fun m -> { ...m; tab = name })
       // a lesson that did not run while the compiler's output was shown runs now
       if name == Js || name == Dts then notify "fp-compile" else rerun model
     )
@@ -28,7 +28,7 @@ let result_pane model m =
   ui {
     div { class_name = "fp-result" }
       Ui.with_host
-        { Ui.host with role = Some "group"; aria_label = Some (tr m.locale "Result" "Результат") }
+        { ...Ui.host; role = Some "group"; aria_label = Some (tr m.locale "Result" "Результат") }
         div { class_name = "fp-pane-header fp-tabs" }
           tab Output (tr m.locale "Output" "Вывод")
           tab Problems (diagnostic_label m)
@@ -37,7 +37,7 @@ let result_pane model m =
       // `compiler.ts` opens a preview here; a tab other than the output hides it, and it keeps running
       Ui.with_host
         {
-          Ui.host with
+          ...Ui.host
           id = Some "fp-frame"
           data = [("title", tr m.locale "Preview of the program" "Предпросмотр программы")]
         }
@@ -64,7 +64,7 @@ let view model m = ui {
     // a hidden button runs a compile under `latest`: a newer edit interrupts the one before
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         id = Some "fp-compile"
         class_name = Some "fp-refresh"
         aria_hidden = Some true
@@ -74,7 +74,7 @@ let view model m = ui {
     // and another takes in an edit of CodeMirror, which lives outside the view
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         id = Some "fp-edit"
         class_name = Some "fp-refresh"
         aria_hidden = Some true
@@ -83,7 +83,7 @@ let view model m = ui {
       button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { edited model }) }
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         id = Some "fp-runtime"
         class_name = Some "fp-refresh"
         aria_hidden = Some true
@@ -99,7 +99,7 @@ let view model m = ui {
       (
         if m.load_error != "" then
           Ui.with_host
-            { Ui.host with role = Some "alert" }
+            { ...Ui.host; role = Some "alert" }
             div { class_name = "fp-recovery" }
               (notice
                 (tr
@@ -118,7 +118,7 @@ let view model m = ui {
       (
         if m.compile_error != "" then
           Ui.with_host
-            { Ui.host with role = Some "alert" }
+            { ...Ui.host; role = Some "alert" }
             div { class_name = "fp-recovery" }
               (notice
                 (tr
@@ -137,7 +137,7 @@ let view model m = ui {
       (
         if m.fault != "" then
           Ui.with_host
-            { Ui.host with role = Some "alert" }
+            { ...Ui.host; role = Some "alert" }
             (notice
               (tr
                 m.locale
@@ -150,7 +150,7 @@ let view model m = ui {
       (
         if m.syntax_error != "" then
           Ui.with_host
-            { Ui.host with role = Some "status" }
+            { ...Ui.host; role = Some "status" }
             div { class_name = "fp-recovery" }
               (notice
                 (tr
@@ -167,7 +167,7 @@ let view model m = ui {
         // `split.ts` moves it with the pointer and the arrow keys
         (Ui.with_host
           {
-            Ui.host with
+            ...Ui.host
             role = Some "separator"
             tab_index = Some 0
             aria_label = Some (tr m.locale "Resize the panels" "Изменить размер панелей")

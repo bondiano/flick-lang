@@ -526,3 +526,89 @@ fn known_none_and_err_are_valid_results_distinct_from_stopped() {
         "{out_early:?}"
     );
 }
+
+#[test]
+fn record_overlay_folding_uses_the_right_field_type_and_keeps_left_evaluation() {
+    let record = |fields| ex(ExprKind::Record(fields));
+    let merged = ex(ExprKind::RecordOverlay(
+        Box::new(record(vec![("x".into(), int(1)), ("z".into(), int(2))])),
+        Box::new(record(vec![(
+            "x".into(),
+            ex(ExprKind::Lit(Lit::String("right".into()))),
+        )])),
+    ));
+    let field = ex(ExprKind::Field(Box::new(merged), "x".into()));
+    let defs = DefTable::default();
+    let known = Known::of(&[]);
+    let mut budget = EvalBudget::new(&EvalConfig::default(), 20_000);
+    let result = evaluate(
+        &field,
+        &defs,
+        Env::default(),
+        DictEnv::default(),
+        &known,
+        &NoPrimitives,
+        &mut budget,
+    );
+    assert!(matches!(result, EvalOutcome::Known(Value::String(text)) if &*text == "right"));
+    let invalid_left = ex(ExprKind::RecordOverlay(
+        Box::new(record(vec![(
+            "x".into(),
+            app(global("Missing", "value"), int(0)),
+        )])),
+        Box::new(record(vec![("x".into(), int(2))])),
+    ));
+    let mut budget = EvalBudget::new(&EvalConfig::default(), 20_000);
+    assert!(matches!(
+        evaluate(
+            &invalid_left,
+            &defs,
+            Env::default(),
+            DictEnv::default(),
+            &known,
+            &NoPrimitives,
+            &mut budget
+        ),
+        EvalOutcome::Stopped(_)
+    ));
+}
+
+#[test]
+fn record_overlay_folding_canonicalizes_unsorted_unicode_labels() {
+    let record = |fields| ex(ExprKind::Record(fields));
+    let merged = ex(ExprKind::RecordOverlay(
+        Box::new(record(vec![
+            ("\u{e000}".into(), int(7)),
+            ("\u{10000}".into(), int(1)),
+            ("x".into(), int(2)),
+        ])),
+        Box::new(record(vec![
+            ("x".into(), int(9)),
+            ("\u{e000}".into(), int(8)),
+        ])),
+    ));
+    let defs = DefTable::default();
+    let known = Known::of(&[]);
+    let mut budget = EvalBudget::new(&EvalConfig::default(), 20_000);
+    let EvalOutcome::Known(Value::Record(fields)) = evaluate(
+        &merged,
+        &defs,
+        Env::default(),
+        DictEnv::default(),
+        &known,
+        &NoPrimitives,
+        &mut budget,
+    ) else {
+        panic!("record overlay must evaluate to a record");
+    };
+    let actual: Vec<_> = fields
+        .iter()
+        .map(|(label, value)| {
+            let Value::Int(value) = value else {
+                panic!("record field must remain an integer");
+            };
+            (label.as_ref(), *value)
+        })
+        .collect();
+    assert_eq!(actual, [("x", 9), ("\u{10000}", 1), ("\u{e000}", 8)]);
+}

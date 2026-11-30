@@ -19,17 +19,18 @@ const leb = (value) => {
 };
 const text = (value) => [...leb(Buffer.byteLength(value)), ...Buffer.from(value)];
 const section = (id, bytes) => [id, ...leb(bytes.length), ...bytes];
-const fixture = (metadata = true) => {
-  // Both exports call an observable import, then compute 6 * 7. Deduplication
+const fixture = (metadata = true, rightFactor = 7) => {
+  // By default both exports call an observable import, then compute 6 * 7. Deduplication
   // merges their identical bodies; size optimization also folds the product.
   const body = [0, 0x10, 0, 0x1a, 0x41, 6, 0x41, 7, 0x6c, 0x0b];
+  const rightBody = [0, 0x10, 0, 0x1a, 0x41, 6, 0x41, rightFactor, 0x6c, 0x0b];
   return Buffer.from([
     0, 97, 115, 109, 1, 0, 0, 0,
     ...section(1, [1, 0x60, 0, 1, 0x7f]),
     ...section(2, [1, ...text("env"), ...text("touch"), 0, 0]),
     ...section(3, [2, 0, 0]),
     ...section(7, [2, ...text("left"), 0, 1, ...text("right"), 0, 2]),
-    ...section(10, [2, ...leb(body.length), ...body, ...leb(body.length), ...body]),
+    ...section(10, [2, ...leb(body.length), ...body, ...leb(rightBody.length), ...rightBody]),
     ...(metadata ? section(0, [...text(metadataName), 1, 2, 3, 4]) : []),
   ]);
 };
@@ -61,6 +62,18 @@ test("size optimization preserves exports, import effects and bindgen metadata",
   const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
   assert.equal(exports.left(), 42);
   assert.equal(exports.right(), 42);
+  assert.equal(calls, 2);
+});
+
+test("similar functions keep distinct constants and observable import calls", (t) => {
+  const file = join(temporary(t), "compiler.wasm");
+  writeFileSync(file, fixture(true, 8));
+  execFileSync(process.execPath, [script, file]);
+  let calls = 0;
+  const module = new WebAssembly.Module(readFileSync(file));
+  const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
+  assert.equal(exports.left(), 42);
+  assert.equal(exports.right(), 48);
   assert.equal(calls, 2);
 });
 

@@ -1,6 +1,6 @@
 ---
 title: Records
-description: Named fields, a function that reads one, a changed copy with `with`, and a list built with `for`.
+description: Named fields, a function that reads one, a changed copy with `...`, and a list built with `for`.
 tableOfContents: false
 ---
 
@@ -17,14 +17,16 @@ fields in turn: `.author.name`. A step `.?` reads a field of an `Option`:
 `book.series.?name` is `None` when the book has no series, and `Some` of the
 name otherwise.
 
-A record does not change. `{ book with read = true }` makes a copy with one
+A record does not change. `{ ...book; read = true }` makes a copy with one
 field replaced.
 
 `[for b <- shelf; if not b.read yield b.pages]` builds a list: for each book
 on the shelf that is not read yet, its pages. Lists have a lesson of their own
 below.
 
-**Try:** write `{ book with red = true }`. The compiler reports `FLICK-T003`:
-`Book` has no field `red`, and `with` only replaces fields that exist.
+**Try:** write `{ ...book; red = true }` in a local binding. The new record
+keeps the book’s fields and adds `red`. It has a different shape from `Book`.
+A later field wins: `{ ...book; title = "New title" }` changes the title
+without changing `book`.
 
 </TourLesson>

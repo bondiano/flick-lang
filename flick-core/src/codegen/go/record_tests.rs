@@ -36,7 +36,7 @@ read_x : Point -> Float
 let read_x p = p.x
 
 bump : Point -> Point
-let bump p = { p with x = p.x + 1.0 }
+let bump p = { ...p; x = p.x + 1.0 }
 
 dot : Point -> Float
 let dot { x; y } = x * x + y * y
@@ -81,11 +81,20 @@ let main () =
     );
     // Reversed literal preserves source order (`f1` before `f0`) on the same struct type.
     assert!(go.contains("{f1: l_y, f0: l_x}"), "{go}");
-    // Update copies on stack and assigns `.f0` directly.
+    // Spread evaluates the replacement once and constructs a by-value result.
     assert!(
-        go.contains("t1.f0 = flickrt.AddFloat(l_p.f0, float64(1e0))"),
+        go.lines().any(|line| {
+            line.starts_with("func F_App__bump(fb *flickrt.Fiber, l_p R_x_y_")
+                && line.contains(") R_x_y_")
+        }),
         "{go}"
     );
+    assert_eq!(
+        go.matches("flickrt.AddFloat(l_p.f0, float64(1e0))").count(),
+        1,
+        "{go}"
+    );
+    assert!(go.contains("{f0: t1.f0, f1: l_p.f1}"), "{go}");
     // Destructured record parameter stays typed by value.
     assert!(
         go.contains("func F_App__dot(fb *flickrt.Fiber, t") && go.contains("var l_x float64 = t"),
@@ -99,6 +108,7 @@ let main () =
         "{go}"
     );
     assert!(!go.contains("flickrt.With("), "{go}");
+    assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
 }
 
 #[test]
@@ -153,7 +163,7 @@ type alias Acc = { n : Int; total : Float }
 sum_loop : Acc -> Float
 let rec sum_loop acc =
   if acc.n <= 0 then acc.total
-  else sum_loop { acc with n = acc.n - 1; total = acc.total + 1.5 }
+  else sum_loop { ...acc; n = acc.n - 1; total = acc.total + 1.5 }
 
 open_n : { n : Int | r } -> Int
 let open_n r = r.n
@@ -164,7 +174,7 @@ let with_alias r = r.id
 main : Unit ->{Host.Console} Unit
 let main () =
   let mut cur = { n = 3; total = 0.0 }
-  cur = { cur with total = 1.0 }
+  cur = { ...cur; total = 1.0 }
   let a : { id : UserId } = { id = 5 }
   Platform.stdout_line (show (sum_loop cur, open_n cur, with_alias a))
 ",
@@ -192,6 +202,35 @@ let main () =
             && go.contains("return l_r.f0"),
         "{go}"
     );
+}
+
+#[test]
+fn opaque_alias_fields_keep_typed_storage_across_type_changing_spreads() {
+    let out = build(
+        r#"module App exposing (main, change)
+
+opaque type alias UserId = Int
+type alias User = { id : UserId; value : Int }
+
+change : User -> { added : Bool; id : UserId; value : String }
+let change user = { ...user; value = "right"; added = true }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let changed = change { id = 7; value = 1 }
+  Platform.stdout_line "\{changed.id}:\{changed.value}:\{changed.added}"
+"#,
+    );
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let go = file(&out.files, "m_App.go");
+    assert!(
+        go.contains("func F_App__change(fb *flickrt.Fiber, l_user R_id_value_"),
+        "{go}"
+    );
+    assert!(go.contains(") R_added_id_value_"), "{go}");
+    assert!(!go.contains("flickrt.RecordOverlay("), "{go}");
+    assert!(!go.contains("flickrt.Field("), "{go}");
+    assert!(!go.contains("Display_x20_"), "{go}");
 }
 
 #[test]
@@ -230,7 +269,7 @@ let choose_view flag u =
     v
   else
     let mut v = to_view u
-    v = { v with title = "fallback" }
+    v = { ...v; title = "fallback" }
     v
 
 format_scalars : String -> Int -> Int64 -> UInt8 -> Float32 -> Bool -> String
@@ -308,7 +347,7 @@ let pick flag base =
       v
     else
       let mut v = base
-      v = { v with title = "alt" }
+      v = { ...v; title = "alt" }
       v
   chosen.title
 
@@ -337,7 +376,7 @@ let make_record x y = { x = x; y = y }
 
 step : Int -> Point -> Point
 let rec step n p =
-  if n <= 0 then p else step (n - 1) { p with x = p.x + 1.0 }
+  if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1.0 }
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =

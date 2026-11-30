@@ -128,7 +128,7 @@ let page reader f at =
 
 /// The article of `slug`, as `reader` sees it.
 find : Option BigInt -> String ->{Async, Database} Option Row
-let find reader slug = Db.first (rows reader { everything with slug = Some slug } 1 0)
+let find reader slug = Db.first (rows reader { ...everything; slug = Some slug } 1 0)
 
 /// The tags of an article, in the order its author gave them.
 tags_of : BigInt ->{Async, Database} List String

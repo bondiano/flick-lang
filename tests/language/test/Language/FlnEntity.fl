@@ -252,12 +252,12 @@ let tests = [
           "{ version = 2; future_meta = \"mod-pack\"; entities = [{ id = \"boss\"; custom_note = 7; components = [Transform { x = 5.0; y = 6.0; future_z = 9.0 }, ModParticles { rate = 120; color = \"red\" }] }] }"
         let strict_res = Entity.decode_scene full_registry modded_scene
         let ignore_opts = {
-          Entity.default_scene_options with
+          ...Entity.default_scene_options
           unknown_components = Entity.IgnoreUnknown
           unknown_fields = Fln.Codec.Ignore
         }
         let preserve_opts = {
-          Entity.default_scene_options with
+          ...Entity.default_scene_options
           unknown_components = Entity.PreserveUnknown
           unknown_fields = Fln.Codec.Preserve
         }
@@ -322,7 +322,7 @@ let tests = [
       let future_comp =
         "{ version = 2; entities = [{ id = \"e\"; components = [Health { _version = 99; hp = 1; max_hp = 1 }] }] }"
       let future_scene = "{ version = 5; entities = [] }"
-      let capped_opts = { Entity.default_scene_options with max_version = Some 2 }
+      let capped_opts = { ...Entity.default_scene_options; max_version = Some 2 }
       Test.all [
         Test.is_true
           "rejects future component _version"
@@ -334,8 +334,8 @@ let tests = [
     ),
     Test.test "rejects oversized or overly deep untrusted scenes cleanly" (fun () ->
       let tight = {
-        Entity.default_scene_options with
-        limits = { Fln.default_limits with max_nodes = 10 }
+        ...Entity.default_scene_options
+        limits = { ...Fln.default_limits; max_nodes = 10 }
       }
       Test.is_true
         "max_nodes rejects large scene"

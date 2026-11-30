@@ -261,8 +261,7 @@ fn atomic(node: &Node) -> bool {
         | K::TupleExpr
         | K::UnitExpr
         | K::ListExpr
-        | K::RecordExpr
-        | K::RecordUpdate => true,
+        | K::RecordExpr => true,
         K::FieldExpr => node.nodes().next().is_some_and(atomic),
         _ => false,
     }

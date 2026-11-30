@@ -155,6 +155,7 @@ lang_items! {
     Remove = "remove",
     Project = "project",
     UnionDisjoint = "union_disjoint",
+    Overlay = "overlay",
     MapFields = "map_fields",
     Labels = "labels",
     PathParams = "path_params",

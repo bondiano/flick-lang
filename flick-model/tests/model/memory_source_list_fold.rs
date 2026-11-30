@@ -19,7 +19,7 @@ answer : String -> String
 let answer seed =
   let initial = { text = seed }
   let folded =
-    List.fold_left (fun acc item -> { acc with text = acc.text ++ item }) initial ["a", "b", "c"]
+    List.fold_left (fun acc item -> { ...acc; text = acc.text ++ item }) initial ["a", "b", "c"]
   let empty = List.fold_left (fun _ _ -> spin ()) "empty" []
   let escaped =
     List.fold_left

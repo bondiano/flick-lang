@@ -87,8 +87,8 @@ fn a_known_condition_keeps_its_branch_only_on_request() {
             "f : (Int, Int)\nlet f = (1, 2)\n",
         ),
         (
-            "f : { a : Int } -> { a : Int }\nlet f r = if true then { r with a = 1 } else r\n",
-            "f : { a : Int } -> { a : Int }\nlet f r = { r with a = 1 }\n",
+            "f : { a : Int } -> { a : Int }\nlet f r = if true then { ...r; a = 1 } else r\n",
+            "f : { a : Int } -> { a : Int }\nlet f r = { ...r; a = 1 }\n",
         ),
         (
             "inc : Int -> Int\nlet inc n = n + 1\nf : Int -> Int\nlet f n = if true then inc n else n\n",

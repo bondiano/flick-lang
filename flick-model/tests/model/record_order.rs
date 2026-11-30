@@ -3,6 +3,7 @@
 //! identity or written field order, while field expressions evaluate in source
 //! order.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
@@ -38,6 +39,57 @@ fn int_record_pairs(term: &Term) -> Vec<(String, i32)> {
             other => panic!("expected Int field, got {other:?}"),
         })
         .collect()
+}
+
+#[test]
+fn spread_keeps_rightmost_fields_and_runs_overwritten_effects() {
+    let record = |fields: &[(&str, i32)]| {
+        Term::Record(
+            fields
+                .iter()
+                .map(|(label, value)| (Name::from(*label), Term::Lit(Lit::Int(*value))))
+                .collect(),
+        )
+    };
+    let merged = Term::Overlay(
+        Rc::new(record(&[("z", 1), ("a", 2)])),
+        Rc::new(record(&[("z", 3), ("b", 4)])),
+    );
+    assert_eq!(
+        int_record_pairs(&eval_term(merged)),
+        [("a".into(), 2), ("b".into(), 4), ("z".into(), 3)]
+    );
+    let set = Term::apps(
+        Term::konst(Const::RefSet),
+        [Term::Var("cell".into()), Term::Lit(Lit::Int(7))],
+    );
+    let left = Term::Record(Rc::from([(
+        Name::from("x"),
+        Term::Let(
+            "_".into(),
+            None,
+            Rc::new(set),
+            Rc::new(Term::Lit(Lit::Int(1))),
+        ),
+    )]));
+    let value = Term::Let(
+        "cell".into(),
+        None,
+        Rc::new(Term::app(
+            Term::konst(Const::RefMake),
+            Term::Lit(Lit::Int(0)),
+        )),
+        Rc::new(Term::Let(
+            "_".into(),
+            None,
+            Rc::new(Term::Overlay(Rc::new(left), Rc::new(record(&[("x", 2)])))),
+            Rc::new(Term::app(
+                Term::konst(Const::RefGet),
+                Term::Var("cell".into()),
+            )),
+        )),
+    );
+    assert!(matches!(eval_term(value), Term::Lit(Lit::Int(7))));
 }
 
 #[test]
@@ -100,6 +152,7 @@ fn certificate_elaboration_preserves_source_order_for_out_of_order_records() {
     let call_two = Term::app(Term::Var("f".into()), Term::Lit(Lit::Int(2)));
     let int = Type::con("Prelude", "Int");
     let rec_ty = Type::Record(Fields {
+        excluded: BTreeSet::new(),
         fields: [("a".into(), int.clone()), ("z".into(), int)].into(),
         tail: None,
     });

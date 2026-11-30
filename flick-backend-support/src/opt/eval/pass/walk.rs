@@ -157,6 +157,7 @@ impl<'a> PassCtx<'a, '_> {
                 }
             }
             ExprKind::Update(..)
+            | ExprKind::RecordOverlay(..)
             | ExprKind::Field(..)
             | ExprKind::Binary(..)
             | ExprKind::Neg(..)

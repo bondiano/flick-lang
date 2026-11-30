@@ -138,7 +138,7 @@ fn the_labels_of_a_record_literal_are_placed_once() {
     let go = app("module App exposing (main)\n\n\
          pair_rev : a -> a -> { x : a; y : a }\nlet pair_rev a b = { y = a; x = b }\n\n\
          swap : { x : a; y : a } -> { x : a; y : a }\nlet swap p = { x = p.y; y = p.x }\n\n\
-         replace_y : a -> { x : a; y : a } -> { x : a; y : a }\nlet replace_y v p = { p with y = v }\n\n\
+         replace_y : a -> { x : a; y : a } -> { x : a; y : a }\nlet replace_y v p = { ...p; y = v }\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () = Platform.stdout_line (show (replace_y 3 (swap (pair_rev 1 2))).x)\n");
     // Polymorphic records stay erased; two literals of the same labels in opposite
@@ -148,10 +148,22 @@ fn the_labels_of_a_record_literal_are_placed_once() {
         1,
         "{go}"
     );
-    assert_eq!(go.matches("flickrt.Shaped(K_App__").count(), 2, "{go}");
+    assert_eq!(go.matches("flickrt.Shaped(K_App__").count(), 3, "{go}");
     assert!(!go.contains("flickrt.Rec("), "{go}");
-    // the new values of an erased record go into its copy: no record of them is made
-    assert!(go.contains("flickrt.With(l_p, K_App__"), "{go}");
+    // The spread's singleton operand also interns its shape at package scope.
+    assert_eq!(go.matches("flickrt.ShapeOf(\"y\")").count(), 1, "{go}");
+    let shape = go
+        .lines()
+        .find(|line| line.starts_with("var ") && line.contains("flickrt.ShapeOf(\"y\")"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .expect("the replacement shape is a package variable");
+    assert!(
+        go.contains(&format!(
+            "flickrt.RecordOverlay(l_p, flickrt.Shaped({shape}, l_v))"
+        )),
+        "{go}"
+    );
+    assert!(!go.contains("flickrt.With("), "{go}");
     assert!(!go.contains("flickrt.Update("), "{go}");
 }
 

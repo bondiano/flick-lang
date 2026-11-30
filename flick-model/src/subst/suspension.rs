@@ -268,6 +268,7 @@ fn fresh_children(
         Term::WithOwnerEvidence(a, b) => Term::WithOwnerEvidence(go(a), go(b)),
         Term::ActivateOwner(a, b) => Term::ActivateOwner(go(a), go(b)),
         Term::Update(a, l, b) => Term::Update(go(a), l.clone(), go(b)),
+        Term::Overlay(a, b) => Term::Overlay(go(a), go(b)),
         Term::Provide(a, b) => Term::Provide(go(a), go(b)),
         Term::Join(a, b) => Term::Join(go(a), go(b)),
         Term::Field(a, l) => Term::Field(go(a), l.clone()),

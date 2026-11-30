@@ -1,5 +1,5 @@
 // DOM measurement and scroll/anchor bindings for Flick's table-of-contents policy.
-import { active_heading, margin, release_pin } from "./Toc.fl";
+import { active_heading, margin, release_pin, settle_pin } from "./Toc.fl";
 
 const JUMP_SETTLE_MS = 80;
 const EDGE_PADDING_PX = 16;
@@ -100,18 +100,22 @@ export const watchToc = (): void => {
     return Math.round((Number.isFinite(padding) ? padding : 84) + margin);
   };
 
-  const update = (): void => {
-    frame = 0;
+  const snapshot = () => {
     const scrollY = Math.round(window.scrollY);
     const viewportHeight = Math.round(window.innerHeight);
     const scrollHeight = Math.round(document.documentElement.scrollHeight);
-    const slug = active_heading({
+    return {
       headings: targets.map(({ id, element }) => ({ id, top: Math.round(element.getBoundingClientRect().top) })),
       line: readLine(),
       viewport_height: viewportHeight,
       at_bottom: scrollY > 0 && scrollY + viewportHeight >= scrollHeight - 2,
       pinned,
-    });
+    };
+  };
+
+  const update = (): void => {
+    frame = 0;
+    const slug = active_heading(snapshot());
     if (slug !== "") setActive(slug);
   };
 
@@ -119,6 +123,8 @@ export const watchToc = (): void => {
     jumping = false;
     pinnedY = Math.round(window.scrollY);
     clearTimeout(jumpTimer);
+    pinned = settle_pin(snapshot());
+    if (frame === 0) frame = requestAnimationFrame(update);
   };
 
   const pinSlug = (slug: string): void => {

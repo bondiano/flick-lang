@@ -81,7 +81,7 @@ let main () =
     Platform.stdout_line (has got "\"name\":\"exception\"")
     Platform.stdout_line (has got "/v1/metrics")
     stop ()
-    let settings = { Cli.settings with builtIns = [Cli.HelpFlag] }
+    let settings = { ...Cli.settings; builtIns = [Cli.HelpFlag] }
     Platform.stdout_line "without TraceFlag:"
     Cli.run_with settings command ["--trace"]
   with

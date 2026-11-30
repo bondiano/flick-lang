@@ -1,6 +1,6 @@
 //! The Flick forms of the TypeScript holes (`docs/formal/ts-holes.md` §2):
 //! a JS value of unknown type and an opaque JS object (2.1, 2.9, 2.10), a
-//! foreign predicate (2.5), an annotation (2.2, 2.3), `{ r with ℓ = e }`
+//! foreign predicate (2.5), an annotation (2.2, 2.3), `{ ...r; ℓ = e }`
 //! (2.9), a destructuring `let` (2.4), a cell of a function (2.7), a lookup
 //! that gives an `Option` (2.13); and for `mutate`, the changes that would
 //! open each hole: a cast, a field of an opaque value, a record with a
@@ -58,15 +58,18 @@ impl Gen<'_> {
         )
     }
 
-    /// `{ r with a = e }` of the record type `t`.
+    /// `{ ...r; a = e }` of the record type `t`.
     pub(super) fn update(&mut self, cx: &Cx, t: &Type, budget: &Stage, size: u32) -> Term {
         let Type::Record(f) = t else {
             return self.leaf(cx, t);
         };
-        // a leaf: `print` writes the record on the line of `with`
+        // Keep the base small; the replacement may contain generated blocks.
         let r = self.leaf(cx, t);
         let e = self.term(cx, &f.fields["a"], budget, size, false);
-        Term::Update(Rc::new(r), "a".into(), Rc::new(e))
+        Term::Overlay(
+            Rc::new(r),
+            Rc::new(Term::Record(Rc::from([("a".into(), e)]))),
+        )
     }
 
     /// `let (x, y) = e` before `e' : t`: an irrefutable pattern.
@@ -157,7 +160,10 @@ pub(super) fn opaque_field(g: &mut Gen) -> Term {
     if g.pick(2) == 0 {
         Term::Field(Rc::new(value), "name".into())
     } else {
-        Term::Update(Rc::new(value), "name".into(), Rc::new(Term::string("x")))
+        Term::Overlay(
+            Rc::new(value),
+            Rc::new(Term::Record(Rc::from([("name".into(), Term::string("x"))]))),
+        )
     }
 }
 
@@ -206,4 +212,49 @@ fn widen_type(t: &Type, under: bool) -> Option<Type> {
 /// The types of the holes in `base`.
 pub(super) fn bases() -> [fn() -> Type; 6] {
     [int, super::boolean, string, super::unit, js, shape]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::check::Checker;
+    use crate::decls::Decls;
+    use crate::generate::{Program, source};
+    use crate::types::Fields;
+    use flick_core::diagnostics::Severity;
+    use flick_core::source::SourceMap;
+
+    #[test]
+    fn generated_record_replacement_can_change_an_unobserved_field_type() {
+        let mut generator = Gen::new(&[]);
+        let ty = Type::Record(Fields {
+            fields: BTreeMap::from([("a".into(), int()), ("b".into(), int())]),
+            tail: None,
+            excluded: BTreeSet::new(),
+        });
+        let mut replacement = generator.update(&[], &ty, &Stage::Pure, 0);
+        let Term::Overlay(_, right) = &mut replacement else {
+            panic!("generated spread must use structural overlay");
+        };
+        let Term::Record(fields) = Rc::make_mut(right) else {
+            panic!("record segment");
+        };
+        Rc::make_mut(fields)[0].1 = Term::string("changed");
+        let program = Program {
+            scheme: mono(int()),
+            term: Term::Field(Rc::new(replacement), "b".into()),
+        };
+        let mut sources = SourceMap::default();
+        let file = sources.add("Spread.fl", source(&program));
+        let errors: Vec<_> = flick_core::check(&sources, file)
+            .into_iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "printed spread: {errors:?}");
+        Checker::new(&Decls::default())
+            .check_top(&program.term, &program.scheme)
+            .expect("the generated term must have the semantics of its printed spread");
+    }
 }

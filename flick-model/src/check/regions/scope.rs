@@ -258,6 +258,9 @@ impl Checker<'_> {
             Type::Forall(s) => {
                 let mut inner = BTreeSet::new();
                 self.free_regions_into(&s.body, &mut inner);
+                for t in s.overlays.iter().flatten() {
+                    self.free_regions_into(t, &mut inner);
+                }
                 for (c, r) in &s.outlives {
                     caps(c, &mut inner);
                     self.free_regions_into(r, &mut inner);
@@ -429,7 +432,12 @@ pub(in crate::check) fn names_into(t: &Type, out: &mut BTreeSet<Name>) {
         Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().for_each(|t| names_into(t, out)),
         Type::Caps(c) => caps(c, out),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
-        Type::Forall(s) => names_into(&s.body, out),
+        Type::Forall(s) => {
+            names_into(&s.body, out);
+            for t in s.overlays.iter().flatten() {
+                names_into(t, out);
+            }
+        }
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => names_into(b, out),
         Type::Captured(x, c) | Type::Bounded(x, c) => {
             caps(c, out);

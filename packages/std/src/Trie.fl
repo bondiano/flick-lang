@@ -55,13 +55,13 @@ let rec put key at entry node =
       Node { code = code; entry = None; left = Tip; mid = put key (at + 1) entry Tip; right = Tip }
   | Node n ->
     if code < n.code then
-      Node { n with left = put key at entry n.left }
+      Node { ...n; left = put key at entry n.left }
     else if code > n.code then
-      Node { n with right = put key at entry n.right }
+      Node { ...n; right = put key at entry n.right }
     else if last then
-      Node { n with entry = Some entry }
+      Node { ...n; entry = Some entry }
     else
-      Node { n with mid = put key (at + 1) entry n.mid }
+      Node { ...n; mid = put key (at + 1) entry n.mid }
 
 /// The entry where the units of `key` from `at` lead.
 find : String -> Int -> Node v -> Option (String, v)
@@ -94,13 +94,13 @@ let rec drop key at node =
   | Node n ->
     let code = code_at key at
     if code < n.code then
-      pruned (Node { n with left = drop key at n.left })
+      pruned (Node { ...n; left = drop key at n.left })
     else if code > n.code then
-      pruned (Node { n with right = drop key at n.right })
+      pruned (Node { ...n; right = drop key at n.right })
     else if at + 1 == String.length key then
-      pruned (Node { n with entry = None })
+      pruned (Node { ...n; entry = None })
     else
-      pruned (Node { n with mid = drop key (at + 1) n.mid })
+      pruned (Node { ...n; mid = drop key (at + 1) n.mid })
 
 /// The entry of a node, as a list.
 own : Option (String, v) -> List (String, v)
@@ -162,9 +162,9 @@ insert : String -> v -> Trie v -> Trie v
 let insert key value (Trie trie) =
   let count = if has key (Trie trie) then trie.count else trie.count + 1
   if key == "" then
-    Trie { trie with blank = Some value; count = count }
+    Trie { ...trie; blank = Some value; count = count }
   else
-    Trie { trie with root = put key 0 (key, value) trie.root; count = count }
+    Trie { ...trie; root = put key 0 (key, value) trie.root; count = count }
 
 /// The trie with each entry inserted in order.
 insert_many : List (String, v) -> Trie v -> Trie v
@@ -177,9 +177,9 @@ let remove key (Trie trie) =
   if not (has key (Trie trie)) then
     Trie trie
   else if key == "" then
-    Trie { trie with blank = None; count = trie.count - 1 }
+    Trie { ...trie; blank = None; count = trie.count - 1 }
   else
-    Trie { trie with root = drop key 0 trie.root; count = trie.count - 1 }
+    Trie { ...trie; root = drop key 0 trie.root; count = trie.count - 1 }
 
 /// The trie without any of the keys.
 remove_many : List String -> Trie v -> Trie v

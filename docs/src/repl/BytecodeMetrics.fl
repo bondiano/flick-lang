@@ -1,0 +1,103 @@
+/// Pure presentation of bytecode frame, optimization and region metrics.
+module BytecodeMetrics exposing (render_bc_telemetry)
+
+import State exposing (BcStatsView, Locale, tr)
+
+fused_chip : String -> Int -> List Ui
+let fused_chip label count =
+  if count > 0 then
+    [
+      ui {
+        span { class_name = "fr-bc-mini-pill fr-bc-mini-violet" }
+          text (label ++ " ×" ++ show count)
+      },
+    ]
+  else
+    []
+
+region_chip : String -> String -> Int -> List Ui
+let region_chip cls label count =
+  if count > 0 then
+    [ui { span { class_name = "fr-bc-mini-pill " ++ cls } (text (label ++ " " ++ show count)) }]
+  else
+    []
+
+render_bc_frame_metrics : Locale -> Bool -> BcStatsView -> Ui
+let render_bc_frame_metrics locale all_mode st =
+  let shown_ins = if all_mode then st.total_instructions else st.phrase_instructions
+  ui {
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" } (text (tr locale "Functions" "Функции"))
+      span { class_name = "fr-bc-metric-v" }
+        text (show st.phrase_functions)
+        if st.session_functions > 0 then
+          span { class_name = "fr-bc-metric-sub" }
+            text (" +" ++ show st.session_functions ++ tr locale " session" " сессии")
+        else
+          empty
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" } (text (tr locale "Instructions" "Инструкции"))
+      span { class_name = "fr-bc-metric-v" }
+        text (show shown_ins)
+        if not all_mode && st.total_instructions > st.phrase_instructions then
+          span { class_name = "fr-bc-metric-sub" } (text (" / " ++ show st.total_instructions))
+        else
+          empty
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" } (text (tr locale "Register Frame" "Кадр регистров"))
+      span { class_name = "fr-bc-metric-v" }
+        text (show st.max_slots ++ tr locale " slots" " слотов")
+        if st.max_slots > 0 then
+          span { class_name = "fr-bc-metric-sub" }
+            text (" (r0..r" ++ show (st.max_slots - 1) ++ ")")
+        else
+          empty
+  }
+
+render_bc_opt_metrics : Locale -> Bool -> BcStatsView -> Ui
+let render_bc_opt_metrics locale all_mode st =
+  let shown_fused = if all_mode then st.total_fused else st.phrase_fused
+  let fused_breakdown =
+    fused_chip "compute" st.fused_compute
+      ++ fused_chip "cmp+br" st.fused_compare_branch
+      ++ fused_chip "match" st.fused_match
+      ++ fused_chip "tail" st.fused_tail
+      ++ fused_chip "cell" st.fused_cell
+      ++ fused_chip "other" st.fused_other
+  let region_pills =
+    region_chip "fr-bc-mini-green" "candidate" st.candidate_functions
+      ++ region_chip "fr-bc-mini-cobalt" "loop" st.loop_candidate_functions
+      ++ region_chip "fr-bc-mini-coral" "vm-only" st.vm_only_functions
+  ui {
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" }
+        text (tr locale "Peephole Fused" "Слияния (peephole)")
+      div { class_name = "fr-bc-metric-row" }
+        span {
+          class_name =
+            if shown_fused > 0 then "fr-bc-metric-v fr-bc-ink-violet" else "fr-bc-metric-v"
+        }
+          text (show shown_fused)
+        Ui.fragment fused_breakdown
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" } (text "Perceus RC")
+      div { class_name = "fr-bc-metric-row" }
+        span {
+          class_name =
+            if st.perceus_reuses > 0 then "fr-bc-mini-pill fr-bc-mini-green" else "fr-bc-mini-pill"
+        }
+          text ("reuse " ++ show st.perceus_reuses)
+        span { class_name = "fr-bc-mini-pill" } (text ("dup " ++ show st.perceus_dups))
+        span { class_name = "fr-bc-mini-pill" } (text ("drop " ++ show st.perceus_drops))
+    div { class_name = "fr-bc-metric" }
+      span { class_name = "fr-bc-metric-k" } (text (tr locale "Native Regions" "Нативные регионы"))
+      div { class_name = "fr-bc-metric-row" }
+        Ui.fragment region_pills
+  }
+
+render_bc_telemetry : Locale -> Bool -> BcStatsView -> Ui
+let render_bc_telemetry locale all_mode st = ui {
+  div { class_name = "fr-bc-rail" }
+    render_bc_frame_metrics locale all_mode st
+    render_bc_opt_metrics locale all_mode st
+}

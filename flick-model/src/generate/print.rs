@@ -117,8 +117,9 @@ fn expr(e: &Term, col: usize) -> String {
             } else {
                 " ".into()
             };
-            format!("{{ ({}) with{sep}{l} = {v} }}", expr(r, col))
+            format!("{{ ...({});{sep}{l} = {v} }}", expr(r, col))
         }
+        Term::Overlay(a, b) => format!("{{ ...{}; ...{} }}", expr(a, col), expr(b, col)),
         Term::List(xs) => format!("[{}]", list(xs.iter().map(|x| expr(x, col)), ", ")),
         Term::Global(p) if &*p.module == MODULE => p.name.to_string(),
         // by the module that exposes it: `List.get` of `List.Core`
@@ -161,7 +162,9 @@ fn expr(e: &Term, col: usize) -> String {
         Term::Provide(l, body) => {
             // a record or `with` after `provide` would read as its block
             let layer = match &**l {
-                Term::Record(_) | Term::Update(..) => format!("({})", expr(l, col)),
+                Term::Record(_) | Term::Update(..) | Term::Overlay(..) => {
+                    format!("({})", expr(l, col))
+                }
                 _ => expr(l, col),
             };
             format!("(provide {layer} {{\n{} }})", block(body, inner))
@@ -321,6 +324,14 @@ fn scheme(s: &Scheme) -> String {
         .iter()
         .map(|(c, r)| format!("Fiber.Outlives {} {}", caps(c), ty_atom(r)))
         .collect();
+    facts.extend(s.overlays.iter().map(|[a, b, out]| {
+        format!(
+            "Record.Overlay {} {} {}",
+            ty_atom(a),
+            ty_atom(b),
+            ty_atom(out)
+        )
+    }));
     given(&s.body, &mut facts);
     let mut body = &s.body;
     while let Type::Fun(p, Stage::Pure, r) = body

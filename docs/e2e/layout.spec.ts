@@ -1,19 +1,35 @@
 import { expect, test } from "@playwright/test";
 
 for (const locale of ["en", "ru"]) {
-  test(`documentation keeps a normal gutter beside the sidebar (${locale})`, async ({ page }) => {
-    for (const width of [390, 800, 1024, 1152, 1440, 1920]) {
+  test(`documentation centers a readable column within the main pane (${locale})`, async ({ page }) => {
+    for (const width of [390, 800, 1024, 1152, 1440, 1920, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(`/flick-lang/${locale === "ru" ? "ru/" : ""}start/why/`);
       const heading = await page.locator("h1#_top").boundingBox();
       const article = await page.locator(".sl-markdown-content").boundingBox();
+      const pane = await page.locator(".main-pane").boundingBox();
       const sidebar = await page.locator(".site-docs-sidebar").boundingBox();
-      expect(heading).not.toBeNull();
-      expect(article).not.toBeNull();
-      if (heading === null || article === null) throw new Error("missing article");
-      const gutter = article.x - (sidebar === null ? 0 : sidebar.x + sidebar.width);
-      expect(gutter, `${width}px: article gutter`).toBeGreaterThanOrEqual(16);
-      expect(gutter, `${width}px: article gutter`).toBeLessThanOrEqual(32);
+      const metrics = await page.locator(".sl-markdown-content").evaluate((element) => {
+        const panel = element.closest(".content-panel");
+        if (panel === null) throw new Error("missing content panel");
+        const style = getComputedStyle(panel);
+        return {
+          rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+          paddingLeft: Number.parseFloat(style.paddingLeft),
+          paddingRight: Number.parseFloat(style.paddingRight),
+        };
+      });
+      if (heading === null || article === null || pane === null) throw new Error("missing article layout");
+      const sidebarRight = sidebar === null ? 0 : sidebar.x + sidebar.width;
+      expect(Math.abs(pane.x - sidebarRight), `${width}px: pane beside sidebar`).toBeLessThan(1);
+      const availableWidth = pane.width - metrics.paddingLeft - metrics.paddingRight;
+      const expectedWidth = Math.min(56 * metrics.rootFont, availableWidth);
+      expect(Math.abs(article.width - expectedWidth), `${width}px: readable column width`).toBeLessThan(1);
+      const leftInset = article.x - pane.x;
+      const rightInset = pane.x + pane.width - article.x - article.width;
+      expect(leftInset, `${width}px: left inset`).toBeGreaterThanOrEqual(16);
+      expect(rightInset, `${width}px: right inset`).toBeGreaterThanOrEqual(16);
+      expect(Math.abs(leftInset - rightInset), `${width}px: centered column`).toBeLessThan(1);
       expect(Math.abs(heading.x - article.x), `${width}px: heading alignment`).toBeLessThan(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     }
@@ -32,7 +48,8 @@ for (const width of [1440, 1920, 2560]) {
     expect(editor).not.toBeNull();
     if (lesson === null || prose === null || editor === null) throw new Error("missing tour layout");
     expect(lesson.x + lesson.width).toBeGreaterThan(width - 64);
-    expect(prose.width).toBeLessThanOrEqual(480);
+    const rootFont = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
+    expect(prose.width).toBeLessThanOrEqual(28 * rootFont + 1);
     expect(editor.x).toBeGreaterThan(prose.x + prose.width);
     expect(editor.width).toBeGreaterThan(500);
   });
@@ -98,9 +115,14 @@ test("table of contents highlights the section being read across scroll, clicks,
   await page.locator(".flick-toc a[href='#ограничения']").click();
   await expect(currentDesktop).toHaveAttribute("href", "#ограничения");
 
-  // Scrolling back to the top returns the highlight to Overview (`#_top`).
-  await page.waitForTimeout(120);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.locator("#ограничения")).toBeInViewport();
+
+  // A late hashchange pins the anchor again. Interrupt it without starting a second native navigation.
+  await page.evaluate(() => {
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(currentDesktop).toHaveAttribute("href", "#_top");
 
   // Mobile TOC highlights the parent H2 even when reading a nested H3 subsection.

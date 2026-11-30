@@ -181,7 +181,7 @@ component page (slug : Option String) =
               Auth.form_area "body" "Write your article (in markdown)" body
             form { on_submit = add_tag }
               fieldset { class_name = "form-group" }
-                with_host { host with class_name = Some "form-control"; name = Some "tags" }
+                with_host { ...host; class_name = Some "form-control"; name = Some "tags" }
                   field { bind = tag; placeholder = "Enter tags"; on_input = None }
                 render chosen ()
             View.classed "btn btn-lg pull-xs-right btn-primary"

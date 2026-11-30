@@ -42,6 +42,17 @@ signature and golden certificates.
 
 ## What is proved
 
+- **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
+  selects the right input at every overlapping label, preserves field-map
+  equivalence and unique labels, and associates by lookup. Its pointwise
+  relation theorem preserves each winning field's type; `overlay_record_typ`
+  constructs a well-typed closed core record from the merged fields, allowing
+  field types to change. `elabOverwritten_result` proves that source-order
+  staging evaluates an overwritten field before its replacement and returns
+  the replacement without changing the store. These theorems concern finite
+  closed records and the staging calculus; they do not prove the compiler's
+  open-row constraint inference or its Rust/runtime implementation.
+
 - **Ownership tokens, phase M** (`Formal/Memory.lean`): exact
   `dup`/`drop` balance for arbitrary consuming-use counts and continuation
   liveness, and partial execution of the generated local token plan (every

@@ -24,7 +24,7 @@ let password = Atom.make ""
 form_input : String -> Ui.InputType -> String -> Atom.Writable String -> Ui
 let form_input name input placeholder bind = ui {
   let attributes = {
-    host with
+    ...host
     name = Some name
     input_type = Some input
     class_name = Some "form-control form-control-lg"
@@ -36,7 +36,7 @@ let form_input name input placeholder bind = ui {
 /// A text area of a form, named `name`.
 form_area : String -> String -> Atom.Writable String -> Ui
 let form_area name placeholder bind = ui {
-  let attributes = { host with name = Some name; class_name = Some "form-control form-control-lg" }
+  let attributes = { ...host; name = Some name; class_name = Some "form-control form-control-lg" }
   fieldset { class_name = "form-group" }
     with_host attributes (field_area { bind = bind; placeholder = placeholder; on_input = None })
 }

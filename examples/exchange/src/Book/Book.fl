@@ -90,13 +90,13 @@ let rec sweep taker crosses qty queue pass =
           ++ [Traded { taker = taker; maker = maker.id; price = maker.price; qty = filled }]
       if filled == left then
         sweep taker crosses (qty - filled) (without_top cleaned) {
-          pass with
+          ...pass
           live = HashMap.remove maker.id pass.live
           events = events
         }
       else
         let rest = { ticket = maker.ticket; qty = left - filled }
-        (0, cleaned, { pass with live = HashMap.insert maker.id rest pass.live; events = events })
+        (0, cleaned, { ...pass; live = HashMap.insert maker.id rest pass.live; events = events })
     | (cleaned, _) -> (qty, cleaned, pass)
 
 /// Rests the unfilled `left` of a limit order in `queue`, at the priority
@@ -115,12 +115,12 @@ let rest priority order left queue pass =
         { id = order.id; price = price; ticket = pass.ticket }
         queue,
       {
-        pass with
+        ...pass
         live = HashMap.insert order.id { ticket = pass.ticket; qty = left } pass.live
         events = pass.events ++ [Rested order.id]
       },
     )
-    | Market -> (queue, { pass with events = pass.events ++ [Dropped order.id left] })
+    | Market -> (queue, { ...pass; events = pass.events ++ [Dropped order.id left] })
 
 /// Whether a resting price is good enough for an order on `side` with
 /// `limit`.
@@ -164,7 +164,7 @@ let step command (Book book) =
   match command with
   | Cancel id ->
     match HashMap.get id book.live with
-    | Some left -> (Book { book with live = HashMap.remove id book.live }, [Cancelled id left.qty])
+    | Some left -> (Book { ...book; live = HashMap.remove id book.live }, [Cancelled id left.qty])
     | None -> (Book book, [Refused id UnknownOrder])
   | Place order ->
     match refusal book.live order with

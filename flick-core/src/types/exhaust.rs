@@ -76,7 +76,11 @@ impl Checker<'_> {
             return;
         };
         let start = node.range().0;
-        let end = node.nodes().next().map_or(start, |s| s.range().1);
+        // A missing subject is an empty recovery node with range 0..0.
+        let end = node
+            .nodes()
+            .next()
+            .map_or(start, |s| s.range().1.max(start));
         let span = Span::new(self.file, start, end);
         let message = format!("`match` does not cover every value: `{first}` is not matched");
         self.diagnostics.push(

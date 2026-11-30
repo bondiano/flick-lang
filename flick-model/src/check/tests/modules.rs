@@ -2,6 +2,7 @@
 //! accepted packs/unpacks, nominal signature separation, abstract witness
 //! isolation and escape rejection.
 
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -166,6 +167,7 @@ fn packed_module_checks_fields_and_preserves_signature_identity() {
 
     // A `Module SigA` value is not a plain `{ answer : Int }` record
     let plain_record = Type::Record(Fields {
+        excluded: BTreeSet::new(),
         fields: [("answer".into(), ty("Int"))].into(),
         tail: None,
     });

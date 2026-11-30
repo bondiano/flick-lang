@@ -459,7 +459,7 @@ type Live = Polite | Assertive | Off
 /// Host attributes an element may carry beside its props: its identity and
 /// class (`class_name` replaces the one its props give), accessibility,
 /// text-entry hints and `data-*` attributes. `host` sets
-/// none: `with_host { host with role = Some "status" } node`.
+/// none: `with_host { ...host; role = Some "status" } node`.
 type alias Host = {
   /// The `id` attribute: unique in the page.
   id : Option String

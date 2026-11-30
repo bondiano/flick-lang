@@ -30,12 +30,7 @@ fn bracketed(node: &Node, target: &Node, inside: bool) -> Option<bool> {
         return Some(inside);
     }
     let inside = match node.kind {
-        K::ParenExpr
-        | K::ListExpr
-        | K::TupleExpr
-        | K::RecordExpr
-        | K::RecordUpdate
-        | K::InterpExpr => true,
+        K::ParenExpr | K::ListExpr | K::TupleExpr | K::RecordExpr | K::InterpExpr => true,
         K::Block | K::Children => false,
         _ => inside,
     };

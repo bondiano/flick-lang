@@ -1,0 +1,104 @@
+[
+  {
+    "name": "unit",
+    "input": "\"ReadOwnerEvidence\"",
+    "json": "\"ReadOwnerEvidence\"",
+    "cbor": "71526561644f776e657245766964656e6365"
+  },
+  {
+    "name": "newtype",
+    "input": "{\"Local\":\"value\"}",
+    "json": "{\"Local\":\"value\"}",
+    "cbor": "a1654c6f63616c6576616c7565"
+  },
+  {
+    "name": "global_empty",
+    "input": "{\"Global\":{\"module\":\"App\",\"name\":\"f\",\"type_args\":[]}}",
+    "json": "{\"Global\":{\"module\":\"App\",\"name\":\"f\"}}",
+    "cbor": "a166476c6f62616ca2666d6f64756c6563417070646e616d656166"
+  },
+  {
+    "name": "method_empty",
+    "input": "{\"Method\":{\"dict\":{\"Given\":\"d\"},\"name\":\"f\",\"type_args\":[]}}",
+    "json": "{\"Method\":{\"dict\":{\"Given\":\"d\"},\"name\":\"f\"}}",
+    "cbor": "a1664d6574686f64a26464696374a165476976656e6164646e616d656166"
+  },
+  {
+    "name": "record_overlay",
+    "input": "{\"RecordOverlay\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "json": "{\"RecordOverlay\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "cbor": "a16d5265636f72644f7665726c617982a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "binary",
+    "input": "{\"Binary\":[{\"Arith\":[\"Add\",\"Int\"]},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "json": "{\"Binary\":[{\"Arith\":[\"Add\",\"Int\"]},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "cbor": "a16642696e61727983a1654172697468826341646463496e74a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "each_empty",
+    "input": "{\"Each\":{\"stop\":null,\"pat\":\"Wild\",\"source\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"binder_types\":[]}}",
+    "json": "{\"Each\":{\"stop\":null,\"pat\":\"Wild\",\"source\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}}}",
+    "cbor": "a16445616368a46473746f70f6637061746457696c6466736f75726365a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f664626f6479a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "app",
+    "input": "{\"App\":{\"func\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"arg\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"stage\":\"Pure\",\"arg_first\":false}}",
+    "json": "{\"App\":{\"func\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"arg\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"stage\":\"Pure\",\"arg_first\":false}}",
+    "cbor": "a163417070a46466756e63a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f663617267a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f66573746167656450757265696172675f6669727374f4"
+  },
+  {
+    "name": "generate",
+    "input": "{\"Generate\":{\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"strict\":false,\"sync\":true,\"limit\":null}}",
+    "json": "{\"Generate\":{\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"strict\":false,\"sync\":true,\"limit\":null}}",
+    "cbor": "a16847656e6572617465a464626f6479a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f666737472696374f46473796e63f5656c696d6974f6"
+  },
+  {
+    "name": "dictionary",
+    "input": "{\"Dictionary\":[[\"x\",{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]]}",
+    "json": "{\"Dictionary\":[[\"x\",{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]]}",
+    "cbor": "a16a44696374696f6e61727981826178a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "update",
+    "input": "{\"Update\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},[[\"x\",{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]]]}",
+    "json": "{\"Update\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},[[\"x\",{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]]]}",
+    "cbor": "a16655706461746582a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f681826178a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "if",
+    "input": "{\"If\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "json": "{\"If\":[{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}]}",
+    "cbor": "a162496683a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "control_loop",
+    "input": "{\"ControlLoop\":{\"id\":\"loop\",\"condition\":null,\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"iterable\":true}}",
+    "json": "{\"ControlLoop\":{\"id\":\"loop\",\"condition\":null,\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"iterable\":true}}",
+    "cbor": "a16b436f6e74726f6c4c6f6f70a4626964646c6f6f7069636f6e646974696f6ef664626f6479a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6686974657261626c65f5"
+  },
+  {
+    "name": "lambda",
+    "input": "{\"Lambda\":{\"params\":[],\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}}}",
+    "json": "{\"Lambda\":{\"params\":[],\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}}}",
+    "cbor": "a1664c616d626461a266706172616d738064626f6479a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  },
+  {
+    "name": "global_types",
+    "input": "{\"Global\":{\"module\":\"App\",\"name\":\"f\",\"type_args\":[{\"Var\":\"a\"}]}}",
+    "json": "{\"Global\":{\"module\":\"App\",\"name\":\"f\",\"type_args\":[{\"Var\":\"a\"}]}}",
+    "cbor": "a166476c6f62616ca3666d6f64756c6563417070646e616d65616669747970655f6172677381a1635661726161"
+  },
+  {
+    "name": "method_types",
+    "input": "{\"Method\":{\"dict\":{\"Given\":\"d\"},\"name\":\"f\",\"type_args\":[{\"Named\":{\"module\":\"Prelude\",\"name\":\"Int\"}}]}}",
+    "json": "{\"Method\":{\"dict\":{\"Given\":\"d\"},\"name\":\"f\",\"type_args\":[{\"Named\":{\"module\":\"Prelude\",\"name\":\"Int\"}}]}}",
+    "cbor": "a1664d6574686f64a36464696374a165476976656e6164646e616d65616669747970655f6172677381a1654e616d6564a2666d6f64756c65675072656c756465646e616d6563496e74"
+  },
+  {
+    "name": "each_typed",
+    "input": "{\"Each\":{\"stop\":null,\"pat\":{\"Bind\":\"x\"},\"binder_types\":[[\"x\",{\"Var\":\"a\"}]],\"source\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}}}",
+    "json": "{\"Each\":{\"stop\":null,\"pat\":{\"Bind\":\"x\"},\"binder_types\":[[\"x\",{\"Var\":\"a\"}]],\"source\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null},\"body\":{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":1,\"end\":2},\"ty\":null}}}",
+    "cbor": "a16445616368a56473746f70f663706174a16442696e6461786c62696e6465725f747970657381826178a163566172616166736f75726365a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f664626f6479a3646b696e64a1634c697464556e6974647370616ea36466696c65006573746172740163656e6402627479f6"
+  }
+]

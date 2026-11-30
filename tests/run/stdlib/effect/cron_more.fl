@@ -81,14 +81,14 @@ let texts () =
       ++ show [
         parsed
           (Cron.make {
-            fields with
+            ...fields
             seconds = Some [30, 0, 30]
             hours = [9, 17]
             weekdays = [7, 1, 0]
             and = Some true
           }),
-        parsed (Cron.make { fields with minutes = [60] }),
-        parsed (Cron.make { fields with weekdays = [8] }),
+        parsed (Cron.make { ...fields; minutes = [60] }),
+        parsed (Cron.make { ...fields; weekdays = [8] }),
       ])
 
 main : Unit ->{Host.Clock, Host.Console; AppError} Unit

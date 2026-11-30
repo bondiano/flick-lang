@@ -49,6 +49,7 @@ pub struct ForeignInfo {
 pub fn passes_dictionary(constraint: &Type) -> bool {
     let class = |item| classes::args_of(constraint, item).is_some();
     !class(Lang::Outlives)
+        && classes::overlay_args(constraint).is_none()
         && !class(Lang::Provided)
         && !class(Lang::Detached)
         && !class(Lang::NoControl)

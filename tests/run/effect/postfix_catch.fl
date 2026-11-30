@@ -259,7 +259,7 @@ let case_pipes () =
 case_labels : Unit -> (Int, Int, Int, Int)
 let case_labels () =
   let r1 = { catch = fun n -> n + 1 }
-  let r2 = { r1 with catch = fun n -> n * 10 }
+  let r2 = { ...r1; catch = fun n -> n * 10 }
   let { catch = f } = r2
   (r1.catch 3, (identity r2).catch 4, { catch = 50 }.catch, f 6)
 

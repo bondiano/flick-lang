@@ -2,16 +2,21 @@
 //! program (`crate::cert`, `docs/formal/certificates.md`): a node by the
 //! address of its term, its types once the metas are solved.
 
-use std::collections::HashMap;
+mod import;
+
+use std::collections::{BTreeSet, HashMap};
 use std::ptr;
+use std::rc::Rc;
 
 use super::Checker;
 use super::generalize::Inst;
 use crate::syntax::{Name, Term};
-use crate::types::{Row, Scheme, Stage, Type};
+use crate::types::{Row, Scheme, Stage, Type, Var};
 
 #[derive(Clone, Debug, Default)]
 pub struct Node {
+    /// Original region-kind registration of unresolved inference variables.
+    pub(crate) region_metas: Rc<BTreeSet<u32>>,
     /// The type its rule gave it.
     pub(crate) inferred: Option<Type>,
     /// What it was checked against.
@@ -50,8 +55,18 @@ impl Checker<'_> {
         }
     }
 
-    /// The trace with every meta solved.
+    /// The trace with every solved meta substituted.
     pub(super) fn zonk_trace(&self, trace: &Trace) -> Trace {
+        let region_metas: Rc<BTreeSet<u32>> = Rc::new(
+            self.regions
+                .kinds
+                .iter()
+                .filter_map(|var| match var {
+                    Var::Meta(id) => Some(*id),
+                    Var::Named(_) => None,
+                })
+                .collect(),
+        );
         let inst = |i: &Inst| match i {
             Inst::Type(t) => Inst::Type(self.zonk(t)),
             Inst::Row(r) => Inst::Row(self.zonk_row(r)),
@@ -59,6 +74,7 @@ impl Checker<'_> {
             Inst::Tail(v) => Inst::Tail(v.clone()),
         };
         let scheme = |s: &Scheme| Scheme {
+            overlays: s.map_overlays(|t| self.zonk(t)),
             body: self.zonk(&s.body),
             ..s.clone()
         };
@@ -66,6 +82,7 @@ impl Checker<'_> {
             .iter()
             .map(|(k, n)| {
                 let node = Node {
+                    region_metas: region_metas.clone(),
                     inferred: n.inferred.as_ref().map(|t| self.zonk(t)),
                     expected: n.expected.as_ref().map(|t| self.zonk(t)),
                     instance: n

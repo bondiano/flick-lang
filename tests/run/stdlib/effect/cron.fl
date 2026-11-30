@@ -50,7 +50,7 @@ let main () =
     ("make: "
       ++ show [
         parsed (Cron.make fields),
-        parsed (Cron.make { fields with seconds = Some [5]; hours = [25] }),
+        parsed (Cron.make { ...fields; seconds = Some [5]; hours = [25] }),
       ])
   match Cron.parse utc "0 9 * * 1-5" with
   | Ok workdays -> with_workdays workdays

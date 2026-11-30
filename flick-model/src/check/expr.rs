@@ -3,7 +3,7 @@
 //! expression meets the type it is checked against. Γ₀ (§1.5) is
 //! `constant`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::rc::Rc;
 
@@ -37,6 +37,7 @@ pub(super) fn var(n: &str) -> Type {
 
 pub(super) fn scheme(vars: &[(&str, Kind)], body: Type) -> Scheme {
     Scheme {
+        overlays: Vec::new(),
         vars: vars
             .iter()
             .map(|(n, k)| (Name::from(*n), k.clone()))
@@ -55,6 +56,7 @@ include!("expr/applications_records.rs");
 
 pub(super) fn mono(t: Type) -> Scheme {
     Scheme {
+        overlays: Vec::new(),
         vars: Vec::new(),
         body: t,
         outlives: Vec::new(),

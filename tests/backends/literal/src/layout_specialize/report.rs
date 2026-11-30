@@ -231,6 +231,7 @@ fn count_boxed_cells_in_expr(expr: &SpecExpr) -> usize {
         }
         SpecExprKind::App { func, arg, .. }
         | SpecExprKind::Binary(_, func, arg)
+        | SpecExprKind::RecordOverlay(func, arg)
         | SpecExprKind::WithOwnerEvidence(func, arg) => {
             count_boxed_cells_in_expr(func) + count_boxed_cells_in_expr(arg)
         }

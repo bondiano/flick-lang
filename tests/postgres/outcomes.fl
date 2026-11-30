@@ -171,7 +171,7 @@ let main () =
   match Platform.env "DATABASE_URL" with
   | None -> App.fail "DATABASE_URL is not set"
   | Some url ->
-    let two = { Database.config url with max_connections = 2 }
+    let two = { ...Database.config url; max_connections = 2 }
     let text =
       try
         provide Database.pg two { run () }

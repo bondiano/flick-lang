@@ -73,6 +73,7 @@ impl Checker<'_> {
         };
         let solved = |this: &Self| primitive(this.show(c), Vec::new());
         match (class, args) {
+            (Lang::Overlay, [left, right, out]) => self.overlay_primitive(c, left, right, out),
             (Lang::HasField, [Type::Symbol(label), Type::Record(row), field]) => {
                 match row.get(label) {
                     Some(t) if self.unifies(field, t) => solved(self),
@@ -154,6 +155,34 @@ impl Checker<'_> {
             },
             (Lang::PathParams, [Type::Symbol(path), part]) => self.params_of_path(c, path, part),
             _ => unknown(),
+        }
+    }
+
+    fn overlay_primitive(
+        &mut self,
+        constraint: &Type,
+        left: &Type,
+        right: &Type,
+        out: &Type,
+    ) -> Outcome {
+        for operand in [left, right] {
+            if !matches!(
+                self.whnf(operand),
+                Type::Record(_) | Type::Meta(_) | Type::Var(_) | Type::Skolem(_) | Type::Error
+            ) {
+                return Outcome::Missing(
+                    constraint.clone(),
+                    Some(format!(
+                        "record spread requires a structural record, found `{}`",
+                        self.show(operand)
+                    )),
+                );
+            }
+        }
+        match self.known_record_overlay(left, right) {
+            Some(record) => self.result(constraint, out, &record),
+            None if has_metas(constraint) => Outcome::Stuck,
+            None => Outcome::Missing(constraint.clone(), None),
         }
     }
 

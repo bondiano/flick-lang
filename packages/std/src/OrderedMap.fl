@@ -124,7 +124,7 @@ let rec insert key value tree =
     match compare key n.key with
     | LT -> balanced n.key n.value (insert key value n.left) n.right
     | GT -> balanced n.key n.value n.left (insert key value n.right)
-    | EQ -> Node { n with key = key; value = value }
+    | EQ -> Node { ...n; key = key; value = value }
 
 /// The least binding of the node of `key` over `left` and `right`, and the
 /// rest of that node, balanced.

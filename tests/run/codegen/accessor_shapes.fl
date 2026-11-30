@@ -13,7 +13,7 @@ main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let ada = { name = "Ada"; age = 36 }
   let rex = { name = "Rex"; legs = 4; owner = ada }
-  let fido = { rex with name = "Fido"; owner = { ada with name = "Alan"; age = 41 } }
+  let fido = { ...rex; name = "Fido"; owner = { ...ada; name = "Alan"; age = 41 } }
   Platform.stdout_line (name_of ada ++ " " ++ name_of rex)
   Platform.stdout_line (show (List.map name_of [ada]) ++ show (List.map name_of [rex, fido]))
   Platform.stdout_line (show (List.map .owner.name [rex, fido]))

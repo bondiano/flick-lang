@@ -163,6 +163,9 @@ impl Lower<'_> {
                     .collect::<Result<_, LowerError>>()?;
                 block.emit(Operation::Dictionary { entries }, span)
             }
+            ExprKind::RecordOverlay(left, right) => {
+                self.record_overlay(left, right, env, block, span)
+            }
             ExprKind::Update(object, fields) => {
                 let object = self.expr(object, env, block)?;
                 let fields = fields

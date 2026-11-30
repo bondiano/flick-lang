@@ -26,7 +26,7 @@ type alias Options = {
   contentType : Option String
 }
 
-/// Options that set nothing: `{ Http.ServerResponse.defaults with status = Some 201 }`.
+/// Options that set nothing: `{ ...Http.ServerResponse.defaults; status = Some 201 }`.
 defaults : Options
 let defaults = {
   status = None
@@ -222,7 +222,7 @@ let exit_response exit =
   match (Exit.value exit, Exit.failure exit) with
   | (Some response, _) -> response
   | (None, Some failure) -> cause_response failure
-  | (None, None) -> empty { defaults with status = Some 500 }
+  | (None, None) -> empty { ...defaults; status = Some 500 }
 
 instance Show ServerResponse =
   let show x =

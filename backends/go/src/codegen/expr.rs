@@ -216,6 +216,7 @@ impl<'a> Gen<'a> {
             ExprKind::Neg(num, inner) => self.neg(*num, inner),
             ExprKind::Record(fields) => self.record_typed(e, fields, want),
             ExprKind::Update(base, fields) => self.update_typed(e, base, fields, want),
+            ExprKind::RecordOverlay(left, right) => self.record_overlay(e, left, right),
             ExprKind::Field(record, label) => self.field_typed(record, label),
             _ => Typed {
                 code: self.erased_expr(e),

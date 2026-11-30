@@ -1,6 +1,7 @@
 //! Rules that rejected programs flick-core accepts and both targets run:
 //! each with what it now accepts and what it still rejects.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use super::{T, a, decls, int, log, mono, poly, rejected_by, ty};
@@ -217,16 +218,16 @@ fn scope_value_bound_decls() -> Decls {
             ),
         ),
     );
-    let closed_rec = Type::Record(Fields {
-        fields: [("x".into(), ty("Int"))].into(),
-        tail: None,
-    });
-    let open_rec = Type::Record(Fields {
-        fields: [("x".into(), ty("Int"))].into(),
-        tail: Some(Var::Named("r".into())),
-    });
+    let record = |tail| {
+        Type::Record(Fields {
+            fields: [("x".into(), ty("Int"))].into(),
+            tail,
+            excluded: BTreeSet::new(),
+        })
+    };
+    let open_rec = record(Some(Var::Named("r".into())));
     d.values
-        .insert(Path::new(T, "get_closed_rec"), bounded_of(closed_rec));
+        .insert(Path::new(T, "get_closed_rec"), bounded_of(record(None)));
     d.values.insert(
         Path::new(T, "get_open_rec"),
         Scheme::new(

@@ -138,7 +138,7 @@ fn orelse_is_reserved_as_a_binder_but_allowed_as_a_record_label() {
         "type alias R = {\n  host : String\n  orelse : Option Int\n}",
         "let r = { orelse = Some 1 }",
         "let r = {\n  host = \"a\"\n  orelse = Some 1\n}",
-        "let r2 = { r with orelse = None }",
+        "let r2 = { ...r; orelse = None }",
         "let x = r.orelse",
         "let x = (f ()).orelse",
         "let x = { orelse = 1 }.orelse",
@@ -266,7 +266,7 @@ let demo r =
     name = \"ok\"
     catch = fun n -> n + 1
   }
-  let updated = { created with catch = fun n -> n + 2 }
+  let updated = { ...created; catch = fun n -> n + 2 }
   let {
     name
     catch = handler

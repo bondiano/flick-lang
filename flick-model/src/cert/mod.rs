@@ -18,13 +18,17 @@ mod raise;
 mod scope;
 pub mod sig;
 mod sig_lean;
+mod spread;
 mod term;
 
 use std::fmt::Write;
 
 use self::sig::Sig;
+use crate::check::Checker;
 use crate::check::trace::Trace;
 use crate::generate::Program;
+use crate::subst;
+use crate::syntax::Term;
 use crate::translate::lean::elide::{Env, ty};
 
 /// Why a program has no certificate yet.
@@ -37,6 +41,26 @@ pub fn certificate(
     trace: &Trace,
     sig: &Sig,
 ) -> Result<String, Unsupported> {
+    if subst::any(&p.term, &|term| matches!(term, Term::Overlay(..))) {
+        let mut checker = Checker::new(&sig.decls);
+        let expanded = spread::elaborate(p, trace, &mut checker)?;
+        let reconstructed = checker
+            .check_top_traced(&expanded.term, &expanded.scheme)
+            .map_err(|error| format!("record spread elaboration: {error:?}"))?;
+        return certificate_core(name, &expanded, &reconstructed, sig);
+    }
+    certificate_core(name, p, trace, sig)
+}
+
+fn certificate_core(
+    name: &str,
+    p: &Program,
+    trace: &Trace,
+    sig: &Sig,
+) -> Result<String, Unsupported> {
+    if !p.scheme.overlays.is_empty() {
+        return Err("a polymorphic record-overlay premise".into());
+    }
     if !p.scheme.vars.is_empty() {
         return Err("a polymorphic program".into());
     }

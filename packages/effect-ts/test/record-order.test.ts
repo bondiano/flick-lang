@@ -24,6 +24,7 @@ import {
   recordExtend,
   recordLabels,
   recordMergeDisjoint,
+  recordOverlay,
   recordProject,
   recordRemove,
   refMake,
@@ -451,4 +452,16 @@ test("Effect GADT values skip held dictionaries while plain $-prefixed objects a
   assert.equal(copied.$0.show(), "first");
   assert.equal(Equal.equals(copied, g2), true);
   assert.equal(Hash.hash(copied), Hash.hash(g2));
+});
+
+test("record overlay preserves shallow values and right-biased field types", () => {
+  const nested = { mutable: 1 };
+  const left = { z: nested, x: 1 };
+  const right = { a: true, x: "right" };
+  const result = recordOverlay(left, right);
+  assert.deepEqual(Object.keys(result), ["a", "x", "z"]);
+  assert.equal(result["x"], "right");
+  assert.equal(result["z"], nested);
+  assert.equal(left.x, 1);
+  assert.equal(right.x, "right");
 });

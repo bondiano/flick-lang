@@ -70,7 +70,7 @@ report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
 let report model failure =
   let message = RawCause.describe (Failure.inspect failure)
   update model (fun m -> {
-    m with
+    ...m
     status_note = message
     running = false
     in_flight = ""
@@ -89,31 +89,31 @@ let boot model =
     with
     | JsError _ -> false
   if editor_ok then
-    update model (fun cur -> { cur with editor_open = true })
+    update model (fun cur -> { ...cur; editor_open = true })
     ignore (focus_editor ())
   try
     boot_runtime ()
-    update model (fun cur -> { cur with loading = false; load_error = "" })
+    update model (fun cur -> { ...cur; loading = false; load_error = "" })
     ignore (focus_editor ())
   with
-  | JsError err -> update model (fun cur -> { cur with loading = false; load_error = err.message })
+  | JsError err -> update model (fun cur -> { ...cur; loading = false; load_error = err.message })
 
 sync_from_editor : Atom.Writable Model ->{Atom.Write} Unit
 let sync_from_editor model =
   let text = editor_text ()
-  update model (fun m -> { m with pending = text; history_index = -1 })
+  update model (fun m -> { ...m; pending = text; history_index = -1 })
 
 set_pending : Atom.Writable Model -> String ->{Atom.Write} Unit
 let set_pending model text =
   set_editor_text text
-  update model (fun m -> { m with pending = text; history_index = -1 })
+  update model (fun m -> { ...m; pending = text; history_index = -1 })
 
 drain_streams : Atom.Writable Model ->{Atom.Write} Unit
 let drain_streams model =
   let chunk = take_live_streams ()
   if chunk.stdout != "" || chunk.stderr != "" then
     update model (fun m -> {
-      m with
+      ...m
       live_stdout = m.live_stdout ++ chunk.stdout
       live_stderr = m.live_stderr ++ chunk.stderr
     })
@@ -123,7 +123,7 @@ let append_cell model input output =
   update model (fun m ->
     let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
     {
-      m with
+      ...m
       cells = m.cells ++ [cell]
       next_id = m.next_id + 1
       in_flight = ""
@@ -136,7 +136,7 @@ let append_cell model input output =
 update_cell_bc : Atom.Writable Model -> Int -> (BcView -> BcView) ->{Atom.Write} Unit
 let update_cell_bc model cell_id fn =
   update model (fun m -> {
-    m with
+    ...m
     cells =
       List.map
         (fun cell ->
@@ -144,7 +144,7 @@ let update_cell_bc model cell_id fn =
             let next_bc = fn cell.output.bytecode
             let formatted =
               if next_bc.bc_scope == "all" then next_bc.text_all else next_bc.text_phrase
-            { cell with output = { cell.output with bytecode = next_bc; formatted = formatted } }
+            { ...cell; output = { ...cell.output; bytecode = next_bc; formatted = formatted } }
           else
             cell
         )
@@ -158,13 +158,13 @@ let push_history model trimmed =
       match List.last m.history with
       | Some prev -> if prev == trimmed then m.history else m.history ++ [trimmed]
       | None -> [trimmed]
-    { m with history = next_hist; history_index = -1; history_draft = "" }
+    { ...m; history = next_hist; history_index = -1; history_draft = "" }
   )
 
 clear_pending : Atom.Writable Model ->{Atom.Write} Unit
 let clear_pending model =
   set_editor_text ""
-  update model (fun m -> { m with pending = ""; revision = m.revision + 1 })
+  update model (fun m -> { ...m; pending = ""; revision = m.revision + 1 })
 
 drop_prefix : String -> String -> String
 let drop_prefix prefix text =
@@ -270,38 +270,38 @@ let run_bytecode model locale raw rest =
   match parse_bc_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
   | Ok parsed ->
-    update model (fun m -> { m with running = true; in_flight = raw; status_note = "" })
+    update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
     scroll_transcript ()
     let output =
       try bytecode_query parsed.phrase parsed.release parsed.bc_scope with
       | JsError err -> info_output "fault" err.message
     append_cell model raw output
-    update model (fun m -> { m with running = false })
+    update model (fun m -> { ...m; running = false })
 
 run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
 let run_inspect model raw command arg =
-  update model (fun m -> { m with running = true; in_flight = raw; status_note = "" })
+  update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
   let output =
     try inspect_query command arg with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun m -> { m with running = false })
+  update model (fun m -> { ...m; running = false })
 
 run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_fix_preview model raw =
-  update model (fun cur -> { cur with running = true; in_flight = raw; status_note = "" })
+  update model (fun cur -> { ...cur; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
   let output =
     try preview_last_fix () with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })
 
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
-    cur with
+    ...cur
     running = true
     in_flight = raw
     live_stdout = ""
@@ -313,7 +313,7 @@ let run_eval model raw =
     try eval_phrase raw with
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })
 
 inspect_pair : String -> Option (String, String)
 let inspect_pair trimmed =
@@ -377,19 +377,19 @@ let submit_input model raw =
 
 start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write} Unit
 let start_edit_cell model cell =
-  update model (fun m -> { m with editing_cell = cell.id; editing_text = cell.input })
+  update model (fun m -> { ...m; editing_cell = cell.id; editing_text = cell.input })
 
 cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
-let cancel_edit_cell model = update model (fun m -> { m with editing_cell = -1; editing_text = "" })
+let cancel_edit_cell model = update model (fun m -> { ...m; editing_cell = -1; editing_text = "" })
 
 update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
-let update_edit_text model text = update model (fun m -> { m with editing_text = text })
+let update_edit_text model text = update model (fun m -> { ...m; editing_text = text })
 
 resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
 let resubmit_edited_cell model =
   let m = Atom.current model
   let text = String.trim m.editing_text
-  update model (fun cur -> { cur with editing_cell = -1; editing_text = "" })
+  update model (fun cur -> { ...cur; editing_cell = -1; editing_text = "" })
   if text != "" then submit_input model text
 
 apply_safe_fix : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
@@ -402,19 +402,19 @@ let run_doc_target model target =
 
 toggle_fold : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let toggle_fold model cell_id =
-  update model (fun m -> { m with expanded_cells = toggle_expanded cell_id m.expanded_cells })
+  update model (fun m -> { ...m; expanded_cells = toggle_expanded cell_id m.expanded_cells })
 
 set_bc_scope : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
 let set_bc_scope model cell_id bc_scope =
-  update_cell_bc model cell_id (fun bc -> { bc with bc_scope = bc_scope; focused_fn = -1 })
+  update_cell_bc model cell_id (fun bc -> { ...bc; bc_scope = bc_scope; focused_fn = -1 })
 
 set_bc_view_mode : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
 let set_bc_view_mode model cell_id mode =
-  update_cell_bc model cell_id (fun bc -> { bc with view_mode = mode })
+  update_cell_bc model cell_id (fun bc -> { ...bc; view_mode = mode })
 
 toggle_bc_pools : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let toggle_bc_pools model cell_id =
-  update_cell_bc model cell_id (fun bc -> { bc with pools_open = not bc.pools_open })
+  update_cell_bc model cell_id (fun bc -> { ...bc; pools_open = not bc.pools_open })
 
 focus_bc_function : Atom.Writable Model -> Int -> Int ->{Atom.Write} Unit
 let focus_bc_function model cell_id fn_index =
@@ -423,7 +423,7 @@ let focus_bc_function model cell_id fn_index =
       match List.find (fun f -> f.index == fn_index) bc.functions with
       | Some f -> not f.in_phrase
       | None -> false
-    { bc with bc_scope = if needs_all then "all" else bc.bc_scope; focused_fn = fn_index }
+    { ...bc; bc_scope = if needs_all then "all" else bc.bc_scope; focused_fn = fn_index }
   )
   scroll_to_element ("fr-bc-fn-" ++ show cell_id ++ "-" ++ show fn_index)
 
@@ -433,26 +433,26 @@ let copy_bc_text model cell_id content =
     try copy_text content with
     | JsError _ -> false
   if ok then
-    update_cell_bc model cell_id (fun bc -> { bc with copied = true })
+    update_cell_bc model cell_id (fun bc -> { ...bc; copied = true })
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 1500))
-    update_cell_bc model cell_id (fun bc -> { bc with copied = false })
+    update_cell_bc model cell_id (fun bc -> { ...bc; copied = false })
 
 replace_bc_cell : Int -> BcView -> CellOutput -> Model -> Model
 let replace_bc_cell cell_id prev out cur =
   if out.tag != "bytecode" then
-    ({ cur with running = false })
+    ({ ...cur; running = false })
   else
     let merged = {
-      out.bytecode with
+      ...out.bytecode
       bc_scope = prev.bc_scope
       view_mode = prev.view_mode
       pools_open = prev.pools_open
     }
     let formatted = if merged.bc_scope == "all" then merged.text_all else merged.text_phrase
-    let next_out = { out with bytecode = merged; formatted = formatted }
+    let next_out = { ...out; bytecode = merged; formatted = formatted }
     let cells =
-      List.map (fun c -> if c.id == cell_id then ({ c with output = next_out }) else c) cur.cells
-    ({ cur with running = false; cells = cells })
+      List.map (fun c -> if c.id == cell_id then ({ ...c; output = next_out }) else c) cur.cells
+    ({ ...cur; running = false; cells = cells })
 
 switch_bc_profile : Atom.Writable Model -> Int -> Bool ->{Atom.Write, Async} Unit
 let switch_bc_profile model cell_id target_release =
@@ -462,12 +462,12 @@ let switch_bc_profile model cell_id target_release =
   | Some cell ->
     let prev = cell.output.bytecode
     if not m.running && prev.phrase != "" && prev.release != target_release then
-      update model (fun cur -> { cur with running = true; status_note = "" })
+      update model (fun cur -> { ...cur; running = true; status_note = "" })
       let next_out =
         try Ok (bytecode_query prev.phrase target_release prev.bc_scope) with
         | JsError err -> Err err.message
       match next_out with
-      | Err msg -> update model (fun cur -> { cur with running = false; status_note = msg })
+      | Err msg -> update model (fun cur -> { ...cur; running = false; status_note = msg })
       | Ok out -> update model (replace_bc_cell cell_id prev out)
 
 history_up : Atom.Writable Model ->{Atom.Write} Unit
@@ -498,12 +498,12 @@ let stop_running model =
           tr m.locale "Stopped and replayed declarations" "Остановлено; объявления восстановлены"
       else
         tr m.locale "Stopped" "Остановлено"
-    update model (fun cur -> { cur with running = false; status_note = note })
+    update model (fun cur -> { ...cur; running = false; status_note = note })
 
 reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
   let m = Atom.current model
-  update model (fun cur -> { cur with running = true })
+  update model (fun cur -> { ...cur; running = true })
   let err =
     try
       reset_engine ()
@@ -512,7 +512,7 @@ let reset_session model =
     | JsError e -> e.message
   set_editor_text ""
   update model (fun cur -> {
-    cur with
+    ...cur
     cells = []
     next_id = 1
     pending = ""
@@ -535,7 +535,7 @@ switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit
 let switch_backend model target =
   let m = Atom.current model
   let name = backend_name target
-  update model (fun cur -> { cur with running = true; status_note = "" })
+  update model (fun cur -> { ...cur; running = true; status_note = "" })
   let report_out =
     try
       let res = switch_engine name
@@ -558,9 +558,9 @@ let switch_backend model target =
         else
           ""
       let msg = base ++ restored_note ++ lost_note
-      update model (fun cur -> { cur with backend = target; status_note = msg })
+      update model (fun cur -> { ...cur; backend = target; status_note = msg })
       info_output "info" msg
     with
     | JsError err -> info_output "fault" err.message
   append_cell model (":backend " ++ name) report_out
-  update model (fun cur -> { cur with running = false })
+  update model (fun cur -> { ...cur; running = false })

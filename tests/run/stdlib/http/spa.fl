@@ -63,11 +63,11 @@ let main () = provide (Layer.merge
       write (dir ++ "/app.js") "run()"
       scope s {
         let files =
-          Http.StaticServer.route { Http.StaticServer.static_options dir with spa = true } ""
+          Http.StaticServer.route { ...Http.StaticServer.static_options dir; spa = true } ""
         app : (ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse)^{s}
         let app =
           Http.Middleware.cors
-            { Http.Middleware.cors_options with allowedOrigins = [origin] }
+            { ...Http.Middleware.cors_options; allowedOrigins = [origin] }
             (Http.Router.router Http.Router.config [
               HttpApi.route "/api/*" api { greet = { hello = fun _ -> { word = "hi" } } },
               files,

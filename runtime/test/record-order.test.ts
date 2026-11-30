@@ -11,6 +11,7 @@ import {
   recordExtend,
   recordLabels,
   recordMergeDisjoint,
+  recordOverlay,
   recordProject,
   recordRemove,
   refMake,
@@ -33,6 +34,22 @@ import { equals as filterEquals, equalsStrict as filterEqualsStrict } from "../s
 import { flickGet } from "../src/rt/effect/JsonPatch.ts";
 import { flickMakeCombiner, flickMakeReducer } from "../src/rt/effect/Struct.ts";
 import { family } from "../src/rt/effect/reactivity/Atom.ts";
+
+test("record overlay is right-biased, shallow, immutable and canonical", () => {
+  const cell = { value: 1 };
+  const left = { z: cell, x: 1 };
+  const right = { a: true, x: "right" };
+  const result = recordOverlay(left, right);
+  assert.deepEqual(Object.keys(result), ["a", "x", "z"]);
+  assert.equal(result["x"], "right");
+  assert.equal(result["z"], cell);
+  assert.deepEqual(left, { z: cell, x: 1 });
+  assert.deepEqual(right, { a: true, x: "right" });
+  const special = recordOverlay({}, Object.fromEntries([["__proto__", 7], ["constructor", 8]]));
+  assert.equal(Object.getPrototypeOf(special), Object.prototype);
+  assert.deepEqual(Object.keys(special), ["__proto__", "constructor"]);
+  assert.equal(special["__proto__"], 7);
+});
 
 test("row primitives canonicalize structural record key order", () => {
   const ext1 = recordExtend(null, null, "a", 2, { z: 1 });

@@ -308,3 +308,20 @@ fn every_passing_fixture_optimizes_preserving_valid_types() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn spread_overwrites_uninstantiated_polymorphic_record_fields() {
+    let source = r"module App exposing (result)
+result : Unit -> (Int, Int)
+let result () =
+  let base = { value = None; kept = 7 }
+  let updated = { ...base; value = Some 9 }
+  (updated.kept, updated.value orelse 0)
+";
+    let mut module = lower_text("App", source).expect("lowers");
+    let problems = validate_module(&module);
+    assert!(problems.is_empty(), "pre-opt: {problems:?}");
+    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    let problems = validate_module(&module);
+    assert!(problems.is_empty(), "post-opt: {problems:?}");
+}

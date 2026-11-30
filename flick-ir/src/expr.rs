@@ -2,7 +2,6 @@
 //! stage, dictionary and lift explicit, patterns and literals.
 
 use std::collections::BTreeMap;
-use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 
@@ -136,37 +135,9 @@ pub struct Expr {
     pub ty: Option<TypeRef>,
 }
 
-/// A record projection and its logical slot when selected by native specialization.
-/// Portable typed IR stores the label. Consumers choose their own representation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RecordField {
-    pub label: String,
-    #[serde(skip)]
-    pub slot: Option<usize>,
-}
+include!("expr_record_field.rs");
 
-impl From<String> for RecordField {
-    fn from(label: String) -> Self {
-        Self { label, slot: None }
-    }
-}
-
-impl From<&str> for RecordField {
-    fn from(label: &str) -> Self {
-        label.to_owned().into()
-    }
-}
-
-impl Deref for RecordField {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.label
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub enum ExprKind {
     Lit(Lit),
     /// A local by its unique name in the enclosing top-level definition.
@@ -273,7 +244,10 @@ pub enum ExprKind {
     Record(Vec<(String, Expr)>),
     /// A class dictionary assembled from explicit methods and superclasses.
     Dictionary(Vec<(String, Expr)>),
+    /// Internal update of existing fields without changing the record type.
     Update(Box<Expr>, Vec<(String, Expr)>),
+    /// Shallow right-biased record union; evaluates the left operand before the right.
+    RecordOverlay(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, RecordField),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Not(Box<Expr>),

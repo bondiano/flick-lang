@@ -276,6 +276,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
 
     // Forall <= Forall must check outlives constraints contravariantly.
     let constrained = Type::Forall(Rc::new(Scheme {
+        overlays: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s".into())),
@@ -314,6 +315,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
 
     // Invariant unification under Ref must reject differing Outlives constraints.
     let constrained_s1 = Type::Forall(Rc::new(Scheme {
+        overlays: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s1".into())),
@@ -322,6 +324,7 @@ fn forall_subsumption_enforces_kinds_and_outlives() {
         body: Type::fun(unit(), Stage::Pure, unit()),
     }));
     let constrained_s2 = Type::Forall(Rc::new(Scheme {
+        overlays: Vec::new(),
         vars: vec![("t".into(), Kind::Region)],
         outlives: vec![(
             Caps::atom(Var::Named("s2".into())),

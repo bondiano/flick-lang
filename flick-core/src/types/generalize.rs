@@ -16,6 +16,8 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::types::lang::Lang;
 
+mod overlay;
+
 impl Checker<'_> {
     /// A polymorphic type over a value computed by a runtime call is
     /// rejected: each use would share one result at different types.
@@ -75,13 +77,21 @@ impl Checker<'_> {
     /// `operands` counts the operators and the `==` written before the
     /// binding: their operands were lowered by the bindings they are in, or
     /// are of none the binding can reach.
+    #[cfg(test)]
     pub fn generalize(&mut self, ty: &Type, operands: (usize, usize)) -> Type {
+        self.generalize_since(ty, operands, 0)
+    }
+
+    #[inline(never)]
+    pub(in crate::types) fn generalize_since(
+        &mut self,
+        ty: &Type,
+        operands: (usize, usize),
+        wanted: u32,
+    ) -> Type {
         self.settle_rows();
-        // a variable that an unsolved class constraint mentions stays monomorphic
         self.solve_classes(false);
-        for w in self.classes.wanted.clone() {
-            self.store.lower(&w.constraint);
-        }
+        let overlays = self.generalizable_overlays(ty, wanted);
         // A pending operator keeps its operand monomorphic while settling
         // an overload or an Ord constraint. List concatenation depends only
         // on the List constructor, so its element type can be generalized.
@@ -139,13 +149,19 @@ impl Checker<'_> {
         }
         let ty = self.zonk(ty);
         // an integer literal's type stays monomorphic: settling it picks one type
-        let mut metas = self.store.deep_metas(&ty);
+        let mut combined = Vec::with_capacity(overlays.len() + 1);
+        combined.push(ty.clone());
+        for wanted in &overlays {
+            combined.push(self.zonk(&wanted.constraint));
+        }
+        let combined = Type::Tuple(combined);
+        let mut metas = self.store.deep_metas(&combined);
         metas.retain(|m| !self.store.is_numeric(*m));
         if metas.is_empty() {
             return ty;
         }
-        let mut kinds = kinds_of(&ty, &|h| param_kinds(self, h));
-        let mut names = self.free_names(&ty);
+        let mut kinds = kinds_of(&combined, &|h| param_kinds(self, h));
+        let mut names = self.free_names(&combined);
         let mut vars = Vec::new();
         for m in metas {
             let name = names.next().expect("names are endless");
@@ -155,9 +171,19 @@ impl Checker<'_> {
             });
             self.store.set(m, Type::Var(name));
         }
+        let mut constraints = Vec::new();
+        for wanted in &overlays {
+            let constraint = self.zonk(&wanted.constraint);
+            if !constraints.contains(&constraint) {
+                constraints.push(constraint);
+            }
+        }
+        self.classes
+            .wanted
+            .retain(|wanted| !overlays.iter().any(|owned| owned.order == wanted.order));
         Type::Forall {
             vars,
-            constraints: Vec::new(),
+            constraints,
             body: Box::new(self.zonk(&ty)),
         }
     }
@@ -167,7 +193,30 @@ impl Checker<'_> {
     /// [`Checker::show_written`] to qualify names as the module can write them.
     pub fn signature_of(&mut self, ty: &Type) -> Type {
         let ty = self.zonk(ty);
-        let metas = metas_of(&ty);
+        let mut metas = metas_of(&ty);
+        loop {
+            let before = metas.len();
+            for wanted in &self.classes.wanted {
+                let constraint = self.zonk(&wanted.constraint);
+                let Some(args) = super::classes::overlay_args(&constraint) else {
+                    continue;
+                };
+                if args[..2]
+                    .iter()
+                    .flat_map(|arg| metas_of(arg))
+                    .all(|m| metas.contains(&m))
+                {
+                    for meta in metas_of(args[2]) {
+                        if !metas.contains(&meta) {
+                            metas.push(meta);
+                        }
+                    }
+                }
+            }
+            if metas.len() == before {
+                break;
+            }
+        }
         let mut constraints: Vec<Type> = Vec::new();
         for w in self.classes.wanted.clone() {
             let c = self.zonk(&w.constraint);
@@ -192,7 +241,11 @@ impl Checker<'_> {
                 _ => None,
             })
             .collect();
-        let mut names = self.free_names(&ty);
+        let mut combined = Vec::with_capacity(constraints.len() + 1);
+        combined.push(ty.clone());
+        combined.extend_from_slice(&constraints);
+        let combined = Type::Tuple(combined);
+        let mut names = self.free_names(&combined);
         let subst: Vec<(u32, Type)> = metas
             .into_iter()
             .map(|m| match settled.iter().find(|(x, _)| *x == m) {
@@ -204,7 +257,7 @@ impl Checker<'_> {
         // a capture row cannot name a type variable, and the written signature
         // implies its projections through the stages' parameters
         let kinds = if subst.iter().any(|(_, value)| matches!(value, Type::Var(_))) {
-            kinds_of(&ty, &|h| param_kinds(self, h))
+            kinds_of(&combined, &|h| param_kinds(self, h))
         } else {
             HashMap::new()
         };

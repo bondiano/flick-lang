@@ -10,6 +10,7 @@ const KEYWORDS = [
   'ui', 'in', 'when', 'for', 'yield', 'do', 'break', 'continue',
 ];
 
+// Ellipsis covers record spreads, type-row spreads, and list rest patterns.
 const OPERATORS = [
   '...', '..<', '..', '->', '<-', '=>', '==', '|>', '<|', '>>', '<<', '||', '&&', '!=', '!', '<=', '>=', '++', '**',
   ',', ';', ':', '.', '=', '|', '<', '>', '+', '-', '*', '/', '%', '^', '?', '~',

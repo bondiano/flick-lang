@@ -63,7 +63,7 @@ projections or target artifacts emitted from that analysis.
   <rect class="arch-box" x="448" y="152" width="358" height="70"/>
   <rect class="arch-bar-cobalt" x="448" y="152" width="4" height="70"/>
   <text class="arch-title" x="460" y="172">Interfaces &amp; TypeScript</text>
-  <text class="arch-sub" x="460" y="191">.iface v34: types, templates, data/dict ABI, hashes</text>
+  <text class="arch-sub" x="460" y="191">.iface v35: types, templates, data/dict ABI, hashes</text>
   <text class="arch-sub" x="460" y="209">codegen/ts: strict .d.ts, --typescript, Promise</text>
   <rect class="arch-box" x="72" y="234" width="358" height="70"/>
   <rect class="arch-bar-amber" x="72" y="234" width="4" height="70"/>
@@ -77,7 +77,7 @@ projections or target artifacts emitted from that analysis.
   <text class="arch-sub" x="460" y="291">flick-wasm (/play/): embedded-std, ide &amp; Workers</text>
   <rect class="arch-box" x="72" y="318" width="252" height="88"/>
   <rect class="arch-bar-violet" x="72" y="318" width="4" height="88"/>
-  <text class="arch-title" x="84" y="338">Portable IR 0.19 &amp; Opt</text>
+  <text class="arch-title" x="84" y="338">Portable IR 0.20 &amp; Opt</text>
   <text class="arch-sub" x="84" y="357">ir/lower + pooled IrType</text>
   <text class="arch-sub" x="84" y="374">opt: inline, fuse, SRA, lazy</text>
   <text class="arch-mono" x="84" y="392">decision, layout, specialize</text>
@@ -111,7 +111,7 @@ projections or target artifacts emitted from that analysis.
   <circle class="arch-station" cx="36" cy="456" r="4.5"/>
 </svg>
 </div>
-<figcaption><b>Single-analysis fan-out.</b> Every output branches from the checked module in <code>flick-core/src/types</code>: proofs and contracts, <code>.iface</code> v34 files and strict TypeScript projections, IDE queries and browser workers, portable <code>0.19.0</code> IR for sandboxed WebAssembly backends, and Perceus ownership IR for <code>flick-vm</code>.</figcaption>
+<figcaption><b>Single-analysis fan-out.</b> Every output branches from the checked module in <code>flick-core/src/types</code>: proofs and contracts, <code>.iface</code> v35 files and strict TypeScript projections, IDE queries and browser workers, portable <code>0.20.0</code> IR for sandboxed WebAssembly backends, and Perceus ownership IR for <code>flick-vm</code>.</figcaption>
 </figure>
 
 | Component | Where | Responsibility |
@@ -122,12 +122,12 @@ projections or target artifacts emitted from that analysis.
 | Project loader & modules | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | workspaces, `flick.lock`, target preflight, parallel level-by-level DAG checking on native hosts, persistent `PackageCache` & `ModuleStore` caching, parameterized/higher-order module instantiation, companion visibility (`Foo.test.fl`) and unused-code warnings |
 | Type, effect & region checker | `flick-core/src/types` | kinds and explicit/inferred variance; bidirectional higher-rank inference; open record and effect rows; services and `Layer.run` lifetime soundness (`FLICK-G003`); classes, functional dependencies, `deriving` and GADTs; `T.prove` refinement discharge; capture sets and scoped regions |
 | Proofs & contracts | `flick-core/src/logic` | `PureTotalV1` terminating kernel for `proof … where …`, `law` and `lawful` declarations (erased before codegen); `PureTotalV2` + `omega` linear integer solver and `ContractCert` checker for `where require … ensure …` function contracts in `flick prove` (see [Proofs](../../reference/proofs/)) |
-| Portable IR (`0.19.0`) | `flick-ir/`, `flick-core/src/ir` | lowered module with explicit application stages, dictionaries, `Lift`, deduplicated `IrType` pool, ownership `memory` IR (`dup`, `drop`, `DropReuse`, `Reuse`), CBOR/JSON wire codecs and `flick_ir::validate` |
+| Portable IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | lowered module with explicit application stages, dictionaries, `Lift`, deduplicated `IrType` pool, ownership `memory` IR (`dup`, `drop`, `DropReuse`, `Reuse`), CBOR/JSON wire codecs and `flick_ir::validate` |
 | Backend support & optimizer | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | JS-exact constant folding; portable release passes (specialization, inlining, stream/list fusion, scalar replacement, closed-expression evaluation, lazy-cell rewrites O1–O4, workers, direct dictionary calls); pattern decision trees; `LayoutEngine` niche/field packing; `flick.kernel@0.1.0` primitive inventory (see [Release profile](../../reference/codegen/#release-profile)) |
 | Perceus ownership lowering | `flick-core/src/opt/perceus` | backward liveness over lowered IR, layout-aware `dup`/`drop` insertion, frame-limited FBIP constructor reuse (`DropReuse`/`Reuse`/`ReuseRecord`) and inline `ValueRep` aggregate projections |
 | Component host & backends | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go,lua}` | `flick:backend@0.1.0` Wasmtime host (`inputs.read`-only capability, two-run `generate` determinism gate, `[tools]` staging runner, `SIGINT` cancellation) and standalone WASM backends: `flick/js` (`runtime/` RT default, optional `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` with unboxed records/ADTs/options) and preview `flick/lua` (see [Backends](../../reference/backends/)) |
 | Virtual machine & REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | `.fvm` (`FLKM`) self-framing images; `tier1` register bytecode VM (default for `run`/`test --target vm`) and `tier0` reference-counted oracle (default for `flick repl`) over shared `stdlib`; `CapabilitySet` + fuel/heap/time/stack caps; safe-point live hot swap with atomic two-version `Ref` migrations; `wasm32` `VmSession` |
-| TypeScript & interfaces | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | versioned `.iface` JSON (`IFACE_VERSION = 34`) with module `template`s, data/dictionary ABI and transitive fingerprints (see [Interfaces](../../reference/iface/)); strict `.d.ts`, `--typescript` and `--promise-facade` without `any` |
+| TypeScript & interfaces | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | versioned `.iface` JSON (`IFACE_VERSION = 35`) with module `template`s, data/dictionary ABI and transitive fingerprints (see [Interfaces](../../reference/iface/)); strict `.d.ts`, `--typescript` and `--promise-facade` without `any` |
 | FFI & foreign inspection | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` over `.d.ts` via TypeScript and `go:ffi import` / `go:ffi check` via an embedded Go `go/types` inspector; backend-declared `foreign-adapters`, `value-abi` tables (`FLICK-F013`/`FLICK-F014`), `@native` overrides and `@ts` / `@go` attributes (see [FFI](../../reference/ffi/)) |
 | Editor, LSP & playground | `flick-core/src/{ide,projection.rs}`, `flick/src/lsp`, `backends/js/src/component/mapper.rs`, `flick-wasm/` | incremental `flick lsp --stdio` with background analysis worker; `.d.fl.ts` TypeScript span projections via `js:content-mapper`; `flick-wasm` + `backend.worker.ts` running the compiler and official `flick/js` component in the browser (see [Editors](../../reference/editor/)) |
 
@@ -225,7 +225,7 @@ that prevent non-TypeScript `codegen` adapters from touching `types`, `iface`,
   <text class="arch-muted" x="428" y="413">.d.ts &amp; review</text>
   <rect class="arch-box" x="548" y="374" width="122" height="54"/>
   <text class="arch-mono" x="558" y="395">flick-ir</text>
-  <text class="arch-muted" x="558" y="413">IR 0.19 + mem</text>
+  <text class="arch-muted" x="558" y="413">IR 0.20 + mem</text>
   <rect class="arch-box" x="680" y="374" width="126" height="54"/>
   <text class="arch-mono" x="690" y="395">flick-plugin</text>
   <text class="arch-muted" x="690" y="413">SDK + WIT 0.6</text>
@@ -265,7 +265,7 @@ once in the frontend rather than re-implementing them inside every backend.
   <path class="arch-rail-thin arch-cobalt" d="M 134 149 L 139 155 L 144 149 M 405 149 L 410 155 L 415 149 M 676 149 L 681 155 L 686 149"/>
   <rect class="arch-box" x="14" y="18" width="250" height="102"/>
   <rect class="arch-bar-violet" x="14" y="18" width="4" height="102"/>
-  <text class="arch-title" x="26" y="38">Static Modules &amp; .iface v34</text>
+  <text class="arch-title" x="26" y="38">Static Modules &amp; .iface v35</text>
   <text class="arch-sub" x="26" y="57">type module contracts &amp; functors</text>
   <text class="arch-sub" x="26" y="74">Generative &amp; packed result types</text>
   <text class="arch-mono" x="26" y="92">Offline ModuleTemplate in .iface</text>
@@ -377,7 +377,7 @@ tools before anything is published.
   <rect class="arch-box" x="218" y="20" width="182" height="182"/>
   <rect class="arch-bar-violet" x="218" y="20" width="4" height="182"/>
   <text class="arch-title" x="230" y="40">2. BuildRequest</text>
-  <text class="arch-mono" x="230" y="61">CBOR Program 0.19.0</text>
+  <text class="arch-mono" x="230" y="61">CBOR Program 0.20.0</text>
   <text class="arch-sub" x="230" y="78">Pooled IrType &amp; lang roles</text>
   <text class="arch-sub" x="230" y="95">flick.kernel 0.1.0 ABI</text>
   <text class="arch-mono" x="230" y="121">Input Manifest</text>
@@ -564,7 +564,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
 | pnpm | Pinned in JS project templates via `packageManager` (`pnpm@12.16.1`) inside `backends/js` and checked by `flick js:doctor`. Dependency commands disable Corepack auto-bootstrapping and manager-field rewrites before invoking pnpm so a refused `--frozen-lockfile` install never dirties `package.json` or `pnpm-lock.yaml` |
 | Effect | Pinned to exact release `4.1.2`, commit `506eef143bcc1750ce58920aac1e45da7265d103`, owned by `packages/effect-ts/package.json` (see [A complex Cause](../../spec/05-errors-and-concurrency/#a-complex-cause-what-the-error-row-promises), [Compiler architecture](#compiler-architecture) and [Effect release](../../reference/runtime/#effect-release)) |
 | Effect API coverage | Every export of `effect`, `effect/cli`, `effect/http` and `effect/http-api` is classified in `flick-effect-surface`; a `cargo test` coverage linter fails on any unclassified, stale or signature-changed export (see [Effect coverage](../../reference/runtime/#effect-coverage)) |
-| Backends & targets | Flick's execution rules are the contract. `flick/js` defaults to Flick's own `rt` runtime (`[target.js] runtime = "effect"` or `--runtime effect` selects the Effect adapter); `flick/go` targets `runtime-go/flickrt` with unboxed closed-record structs, value ADTs and niche options (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` is a preview component emitter; `flick/vm` (`--target vm`) compiles `.fvm` images for `flick-vm` without external toolchains (see [Backends](../../reference/backends/) and [Portable IR](../../reference/codegen/#portable-ir-0190)) |
+| Backends & targets | Flick's execution rules are the contract. `flick/js` defaults to Flick's own `rt` runtime (`[target.js] runtime = "effect"` or `--runtime effect` selects the Effect adapter); `flick/go` targets `runtime-go/flickrt` with unboxed closed-record structs, value ADTs and niche options (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` is a preview component emitter; `flick/vm` (`--target vm`) compiles `.fvm` images for `flick-vm` without external toolchains (see [Backends](../../reference/backends/) and [Portable IR](../../reference/codegen/#portable-ir-0200)) |
 | Fixed-width & arbitrary numbers | Portable IR preserves exact literal values (`Int`, `Float`, `BigInt` and fixed-width `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) and dispatches arithmetic/conversions through the shared `flick.kernel@0.1.0` specification across JS, Go and VM (see [Primitive kernel](../../reference/kernel/)) |
 | Effect Node platform | Server HTTP and `Terminal`/`FileSystem`/`Path` on the Effect runtime come from `@effect/platform-node`, pinned to `4.1.2` alongside Effect in `@flick-lang/effect-ts`; the default `rt`, Go and VM targets implement their own native host services |
 | PostgreSQL driver | `pg` (`node-postgres`) on JS (optional peer of `@flick-lang/effect-ts`, bound in `Database.pg`) and native `database/sql` + PostgreSQL wire support on Go, sharing the same checked `sql { … }` queries |
@@ -595,7 +595,7 @@ and specified in full in the reference.
 | Bool and `if` | `Bool` has literals `true` and `false` (valid in patterns); `if c then a else b` is an expression where `else` may be omitted when the branch returns `Unit`, supporting `else if` chains and layout-indented blocks (see [Layout](../../reference/syntax/#layout) and [Expressions](../../reference/syntax/#expressions)) |
 | Numeric literals | JS-compatible `NumericLiteral` grammar: decimal, scientific `1e-3`, `0x`/`0o`/`0b`, single interior `_` separators and `n` suffix for `BigInt`; legacy octal `010`, leading-zero `09`, leading `.5` and trailing `5.` are syntax errors so `.` remains unambiguous for field projection; fixed-width types use checked literals and `Int8`…`UInt64` / `Float32` conversions (see [Float literals](../../reference/syntax/#float-literals)) |
 | `.fln` notation | First-class typed configuration and fixture format (`.fln` — Flick Literal Notation), checked and formatted by `flick check` / `flick fmt` / `flick lsp` (`flick/src/fln_files.rs` over `fln`) and parsed in user programs through the pure-Flick `Fln` modules in `packages/std` |
-| Parameterized & higher-order modules | Structural module contracts (`type module`), parameterized modules, generative result types and packed existential modules elaborate statically, with `ModuleTemplate` serialized into `.iface` v34 for offline cross-package instantiation (see [Module contracts and parameterized modules](../../reference/modules/#module-contracts-and-parameterized-modules)) |
+| Parameterized & higher-order modules | Structural module contracts (`type module`), parameterized modules, generative result types and packed existential modules elaborate statically, with `ModuleTemplate` serialized into `.iface` v35 for offline cross-package instantiation (see [Module contracts and parameterized modules](../../reference/modules/#module-contracts-and-parameterized-modules)) |
 | Tests & companions | Declarative `suite "…" { … }` and `test "…" { … }` blocks (expanded by the built-in `test` plugin in `plugins/test`) with `expect … \|> to.equal …` matchers, lifecycle hooks, fixtures and `test.each`, alongside plain `tests : List Test.Test`, `Test.property` and `Gen.*` generators. A companion file `src/Foo.test.fl` sees private declarations of `src/Foo.fl` without widening its public `.iface` (see [Testing](../../reference/testing/) and [Stdlib tests](../../reference/stdlib/#tests)) |
 | Host & platform API | Effectful host capabilities are explicit `Host.*` services (`Host.Console`, `Host.Clock`, `Host.Random`, `Host.Environment`, `Host.Arguments`, `Host.Process`, `Host.Live`, `Host.BrowserLive`) alongside `Platform` helpers, allowing deterministic virtualized testing and capability gating across JS, Go and VM (see [Modules](../../reference/stdlib/#modules)) |
 | `AppError` | Prelude error type `type error AppError = AppError { message : String; details : Option String }` with `App.fail : String ->{; AppError} a`; entry runners print `error: <message>` cleanly and exit with status `1` (see [Entry runner](../../reference/runtime/#entry-runner)) |

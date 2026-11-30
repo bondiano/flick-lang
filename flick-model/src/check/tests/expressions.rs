@@ -15,6 +15,22 @@ fn app_rule() {
 }
 
 #[test]
+fn record_overlay_changes_shape_and_generalizes_its_relation() {
+    let merge = Term::lam("left", Term::lam("right",
+        Term::Overlay(Rc::new(var("left")), Rc::new(var("right")))));
+    let merged = |left, right| Term::apps(var("merge"), [left, right]);
+    let first = merged(record(&[("x", int(1))]), record(&[("x", Term::string("text"))]));
+    let second = merged(record(&[("a", int(2))]), record(&[("b", int(3))]));
+    let uses = tuple(vec![
+        Term::Field(Rc::new(first), "x".into()),
+        Term::Field(Rc::new(second), "b".into()),
+    ]);
+    let result = infer(&let_("merge", merge, uses)).expect("polymorphic record overlay");
+    assert_eq!(result, (Type::Tuple(Rc::from([ty("String"), ty("Int")])), Stage::Pure));
+    rejected_by(infer(&Term::Overlay(Rc::new(int(1)), Rc::new(record(&[])))), "Overlay");
+}
+
+#[test]
 fn let_gen_generalizes_a_pure_right_side() {
     let id = Term::lam("x", var("x"));
     let both = tuple(vec![
@@ -162,6 +178,7 @@ fn seq_iter_checks_supported_sources_and_reports_unsupported_as_translation_gap(
     let f = Type::Var(Var::Named("f".into()));
     let iterable_dict = Type::Dict(Path::new("Prelude", "Iterable"), Rc::from([f.clone()]));
     let poly_iter = Scheme {
+        overlays: Vec::new(),
         vars: vec![("f".into(), Kind::Type), ("a".into(), Kind::Type)],
         body: Type::fun(
             iterable_dict,

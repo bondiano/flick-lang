@@ -7,6 +7,51 @@ use flick_core::repl::{Session, lower_compilation};
 use flick_vm::tier1::{DisasmScope, prepare, prepare_rooted};
 
 #[test]
+fn inspect_preserves_record_overlay_and_specialized_field_metadata() {
+    let mut session = Session::with_target("vm");
+    let checked = session
+        .check_view(
+            "spread_probe : { x : Int } -> { y : Int } -> ({ x : Int; y : Int }, Int)\n\
+             let spread_probe left right = ({ ...left; ...right }, left.x)",
+            None,
+        )
+        .expect("check record spread declaration");
+    let entry = Name::new(&checked.module, "spread_probe");
+    for release in [false, true] {
+        let lowered = lower_compilation(&checked.compilation, slice::from_ref(&entry), release)
+            .expect("lower record spread declaration");
+        let prepared = prepare(&lowered.program, &entry).expect("prepare record spread");
+        let view = prepared.inspect(&checked.module);
+        assert_eq!(
+            view.text_all,
+            prepared.disassemble(&checked.module, DisasmScope::All)
+        );
+        let instructions: Vec<_> = view
+            .functions
+            .iter()
+            .flat_map(|function| &function.instructions)
+            .collect();
+        assert!(
+            instructions
+                .iter()
+                .any(|instruction| { instruction.operands.contains("RecordOverlay") }),
+            "{view:?}"
+        );
+        let opcode = if release { "field_slot" } else { "field" };
+        assert!(
+            instructions.iter().any(|instruction| {
+                instruction.opcode == opcode && instruction.family == "data"
+            }),
+            "{view:?}"
+        );
+    }
+    assert!(
+        session.type_of_expr("spread_probe").is_err(),
+        "view must not commit"
+    );
+}
+
+#[test]
 fn inspect_matches_cli_disassembly_and_extracts_fusions_perceus_and_pools() {
     let mut session = Session::with_target("vm");
     session

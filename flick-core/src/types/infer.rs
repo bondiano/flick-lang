@@ -407,7 +407,6 @@ impl<'c> Checker<'c> {
             K::PrefixExpr => self.prefix(node, &children),
             K::TodoExpr => self.todo(node),
             K::RecordExpr => self.record(node, None),
-            K::RecordUpdate => self.record_update(node, &children),
             K::FunExpr => self.lambda(node, None),
             K::Block => self.block(node, None),
             K::MatchExpr => self.match_expr(node, None),

@@ -71,7 +71,7 @@ let main () =
     ("from_parts: "
       ++ iso
         (DateTime.from_parts {
-          DateTime.no_parts with
+          ...DateTime.no_parts
           year = Some 2024
           month = Some 2
           day = Some 29
@@ -139,8 +139,8 @@ let main () =
     ("set_parts: "
       ++ show [
         DateTime.format_iso_offset
-          (DateTime.set_parts { DateTime.no_parts with hour = Some 23; minute = Some 0 } z),
-        DateTime.format_iso (DateTime.set_parts_utc { DateTime.no_parts with weekDay = Some 1 } t),
+          (DateTime.set_parts { ...DateTime.no_parts; hour = Some 23; minute = Some 0 } z),
+        DateTime.format_iso (DateTime.set_parts_utc { ...DateTime.no_parts; weekDay = Some 1 } t),
         DateTime.format_iso (DateTime.remove_time t),
       ])
   Platform.stdout_line
@@ -214,11 +214,11 @@ let main () =
         text (DateTime.format styles z),
         text (DateTime.format_utc styles z),
         text
-          (DateTime.format_intl { styles with locale = Some "en-US" } t
+          (DateTime.format_intl { ...styles; locale = Some "en-US" } t
             |> Result.map (fun _ -> "ok")),
         text (DateTime.format_local styles t |> Result.map (fun _ -> "ok")),
-        text (DateTime.format { styles with dateStyle = Some "huge" } t),
-        text (DateTime.format { styles with locale = Some "!!" } t),
+        text (DateTime.format { ...styles; dateStyle = Some "huge" } t),
+        text (DateTime.format { ...styles; locale = Some "!!" } t),
       ])
   let midnight = at "2024-03-10T23:30:00Z" |> DateTime.set_zone keep paris |> Result.with_default t
   Platform.stdout_line

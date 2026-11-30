@@ -13,10 +13,11 @@ c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 0132888d2341123b  03-types-and-classes:132  apply_twice :
 79fff19c5abba49b  03-types-and-classes:146  type alias User = { name : String }
 9bdd6c03c6da66f8  03b-records-and-instances:14  name :
-ed8ee388120ed3f8  03b-records-and-instances:44  type ConversionError = ConversionError String
-ecba8ed13060594d  03b-records-and-instances:55  class Collection c a | c -> a =
-1323aba26c1c0886  03b-records-and-instances:65  class Collection c a | c -> a =
-a1b4b4d4111482b2  03b-records-and-instances:100  import Sdk exposing (ExternalId)
+b4436e6d7ab7b639  03b-records-and-instances:30  merged : { name : String; active : Bool }
+ed8ee388120ed3f8  03b-records-and-instances:62  type ConversionError = ConversionError String
+ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =
+1323aba26c1c0886  03b-records-and-instances:83  class Collection c a | c -> a =
+a1b4b4d4111482b2  03b-records-and-instances:118  import Sdk exposing (ExternalId)
 1336bb8a8a86841e  03c-generalization-and-monads:12  invalid : Unit ->{} String
 8e5624e4a3c33f25  03c-generalization-and-monads:26  make_empty : forall a. Unit ->{} Ref (Option a)
 ac73e7b4530d3617  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)

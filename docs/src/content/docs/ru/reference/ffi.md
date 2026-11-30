@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: af7816fe2db51ed2
+source_hash: b3a616481a39e5fb
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -365,7 +365,7 @@ let descending xs = sort_with (fun a b -> b - a) xs
 Структурные записи всегда пересекают границу FFI на JS и Go в каноническом
 отсортированном порядке меток (ключи-индексы массива JS по возрастанию, затем
 порядок UTF-16 — чистый порядок `Record.labels` для идентификаторов Flick),
-независимо от способа построения (`{ ... }`, `{ r with ... }`, `Record.extend`,
+независимо от способа построения (`{ ... }`, `{ ...r; ... }`, `Record.extend`,
 `Record.merge_disjoint`, `Record.project`, `Record.remove`, конструкторы над
 закрытыми записями, декодирование `Codec.json` и блоков `codec`, а также
 `Combiner.struct` и `Reducer.struct`). Внешний код, читающий `Object.keys` в JS

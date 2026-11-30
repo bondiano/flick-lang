@@ -101,6 +101,8 @@ pub struct Row {
 pub struct Fields {
     pub fields: BTreeMap<Name, Type>,
     pub tail: Option<Var>,
+    /// Labels removed from the open tail, before the explicit fields are added.
+    pub excluded: BTreeSet<Name>,
 }
 
 /// Module prefix for abstract type members inside a translated module contract.
@@ -186,12 +188,22 @@ pub struct Scheme {
     pub vars: Vec<(Name, Kind)>,
     pub body: Type,
     pub outlives: Vec<(Caps, Type)>,
+    /// Logical, erased right-biased record union premises.
+    pub overlays: Vec<[Type; 3]>,
 }
 
 impl Scheme {
+    pub(crate) fn map_overlays(&self, f: impl Fn(&Type) -> Type) -> Vec<[Type; 3]> {
+        self.overlays
+            .iter()
+            .map(|[a, b, out]| [f(a), f(b), f(out)])
+            .collect()
+    }
+
     /// `∀ᾱ. τ` without facts.
     pub fn new(vars: Vec<(Name, Kind)>, body: Type) -> Scheme {
         Scheme {
+            overlays: Vec::new(),
             vars,
             body,
             outlives: Vec::new(),

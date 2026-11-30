@@ -154,3 +154,42 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   await bcCell.getByRole("button", { name: "Inspector", exact: true }).click();
   await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
 });
+
+test("the WASM VM REPL merges dynamic record spreads without changing the base", async ({ page }) => {
+  await page.goto("/flick-lang/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  const vm = page.getByRole("button", { name: "VM", exact: true });
+  if (await vm.getAttribute("aria-pressed") !== "true") await vm.click();
+  await expect(vm).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  const content = page.locator("#fr-cm .cm-content");
+  let index = 0;
+  const submit = async (source: string) => {
+    await content.click();
+    await page.keyboard.insertText(source);
+    await page.keyboard.press("Enter");
+    const cell = page.locator(".fr-cell").nth(index++);
+    await expect(cell.locator(".fr-cell-engine")).toHaveText("vm", { timeout: 20_000 });
+    return cell;
+  };
+
+  for (const source of [
+    "let merge left right = { ...left; ...right }",
+    "let base = { value = 1; kept = true }",
+    'let changed = merge base { value = "right"; extra = 4 }',
+  ]) {
+    const cell = await submit(source);
+    await expect(cell).toContainText("Added to the session", { timeout: 20_000 });
+  }
+
+  for (const [source, expected] of [
+    ["changed.value", '"right" : String'],
+    ["changed.kept", "true : Bool"],
+    ["changed.extra", "4 : Int"],
+    ["base.value", "1 : Int"],
+  ] as const) {
+    const cell = await submit(source);
+    await expect(cell.locator(".fr-value-code")).toHaveText(expected, { timeout: 20_000 });
+  }
+});

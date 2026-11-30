@@ -26,7 +26,7 @@ route : String -> Http.Router.Route r e
 let route path =
   Http.Router.route (Some Http.Method.GET) path (fun _ ->
     Http.ServerResponse.text (format ()) {
-      Http.ServerResponse.defaults with
+      ...Http.ServerResponse.defaults
       contentType = Some "text/plain; version=0.0.4; charset=utf-8"
     }
   )

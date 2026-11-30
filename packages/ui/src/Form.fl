@@ -96,7 +96,7 @@ let input_view =
       Ui.span { class_name = "flick-field-label" } [Ui.text props.label],
       Ui.with_host
         {
-          Ui.host with
+          ...Ui.host
           id = Some props.id
           aria_label = Some props.label
           aria_describedby = Some error_id
@@ -104,7 +104,7 @@ let input_view =
         }
         field,
       Ui.with_host
-        { Ui.host with id = Some error_id; role = Some "alert" }
+        { ...Ui.host; id = Some error_id; role = Some "alert" }
         (Ui.span { class_name = "flick-field-error" } [Ui.text (Option.with_default "" message)]),
     ]
   )

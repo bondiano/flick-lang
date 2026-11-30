@@ -343,7 +343,7 @@ fn catch_keyword_and_member_context() {
         ("{ catch }", "catch", K::CatchKw),
         ("{ catch = f }", "catch", K::CatchKw),
         ("{ catch : Int }", "catch", K::CatchKw),
-        ("{ r with catch = f }", "catch", K::CatchKw),
+        ("{ ...r; catch = f }", "catch", K::CatchKw),
         ("r.catch", "catch", K::Ident),
         ("Layer.catch", "catch", K::Ident),
         ("catch : Int -> Int", "catch", K::Ident),

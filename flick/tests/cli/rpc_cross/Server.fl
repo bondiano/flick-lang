@@ -24,7 +24,7 @@ let handlers =
   }
 
 serving : Rpc.Serialization -> Rpc.ServeOptions
-let serving serialization = { Rpc.defaults with serialization = serialization }
+let serving serialization = { ...Rpc.defaults; serialization = serialization }
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

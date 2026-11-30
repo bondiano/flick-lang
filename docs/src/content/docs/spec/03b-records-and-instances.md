@@ -1,13 +1,13 @@
 ---
 title: "Records and instances"
-source_hash: dd28d6631bdede0f
+source_hash: 957c7d9f8875792d
 ---
 
 ## Record structurality
 
 Records are **exact closed structural records with field-row polymorphism**. `type alias User = { ... }` is a transparent alias of a shape; nominality comes from a nominal declaration (an ADT, an `unboxed type`, a `refined type`). ADTs are nominal. There is no implicit width subtyping: extra fields are accepted only through an explicitly open row tail or are removed by an explicit projection. Width subtyping would keep hidden fields at runtime and complicate equality and exact schemas.
 
-A field row has kind `FieldRow`, equivalent to `Row Type`; it is not a row of services or errors. Labels are unique; their order is not part of the type. The module `Record` provides the built-in `HasField`, `Lacks`, `Project`, `Remove`, `UnionDisjoint`, `Map` over a constructor of kind `Type -> Type`, and `Labels`, the canonical enumeration of labels ([row primitives](../../reference/classes/#row-primitives)). User instances for these primitives are forbidden (`FLICK-C012`). `UnionDisjoint` rejects a repeated label; the union of service/error rows, by contrast, normalizes a repetition of one nominal element.
+A field row has kind `FieldRow`, equivalent to `Row Type`; it is not a row of services or errors. Labels are unique; their order is not part of the type. The module `Record` provides the built-in `HasField`, `Lacks`, `Project`, `Remove`, `UnionDisjoint`, `Overlay`, `Map` over a constructor of kind `Type -> Type`, and `Labels`, the canonical enumeration of labels ([row primitives](../../reference/classes/#row-primitives)). User instances for these primitives are forbidden (`FLICK-C012`). `UnionDisjoint` rejects a repeated label; the union of service/error rows, by contrast, normalizes a repetition of one nominal element.
 
 ```flick
 name :
@@ -21,7 +21,19 @@ let project_name value =
   { name = value.name }
 ```
 
-`name` allows extra fields through `fields`. `project_name` creates an object with only the field `name`; this is not a cast that hides keys. The update `{ record with field = value }` replaces an existing field with a value of the same type. `Record.extend` requires `Lacks`; `Record.merge_disjoint` requires disjoint rows. Changing a field's type is done by explicit remove/extend or by a new record. There is no hidden overwrite on spread. Field expressions in record literals and updates `{ record with ... }` evaluate in source order.
+`name` allows extra fields through `fields`. `project_name` creates an object with only the field `name`; this is not a cast that hides keys.
+
+A record literal can spread structural records with `...`: `{ ...base; field = value; ...overrides }`. Entries are evaluated once, from left to right. Later entries replace earlier fields, including their types, and may add fields. Every expression still runs when its value is overwritten. Two explicitly written fields with the same label are an error (`FLICK-T014`), even when a spread separates them. The result is a shallow immutable record; referenced mutable cells retain their identity. Foreign objects and `Record.ReadonlyRecord` are not structural records and cannot be spread.
+
+```flick
+merged : { name : String; active : Bool }
+let merged = { ...{ name = 1 }; active = true; ...{ name = "Ada" } }
+
+merge : Record.Overlay a b out => a -> b -> out
+let merge left right = { ...left; ...right }
+```
+
+`Record.Overlay a b out` relates the input records to their right-biased result (`a b -> out`). A local generic merge infers this constraint; top-level functions still require a signature. `Record.extend` retains its `Lacks` requirement, and `Record.merge_disjoint` retains its prohibition on overlapping labels.
 
 ### Value identity and label order
 

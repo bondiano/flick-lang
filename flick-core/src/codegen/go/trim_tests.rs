@@ -117,3 +117,29 @@ let main () =
     // Wildcard comprehension loop uses `for range` with no unused loop element variable.
     assert!(go.contains("for range flickrt.List("), "{go}");
 }
+
+#[test]
+fn discarded_record_spreads_keep_all_operand_effects_in_order() {
+    let go = app(r#"module App exposing (main)
+
+source : String ->{Host.Console} { value : Int }
+let source label =
+  Platform.stdout_line label
+  { value = 1 }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let unused = { ...source "left"; ...source "right" }
+  ignore { ...source "third"; ...source "fourth" }
+  Platform.stdout_line "done"
+"#);
+    assert!(!go.contains("l_unused"), "{go}");
+    let mut previous = 0;
+    for label in ["left", "right", "third", "fourth", "done"] {
+        let literal = format!("\"{label}\"");
+        assert_eq!(go.matches(&literal).count(), 1, "{go}");
+        let position = go.find(&literal).expect("operand effect remains");
+        assert!(position > previous, "{go}");
+        previous = position;
+    }
+}

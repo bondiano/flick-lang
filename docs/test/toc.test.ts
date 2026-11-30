@@ -14,15 +14,18 @@ interface Heading {
   readonly top: number;
 }
 
+interface Snapshot {
+  readonly headings: ReadonlyArray<Heading>;
+  readonly line: number;
+  readonly viewport_height: number;
+  readonly at_bottom: boolean;
+  readonly pinned: string;
+}
+
 interface TocModule {
   readonly margin: number;
-  readonly active_heading: (snapshot: {
-    readonly headings: ReadonlyArray<Heading>;
-    readonly line: number;
-    readonly viewport_height: number;
-    readonly at_bottom: boolean;
-    readonly pinned: string;
-  }) => string;
+  readonly active_heading: (snapshot: Snapshot) => string;
+  readonly settle_pin: (snapshot: Snapshot) => string;
   readonly release_pin: (check: {
     readonly jumping: boolean;
     readonly pinned_y: number;
@@ -126,6 +129,29 @@ test("table of contents policy tracks reading position, bottom of page, and pinn
     }),
     "объявление",
   );
+
+  const settled: Snapshot = {
+    headings: [{ id: "_top", top: -2400 }, { id: "penultimate", top: 180 }, { id: "last", top: 520 }],
+    line: 108,
+    viewport_height: 900,
+    at_bottom: true,
+    pinned: "penultimate",
+  };
+  assert.equal(toc.settle_pin(settled), "penultimate");
+  assert.equal(toc.settle_pin({ ...settled, pinned: "last" }), "last");
+  assert.equal(toc.settle_pin({ ...settled, pinned: "_top" }), "");
+  assert.equal(toc.settle_pin({
+    ...settled,
+    headings: [{ id: "_top", top: 148 }, { id: "last", top: 3000 }],
+    at_bottom: false,
+    pinned: "last",
+  }), "");
+  assert.equal(toc.settle_pin({
+    ...settled,
+    headings: [{ id: "_top", top: -2400 }, { id: "last", top: 84 }],
+    at_bottom: false,
+    pinned: "last",
+  }), "last");
 
   assert.equal(toc.release_pin({ jumping: true, pinned_y: 0, scroll_y: 1200 }), false);
   assert.equal(toc.release_pin({ jumping: false, pinned_y: 1200, scroll_y: 1201 }), false);

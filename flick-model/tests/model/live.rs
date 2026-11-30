@@ -176,6 +176,7 @@ fn strip(t: &Type, regions: &BTreeSet<Name>) -> Type {
         Type::Ref(a) => Type::Ref(go(a)),
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| strip(t, regions)).collect()),
         Type::Record(f) => Type::Record(Fields {
+            excluded: f.excluded.clone(),
             fields: f
                 .fields
                 .iter()
@@ -197,6 +198,7 @@ fn strip_scheme(s: &Scheme, outer: &BTreeSet<Name>) -> Scheme {
             .map(|(n, _)| n.clone()),
     );
     Scheme {
+        overlays: s.overlays.clone(),
         vars: s.vars.clone(),
         body: strip(&s.body, &regions),
         outlives: s.outlives.clone(),

@@ -600,3 +600,6 @@ fn string_capitalize_leaves_lone_surrogates_unchanged() {
     );
     heap.finish().expect("zero heap leaks");
 }
+
+#[path = "kernel_primitives/record_overlay.rs"]
+mod record_overlay;

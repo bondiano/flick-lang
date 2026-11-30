@@ -395,22 +395,6 @@ impl Lower<'_> {
         self.apply_coercion(key, value)
     }
 
-    /// `label = value` fields of a record literal or update, in order.
-    fn fields(&mut self, node: &Node) -> Vec<(String, Expr)> {
-        node.nodes()
-            .filter(|n| n.kind == K::RecordField)
-            .filter_map(|field| {
-                let label = field
-                    .child_tokens()
-                    .find(|t| matches!(t.kind, K::Ident | K::Con))?
-                    .text(self.text)
-                    .to_owned();
-                let value = field.nodes().next()?;
-                Some((label, self.expr(value)))
-            })
-            .collect()
-    }
-
     /// Whether a `try` has arms for operations or for the value of its
     /// body, or the operand of a `provide` is `S impl`, a service and the
     /// record that handles it.

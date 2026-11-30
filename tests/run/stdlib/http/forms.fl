@@ -39,7 +39,7 @@ let forms () =
   }
   try
     Http.Multipart.with_limits
-      { Http.Multipart.limits with maxParts = Some 1 }
+      { ...Http.Multipart.limits; maxParts = Some 1 }
       (task {
         scope {
           let _ = Http.Multipart.persisted (Http.ServerRequest.from_client_request post)
@@ -61,7 +61,7 @@ let forms () =
     ("default_is_file: "
       ++ (show (
         Http.Multipart.default_is_file info,
-        Http.Multipart.default_is_file { info with filename = Some "a.txt" },
+        Http.Multipart.default_is_file { ...info; filename = Some "a.txt" },
       )))
   Platform.stdout_line ("decode_field: " ++ (Http.Multipart.decode_field info [104, 105]))
   let persisted_file : Http.Multipart.PersistedFile = {

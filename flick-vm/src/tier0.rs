@@ -37,6 +37,8 @@ pub(crate) mod program;
 mod record_fields;
 #[cfg(all(test, feature = "record-shapes"))]
 mod record_fields_tests;
+#[cfg(test)]
+mod record_overlay_tests;
 pub(crate) use record_fields::{RecordFields, RecordShape};
 mod record_update;
 mod shape_pool;

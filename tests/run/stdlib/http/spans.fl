@@ -66,7 +66,7 @@ let main () =
     let status = if String.contains "/gone" (Http.ClientRequest.url r) then 404 else 200
     Http.ServerResponse.to_client_response
       r
-      (Http.ServerResponse.text "body" { ok with status = Some status })
+      (Http.ServerResponse.text "body" { ...ok; status = Some status })
   let client = Http.Client.make transport
   try
     let found = Http.Client.execute_with client (get "http://api.example/items?sig=x&page=2#top")

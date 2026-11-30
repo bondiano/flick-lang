@@ -190,7 +190,7 @@ let main () =
         profile.level,
       ))
   let written =
-    try Json.stringify (Codec.encode profile_json { profile with nick = Some "A" }) with
+    try Json.stringify (Codec.encode profile_json { ...profile; nick = Some "A" }) with
     | SchemaError found -> issues (SchemaError found)
   Platform.stdout_line ("encode: " ++ written)
   let missing =

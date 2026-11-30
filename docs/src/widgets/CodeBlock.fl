@@ -40,7 +40,7 @@ let tab_button input model current key label =
     [("role", "tab"), ("aria-selected", if active then "true" else "false")]
     (Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         class_name = Some (if active then "flick-code-tab is-active" else "flick-code-tab")
       }
       (Ui.button
@@ -97,7 +97,7 @@ let playground_button input model =
                 | JsError failure -> failure.message
               if problem != "" then
                 let current = Atom.current model
-                Atom.set model { current with problem = problem }
+                Atom.set model { ...current; problem = problem }
             })
         }
           Elements.icon "external"
@@ -128,7 +128,7 @@ let view input model m =
                 let problem =
                   try (copy_text source |> fun _ -> "") with
                   | JsError failure -> failure.message
-                Atom.set model { m with copied = problem == ""; problem = problem }
+                Atom.set model { ...m; copied = problem == ""; problem = problem }
               })
           }
             Elements.icon (if m.copied then "check" else "copy")

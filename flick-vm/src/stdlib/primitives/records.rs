@@ -186,6 +186,46 @@ fn record_merge_disjoint(
     heap.record(out)
 }
 
+fn record_overlay(
+    heap: &mut Heap,
+    left: &Value,
+    right: &Value,
+    fuel: Fuel<'_>,
+) -> Result<Value, Error> {
+    let (Value::Object(left), Value::Object(right)) = (left, right) else {
+        return Err(Error::ExpectedRecord);
+    };
+    let pairs = {
+        let (Data::Record(left), Data::Record(right)) =
+            (&heap.object(left.id)?.data, &heap.object(right.id)?.data)
+        else {
+            return Err(Error::ExpectedRecord);
+        };
+        charge(
+            fuel,
+            left.len().saturating_add(right.len()).saturating_add(1),
+        )?;
+        let replaced: BTreeSet<&str> = right.iter().map(|(label, _)| label.as_str()).collect();
+        left.iter()
+            .filter(|(label, _)| !replaced.contains(label.as_str()))
+            .chain(right)
+            .map(|(label, value)| (label.clone(), value.representation()))
+            .collect::<Vec<_>>()
+    };
+    let mut fields = Vec::with_capacity(pairs.len());
+    for (label, value) in pairs {
+        match heap.dup(&value) {
+            Ok(value) => fields.push((label, value)),
+            Err(error) => {
+                heap.drop_values(fields.into_iter().map(|(_, value)| value).collect())?;
+                return Err(error);
+            }
+        }
+    }
+    fields.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    heap.record(fields)
+}
+
 fn record_labels(heap: &mut Heap, record: &Value, fuel: Fuel<'_>) -> Result<Value, Error> {
     let Value::Object(token) = record else {
         return Err(Error::ExpectedRecord);

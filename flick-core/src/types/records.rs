@@ -1,5 +1,5 @@
 //! Record expressions: literals, field access, accessors `.a.b` and
-//! `{ r with f = v }`.
+//! spreads such as `{ ...r; f = v }`.
 
 use super::Checker;
 use super::env::Form;
@@ -158,10 +158,25 @@ impl Checker<'_> {
     /// editor relates them to.
     #[cfg(feature = "ide")]
     pub(super) fn note_literal(&mut self, node: &Node, expected: &Type) {
-        for field in node.nodes().filter(|n| n.kind == K::RecordField) {
+        let items: Vec<_> = node.nodes().collect();
+        for (index, field) in items
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == K::RecordField)
+        {
             if let Some(label) =
                 (field.child_tokens()).find(|t| matches!(t.kind, K::Ident | K::Con))
             {
+                let name = label.text(self.text);
+                if items[index + 1..].iter().any(|item| {
+                    item.kind == K::RecordSpread
+                        && item
+                            .nodes()
+                            .next()
+                            .is_none_or(|operand| self.spread_may_supply(operand, name))
+                }) {
+                    continue;
+                }
                 self.note_field(self.token_span(label), expected);
             }
         }
@@ -169,6 +184,9 @@ impl Checker<'_> {
 
     /// A record literal; `expected` gives the types of fields it mentions.
     pub(super) fn record(&mut self, node: &Node, expected: Option<&Row>) -> Type {
+        if node.nodes().any(|child| child.kind == K::RecordSpread) {
+            return self.spread_record(node, expected);
+        }
         let mut entries: Vec<(Elem, Type)> = Vec::new();
         #[cfg(feature = "ide")]
         let mut labels = Vec::new();
@@ -216,52 +234,6 @@ impl Checker<'_> {
         } else {
             record
         }
-    }
-
-    /// `{ r with f = v }` replaces existing fields with values of the same type.
-    pub(super) fn record_update(&mut self, node: &Node, children: &[&Node]) -> Type {
-        let record = self.infer(children[0]);
-        let mut seen: Vec<String> = Vec::new();
-        for field in node.nodes().filter(|n| n.kind == K::RecordField) {
-            let Some(label) = field
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-            else {
-                continue;
-            };
-            let name = label.text(self.text).to_owned();
-            #[cfg(feature = "ide")]
-            self.note_field(self.token_span(label), &record);
-            if seen.contains(&name) {
-                self.duplicate_label(&name, self.token_span(label));
-                continue;
-            }
-            let ty = self.fresh();
-            let rest = self.fresh();
-            let shape = Type::Record(Row {
-                entries: vec![(Elem::named(&name), ty.clone())],
-                tail: Some(Box::new(rest)),
-                ..Row::default()
-            });
-            if self.unify(&self.whnf(&record), &shape).is_err() {
-                let shown = self.show(&record);
-                self.error_guess(
-                    codes::T003,
-                    self.token_span(label),
-                    format!(
-                        "`{shown}` has no field `{name}`; `with` only replaces existing fields"
-                    ),
-                    |this| {
-                        let labels = this.labels(&record);
-                        closest(&name, labels.iter().map(String::as_str)).map(str::to_owned)
-                    },
-                );
-            } else if let Some(value) = field.nodes().next() {
-                self.check(value, &ty);
-            }
-            seen.push(name);
-        }
-        record
     }
 }
 

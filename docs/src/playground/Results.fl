@@ -52,7 +52,7 @@ let problem model m diagnostic =
       span { class_name = "fp-diagnostic-at" } (text diagnostic.at)
       attributes
         [("aria-expanded", if open then "true" else "false")]
-        Ui.with_host { Ui.host with class_name = Some "fp-explain" }
+        Ui.with_host { ...Ui.host; class_name = Some "fp-explain" }
           button {
             disabled = false
             on_click = Ui.Event.exhaust (fun _ -> task { explain model key code })
@@ -91,7 +91,7 @@ component problems_pane (props : Problems) =
         props.diagnostics
     div { class_name = "fp-diagnostics" }
       Ui.with_host
-        { Ui.host with class_name = Some "fp-filter" }
+        { ...Ui.host; class_name = Some "fp-filter" }
         button { disabled = props.diagnostics == []; on_click = toggle }
           (text
             (
@@ -158,7 +158,7 @@ printed : Model -> Ui
 let printed m = ui {
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       tab_index = Some 0
       aria_label = Some (tr m.locale "Program output" "Вывод программы")
     }
@@ -224,7 +224,7 @@ let output_pane model m =
       div { class_name = "fp-execution" }
         if m.execution.status == "preview" && m.execution.lines == [] then empty else printed m
         Ui.with_host
-          { Ui.host with role = Some "status" }
+          { ...Ui.host; role = Some "status" }
           div {
             class_name =
               if m.execution.detail == "0"

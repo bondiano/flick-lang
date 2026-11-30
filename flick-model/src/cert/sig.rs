@@ -34,6 +34,7 @@ pub(crate) enum Key {
 
 /// The constructors and globals of the generator's programs.
 pub struct Sig {
+    pub(crate) decls: Decls,
     pub(crate) ctors: BTreeMap<String, Ctor>,
     /// Each global with its index and scheme.
     pub(crate) globs: Vec<(Key, Scheme)>,
@@ -362,6 +363,7 @@ impl Sig {
             .collect();
         let vars = signs(decls, &ctors, &types);
         Sig {
+            decls: decls.clone(),
             ctors,
             globs,
             ops,

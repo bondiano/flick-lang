@@ -1,6 +1,7 @@
 //! Regression tests for issue #696: the model preserves the expected type of
 //! lowered operands and the scheme of local signatures.
 
+use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::path::Path as FilePath;
 use std::rc::Rc;
@@ -196,6 +197,7 @@ fn rank_two_make_decls() -> Decls {
     let int = Type::con("Prelude", "Int");
     let mut decls = Decls::default();
     let make_record = Type::Record(Fields {
+        excluded: BTreeSet::new(),
         fields: [
             (
                 "lookup".into(),
@@ -517,4 +519,93 @@ fn local_signature_mismatch_is_rejected_by_model() {
         .check_top(&bad_mono_rec, &sig)
         .expect_err("monomorphic local let rec mismatch must fail");
     assert_eq!(err.rule, "≡", "{err:?}");
+}
+
+#[test]
+fn record_spread_preserves_open_tails_across_distinct_instances() {
+    let source = r#"module App.Spread exposing (values)
+values : Unit -> (Int, Bool)
+let values () =
+  let add value = { ...value; added = "new" }
+  let first = add { kept = 42 }
+  let second = add { other = true; added = 1 }
+  (first.kept, second.other)
+"#;
+    let errors = check_source(source);
+    assert!(errors.is_empty(), "spread erased an open tail: {errors:?}");
+}
+
+#[test]
+fn record_spread_replaces_a_field_without_losing_its_polymorphic_tail() {
+    let source = r#"module App.Spread exposing (replace, value)
+replace : { old : Int | r } -> { old : String | r }
+let replace value = { ...value; old = "changed" }
+value : String
+let value = (replace { old = 1; untouched = "kept" }).untouched
+"#;
+    let errors = check_source(source);
+    assert!(
+        errors.is_empty(),
+        "spread erased the replacement's tail: {errors:?}"
+    );
+}
+
+#[test]
+fn record_spread_schemes_survive_copies_and_three_way_aliases() {
+    let source = r#"module App.Spread exposing (values)
+values : Unit -> (String, Bool)
+let values () =
+  let copy value = { ...value }
+  let merge a b c = { ...a; ...b; ...c }
+  let alias = merge
+  let copied = copy { keep = true }
+  let joined = alias { name = 1 } { flag = false } { name = "right" }
+  (joined.name, copied.keep)
+"#;
+    let errors = check_source(source);
+    assert!(
+        errors.is_empty(),
+        "spread logical premises were lost: {errors:?}"
+    );
+}
+
+#[test]
+fn record_spread_signed_open_copy_preserves_the_input_row() {
+    let source = r#"module App.Spread exposing (copy, value)
+copy : { x : Int | r } -> { x : Int | r }
+let copy value = { ...value }
+value : String
+let value = (copy { x = 1; retained = "yes" }).retained
+"#;
+    let errors = check_source(source);
+    assert!(errors.is_empty(), "open copy lost its row: {errors:?}");
+}
+
+#[test]
+fn local_accessor_keeps_its_polymorphic_record_tail() {
+    let source = r"module App.AccessorTail exposing (values)
+values : Unit -> (Int, Bool)
+let values () =
+  let get r = r.value
+  (get { value = 1 }, get { value = true; other = 2 })
+";
+    let errors = check_source(source);
+    assert!(errors.is_empty(), "accessor lost its tail: {errors:?}");
+}
+
+#[test]
+fn conditional_record_spread_refines_the_shared_input_tail() {
+    let source = r"module App.ConditionalSpread exposing (finish)
+type alias Book = { title : String; pages : Int; read : Bool }
+finish : String -> List Book -> List Book
+let finish title books =
+  List.map (fun book ->
+    if book.title == title then ({ ...book; read = true }) else book
+  ) books
+";
+    let errors = check_source(source);
+    assert!(
+        errors.is_empty(),
+        "conditional spread lost its shared tail: {errors:?}"
+    );
 }

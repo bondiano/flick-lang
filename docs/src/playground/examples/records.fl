@@ -1,11 +1,11 @@
-// Records have named fields, `with` makes a changed copy, `[for …]` builds a
+// Records have named fields, `...` makes a changed copy, `[for …]` builds a
 // list, and `.title` is the function that reads a field.
 module Main exposing (main)
 
 type alias Book = { title : String; pages : Int; read : Bool }
 
 finish : Book -> Book
-let finish book = { book with read = true }
+let finish book = { ...book; read = true }
 
 main : Unit ->{Host.Console} Unit
 let main () =

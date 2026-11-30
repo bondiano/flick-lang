@@ -6,7 +6,7 @@
 //! formal-certs`); the forms the certificates do not write yet, over a fixed
 //! run of programs, are `cert_gaps.txt`, and the list may only shrink.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::{env, fs};
@@ -219,4 +219,119 @@ fn certificates_of_generated_programs() {
             lines.join("\n")
         );
     }
+}
+
+#[test]
+fn closed_record_spread_has_a_core_certificate() {
+    use flick_model::types::Fields;
+    let decls = decls();
+    let sig = Sig::of(&decls);
+    let result = Type::Record(Fields {
+        fields: BTreeMap::from([
+            (Name::from("keep"), Type::con("Prelude", "Int")),
+            (Name::from("value"), Type::con("Prelude", "String")),
+        ]),
+        tail: None,
+        excluded: BTreeSet::new(),
+    });
+    let base = Term::Record(Rc::from([
+        (Name::from("value"), Term::Lit(Lit::Int(1))),
+        (Name::from("keep"), Term::Lit(Lit::Int(2))),
+    ]));
+    let right = Term::Record(Rc::from([(
+        Name::from("value"),
+        Term::string("replacement"),
+    )]));
+    let program = Program {
+        scheme: Scheme::new(Vec::new(), result),
+        term: Term::Let(
+            "base".into(),
+            None,
+            Rc::new(base),
+            Rc::new(Term::Overlay(
+                Rc::new(Term::Var("base".into())),
+                Rc::new(right),
+            )),
+        ),
+    };
+    let proof = certify(&decls, &sig, "closed_record_spread", &program)
+        .expect("closed record spread elaborates to certified lets and projections");
+    assert!(proof.contains("(.let_"), "{proof}");
+    assert!(proof.contains("(.proj"), "{proof}");
+    assert!(
+        !proof.contains("Overlay"),
+        "the core uses the proved elaboration"
+    );
+    let target = repo().join("target/certs/RecordSpread.lean");
+    fs::create_dir_all(target.parent().expect("certificate directory"))
+        .expect("create certificate directory");
+    fs::write(target, file("", &proof)).expect("write closed record spread certificate");
+}
+
+#[test]
+fn record_spread_certificate_rechecks_unconstrained_field_types() {
+    let decls = decls();
+    let sig = Sig::of(&decls);
+    let left = Term::Record(Rc::from([
+        (Name::from("ignored"), Term::lam("x", Term::Var("x".into()))),
+        (Name::from("kept"), Term::Lit(Lit::Int(1))),
+    ]));
+    let right = Term::Record(Rc::from([(Name::from("kept"), Term::Lit(Lit::Int(2)))]));
+    let program = Program {
+        scheme: Scheme::new(Vec::new(), Type::con("Prelude", "Int")),
+        term: Term::Field(
+            Rc::new(Term::Overlay(Rc::new(left), Rc::new(right))),
+            "kept".into(),
+        ),
+    };
+    let proof = certify(&decls, &sig, "unconstrained_spread", &program)
+        .expect("unconstrained field types must belong to the reconstruction checker");
+    assert!(proof.contains("(.lam"), "{proof}");
+    let target = repo().join("target/certs/UnconstrainedSpread.lean");
+    fs::create_dir_all(target.parent().expect("certificate directory"))
+        .expect("create certificate directory");
+    fs::write(target, file("", &proof)).expect("write unconstrained spread certificate");
+}
+
+#[test]
+fn record_spread_certificate_preserves_local_polymorphism() {
+    let decls = decls();
+    let sig = Sig::of(&decls);
+    let copied = Term::Overlay(
+        Rc::new(Term::Record(Rc::from([]))),
+        Rc::new(Term::Record(Rc::from([(
+            Name::from("id"),
+            Term::lam("x", Term::Var("x".into())),
+        )]))),
+    );
+    let apply = |value| {
+        Term::app(
+            Term::Field(Rc::new(Term::Var("copied".into())), "id".into()),
+            value,
+        )
+    };
+    let program = Program {
+        scheme: Scheme::new(
+            Vec::new(),
+            Type::Tuple(Rc::from([
+                Type::con("Prelude", "Int"),
+                Type::con("Prelude", "Bool"),
+            ])),
+        ),
+        term: Term::Let(
+            "copied".into(),
+            None,
+            Rc::new(copied),
+            Rc::new(Term::Tuple(Rc::from([
+                apply(Term::Lit(Lit::Int(1))),
+                apply(Term::Lit(Lit::Bool(true))),
+            ]))),
+        ),
+    };
+    let proof = certify(&decls, &sig, "polymorphic_spread", &program)
+        .expect("a local spread result stays polymorphic during reconstruction");
+    let target = repo().join("target/certs/PolymorphicSpread.lean");
+    fs::create_dir_all(target.parent().expect("certificate directory"))
+        .expect("create certificate directory");
+    fs::write(target, file("", &proof)).expect("write polymorphic spread certificate");
 }

@@ -1,3 +1,5 @@
+mod overlay;
+
 use crate::types::{Elided, Scope};
 use std::fmt::Write;
 

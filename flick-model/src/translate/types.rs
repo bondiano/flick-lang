@@ -134,12 +134,25 @@ impl<'a> Types<'a> {
                     })
                     .collect();
                 Scheme {
+                    overlays: constraints
+                        .iter()
+                        .filter_map(|c| {
+                            let (head, args) = c.spine();
+                            match args.as_slice() {
+                                [a, b, out] if head.is_lang(Lang::Overlay) => {
+                                    Some([inner.ty(a), inner.ty(b), inner.ty(out)])
+                                }
+                                _ => None,
+                            }
+                        })
+                        .collect(),
                     vars: binders(vars),
                     body: out,
                     outlives,
                 }
             }
             other => Scheme {
+                overlays: Vec::new(),
                 vars: Vec::new(),
                 body: self.ty(other),
                 outlives: Vec::new(),
@@ -334,16 +347,48 @@ impl<'a> Types<'a> {
     }
 
     fn fields(&self, r: &fc::Row) -> Fields {
-        let fields: BTreeMap<Rc<str>, Type> = r
-            .entries
-            .iter()
-            .map(|(l, t)| (Rc::from(l.to_string()), self.ty(t)))
-            .collect();
-        let tail = match r.tail.as_deref() {
-            Some(fc::Type::Var(v)) => Some(Var::Named(v.as_str().into())),
-            _ => None,
-        };
-        Fields { fields, tail }
+        let mut result = r.tail.as_deref().map_or_else(
+            || Fields {
+                fields: BTreeMap::new(),
+                tail: None,
+                excluded: BTreeSet::new(),
+            },
+            |tail| self.field_tail(tail),
+        );
+        for (label, ty) in &r.entries {
+            result
+                .fields
+                .insert(Rc::from(label.to_string()), self.ty(ty));
+        }
+        result
+    }
+
+    fn field_tail(&self, tail: &fc::Type) -> Fields {
+        match tail {
+            fc::Type::Var(name) => Fields {
+                fields: BTreeMap::new(),
+                tail: Some(Var::Named(name.as_str().into())),
+                excluded: BTreeSet::new(),
+            },
+            fc::Type::Without { row, gone } => {
+                let mut result = self.field_tail(row);
+                for label in gone {
+                    let label = Rc::from(label.to_string());
+                    result.fields.remove(&label);
+                    if result.tail.is_some() {
+                        result.excluded.insert(label);
+                    }
+                }
+                result
+            }
+            fc::Type::Row(row) | fc::Type::Record(row) => self.fields(row),
+            fc::Type::Captured { ty, .. } | fc::Type::Bounded { ty, .. } => self.field_tail(ty),
+            _ => Fields {
+                fields: BTreeMap::new(),
+                tail: None,
+                excluded: BTreeSet::new(),
+            },
+        }
     }
 }
 

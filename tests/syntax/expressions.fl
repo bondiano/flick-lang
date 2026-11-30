@@ -82,7 +82,7 @@ let load id =
   ignore (Users.get id)
   let request = task { Users.get id }
   let again = await request
-  let renamed = { user with name = "Ada"; age = 36 }
+  let renamed = { ...user; name = "Ada"; age = 36 }
   let point = { x = 1; y = 2 }
   let total = (point.x + point.y : Float)
   (user, again)
@@ -108,7 +108,7 @@ let safe_piped id =
 
 record_catch : { catch : Int -> Int } -> Int
 let record_catch r =
-  let { catch = f } = { r with catch = r.catch }
+  let { catch = f } = { ...r; catch = r.catch }
   let get = .catch
   let opt = .?catch
   let chained = .outer.?catch.inner

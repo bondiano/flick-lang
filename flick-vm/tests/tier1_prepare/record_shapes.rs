@@ -67,6 +67,155 @@ let main () =
     }
 }
 
+fn prepare_spread_reads() -> tier1::Prepared {
+    let source = r"module App.Main exposing (main, open_x)
+
+open_x : forall r. { x : Int | r } -> Int
+let open_x row = row.x
+
+main : ({ x : Int; z : Int }, { a : Int; x : Int }, { x : Int; zz : Int }) -> (Int, Int, Int, Int, Int, Int)
+let main (base, first, second) =
+  let r1 = { ...base; ...first }
+  let r2 = { ...base; ...second }
+  (open_x r1, open_x r1, open_x r2, open_x r2, open_x r1, base.x)
+";
+    let entry = Name::new("App.Main", "main");
+    let (program, _) = lower_source(source, &entry);
+    let overlays = program
+        .functions
+        .values()
+        .flat_map(|function| &function.body.instructions)
+        .filter(|instruction| {
+            matches!(
+                instruction,
+                Instruction::Let {
+                    value: Operation::Intrinsic {
+                        kind: Intrinsic::RecordOverlay,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        overlays, 2,
+        "both spreads must reach dynamic overlay lowering"
+    );
+    let image = tier1::prepare(&program, &entry).expect("dynamic record spreads");
+    let named_fields = |name: &str| {
+        let global = program
+            .globals
+            .iter()
+            .find(|global| global.name == Name::new("App.Main", name))
+            .expect("source function global");
+        let code = program.functions[&global.initializer]
+            .body
+            .instructions
+            .iter()
+            .find_map(|instruction| match instruction {
+                Instruction::Let {
+                    value: Operation::Closure { code, .. },
+                    ..
+                } => Some(code),
+                _ => None,
+            })
+            .expect("source function closure");
+        program.functions[code]
+            .body
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction,
+                    Instruction::Let {
+                        value: Operation::Field { .. },
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    assert_eq!(
+        named_fields("open_x"),
+        1,
+        "the five open reads share one cache site"
+    );
+    assert_eq!(named_fields("main"), 1, "base.x has a separate cache site");
+
+    image
+}
+
+#[test]
+fn cached_open_reads_follow_shape_changing_record_spreads() {
+    let image = prepare_spread_reads();
+    for cache_transitions in [false, true] {
+        for (read_cache, hits, misses, names, entries) in [
+            (RecordReadCache::Off, 0, 0, 6, 0),
+            (RecordReadCache::Mono, 2, 4, 4, 2),
+            (RecordReadCache::Poly, 3, 3, 3, 3),
+        ] {
+            let mode = RecordShapeConfig::Shared {
+                read_cache,
+                cache_transitions,
+            };
+            let mut heap = Heap::with_record_shapes(mode);
+            let base = heap
+                .record(vec![
+                    ("x".into(), Value::Int(7)),
+                    ("z".into(), Value::Int(90)),
+                ])
+                .expect("base record");
+            let original = heap
+                .dup(&base)
+                .expect("retain original across both spreads");
+            let first = heap
+                .record(vec![
+                    ("a".into(), Value::Int(80)),
+                    ("x".into(), Value::Int(11)),
+                ])
+                .expect("first patch moves x to slot one");
+            let second = heap
+                .record(vec![
+                    ("x".into(), Value::Int(17)),
+                    ("zz".into(), Value::Int(91)),
+                ])
+                .expect("second patch keeps x in slot zero");
+            let input = heap
+                .construct("$tuple", vec![base, first, second])
+                .expect("dynamic inputs");
+            let (report, metrics) = tier1::execute_prepared_outcome_measured(
+                &mut heap,
+                &image,
+                vec![input],
+                10_000,
+                HostMode::Deterministic,
+            );
+            let ProgramOutcome::Returned(tuple) = report.outcome else {
+                panic!("spread reads failed for {mode:?}: {:?}", report.outcome);
+            };
+            for (index, value) in [11, 11, 17, 17, 11, 7].into_iter().enumerate() {
+                assert_eq!(
+                    heap.field(&tuple, index),
+                    Ok(&Value::Int(value)),
+                    "{mode:?}"
+                );
+            }
+            assert_counts(metrics, hits, misses, names, entries);
+            assert_eq!(heap.named_field(&original, "x"), Ok(&Value::Int(7)));
+            assert!(matches!(
+                heap.named_field(&original, "a"),
+                Err(Error::MissingNamedField(_))
+            ));
+            heap.drop_value(tuple).expect("release spread read results");
+            heap.drop_value(original)
+                .expect("release unchanged base alias");
+            heap.finish()
+                .expect("overlays and caches retain no heap tokens");
+        }
+    }
+}
+
 // Apply one named projection to each field of a host-supplied tuple.
 fn read_tuple_fields(count: u32, field: &str, slot: Option<usize>) -> tier1::Prepared {
     let entry = main_name();

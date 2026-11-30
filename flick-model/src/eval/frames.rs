@@ -45,6 +45,8 @@ pub enum Frame {
     UpdateRecord(Name, Rc<Term>),
     /// `{v with ℓ = □}`.
     UpdateValue(Term, Name),
+    OverlayLeft(Rc<Term>),
+    OverlayRight(Term),
     /// `await □`.
     Await,
     /// `try □ with ā`.
@@ -154,6 +156,8 @@ impl Frame {
             Frame::Field(l) => Term::Field(e, l.clone()),
             Frame::UpdateRecord(l, v) => Term::Update(e, l.clone(), v.clone()),
             Frame::UpdateValue(r, l) => Term::Update(Rc::new(r.clone()), l.clone(), e),
+            Frame::OverlayLeft(right) => Term::Overlay(e, right.clone()),
+            Frame::OverlayRight(left) => Term::Overlay(Rc::new(left.clone()), e),
             Frame::Await => Term::Await(e),
             Frame::Try(arms) => Term::Try(e, arms.clone()),
             Frame::ProvideLayer(body) | Frame::ProvideEnv(body) => Term::Provide(e, body.clone()),

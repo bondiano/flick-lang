@@ -28,6 +28,7 @@ change needs.
 
 | Change | `flick check --fix` | What you see |
 | - | - | - |
+| [Record updates use spread](#record-updates-use-spread) | no: rewrite the expression | `FLICK-S007` |
 | [`std` comes from a package](#std-comes-from-a-package) | no: run `flick install` | `FLICK-P034` |
 | [`schema T` is `T.schema`](#schema-t-is-tschema) | yes | `FLICK-T001` |
 | [Blocks of `std` need no import](#blocks-of-std-need-no-import) | yes | `FLICK-R012` |
@@ -78,6 +79,24 @@ change needs.
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
+
+## Record updates use spread
+
+This change uses portable IR `0.20.0` and `.iface` version 35. Rebuild backend
+components, plugins and cached interfaces together with the compiler.
+
+Replace the old `{ record with field = value }` form with
+`{ ...record; field = value }`. The old form is no longer accepted, and
+`flick check --fix` does not rewrite it.
+
+Spread can add fields, change field types, and combine several records:
+`{ ...defaults; enabled = true; ...overrides }`. Later entries win. Every
+entry is evaluated once from left to right, including overwritten values.
+Two explicitly written fields with the same name remain an error.
+
+Existing signatures still enforce exact record shapes. A function declared
+to return `User` cannot return a new field or a different field type unless
+its result type changes too. See [Records and instances](../../spec/03b-records-and-instances/).
 
 ## `std` comes from a package
 
@@ -435,7 +454,7 @@ and `loop`, so a branch can assign several variables:
 ```
 
 A record right after `then` or `else` now goes in parentheses,
-`then ({ r with done = true })`. Written the old way it is `FLICK-T074`, and
+`then ({ ...r; done = true })`. Written the old way it is `FLICK-T074`, and
 `flick check --fix --only T074` adds the parentheses.
 
 ## Instances belong to one package

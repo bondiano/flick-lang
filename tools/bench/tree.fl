@@ -10,11 +10,11 @@ let rec insert key value tree =
   | Leaf -> Node { left = Leaf; key = key; value = value; right = Leaf }
   | Node node ->
     if key < node.key then
-      Node { node with left = insert key value node.left }
+      Node { ...node; left = insert key value node.left }
     else if key > node.key then
-      Node { node with right = insert key value node.right }
+      Node { ...node; right = insert key value node.right }
     else
-      Node { node with value = value }
+      Node { ...node; value = value }
 
 find : Int -> Tree -> Option Int
 let rec find key tree =

@@ -93,6 +93,7 @@ lacks Type Record.Lacks
 remove Type Record.Remove
 project Type Record.Project
 union_disjoint Type Record.UnionDisjoint
+overlay Type Record.Overlay
 map_fields Type Record.Map
 labels Type Record.Labels
 path_params Type HttpApi.Derive.PathParams

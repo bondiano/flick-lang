@@ -34,12 +34,13 @@ pub use solve::Outcome;
 
 /// The row primitives: the compiler solves them from the fields of known
 /// records.
-pub const RECORD_CLASSES: [Lang; 8] = [
+pub const RECORD_CLASSES: [Lang; 9] = [
     Lang::HasField,
     Lang::Lacks,
     Lang::Remove,
     Lang::Project,
     Lang::UnionDisjoint,
+    Lang::Overlay,
     Lang::MapFields,
     Lang::Labels,
     Lang::PathParams,
@@ -61,6 +62,22 @@ pub fn which(items: &[Lang], module: &str, name: &str) -> Option<Lang> {
 pub fn args_of(c: &Type, item: Lang) -> Option<Vec<&Type>> {
     let ((module, name), args) = split(c)?;
     lang::is(item, module, name).then_some(args)
+}
+
+/// The three arguments of the compiler-owned record overlay relation.
+#[inline(never)]
+pub(in crate::types) fn overlay_args(constraint: &Type) -> Option<[&Type; 3]> {
+    let Type::App { head, arg: out } = constraint else {
+        return None;
+    };
+    let Type::App { head, arg: right } = head.as_ref() else {
+        return None;
+    };
+    let Type::App { head, arg: left } = head.as_ref() else {
+        return None;
+    };
+    head.is_lang(Lang::Overlay)
+        .then_some([left.as_ref(), right.as_ref(), out.as_ref()])
 }
 
 /// Whether `d` is built from an assumption, so holds only where that is.
@@ -143,6 +160,11 @@ pub fn split(c: &Type) -> Option<((&str, &str), Vec<&Type>)> {
 }
 
 impl Checker<'_> {
+    /// Stable boundary for obligations introduced by a binding's right-hand side.
+    pub(in crate::types) fn wanted_mark(&self) -> u32 {
+        self.classes.required
+    }
+
     /// Requires `constraint` at `span`.
     pub fn want(&mut self, constraint: Type, span: Span) {
         if let Some(args) = args_of(&constraint, Lang::Outlives)

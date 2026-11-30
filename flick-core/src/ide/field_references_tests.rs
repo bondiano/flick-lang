@@ -25,7 +25,7 @@ make : String -> Address -> User
 let make n a = { name = n; address = a }
 
 renamed : User -> User
-let renamed u = { u with name = \"x\" }
+let renamed u = { ...u; name = \"x\" }
 
 label : Product -> String
 let label p = p.name
@@ -79,7 +79,7 @@ fn texts(items: &[(&str, &str)]) -> Vec<(String, String)> {
 
 const USER_NAME: [(&str, &str); 5] = [
     ("App.Domain", "let make n a = { name"),
-    ("App.Domain", "let renamed u = { u with name"),
+    ("App.Domain", "let renamed u = { ...u; name"),
     ("App.Domain", "name"),
     ("App.Main", "let greet user = \"Привет, \" ++ user.name"),
     ("App.Main", "let shout u = u |> .name"),

@@ -128,6 +128,7 @@ pub fn is_metered_primitive(kind: Intrinsic) -> bool {
             | Intrinsic::RecordRemove
             | Intrinsic::RecordProject
             | Intrinsic::RecordMergeDisjoint
+            | Intrinsic::RecordOverlay
             | Intrinsic::RecordLabels
             | Intrinsic::ExitIsSuccess
             | Intrinsic::ExitIsFailure
@@ -193,6 +194,7 @@ pub(crate) fn metered_primitive(
         Intrinsic::RecordMergeDisjoint => {
             record_merge_disjoint(heap, &arguments[0], &arguments[1], fuel)
         }
+        Intrinsic::RecordOverlay => record_overlay(heap, &arguments[0], &arguments[1], fuel),
         Intrinsic::RecordLabels => record_labels(heap, &arguments[0], fuel),
         Intrinsic::ExitIsSuccess | Intrinsic::ExitIsFailure | Intrinsic::ExitHasInterrupts => {
             exit_predicate(heap, kind, &arguments[0], fuel)

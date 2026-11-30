@@ -1,0 +1,115 @@
+use crate::types::lang::Lang;
+use crate::types::ty::{Binder, Norm, Row, Type};
+use crate::types::unify::test_checker::with_source;
+use crate::types::{Atom, Elem, Elided, Kind};
+
+#[test]
+fn publication_preserves_capture_binders_exclusions_and_unknown_atoms() {
+    with_source("module Probe exposing ()\n", |checker, _| {
+        let label = Elem::Capture(Atom::Var("s".into()));
+        let tail = Type::Without {
+            row: Box::new(Type::Var("c".into())),
+            gone: vec![label.clone()],
+        };
+        let captures = Type::Row(Row {
+            entries: vec![(label, Type::Var("s".into()))],
+            tail: Some(Box::new(tail.clone())),
+            ..Row::default()
+        });
+        let union = Type::Union(Box::new(captures.clone()), Box::new(tail));
+        assert_eq!(checker.exported_capture_bound(&union), union);
+        let input = Type::Forall {
+            vars: vec![
+                Binder {
+                    name: "a".into(),
+                    kind: Kind::Type,
+                },
+                Binder {
+                    name: "c".into(),
+                    kind: Kind::CaptureRow,
+                },
+                Binder {
+                    name: "s".into(),
+                    kind: Kind::Region,
+                },
+            ],
+            constraints: Vec::new(),
+            body: Box::new(Type::Bounded {
+                ty: Box::new(Type::Var("a".into())),
+                captures: Box::new(captures),
+            }),
+        };
+        assert_eq!(checker.exported(&input), input);
+        let hole = checker.fresh();
+        let unknown = Type::Row(Row::closed(vec![(
+            Elem::Capture(Atom::meta(hole.meta_root().expect("fresh variable"))),
+            hole,
+        )]));
+        assert_eq!(checker.exported_capture_bound(&unknown), unknown);
+    });
+}
+
+#[test]
+fn published_capture_rows_follow_resolved_record_payloads() {
+    with_source("module Probe exposing ()\n", |checker, _| {
+        for scoped in [false, true] {
+            let field = if scoped {
+                let callback = Type::Captured {
+                    ty: Box::new(Type::pure_fun(
+                        Type::lang(Lang::Unit),
+                        Type::lang(Lang::Int),
+                    )),
+                    captures: Box::new(Type::Row(Row::closed(vec![(
+                        Elem::Capture(Atom::Var("s".into())),
+                        Type::Var("s".into()),
+                    )]))),
+                    value: false,
+                    elided: Elided::default(),
+                };
+                Type::app(Type::lang(Lang::Ref), callback)
+            } else {
+                Type::lang(Lang::Int)
+            };
+            let record = Type::Record(Row::closed(vec![(Elem::named("value"), field)]));
+            let hole = checker.fresh();
+            let captures = Type::Row(Row::closed(vec![(
+                Elem::Capture(Atom::meta(hole.meta_root().expect("fresh variable"))),
+                hole.clone(),
+            )]));
+            checker.unify(&hole, &record).expect("record solution");
+            let mut expected = Norm::default();
+            checker.capture_row(&captures, &mut expected);
+            let expected = expected.into_type();
+            let expected_capture = if scoped {
+                Type::Row(Row::closed(vec![(
+                    Elem::Capture(Atom::Var("s".into())),
+                    Type::Var("s".into()),
+                )]))
+            } else {
+                Type::empty_row()
+            };
+            assert_eq!(expected, expected_capture);
+            for bounded in [false, true] {
+                let input = if bounded {
+                    Type::Bounded {
+                        ty: Box::new(record.clone()),
+                        captures: Box::new(captures.clone()),
+                    }
+                } else {
+                    Type::Captured {
+                        ty: Box::new(record.clone()),
+                        captures: Box::new(captures.clone()),
+                        value: false,
+                        elided: Elided::default(),
+                    }
+                };
+                let published = checker.exported(&input);
+                let (Type::Bounded { captures, .. } | Type::Captured { captures, .. }) = published
+                else {
+                    panic!("capture wrapper remains explicit");
+                };
+                assert_eq!(*captures, expected, "scoped={scoped}, bounded={bounded}");
+            }
+        }
+    });
+}

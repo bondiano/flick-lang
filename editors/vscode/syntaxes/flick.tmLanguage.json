@@ -363,6 +363,7 @@
       ]
     },
     "operators": {
+      "comment": "Ellipsis is shared by record spread, row spread, and list rest patterns.",
       "patterns": [
         { "name": "punctuation.separator.flick", "match": "[,;]" },
         { "name": "keyword.operator.flick", "match": "\\.\\.\\.|\\.\\.<|\\.\\.|->|<-|=>|==|\\|>|<\\||>>|<<|\\|\\||&&|!=|!|<=|>=|\\+\\+|\\*\\*|[:.=|<>+\\-*/%^?]" }

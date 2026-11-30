@@ -351,7 +351,7 @@ identity.
 Structural records always cross the JS and Go foreign boundaries in canonical
 sorted label order (JS array-index keys first in ascending numeric order, then
 UTF-16 code-unit order — pure `Record.labels` order for Flick identifier
-labels), regardless of how they were constructed (`{ ... }`, `{ r with ... }`,
+labels), regardless of how they were constructed (`{ ... }`, `{ ...r; ... }`,
 `Record.extend`, `Record.merge_disjoint`, `Record.project`, `Record.remove`,
 closed-record constructors, `Codec.json` / `codec` block decoding, or
 `Combiner.struct` / `Reducer.struct`). Foreign code inspecting `Object.keys` on

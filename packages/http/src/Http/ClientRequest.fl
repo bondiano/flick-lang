@@ -29,7 +29,7 @@ type alias Options = {
   acceptJson : Bool
 }
 
-/// Options that set nothing: `{ Http.ClientRequest.defaults with acceptJson = true }`.
+/// Options that set nothing: `{ ...Http.ClientRequest.defaults; acceptJson = true }`.
 defaults : Options
 let defaults = {
   urlParams = None

@@ -117,6 +117,7 @@ pub(in crate::check) fn place_qualifiers(t: &Type) -> Type {
         Type::Ref(x) => Type::Ref(Rc::new(place_qualifiers(x))),
         Type::Tuple(ts) => Type::Tuple(ts.iter().map(place_qualifiers).collect()),
         Type::Record(f) => Type::Record(Fields {
+            excluded: f.excluded.clone(),
             fields: f
                 .fields
                 .iter()
@@ -206,6 +207,7 @@ fn push_past_pure_arrows(t: &Type, c: &Caps) -> Type {
                     .collect()
             };
             Type::Forall(Rc::new(Scheme {
+                overlays: s.map_overlays(|t| substitute(t, &renamed)),
                 body: push_past_pure_arrows(&body, c),
                 vars,
                 outlives,
@@ -237,6 +239,7 @@ impl Checker<'_> {
         let mut vars = s.vars.clone();
         let body = place_qualifiers(&self.fresh_rows(&s.body, &mut vars));
         Scheme {
+            overlays: s.overlays.clone(),
             body: self.elide(
                 &body,
                 &Caps::default(),
@@ -369,6 +372,7 @@ impl Checker<'_> {
                 inner.extend(vars.iter().map(|(n, _)| n.clone()));
                 let body = substitute(&s.body, &renamed);
                 Type::Forall(Rc::new(Scheme {
+                    overlays: s.map_overlays(|t| substitute(t, &renamed)),
                     body: self.elide_under(&body, held, regions, &inner),
                     vars,
                     outlives: (s.outlives.iter())
@@ -380,6 +384,7 @@ impl Checker<'_> {
             Type::Ref(x) => Type::Ref(Rc::new(go(x, &none))),
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| go(t, &none)).collect()),
             Type::Record(f) => Type::Record(Fields {
+                excluded: f.excluded.clone(),
                 fields: f
                     .fields
                     .iter()

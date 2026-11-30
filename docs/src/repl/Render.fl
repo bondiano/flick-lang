@@ -33,7 +33,7 @@ fix_button : Atom.Writable Model -> Locale -> DiagFix -> Ui
 let fix_button model locale fix =
   if fix.safe && fix.rewritten != "" then
     Ui.with_host
-      { Ui.host with class_name = Some "fr-fix-btn" }
+      { ...Ui.host; class_name = Some "fr-fix-btn" }
       (Ui.button
         {
           disabled = false
@@ -98,7 +98,7 @@ let render_value_body model m cell =
         attributes
           [("aria-expanded", if expanded then "true" else "false")]
           (Ui.with_host
-            { Ui.host with class_name = Some "fr-fold-btn" }
+            { ...Ui.host; class_name = Some "fr-fold-btn" }
             (button
               {
                 disabled = false
@@ -141,7 +141,7 @@ let render_diagnostics_body model m out = ui {
         else
           empty
         Ui.with_host
-          { Ui.host with class_name = Some "fr-fix-btn" }
+          { ...Ui.host; class_name = Some "fr-fix-btn" }
           (button
             {
               disabled = m.running

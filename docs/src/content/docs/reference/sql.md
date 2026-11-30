@@ -274,7 +274,7 @@ SQLSTATE and the violated constraint as inert data.
 `Database.pg (Database.config url)` is a layer of a pool of `pg`
 connections, ended with the scope of its `provide`. `Database.config url`
 gives 10 connections and no timeouts; set the fields of the record to
-change them: `{ Database.config url with max_connections = 4;
+change them: `{ ...Database.config url; max_connections = 4;
 statement_timeout_ms = Some 5000 }`. The `pg` package is an optional peer
 dependency of `@flick-lang/effect-ts`, loaded only by this layer. On the go
 target the pool is pgx's: the Go module of a program that reaches

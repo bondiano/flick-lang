@@ -166,26 +166,14 @@ impl Checker<'_> {
                 *out = out.union(&row_live(r));
             }
             Type::Ref(a) => go(a, out),
-            Type::Record(f) => f.fields.values().for_each(|t| go(t, out)),
-            Type::Tuple(ts) => ts.iter().for_each(|t| go(t, out)),
-            // the variables a `∀` binds are no captures: each use instantiates them
-            Type::Forall(s) => {
-                let mut inner = Caps::default();
-                let mut under = Vec::new();
-                self.reach_into(&s.body, &mut inner, &mut under, position);
-                let bound =
-                    |v: &Var| matches!(v, Var::Named(n) if s.vars.iter().any(|(b, _)| b == n));
-                for (a, c) in under {
-                    if bound(&a) {
-                        inner = inner.union(&c);
-                    } else {
-                        bounded.push((a, c));
-                    }
-                }
-                inner.atoms.retain(|v| !bound(v));
-                inner.vars.retain(|v| !bound(v));
-                *out = out.union(&inner);
+            Type::Record(f) => {
+                f.fields.values().for_each(|t| go(t, out));
+                // The unknown fields may retain storage; a whole-record bound
+                // constrains this atom just as it constrains an abstract field.
+                out.atoms.extend(f.tail.iter().cloned());
             }
+            Type::Tuple(ts) => ts.iter().for_each(|t| go(t, out)),
+            Type::Forall(s) => self.reach_forall(s, out, bounded, position),
             Type::Captured(t, c) => {
                 if self.hidden(t, &mut Vec::new()) {
                     go(t, out);
@@ -241,6 +229,30 @@ impl Checker<'_> {
             | Type::OpenedModule(..)
             | Type::Env(_) => {}
         }
+    }
+
+    // The variables a `∀` binds are no captures: each use instantiates them.
+    fn reach_forall(
+        &self,
+        scheme: &Scheme,
+        out: &mut Caps,
+        bounded: &mut Vec<(Var, Caps)>,
+        position: bool,
+    ) {
+        let mut inner = Caps::default();
+        let mut under = Vec::new();
+        self.reach_into(&scheme.body, &mut inner, &mut under, position);
+        let bound = |v: &Var| matches!(v, Var::Named(n) if scheme.vars.iter().any(|(b, _)| b == n));
+        for (a, c) in under {
+            if bound(&a) {
+                inner = inner.union(&c);
+            } else {
+                bounded.push((a, c));
+            }
+        }
+        inner.atoms.retain(|v| !bound(v));
+        inner.vars.retain(|v| !bound(v));
+        *out = out.union(&inner);
     }
 
     pub(super) fn is_region(&self, v: &Var) -> bool {
@@ -319,6 +331,9 @@ impl Checker<'_> {
     /// (Inst): each `αᵢ^D` of the scheme bounds what `αᵢ` becomes, and `Θ`
     /// is needed at the instance.
     pub(super) fn instance_premises(&mut self, s: &Scheme, map: &HashMap<Name, super::Inst>) {
+        for overlay in s.map_overlays(|t| super::substitute(t, map)) {
+            self.need_overlay(overlay);
+        }
         self.remember_row_instances(&super::substitute(&s.body, map));
         let mut bounds = Vec::new();
         bounded_vars(&s.body, &s.vars, &mut bounds);

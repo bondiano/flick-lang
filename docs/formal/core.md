@@ -115,7 +115,7 @@ e ::= x | c | K
     | let x : σ = e in e
     | let rec f : σ = λx. e in e
     | match e with ā
-    | {ℓ₁ = e₁, …, ℓₙ = eₙ} | e.ℓ | {e with ℓ = e}
+    | {ℓ₁ = e₁, …, ℓₙ = eₙ} | e.ℓ | update(e, ℓ, e)
     | task e | await e
     | lazy e | force e
     | try e with ā
@@ -339,12 +339,34 @@ Checker:
 
 Γ ⊢ e : {ℓ : τ | ρ} ! φ             Γ ⊢ e : {ℓ : τ | ρ} ! φ    Γ ⊢ e' : τ ! φ'
 ──────────────────── (Field)        ──────────────────────────────────────────── (Update)
-Γ ⊢ e.ℓ : τ ! φ                     Γ ⊢ {e with ℓ = e'} : {ℓ : τ | ρ} ! φ ⊔ φ'
+Γ ⊢ e.ℓ : τ ! φ                     Γ ⊢ update(e, ℓ, e') : {ℓ : τ | ρ} ! φ ⊔ φ'
 ```
 
-`ρ` of kind `Row Type` is a variable or a concrete remainder: the closed `{ℓ : τ, m : υ}` is `{ℓ : τ | {m : υ}}`. `with` does not change the type of the record.
+`ρ` of kind `Row Type` is a variable or a concrete remainder: the closed `{ℓ : τ, m : υ}` is `{ℓ : τ | {m : υ}}`. The internal `update(e, ℓ, e')` operation preserves that type. Surface record
+composition uses the separate right-biased relation below:
 
-Checker: `records.rs` `record` (`FLICK-T014`), `field`, `known_field`, `record_update`; `rows.rs` `unify_row_types`.
+```text
+Γ ⊢ a : A ! φ    Γ ⊢ b : B ! ψ    Overlay A B C
+──────────────────────────────────────────────── (Spread)
+Γ ⊢ { ...a; ...b } : C ! φ ⊔ ψ
+```
+
+`Overlay A B C` holds when both operands are structural records and `C` maps
+each label to its field type in `B`, or to its field type in `A` when absent
+from `B`. The relation is erased at execution but retained in polymorphic
+schemes. A concrete right row removes its labels from the left tail before
+adding its own fields; an unknown right tail cannot establish which left
+fields survive. Local generalization carries connected `Overlay` premises
+and their functionally determined intermediate outputs. It does not infer
+other class constraints or relax the value restriction.
+
+Evaluation first evaluates `a`, then `b`, then constructs the canonical
+right-biased field map. Earlier operands still execute when all their fields
+are overwritten. Explicit labels in one source record must be distinct;
+spreads may overlap. The operation copies field values, preserving referenced
+mutable cells without introducing observable identity for the record itself.
+
+Checker: `records.rs` `record` (`FLICK-T014`), `field`, `known_field`; `record_spread.rs` and `generalize/overlay.rs`; `rows.rs` `unify_row_types`.
 
 ```text
 Γ ⊢ e : τ ! φ₀
@@ -606,7 +628,7 @@ Evaluation is strict, left to right, and respects every currying stage (spec/01,
 E ::= □ | E e | v E
     | let x = E in e | let x : σ = E in e
     | match E with ā
-    | {ℓ₁ = v₁, …, ℓᵢ = E, ℓᵢ₊₁ = eᵢ₊₁, …} | E.ℓ | {E with ℓ = e} | {v with ℓ = E}
+    | {ℓ₁ = v₁, …, ℓᵢ = E, ℓᵢ₊₁ = eᵢ₊₁, …} | E.ℓ | update(E, ℓ, e) | update(v, ℓ, E)
     | await E | force E | settle ℓ E | try E with ā
 ```
 

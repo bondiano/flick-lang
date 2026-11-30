@@ -9,7 +9,7 @@ choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
 let choice label active disabled act =
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
       aria_pressed = Some (active)
     }
@@ -63,7 +63,7 @@ let set_profile model m profile =
     (m.profile == profile)
     m.running
     (fun () ->
-      update model (fun m -> { m with profile = profile })
+      update model (fun m -> { ...m; profile = profile })
       notify "fp-compile"
     )
 
@@ -88,7 +88,7 @@ let examples_view model m =
       attributes
         [("popoverTarget", gallery)]
         Ui.with_host {
-          Ui.host with
+          ...Ui.host
           class_name = Some "fp-gallery-button"
           aria_label = Some (examples ++ ": " ++ current)
         }
@@ -98,7 +98,7 @@ let examples_view model m =
             chevron)
       attributes
         [("popover", "auto")]
-        Ui.with_host { Ui.host with id = Some gallery; aria_label = Some examples }
+        Ui.with_host { ...Ui.host; id = Some gallery; aria_label = Some examples }
           div { class_name = "fp-gallery" } (List.map (group_view model m) (groups m.examples))
   }
 
@@ -106,7 +106,7 @@ run_button : Atom.Writable Model -> Model -> Ui
 let run_button model m =
   Ui.with_host
     {
-      Ui.host with
+      ...Ui.host
       // a lesson's autorun presses it, so that Stop interrupts that run as well
       id = Some "fp-run"
       class_name = Some (if m.running then "fp-primary fp-stop" else "fp-primary")
@@ -128,12 +128,12 @@ modes_view : Atom.Writable Model -> Model -> Ui
 let modes_view model m =
   let mode label mode =
     choice label (m.run_mode == mode) m.running (fun () ->
-      update model (fun m -> { m with run_mode = mode })
+      update model (fun m -> { ...m; run_mode = mode })
     )
   ui {
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         role = Some "group"
         aria_label = Some (tr m.locale "Run mode" "Режим запуска")
       }
@@ -148,7 +148,7 @@ let modes_view model m =
               placeholder = tr m.locale "Filter by name" "Фильтр по имени"
               on_input =
                 Ui.Event.latest (fun event -> task {
-                  update model (fun m -> { m with test_filter = event.value })
+                  update model (fun m -> { ...m; test_filter = event.value })
                 })
             }
         else
@@ -182,12 +182,12 @@ let view model m = ui {
       Ui.text (tr m.locale "Clear draft" "Удалить черновик")
     if m.storage_notice != "" then
       Ui.with_host
-        { Ui.host with role = Some "status"; aria_live = Some Ui.Polite }
+        { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
         span { class_name = "fp-storage-notice" } (text m.storage_notice)
     else
       empty
     Ui.with_host
-      { Ui.host with role = Some "status"; aria_live = Some Ui.Polite }
+      { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
       span {
         class_name =
           if m.loading || m.checking then
@@ -200,7 +200,7 @@ let view model m = ui {
         text (status m)
     Ui.with_host
       {
-        Ui.host with
+        ...Ui.host
         role = Some "group"
         aria_label = Some (tr m.locale "Build profile" "Профиль сборки")
       }

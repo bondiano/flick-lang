@@ -26,9 +26,9 @@ pub(super) fn if_expr(p: &mut Parser) -> Done {
 fn branch(p: &mut Parser) {
     if !p.at(K::LBrace) {
         p.body(K::Block, stmt);
-    } else if record_update_ahead(p) {
-        // `then { r with f = v }`, a record before braces held statements:
-        // FLICK-T074 asks for its parentheses
+    } else if record_spread_ahead(p) {
+        // A record used as the branch value needs parentheses; FLICK-T074
+        // supplies the fix after the parser preserves the complete record.
         let m = p.start();
         expr(p);
         p.complete(m, K::Block);
@@ -37,19 +37,16 @@ fn branch(p: &mut Parser) {
     }
 }
 
-/// Whether the braces ahead start `e with`, which no statement does; the
-/// `with` of a `match` or `try` belongs to that.
-fn record_update_ahead(p: &Parser) -> bool {
+/// A spread at the top level of braces is a record entry, not a statement.
+fn record_spread_ahead(p: &Parser) -> bool {
     let mut depth = 0;
-    for i in p.pos + 1..p.toks.len() {
-        let kind = p.toks[i].kind;
+    for token in p.toks.iter().skip(p.pos + 1) {
+        let kind = token.kind;
         match kind {
             K::LParen | K::LBracket | K::LBrace => depth += 1,
             K::RParen | K::RBracket | K::RBrace if depth > 0 => depth -= 1,
-            K::RBrace => return false,
-            K::WithKw if depth == 0 => return true,
-            K::Eq | K::Semi | K::MatchKw | K::TryKw | K::CatchKw if depth == 0 => return false,
-            _ if depth == 0 && p.sep_at(i).is_some() => return false,
+            K::RBrace | K::Eof => return false,
+            K::DotDotDot if depth == 0 => return true,
             _ => {}
         }
     }

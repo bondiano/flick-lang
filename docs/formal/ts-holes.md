@@ -201,11 +201,11 @@ copy.celsius.toFixed(1);        // TypeError: Cannot read properties of undefine
 The type of `{...a}` is the same for an enumerable own property, a non-enumerable one and an
 accessor on the prototype. Only the first gets a value, and the prototype is lost.
 
-- Flick has no spread. `{ r with ℓ = e }` exists only for Flick records, and those have only own data fields (spec/06 "Value representation": "a plain JS object with the exact set of own data fields").
-- A foreign object is an opaque type (§1). Neither `with` nor a field read applies to it.
+- Flick spread `{ ...r; ℓ = e }` applies only to structural Flick records, which have only own data fields (spec/06 "Value representation": "a plain JS object with the exact set of own data fields").
+- A foreign object is an opaque type (§1). Neither record spread nor a field read applies to it.
 - Closed: boundary.
 - Tests:
-  - `ts_holes.fl` `spread_handle` — `FLICK-T003` "`Handle` has no field `name`; `with` only replaces existing fields";
+  - `ts_holes.fl` `spread_handle` — `FLICK-T003` "record spread requires a structural record";
   - the importer test "reads no members of a class";
   - `ffi/tests.rs` `an_object_type_is_opaque_without_fields`.
 
@@ -395,7 +395,7 @@ accept the changed program together or reject it together. The bindings are in `
 | 2.6 method parameter | `∀a b. (a → b) → a → b` and higher-order functions | the stage of a parameter in the signature widened |
 | 2.7 covariant array | `let c : Ref (a → b) = Ref.make (f : a → b)` | the stage under `Ref` in the signature widened |
 | 2.8 width subtyping | records | an extra field in a literal |
-| 2.9 spread | `{ r with a = e }` | `with` on `Shape` and `JsValue` |
+| 2.9 spread | `{ ...r; a = e }` | record spread on `Shape` and `JsValue` |
 | 2.10 setter | a member through a call of `shape_name` | a field of `Shape` |
 | 2.12 optional property | records with `Option` fields | a field missing from a literal |
 | 2.13 index signature | `List.get i [e, e']` gives `Option` | a subterm replaced by a term of another type |

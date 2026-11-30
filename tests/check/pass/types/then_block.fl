@@ -15,11 +15,11 @@ let ordered a b =
   (low, high)
 
 finish : Item -> Item
-let finish item = if item.done then item else ({ item with done = true })
+let finish item = if item.done then item else ({ ...item; done = true })
 
 first : Bool -> { id : Int; name : String }
 let first yes = if yes then ({ id = 1; name = "Ada" }) else ({ id = 2; name = "Bo" })
 
 // a record update as the value of a block in braces is no record after `then`
 reset : Item -> Item
-let reset item = if item.done then { { item with done = false } } else item
+let reset item = if item.done then { { ...item; done = false } } else item

@@ -127,14 +127,14 @@ let date_options start = {
 
 /// The default theme with another prefix and no colors.
 plain_theme : Unit ->{} Cli.Prompt.Theme
-let plain_theme () = { (Cli.Prompt.default_theme ()) with prefix = ">>"; colors = false }
+let plain_theme () = { ...(Cli.Prompt.default_theme ()); prefix = ">>"; colors = false }
 
 only_directories : Cli.Prompt.PathType
 let only_directories = Cli.Prompt.DirectoryPath
 
 /// A prompt that walks directories from `options`; built, not asked here.
 directories : Cli.Prompt.FileOptions -> Cli.Prompt.Prompt String
-let directories options = Cli.Prompt.file { options with type_ = Some only_directories }
+let directories options = Cli.Prompt.file { ...options; type_ = Some only_directories }
 
 /// A step of `counter`: up counts, return ends, any other key beeps.
 count_key : Terminal.UserInput -> Float -> Cli.Prompt.Action Float Float

@@ -125,3 +125,5 @@ codegen/bounded_eval
 codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
+
+codegen/record_spread

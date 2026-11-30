@@ -147,7 +147,8 @@ fn outline_tokens_folding_hints_and_signature_help() {
         assert!(!caps[cap].is_null(), "{cap} in {caps}");
     }
     lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": uri(&file), "languageId": "flick", "version": 1, "text": SOURCE } }));
-    let _ = lsp.diagnostics(&uri(&file));
+    let diagnostics = lsp.diagnostics(&uri(&file));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     let symbols = lsp.request(
         "textDocument/documentSymbol",

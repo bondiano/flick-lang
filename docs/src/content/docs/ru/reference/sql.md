@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: f4f7ebe8683dc3c7
+source_hash: 3e48eb9f7dbfe9c3
 ---
 
 Flick проверяет запросы к PostgreSQL по объявлениям таблиц в исходном коде.
@@ -303,7 +303,7 @@ let load id = Database.query (Sql.bind balances { user_id = id })
 `Database.pg (Database.config url)` создаёт слой пула соединений `pg`.
 Пул существует до закрытия области его `provide`. `Database.config url`
 даёт 10 соединений без таймаутов; чтобы изменить их, задайте поля записи:
-`{ Database.config url with max_connections = 4; statement_timeout_ms =
+`{ ...Database.config url; max_connections = 4; statement_timeout_ms =
 Some 5000 }`. Пакет `pg` — необязательная peer-зависимость
 `@flick-lang/effect-ts`; его загружает только этот слой. На Go-target пул —
 из pgx: Go-модуль программы, которая обращается к `Database`, требует pgx

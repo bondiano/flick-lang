@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: f4c1f0cdde14791d
+source_hash: cc3fa33f784d97fc
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -215,7 +215,7 @@ false in when for yield do break continue
 | `if` `then` `else` | Задают условное выражение; без `else` оно имеет тип `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | Задают сопоставление с образцом | `match shape with \| Circle r -> r` |
 | `when` | Задаёт дополнительное условие ветки сопоставления | `\| Rect w h when w == h -> "square"` |
-| `with` | Также вводит обработчики `try` и обновление записи | `{ user with name = "Ada" }` |
+| `with` | Вводит обработчики `try` | `try find id with \| NotFound _ -> None` |
 | `try` | Обрабатывает ожидаемые ошибки и операции эффектов своего тела | `try find id with \| NotFound _ -> None` |
 | `catch` | Постфиксный обработчик только типизированных ошибок (зарезервировано в выражениях и связываниях; допускается как метка поля записи, `.catch`, переименованный образец записи `{ catch = f }` и метаданные `foreign`) | `find id catch \| NotFound _ -> None` |
 | `result` | Контекстное слово: перед `{` сразу выполняет блок и собирает его ожидаемые ошибки в `Result (Errors e) a`; в других местах остаётся именем | `result { find id }` |
@@ -730,8 +730,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" expr "," expr { "," expr } ")" | "[" [expr { "," expr } [","]] "]"
-            | "{" "}" | "{" field "=" block { ";" | line break … } "}"
-            | "{" expr "with" field "=" block { … } "}"
+            | "{" [record_entry { (";" | line break) record_entry } [";"]] "}"
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
@@ -740,6 +739,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
                                             // голова, которую импорт открывает как `plugin head`, с
                                             // аргументом или телом; `cli` с телом
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // на строке головы
+record_entry = field "=" block | "..." expr
 accessor    = step { step }                     // без пробелов внутри
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -886,7 +886,7 @@ load_twice : UserId ->{Users; NotFound} (User, User)
 let load_twice id =
   let request = task { Users.get id }
   let first = await request
-  let renamed = { first with name = "Ada" }
+  let renamed = { ...first; name = "Ada" }
   (renamed, await request)
 
 find_optional : UserId ->{Users; DbUnavailable} Option User

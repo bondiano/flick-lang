@@ -60,13 +60,13 @@ let sum_rows left right count =
 closed_total : Int
 let closed_total =
   let row = { z = 90; x = 7; a = 80 }
-  sum_rows row { row with x = 11 } 4
+  sum_rows row { ...row; x = 11 } 4
 
 main : Unit ->{Host.Console, Host.Arguments} Unit
 let main () =
   let n = List.length (Platform.args ())
   let r = { z = 90; x = n + 7; a = 80 }
-  let s = { r with x = n + 11 }
+  let s = { ...r; x = n + 11 }
   let a = { x = n + 13; z = 90 }
   let b = { a = 80; x = n + 17 }
   Platform.stdout_line (show [read_x r, read_x s, open_x n a, open_x n b, open_x n a, open_x n b, closed_total])

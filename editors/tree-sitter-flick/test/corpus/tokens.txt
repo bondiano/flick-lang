@@ -830,3 +830,26 @@ let nums = [127i8, -32768i16, 42i32, 9223372036854775807i64, 0xFFu8, 0b1010_0101
     (number)
     (operator)
     (number)))
+
+==================
+Record spreads
+==================
+
+let value = { ...base; name = "Ada"; ...overrides }
+
+---
+
+(source_file
+  (keyword)
+  (identifier)
+  (operator)
+  (braces
+    (operator)
+    (identifier)
+    (operator)
+    (identifier)
+    (operator)
+    (string)
+    (operator)
+    (operator)
+    (identifier)))

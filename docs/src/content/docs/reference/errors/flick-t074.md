@@ -6,7 +6,7 @@ title: "FLICK-T074"
 
 Braces right after `then` or `else` hold statements, as the braces after
 `do` and `loop` do: `if c then { a = 1; b = 2 }` assigns two variables. A
-record there goes in parentheses, `then ({ r with done = true })`.
+record there goes in parentheses, `then ({ ...r; done = true })`.
 
 ```flick
 module App.Order exposing (ordered, finish)
@@ -24,7 +24,7 @@ let ordered a b =
 type alias Item = { title : String; done : Bool }
 
 finish : Item -> Item
-let finish item = if item.done then item else ({ item with done = true })
+let finish item = if item.done then item else ({ ...item; done = true })
 ```
 
 `flick check --fix --only T074` puts each record written the old way in

@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T074"
-source_hash: "9821b8e8f52ccc12"
+source_hash: "eab5944cd7183b3b"
 ---
 
 # Запись в фигурных скобках ветки `if`
@@ -8,7 +8,7 @@ source_hash: "9821b8e8f52ccc12"
 Фигурные скобки сразу после `then` или `else` содержат инструкции, как
 скобки после `do` и `loop`: `if c then { a = 1; b = 2 }` присваивает две
 переменные. Запись на этом месте пишется в круглых скобках,
-`then ({ r with done = true })`.
+`then ({ ...r; done = true })`.
 
 ```flick
 module App.Order exposing (ordered, finish)
@@ -26,7 +26,7 @@ let ordered a b =
 type alias Item = { title : String; done : Bool }
 
 finish : Item -> Item
-let finish item = if item.done then item else ({ item with done = true })
+let finish item = if item.done then item else ({ ...item; done = true })
 ```
 
 `flick check --fix --only T074` заключает в круглые скобки каждую запись,

@@ -59,7 +59,7 @@ type alias FormatOptions = {
   timeStyle : Option String
 }
 
-/// No part at all, to update: `{ DateTime.no_parts with hour = Some 9 }`.
+/// No part at all, to update: `{ ...DateTime.no_parts; hour = Some 9 }`.
 no_parts : PartialParts
 let no_parts = {
   millisecond = None

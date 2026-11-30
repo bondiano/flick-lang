@@ -96,6 +96,7 @@ fn collect_def_deps(expr: &SpecExpr, out: &mut BTreeSet<SymbolId>) {
         }
         SpecExprKind::App { func, arg, .. }
         | SpecExprKind::Binary(_, func, arg)
+        | SpecExprKind::RecordOverlay(func, arg)
         | SpecExprKind::WithOwnerEvidence(func, arg) => {
             collect_def_deps(func, out);
             collect_def_deps(arg, out);

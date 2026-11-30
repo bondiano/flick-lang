@@ -24,7 +24,8 @@ fn declared_value(projection: &Projection, interface: &Interface, export: &Expor
     matches!(entity.namespace, Namespace::Value | Namespace::Constructor)
         && entity.module == projection.module
         && export.decl != Decl::Method
-        && !(entity.namespace == Namespace::Constructor && parent.is_some_and(|d| projection.native_on_js(d)))
+        && !(entity.namespace == Namespace::Constructor
+            && parent.is_some_and(|d| projection.native_on_js(d)))
 }
 
 pub fn declaration_file(
@@ -33,24 +34,7 @@ pub fn declaration_file(
     path: &dyn Fn(&str) -> String,
 ) -> (String, Vec<(String, String)>) {
     let (types, mut refused) = projection.declarations(interface);
-    let mut values = Vec::new();
-    for export in &interface.exports {
-        let entity = &export.entity;
-        if !declared_value(projection, interface, export) {
-            continue;
-        }
-        let Some(scheme) = &export.scheme else {
-            continue;
-        };
-        match projection.value(scheme) {
-            Ok(ty) => values.push(format!(
-                "{}export declare const {}: {ty};",
-                jsdoc(interface, &entity.name),
-                names::ident(&entity.name)
-            )),
-            Err(reason) => refused.push((entity.name.clone(), reason)),
-        }
-    }
+    let mut values = declared_values(projection, interface, &mut refused);
     // the key of each service, which TypeScript provides an implementation by
     for export in &interface.exports {
         if export.entity.namespace != Namespace::Type || export.entity.module != projection.module {
@@ -81,7 +65,11 @@ pub fn declaration_file(
             .collect();
         match ops {
             Ok(ops) => {
-                let service = if projection.rt { "$Service" } else { "$Context.Service" };
+                let service = if projection.rt {
+                    "$Service"
+                } else {
+                    "$Context.Service"
+                };
                 values.push(format!(
                     "export declare const {}: {service}<{name}, {{ {} }}>;",
                     names::service(name),
@@ -137,6 +125,32 @@ pub fn declaration_file(
     (out, refused)
 }
 
+fn declared_values(
+    projection: &Projection,
+    interface: &Interface,
+    refused: &mut Vec<(String, String)>,
+) -> Vec<String> {
+    let mut values = Vec::new();
+    for export in &interface.exports {
+        let entity = &export.entity;
+        if !declared_value(projection, interface, export) {
+            continue;
+        }
+        let Some(scheme) = &export.scheme else {
+            continue;
+        };
+        match projection.value(scheme) {
+            Ok(ty) => values.push(format!(
+                "{}export declare const {}: {ty};",
+                jsdoc(interface, &entity.name),
+                names::ident(&entity.name)
+            )),
+            Err(reason) => refused.push((entity.name.clone(), reason)),
+        }
+    }
+    values
+}
+
 /// The `///` comment of `name` as a `/** … */` above its declaration, with `*/`
 /// escaped and its Markdown as written; empty without a comment.
 pub fn jsdoc(interface: &Interface, name: &str) -> String {
@@ -174,10 +188,13 @@ impl Projection<'_> {
                 vars,
                 constraints,
                 body,
-            } => (vars.clone(), constraints.len(), (**body).clone()),
-            other => (Vec::new(), 0, other.clone()),
+            } => (vars.clone(), constraints.clone(), (**body).clone()),
+            other => (Vec::new(), Vec::new(), other.clone()),
         };
-        if constraints > 0 {
+        if constraints
+            .iter()
+            .any(|constraint| !constraint.spine().0.is_lang(super::Lang::Overlay))
+        {
             return Err("a constrained function takes dictionaries".to_owned());
         }
         let mut scope = Vars::new();
@@ -186,11 +203,12 @@ impl Projection<'_> {
             match b.kind {
                 Kind::Type | Kind::ErrorRow | Kind::ServiceRow => {
                     scope.insert(b.name.clone(), Some(generic(&b.name)));
-                    generics.push(generic(&b.name));
+                    generics.push((b.name.clone(), generic(&b.name)));
                 }
                 _ => return Err(format!("`{}` is a region or a capture row", b.name)),
             }
         }
+        self.overlay_variables(&constraints, &mut scope, &mut generics)?;
         let mut params = Vec::new();
         loop {
             let Type::Fun {
@@ -221,7 +239,14 @@ impl Projection<'_> {
                 let generics = if generics.is_empty() {
                     String::new()
                 } else {
-                    format!("<{}>", generics.join(", "))
+                    format!(
+                        "<{}>",
+                        generics
+                            .iter()
+                            .map(|(_, name)| name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
                 };
                 let ty = format!(
                     "{generics}({}, options?: {{ readonly signal?: AbortSignal }}) => Promise<$Result.Result<{value}, {error}>>",

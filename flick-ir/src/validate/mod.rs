@@ -12,6 +12,7 @@ mod decls;
 mod exprs;
 mod items;
 mod patterns;
+mod records;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
