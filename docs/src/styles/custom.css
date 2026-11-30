@@ -300,6 +300,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .sl-markdown-content:has(.flick-playground-shell) > p { max-width: 75ch; }
 
 @media (min-width: 50rem) { [data-has-sidebar] .site-main-frame { margin-left: var(--sl-sidebar-width); } }
+@media (min-width: 50rem) and (max-width: 71.99rem) { [data-has-sidebar] .flick-mobile-toc { left: var(--sl-sidebar-width); } }
 @media (min-width: 72rem) { .flick-mobile-toc { display: none; } }
 @media (max-width: 79rem) {
   .site-header { gap: 1rem; }
