@@ -6,6 +6,7 @@ mod build;
 mod foreign;
 mod kernel;
 mod limits;
+mod love;
 mod lower;
 mod print;
 mod refuse;

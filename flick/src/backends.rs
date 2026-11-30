@@ -40,6 +40,8 @@ pub(crate) use foreign::{
     verify_for_target,
 };
 #[cfg(feature = "wasm-backends")]
+pub(crate) use request::path_option_files;
+#[cfg(feature = "wasm-backends")]
 pub(crate) use tools::Tool;
 
 use crate::artifact::Artifact;

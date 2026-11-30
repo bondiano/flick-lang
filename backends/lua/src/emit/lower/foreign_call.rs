@@ -1,6 +1,6 @@
 //! Code emission for resolved Lua foreign calls ([`HostFn`]).
 
-use flick_ir::{Expr as IrExpr, ExprKind as Ir, ItemKind, Span};
+use flick_ir::{Binding, Expr as IrExpr, ExprKind as Ir, ItemKind, Span};
 
 use super::super::ast::{
     Block, Expr, ExprKind, Field, Function, LastKind, Name, Results, StmtKind, UnOp,
@@ -437,7 +437,7 @@ impl Lowering<'_> {
         // Inline foreign expressions may refer to `local` helpers in their
         // defining module's `foreign module inline` preamble, so cross-module
         // calls must go through `ns[module][name]` instead of inlining here.
-        if matches!(f.binding, flick_ir::Binding::Inline(_)) && module.as_str() != self.module {
+        if matches!(f.binding, Binding::Inline(_)) && module.as_str() != self.module {
             return None;
         }
         let host = self.host_function(module, f).ok()?;

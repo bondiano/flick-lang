@@ -20,13 +20,15 @@ use flick_backend::{
 };
 use flick_backend_support::order::post_order;
 use flick_backend_support::reach::{self, Key};
-use flick_ir::{FileId, Program, Span};
+use flick_ir::{FileId, ItemKind, Program, Span};
 
 use super::artifacts::{
     CHUNKS, EXPORTS_CHUNK, KERNEL_CHUNKS, RUNNER, TEST_ENTRY, artifact, kernel_path,
-    kernel_prologue, love_main, module_path, prologue, read_texts, source_map, test_entry,
+    kernel_prologue, love_game_main, love_main, module_path, prologue, read_texts, source_map,
+    test_entry,
 };
 use super::ast::{Block, Stmt, StmtKind};
+use super::love_bundle::{self, LoveBundleOptions};
 use super::lower::Lowering;
 use super::print::{self, Printed};
 use super::sync_analysis::SyncAnalysis;
@@ -170,6 +172,14 @@ fn chunk(
         );
         errors.push(plan.locate(m, Refusal { message, span }));
     }
+    if target.name == "lua/love" && path.eq_ignore_ascii_case("conf.lua") {
+        let message = format!(
+            "the module `{}` is not available on the lua/love target: its chunk would \
+             collide with LÖVE's early-initialization `conf.lua`",
+            module.name
+        );
+        errors.push(plan.locate(m, Refusal { message, span }));
+    }
     let mut block = Block::default();
     for stmt in prologue(&module.name, span) {
         block.push(stmt);
@@ -231,6 +241,69 @@ fn emit_support_chunks(
     (lang, exports_chunk)
 }
 
+/// Locates the primary entry `(module, symbol)` for `format = "love"`:
+/// uses `request.entries` when populated, otherwise falls back to the own
+/// module defining `main` (which is how `kind = "library"` builds pass roots).
+fn love_entry<'a>(program: &'a Program, request: &'a BuildRequest) -> Option<(&'a str, &'a str)> {
+    request
+        .entries
+        .first()
+        .map(|e| (e.symbol.module.as_str(), e.symbol.name.as_str()))
+        .or_else(|| {
+            request
+                .modules
+                .iter()
+                .filter(|m| m.role == ModuleRole::Own)
+                .find_map(|m| {
+                    let module = program.modules.iter().find(|pm| pm.name == m.name)?;
+                    let has_main = module.items.iter().any(
+                        |item| matches!(&item.kind, ItemKind::Value { name, .. } if name == "main"),
+                    );
+                    has_main.then_some((m.name.as_str(), "main"))
+                })
+        })
+}
+
+/// Appends target-specific entry points (LÖVE `main.lua`, `conf.lua`, assets,
+/// deterministic `.love` archive, and test runner chunks) to `artifacts`.
+#[allow(clippy::too_many_arguments)]
+fn append_entry_artifacts(
+    program: &Program,
+    target: &Target<'_>,
+    love_opts: &LoveBundleOptions,
+    request: &BuildRequest,
+    paths: &[String],
+    suites: Option<&[&str]>,
+    inputs: &mut dyn Inputs,
+    artifacts: &mut Vec<Artifact>,
+) -> Result<(), Vec<Diagnostic>> {
+    if target.name == "lua/love" {
+        let main = if love_opts.enabled && suites.is_none() {
+            love_game_main(paths, love_entry(program, request))
+        } else {
+            love_main(paths)
+        };
+        artifacts.push(artifact("main.lua".into(), ArtifactKind::Source, main));
+        if love_opts.enabled && suites.is_none() {
+            love_bundle::append_bundle_artifacts(love_opts, request, inputs, artifacts)?;
+        }
+    }
+    if let Some(suites) = suites {
+        let (name, runner) = RUNNER;
+        artifacts.push(artifact(
+            kernel_path(name),
+            ArtifactKind::Source,
+            runner.to_owned(),
+        ));
+        artifacts.push(artifact(
+            TEST_ENTRY.into(),
+            ArtifactKind::Source,
+            test_entry(suites),
+        ));
+    }
+    Ok(())
+}
+
 /// The artifacts of `program`, which `check-target` accepted with what it
 /// reaches; or what the target refuses of it. A test build runs the tests
 /// of `suites`, its test modules.
@@ -260,6 +333,7 @@ pub(crate) fn build(
         index,
     };
     let sync = SyncAnalysis::analyze_reached(program, &kernel::table(), Some(reached));
+    let love_opts: LoveBundleOptions = love_bundle::parse_options(request)?;
     let valid_exports = exports::validate(program, request, &sync)?;
     let profile = profiles::find(&request.target.environment.platform);
     let wow_opts = if profile.is_some_and(profiles::HostProfile::is_wow) {
@@ -282,7 +356,8 @@ pub(crate) fn build(
         return Err(errors);
     }
     let texts = read_texts(&chunks, request, inputs)?;
-    Ok(package_artifacts(
+    package_artifacts(
+        program,
         chunks,
         lang,
         exports_chunk,
@@ -291,12 +366,15 @@ pub(crate) fn build(
         target,
         profile,
         wow_opts.as_ref(),
+        &love_opts,
         suites,
-    ))
+        inputs,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn package_artifacts(
+    program: &Program,
     chunks: Vec<(String, Printed)>,
     lang: String,
     exports_chunk: Option<String>,
@@ -305,8 +383,10 @@ fn package_artifacts(
     target: &Target<'_>,
     profile: Option<&'static profiles::HostProfile>,
     wow_opts: Option<&wow::WowAddonOptions>,
+    love_opts: &LoveBundleOptions,
     suites: Option<&[&str]>,
-) -> Vec<Artifact> {
+    inputs: &mut dyn Inputs,
+) -> Result<Vec<Artifact>, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(2 * chunks.len() + KERNEL_CHUNKS.len() + 7);
     let mut paths = Vec::with_capacity(chunks.len() + KERNEL_CHUNKS.len() + 3);
     for &(name, text) in KERNEL_CHUNKS {
@@ -356,22 +436,15 @@ fn package_artifacts(
         let toc = wow::toc_file(opts, prof, &paths);
         artifacts.push(artifact(opts.toc_path(), ArtifactKind::Metadata, toc));
     }
-    if target.name == "lua/love" {
-        let main = love_main(&paths);
-        artifacts.push(artifact("main.lua".into(), ArtifactKind::Source, main));
-    }
-    if let Some(suites) = suites {
-        let (name, runner) = RUNNER;
-        artifacts.push(artifact(
-            kernel_path(name),
-            ArtifactKind::Source,
-            runner.to_owned(),
-        ));
-        artifacts.push(artifact(
-            TEST_ENTRY.into(),
-            ArtifactKind::Source,
-            test_entry(suites),
-        ));
-    }
-    artifacts
+    append_entry_artifacts(
+        program,
+        target,
+        love_opts,
+        request,
+        &paths,
+        suites,
+        inputs,
+        &mut artifacts,
+    )?;
+    Ok(artifacts)
 }

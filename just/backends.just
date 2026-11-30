@@ -26,6 +26,12 @@ lua-probes:
 lua-run: e2e-compiler
     node backends/lua/fixtures/run.mjs {{flick}}
 
+# LÖVE 11.5 host package, deterministic .love export, playable acceptance game
+# (directory + .love, JIT-on and JIT-off), source-mapped init/update/draw errors,
+# and compile-time Contact non-escape checks.
+lua-love: e2e-compiler
+    node backends/lua/fixtures/love_acceptance.mjs {{flick}}
+
 # The kernel's conformance suite on Lua: the modules tests/kernel/lua.txt
 # lists, with `flick test --target lua` on Lua 5.1.5 and LuaJIT with the JIT
 # on and off, each report the same as on JS; and the globals the kernel
