@@ -7,9 +7,13 @@
 -- a 32-bit integer, never `-0`; `Unit` is `true`. The constructors of
 -- `Option` and `Ordering` come from the generated chunk `lang.lua`, which
 -- loads after the kernel and before any module.
-local _, ns = ...
+local addon_name, ns = ...
 local K = {}
 ns.k = K
+if addon_name ~= nil then
+  ns.addon_name = addon_name
+  K.addon_name = addon_name
+end
 
 local floor, fmod, frexp = math.floor, math.fmod, math.frexp
 local format, sub, gsub, match, rep = string.format, string.sub, string.gsub, string.match, string.rep

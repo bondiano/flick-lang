@@ -434,6 +434,12 @@ impl Lowering<'_> {
         let Some(ItemKind::Foreign(f)) = item else {
             return None;
         };
+        // Inline foreign expressions may refer to `local` helpers in their
+        // defining module's `foreign module inline` preamble, so cross-module
+        // calls must go through `ns[module][name]` instead of inlining here.
+        if matches!(f.binding, flick_ir::Binding::Inline(_)) && module.as_str() != self.module {
+            return None;
+        }
         let host = self.host_function(module, f).ok()?;
         if host.taken == 0 || args.len() != host.taken || dicts.len() != host.dicts {
             return None;

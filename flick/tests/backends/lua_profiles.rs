@@ -167,9 +167,12 @@ fn a_build_writes_a_chunk_per_module_and_a_rebuild_is_identical() {
     let order = fs::read_to_string(root.join("dist/chunks.txt")).expect("the load order");
     assert_eq!(
         order,
-        format!("{KERNEL}App.lua\n"),
-        "the kernel loads first"
+        format!("{KERNEL}_flick/sourcemap.lua\nApp.lua\n"),
+        "the kernel loads first, then the embedded WoW sourcemap, then user chunks"
     );
+    let toc = fs::read_to_string(root.join("dist/FlickAddon.toc")).expect("the WoW .toc");
+    assert!(toc.contains("## Interface: 120105\n"), "{toc}");
+    assert!(toc.contains(&order), "{toc}");
     let map = fs::read_to_string(root.join("dist/App.lua.map")).expect("the map");
     assert!(map.contains(r#""sources":["src/App.fl"]"#), "{map}");
     // a build that generates again writes the same bytes

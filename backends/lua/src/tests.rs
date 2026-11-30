@@ -107,6 +107,16 @@ fn the_profile_table_is_what_the_profile_files_record() {
                 .join(table["api"].as_str().expect("api")),
         );
         assert_eq!(api.expect("snapshot"), p.api, "{}", p.id);
+        let interface = table
+            .get("interface")
+            .and_then(Value::as_integer)
+            .and_then(|n| u32::try_from(n).ok());
+        assert_eq!(interface, p.interface, "{} interface", p.id);
+        let build = table
+            .get("build")
+            .or_else(|| table.get("version"))
+            .and_then(Value::as_str);
+        assert_eq!(build, Some(p.build), "{} build", p.id);
     }
 }
 
@@ -552,12 +562,32 @@ fn generation_writes_the_chunks_of_a_clean_check() {
     }
     main.push_str("return ns\n");
     assert_eq!(text(k + 3), main);
-    // WoW loads the files its `.toc` lists: no `main.lua`
+    // WoW loads the files its `.toc` lists: no `main.lua`, plus embedded sourcemap and `.toc`
     let wow = Lua
         .generate(&clean("wow-retail"), &mut NoInputs)
         .expect("generated");
     let paths: Vec<&str> = wow.artifacts.iter().map(|a| a.path.as_str()).collect();
-    assert_eq!(paths[k..], ["App.lua", "App.lua.map", "chunks.txt"]);
+    assert_eq!(
+        paths[k..],
+        [
+            "_flick/sourcemap.lua",
+            "App.lua",
+            "App.lua.map",
+            "chunks.txt",
+            "App.toc"
+        ]
+    );
+    let toc = String::from_utf8(
+        wow.artifacts
+            .iter()
+            .find(|a| a.path == "App.toc")
+            .expect("App.toc")
+            .bytes
+            .clone(),
+    )
+    .expect("UTF-8");
+    assert!(toc.contains("## Interface: 120105\n"), "{toc}");
+    assert!(toc.contains("_flick/sourcemap.lua\nApp.lua\n"), "{toc}");
     let again = Lua
         .generate(&clean("wow-retail"), &mut NoInputs)
         .expect("generated");

@@ -12,6 +12,7 @@ use flick_ir::{AdapterArg, Binding, Foreign, ForeignMode, IrType, Lang, Program}
 
 use crate::emit::names::is_identifier;
 use crate::emit::sync_analysis::SyncAnalysis;
+use crate::emit::wow;
 use crate::exports;
 use crate::kernel::{self, Table};
 use crate::observations;
@@ -61,18 +62,20 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
             .collect(),
     };
     errors.extend(rules.selection());
+    if profile.is_wow()
+        && let Err(wow_errors) = wow::parse_wow_options(request)
+    {
+        errors.extend(wow_errors);
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
     let program = Program::from_cbor(&request.program)
         .map_err(|e| vec![refusal(e.to_string(), None, vec![])])?;
     let known = Known::of(&program.lang);
-    let sync = SyncAnalysis::analyze(&program, &rules.kernel);
     let secrets = SecretTypes::collect_and_validate(&program, &mut errors);
     check_inline_preambles(&program, &mut errors);
-    if let Err(export_errors) = exports::validate(&program, request) {
-        errors.extend(export_errors);
-    }
+    let mut facts = Vec::new();
     let reached = reach::walk(&program, request, &mut |fact, site| {
         if let Fact::Foreign {
             foreign, decl_span, ..
@@ -87,20 +90,30 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
                 &mut errors,
             );
         }
-        let Some(message) = rules.refuse(&fact, &sync) else {
-            return;
+        facts.push((fact, site));
+    });
+    let sync = SyncAnalysis::analyze_reached(&program, &rules.kernel, Some(&reached));
+    if let Err(export_errors) = exports::validate(&program, request, &sync) {
+        errors.extend(export_errors);
+    }
+    for (fact, site) in &facts {
+        let Some(message) = rules.refuse(fact, &sync) else {
+            continue;
         };
         if errors.iter().any(|d| d.message == message) {
-            return;
+            continue;
         }
         let span = Span {
             file: site.span.file.index(),
             start: site.span.start,
             end: site.span.end,
         };
-        let notes = site.via.map(|via| format!("reached through `{via}`"));
+        let notes = site
+            .via
+            .as_ref()
+            .map(|via| format!("reached through `{via}`"));
         errors.push(refusal(message, Some(span), notes.into_iter().collect()));
-    });
+    }
     observations::validate_intrinsic_uses(&program, &reached, &mut errors);
     secrets::check(&program, &reached, &secrets, &mut errors);
     if errors.is_empty() {
@@ -380,6 +393,11 @@ impl Rules<'_> {
         );
         if foreign.mode == ForeignMode::Async && !profile.suspension {
             return self.suspension(&what);
+        }
+        if profile.is_wow()
+            && let Some(msg) = wow::check_restricted_snippet_refusal(foreign, target)
+        {
+            return Some(msg);
         }
         match &foreign.binding {
             Binding::Inline(_) => None,

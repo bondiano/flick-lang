@@ -29,8 +29,12 @@ use super::artifacts::{
 use super::ast::{Block, Stmt, StmtKind};
 use super::lower::Lowering;
 use super::print::{self, Printed};
+use super::sync_analysis::SyncAnalysis;
+use super::wow::{self, SOURCEMAP_CHUNK};
 use super::{Refusal, Target, limits};
 use crate::exports;
+use crate::kernel;
+use crate::profiles;
 use crate::reach::{Blame, Reached};
 use crate::refusal;
 
@@ -255,9 +259,16 @@ pub(crate) fn build(
             .collect(),
         index,
     };
-    let valid_exports = exports::validate(program, request)?;
+    let sync = SyncAnalysis::analyze_reached(program, &kernel::table(), Some(reached));
+    let valid_exports = exports::validate(program, request, &sync)?;
+    let profile = profiles::find(&request.target.environment.platform);
+    let wow_opts = if profile.is_some_and(profiles::HostProfile::is_wow) {
+        Some(wow::parse_wow_options(request)?)
+    } else {
+        None
+    };
     let mut errors: Vec<Diagnostic> = Vec::new();
-    let mut lowering = Lowering::new(program, target, &plan.builtin);
+    let mut lowering = Lowering::with_sync(program, target, &plan.builtin, sync);
     let chunks: Vec<(String, Printed)> = (plan.modules(request).into_iter())
         .map(|m| chunk(&plan, m, &mut lowering, target, &mut errors))
         .collect();
@@ -271,8 +282,33 @@ pub(crate) fn build(
         return Err(errors);
     }
     let texts = read_texts(&chunks, request, inputs)?;
-    let mut artifacts = Vec::with_capacity(2 * chunks.len() + KERNEL_CHUNKS.len() + 5);
-    let mut paths = Vec::with_capacity(chunks.len() + KERNEL_CHUNKS.len() + 2);
+    Ok(package_artifacts(
+        chunks,
+        lang,
+        exports_chunk,
+        &texts,
+        request,
+        target,
+        profile,
+        wow_opts.as_ref(),
+        suites,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn package_artifacts(
+    chunks: Vec<(String, Printed)>,
+    lang: String,
+    exports_chunk: Option<String>,
+    texts: &BTreeMap<u32, String>,
+    request: &BuildRequest,
+    target: &Target<'_>,
+    profile: Option<&'static profiles::HostProfile>,
+    wow_opts: Option<&wow::WowAddonOptions>,
+    suites: Option<&[&str]>,
+) -> Vec<Artifact> {
+    let mut artifacts = Vec::with_capacity(2 * chunks.len() + KERNEL_CHUNKS.len() + 7);
+    let mut paths = Vec::with_capacity(chunks.len() + KERNEL_CHUNKS.len() + 3);
     for &(name, text) in KERNEL_CHUNKS {
         paths.push(kernel_path(name));
         artifacts.push(artifact(
@@ -283,8 +319,13 @@ pub(crate) fn build(
     }
     paths.push(kernel_path("lang"));
     artifacts.push(artifact(kernel_path("lang"), ArtifactKind::Source, lang));
+    if let Some(opts) = wow_opts {
+        let sm = wow::sourcemap_chunk(&chunks, request, &opts.addon_name);
+        paths.push(SOURCEMAP_CHUNK.into());
+        artifacts.push(artifact(SOURCEMAP_CHUNK.into(), ArtifactKind::Source, sm));
+    }
     for (path, printed) in &chunks {
-        let map = source_map(path, printed, request, &texts);
+        let map = source_map(path, printed, request, texts);
         artifacts.push(artifact(
             path.clone(),
             ArtifactKind::Source,
@@ -311,6 +352,10 @@ pub(crate) fn build(
         order
     });
     artifacts.push(artifact(CHUNKS.into(), ArtifactKind::Metadata, order));
+    if let (Some(opts), Some(prof)) = (wow_opts, profile) {
+        let toc = wow::toc_file(opts, prof, &paths);
+        artifacts.push(artifact(opts.toc_path(), ArtifactKind::Metadata, toc));
+    }
     if target.name == "lua/love" {
         let main = love_main(&paths);
         artifacts.push(artifact("main.lua".into(), ArtifactKind::Source, main));
@@ -328,5 +373,5 @@ pub(crate) fn build(
             test_entry(suites),
         ));
     }
-    Ok(artifacts)
+    artifacts
 }

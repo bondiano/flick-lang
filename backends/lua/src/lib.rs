@@ -65,6 +65,112 @@ fn option(
     }
 }
 
+fn multi_option(name: &str, help: &str) -> OptionDescriptor {
+    OptionDescriptor {
+        parameter: Parameter {
+            name: name.into(),
+            kind: ValueKind::Text,
+            multiple: true,
+            required: false,
+            help: help.into(),
+        },
+        default: None,
+        implicit_value: None,
+        choices: vec![],
+        verbs: vec![Verb::Build, Verb::Run, Verb::Dev, Verb::Test, Verb::Inspect],
+    }
+}
+
+fn lua_options() -> Vec<OptionDescriptor> {
+    vec![
+        option(
+            "dialect",
+            ValueKind::Text,
+            "lua51",
+            &["lua51", "luajit"],
+            "The Lua dialect: portable Lua 5.1 (`lua51`) or LuaJIT 2.1 (`luajit`).",
+        ),
+        option(
+            "jit",
+            ValueKind::Flag,
+            "false",
+            &[],
+            "Allow the LuaJIT `jit` library (needs `dialect = \"luajit\"`).",
+        ),
+        option(
+            "ffi",
+            ValueKind::Flag,
+            "false",
+            &[],
+            "Allow the LuaJIT FFI, which keeps Int64 and UInt64 exact (needs `dialect = \"luajit\"`).",
+        ),
+        // what the build is, as on the other targets: a Lua program
+        // is loaded by its host, so it has no launch to run
+        option(
+            "kind",
+            ValueKind::Text,
+            "library",
+            &["library"],
+            "Artifact kind: a host library (library), which World of Warcraft or LÖVE loads and calls.",
+        ),
+        option(
+            "addon-name",
+            ValueKind::Text,
+            "",
+            &[],
+            "WoW addon folder and `.toc` file stem (defaults to the entry module name on `lua/wow-*`).",
+        ),
+        option(
+            "addon-title",
+            ValueKind::Text,
+            "",
+            &[],
+            "WoW `.toc` `## Title:` header (defaults to `addon-name`).",
+        ),
+        option(
+            "addon-notes",
+            ValueKind::Text,
+            "",
+            &[],
+            "WoW `.toc` `## Notes:` header.",
+        ),
+        option(
+            "addon-author",
+            ValueKind::Text,
+            "",
+            &[],
+            "WoW `.toc` `## Author:` header.",
+        ),
+        option(
+            "addon-version",
+            ValueKind::Text,
+            "0.1.0",
+            &[],
+            "WoW `.toc` `## Version:` header.",
+        ),
+        multi_option(
+            "saved-variables",
+            "Account-wide WoW `## SavedVariables:` global table names.",
+        ),
+        multi_option(
+            "saved-variables-per-character",
+            "Character-scoped WoW `## SavedVariablesPerCharacter:` global table names.",
+        ),
+        multi_option(
+            "dependencies",
+            "Required WoW addon dependencies (`## Dependencies:`).",
+        ),
+        multi_option(
+            "optional-deps",
+            "Optional WoW addon dependencies (`## OptionalDeps:`).",
+        ),
+        multi_option(
+            "addon-assets",
+            "Static WoW addon asset paths (`.xml` files are appended to `.toc`; others are recorded in `## X-Flick-Assets:`).",
+        ),
+    ]
+}
+
 impl Backend for Lua {
     fn describe(&self) -> Descriptor {
         let range = |minimum: &str, maximum: &str| VersionRange {
@@ -120,38 +226,7 @@ impl Backend for Lua {
                 name: CHECK_TARGET_CAPABILITY.into(),
                 version: "0.1.0".into(),
             }],
-            options: vec![
-                option(
-                    "dialect",
-                    ValueKind::Text,
-                    "lua51",
-                    &["lua51", "luajit"],
-                    "The Lua dialect: portable Lua 5.1 (`lua51`) or LuaJIT 2.1 (`luajit`).",
-                ),
-                option(
-                    "jit",
-                    ValueKind::Flag,
-                    "false",
-                    &[],
-                    "Allow the LuaJIT `jit` library (needs `dialect = \"luajit\"`).",
-                ),
-                option(
-                    "ffi",
-                    ValueKind::Flag,
-                    "false",
-                    &[],
-                    "Allow the LuaJIT FFI, which keeps Int64 and UInt64 exact (needs `dialect = \"luajit\"`).",
-                ),
-                // what the build is, as on the other targets: a Lua program
-                // is loaded by its host, so it has no launch to run
-                option(
-                    "kind",
-                    ValueKind::Text,
-                    "library",
-                    &["library"],
-                    "Artifact kind: a host library (library), which World of Warcraft or LÖVE loads and calls.",
-                ),
-            ],
+            options: lua_options(),
             launch_runtimes: vec![],
             // the interpreters `flick test` runs a test build on
             host_tools: vec!["lua".into(), "luajit".into()],
@@ -351,3 +426,5 @@ mod tests;
 mod tests_abi;
 #[cfg(test)]
 mod tests_observations;
+#[cfg(test)]
+mod tests_wow;

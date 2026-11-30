@@ -110,6 +110,16 @@ impl<'p> Lowering<'p> {
         target: &Target<'p>,
         builtin: &'p BTreeSet<&'p str>,
     ) -> Lowering<'p> {
+        let sync = SyncAnalysis::analyze_reached(program, &kernel::table(), None);
+        Self::with_sync(program, target, builtin, sync)
+    }
+
+    pub(crate) fn with_sync(
+        program: &'p Program,
+        target: &Target<'p>,
+        builtin: &'p BTreeSet<&'p str>,
+        sync: SyncAnalysis,
+    ) -> Lowering<'p> {
         let mut items = BTreeMap::new();
         let mut constructors = BTreeMap::new();
         let mut types = BTreeMap::new();
@@ -151,7 +161,6 @@ impl<'p> Lowering<'p> {
             }
         }
         let kernel = kernel::table();
-        let sync = SyncAnalysis::analyze(program, &kernel);
         Lowering {
             program,
             target: target.name,
