@@ -180,7 +180,7 @@ impl<'p> PhraseWalker<'p, '_> {
 
     fn expr(&mut self, e: &'p Expr, blame: Option<&Blame>) {
         match &e.kind {
-            ExprKind::Await(_) => self.fact(Fact::Await, e.span, blame),
+            ExprKind::Await(inner) => self.fact(Fact::Await(inner), e.span, blame),
             ExprKind::Global { module, name, .. } => self.global(module, name, e.span, blame),
             ExprKind::Con(c) => self.constructor(&c.module, &c.name, e.span, blame),
             ExprKind::Method { dict, .. } => self.dict(dict, e.span, blame),
@@ -267,7 +267,7 @@ impl<'p> PhraseWalker<'p, '_> {
 impl SessionRules<'_> {
     fn refuse(&self, fact: &Fact<'_>) -> Option<String> {
         match fact {
-            Fact::Await => Some(
+            Fact::Await(_) => Some(
                 "asynchronous suspension (`await`) is not available in the Lua REPL session"
                     .to_owned(),
             ),

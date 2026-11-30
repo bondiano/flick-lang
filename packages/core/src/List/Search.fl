@@ -2,6 +2,8 @@
 /// relates elements to each other. The variants without `_with` use `Eq`.
 private module List.Search exposing (..)
 
+import List.Core
+
 /// The last element that satisfies `p`.
 find_last : (a -> Bool)^c -> List a -> Option a
 foreign pure find_last from "flick:Array" "findLast"
@@ -10,15 +12,36 @@ foreign pure find_last from "flick:Array" "findLast"
 
 /// The index of the last element that satisfies `p`.
 find_last_index : (a -> Bool)^c -> List a -> Option Int
-foreign pure find_last_index from "flick:Array" "findLastIndex"
-  arity 1
-  retention call
+let find_last_index p xs =
+  search : Int -> Option Int
+  let rec search i =
+    if i < 0 then
+      None
+    else
+      match List.Core.get i xs with
+      | Some x -> if p x then Some i else search (i - 1)
+      | None -> None
+  search (List.Core.length xs - 1)
+  @native "flick:Array" "findLastIndex" when js || go || vm
+    arity 1
+    retention call
 
 /// The first element that satisfies `p`, with its index.
 find_first_with_index : (a -> Bool)^c -> List a -> Option (a, Int)
-foreign pure find_first_with_index from "flick:Array" "findFirstWithIndex"
-  arity 1
-  retention call
+let find_first_with_index p xs =
+  let n = List.Core.length xs
+  search : Int -> Option (a, Int)
+  let rec search i =
+    if i >= n then
+      None
+    else
+      match List.Core.get i xs with
+      | Some x -> if p x then Some (x, i) else search (i + 1)
+      | None -> None
+  search 0
+  @native "flick:Array" "findFirstWithIndex" when js || go || vm
+    arity 1
+    retention call
 
 /// How many elements satisfy `p`.
 count_by : (a -> Bool)^c -> List a -> Int

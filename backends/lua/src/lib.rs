@@ -5,10 +5,12 @@
 
 mod check;
 mod emit;
+mod exports;
 mod kernel;
 mod profiles;
 mod reach;
 mod session;
+mod value_abi;
 
 use flick_backend::{
     Backend, BackendId, BuildRequest, BuildResult, CHECK_TARGET_CAPABILITY, Capability, Descriptor,
@@ -22,15 +24,20 @@ use profiles::PROFILES;
 #[derive(Default)]
 pub struct Lua;
 
-/// The diagnostic of the backend: `P012`, what a target cannot do.
-fn refusal(message: String, span: Option<Span>, notes: Vec<String>) -> Diagnostic {
+/// A backend error diagnostic with an explicit Flick diagnostic code.
+fn diagnostic(code: &str, message: String, span: Option<Span>, notes: Vec<String>) -> Diagnostic {
     Diagnostic {
-        code: "P012".into(),
+        code: code.into(),
         severity: Severity::Error,
         message,
         span,
         notes,
     }
+}
+
+/// The diagnostic of the backend: `P012`, what a target cannot do.
+fn refusal(message: String, span: Option<Span>, notes: Vec<String>) -> Diagnostic {
+    diagnostic("P012", message, span, notes)
 }
 
 fn option(
@@ -150,9 +157,9 @@ impl Backend for Lua {
             foreign_extension: None,
             foreign_suffixes: vec![],
             handled_services: vec![],
-            foreign_adapters: vec![],
+            foreign_adapters: value_abi::adapters(),
             type_form_attributes: vec![],
-            value_abi: None,
+            value_abi: Some(value_abi::table()),
         }
     }
 
@@ -331,3 +338,5 @@ mod guest {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_abi;

@@ -62,7 +62,7 @@ impl Lowering<'_> {
     }
 
     /// One arm, tried on its own: its tests, its names, its guard.
-    fn arm(&mut self, subject: &Name, arm: &Arm, dest: &Dest, span: Span) {
+    pub(super) fn arm(&mut self, subject: &Name, arm: &Arm, dest: &Dest, span: Span) {
         let mut checks = Vec::new();
         self.checks(
             &arm.pat,

@@ -13,6 +13,124 @@ local unpack = unpack
 -- well below the C stack Lua 5.1 lends a call.
 local CHUNK = 4096
 
+-- `Bytes.length`.
+function K.bytesLength(b)
+  return #b
+end
+
+-- `Bytes.get`: the byte at `i`, counting from 0, if any.
+function K.bytesGet(i, b)
+  if i >= 0 and i < #b then
+    return K.some(byte(b, i + 1))
+  end
+  return K.none
+end
+
+-- `Bytes.slice`: the bytes in `[start, stop)` when `0 <= start <= stop <= #b`.
+function K.bytesSlice(start, stop, b)
+  if start < 0 or start > stop or stop > #b then
+    return K.none
+  end
+  return K.some(sub(b, start + 1, stop))
+end
+
+-- `Bytes.equal_constant_time`: compares every byte when the lengths match.
+function K.bytesEqualConstantTime(a, b)
+  local n = #a
+  if n ~= #b then
+    return false
+  end
+  local diff = 0
+  for i = 1, n do
+    diff = K.bor(diff, K.bxor(byte(a, i), byte(b, i)))
+  end
+  return diff == 0
+end
+
+local B64_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+local B64_ENC, B64_DEC = {}, {}
+for i = 0, 63 do
+  local c = sub(B64_ALPHA, i + 1, i + 1)
+  B64_ENC[i] = c
+  B64_DEC[byte(c)] = i
+end
+
+-- `Bytes.encode_base64url`: URL-safe base64 without padding.
+function K.bytesEncodeBase64Url(b)
+  local out, n, k = {}, #b, 0
+  for i = 1, n, 3 do
+    local b1, b2, b3 = byte(b, i, i + 2)
+    k = k + 1
+    out[k] = B64_ENC[floor(b1 / 4)]
+    if b3 then
+      out[k + 1] = B64_ENC[(b1 % 4) * 16 + floor(b2 / 16)]
+      out[k + 2] = B64_ENC[(b2 % 16) * 4 + floor(b3 / 64)]
+      out[k + 3] = B64_ENC[b3 % 64]
+      k = k + 3
+    elseif b2 then
+      out[k + 1] = B64_ENC[(b1 % 4) * 16 + floor(b2 / 16)]
+      out[k + 2] = B64_ENC[(b2 % 16) * 4]
+      k = k + 2
+    else
+      out[k + 1] = B64_ENC[(b1 % 4) * 16]
+      k = k + 1
+    end
+  end
+  return concat(out)
+end
+
+-- `Bytes.decode_base64url`: URL-safe base64 with optional valid padding.
+function K.bytesDecodeBase64Url(text)
+  local len = #text
+  if len == 0 then
+    return K.some("")
+  end
+  local pad = 0
+  if byte(text, len) == 61 then
+    pad = 1
+    if len >= 2 and byte(text, len - 1) == 61 then
+      pad = 2
+    end
+  end
+  if pad > 0 then
+    if len % 4 ~= 0 then
+      return K.none
+    end
+  elseif len % 4 == 1 then
+    return K.none
+  end
+  local body = len - pad
+  local out, k = {}, 0
+  for i = 1, body - 3, 4 do
+    local v1 = B64_DEC[byte(text, i)]
+    local v2 = B64_DEC[byte(text, i + 1)]
+    local v3 = B64_DEC[byte(text, i + 2)]
+    local v4 = B64_DEC[byte(text, i + 3)]
+    if not (v1 and v2 and v3 and v4) then
+      return K.none
+    end
+    k = k + 1
+    out[k] = char(v1 * 4 + floor(v2 / 16), (v2 % 16) * 16 + floor(v3 / 4), (v3 % 4) * 64 + v4)
+  end
+  local rem = body % 4
+  if rem == 2 then
+    local v1, v2 = B64_DEC[byte(text, body - 1)], B64_DEC[byte(text, body)]
+    if not (v1 and v2) then
+      return K.none
+    end
+    out[k + 1] = char(v1 * 4 + floor(v2 / 16))
+  elseif rem == 3 then
+    local v1 = B64_DEC[byte(text, body - 2)]
+    local v2 = B64_DEC[byte(text, body - 1)]
+    local v3 = B64_DEC[byte(text, body)]
+    if not (v1 and v2 and v3) then
+      return K.none
+    end
+    out[k + 1] = char(v1 * 4 + floor(v2 / 16), (v2 % 16) * 16 + floor(v3 / 4))
+  end
+  return K.some(concat(out))
+end
+
 -- `Bytes.pack_list`: the bytes of a list of integers, or the index and value
 -- of the first outside `0..255`.
 function K.bytesFromList(xs)

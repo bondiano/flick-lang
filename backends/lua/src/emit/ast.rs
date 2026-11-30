@@ -61,6 +61,12 @@ pub enum ExprKind {
     /// an identifier.
     Index(Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Expr>, Results),
+    /// `receiver:method(args)`, evaluating `receiver` once and passing it as `self`.
+    Method(Box<Expr>, String, Vec<Expr>, Results),
+    /// An unadjusted call in tail position of an argument list (`K.pack(f(...))`).
+    Spread(Box<Expr>),
+    /// Inline Lua host expression (`from inline "…"`).
+    Raw(String),
     Function(Box<Function>),
     Table(Vec<Field>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
@@ -150,6 +156,8 @@ pub enum StmtKind {
     For(Name, Expr, Expr, Block),
     /// `for key, value in pairs(table) do … end`.
     Pairs(Name, Name, Expr, Block),
+    /// Inline Lua module preamble (`foreign module inline "…"`).
+    Raw(String),
 }
 
 /// Statements and what ends them.
@@ -168,6 +176,8 @@ pub struct Last {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LastKind {
     Return(Expr),
+    /// `return` with zero values (e.g. a `Unit`-returning host callback or export).
+    ReturnNone,
     Break,
 }
 

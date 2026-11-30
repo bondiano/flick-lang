@@ -1,16 +1,22 @@
 //! The rules of a Lua profile over a request: the environment names a
-//! profile, the dialect and capabilities are the host's, and what the
-//! program reaches exists there. Every refusal is `P012`.
+//! profile, the dialect and capabilities are the host's, foreign ABI pins
+//! match `flick.lua-ffi@0.1.0` (`F014`), Lua adapter words and `@export`
+//! declarations fit their signatures, and what the program reaches exists on
+//! the host. Target refusals are `P012`; inline syntax errors are `F011`.
 
 use std::collections::BTreeSet;
 
 use flick_backend::{BuildRequest, Diagnostic, ModuleRole, Span};
-use flick_ir::{Binding, Foreign, ForeignMode, Program};
+use flick_backend_support::Known;
+use flick_ir::{AdapterArg, Binding, Foreign, ForeignMode, IrType, Lang, Program};
 
+use crate::emit::names::is_identifier;
+use crate::emit::sync_analysis::SyncAnalysis;
+use crate::exports;
 use crate::kernel::{self, Table};
 use crate::profiles::{self, HostProfile, PROFILES};
 use crate::reach::{self, Fact, Reached};
-use crate::refusal;
+use crate::{diagnostic, refusal, value_abi};
 
 struct Rules<'a> {
     profile: &'static HostProfile,
@@ -22,22 +28,25 @@ struct Rules<'a> {
     builtin: BTreeSet<&'a str>,
 }
 
-/// Checks `request` against its profile; the program and what it reaches.
+/// Checks `request` against its profile, value-ABI pin, adapters, exports,
+/// and what the program reaches.
 pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Diagnostic>> {
+    let mut errors = check_foreign_abis(request);
     let platform = request.target.environment.platform.as_str();
     let Some(profile) = profiles::find(platform) else {
         let known: Vec<String> = PROFILES
             .iter()
             .map(|p| format!("`lua/{}`", p.platform))
             .collect();
-        return Err(vec![refusal(
+        errors.push(refusal(
             format!(
                 "the profile `lua/{platform}` is not available on the lua target; its profiles are {}",
                 known.join(", ")
             ),
             None,
             vec![],
-        )]);
+        ));
+        return Err(errors);
     };
     let rules = Rules {
         profile,
@@ -49,14 +58,23 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
             .map(|m| m.name.as_str())
             .collect(),
     };
-    let mut errors = rules.selection();
+    errors.extend(rules.selection());
     if !errors.is_empty() {
         return Err(errors);
     }
     let program = Program::from_cbor(&request.program)
         .map_err(|e| vec![refusal(e.to_string(), None, vec![])])?;
+    let known = Known::of(&program.lang);
+    let sync = SyncAnalysis::analyze(&program, &rules.kernel);
+    check_inline_preambles(&program, &mut errors);
+    if let Err(export_errors) = exports::validate(&program, request) {
+        errors.extend(export_errors);
+    }
     let reached = reach::walk(&program, request, &mut |fact, site| {
-        let Some(message) = rules.refuse(&fact) else {
+        if let Fact::Foreign { foreign, .. } = &fact {
+            check_foreign_details(foreign, &known, &mut errors);
+        }
+        let Some(message) = rules.refuse(&fact, &sync) else {
             return;
         };
         if errors.iter().any(|d| d.message == message) {
@@ -75,6 +93,182 @@ pub(crate) fn check(request: &BuildRequest) -> Result<(Program, Reached), Vec<Di
     }
     errors.sort_by_key(|d| d.span.as_ref().map(|s| (s.file, s.start, s.end)));
     Err(errors)
+}
+
+/// Checks that every foreign binding ABI pin in `request.foreign` matches
+/// `flick.lua-ffi@0.1.0`, diagnosing mismatches with `F014` before execution.
+fn check_foreign_abis(request: &BuildRequest) -> Vec<Diagnostic> {
+    let mut errors = Vec::new();
+    for binding in &request.foreign {
+        if (binding.abi.name.as_str(), binding.abi.version.as_str())
+            != (value_abi::ABI_NAME, value_abi::ABI_VERSION)
+        {
+            errors.push(diagnostic(
+                "F014",
+                format!(
+                    "foreign binding ABI mismatch for `{}` in `{}`: expected `{}@{}`, got `{}@{}`",
+                    binding.specifier,
+                    binding.module,
+                    value_abi::ABI_NAME,
+                    value_abi::ABI_VERSION,
+                    binding.abi.name,
+                    binding.abi.version
+                ),
+                None,
+                vec![],
+            ));
+        }
+    }
+    errors
+}
+
+fn wire_span(span: flick_ir::Span) -> Span {
+    Span {
+        file: span.file.index(),
+        start: span.start,
+        end: span.end,
+    }
+}
+
+fn check_inline_preambles(program: &Program, errors: &mut Vec<Diagnostic>) {
+    for module in &program.modules {
+        for preamble in &module.preambles {
+            if preamble.code.trim().is_empty() {
+                errors.push(diagnostic(
+                    "F011",
+                    format!(
+                        "empty `foreign module inline` Lua preamble in `{}`",
+                        module.name
+                    ),
+                    Some(wire_span(preamble.span)),
+                    vec![],
+                ));
+            }
+        }
+    }
+}
+
+/// Validates Lua-specific adapter words (`this`, `variadic`, `returns`) and
+/// inline code on a reached foreign binding at their exact source spans.
+fn check_foreign_details(foreign: &Foreign, known: &Known<'_>, errors: &mut Vec<Diagnostic>) {
+    if let Binding::Inline(inline) = &foreign.binding
+        && inline.code.trim().is_empty()
+    {
+        errors.push(diagnostic(
+            "F011",
+            format!("empty `from inline` Lua binding on `{}`", foreign.name),
+            Some(wire_span(inline.span)),
+            vec![],
+        ));
+    }
+    let ty_parts = foreign.ty.as_deref().map(|ty| ty.fun_stages());
+    for word in &foreign.adapter.words {
+        check_adapter_word(foreign, word, ty_parts.as_ref(), known, errors);
+    }
+}
+
+type FunStages<'a> = (Vec<(&'a flick_ir::TypeRef, flick_ir::Stage)>, &'a IrType);
+
+fn check_adapter_word(
+    foreign: &Foreign,
+    word: &flick_ir::BackendAdapter,
+    ty_parts: Option<&FunStages<'_>>,
+    known: &Known<'_>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let span = Some(wire_span(word.span));
+    let mut push_err = |msg: String| {
+        if !errors
+            .iter()
+            .any(|d| d.message == msg && d.span.as_ref() == span.as_ref())
+        {
+            errors.push(refusal(msg, span, vec![]));
+        }
+    };
+    match word.name.as_str() {
+        "this" => {
+            if foreign.arity == 0 {
+                push_err(
+                    "`this` requires at least one parameter for the Lua receiver (`self`)"
+                        .to_owned(),
+                );
+            }
+            if let Binding::Global { name } = &foreign.binding
+                && !is_identifier(name)
+            {
+                push_err(format!(
+                    "`this` on a global Lua binding takes a single method identifier, not `{name}`"
+                ));
+            }
+        }
+        "variadic" => {
+            if foreign.arity == 0 {
+                push_err("`variadic` requires at least one parameter (`List a`)".to_owned());
+            } else if let Some((params, _)) = ty_parts
+                && let Some((last, _)) = params.get(foreign.arity - 1)
+            {
+                let is_list = matches!(
+                    &***last,
+                    IrType::Named { module, name, args }
+                        if args.len() == 1 && known.is(Lang::List, module, name)
+                );
+                if !is_list {
+                    push_err(
+                        "`variadic` requires the last foreign parameter to have type `List a`"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+        "returns" => check_returns_word(foreign, word, ty_parts, known, &mut push_err),
+        _ => {}
+    }
+}
+
+fn check_returns_word(
+    foreign: &Foreign,
+    word: &flick_ir::BackendAdapter,
+    ty_parts: Option<&FunStages<'_>>,
+    known: &Known<'_>,
+    push_err: &mut impl FnMut(String),
+) {
+    let [AdapterArg::Word(kind)] = word.args.as_slice() else {
+        push_err("`returns` expects one of `multi`, `nil_err`, or `ok_err`".to_owned());
+        return;
+    };
+    if foreign.adapter.result.nullable {
+        push_err(format!(
+            "`returns {kind}` cannot be combined with `nullable`"
+        ));
+    }
+    match kind.as_str() {
+        "multi" => {
+            if let Some((_, result)) = ty_parts
+                && !matches!(&**result, IrType::Tuple(_))
+            {
+                push_err("`returns multi` requires a tuple return type `(a, b, …)`".to_owned());
+            }
+        }
+        "nil_err" | "ok_err" => {
+            if let Some((_, result)) = ty_parts {
+                let is_result = matches!(
+                    &**result,
+                    IrType::Named { module, name, args }
+                        if args.len() == 2 && known.is(Lang::Result, module, name)
+                );
+                if !is_result {
+                    push_err(format!(
+                        "`returns {kind}` requires a `Result e a` return type"
+                    ));
+                }
+            }
+        }
+        other => {
+            push_err(format!(
+                "unknown `returns` convention `{other}`; expected `multi`, `nil_err`, or `ok_err`"
+            ));
+        }
+    }
 }
 
 impl Rules<'_> {
@@ -125,9 +319,12 @@ impl Rules<'_> {
     }
 
     /// Why the profile cannot run a reached fact, if it cannot.
-    fn refuse(&self, fact: &Fact) -> Option<String> {
+    fn refuse(&self, fact: &Fact<'_>, sync: &SyncAnalysis) -> Option<String> {
         match fact {
-            Fact::Await => self.suspension("`await`"),
+            Fact::Await(inner) => sync
+                .may_suspend_await(inner)
+                .then(|| self.suspension("`await`"))
+                .flatten(),
             Fact::Foreign { module, foreign } => self.foreign(module, foreign),
         }
     }
@@ -196,6 +393,7 @@ impl Rules<'_> {
                     )
                 })
             }
+            Binding::Global { .. } if foreign.adapter.has_word("this") => None,
             Binding::Global { name } => {
                 let root = name.split('.').next().unwrap_or(name);
                 if let Some((_, tag)) = profile.needs.iter().find(|(r, _)| *r == root)

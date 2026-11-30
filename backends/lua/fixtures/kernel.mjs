@@ -1,7 +1,8 @@
 // Runs the kernel's conformance suite, the modules of tests/kernel that
 // tests/kernel/lua.txt lists and those of tests/language that
-// tests/language/lua.txt lists, with `flick test --target lua` on Lua 5.1.5
-// and on LuaJIT 2.1 with the JIT on and off. Each JSON report must be the
+// tests/language/lua.txt lists, with `flick test --target lua` in both
+// debug and release profiles on Lua 5.1.5 and on LuaJIT 2.1 with the JIT
+// on and off. Each JSON report must be the
 // report of the same modules on JS, whose expectations the suites write
 // from the contract, but for the effect tests JS runs: until the Lua
 // runtime exists, the Lua runner reports each of them skipped, with the
@@ -73,12 +74,12 @@ const suites = [
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-/** The JSON report of `modules` on `target` in `dir`. */
-function report(dir, modules, target, path) {
-  const args = ["test", "--target", target, "--seed", "1", "--reporter", "json", ...modules];
+/** The JSON report of `modules` on `target` in `dir` for `profile`. */
+function report(dir, modules, target, profile, path) {
+  const args = ["test", "--target", target, "--profile", profile, "--seed", "1", "--reporter", "json", ...modules];
   const result = run(flick, args, { cwd: dir, env: { ...env, PATH: path } });
   if (!result.stdout.startsWith("{")) {
-    throw new Error(`flick test --target ${target} wrote no report:\n${result.stderr}`);
+    throw new Error(`flick test --target ${target} --profile ${profile} wrote no report:\n${result.stderr}`);
   }
   return result.stdout;
 }
@@ -139,30 +140,32 @@ const hosts = [
   { name: "LuaJIT 2.1 -joff", tool: "luajit", run: luajit, flags: "-joff" },
 ];
 let failed = 0;
-for (const suite of suites) {
-  const expected = report(suite.dir, suite.modules, "js", process.env.PATH);
-  for (const host of hosts) {
-    const dir = join(out, `${suite.dir.split("/").pop()}-${host.name.replace(/[^A-Za-z0-9]+/g, "-")}`);
-    cpSync(suite.dir, dir, {
-      recursive: true,
-      filter: (path) => !path.includes(`${suite.dir}/.flick`) && !path.includes(`${suite.dir}/dist`),
-    });
-    const tool = `"flick/lua" = ["${host.tool}"]`;
-    const original = readFileSync(join(dir, "flick.toml"), "utf8");
-    const config = /"flick\/lua" = \[[^\]]*\]/.test(original)
-      ? original.replace(/"flick\/lua" = \[[^\]]*\]/, tool)
-      : original.replace("[tools]", `[tools]\n${tool}`);
-    writeFileSync(join(dir, "flick.toml"), config);
-    const bin = join(dir, ".bin");
-    mkdirSync(bin);
-    writeFileSync(join(bin, host.tool), `#!/bin/sh\nexec "${host.run}"${host.flags ? ` ${host.flags}` : ""} "$@"\n`);
-    chmodSync(join(bin, host.tool), 0o755);
-    const got = report(dir, suite.modules, "lua", `${bin}${delimiter}${process.env.PATH}`);
-    const { differences, effects } = compare(expected, got);
-    failed += differences.length > 0 ? 1 : 0;
-    const skipped = effects > 0 ? ` (${effects} effect test${effects === 1 ? "" : "s"} skipped)` : "";
-    console.log(`${differences.length > 0 ? "FAIL" : "pass"}  ${suite.modules.join(", ")} on ${host.name}${skipped}`);
-    for (const difference of differences) console.log(`  ${difference}`);
+for (const profile of ["debug", "release"]) {
+  for (const suite of suites) {
+    const expected = report(suite.dir, suite.modules, "js", profile, process.env.PATH);
+    for (const host of hosts) {
+      const dir = join(out, `${suite.dir.split("/").pop()}-${profile}-${host.name.replace(/[^A-Za-z0-9]+/g, "-")}`);
+      cpSync(suite.dir, dir, {
+        recursive: true,
+        filter: (path) => !path.includes(`${suite.dir}/.flick`) && !path.includes(`${suite.dir}/dist`),
+      });
+      const tool = `"flick/lua" = ["${host.tool}"]`;
+      const original = readFileSync(join(dir, "flick.toml"), "utf8");
+      const config = /"flick\/lua" = \[[^\]]*\]/.test(original)
+        ? original.replace(/"flick\/lua" = \[[^\]]*\]/, tool)
+        : original.replace("[tools]", `[tools]\n${tool}`);
+      writeFileSync(join(dir, "flick.toml"), config);
+      const bin = join(dir, ".bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, host.tool), `#!/bin/sh\nexec "${host.run}"${host.flags ? ` ${host.flags}` : ""} "$@"\n`);
+      chmodSync(join(bin, host.tool), 0o755);
+      const got = report(dir, suite.modules, "lua", profile, `${bin}${delimiter}${process.env.PATH}`);
+      const { differences, effects } = compare(expected, got);
+      failed += differences.length > 0 ? 1 : 0;
+      const skipped = effects > 0 ? ` (${effects} effect test${effects === 1 ? "" : "s"} skipped)` : "";
+      console.log(`${differences.length > 0 ? "FAIL" : "pass"}  [${profile}] ${suite.modules.join(", ")} on ${host.name}${skipped}`);
+      for (const difference of differences) console.log(`  ${difference}`);
+    }
   }
 }
 

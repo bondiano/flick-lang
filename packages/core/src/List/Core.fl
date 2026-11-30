@@ -3,9 +3,18 @@ private module List.Core exposing (..)
 
 /// `map` with each element's index.
 map_indexed : (Int -> a -> b)^c -> List a -> List b
-foreign pure map_indexed from "flick:rt" "listMapIndexed"
-  arity 2
-  retention call
+let map_indexed f xs =
+  match xs with
+  | [] -> []
+  | [first, ..._] ->
+    initialize (length xs) (fun i ->
+      match get i xs with
+      | Some x -> f i x
+      | None -> f i first
+    )
+  @native "flick:rt" "listMapIndexed" when js || go || vm
+    arity 2
+    retention call
 
 /// Runs a runtime function on each element in order, for what it does.
 each_effect : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
@@ -286,7 +295,15 @@ let picked n at xs =
 
 /// The elements from `start` up to `end`, as JS `slice`: it copies only them.
 slice : Int -> Int -> List a -> List a
-foreign pure slice from "flick:rt" "listSlice"
+let slice start end xs =
+  let n = length xs
+  let clamp k =
+    let j = if k < 0 then n + k else k
+    if j < 0 then 0 else if j > n then n else j
+  let lo = clamp start
+  let hi = clamp end
+  if lo >= hi then [] else picked (hi - lo) (fun i -> lo + i) xs
+  @native "flick:rt" "listSlice" when js || go || vm
 
 /// The pairs of the elements at each index of both, as long as the shorter.
 zip : List a -> List b -> List (a, b)

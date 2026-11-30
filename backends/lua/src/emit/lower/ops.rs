@@ -3,14 +3,16 @@
 //!
 //! - `and`, `or` and `not` on booleans, and `==` of values whose identity is
 //!   their equality, are Lua's own.
-//! - Integers are doubles holding integers, which compare exactly; integer
-//!   arithmetic wraps, divides and rounds as Lua's does not, so `Int`'s is
-//!   the kernel's (`K.add32`, …), and that of the other widths is refused.
+//! - Integers of at most 32 bits are doubles holding integers, which compare
+//!   exactly; integer arithmetic wraps, divides and raises as Lua's does not,
+//!   so `Int` and the other narrow widths call the kernel (`K.add32`,
+//!   `K.add_i8`, …), while `Int64`, `UInt64` and `BigInt` use the kernel's
+//!   24-bit limb tables (`K.big_*`, `K.add_i64`, …).
 //! - `+`, `-`, `*` and `/` of `Float`, and its negation and comparisons, are
 //!   IEEE 754 operations on doubles in both. `==` of `Float` holds of NaN and
 //!   NaN in Flick, so it is the kernel's, as is `==` of structured values;
-//!   `%` truncates and `**` has its own special cases, so those are refused,
-//!   as is all `Float32` arithmetic, which rounds to 32 bits.
+//!   `%` (`K.fmod`), `**` (`K.fpow`) and all `Float32` arithmetic (`K.add_f32`,
+//!   …) call the kernel so rounding and special cases match Flick's contract.
 //! - Strings are WTF-8, equal when their bytes are; `++` joins the halves of
 //!   a surrogate pair and the order goes by UTF-16 code units, so both are
 //!   the kernel's (`K.concat`, `K.compare_strings`), as is `++` of lists.

@@ -9,6 +9,7 @@ mod limits;
 mod lower;
 mod print;
 mod refuse;
+mod runtime;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -235,14 +236,30 @@ pub(super) fn program(items: Vec<Item>) -> Program {
         files: vec!["App.fl".into()],
         modules: vec![prelude, module("App", items)],
         lang: vec![
+            lang("bigint", Namespace::Type, "BigInt"),
             lang("bool", Namespace::Type, "Bool"),
+            lang("bytes", Namespace::Type, "Bytes"),
             lang("float", Namespace::Type, "Float"),
+            lang("float32", Namespace::Type, "Float32"),
+            lang("func_ref", Namespace::Type, "FuncRef"),
             lang("int", Namespace::Type, "Int"),
+            lang("int8", Namespace::Type, "Int8"),
+            lang("int16", Namespace::Type, "Int16"),
+            lang("int64", Namespace::Type, "Int64"),
+            lang("js_value", Namespace::Type, "JsValue"),
+            lang("list", Namespace::Type, "List"),
+            lang("never", Namespace::Type, "Never"),
             lang("none", Namespace::Constructor, "None"),
             lang("option", Namespace::Type, "Option"),
+            lang("result", Namespace::Type, "Result"),
             lang("some", Namespace::Constructor, "Some"),
             lang("string", Namespace::Type, "String"),
+            lang("uint8", Namespace::Type, "UInt8"),
+            lang("uint16", Namespace::Type, "UInt16"),
+            lang("uint32", Namespace::Type, "UInt32"),
+            lang("uint64", Namespace::Type, "UInt64"),
             lang("unit", Namespace::Type, "Unit"),
+            lang("unknown", Namespace::Type, "Unknown"),
         ],
     }
 }

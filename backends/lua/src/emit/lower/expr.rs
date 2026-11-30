@@ -1,11 +1,11 @@
 //! Expressions, statements and functions.
 
 use flick_backend_support::loops;
-use flick_ir::{Expr as IrExpr, ExprKind as Ir, Lit, Param, Pat, Span, Stage, Stmt as IrStmt};
+use flick_ir::{Expr as IrExpr, ExprKind as Ir, Lit, Param, Pat, Span, Stmt as IrStmt};
 
 use super::super::ast::{Block, Expr, ExprKind, Field, Function, LastKind, Stmt, StmtKind, UnOp};
 use super::super::names::Namer;
-use super::{Dest, Lowering, RUNTIME};
+use super::{Dest, Lowering};
 
 impl Lowering<'_> {
     pub(super) fn expr(&mut self, e: &IrExpr) -> Expr {
@@ -17,13 +17,14 @@ impl Lowering<'_> {
             Ir::Method { dict, name, .. } => self.dict(dict, span).field(name),
             Ir::Con(c) => self.constructor(c, span),
             Ir::Label(label) => Expr::str(label, span),
-            Ir::Dicts(inner, _) if matches!(inner.kind, Ir::Perform { .. }) => {
-                self.unsupported(span, "an effect operation", RUNTIME)
-            }
             Ir::Dicts(inner, dicts) => {
-                let f = self.expr(inner);
-                let dicts = dicts.iter().map(|d| self.dict(d, span)).collect();
-                f.call(dicts)
+                if let Ir::Perform { effect, op, stages } = &inner.kind {
+                    self.lower_perform(effect, op, stages, dicts, span)
+                } else {
+                    let f = self.expr(inner);
+                    let dicts = dicts.iter().map(|d| self.dict(d, span)).collect();
+                    f.call(dicts)
+                }
             }
             Ir::Abstract(shown, inner) => self.dictionaries_of(shown, inner, span),
             Ir::App { .. } => self.app(e),
@@ -80,19 +81,19 @@ impl Lowering<'_> {
                 span,
                 "malformed IR: a loop exit outside the loop it leaves".to_owned(),
             ),
-            Ir::Perform { .. }
-            | Ir::ServiceTag(_)
-            | Ir::Await(_)
-            | Ir::Task(_)
-            | Ir::Within(..)
-            | Ir::ReadOwnerEvidence
-            | Ir::WithOwnerEvidence(..)
-            | Ir::Handle(_)
-            | Ir::Lift(..) => self.unsupported(span, "this effectful expression", RUNTIME),
+            Ir::Perform { effect, op, stages } => self.lower_perform(effect, op, stages, &[], span),
+            Ir::ServiceTag(key) => Self::lower_service_tag(key, span),
+            Ir::Await(inner) => self.lower_await(inner, span),
+            Ir::Task(body) => self.lower_task(body, span),
+            Ir::Within(owner, body) => self.lower_within(owner, body, span),
+            Ir::ReadOwnerEvidence => Self::lower_read_owner_ev(span),
+            Ir::WithOwnerEvidence(ev, body) => self.lower_with_owner_ev(ev, body, span),
+            Ir::Handle(handler) => self.lower_handle(handler, span),
+            Ir::Lift(inner, lift) => self.lower_lift(inner, lift),
             Ir::Generate { .. } | Ir::Each { .. } | Ir::Yield(_) => self.unsupported(
                 span,
                 "a generator (`for` in a list or a sequence)",
-                "generators need the Lua runtime, which is not implemented",
+                "generators are not implemented on the Lua target yet",
             ),
         }
     }
@@ -212,9 +213,6 @@ impl Lowering<'_> {
 
     /// A curried function: one Lua function per stage, the body in the last.
     fn lambda(&mut self, params: &[Param], body: &IrExpr, span: Span) -> Expr {
-        if params.iter().any(|p| p.stage != Stage::Pure) {
-            return self.unsupported(span, "a function of a non-pure stage", RUNTIME);
-        }
         let mut heads = Vec::with_capacity(params.len());
         let mut patterns = Vec::new();
         for p in params {
@@ -262,17 +260,17 @@ impl Lowering<'_> {
         let Ir::App {
             func,
             arg,
-            stage,
             arg_first,
+            ..
         } = &e.kind
         else {
             unreachable!("an application")
         };
-        if *stage != Stage::Pure {
-            return self.unsupported(e.span, "a call of a non-pure stage", RUNTIME);
-        }
         if let Some(built) = self.constructed(e) {
             return built;
+        }
+        if let Some(called) = self.perform_application(e) {
+            return called;
         }
         if let Some(called) = self.host_application(e) {
             return called;

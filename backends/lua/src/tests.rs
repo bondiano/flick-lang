@@ -542,6 +542,7 @@ fn generation_writes_the_chunks_of_a_clean_check() {
         main.push_str(p);
         main.push_str("\"))(nil, ns)\n");
     }
+    main.push_str("return ns\n");
     assert_eq!(text(k + 3), main);
     // WoW loads the files its `.toc` lists: no `main.lua`
     let wow = Lua

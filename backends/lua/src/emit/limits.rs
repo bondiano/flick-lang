@@ -277,6 +277,7 @@ impl<'a> Counter<'a> {
                 ];
                 self.scoped(&names, block, span);
             }
+            StmtKind::Raw(_) => {}
         }
     }
 
@@ -323,6 +324,15 @@ impl<'a> Counter<'a> {
                     self.expr(arg);
                 }
             }
+            ExprKind::Method(receiver, method, args, _) => {
+                self.expr(receiver);
+                self.frame().strings.insert(method);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            ExprKind::Spread(inner) | ExprKind::Unary(_, inner) => self.expr(inner),
+            ExprKind::Raw(_) => {}
             ExprKind::Function(f) => {
                 self.frame().functions += 1;
                 let Function { params, body, span } = &**f;
@@ -344,7 +354,6 @@ impl<'a> Counter<'a> {
                 self.expr(l);
                 self.expr(r);
             }
-            ExprKind::Unary(_, inner) => self.expr(inner),
         }
     }
 
@@ -372,7 +381,8 @@ impl<'a> Counter<'a> {
             | ExprKind::Number(_)
             | ExprKind::Str(_)
             | ExprKind::Name(_)
-            | ExprKind::Function(_) => 1,
+            | ExprKind::Function(_)
+            | ExprKind::Raw(_) => 1,
             ExprKind::Index(object, key) => self.regs(object).max(1 + self.regs(key)),
             ExprKind::Call(callee, args, _) => {
                 let slots = self.dialect.call_slots;
@@ -382,6 +392,16 @@ impl<'a> Counter<'a> {
                 }
                 need
             }
+            ExprKind::Method(receiver, _, args, _) => {
+                let slots = self.dialect.call_slots;
+                // `recv:m(args)` puts `self` in the first argument slot.
+                let mut need = self.regs(receiver).max(slots + 1 + args.len());
+                for (i, arg) in args.iter().enumerate() {
+                    need = need.max(slots + 1 + i + self.regs(arg));
+                }
+                need
+            }
+            ExprKind::Spread(inner) | ExprKind::Unary(_, inner) => self.regs(inner),
             ExprKind::Table(fields) => {
                 let mut need = 1;
                 for (i, field) in fields.iter().enumerate() {
@@ -396,7 +416,6 @@ impl<'a> Counter<'a> {
             // the left operand is tested and its register reused by the right
             ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => self.regs(l).max(self.regs(r)),
             ExprKind::Binary(_, l, r) => self.regs(l).max(1 + self.regs(r)),
-            ExprKind::Unary(_, inner) => self.regs(inner),
         }
     }
 }

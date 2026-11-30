@@ -171,7 +171,7 @@ local function equals(a, b)
     end
   end
   for key in pairs(b) do
-    if a[key] == nil then
+    if (type(key) ~= "string" or sub(key, 1, 1) ~= "$") and a[key] == nil then
       return false
     end
   end

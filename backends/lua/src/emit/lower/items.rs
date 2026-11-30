@@ -51,13 +51,9 @@ impl Lowering<'_> {
                     self.unsupported(span, &what, why);
                 }
             },
-            ItemKind::Service { name, .. } => {
-                let what = format!("the service `{}.{name}`", self.module);
-                self.unsupported(
-                    span,
-                    &what,
-                    "services need the Lua runtime, which is not implemented",
-                );
+            ItemKind::Service { name, key } => {
+                let tag = Self::lower_service_tag(key, span);
+                self.define(name, tag, span);
             }
         }
     }

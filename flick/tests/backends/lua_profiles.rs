@@ -184,14 +184,20 @@ fn a_build_writes_a_chunk_per_module_and_a_rebuild_is_identical() {
     let loads: Vec<String> = (KERNEL.lines().chain(["App.lua"]))
         .map(|p| format!("assert(love.filesystem.load(\"{p}\"))(nil, ns)\n"))
         .collect();
-    assert_eq!(main, format!("local ns = {{}}\n{}", loads.concat()));
+    assert_eq!(
+        main,
+        format!("local ns = {{}}\n{}return ns\n", loads.concat())
+    );
 }
 
 /// The chunks of the Lua kernel, in the order they load.
 const KERNEL: &str = "_flick/lua-kernel/core.lua\n_flick/lua-kernel/strings.lua\n\
                       _flick/lua-kernel/lists.lua\n_flick/lua-kernel/bytes.lua\n\
                       _flick/lua-kernel/numbers.lua\n_flick/lua-kernel/bigint.lua\n\
-                      _flick/lua-kernel/widths.lua\n_flick/lua-kernel/lang.lua\n";
+                      _flick/lua-kernel/widths.lua\n_flick/lua-kernel/ffi.lua\n\
+                      _flick/lua-kernel/cause.lua\n_flick/lua-kernel/runtime.lua\n\
+                      _flick/lua-kernel/stdlib_rt.lua\n_flick/lua-kernel/sched.lua\n\
+                      _flick/lua-kernel/lang.lua\n";
 
 /// `wide` with `n` locals besides its parameter, all of them used.
 fn wide(n: usize) -> String {

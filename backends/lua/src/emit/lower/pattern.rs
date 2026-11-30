@@ -87,21 +87,31 @@ impl Lowering<'_> {
         match test {
             Test::Tag(c) => eq(p.field("_tag"), Expr::str(&self.tag_of(c), span)),
             Test::Class(c) => {
-                let class = match c.rep {
-                    Rep::Typeof(JsClass::Number) => "number",
-                    Rep::Typeof(JsClass::String) => "string",
-                    Rep::Typeof(JsClass::Boolean) => "boolean",
-                    Rep::Typeof(JsClass::Array) => "table",
-                    _ => {
-                        return self.unsupported(
+                let ty = Expr::name(&Name::new("type".to_owned()), span).call(vec![p.clone()]);
+                match c.rep {
+                    Rep::Typeof(JsClass::Number) => eq(ty, Expr::str("number", span)),
+                    Rep::Typeof(JsClass::String) => eq(ty, Expr::str("string", span)),
+                    Rep::Typeof(JsClass::Boolean) => eq(ty, Expr::str("boolean", span)),
+                    Rep::Typeof(JsClass::Bigint) => {
+                        let is_table = eq(ty, Expr::str("table", span));
+                        let has_sign = Expr::binary(
+                            BinOp::Ne,
+                            p.field("sign"),
+                            Expr::new(ExprKind::Nil, span),
                             span,
-                            "a big integer constructor of an untagged type",
-                            "the Lua kernel has no big integers",
                         );
+                        Expr::binary(BinOp::And, is_table, has_sign, span)
                     }
-                };
-                let ty = Expr::name(&Name::new("type".to_owned()), span).call(vec![p]);
-                eq(ty, Expr::str(class, span))
+                    Rep::Typeof(JsClass::Array) => {
+                        let is_table = eq(ty, Expr::str("table", span));
+                        let no_sign = eq(p.field("sign"), Expr::new(ExprKind::Nil, span));
+                        Expr::binary(BinOp::And, is_table, no_sign, span)
+                    }
+                    _ => self.refuse(
+                        span,
+                        "malformed IR: a class test of a non-typeof constructor".to_owned(),
+                    ),
+                }
             }
             Test::Enum(c) => match &c.rep {
                 Rep::Literal(literal) => {
