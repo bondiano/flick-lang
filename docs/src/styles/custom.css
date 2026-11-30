@@ -266,7 +266,12 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .flick-toc-list a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; }
 .flick-toc-list a[aria-current='true']:hover { color: var(--sl-color-accent-high); }
 .flick-toc-list a[aria-current='true']::before { content: ''; position: absolute; top: 0.1rem; bottom: 0.1rem; left: calc(-1 * var(--sl-sidebar-pad-x, 1rem) - var(--toc-indent)); width: 3px; background: var(--sl-color-accent); }
-.flick-mobile-toc { display: flex; gap: 1.2rem; position: fixed; top: var(--sl-nav-height); right: 0; left: 0; z-index: 15; background: var(--sl-color-bg); border-bottom: 1px solid var(--sl-color-hairline); height: var(--sl-mobile-toc-height); overflow: auto; align-items: center; padding: 0 1rem; }
+.flick-mobile-toc { display: flex; gap: 1.2rem; position: fixed; top: var(--sl-nav-height); right: 0; left: 0; z-index: 15; background: var(--sl-color-bg); border-bottom: 1px solid var(--sl-color-hairline); height: var(--sl-mobile-toc-height); overflow: auto hidden; scrollbar-width: none; align-items: center; padding: 0 1rem; }
+.flick-mobile-toc::-webkit-scrollbar { display: none; }
+/* The strip scrolls sideways without a scrollbar, which looked like the underline of an active tab;
+   the fade says more links follow (`toc.ts` sets `data-more`). */
+.flick-mobile-toc::after { content: ''; flex: none; align-self: stretch; position: sticky; right: -1rem; width: 3rem; margin-left: -3rem; margin-right: -1rem; pointer-events: none; }
+.flick-mobile-toc[data-more]::after { background: linear-gradient(to right, transparent, var(--sl-color-bg) 85%); }
 .flick-mobile-toc a { display: inline-flex; align-items: center; height: 100%; color: var(--sl-color-gray-2); text-decoration: none; font-size: 0.85rem; white-space: nowrap; }
 .flick-mobile-toc a:hover { color: var(--sl-color-accent-high); }
 .flick-mobile-toc a[aria-current='true'] { color: var(--sl-color-white); font-weight: 600; box-shadow: inset 0 -3px 0 var(--sl-color-accent); }
