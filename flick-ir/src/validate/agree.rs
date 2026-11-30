@@ -106,7 +106,7 @@ pub(super) fn unfold_opaque_alias(types: &TypeIndex<'_>, ty: &IrType) -> Option<
     Some(body.substitute(&subst, &mut interner))
 }
 
-fn record_field_pair<'a>(
+pub(super) fn record_field_pair<'a>(
     types: &TypeIndex<'_>,
     a: &'a IrType,
     b: &'a IrType,

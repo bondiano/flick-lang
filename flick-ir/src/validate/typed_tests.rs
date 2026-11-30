@@ -437,3 +437,4 @@ fn func_ref_agrees_only_with_the_function_it_refers_to() {
 }
 
 mod record_overlay;
+mod record_overlay_polymorphic;
