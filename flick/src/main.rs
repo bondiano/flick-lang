@@ -284,6 +284,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Expand(o) => report(commands::expand(&o, project), global),
         Commands::Doctor(o) => report(commands::doctor(&o, global), global),
         Commands::Inspect(o) => report(commands::inspect(&o, project), global),
+        Commands::InspectBatch(o) => report(commands::inspect_batch(&o), global),
         Commands::Lsp(_) => lsp::serve(),
         Commands::Repl(o) => commands::repl(&o, global),
         Commands::External(words) => external(&words, global),

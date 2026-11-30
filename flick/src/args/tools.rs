@@ -308,6 +308,13 @@ pub struct InspectArguments {
 }
 
 #[derive(Args)]
+pub struct InspectBatchArguments {
+    /// Target backends to emit output for.
+    #[arg(long = "target", required = true, value_name = "NAME")]
+    pub targets: Vec<String>,
+}
+
+#[derive(Args)]
 pub struct DoctorArguments {
     /// Target backend to inspect; by default the project's configured target.
     #[arg(long, value_name = "NAME")]

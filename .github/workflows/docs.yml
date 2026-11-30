@@ -10,13 +10,11 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - 'backends/go/**'
       - 'backends/lua/**'
       - 'benches/**'
       - 'flick-model/**'
       - 'formal/**'
       - 'fuzz/**'
-      - 'runtime-go/**'
   workflow_dispatch:
 
 permissions:

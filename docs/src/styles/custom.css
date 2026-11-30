@@ -288,6 +288,27 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .flick-code-copy { position: absolute; top: 0.2rem; right: 0.3rem; z-index: 2; }
 .flick-code-copy button { min-width: 40px; min-height: 40px; padding: 0.5rem; color: var(--sl-color-gray-3); background: var(--flick-editor-bg); }
 
+.flick-code-example { margin: 1rem 0; border: 1px solid var(--sl-color-hairline); background: var(--flick-editor-bg); max-width: 100%; min-width: 0; }
+.flick-code-example > .flick-code-bar-slot, .flick-code-example > .flick-code-panel { margin: 0; }
+.flick-code-panel[hidden] { display: none; }
+.flick-code-bar { display: flex; align-items: stretch; justify-content: space-between; gap: 0.5rem; min-height: 2.25rem; background: var(--flick-editor-top); border-bottom: 1px solid var(--sl-color-hairline); }
+.flick-code-tabs { display: flex; align-items: stretch; min-width: 0; }
+.flick-code-tab { display: inline-flex; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0 0.85rem; margin: 0; border: 0; border-right: 1px solid transparent; background: transparent; color: var(--sl-color-gray-3); font-family: var(--sl-font); font-size: 0.8125rem; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
+.flick-code-tab:hover { color: var(--sl-color-white); }
+.flick-code-tab.is-active, .flick-code-tab[aria-selected='true'] { background: var(--flick-editor-bg); color: var(--sl-color-white); border-right-color: var(--sl-color-hairline); box-shadow: inset 0 2px 0 var(--sl-color-accent), 0 1px 0 var(--flick-editor-bg); }
+.flick-code-tab + .flick-code-tab.is-active, .flick-code-tab + .flick-code-tab[aria-selected='true'] { border-left: 1px solid var(--sl-color-hairline); }
+.flick-code-actions { display: flex; align-items: center; gap: 0.125rem; padding-right: 0.35rem; margin-left: auto; }
+.flick-code-actions button { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; padding: 0; margin: 0; border: 0; background: transparent; color: var(--sl-color-gray-3); cursor: pointer; }
+.flick-code-actions button:hover { color: var(--sl-color-white); background: var(--sl-color-gray-6); }
+.flick-code-actions svg { width: 16px; height: 16px; }
+.flick-code-example .expressive-code { margin: 0; }
+.flick-code-example .expressive-code .frame { border: 0; box-shadow: none; }
+.flick-code-example .expressive-code pre { border: 0 !important; margin: 0; }
+.flick-compiled-pre { margin: 0; padding: 0.95rem 0; border: 0 !important; overflow-x: auto; max-width: 100%; background: var(--flick-editor-bg) !important; font-family: var(--sl-font-mono); font-size: 0.875rem; line-height: 1.6; tab-size: 2; font-variant-ligatures: none; }
+.flick-compiled-pre code { display: inline-block; min-width: 100%; box-sizing: border-box; padding: 0 1.35rem; background: transparent; font: inherit; color: var(--sl-color-white); white-space: pre; }
+.flick-compiled-pre span[style] { color: var(--shiki-light); font-weight: var(--shiki-light-font-weight, inherit); }
+:root[data-theme='dark'] .flick-compiled-pre span[style] { color: var(--shiki-dark); font-weight: var(--shiki-dark-font-weight, inherit); }
+
 /* Native dialog focus/escape behavior; search results and clipboard actions are Flick. */
 #flick-search-dialog { width: min(44rem, calc(100vw - 2rem)); max-height: min(75dvh, 44rem); margin: 12vh auto auto; padding: 0; color: var(--sl-color-text); background: var(--sl-color-bg); border: 2px solid var(--sl-color-white); }
 #flick-search-dialog::backdrop { background: #0e111666; }

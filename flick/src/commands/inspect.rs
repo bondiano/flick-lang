@@ -1,5 +1,7 @@
 //! `flick inspect` and `flick doc`: tools over the checked project.
 
+mod batch;
+pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
 mod doc_run;

@@ -45,6 +45,14 @@ impl FsHost {
         Self::without_backends_in(env::current_dir().unwrap_or_default())
     }
 
+    /// Rooted at an explicit working directory with backend loading enabled.
+    pub fn in_dir(cwd: PathBuf) -> Self {
+        FsHost {
+            cwd,
+            load_backends: true,
+        }
+    }
+
     /// Like [`FsHost::without_backends`], rooted at an explicit working directory.
     pub fn without_backends_in(cwd: PathBuf) -> Self {
         FsHost {
