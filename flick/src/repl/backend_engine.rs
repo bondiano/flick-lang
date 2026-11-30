@@ -3,25 +3,22 @@
 //! versioned framed CBOR stdio protocol.
 
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use flick_backend::session::protocol::{
-    EvalResult, HostMessage, PROTOCOL_VERSION, ValueShape, WireValue,
-};
+use flick_backend::session::protocol::{EvalResult, HostMessage, ValueShape, WireValue};
 use flick_backend::session::{
-    BackendSession, PhraseOutput, PhraseRequest, PriorPhrase, SessionCapability, SessionConfig,
-    emit_phrase, open_session,
+    BackendSession, PhraseOutput, PhraseRequest, PriorPhrase, SessionCapability, emit_phrase,
 };
-use flick_backend::{BackendPin, Environment, Failure, OptionValue, Profile};
+use flick_backend::{BackendPin, Environment, Failure, OptionValue};
 use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{PrintOptions, PrintableValue, Session};
 
-use super::backend_prepare::{
-    build_phrase_program, format_backend_diagnostics, session_for_backend,
-};
+use super::backend_prepare::{build_phrase_program, format_backend_diagnostics};
 use super::backend_replay::{CommitParams, ReplayState, format_fault_message, wire_limits_for};
 use super::backend_session::{
     EvalWaitOutcome, SessionRunner, TempSessionDir, wire_value_to_printable,
@@ -30,177 +27,48 @@ use super::backend_types::{
     PhraseExec, encode_interface_summary, typed_error_response, unhandled_effect_response,
 };
 use super::compare::history::CompareHistory;
-use super::engine::{EngineResponse, PhraseTiming};
-use super::output::{DEFAULT_MAX_VALUE_BYTES, format_repl_value};
+use super::engine::{EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags};
+use super::output::format_repl_value;
+use super::recovery::CommittedPhrase;
 use super::vm_errors;
 
 /// REPL engine that drives any backend exporting `flick:backend/session@0.1.0`.
+#[allow(clippy::struct_excessive_bools)]
 pub struct BackendReplEngine {
     pub(super) name: String,
-    backend: Arc<dyn BackendSession + Send + Sync>,
-    pin: BackendPin,
-    capability: SessionCapability,
-    options: Vec<OptionValue>,
+    pub(super) backend: Arc<dyn BackendSession + Send + Sync>,
+    pub(super) pin: BackendPin,
+    pub(super) capability: SessionCapability,
+    pub(super) environment: Environment,
+    pub(super) options: Vec<OptionValue>,
+    pub(super) interrupt_grace: Duration,
+    pub(super) project_root: Option<PathBuf>,
+    pub(super) can_respawn: bool,
     pub(super) session: Arc<Mutex<Session>>,
     pub(super) print_options: PrintOptions,
     pub(super) max_value_bytes: usize,
     pub(super) prior_phrases: Vec<PriorPhrase>,
-    emitted_builtins: BTreeSet<String>,
+    pub(super) emitted_builtins: BTreeSet<String>,
     pub(super) replay: ReplayState,
-    chunk_seq: u64,
-    session_dir: TempSessionDir,
+    pub(super) chunk_seq: u64,
+    pub(super) session_dir: TempSessionDir,
     pub(super) runner: Option<SessionRunner>,
-    verify_determinism: bool,
-    last_interrupt_finalized: Option<bool>,
+    pub(super) verify_determinism: bool,
+    pub(super) last_interrupt_finalized: Option<bool>,
     pub(super) last_killed_after_grace: bool,
-    last_elapsed_ms: Option<u64>,
+    pub(super) last_elapsed_ms: Option<u64>,
     pub(super) last_timing: Option<PhraseTiming>,
     pub(super) last_replay_notices: Vec<String>,
     pub(super) compare_history: CompareHistory,
     pub(super) last_printable: Option<PrintableValue>,
+    pub(super) ping_seq: u64,
+    pub(super) last_crash_cause: Option<String>,
+    pub(super) last_committed: Option<CommittedPhrase>,
+    pub(super) last_diagnostics: Vec<StructuredDiag>,
+    pub(super) suppressing_show: bool,
 }
 
 impl BackendReplEngine {
-    #[cfg(test)]
-    pub fn open(
-        name: impl Into<String>,
-        backend: Arc<dyn BackendSession + Send + Sync>,
-        pin: BackendPin,
-        environment: Environment,
-        options: Vec<OptionValue>,
-        print_options: PrintOptions,
-        interrupt_grace: Duration,
-    ) -> Result<Self, String> {
-        Self::open_with_project(
-            name,
-            backend,
-            pin,
-            environment,
-            options,
-            print_options,
-            interrupt_grace,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
-    pub fn open_with_project(
-        name: impl Into<String>,
-        backend: Arc<dyn BackendSession + Send + Sync>,
-        pin: BackendPin,
-        environment: Environment,
-        options: Vec<OptionValue>,
-        print_options: PrintOptions,
-        interrupt_grace: Duration,
-        project_root: Option<&Path>,
-    ) -> Result<Self, String> {
-        let name = name.into();
-        let config = SessionConfig {
-            backend: pin.clone(),
-            environment: environment.clone(),
-            tags: Vec::new(),
-            profile: Profile::Debug,
-            options: options.clone(),
-            toolchains: Vec::new(),
-            runtime_dependencies: Vec::new(),
-            protocol_version: PROTOCOL_VERSION,
-        };
-        let (capability, plan) = open_session(&*backend, &config).map_err(|e| e.to_string())?;
-        let session_dir = TempSessionDir::create(&name)?;
-        session_dir.write_artifacts(&plan.bootstrap)?;
-        let runner = SessionRunner::spawn(
-            &plan,
-            capability_label(capability),
-            session_dir.path(),
-            project_root,
-            PROTOCOL_VERSION,
-            interrupt_grace,
-        )?;
-        Ok(Self::from_parts(
-            name,
-            backend,
-            pin,
-            capability,
-            environment,
-            options,
-            print_options,
-            session_dir,
-            runner,
-        ))
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_with_runner(
-        name: impl Into<String>,
-        backend: Arc<dyn BackendSession + Send + Sync>,
-        pin: BackendPin,
-        environment: Environment,
-        options: Vec<OptionValue>,
-        print_options: PrintOptions,
-        session_dir: TempSessionDir,
-        runner: SessionRunner,
-    ) -> Result<Self, String> {
-        let capability = backend.session_capability();
-        if capability == SessionCapability::None {
-            return Err(format!(
-                "backend `{}` does not support interactive REPL sessions (session capability: none)",
-                pin.identity.id
-            ));
-        }
-        Ok(Self::from_parts(
-            name.into(),
-            backend,
-            pin,
-            capability,
-            environment,
-            options,
-            print_options,
-            session_dir,
-            runner,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn from_parts(
-        name: String,
-        backend: Arc<dyn BackendSession + Send + Sync>,
-        pin: BackendPin,
-        capability: SessionCapability,
-        environment: Environment,
-        options: Vec<OptionValue>,
-        print_options: PrintOptions,
-        session_dir: TempSessionDir,
-        runner: SessionRunner,
-    ) -> Self {
-        let session = session_for_backend(&backend.describe(), environment, &options);
-        Self {
-            name,
-            backend,
-            pin,
-            capability,
-            options,
-            session: Arc::new(Mutex::new(session)),
-            print_options,
-            max_value_bytes: DEFAULT_MAX_VALUE_BYTES,
-            prior_phrases: Vec::new(),
-            emitted_builtins: BTreeSet::new(),
-            replay: ReplayState::default(),
-            chunk_seq: 0,
-            session_dir,
-            runner: Some(runner),
-            verify_determinism: true,
-            last_interrupt_finalized: None,
-            last_killed_after_grace: false,
-            last_elapsed_ms: None,
-            last_timing: None,
-            last_replay_notices: Vec::new(),
-            compare_history: CompareHistory::default(),
-            last_printable: None,
-        }
-    }
-
     pub fn capability(&self) -> SessionCapability {
         self.capability
     }
@@ -242,7 +110,8 @@ impl BackendReplEngine {
         runner.ping(seq)
     }
 
-    pub(super) fn diag_error(&self, diagnostics: &[Diagnostic]) -> EngineResponse {
+    pub(super) fn diag_error(&mut self, diagnostics: &[Diagnostic]) -> EngineResponse {
+        self.last_diagnostics = extract_structured_diags(diagnostics);
         let session = self.session_lock();
         EngineResponse::Error {
             stdout: String::new(),
@@ -257,6 +126,9 @@ impl BackendReplEngine {
         self.last_timing = None;
         self.last_replay_notices.clear();
         self.last_printable = None;
+        self.last_crash_cause = None;
+        self.last_committed = None;
+        self.last_diagnostics.clear();
         if self.runner.as_ref().is_none_or(|r| !r.is_alive()) {
             let message = if was_killed {
                 "session runner was terminated after failing to respond to interrupt; \
@@ -295,8 +167,10 @@ impl BackendReplEngine {
         output: &PhraseOutput,
         commit: PriorPhrase,
     ) {
+        if self.suppressing_show {
+            return;
+        }
         let printable_for_history = cached_value.clone().map(wire_value_to_printable);
-        self.record_compare_commit(exec, printable_for_history);
         if is_replay {
             self.replay.commit_phrase(
                 CommitParams {
@@ -319,6 +193,7 @@ impl BackendReplEngine {
         } else {
             self.prior_phrases.push(commit);
         }
+        self.record_compare_commit(exec, printable_for_history);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -356,6 +231,7 @@ impl BackendReplEngine {
                     &self.emitted_builtins
                 },
                 &extra_own,
+                session.lost_only_modules(),
             )
         };
         let own_modules = if is_replay {
@@ -415,18 +291,24 @@ impl BackendReplEngine {
             return self.rollback_error("session runner unavailable".to_owned());
         };
         if let Err(err) = runner.load(phrase_id, &exec.module, &output.entry_artifact) {
+            self.record_runner_crash_if_dead(&err);
             return self.rollback_error(err);
         }
 
         let eval_limits = wire_limits_for(is_replay, exec.kind, self.print_options.limits);
         let expected_shape = exec.expected_type.as_ref().and_then(|t| t.shape.clone());
         let eval_entry = output.entry_symbol.clone().or_else(|| exec.entry.clone());
+        let show_entry = if self.suppressing_show {
+            None
+        } else {
+            exec.show_entry.clone()
+        };
         let eval_msg = HostMessage::Eval {
             phrase_id,
             module: exec.module.clone(),
             entry: eval_entry.clone(),
             is_task: exec.is_task,
-            show_entry: exec.show_entry.clone(),
+            show_entry,
             expected_type: exec.expected_type.clone(),
             limits: Some(eval_limits),
             action: exec.action.clone(),
@@ -531,7 +413,10 @@ impl BackendReplEngine {
                 }
                 EngineResponse::Interrupted { stdout }
             }
-            EvalWaitOutcome::ProtocolError(message) => self.rollback_error(message),
+            EvalWaitOutcome::ProtocolError(message) => {
+                self.record_runner_crash_if_dead(&message);
+                self.rollback_error(message)
+            }
         }
     }
 }

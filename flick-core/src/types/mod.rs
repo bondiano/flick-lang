@@ -145,6 +145,7 @@ pub use classes::{Dict, Match, STRUCTURAL, match_type, which};
 pub use comprehension::{comprehension, for_parts};
 pub use contracts::ContractInfo;
 pub use convert::is_type;
+pub(crate) use display::show_signature_external_qualified;
 pub use display::{show_signature, show_type};
 pub use do_notation::{bind_key, guard_key};
 pub use elem::{Atom, Elem};

@@ -107,6 +107,26 @@ pub struct ReplArguments {
     /// Watch project and loaded `.fl` files and hot-swap compatible edits automatically.
     #[arg(long)]
     pub watch: bool,
+
+    /// Serve this REPL session over JSON-RPC (`stdio`, `<socket-path>`, `tcp`, or default project socket).
+    #[arg(
+        long = "listen",
+        value_name = "TARGET",
+        num_args = 0..=1,
+        default_missing_value = "auto",
+        conflicts_with = "connect"
+    )]
+    pub listen: Option<String>,
+
+    /// Attach to a running `flick repl --listen` server (`<socket-path>`, `tcp`, or default project socket).
+    #[arg(
+        long = "connect",
+        value_name = "TARGET",
+        num_args = 0..=1,
+        default_missing_value = "auto",
+        conflicts_with = "listen"
+    )]
+    pub connect: Option<String>,
 }
 
 #[derive(Args)]

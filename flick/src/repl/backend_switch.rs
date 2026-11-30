@@ -1,53 +1,57 @@
-//! `:backend <name>` switching engine and CLI backend component resolver.
+//! `:backend <name>` switching, `:restart`, `:rerun <N>`, and automatic
+//! crash/interrupt recovery host engine (`#1016`).
 
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
+use flick_core::repl::PrintOptions;
 
+pub use super::backend_catalog::resolve_cli_backend;
 use super::backend_engine::{BackendReplEngine, capability_label};
-use super::compare::{CompareConfig, ComparePlan, run_compare};
-use super::config::{RedefMode, ReplayEffectsPolicy};
-use super::engine::{
-    CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    ReplEngine, WatchReloadHandle,
-};
+use super::config::ReplayEffectsPolicy;
+use super::engine::{CompletionHandle, EngineResponse, ReplEngine, WatchReloadHandle};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
-use super::view::{CodeViewKind, CodeViewOptions};
+use super::recovery::{SessionLog, restore_session};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
 #[cfg(feature = "vm")]
 use super::vm_project::ProjectContext;
 #[cfg(feature = "vm")]
 use super::worker::SessionWorker;
+#[cfg(feature = "vm")]
+use crate::toolchain;
 
 /// Callback that opens a [`BackendReplEngine`] by user-facing backend name.
 pub type BackendResolver =
-    Box<dyn FnMut(&str, PrintOptions) -> Result<Box<BackendReplEngine>, String>>;
+    Box<dyn FnMut(&str, PrintOptions) -> Result<Box<BackendReplEngine>, String> + Send>;
 
 #[cfg(feature = "vm")]
-type VmWorker = SessionWorker<VmReplEngine, Box<dyn Fn() -> VmReplEngine + Send + Sync>>;
+pub(super) type VmWorker = SessionWorker<VmReplEngine, Box<dyn Fn() -> VmReplEngine + Send + Sync>>;
 
-enum ActiveEngine {
+pub(super) enum ActiveEngine {
     #[cfg(feature = "vm")]
     Vm(Box<VmWorker>),
     Backend(Box<BackendReplEngine>),
 }
 
-/// REPL host engine that delegates to the active engine and supports `:backend <name>`.
+/// REPL host engine that delegates to the active engine, maintains the
+/// canonical session phrase log, and applies one unified 3-step restore policy
+/// across `:backend <name>`, `:restart`, and automatic crash/interrupt recovery.
 pub struct SwitchingReplEngine {
-    active: ActiveEngine,
-    print_options: PrintOptions,
-    max_value_bytes: usize,
-    timeout: Option<Duration>,
-    replay_effects: ReplayEffectsPolicy,
-    resolver: BackendResolver,
-    completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
-    watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
+    pub(super) active: ActiveEngine,
+    pub(super) active_name: String,
+    pub(super) print_options: PrintOptions,
+    pub(super) max_value_bytes: usize,
+    pub(super) timeout: Option<Duration>,
+    pub(super) replay_effects: ReplayEffectsPolicy,
+    pub(super) resolver: BackendResolver,
+    pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
+    pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
     #[cfg(feature = "vm")]
     project_context: Option<ProjectContext>,
+    pub(super) log: SessionLog,
+    pub(super) combined_notices: Vec<String>,
+    pub(super) last_interrupt_note: Option<String>,
 }
 
 impl SwitchingReplEngine {
@@ -82,6 +86,7 @@ impl SwitchingReplEngine {
         let watch_handle = worker.watch_reload_handle();
         Self {
             active: ActiveEngine::Vm(Box::new(worker)),
+            active_name: "vm".to_owned(),
             print_options,
             max_value_bytes,
             timeout: None,
@@ -90,6 +95,9 @@ impl SwitchingReplEngine {
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
             project_context,
+            log: SessionLog::default(),
+            combined_notices: Vec::new(),
+            last_interrupt_note: None,
         }
     }
 
@@ -99,11 +107,13 @@ impl SwitchingReplEngine {
         resolver: BackendResolver,
     ) -> Self {
         let max_value_bytes = DEFAULT_MAX_VALUE_BYTES;
+        let active_name = engine.backend_name().to_owned();
         engine.set_print_options(print_options);
         engine.set_max_value_bytes(max_value_bytes);
         let handle = engine.completion_handle();
         Self {
             active: ActiveEngine::Backend(engine),
+            active_name,
             print_options,
             max_value_bytes,
             timeout: None,
@@ -113,14 +123,15 @@ impl SwitchingReplEngine {
             watch_slot: Arc::new(Mutex::new(None)),
             #[cfg(feature = "vm")]
             project_context: None,
+            log: SessionLog::default(),
+            combined_notices: Vec::new(),
+            last_interrupt_note: None,
         }
     }
 
-    fn update_handles(
-        &self,
-        completion: Option<CompletionHandle>,
-        watch: Option<WatchReloadHandle>,
-    ) {
+    pub(super) fn sync_handles(&self) {
+        let completion = self.active_ref().completion_handle();
+        let watch = self.active_ref().watch_reload_handle();
         if let Ok(mut slot) = self.completion_slot.lock() {
             *slot = completion;
         }
@@ -129,7 +140,16 @@ impl SwitchingReplEngine {
         }
     }
 
-    fn active_mut(&mut self) -> &mut dyn ReplEngine {
+    #[cfg(test)]
+    pub fn active_child_pid(&self) -> Option<u32> {
+        match &self.active {
+            ActiveEngine::Backend(backend) => backend.child_pid(),
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(_) => None,
+        }
+    }
+
+    pub(super) fn active_mut(&mut self) -> &mut dyn ReplEngine {
         match &mut self.active {
             #[cfg(feature = "vm")]
             ActiveEngine::Vm(vm) => vm.as_mut(),
@@ -137,12 +157,166 @@ impl SwitchingReplEngine {
         }
     }
 
-    fn active_ref(&self) -> &dyn ReplEngine {
+    pub(super) fn active_ref(&self) -> &dyn ReplEngine {
         match &self.active {
             #[cfg(feature = "vm")]
             ActiveEngine::Vm(vm) => vm.as_ref(),
             ActiveEngine::Backend(backend) => backend.as_ref(),
         }
+    }
+
+    pub(super) fn active_mode_and_version(&self) -> (&str, &str) {
+        match &self.active {
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(_) => ("live", toolchain::COMPILER),
+            ActiveEngine::Backend(backend) => {
+                (capability_label(backend.capability()), backend.version())
+            }
+        }
+    }
+
+    pub(super) fn open_and_restore(
+        &mut self,
+        name: &str,
+        verb: &str,
+        reuse_loaded: bool,
+    ) -> Result<(ActiveEngine, String, Vec<String>), String> {
+        if name == "vm" {
+            #[cfg(feature = "vm")]
+            {
+                let mut worker = spawn_vm_worker(
+                    self.print_options,
+                    self.max_value_bytes,
+                    self.timeout,
+                    self.project_context.clone(),
+                );
+                let report = restore_session(&mut worker, &self.log);
+                worker.sync_journal(self.log.clone());
+                let summary = report.format_summary(&format!("{verb} vm"));
+                return Ok((ActiveEngine::Vm(Box::new(worker)), summary, report.warnings));
+            }
+            #[cfg(not(feature = "vm"))]
+            {
+                return Err("this compiler was built without VM support".to_owned());
+            }
+        }
+        let respawned = if reuse_loaded && self.active_name == name {
+            match &self.active {
+                ActiveEngine::Backend(backend) => backend.try_respawn_fresh(self.print_options),
+                #[cfg(feature = "vm")]
+                ActiveEngine::Vm(_) => None,
+            }
+        } else {
+            None
+        };
+        let mut engine = match respawned {
+            Some(res) => res?,
+            None => (self.resolver)(name, self.print_options)?,
+        };
+        let cap = capability_label(engine.capability());
+        engine.set_print_options(self.print_options);
+        engine.set_max_value_bytes(self.max_value_bytes);
+        engine.set_timeout(self.timeout);
+        engine.set_replay_effects(self.replay_effects);
+        let report = restore_session(engine.as_mut(), &self.log);
+        let summary = report.format_summary(&format!("{verb} {name} ({cap})"));
+        Ok((ActiveEngine::Backend(engine), summary, report.warnings))
+    }
+
+    fn preflight_crash_recovery(&mut self) -> Vec<String> {
+        let cause = match &mut self.active {
+            ActiveEngine::Backend(backend) => backend.check_crash(),
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(_) => None,
+        };
+        let Some(cause) = cause else {
+            return Vec::new();
+        };
+        self.recover_active_after_crash(&cause)
+    }
+
+    fn recover_active_after_crash(&mut self, cause: &str) -> Vec<String> {
+        let name = self.active_name.clone();
+        let _ = self.active_mut().shutdown();
+        match self.open_and_restore(&name, "restarted", true) {
+            Ok((fresh, summary, mut warnings)) => {
+                self.active = fresh;
+                self.sync_handles();
+                let mut notices = Vec::with_capacity(1 + warnings.len());
+                notices.push(format!("backend `{name}` crashed ({cause}); {summary}"));
+                notices.append(&mut warnings);
+                notices
+            }
+            Err(err) => vec![format!(
+                "backend `{name}` crashed ({cause}); automatic restart failed: {err}"
+            )],
+        }
+    }
+
+    pub(super) fn run_tracked(
+        &mut self,
+        op: impl FnOnce(&mut dyn ReplEngine) -> EngineResponse,
+    ) -> EngineResponse {
+        self.combined_notices.clear();
+        self.last_interrupt_note = None;
+
+        let mut notices = self.preflight_crash_recovery();
+        let response = op(self.active_mut());
+
+        let (killed_after_grace, crash_cause) = match &mut self.active {
+            ActiveEngine::Backend(backend) => {
+                (backend.was_killed_after_grace(), backend.take_crash_cause())
+            }
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(_) => (false, None),
+        };
+
+        if killed_after_grace {
+            let name = self.active_name.clone();
+            let _ = self.active_mut().shutdown();
+            match self.open_and_restore(&name, "restarted", true) {
+                Ok((fresh, summary, mut warnings)) => {
+                    self.active = fresh;
+                    self.sync_handles();
+                    self.last_interrupt_note = Some(format!(
+                        "session runner terminated after grace period; {summary}"
+                    ));
+                    notices.append(&mut warnings);
+                }
+                Err(err) => {
+                    self.last_interrupt_note = Some(format!(
+                        "session runner terminated after grace period; restart failed: {err}"
+                    ));
+                }
+            }
+            self.combined_notices = notices;
+            return response;
+        }
+
+        if let Some(cause) = crash_cause {
+            let stdout = match response {
+                EngineResponse::Error { stdout, .. }
+                | EngineResponse::Output { stdout, .. }
+                | EngineResponse::TypedError { stdout, .. }
+                | EngineResponse::UnhandledEffect { stdout, .. }
+                | EngineResponse::Interrupted { stdout } => stdout,
+            };
+            let rec = self.recover_active_after_crash(&cause);
+            self.combined_notices = notices;
+            return EngineResponse::Error {
+                stdout,
+                message: rec.join("\n"),
+            };
+        }
+
+        notices.extend(self.active_ref().replay_notices().iter().cloned());
+        self.combined_notices = notices;
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(committed) = self.active_mut().take_last_committed_phrase()
+        {
+            self.log.record(committed);
+        }
+        response
     }
 }
 
@@ -161,320 +335,4 @@ fn spawn_vm_worker(
     let mut worker = SessionWorker::new(factory, print_options, max_value_bytes);
     worker.set_timeout(timeout);
     worker
-}
-
-impl ReplEngine for SwitchingReplEngine {
-    fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.active_mut().eval(input, interrupt)
-    }
-
-    fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.active_mut().handle(expr, interrupt)
-    }
-
-    fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.active_mut().provide(expr, interrupt)
-    }
-
-    fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
-        self.active_mut().spawn_bg(expr)
-    }
-
-    fn list_jobs(&self) -> Vec<String> {
-        self.active_ref().list_jobs()
-    }
-
-    fn kill_job(&mut self, id: u64) -> EngineResponse {
-        self.active_mut().kill_job(id)
-    }
-
-    fn type_of(&mut self, expr: &str) -> EngineResponse {
-        self.active_mut().type_of(expr)
-    }
-
-    fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        self.active_mut().kind_of(ty)
-    }
-
-    fn info_of(&mut self, name: &str) -> EngineResponse {
-        self.active_mut().info_of(name)
-    }
-
-    fn browse(&mut self, module: &str) -> EngineResponse {
-        self.active_mut().browse(module)
-    }
-
-    fn doc_of(&mut self, name: &str) -> EngineResponse {
-        self.active_mut().doc_of(name)
-    }
-
-    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
-        self.active_mut().search(query, limit)
-    }
-
-    fn code_view(
-        &mut self,
-        kind: CodeViewKind,
-        expr: &str,
-        options: CodeViewOptions,
-    ) -> EngineResponse {
-        self.active_mut().code_view(kind, expr, options)
-    }
-
-    fn prepare_fix(&self) -> FixPreview {
-        self.active_ref().prepare_fix()
-    }
-
-    fn set_print_options(&mut self, options: PrintOptions) {
-        self.print_options = options;
-        self.active_mut().set_print_options(options);
-    }
-
-    fn set_max_value_bytes(&mut self, max_bytes: usize) {
-        self.max_value_bytes = max_bytes;
-        self.active_mut().set_max_value_bytes(max_bytes);
-    }
-
-    fn set_timeout(&mut self, timeout: Option<Duration>) {
-        self.timeout = timeout;
-        self.active_mut().set_timeout(timeout);
-    }
-
-    fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
-        self.replay_effects = policy;
-        self.active_mut().set_replay_effects(policy);
-    }
-
-    fn set_redef_mode(&mut self, mode: RedefMode) {
-        self.active_mut().set_redef_mode(mode);
-    }
-
-    fn redef_mode(&self) -> RedefMode {
-        self.active_ref().redef_mode()
-    }
-
-    fn replay_notices(&self) -> &[String] {
-        self.active_ref().replay_notices()
-    }
-
-    fn last_timing(&self) -> Option<PhraseTiming> {
-        self.active_ref().last_timing()
-    }
-
-    fn backend_name(&self) -> &str {
-        self.active_ref().backend_name()
-    }
-
-    fn interrupt_note(&self) -> Option<&str> {
-        self.active_ref().interrupt_note()
-    }
-
-    fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
-        self.active_mut().prepare_compare(expr)
-    }
-
-    fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        let config = CompareConfig {
-            print_options: self.print_options,
-            max_value_bytes: self.max_value_bytes,
-            timeout: self.timeout,
-        };
-        let active: &mut dyn ReplEngine = match &mut self.active {
-            #[cfg(feature = "vm")]
-            ActiveEngine::Vm(vm) => vm.as_mut(),
-            ActiveEngine::Backend(backend) => backend.as_mut(),
-        };
-        run_compare(active, &mut self.resolver, args, &config, &interrupt)
-    }
-
-    fn switch_backend(&mut self, name: &str) -> EngineResponse {
-        let name = name.trim();
-        if name == "vm" {
-            #[cfg(feature = "vm")]
-            {
-                let _ = self.active_mut().shutdown();
-                let worker = spawn_vm_worker(
-                    self.print_options,
-                    self.max_value_bytes,
-                    self.timeout,
-                    self.project_context.clone(),
-                );
-                let handle = worker.completion_handle();
-                let watch = worker.watch_reload_handle();
-                self.active = ActiveEngine::Vm(Box::new(worker));
-                self.update_handles(handle, watch);
-                return EngineResponse::Output {
-                    stdout: String::new(),
-                    result: Some("switched backend to vm".to_owned()),
-                };
-            }
-            #[cfg(not(feature = "vm"))]
-            {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: "this compiler was built without VM support".to_owned(),
-                };
-            }
-        }
-        match (self.resolver)(name, self.print_options) {
-            Ok(mut engine) => {
-                let cap = capability_label(engine.capability());
-                engine.set_print_options(self.print_options);
-                engine.set_max_value_bytes(self.max_value_bytes);
-                engine.set_timeout(self.timeout);
-                engine.set_replay_effects(self.replay_effects);
-                let handle = engine.completion_handle();
-                let _ = self.active_mut().shutdown();
-                self.active = ActiveEngine::Backend(engine);
-                self.update_handles(handle, None);
-                EngineResponse::Output {
-                    stdout: String::new(),
-                    result: Some(format!("switched backend to {name} ({cap})")),
-                }
-            }
-            Err(message) => EngineResponse::Error {
-                stdout: String::new(),
-                message,
-            },
-        }
-    }
-
-    fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
-        self.active_ref().complete(input, at, dotted)
-    }
-
-    fn completion_handle(&self) -> Option<CompletionHandle> {
-        let slot = Arc::clone(&self.completion_slot);
-        Some(Arc::new(move |input, at, dotted| {
-            let handle = slot.lock().ok().and_then(|g| g.clone());
-            match handle {
-                Some(h) => h(input, at, dotted),
-                None => Vec::new(),
-            }
-        }))
-    }
-
-    fn load_file(&mut self, path: &str) -> EngineResponse {
-        self.active_mut().load_file(path)
-    }
-
-    fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
-        self.active_mut().reload(mode)
-    }
-
-    fn set_module(&mut self, module: &str) -> EngineResponse {
-        self.active_mut().set_module(module)
-    }
-
-    fn active_module(&self) -> Option<String> {
-        self.active_ref().active_module()
-    }
-
-    fn tracked_watch_paths(&self) -> Vec<PathBuf> {
-        self.active_ref().tracked_watch_paths()
-    }
-
-    fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
-        let slot = Arc::clone(&self.watch_slot);
-        Some(Arc::new(move |mode| {
-            let handle = slot.lock().ok().and_then(|g| g.clone());
-            match handle {
-                Some(h) => h(mode),
-                None => ReloadOutcome::Error {
-                    message: "`:reload` is not supported by the active backend".to_owned(),
-                    already_reported: false,
-                },
-            }
-        }))
-    }
-
-    fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.active_mut().redef(decl)
-    }
-
-    fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.active_mut().migrate(cell, expr)
-    }
-
-    fn take_startup_notice(&mut self) -> Option<String> {
-        self.active_mut().take_startup_notice()
-    }
-
-    fn shutdown(&mut self) -> Result<(), String> {
-        self.active_mut().shutdown()
-    }
-}
-
-/// Resolves a CLI target name (`js`, `go`, `lua`, or project-pinned target) into
-/// an open [`BackendReplEngine`] when its component exports `flick:backend/session@0.1.0`.
-pub fn resolve_cli_backend(
-    name: &str,
-    print_options: PrintOptions,
-) -> Result<Box<BackendReplEngine>, String> {
-    #[cfg(not(feature = "wasm-backends"))]
-    {
-        let _ = (name, print_options);
-        Err("this compiler was built without WebAssembly backend support".to_owned())
-    }
-    #[cfg(feature = "wasm-backends")]
-    {
-        use flick_backend::Environment;
-        use flick_core::project;
-        use flick_core::source::SourceMap;
-
-        use super::backend_session::DEFAULT_INTERRUPT_GRACE;
-        use crate::backends::Selected;
-        use crate::sources::FsHost;
-
-        let host = FsHost::new();
-        let mut sources = SourceMap::default();
-        let found = project::discover(&host, &mut sources, &host.cwd, None)
-            .ok()
-            .flatten();
-        let selected = match Selected::load_target(&host, found.as_ref(), Some(name)) {
-            Ok((selected, _, _)) => selected,
-            Err(_) if found.is_none() && (name == "lua" || name == "flick/lua") => {
-                Selected::load_checkout_lua(&host).map_err(|diag| diag.message)?
-            }
-            Err(diag) => return Err(diag.message),
-        };
-        let Some(wasm) = selected.wasm_backend() else {
-            return Err(format!(
-                "backend `{name}` is not a WebAssembly backend component"
-            ));
-        };
-        let pin = selected
-            .pin()
-            .ok_or_else(|| format!("backend `{name}` has no component pin"))?;
-        let descriptor = selected
-            .descriptor()
-            .ok_or_else(|| format!("backend `{name}` descriptor unavailable"))?;
-        let environment = if descriptor.identity.id == "flick/lua" {
-            Environment {
-                backend: "lua".to_owned(),
-                platform: "repl".to_owned(),
-            }
-        } else {
-            descriptor
-                .environments
-                .into_iter()
-                .next()
-                .unwrap_or(Environment {
-                    backend: name.to_owned(),
-                    platform: "node".to_owned(),
-                })
-        };
-        let project_root = found.as_ref().map(|p| p.root.as_path());
-        let engine = BackendReplEngine::open_with_project(
-            name,
-            wasm,
-            pin,
-            environment,
-            Vec::new(),
-            print_options,
-            DEFAULT_INTERRUPT_GRACE,
-            project_root,
-        )?;
-        Ok(Box::new(engine))
-    }
 }

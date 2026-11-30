@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::analysis::{TaskInfo, inspect_task};
 use super::errors::collect_def_spans;
+use super::phrase_log::SessionPhraseKind;
 use super::render::{Layout, Name, Space};
 use super::{Accepted, Session};
 
@@ -14,6 +15,7 @@ use crate::resolve::declarations;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::lexer::lex;
 
 const LET_BANG_UNWRAP: &str = "__repl_let_bang_unwrap";
 const LET_BANG_RHS: &str = "__repl_let_bang_rhs";
@@ -63,7 +65,8 @@ impl Session {
         tree: &Node,
     ) -> Result<Accepted<'_>, Vec<Diagnostic>> {
         let parts = self.extract_let_bang_parts(file, input, tree)?;
-        let (head, shadowed) = self.let_bang_context(&module, &parts.binders);
+        let rhs_src = &input[parts.body_start..parts.body_end];
+        let (head, shadowed) = self.let_bang_context(&module, &parts.binders, rhs_src, file);
         let (wrap_in_task, task_info) = self.probe_let_bang_rhs(
             &module,
             path,
@@ -115,6 +118,7 @@ impl Session {
         };
 
         let def_spans = collect_def_spans(tree, input, file, false);
+        let log_module = module.clone();
         self.commit_phrase(
             path,
             module,
@@ -124,6 +128,26 @@ impl Session {
             &[],
             Vec::new(),
             def_spans,
+        );
+        let fallback_ty = if is_task {
+            ok_type.as_ref().or(value_type.as_ref())
+        } else {
+            value_type.as_ref()
+        };
+        let snapshots = {
+            let committed = self.phrases.last().expect("the let! phrase just entered");
+            Self::build_let_bang_snapshots(
+                &log_module,
+                &committed.names,
+                &parts.binders,
+                fallback_ty,
+            )
+        };
+        self.push_phrase_log(
+            log_module,
+            SessionPhraseKind::LetBang,
+            input.to_owned(),
+            snapshots,
         );
         Ok(Accepted {
             phrase: self.phrases.last().expect("the let! phrase just entered"),
@@ -201,6 +225,8 @@ impl Session {
         &self,
         module: &str,
         binders: &[String],
+        rhs_src: &str,
+        file: FileId,
     ) -> (String, Vec<(String, String)>) {
         let mut own: BTreeSet<Name> = BTreeSet::new();
         for name in binders {
@@ -215,8 +241,18 @@ impl Session {
             self.scope_imports(&own, &[])
         );
 
+        let rhs_idents: BTreeSet<&str> = lex(rhs_src, file)
+            .0
+            .into_iter()
+            .filter(|t| t.kind == K::Ident)
+            .map(|t| &rhs_src[t.start as usize..t.end as usize])
+            .collect();
+
         let mut shadowed = Vec::new();
         for name in binders {
+            if !rhs_idents.contains(name.as_str()) {
+                continue;
+            }
             if let Some((_, prev_mod)) = self.scope.names.get(&(Space::Value, name.clone())) {
                 let qualifier = self
                     .scope

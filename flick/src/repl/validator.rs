@@ -41,7 +41,10 @@ fn compare_expr_argument(trimmed: &str) -> Option<&str> {
         Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
         None => (trimmed, ""),
     };
-    (cmd == ":compare").then(|| super::compare::parse::expr_after_flags(rest))
+    if cmd == ":compare" {
+        return Some(super::compare::parse::expr_after_flags(rest));
+    }
+    super::measure::expr_after_measure_flags(cmd, rest)
 }
 
 /// Whether `significant` tokens begin a Flick top-level declaration or REPL `let!`.

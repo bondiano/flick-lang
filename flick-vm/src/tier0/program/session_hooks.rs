@@ -55,6 +55,32 @@ pub(crate) fn execute_session_step<'h>(
     spec: &SessionRunSpec<'_>,
     host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
 ) -> ExecutionReport {
+    execute_session_step_inner(heap, program, execution, persistent, spec, host_callbacks, true)
+}
+
+/// Executes one global ephemerally for measurement (`:alloc`, `:time`): reads
+/// existing persistent globals/cells/lazies without retaining any newly
+/// initialized globals, cells, or lazies after cleanup.
+pub(crate) fn execute_session_step_ephemeral<'h>(
+    heap: &'h mut Heap,
+    program: &Program,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    spec: &SessionRunSpec<'_>,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
+) -> ExecutionReport {
+    execute_session_step_inner(heap, program, execution, persistent, spec, host_callbacks, false)
+}
+
+fn execute_session_step_inner<'h>(
+    heap: &'h mut Heap,
+    program: &Program,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    spec: &SessionRunSpec<'_>,
+    host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
+    retain_new_state: bool,
+) -> ExecutionReport {
     if !program.globals.iter().any(|g| &g.name == spec.entry) {
         return ExecutionReport {
             outcome: ProgramOutcome::Fault(Error::UnknownGlobal(spec.entry.clone())),
@@ -62,6 +88,13 @@ pub(crate) fn execute_session_step<'h>(
             stderr: String::new(),
         };
     }
+    let keep_state = (!retain_new_state).then(|| {
+        (
+            persistent.globals.keys().cloned().collect::<BTreeSet<_>>(),
+            persistent.cells.len(),
+            persistent.lazies.len(),
+        )
+    });
     let mut machine = Machine::new(heap, program, execution, vec![], spec.fuel, MainStage::Done);
     machine.host_mode = spec.host_mode;
     machine.program_args = spec.program_args.to_vec();
@@ -91,7 +124,12 @@ pub(crate) fn execute_session_step<'h>(
             LanguageExit::Failure(cause) => Ok(LanguageExit::Failure(cause)),
         }
     });
-    let outcome = machine.finish_session(result, persistent);
+    let outcome = match keep_state {
+        Some((keep_globals, keep_cells, keep_lazies)) => {
+            machine.finish_session_ephemeral(result, persistent, &keep_globals, keep_cells, keep_lazies)
+        }
+        None => machine.finish_session(result, persistent),
+    };
     ExecutionReport {
         outcome,
         stdout: machine.stdout,
@@ -394,6 +432,41 @@ impl Machine<'_, '_> {
             Err(error) => ProgramOutcome::Fault(error),
         };
         self.save_persistent(persistent);
+        if let Err(error) = self.cleanup() {
+            let _ = outcome.release(self.heap);
+            self.restore_heap_limit();
+            return ProgramOutcome::Fault(error);
+        }
+        self.restore_heap_limit();
+        outcome
+    }
+
+    fn finish_session_ephemeral(
+        &mut self,
+        result: Result<LanguageExit, Error>,
+        persistent: &mut SessionPersistentState,
+        keep_globals: &BTreeSet<Name>,
+        keep_cells: usize,
+        keep_lazies: usize,
+    ) -> ProgramOutcome {
+        let outcome = match result.and_then(|exit| self.report_exit(exit)) {
+            Ok(outcome) => outcome,
+            Err(error) => ProgramOutcome::Fault(error),
+        };
+        let all_globals = mem::take(&mut self.globals);
+        for (name, opt) in all_globals {
+            if let Some(val) = opt {
+                if keep_globals.contains(&name) {
+                    persistent.globals.insert(name, val);
+                } else {
+                    self.globals.insert(name, Some(val));
+                }
+            }
+        }
+        let extra_cells = self.cells.split_off(keep_cells.min(self.cells.len()));
+        persistent.cells = mem::replace(&mut self.cells, extra_cells);
+        let extra_lazies = self.lazies.split_off(keep_lazies.min(self.lazies.len()));
+        persistent.lazies = mem::replace(&mut self.lazies, extra_lazies);
         if let Err(error) = self.cleanup() {
             let _ = outcome.release(self.heap);
             self.restore_heap_limit();

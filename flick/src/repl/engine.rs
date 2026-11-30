@@ -3,15 +3,18 @@
 //! Keeps the line loop and session commands independent of any execution
 //! backend so VM and future JS/Lua/Go engines plug in behind one trait.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit};
 
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
 
 /// Thread-safe handle querying live-session completions while the interactive
@@ -51,6 +54,39 @@ pub enum ReloadOutcome {
         message: String,
         already_reported: bool,
     },
+}
+
+/// Structured compile diagnostic with UTF-8 byte span inside the submitted phrase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuredDiag {
+    pub code: String,
+    pub severity: &'static str,
+    pub message: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// Converts compiler [`Diagnostic`]s into phrase-relative [`StructuredDiag`]s.
+#[must_use]
+pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDiag> {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let (start, end) = d.span.map_or((0, 0), |s| (s.start, s.end));
+            let severity = match d.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+                Severity::Note => "note",
+            };
+            StructuredDiag {
+                code: d.code.to_string(),
+                severity,
+                message: d.message.clone(),
+                start,
+                end,
+            }
+        })
+        .collect()
 }
 
 /// Wall-clock timing breakdown reported for the most recent evaluated phrase.
@@ -188,10 +224,16 @@ pub trait ReplEngine {
         None
     }
 
-    /// Reports the currently active backend name (`:backend` with no arguments).
+    /// Reports the currently active backend name.
     #[allow(clippy::unnecessary_literal_bound)]
     fn backend_name(&self) -> &str {
         "vm"
+    }
+
+    /// Lists available REPL engines, their session mode (`live`/`replay`),
+    /// versions, and marks the current one (`:backend` with no arguments).
+    fn list_backends(&self) -> String {
+        self.backend_name().to_owned()
     }
 
     /// Switches the active execution backend (`:backend <name>`).
@@ -200,6 +242,63 @@ pub trait ReplEngine {
             stdout: String::new(),
             message: format!("switching to backend `{name}` is not supported by this REPL host"),
         }
+    }
+
+    /// Restarts the active execution backend and restores the session under the
+    /// unified 3-step policy (`:restart`).
+    fn restart(&mut self) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: "`:restart` is not supported by this REPL host".to_owned(),
+        }
+    }
+
+    /// Re-runs a recorded phrase by its 1-based phrase number (`:rerun <N>`).
+    fn rerun(&mut self, phrase_id: usize, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("`:rerun {phrase_id}` is not supported by this REPL host"),
+        }
+    }
+
+    /// Takes metadata for the most recently committed phrase for the host session log.
+    fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {
+        None
+    }
+
+    /// Replays an import or declaration during session restore. Returns `Ok(true)`
+    /// when executed on the runtime, `Ok(false)` when purely typechecked as tainted
+    /// by an earlier lost binding, or `Err` on compilation failure.
+    fn replay_declaration(
+        &mut self,
+        _original_phrase_id: usize,
+        source: &str,
+    ) -> Result<bool, String> {
+        let interrupt = Arc::new(AtomicBool::new(false));
+        match self.eval(source, interrupt) {
+            EngineResponse::Output { .. } => Ok(true),
+            EngineResponse::TypedError { message, .. } | EngineResponse::Error { message, .. } => {
+                Err(message)
+            }
+            EngineResponse::UnhandledEffect { hint, .. } => Err(hint),
+            EngineResponse::Interrupted { .. } => Err("interrupted".to_owned()),
+        }
+    }
+
+    /// Registers a non-data `let!` phrase purely in the type environment during
+    /// restore so `:t` and completion keep its bindings while marking them lost.
+    fn restore_lost_let_bang(
+        &mut self,
+        _original_phrase_id: usize,
+        _source: &str,
+        _reasons: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Active directly-lost `let!` binding names in the current session.
+    fn lost_binding_names(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Optional diagnostic detail for the most recent [`EngineResponse::Interrupted`]
@@ -300,6 +399,85 @@ pub trait ReplEngine {
         None
     }
 
+    /// Measures wall time (and VM counts or replay build/run split) for an expression (`:time`).
+    fn measure_time(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("not available on {}", self.backend_name()),
+        }
+    }
+
+    /// Measures exact tier-0 VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
+    fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("not available on {}", self.backend_name()),
+        }
+    }
+
+    /// Runs a deterministic VM instruction-interval stack profile (`:profile`).
+    fn measure_profile(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("not available on {}", self.backend_name()),
+        }
+    }
+
+    /// Synthesizes a standalone `.fl` module from committed session declarations
+    /// and `let!` phrases (`:save`).
+    fn render_saved_module(&mut self, _module_name: &str) -> Result<String, String> {
+        Err(format!(
+            "`:save` is not supported on {}",
+            self.backend_name()
+        ))
+    }
+
+    /// Returns the source of committed phrase `phrase_id` (or the last phrase when `None`) for `:edit`.
+    fn phrase_source(&self, _phrase_id: Option<usize>) -> Option<String> {
+        None
+    }
+
+    /// Saves the live VM session image to `path` (`:image save <path.fvm>`).
+    fn save_image(&mut self, _path: &Path) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!(
+                "`:image` is only available on vm (active backend: {})",
+                self.backend_name()
+            ),
+        }
+    }
+
+    /// Loads a VM session image from `path` (`:image load <path.fvm>`).
+    fn load_image(&mut self, _path: &Path) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!(
+                "`:image` is only available on vm (active backend: {})",
+                self.backend_name()
+            ),
+        }
+    }
+
+    /// Structured compile diagnostics from the most recent `eval` failure, if any.
+    fn last_diagnostics(&self) -> Vec<StructuredDiag> {
+        Vec::new()
+    }
+
+    /// Computes completions for a pending phrase at UTF-8 byte offset `at`.
+    fn complete_pending(&self, _input: &str, _at: u32) -> Vec<ReplCompletion> {
+        Vec::new()
+    }
+
+    /// Computes hover/type info `(markdown, (byte_start, byte_end))` at UTF-8 byte offset `at`.
+    fn hover_pending(&self, _input: &str, _at: u32) -> Option<(String, (u32, u32))> {
+        None
+    }
+
+    /// Returns committed session phrases `(id, source)` in chronological order.
+    fn session_history(&self) -> Vec<(usize, String)> {
+        Vec::new()
+    }
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;
 }

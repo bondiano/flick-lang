@@ -194,7 +194,19 @@ impl EvalCtx<'_> {
         for item in &module.items {
             match &item.kind {
                 ItemKind::Value { name, body, .. } => {
-                    let val = self.eval_expr(&module.name, body, &local_env)?;
+                    if name == "__repl_let_bang_unwrap" {
+                        continue;
+                    }
+                    let val = if name == "__repl_let_bang_val"
+                        && let Some(rhs) = self
+                            .globals
+                            .get(&(module.name.clone(), "__repl_let_bang_rhs".to_owned()))
+                            .cloned()
+                    {
+                        if is_task { self.run_task(rhs)? } else { rhs }
+                    } else {
+                        self.eval_expr(&module.name, body, &local_env)?
+                    };
                     self.globals
                         .insert((module.name.clone(), name.clone()), val);
                 }
@@ -230,6 +242,9 @@ impl EvalCtx<'_> {
         let Some(entry_name) = entry else {
             return Ok(None);
         };
+        if entry_name == "__repl_let_bang_rhs" {
+            return Ok(None);
+        }
         let Some(val) = self
             .globals
             .get(&(module.name.clone(), entry_name.to_owned()))

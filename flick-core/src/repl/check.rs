@@ -4,15 +4,23 @@ use std::path::Path;
 use super::analysis::has_explicit_show;
 use super::let_bang::is_internal_binding;
 use super::project_scope::{collect_ir_global_deps, find_compiled_module};
-use super::render::{Layout, Name, name_of};
+use super::render::{Layout, Name, Space, imported, name_of};
 use super::value::TypePrintContext;
-use super::{Phrase, Session};
+use super::{Phrase, Session, UndoState};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Export, Namespace};
 use crate::project::{Compilation, Host, TargetOverride, normalize};
-use crate::resolve::Import;
+use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, Span};
-use crate::types::Type;
+use crate::syntax::cst::Node;
+use crate::types::{Type, builtins};
+
+/// Names defined or imported by a phrase, used to avoid re-importing shadowed names.
+pub(super) struct PhraseOwn {
+    pub(super) imports: Vec<Import>,
+    pub(super) own: BTreeSet<Name>,
+    pub(super) brought: Vec<(Name, String, Option<Export>)>,
+}
 
 impl Session {
     /// Creates a session configured to typecheck phrases against an explicit
@@ -239,6 +247,9 @@ impl Session {
         let index = self.phrases.len();
         for export in &names {
             (self.scope.names).insert(name_of(export), (index, module.clone()));
+            if export.entity.namespace == Namespace::Value {
+                self.lost_bindings.remove(&export.entity.name);
+            }
         }
         for import in imports {
             self.scope
@@ -247,6 +258,9 @@ impl Session {
         }
         for (name, from, export) in brought {
             names.extend(export);
+            if name.0 == super::render::Space::Value {
+                self.lost_bindings.remove(&name.1);
+            }
             self.scope.names.insert(name, (index, from));
         }
         if let Some(focus) = self.active_module.clone() {
@@ -259,6 +273,101 @@ impl Session {
             interface,
             def_spans,
             deps,
+        });
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "phrase check context")]
+    pub(super) fn check_phrase(
+        &mut self,
+        module: &str,
+        path: &Path,
+        file: FileId,
+        input: &str,
+        expression: bool,
+        imports: &[Import],
+        own: &BTreeSet<Name>,
+    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
+        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
+        let head = format!(
+            "module {module} exposing (..)\n{}",
+            self.scope_imports(own, &again)
+        );
+        let previous_it = self
+            .scope
+            .names
+            .get(&(Space::Value, "it".to_owned()))
+            .map(|(_, m)| m.clone());
+        let initial_layout = if expression {
+            Layout::expression(&head, input, previous_it.as_deref())
+        } else {
+            Layout::declarations(&head, input)
+        };
+        let (mut layout, mut diagnostics, mut compilation) =
+            self.check_and_sign(path, initial_layout);
+        // Effectful expressions (such as `Platform.stdout_line "hi"` or `Ask.ask ()`)
+        // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
+        if expression && self.has_pure_init_error(path, &diagnostics) {
+            let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
+            (layout, diagnostics, compilation) = self.check_and_sign(path, task_layout);
+        }
+        let mut placed = self.place(diagnostics, path, &layout, file);
+        self.attach_definition_labels(&mut placed, input, file, expression);
+        if placed.iter().any(|d| d.severity == Severity::Error) {
+            self.files.remove(path);
+            self.record_failed(input, file, &placed);
+            return Err(placed);
+        }
+        Ok((layout, placed, compilation))
+    }
+
+    pub(super) fn phrase_own(
+        &self,
+        tree: &Node,
+        input: &str,
+        file: FileId,
+        expression: bool,
+    ) -> PhraseOwn {
+        let imports = if expression {
+            Vec::new()
+        } else {
+            module_syntax(tree, input, file).imports
+        };
+        let mut own: BTreeSet<Name> = BTreeSet::new();
+        let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();
+        if expression {
+            own.insert((Space::Value, "it".to_owned()));
+        } else {
+            let defined = declarations(tree, input, file).into_iter();
+            own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
+            for import in &imports {
+                let exports = self
+                    .loaded_module_interface(&import.module)
+                    .or_else(|| builtins().iter().find(|i| i.module == import.module))
+                    .map_or(&[][..], |i| &i.exports[..]);
+                for (name, export) in imported(import, exports) {
+                    own.insert(name.clone());
+                    brought.push((name, import.module.clone(), export.cloned()));
+                }
+            }
+        }
+        PhraseOwn {
+            imports,
+            own,
+            brought,
+        }
+    }
+
+    pub(super) fn save_undo(&mut self, path: &Path) {
+        self.undo_stack.push(UndoState {
+            path: path.to_owned(),
+            mod_file: self.file_of(path),
+            prev_scope: self.scope.clone(),
+            prev_handled_len: self.handled_effects.len(),
+            prev_provided_len: self.provided_services.len(),
+            prev_phrase_log_len: self.phrase_log.len(),
+            prev_lost_bindings: self.lost_bindings.clone(),
+            prev_lost_modules: self.lost_modules.clone(),
+            prev_lost_only_modules: self.lost_only_modules.clone(),
         });
     }
 }

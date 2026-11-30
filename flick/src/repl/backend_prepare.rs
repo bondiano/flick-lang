@@ -88,6 +88,7 @@ pub(super) struct PreparedPhrase {
 /// Builds a [`Program`] containing the phrase's compiled modules (plus any
 /// retained prior own modules in `replay` mode) and any transitively referenced
 /// built-in modules not already emitted in this session.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_phrase_program(
     sources: &SourceMap,
     compilation: &Compilation,
@@ -96,6 +97,7 @@ pub(super) fn build_phrase_program(
     user_input: &str,
     emitted_builtins: &BTreeSet<String>,
     extra_own_modules: &[Module],
+    lost_only_modules: &BTreeSet<String>,
 ) -> PreparedPhrase {
     let builtins = build::builtin_bundle_of(false);
     let builtin_index: BTreeMap<&str, usize> = builtins
@@ -108,11 +110,12 @@ pub(super) fn build_phrase_program(
     let mut own_modules: Vec<Module> = compilation
         .modules
         .iter()
+        .filter(|m| !lost_only_modules.contains(&m.name))
         .map(|m| (*m.ir).clone())
         .collect();
     let mut own_names: BTreeSet<String> = own_modules.iter().map(|m| m.name.clone()).collect();
     for extra in extra_own_modules {
-        if own_names.insert(extra.name.clone()) {
+        if !lost_only_modules.contains(&extra.name) && own_names.insert(extra.name.clone()) {
             own_modules.push(extra.clone());
         }
     }

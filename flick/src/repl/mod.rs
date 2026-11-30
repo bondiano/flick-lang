@@ -1,12 +1,15 @@
 //! Backend-neutral REPL loop (`BufRead` + `Write` + interrupt flag),
 //! `--eval` runner, and shared command dispatch.
 
+pub mod backend_catalog;
 pub mod backend_engine;
+mod backend_engine_open;
 mod backend_engine_trait;
 mod backend_prepare;
 mod backend_replay;
 pub mod backend_session;
 pub mod backend_switch;
+mod backend_switch_trait;
 mod backend_types;
 pub mod compare;
 pub mod completer;
@@ -19,14 +22,27 @@ pub mod editor;
 pub mod engine;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod go_conformance_tests;
+mod help;
 pub mod highlighter;
 pub mod history;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod js_conformance_tests;
+pub mod listen;
 #[cfg(all(test, feature = "lua-repl-tests"))]
 mod lua_conformance_tests;
+pub mod measure;
+#[cfg(test)]
+mod measure_tests;
 pub mod output;
 mod project_cmds;
+pub mod recovery;
+#[cfg(test)]
+mod recovery_crash_tests;
+#[cfg(test)]
+mod recovery_tests;
+pub mod session_io;
+#[cfg(test)]
+mod session_io_tests;
 pub mod validator;
 pub mod view;
 mod view_emit;
@@ -40,6 +56,10 @@ pub mod vm_engine;
 mod vm_engine_compare;
 mod vm_errors;
 #[cfg(feature = "vm")]
+mod vm_image;
+#[cfg(feature = "vm")]
+mod vm_measure;
+#[cfg(feature = "vm")]
 pub mod vm_project;
 #[cfg(feature = "vm")]
 mod vm_redef;
@@ -48,6 +68,10 @@ mod vm_reload;
 pub mod watch;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
+#[cfg(any(feature = "vm", test))]
+mod worker_engine;
+#[cfg(any(feature = "vm", test))]
+mod worker_helpers;
 #[cfg(any(feature = "vm", test))]
 mod worker_loop;
 
@@ -106,6 +130,8 @@ pub(crate) struct DispatchState {
     pub color: bool,
     pub mode: SessionMode,
     pub had_error: bool,
+    pub last_failed: bool,
+    pub transcript: Vec<session_io::TranscriptEntry>,
 }
 
 impl DispatchState {
@@ -132,6 +158,8 @@ impl DispatchState {
             color,
             mode,
             had_error: false,
+            last_failed: false,
+            transcript: Vec::new(),
         };
         (state, warn)
     }

@@ -30,7 +30,26 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (":b", "list exports of a module (or the current session)"),
     (":doc", "render documentation for a name or module"),
     (":search", "search functions by type signature or name"),
-    (":load", "load a .fl source file into the session"),
+    (
+        ":load",
+        "load a `.fl` module or replay a stashed transcript into the current session",
+    ),
+    (
+        ":save",
+        "save the session as a checked `.fl` module with latest declarations and `session`",
+    ),
+    (
+        ":stash",
+        "write every phrase and command verbatim (including failed ones) to a transcript file",
+    ),
+    (
+        ":edit",
+        "open a phrase in `$VISUAL`/`$EDITOR` as a temp `.fl` file and submit if modified",
+    ),
+    (
+        ":image",
+        "save or load a live VM session `.fvm` image (`:image save <path>` / `:image load <path>`)",
+    ),
     (
         ":reload",
         "re-check changed project modules and hot-swap compatible definitions",
@@ -69,6 +88,26 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (
         ":backend",
         "show or switch the active REPL execution backend",
+    ),
+    (
+        ":restart",
+        "restart the active REPL engine and restore declarations and plain-data `let!` values",
+    ),
+    (
+        ":rerun",
+        "re-run a recorded phrase by number (e.g. to recreate a lost `let!` binding)",
+    ),
+    (
+        ":time",
+        "measure wall time (and VM dispatch/frame counts or replay build/run split)",
+    ),
+    (
+        ":alloc",
+        "measure exact tier-0 VM allocations, frees, FBIP reuse, RC ops, and peak live objects",
+    ),
+    (
+        ":profile",
+        "sample the VM frame stack at a fixed instruction interval and print a source-mapped profile",
     ),
     (":compare", "compare an expression across backends"),
     (

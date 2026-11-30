@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::analysis::{HandlerStyle, format_type, inspect_handler, inspect_layer, inspect_task};
+use super::phrase_log::SessionPhraseKind;
 use super::project_scope::{collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, Space};
 use super::{Phrase, Session};
@@ -114,6 +115,7 @@ impl Session {
         if let Some(focus) = self.active_module.clone() {
             self.focused_phrases.insert(module.clone(), focus);
         }
+        let log_module = module.clone();
         self.phrases.push(Phrase {
             module,
             input: file,
@@ -122,6 +124,12 @@ impl Session {
             def_spans: BTreeMap::new(),
             deps,
         });
+        self.push_phrase_log(
+            log_module,
+            SessionPhraseKind::Handle,
+            trimmed.to_owned(),
+            Vec::new(),
+        );
         Ok(AcceptedHandle {
             phrase: self.phrases.last().expect("the handle phrase just entered"),
             compilation,
@@ -178,6 +186,7 @@ impl Session {
         if let Some(focus) = self.active_module.clone() {
             self.focused_phrases.insert(module.clone(), focus);
         }
+        let log_module = module.clone();
         self.phrases.push(Phrase {
             module,
             input: file,
@@ -186,6 +195,12 @@ impl Session {
             def_spans: BTreeMap::new(),
             deps,
         });
+        self.push_phrase_log(
+            log_module,
+            SessionPhraseKind::Provide,
+            trimmed.to_owned(),
+            Vec::new(),
+        );
         Ok(AcceptedProvide {
             phrase: self
                 .phrases

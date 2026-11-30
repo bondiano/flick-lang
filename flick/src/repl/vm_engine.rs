@@ -1,26 +1,32 @@
 //! In-process VM [`ReplEngine`] backed by `flick_core::repl::Session` and
 //! `flick_vm::session::VmSession`.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::diagnostics::Diagnostic;
-use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
     HandlerStyle, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
+    SessionPhraseKind,
 };
 use flick_core::types::show_signature;
 use flick_vm::session::{EvalOutcome, HandlerKind, VmSession};
 
 use super::compare::ComparePlan;
-use super::compare::history::{CompareHistory, let_bang_binders_from_accepted};
+use super::compare::history::CompareHistory;
 use super::config::{RedefMode, ReplayEffectsPolicy};
-use super::engine::{EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine};
-use super::output::{DEFAULT_MAX_VALUE_BYTES, accelerate_list_range, map_vm_outcome};
+use super::engine::{
+    EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
+    extract_structured_diags,
+};
+use super::output::{DEFAULT_MAX_VALUE_BYTES, map_vm_outcome};
+use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions, render_code_view};
+use super::vm_engine_compare::VmPhrasePlan;
 use super::vm_errors;
 use super::vm_project::VmProjectState;
 use crate::vm::lower;
@@ -30,10 +36,12 @@ pub struct VmReplEngine {
     pub(super) session: Session,
     pub(super) vm: VmSession,
     pub(super) print_options: PrintOptions,
-    max_value_bytes: usize,
+    pub(super) max_value_bytes: usize,
     pub(super) compare_history: CompareHistory,
     pub(super) last_printable: Option<PrintableValue>,
     pub(super) project_state: VmProjectState,
+    pub(super) last_committed: Option<CommittedPhrase>,
+    pub(super) last_diagnostics: Vec<StructuredDiag>,
 }
 
 impl Default for VmReplEngine {
@@ -56,11 +64,18 @@ impl VmReplEngine {
             compare_history: CompareHistory::default(),
             last_printable: None,
             project_state: VmProjectState::default(),
+            last_committed: None,
+            last_diagnostics: Vec::new(),
         }
     }
 
     pub(super) const fn max_value_bytes_val(&self) -> usize {
         self.max_value_bytes
+    }
+
+    #[cfg(test)]
+    pub(super) fn vm_session_mut(&mut self) -> &mut VmSession {
+        &mut self.vm
     }
 
     fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
@@ -69,17 +84,19 @@ impl VmReplEngine {
 }
 
 impl ReplEngine for VmReplEngine {
-    #[allow(clippy::too_many_lines)]
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_printable = None;
+        self.last_committed = None;
+        self.last_diagnostics.clear();
         if self.project_state.redef_mode == RedefMode::Hotswap
             && self.session.is_existing_value_redef(input)
         {
             return self.redef_impl(input);
         }
-        let accepted = match self.session.enter(input) {
-            Ok(accepted) => accepted,
+        let plan = match self.session.enter(input) {
+            Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
             Err(diagnostics) => {
+                self.last_diagnostics = extract_structured_diags(&diagnostics);
                 return EngineResponse::Error {
                     stdout: String::new(),
                     message: self.render_diagnostics(&diagnostics),
@@ -87,116 +104,35 @@ impl ReplEngine for VmReplEngine {
             }
         };
 
-        let module = accepted.phrase.module.clone();
-        if let Some(plan) = accepted.let_bang.clone() {
-            let binders = let_bang_binders_from_accepted(&accepted, &plan.binders);
-            let type_ctx = accepted.type_print_context();
-            let phrase_names = accepted.phrase.names.clone();
-            let phrase_iface = accepted.phrase.interface.clone();
-            let compilation = accepted.compilation;
-            let is_task = accepted.is_task;
-            let err_type = accepted.err_type;
-            let resp =
-                self.eval_let_bang(&module, &plan, &compilation, is_task, err_type, &interrupt);
+        if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
+            return err_resp;
+        }
+        if let Some(lb) = plan.let_bang {
+            let resp = self.eval_let_bang(
+                &plan.module,
+                &lb,
+                &plan.compilation,
+                plan.is_task,
+                plan.err_type,
+                &interrupt,
+            );
             if matches!(resp, EngineResponse::Output { .. }) {
-                self.register_repl_exports(&module, &phrase_names, &phrase_iface);
+                self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
                 self.project_state
                     .let_bang_sources
-                    .insert(module.clone(), input.to_owned());
-                self.record_vm_let_bang(module, &type_ctx, binders);
+                    .insert(plan.module.clone(), input.to_owned());
+                self.record_vm_let_bang(plan.module, input, &plan.type_ctx, plan.let_bang_binders);
             }
             resp
-        } else if accepted.expression {
-            let entry = MemoryName::new(&module, "it");
-            let show_entry = accepted
-                .show_fn
-                .as_deref()
-                .map(|name| MemoryName::new(&module, name));
-            let mut lower_entries = vec![entry.clone()];
-            if let Some(show_name) = show_entry.as_ref() {
-                lower_entries.push(show_name.clone());
-            }
-            let mut lowered = match lower::lower(&accepted.compilation, &lower_entries, false) {
-                Ok(lowered) => lowered,
-                Err(err) => {
-                    self.session.rollback_last();
-                    return EngineResponse::Error {
-                        stdout: String::new(),
-                        message: format!("VM lowering failed: {err}"),
-                    };
-                }
-            };
-            accelerate_list_range(&mut lowered.program);
-            let is_task = accepted.is_task;
-            let display_ty = if is_task {
-                accepted
-                    .ok_type
-                    .clone()
-                    .or_else(|| accepted.value_type.clone())
-            } else {
-                accepted.value_type.clone()
-            };
-            let err_type = accepted.err_type.clone();
-            let type_ctx = accepted.type_print_context();
-            let outcome = self.vm.eval_phrase_printable(
-                &lowered.program,
-                &entry,
-                show_entry.as_ref(),
-                display_ty.as_ref(),
-                &type_ctx,
-                &self.print_options.limits,
-                lowered.root.as_ref(),
-                is_task,
-                Some(interrupt),
-            );
-            self.finish_printable_outcome(outcome, display_ty.as_ref(), err_type)
+        } else if plan.expression {
+            self.eval_vm_expression(plan, input, interrupt)
         } else {
-            let entries: Vec<MemoryName> = accepted
-                .phrase
-                .names
-                .iter()
-                .filter(|e| e.entity.module == module && e.entity.namespace == Namespace::Value)
-                .map(|e| MemoryName::new(&module, &e.entity.name))
-                .collect();
-            if entries.is_empty() {
-                self.vm
-                    .register_module_interface(accepted.phrase.interface.clone());
-                self.compare_history.record_decl(module, input.to_owned());
-                return EngineResponse::Output {
-                    stdout: String::new(),
-                    result: None,
-                };
-            }
-            let phrase_names = accepted.phrase.names.clone();
-            let phrase_iface = accepted.phrase.interface.clone();
-            let mut lowered = match lower::lower(&accepted.compilation, &entries, false) {
-                Ok(lowered) => lowered,
-                Err(err) => {
-                    self.session.rollback_last();
-                    return EngineResponse::Error {
-                        stdout: String::new(),
-                        message: format!("VM lowering failed: {err}"),
-                    };
-                }
-            };
-            accelerate_list_range(&mut lowered.program);
-            let outcome = self.vm.eval_declarations(
-                &lowered.program,
-                &module,
-                &entries,
-                lowered.root.as_ref(),
-                Some(&interrupt),
-            );
-            let resp = self.finish_declaration_outcome(outcome);
-            if matches!(resp, EngineResponse::Output { .. }) {
-                self.register_repl_exports(&module, &phrase_names, &phrase_iface);
-                self.compare_history.record_decl(module, input.to_owned());
-            }
-            resp
+            self.eval_vm_declarations(plan, input, &interrupt)
         }
     }
 
     fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.last_committed = None;
         let accepted = match self.session.enter_handle(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => {
@@ -213,7 +149,11 @@ impl ReplEngine for VmReplEngine {
             HandlerStyle::Thunk { returns_task } => HandlerKind::Thunk { returns_task },
             HandlerStyle::Task { returns_task } => HandlerKind::Task { returns_task },
         };
-        let lowered = match lower::lower(&accepted.compilation, slice::from_ref(&entry), false) {
+        let compilation = accepted.compilation;
+        if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
+            return err_resp;
+        }
+        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -234,6 +174,7 @@ impl ReplEngine for VmReplEngine {
         match outcome {
             EvalOutcome::Declaration { stdout } => {
                 self.compare_history.record_handle(module, expr.to_owned());
+                self.record_vm_committed(SessionPhraseKind::Handle, expr);
                 let names: Vec<&str> = handled_effects
                     .iter()
                     .map(|e| e.rsplit('.').next().unwrap_or(e.as_str()))
@@ -256,6 +197,7 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.last_committed = None;
         let accepted = match self.session.enter_provide(expr) {
             Ok(accepted) => accepted,
             Err(diagnostics) => {
@@ -268,7 +210,11 @@ impl ReplEngine for VmReplEngine {
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
         let provided_services = accepted.provided_services.clone();
-        let lowered = match lower::lower(&accepted.compilation, slice::from_ref(&entry), false) {
+        let compilation = accepted.compilation;
+        if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
+            return err_resp;
+        }
+        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -288,6 +234,7 @@ impl ReplEngine for VmReplEngine {
         match outcome {
             EvalOutcome::Declaration { stdout } => {
                 self.compare_history.record_provide(module, expr.to_owned());
+                self.record_vm_committed(SessionPhraseKind::Provide, expr);
                 let names: Vec<&str> = provided_services
                     .iter()
                     .map(|s| s.rsplit('.').next().unwrap_or(s.as_str()))
@@ -319,8 +266,13 @@ impl ReplEngine for VmReplEngine {
                 };
             }
         };
-        let entry = MemoryName::new(&accepted.phrase.module, &accepted.global_name);
-        let lowered = match lower::lower(&accepted.compilation, slice::from_ref(&entry), false) {
+        let module = accepted.phrase.module.clone();
+        let entry = MemoryName::new(&module, &accepted.global_name);
+        let compilation = accepted.compilation;
+        if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
+            return err_resp;
+        }
+        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -543,6 +495,80 @@ impl ReplEngine for VmReplEngine {
 
     fn take_startup_notice(&mut self) -> Option<String> {
         self.project_state.startup_notice.take()
+    }
+
+    fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {
+        self.last_committed.take()
+    }
+
+    fn replay_declaration(
+        &mut self,
+        original_phrase_id: usize,
+        source: &str,
+    ) -> Result<bool, String> {
+        self.replay_vm_declaration(original_phrase_id, source)
+    }
+
+    fn restore_lost_let_bang(
+        &mut self,
+        original_phrase_id: usize,
+        source: &str,
+        reasons: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        self.restore_vm_lost_let_bang(original_phrase_id, source, reasons)
+    }
+
+    fn lost_binding_names(&self) -> Vec<String> {
+        self.vm_lost_binding_names()
+    }
+
+    fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.vm_measure_time(args, &interrupt)
+    }
+
+    fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.vm_measure_alloc(args, interrupt)
+    }
+
+    fn measure_profile(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.vm_measure_profile(args, interrupt)
+    }
+
+    fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
+        self.vm_render_saved_module(module_name)
+    }
+
+    fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {
+        self.vm_phrase_source(phrase_id)
+    }
+
+    fn save_image(&mut self, path: &Path) -> EngineResponse {
+        self.vm_save_image(path)
+    }
+
+    fn load_image(&mut self, path: &Path) -> EngineResponse {
+        self.vm_load_image(path)
+    }
+
+    fn last_diagnostics(&self) -> Vec<StructuredDiag> {
+        self.last_diagnostics.clone()
+    }
+
+    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
+        let dotted = input[..(at as usize).min(input.len())].ends_with('.');
+        self.session.complete_pending(input, at, dotted)
+    }
+
+    fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
+        self.session.hover_pending(input, at)
+    }
+
+    fn session_history(&self) -> Vec<(usize, String)> {
+        self.session
+            .phrase_log()
+            .iter()
+            .map(|p| (p.id, p.source.clone()))
+            .collect()
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

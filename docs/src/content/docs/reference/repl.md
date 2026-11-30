@@ -26,16 +26,16 @@ printf '1 + 2\nit * 10\n' | flick repl
 | `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL). |
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
-| `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; history is scoped per canonical project root. |
+| `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
+| `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
+| `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
+| `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
 
 When stdin is not a TTY or `--eval` is passed, `flick repl` runs
 non-interactively: it emits no prompts and zero ANSI escapes (unless
 `--color always` is explicitly passed), prints results and diagnostics cleanly
 for scripts, and exits `1` if any phrase fails.
-
-`--watch` and `--listen` (for live file watching and external editor clients)
-are not yet available in `flick repl`.
 
 ## Phrases, declarations, and `let!`
 
@@ -155,11 +155,9 @@ per-project deduplicated JSON Lines history (up to `10,000` entries under
 | `Up` / `Down` | Navigates lines inside a multi-line buffer first, then moves through history. |
 | `Ctrl-R` | Starts incremental reverse history search. |
 | `Home` / `End` | Moves to the start or end of the current line. |
+| `Tab` / `Shift+Tab` | Opens and cycles the live-session IDE completion menu (showing kind badge, signature, and first doc line for earlier phrases, `let!` bindings, open imports, project modules, `Module.` paths, record fields, constructors, service operations, `:` commands, and project-relative `.fl` paths after `:load`). |
 | `:set editmode <emacs\|vi>` | Switches live between Emacs (`flick> `) and Vi (`flick[I]> `, `flick[N]> `, `flick[V]> `) modes and persists the choice in `$FLICK_CONFIG_DIR/repl.json` (or `$XDG_CONFIG_HOME/flick/repl.json`). |
 | `:paste` | Enters raw paste mode; reads verbatim lines until `Ctrl-D` or a line containing `:end` (`Ctrl-C` cancels) and evaluates the block as one phrase. |
-
-Interactive Tab completion menu integration is not yet wired into the TTY
-`reedline` loop.
 
 ## Inspection, search, and code views
 
@@ -199,23 +197,43 @@ List.map : (a -> b)^c -> List a -> List b
     equality), refuses effectful expressions under `--pure`, and exits non-zero
     in `--eval` mode when backends disagree.
 
-## Projects, resilience, and planned commands
+## Projects, live reload, hot-swap, persistence, and profiling
 
-Running `flick repl` inside a project (or with `--project <path>`) scopes
-persistent history to that project's canonical root and resolves project
-configuration and target backends. On the VM backend, worker panics (including
-printing panics) are caught and recovered by restarting the worker and replaying
-prior accepted declarations automatically.
+Running `flick repl` inside a project (or with `--project <path>`) automatically
+loads project modules on the VM target, scopes persistent history to that
+project's canonical root, and resolves project configuration and target
+backends:
 
-The following project, hot-swap, persistence, editor, and profiling commands
-are planned for later milestones and are **not yet available** in `flick repl`:
-
-- Project loading and live reload: `:load`, `:reload`, `:module`, `--watch`
-- Hot-swap redefinition and migrations: `:redef`, `:set redef-mode`
-- Session persistence and external editor: `:save`, `:stash`, `:edit`, `:image`,
-  `:restart`
-- Micro-benchmarking and profiling: `:time`, `:alloc`, `:profile`
-- External editor REPL protocol: `--listen`
+- **Project loading and live reload**: `:load <file>` loads a `.fl` module (or
+  replays a `:stash` transcript); `:module <M>` (or `-` to reset) focuses a
+  loaded module's non-exported names read-only with a `flick[M]> ` prompt
+  marker; `:reload` incrementally re-checks changed files via `ModuleCache` and
+  hot-swaps compatible definitions in place while `:reload!` confirms a full
+  reload; `--watch` auto-reloads saved edits.
+- **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
+  existing definition in place (updating pre-existing closures and live `:bg`
+  tasks when the replacement scheme subsumes the old one); `:set redef-mode
+  <shadow|hotswap>` (alias `:set redef <off|on>`) switches default redefinition
+  behavior with a `flick[redef]> ` prompt marker; `:redef type ... with <fn>`
+  and `:migrate <cell> <fn>` atomically migrate live state cells with a pure
+  `Old -> New` function, rolling back cleanly on failure.
+- **Recovery and session persistence**: `:restart` and automatic worker/child
+  crash or interrupt recovery apply one 3-step policy (replaying declarations,
+  restoring plain-data `let!` bindings as literals, and marking non-data `let!`
+  bindings lost with `:rerun <n>`); `:save <file.fl> [Module]` exports a checked
+  `.fl` module; `:stash <file>` writes the verbatim transcript (including
+  commented failures); `:edit [n]` edits a phrase in `$VISUAL`/`$EDITOR`;
+  `:image save|load <file.fvm>` persists and restores live VM images.
+- **Measurement and profiling**: `:time [--runs <n>] <expr>` measures wall time
+  (with median/IQR, VM dispatch/frame counts, or replay build/run split);
+  `:alloc [--check-leaks] <expr>` measures exact tier-0 VM allocations, frees,
+  FBIP reuse, RC ops, and peak live objects; `:profile [--interval <n>]
+  [--folded <file>] <expr>` samples VM frames with source locations and optional
+  flamegraph folded output.
+- **Editor protocol (`--listen` / `--connect`)**: serves one shared project
+  session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
+  `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
+  `setBackend`, `history`, `shutdown`).
 
 ## Backends and the browser REPL
 
@@ -276,9 +294,24 @@ The table below matches `flick repl --eval ':help'`:
 | `:jobs` | — | List background jobs. |
 | `:kill <n>` | — | Stop background job `<n>` with finalization. |
 | `:backend [name]` | — | Show or switch the active REPL execution backend. |
+| `:restart` | — | Restart the active backend and restore declarations and plain-data `let!` bindings. |
+| `:rerun <n>` | — | Re-run recorded phrase `<n>` (e.g. to recreate a lost `let!` binding). |
 | `:compare [opts] <expr>` | — | Compare an expression across backends (`--backends`, `--pure`). |
+| `:time [--runs <n>] <expr>` | — | Measure wall time (and VM counts or replay build/run split). |
+| `:alloc [--check-leaks] <expr>` | — | Measure exact tier-0 VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
+| `:profile [--interval <n>] [--folded <f>] <expr>` | — | Sample VM frame stack with source-mapped profile and optional flamegraph output. |
+| `:save <file.fl> [Mod]` | — | Save latest declarations and `let!` session to a checked `.fl` module. |
+| `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |
+| `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
+| `:reload` | — | Re-check changed modules and hot-swap compatible definitions. |
+| `:reload!` | — | Confirm a full reload and replay session declarations. |
+| `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
+| `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
+| `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |
+| `:edit [n]` | — | Open phrase `n` (or the last phrase) in `$VISUAL`/`$EDITOR` and submit if changed. |
+| `:image save\|load <file.fvm>` | — | Persist or restore the live VM session image. |
 | `:output` | — | Show full stdout buffered from the last truncated phrase. |
 | `:paste` | — | Read raw lines until `Ctrl-D` or `:end` and evaluate together. |
-| `:set [opt val]` | — | Show or configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`. |
+| `:set [opt val]` | — | Show or configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`, `redef-mode`. |
 | `:help` | `:h` | Print the command summary. |
 | `:quit` | `:q` | Exit the REPL. |

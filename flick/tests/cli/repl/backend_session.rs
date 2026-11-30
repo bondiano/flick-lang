@@ -37,10 +37,69 @@ fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
         "expected clean rejection for unknown `:backend nonexistent`, got stderr:\n{err_text}"
     );
     let lines: Vec<&str> = out_text.lines().collect();
+    assert!(
+        lines
+            .first()
+            .is_some_and(|l| l.starts_with("* vm") && l.contains("live")),
+        "expected `* vm` with mode and version in `:backend` listing:\nstdout={out_text}\nstderr={err_text}"
+    );
+    assert!(
+        lines.ends_with(&["3 : Int", "switched backend to vm", "7 : Int"]),
+        "unexpected trailing stdout lines:\n{out_text}\nstderr:\n{err_text}"
+    );
+}
+
+#[test]
+fn repl_restart_and_rerun_follow_unified_three_step_policy() {
+    let script = "\
+let triple x = x * 3
+let! xs = task { Platform.stdout_line \"once-cli\"; [1, 2, 3] }
+let! r = Ref.make 7
+:t r
+:restart
+:t r
+List.map triple xs
+Ref.get r
+:rerun 3
+Ref.get r
+:quit
+";
+    let out = run_repl_piped_args(&["--keep-going"], script);
     assert_eq!(
-        lines,
-        ["vm", "3 : Int", "switched backend to vm", "7 : Int"],
-        "unexpected stdout:\n{out_text}\nstderr:\n{err_text}"
+        out.status.code(),
+        Some(1),
+        "expected exit 1 because using lost `r` before :rerun produces an error:\nstdout={}\nstderr={}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let out_text = stdout(&out);
+    let err_text = stderr(&out);
+
+    assert_eq!(
+        out_text.matches("once-cli").count(),
+        1,
+        "effectful `let!` must NOT re-run during `:restart`:\nstdout={out_text}\nstderr={err_text}"
+    );
+    assert!(
+        out_text.contains("restarted vm; restored 1 declaration, 1 value; lost: r"),
+        "expected unified restore summary line:\nstdout={out_text}\nstderr={err_text}"
+    );
+    assert!(
+        out_text.contains("[3, 6, 9] : List Int"),
+        "expected restored declaration and plain-data `let!` to work:\nstdout={out_text}"
+    );
+    assert_eq!(
+        out_text.matches("Ref Int").count(),
+        2,
+        "expected `:t r` to remain `Ref Int` before and after `:restart`:\nstdout={out_text}"
+    );
+    assert!(
+        err_text.contains("`r`") && err_text.contains(":rerun 3"),
+        "expected lost-binding diagnostic naming `:rerun 3` in stderr:\n{err_text}"
+    );
+    assert!(
+        out_text.contains("7 : Int"),
+        "expected `:rerun 3` to recreate `r` and evaluate `Ref.get r` -> `7 : Int`:\nstdout={out_text}\nstderr={err_text}"
     );
 }
 
@@ -108,5 +167,55 @@ todo \"boom\"
     assert!(
         err_text.contains("<repl:"),
         "expected source-mapped `<repl:N>` trace in stderr:\n{err_text}"
+    );
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn repl_backend_js_recovers_automatically_after_mid_phrase_process_exit() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "repl",
+            "--keep-going",
+            "--eval",
+            ":backend js",
+            "--eval",
+            "let inc x = x + 1",
+            "--eval",
+            "let! n = task { Platform.stdout_line \"once-js-exit\"; 41 }",
+            "--eval",
+            "let! f = task { fun x -> x + 2 }",
+            "--eval",
+            "exit_now : Int -> Unit\nforeign pure exit_now from \"node:process\" \"exit\"",
+            "--eval",
+            "exit_now 1",
+            "--eval",
+            "inc n",
+            "--eval",
+            "f 1",
+        ])
+        .current_dir(&repo)
+        .output()
+        .expect("run flick repl");
+    let out_text = stdout(&out);
+    let err_text = stderr(&out);
+
+    assert_eq!(
+        out_text.matches("once-js-exit").count(),
+        1,
+        "effectful `let!` must run once and never replay on crash recovery:\nstdout={out_text}\nstderr={err_text}"
+    );
+    assert!(
+        err_text.contains("crashed") && err_text.contains("restarted js (live)"),
+        "expected crash + automatic restart report in stderr:\n{err_text}"
+    );
+    assert!(
+        out_text.contains("42 : Int"),
+        "expected `inc n` -> `42 : Int` after automatic recovery:\nstdout={out_text}\nstderr={err_text}"
+    );
+    assert!(
+        err_text.contains("`f`") && err_text.contains(":rerun 3"),
+        "expected lost-binding `:rerun 3` hint for `f`:\nstderr={err_text}"
     );
 }

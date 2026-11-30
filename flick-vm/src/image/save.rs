@@ -32,6 +32,17 @@ pub fn save_session_image(session: &VmSession, entry: Option<Name>) -> Result<Vm
     save_session_modules(session, SaveSelection::WholeSession, entry)
 }
 
+/// Saves the entire live [`VmSession`] for REPL `:image save`, skipping globals
+/// whose reachable heap values contain host resources and returning those
+/// skipped globals together with their human-readable resource kinds so they
+/// reload as lost per `#1016`.
+pub fn save_session_image_lossy(
+    session: &VmSession,
+    entry: Option<Name>,
+) -> Result<(VmImage, BTreeMap<Name, String>), ImageError> {
+    save_session_modules_inner(session, SaveSelection::WholeSession, entry, true)
+}
+
 /// Saves a selected set of modules (or the whole session) from a live [`VmSession`].
 ///
 /// Rejects open interfaces and any reachable host resource or transient handle,
@@ -41,6 +52,15 @@ pub fn save_session_modules(
     selection: SaveSelection<'_>,
     entry: Option<Name>,
 ) -> Result<VmImage, ImageError> {
+    save_session_modules_inner(session, selection, entry, false).map(|(img, _)| img)
+}
+
+fn save_session_modules_inner(
+    session: &VmSession,
+    selection: SaveSelection<'_>,
+    entry: Option<Name>,
+    skip_host_resources: bool,
+) -> Result<(VmImage, BTreeMap<Name, String>), ImageError> {
     let loaded = session.loaded_modules();
     let selected: BTreeSet<String> = match selection {
         SaveSelection::WholeSession => loaded,
@@ -58,16 +78,8 @@ pub fn save_session_modules(
 
     // Snapshot all initialized globals belonging to the selected modules first,
     // collecting every `CodeId` referenced by live closures/tasks/generators.
-    let mut snapper = HeapSnapper::new(&session.heap);
-    let mut snapped_globals: BTreeMap<Name, SnapValue> = BTreeMap::new();
-    for (name, val) in &session.persistent.globals {
-        if selected.contains(&name.module) {
-            let root_val = snapper.snapshot_root(name, val)?;
-            snapped_globals.insert(name.clone(), root_val);
-        }
-    }
-    let extra_codes = snapper.referenced_codes.clone();
-    let mut heap = snapper.finish();
+    let (mut snapped_globals, lost_globals, extra_codes, mut heap) =
+        snapshot_selected_globals(session, &selected, skip_host_resources)?;
 
     // Extract a compact, self-contained memory-IR slice covering selected
     // globals and all code reachable from them and from live heap closures.
@@ -135,16 +147,57 @@ pub fn save_session_modules(
         code_owners,
     };
 
-    Ok(VmImage {
-        compiler_hash: compiler_hash(),
-        memory_ir_hash: memory_ir_hash(),
-        manifest,
-        interfaces,
-        program,
-        prepared,
-        globals,
-        heap,
-    })
+    Ok((
+        VmImage {
+            compiler_hash: compiler_hash(),
+            memory_ir_hash: memory_ir_hash(),
+            manifest,
+            interfaces,
+            program,
+            prepared,
+            globals,
+            heap,
+            repl_meta: None,
+        },
+        lost_globals,
+    ))
+}
+
+type SnappedGlobals = (
+    BTreeMap<Name, SnapValue>,
+    BTreeMap<Name, String>,
+    BTreeSet<CodeId>,
+    HeapSnapshot,
+);
+
+fn snapshot_selected_globals(
+    session: &VmSession,
+    selected: &BTreeSet<String>,
+    skip_host_resources: bool,
+) -> Result<SnappedGlobals, ImageError> {
+    let mut snapper = HeapSnapper::new(&session.heap);
+    let mut snapped_globals: BTreeMap<Name, SnapValue> = BTreeMap::new();
+    let mut lost_globals: BTreeMap<Name, String> = BTreeMap::new();
+    for (name, val) in &session.persistent.globals {
+        if !selected.contains(&name.module) {
+            continue;
+        }
+        if skip_host_resources {
+            match snapper.try_snapshot_root(name, val)? {
+                Ok(root_val) => {
+                    snapped_globals.insert(name.clone(), root_val);
+                }
+                Err(kind) => {
+                    lost_globals.insert(name.clone(), kind);
+                }
+            }
+        } else {
+            let root_val = snapper.snapshot_root(name, val)?;
+            snapped_globals.insert(name.clone(), root_val);
+        }
+    }
+    let extra_codes = snapper.referenced_codes.clone();
+    Ok((snapped_globals, lost_globals, extra_codes, snapper.finish()))
 }
 
 /// Builds a cold (uninitialized-heap) standalone [`VmImage`] from compiled
@@ -218,6 +271,7 @@ pub fn build_static_image(
         prepared,
         globals,
         heap: HeapSnapshot::default(),
+        repl_meta: None,
     })
 }
 

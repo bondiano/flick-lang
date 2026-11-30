@@ -1,9 +1,15 @@
 //! Type-shape projection, `:handle`/`:provide` labels, and response mapping
 //! helpers for [`super::backend_engine`].
 
-use flick_backend::OptionValue;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use flick_backend::session::protocol::{TypeDescriptor, ValueShape};
 use flick_backend::session::{PhraseKind, SessionCapability};
+use flick_backend::{Artifact, OptionValue};
 use flick_core::iface::Namespace;
 use flick_core::project::Compilation;
 use flick_core::repl::{Accepted, AcceptedHandle, AcceptedProvide, HandlerStyle, TypePrintContext};
@@ -11,6 +17,58 @@ use flick_core::types::{Elem, Row, Type, show_type};
 
 use super::compare::history::{LetBangBinder, let_bang_binders_from_accepted};
 use super::engine::EngineResponse;
+
+/// Temporary working directory that owns materialized session chunks and bootstrap files.
+pub struct TempSessionDir {
+    path: PathBuf,
+}
+
+impl TempSessionDir {
+    pub fn create(label: &str) -> Result<Self, String> {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let safe_label: String = label
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let path = env::temp_dir().join(format!("flick-repl-{safe_label}-{}-{id}", process::id()));
+        fs::create_dir_all(&path)
+            .map_err(|e| format!("cannot create session directory `{}`: {e}", path.display()))?;
+        Ok(Self { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Materializes `artifacts` under the session directory using relative paths.
+    pub fn write_artifacts(&self, artifacts: &[Artifact]) -> Result<(), String> {
+        for artifact in artifacts {
+            let target = self.path.join(&artifact.path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!(
+                        "cannot create directory `{}` for session artifact: {e}",
+                        parent.display()
+                    )
+                })?;
+            }
+            if fs::read(&target).ok().as_deref() == Some(artifact.bytes.as_slice()) {
+                continue;
+            }
+            fs::write(&target, &artifact.bytes).map_err(|e| {
+                format!("cannot write session artifact `{}`: {e}", target.display())
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempSessionDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
 
 /// Execution parameters extracted from a checked REPL phrase (`eval`, `:handle`, or `:provide`).
 pub(super) struct PhraseExec<'a> {
@@ -30,6 +88,7 @@ pub(super) struct PhraseExec<'a> {
     pub declaration_label: Option<String>,
     pub all_effects: Vec<String>,
     pub let_bang_binders: Vec<LetBangBinder>,
+    pub type_ctx: TypePrintContext,
 }
 
 pub(super) fn exec_for_eval<'a>(accepted: Accepted<'_>, user_input: &'a str) -> PhraseExec<'a> {
@@ -92,6 +151,7 @@ pub(super) fn exec_for_eval<'a>(accepted: Accepted<'_>, user_input: &'a str) -> 
         declaration_label: None,
         all_effects: accepted.all_effects,
         let_bang_binders,
+        type_ctx,
     }
 }
 
@@ -119,6 +179,7 @@ pub(super) fn exec_for_handle<'a>(
         declaration_label: Some(label),
         all_effects: Vec::new(),
         let_bang_binders: Vec::new(),
+        type_ctx: TypePrintContext::default(),
     }
 }
 
@@ -146,6 +207,7 @@ pub(super) fn exec_for_provide<'a>(
         declaration_label: Some(label),
         all_effects: Vec::new(),
         let_bang_binders: Vec::new(),
+        type_ctx: TypePrintContext::default(),
     }
 }
 

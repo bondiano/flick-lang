@@ -19,6 +19,64 @@ use crate::types::{
 };
 
 impl Session {
+    /// Resolves a memory-IR `(file, byte_offset)` span to `(display_path, 1_based_line)`,
+    /// mapping committed REPL phrase modules back to their original `<repl:N>` line.
+    #[must_use]
+    pub fn resolve_span_location(&self, file: u32, start: u32) -> Option<(String, u32)> {
+        let file_id = FileId::new(file);
+        if let Some((input_file, layout)) = self.module_layouts.get(&file_id) {
+            let src = self.sources.get(*input_file);
+            let line = layout
+                .place(Span::new(file_id, start, start), *input_file)
+                .map_or(1, |mapped| src.line_col(mapped.start).0);
+            return Some((src.path.clone(), line));
+        }
+        let src = self.sources.files().nth(file as usize)?;
+        let (line, _) = src.line_col(start);
+        Some((src.path.clone(), line))
+    }
+
+    /// Resolves a `Module.name` symbol to its source path and 1-based line number
+    /// when no direct IR instruction span is available (e.g. built-in stdlib helpers).
+    #[must_use]
+    pub fn resolve_symbol_location(&self, module: &str, name: &str) -> Option<(String, u32)> {
+        if let Some(n) = phrase_number_of(module) {
+            let tag = format!("<repl:{n}>");
+            if let Some(src) = self.sources.files().find(|f| f.path == tag) {
+                let let_prefix = format!("let {name}");
+                let rec_prefix = format!("let rec {name}");
+                let sig_prefix = format!("{name} :");
+                let line = src
+                    .text
+                    .lines()
+                    .enumerate()
+                    .find_map(|(idx, line)| {
+                        let trimmed = line.trim_start();
+                        (trimmed.starts_with(&let_prefix)
+                            || trimmed.starts_with(&rec_prefix)
+                            || trimmed.starts_with(&sig_prefix))
+                        .then(|| u32::try_from(idx + 1).unwrap_or(u32::MAX))
+                    })
+                    .unwrap_or(1);
+                return Some((tag, line));
+            }
+            return Some((tag, 1));
+        }
+        if let Some(iface) = builtins().iter().find(|i| i.module == module) {
+            let path = builtin_source_path(module);
+            let line = iface
+                .exports
+                .iter()
+                .find(|e| e.entity.name == name)
+                .and_then(|e| e.at)
+                .and_then(|[start, _]| builtin_line_number(module, start))
+                .and_then(|l| u32::try_from(l).ok())
+                .unwrap_or(1);
+            return Some((path, line));
+        }
+        None
+    }
+
     pub(super) fn format_symbol_doc(
         &self,
         resolved: &ResolvedSymbol,

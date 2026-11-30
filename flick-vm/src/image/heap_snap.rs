@@ -49,6 +49,29 @@ impl<'h> HeapSnapper<'h> {
         self.snap_value(global, &mut path, value)
     }
 
+    /// Transactionally snapshots `global`, rolling back partial graph state and
+    /// returning `Ok(Err(kind))` when an unserializable host resource is encountered
+    /// (used by REPL `:image save` so host resources reload as lost per `#1016`).
+    pub(crate) fn try_snapshot_root(
+        &mut self,
+        global: &Name,
+        value: &Value,
+    ) -> Result<Result<SnapValue, String>, ImageError> {
+        let saved_visited = self.visited.clone();
+        let saved_nodes_len = self.nodes.len();
+        let saved_codes = self.referenced_codes.clone();
+        match self.snapshot_root(global, value) {
+            Ok(val) => Ok(Ok(val)),
+            Err(ImageError::UnserializableHostResource { kind, .. }) => {
+                self.visited = saved_visited;
+                self.nodes.truncate(saved_nodes_len);
+                self.referenced_codes = saved_codes;
+                Ok(Err(kind))
+            }
+            Err(other) => Err(other),
+        }
+    }
+
     pub(crate) fn finish(self) -> HeapSnapshot {
         let objects = self
             .nodes

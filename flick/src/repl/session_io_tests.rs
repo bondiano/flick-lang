@@ -1,0 +1,297 @@
+//! Unit tests for `:save`, `:stash`, `:load`, `:edit`, and `:image` (`#1022`).
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use super::engine::{EngineResponse, ReplEngine};
+use super::session_io::{
+    ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
+    parse_save_args, parse_stash,
+};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_tmp(name: &str) -> PathBuf {
+    let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!("flick-repl-sio-{}-{n}-{name}", process::id()))
+}
+
+#[test]
+fn parse_save_and_image_args_validate_inputs() {
+    let (path, mod_name) = parse_save_args("/tmp/my_session.fl").expect("default module name");
+    assert_eq!(path, PathBuf::from("/tmp/my_session.fl"));
+    assert_eq!(mod_name, "MySession");
+
+    let (path, mod_name) = parse_save_args("out.fl App.Saved").expect("explicit module name");
+    assert_eq!(path, PathBuf::from("out.fl"));
+    assert_eq!(mod_name, "App.Saved");
+
+    assert!(parse_save_args("").is_err());
+    assert!(parse_save_args("a.fl B C").is_err());
+    assert_eq!(derive_module_name(Path::new("123.fl")), "SavedSession");
+
+    assert_eq!(
+        parse_image_args("save /tmp/a.fvm").expect("save"),
+        ImageCommand::Save(PathBuf::from("/tmp/a.fvm"))
+    );
+    assert_eq!(
+        parse_image_args("load /tmp/a.fvm").expect("load"),
+        ImageCommand::Load(PathBuf::from("/tmp/a.fvm"))
+    );
+    assert!(parse_image_args("drop /tmp/a.fvm").is_err());
+    assert!(parse_image_args("save").is_err());
+}
+
+#[test]
+fn stash_round_trip_preserves_failed_phrases_and_skips_them_on_load() {
+    let entries = vec![
+        TranscriptEntry {
+            input: "let x = 10".to_owned(),
+            succeeded: true,
+            is_command: false,
+        },
+        TranscriptEntry {
+            input: "1 + \"bad\"".to_owned(),
+            succeeded: false,
+            is_command: false,
+        },
+        TranscriptEntry {
+            input: ":t x".to_owned(),
+            succeeded: true,
+            is_command: true,
+        },
+        TranscriptEntry {
+            input: ":bogus".to_owned(),
+            succeeded: false,
+            is_command: true,
+        },
+        TranscriptEntry {
+            input: "let y = x + 32".to_owned(),
+            succeeded: true,
+            is_command: false,
+        },
+    ];
+    let stashed = format_stash(&entries);
+    assert!(stashed.contains("-- flick-repl-stash v1"));
+    assert!(stashed.contains("-- failed:\n-- 1 + \"bad\""));
+    assert!(stashed.contains("-- failed:\n-- :bogus"));
+
+    let replayed = parse_stash(&stashed).expect("recognized stash header");
+    assert_eq!(replayed, vec!["let x = 10", ":t x", "let y = x + 32"]);
+    assert!(parse_stash("module Foo exposing (..)\nlet x = 1\n").is_none());
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_render_saved_module_drops_shadowed_decls_and_orders_dependencies() {
+    let mut engine = super::vm_engine::VmReplEngine::new();
+    let interrupt = Arc::new(AtomicBool::new(false));
+
+    for phrase in [
+        "let f x = x + 1",
+        "type Boxed = Boxed Int",
+        "instance Show Boxed =\n  let show b = match b with | Boxed n -> \"Boxed(\" ++ show n ++ \")\"",
+        "let f x = x * 10",
+        "let use_both n = show (Boxed (f n))",
+    ] {
+        let resp = engine.eval(phrase, Arc::clone(&interrupt));
+        assert!(
+            matches!(resp, EngineResponse::Output { .. }),
+            "phrase failed: {phrase}\n{resp:?}"
+        );
+    }
+
+    let rendered = engine
+        .render_saved_module("SavedCheck")
+        .expect("render saved module");
+    assert!(rendered.starts_with("module SavedCheck exposing (..)\n"));
+    assert!(
+        !rendered.contains("x + 1"),
+        "shadowed version of f must be dropped:\n{rendered}"
+    );
+    assert!(rendered.contains("let f x = x * 10"), "{rendered}");
+    let pos_type = rendered.find("type Boxed").expect("Boxed decl");
+    let pos_f = rendered.find("let f x = x * 10").expect("f decl");
+    let pos_use = rendered.find("let use_both").expect("use_both decl");
+    assert!(
+        pos_type < pos_use && pos_f < pos_use,
+        "declarations must appear in dependency order:\n{rendered}"
+    );
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_image_save_and_load_preserves_let_bang_data_types_and_rejects_hash_mismatch() {
+    let tmp_txt = unique_tmp("data.txt");
+    let tmp_img = unique_tmp("session.fvm");
+    fs::write(&tmp_txt, "hello-from-image").expect("write tmp txt");
+
+    let interrupt = Arc::new(AtomicBool::new(false));
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        assert!(matches!(
+            engine.eval("import File", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.provide("File.node", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        let read_phrase = format!("let! content = File.read_text \"{}\"", tmp_txt.display());
+        let resp = engine.eval(&read_phrase, Arc::clone(&interrupt));
+        assert!(
+            matches!(resp, EngineResponse::Output { .. }),
+            "let! read_text failed: {resp:?}"
+        );
+        assert!(matches!(
+            engine.eval("let double n = n * 2", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        let save_resp = engine.save_image(&tmp_img);
+        assert!(
+            matches!(save_resp, EngineResponse::Output { .. }),
+            "save_image failed: {save_resp:?}"
+        );
+    }
+
+    // Delete the file BEFORE loading the image to prove effects are NOT re-run.
+    let _ = fs::remove_file(&tmp_txt);
+
+    {
+        let mut fresh = super::vm_engine::VmReplEngine::new();
+        let load_resp = fresh.load_image(&tmp_img);
+        assert!(
+            matches!(load_resp, EngineResponse::Output { .. }),
+            "load_image failed: {load_resp:?}"
+        );
+        match fresh.eval("content", Arc::clone(&interrupt)) {
+            EngineResponse::Output { result, .. } => {
+                assert_eq!(result.as_deref(), Some("\"hello-from-image\" : String"));
+            }
+            other => panic!("expected restored content without re-running file read: {other:?}"),
+        }
+        match fresh.eval("double 21", Arc::clone(&interrupt)) {
+            EngineResponse::Output { result, .. } => {
+                assert_eq!(result.as_deref(), Some("42 : Int"));
+            }
+            other => panic!("expected restored function `double`: {other:?}"),
+        }
+        match fresh.type_of("content") {
+            EngineResponse::Output { result, .. } => {
+                assert_eq!(result.as_deref(), Some("String"));
+            }
+            other => panic!("expected :t content to work after image load: {other:?}"),
+        }
+        match fresh.type_of("double") {
+            EngineResponse::Output { result, .. } => {
+                assert_eq!(result.as_deref(), Some("Int -> Int"));
+            }
+            other => panic!("expected :t double to work after image load: {other:?}"),
+        }
+    }
+
+    // Corrupt a byte inside the 32-byte compiler_hash (bytes 8..40) and verify
+    // `:image load` fails naming BOTH expected and found hashes.
+    let mut corrupted = fs::read(&tmp_img).expect("read saved image");
+    assert!(corrupted.len() > 40);
+    corrupted[8] ^= 0xff;
+    let bad_img = unique_tmp("corrupted.fvm");
+    fs::write(&bad_img, &corrupted).expect("write corrupted image");
+
+    let mut fresh = super::vm_engine::VmReplEngine::new();
+    match fresh.load_image(&bad_img) {
+        EngineResponse::Error { message, .. } => {
+            assert!(
+                message.contains("compiler hash mismatch")
+                    && message.contains("expected ")
+                    && message.contains("found "),
+                "expected mismatch naming both hashes, got: {message}"
+            );
+        }
+        other => panic!("expected hash mismatch error, got: {other:?}"),
+    }
+
+    let _ = fs::remove_file(&tmp_img);
+    let _ = fs::remove_file(&bad_img);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_image_marks_unserializable_host_resource_bindings_as_lost() {
+    let tmp_img = unique_tmp("host-res.fvm");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        assert!(matches!(
+            engine.eval("let! live_data = 7", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.eval("let! sock_handle = 1", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        // Replace the VM global `Repl.P2.sock_handle` with a live `$vm_socket`
+        // host handle object to simulate an unserializable host resource.
+        engine.vm_session_mut().inject_host_handle_global_for_test(
+            "Repl.P2",
+            "sock_handle",
+            "$vm_socket",
+        );
+
+        match engine.save_image(&tmp_img) {
+            EngineResponse::Output {
+                result: Some(msg), ..
+            } => {
+                assert!(
+                    msg.contains("sock_handle") && msg.contains("open socket handle"),
+                    "expected save message to mention skipped host resource: {msg}"
+                );
+            }
+            other => panic!("expected lossy save to succeed with warning, got: {other:?}"),
+        }
+    }
+
+    let mut fresh = super::vm_engine::VmReplEngine::new();
+    match fresh.load_image(&tmp_img) {
+        EngineResponse::Output {
+            result: Some(msg), ..
+        } => {
+            assert!(
+                msg.contains("sock_handle") && msg.contains(":rerun 2"),
+                "expected load summary to mark sock_handle lost with :rerun hint: {msg}"
+            );
+        }
+        other => panic!("expected load_image to succeed, got: {other:?}"),
+    }
+    assert_eq!(fresh.lost_binding_names(), vec!["sock_handle"]);
+    // Plain-data let! survived without re-running effects.
+    match fresh.eval("live_data", Arc::clone(&interrupt)) {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("7 : Int"));
+        }
+        other => panic!("expected live_data to survive: {other:?}"),
+    }
+    // Using the lost host resource reports the actionable lost-binding error.
+    match fresh.eval("sock_handle", Arc::clone(&interrupt)) {
+        EngineResponse::Error { message, .. } => {
+            assert!(
+                message.contains("sock_handle") && message.contains(":rerun 2"),
+                "expected lost binding error with :rerun 2, got: {message}"
+            );
+        }
+        other => panic!("expected lost binding error, got: {other:?}"),
+    }
+    // `:t sock_handle` still works via restored interface!
+    match fresh.type_of("sock_handle") {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("Int"));
+        }
+        other => panic!("expected :t sock_handle to work: {other:?}"),
+    }
+
+    let _ = fs::remove_file(&tmp_img);
+}

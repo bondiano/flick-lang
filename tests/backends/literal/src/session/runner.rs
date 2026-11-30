@@ -175,6 +175,8 @@ pub fn serve<R: Read + Send + 'static, W: Write>(
                 } else {
                     artifact.mode.as_str()
                 };
+                let build_elapsed = elapsed_ms(start);
+                let run_start = Instant::now();
                 let eval_out = if effective_mode == "replay" {
                     SessionState::eval_replay(
                         &program.modules,
@@ -222,14 +224,15 @@ pub fn serve<R: Read + Send + 'static, W: Write>(
                         elapsed_ms: elapsed_ms(start),
                     }
                 } else {
+                    let is_replay = effective_mode == "replay";
                     RunnerMessage::Result {
                         phrase_id,
                         outcome: eval_out.outcome,
                         stdout: eval_out.stdout,
                         stderr: String::new(),
                         elapsed_ms: elapsed_ms(start),
-                        build_ms: None,
-                        run_ms: None,
+                        build_ms: is_replay.then_some(build_elapsed),
+                        run_ms: is_replay.then_some(elapsed_ms(run_start)),
                     }
                 };
                 write_frame(&mut writer, &response).map_err(|e| e.to_string())?;

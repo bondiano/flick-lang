@@ -22,6 +22,7 @@ mod inspect;
 mod let_bang;
 pub mod links;
 pub mod memory_lower;
+mod phrase_log;
 mod pretty;
 mod project_load;
 mod project_scope;
@@ -29,6 +30,8 @@ mod redef;
 mod redef_migrate;
 mod reload;
 mod render;
+mod save;
+mod save_helpers;
 pub mod search;
 #[cfg(test)]
 mod tests;
@@ -37,11 +40,12 @@ mod value;
 mod view;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
+use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use doc_render::render_doc_markdown;
 use errors::collect_def_spans;
@@ -53,6 +57,8 @@ pub use let_bang::LetBang;
 use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};
 pub use memory_lower::{LoweredProgram, lower_compilation};
+use phrase_log::classify_declaration_kind;
+pub use phrase_log::{LetBangSnapshot, LoggedPhrase, LostBinding, SessionPhraseKind};
 pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
 use project_load::LoadedModuleState;
 pub use project_load::{LoadedFile, LoadedProject};
@@ -63,7 +69,8 @@ pub use redef::{
 pub use reload::{
     DependentPhrase, HotSwapTarget, IncompatibleDef, ReloadPlan, format_incompatible_report,
 };
-use render::{Layout, Name, Scope, Space, imported, starts_declaration};
+use render::{Layout, Name, Scope, Space, starts_declaration};
+pub use save_helpers::split_fl_declarations;
 pub use search::{
     DEFAULT_SEARCH_LIMIT, InterfaceSource, MatchDistance, MatchKind, ModuleOrigin, SearchCache,
     SearchHit, SearchHitKind, SearchIndex, SearchLimit, SearchOutcome, format_search_outcome,
@@ -76,11 +83,9 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
 use crate::project::config::Config;
 use crate::project::{Compilation, Host, ModuleCache, Project, TargetOverride};
-use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, SourceMap, Span};
-use crate::syntax::cst::Node;
 use crate::syntax::parse_repl_phrase;
-use crate::types::{Type, builtins};
+use crate::types::Type;
 
 /// One accepted input.
 #[derive(Debug, Clone)]
@@ -138,13 +143,6 @@ impl Accepted<'_> {
     }
 }
 
-/// Names defined or imported by a phrase, used to avoid re-importing shadowed names.
-struct PhraseOwn {
-    imports: Vec<Import>,
-    own: BTreeSet<Name>,
-    brought: Vec<(Name, String, Option<Export>)>,
-}
-
 /// Snapshot enabling [`Session::rollback_last`] after a runtime abort/interrupt
 /// or an explicit `drop_last` request.
 struct UndoState {
@@ -153,6 +151,10 @@ struct UndoState {
     prev_scope: Scope,
     prev_handled_len: usize,
     prev_provided_len: usize,
+    prev_phrase_log_len: usize,
+    prev_lost_bindings: BTreeMap<String, LostBinding>,
+    prev_lost_modules: BTreeMap<(String, String), LostBinding>,
+    prev_lost_only_modules: BTreeSet<String>,
 }
 
 /// The phrases entered so far and what checking them keeps.
@@ -195,6 +197,10 @@ pub struct Session {
     query_counter: usize,
     extra_interfaces: Vec<(Interface, ModuleOrigin)>,
     search_cache: SearchCache,
+    phrase_log: Vec<LoggedPhrase>,
+    lost_bindings: BTreeMap<String, LostBinding>,
+    lost_modules: BTreeMap<(String, String), LostBinding>,
+    lost_only_modules: BTreeSet<String>,
 }
 
 impl Default for Session {
@@ -243,6 +249,10 @@ impl Session {
             query_counter: 0,
             extra_interfaces: Vec::new(),
             search_cache: SearchCache::default(),
+            phrase_log: Vec::new(),
+            lost_bindings: BTreeMap::new(),
+            lost_modules: BTreeMap::new(),
+            lost_only_modules: BTreeSet::new(),
         }
     }
 
@@ -314,6 +324,10 @@ impl Session {
         self.scope = undo.prev_scope;
         self.handled_effects.truncate(undo.prev_handled_len);
         self.provided_services.truncate(undo.prev_provided_len);
+        self.phrase_log.truncate(undo.prev_phrase_log_len);
+        self.lost_bindings = undo.prev_lost_bindings;
+        self.lost_modules = undo.prev_lost_modules;
+        self.lost_only_modules = undo.prev_lost_only_modules;
         self.clear_failed();
         true
     }
@@ -389,6 +403,12 @@ impl Session {
             None
         };
         let def_spans = collect_def_spans(&parsed.tree, input, file, expression);
+        let log_kind = if expression {
+            SessionPhraseKind::Expression
+        } else {
+            classify_declaration_kind(&parsed.tree, input, file, &imports)
+        };
+        let log_module = module.clone();
         self.commit_phrase(
             &path,
             module,
@@ -399,6 +419,7 @@ impl Session {
             brought,
             def_spans,
         );
+        self.push_phrase_log(log_module, log_kind, input.to_owned(), Vec::new());
         Ok(Accepted {
             phrase: self.phrases.last().expect("the phrase just entered"),
             compilation,
@@ -413,90 +434,5 @@ impl Session {
             show_fn,
             let_bang: None,
         })
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "phrase check context")]
-    fn check_phrase(
-        &mut self,
-        module: &str,
-        path: &Path,
-        file: FileId,
-        input: &str,
-        expression: bool,
-        imports: &[Import],
-        own: &BTreeSet<Name>,
-    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
-        let head = format!(
-            "module {module} exposing (..)\n{}",
-            self.scope_imports(own, &again)
-        );
-        let previous_it = self
-            .scope
-            .names
-            .get(&(Space::Value, "it".to_owned()))
-            .map(|(_, m)| m.clone());
-        let initial_layout = if expression {
-            Layout::expression(&head, input, previous_it.as_deref())
-        } else {
-            Layout::declarations(&head, input)
-        };
-        let (mut layout, mut diagnostics, mut compilation) =
-            self.check_and_sign(path, initial_layout);
-        // Effectful expressions (such as `Platform.stdout_line "hi"` or `Ask.ask ()`)
-        // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
-        if expression && self.has_pure_init_error(path, &diagnostics) {
-            let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
-            (layout, diagnostics, compilation) = self.check_and_sign(path, task_layout);
-        }
-        let mut placed = self.place(diagnostics, path, &layout, file);
-        self.attach_definition_labels(&mut placed, input, file, expression);
-        if placed.iter().any(|d| d.severity == Severity::Error) {
-            self.files.remove(path);
-            self.record_failed(input, file, &placed);
-            return Err(placed);
-        }
-        Ok((layout, placed, compilation))
-    }
-
-    fn phrase_own(&self, tree: &Node, input: &str, file: FileId, expression: bool) -> PhraseOwn {
-        let imports = if expression {
-            Vec::new()
-        } else {
-            module_syntax(tree, input, file).imports
-        };
-        let mut own: BTreeSet<Name> = BTreeSet::new();
-        let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();
-        if expression {
-            own.insert((Space::Value, "it".to_owned()));
-        } else {
-            let defined = declarations(tree, input, file).into_iter();
-            own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
-            for import in &imports {
-                let exports = self
-                    .loaded_module_interface(&import.module)
-                    .or_else(|| builtins().iter().find(|i| i.module == import.module))
-                    .map_or(&[][..], |i| &i.exports[..]);
-                for (name, export) in imported(import, exports) {
-                    own.insert(name.clone());
-                    brought.push((name, import.module.clone(), export.cloned()));
-                }
-            }
-        }
-        PhraseOwn {
-            imports,
-            own,
-            brought,
-        }
-    }
-
-    fn save_undo(&mut self, path: &Path) {
-        self.undo_stack.push(UndoState {
-            path: path.to_owned(),
-            mod_file: self.file_of(path),
-            prev_scope: self.scope.clone(),
-            prev_handled_len: self.handled_effects.len(),
-            prev_provided_len: self.provided_services.len(),
-        });
     }
 }

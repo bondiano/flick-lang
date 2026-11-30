@@ -91,6 +91,15 @@ impl Session {
 
         let loc = format_location(matched);
         let _ = write!(out, "\n  -- defined at {loc}");
+        if export.entity.namespace == Namespace::Value
+            && let Some(lost) = self.lost_bindings.get(&export.entity.name)
+        {
+            let _ = write!(
+                out,
+                "\n  -- lost on restart/switch ({}); run `:rerun {}` to recreate",
+                lost.reason, lost.phrase_id
+            );
+        }
         if !matched.shadowed_phrases.is_empty() {
             let refs: Vec<String> = matched
                 .shadowed_phrases

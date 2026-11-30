@@ -1,0 +1,340 @@
+//! [`ReplEngine`] trait implementation for [`SwitchingReplEngine`].
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseKind};
+
+use super::backend_catalog::{discover_backends, format_backend_table};
+use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
+use super::compare::{CompareConfig, ComparePlan, run_compare};
+use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::engine::{
+    CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
+    ReplEngine, StructuredDiag, WatchReloadHandle,
+};
+use super::view::{CodeViewKind, CodeViewOptions};
+
+impl ReplEngine for SwitchingReplEngine {
+    fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|engine| engine.eval(input, interrupt))
+    }
+
+    fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|engine| engine.handle(expr, interrupt))
+    }
+
+    fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|engine| engine.provide(expr, interrupt))
+    }
+
+    fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
+        self.active_mut().spawn_bg(expr)
+    }
+
+    fn list_jobs(&self) -> Vec<String> {
+        self.active_ref().list_jobs()
+    }
+
+    fn kill_job(&mut self, id: u64) -> EngineResponse {
+        self.active_mut().kill_job(id)
+    }
+
+    fn type_of(&mut self, expr: &str) -> EngineResponse {
+        self.active_mut().type_of(expr)
+    }
+
+    fn kind_of(&mut self, ty: &str) -> EngineResponse {
+        self.active_mut().kind_of(ty)
+    }
+
+    fn info_of(&mut self, name: &str) -> EngineResponse {
+        self.active_mut().info_of(name)
+    }
+
+    fn browse(&mut self, module: &str) -> EngineResponse {
+        self.active_mut().browse(module)
+    }
+
+    fn doc_of(&mut self, name: &str) -> EngineResponse {
+        self.active_mut().doc_of(name)
+    }
+
+    fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        self.active_mut().search(query, limit)
+    }
+
+    fn code_view(
+        &mut self,
+        kind: CodeViewKind,
+        expr: &str,
+        options: CodeViewOptions,
+    ) -> EngineResponse {
+        self.active_mut().code_view(kind, expr, options)
+    }
+
+    fn prepare_fix(&self) -> FixPreview {
+        self.active_ref().prepare_fix()
+    }
+
+    fn set_print_options(&mut self, options: PrintOptions) {
+        self.print_options = options;
+        self.active_mut().set_print_options(options);
+    }
+
+    fn set_max_value_bytes(&mut self, max_bytes: usize) {
+        self.max_value_bytes = max_bytes;
+        self.active_mut().set_max_value_bytes(max_bytes);
+    }
+
+    fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.timeout = timeout;
+        self.active_mut().set_timeout(timeout);
+    }
+
+    fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
+        self.replay_effects = policy;
+        self.active_mut().set_replay_effects(policy);
+    }
+
+    fn set_redef_mode(&mut self, mode: RedefMode) {
+        self.active_mut().set_redef_mode(mode);
+    }
+
+    fn redef_mode(&self) -> RedefMode {
+        self.active_ref().redef_mode()
+    }
+
+    fn replay_notices(&self) -> &[String] {
+        &self.combined_notices
+    }
+
+    fn last_timing(&self) -> Option<PhraseTiming> {
+        self.active_ref().last_timing()
+    }
+
+    fn backend_name(&self) -> &str {
+        &self.active_name
+    }
+
+    fn list_backends(&self) -> String {
+        let (mode, version) = self.active_mode_and_version();
+        let entries = discover_backends(&self.active_name, mode, version);
+        format_backend_table(&entries)
+    }
+
+    fn interrupt_note(&self) -> Option<&str> {
+        self.last_interrupt_note
+            .as_deref()
+            .or_else(|| self.active_ref().interrupt_note())
+    }
+
+    fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        self.active_mut().prepare_compare(expr)
+    }
+
+    fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        let config = CompareConfig {
+            print_options: self.print_options,
+            max_value_bytes: self.max_value_bytes,
+            timeout: self.timeout,
+        };
+        let active: &mut dyn ReplEngine = match &mut self.active {
+            #[cfg(feature = "vm")]
+            ActiveEngine::Vm(vm) => vm.as_mut(),
+            ActiveEngine::Backend(backend) => backend.as_mut(),
+        };
+        run_compare(active, &mut self.resolver, args, &config, &interrupt)
+    }
+
+    fn switch_backend(&mut self, name: &str) -> EngineResponse {
+        self.combined_notices.clear();
+        let name = name.trim();
+        match self.open_and_restore(name, "switched backend to", false) {
+            Ok((fresh, summary, warnings)) => {
+                let _ = self.active_mut().shutdown();
+                self.active = fresh;
+                name.clone_into(&mut self.active_name);
+                self.sync_handles();
+                self.combined_notices = warnings;
+                EngineResponse::Output {
+                    stdout: String::new(),
+                    result: Some(summary),
+                }
+            }
+            Err(message) => EngineResponse::Error {
+                stdout: String::new(),
+                message,
+            },
+        }
+    }
+
+    fn restart(&mut self) -> EngineResponse {
+        self.combined_notices.clear();
+        let name = self.active_name.clone();
+        let _ = self.active_mut().shutdown();
+        match self.open_and_restore(&name, "restarted", true) {
+            Ok((fresh, summary, warnings)) => {
+                self.active = fresh;
+                self.sync_handles();
+                self.combined_notices = warnings;
+                EngineResponse::Output {
+                    stdout: String::new(),
+                    result: Some(summary),
+                }
+            }
+            Err(message) => EngineResponse::Error {
+                stdout: String::new(),
+                message,
+            },
+        }
+    }
+
+    fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
+        self.active_ref().complete(input, at, dotted)
+    }
+
+    fn completion_handle(&self) -> Option<CompletionHandle> {
+        let slot = Arc::clone(&self.completion_slot);
+        Some(Arc::new(move |input, at, dotted| {
+            let handle = slot.lock().ok().and_then(|g| g.clone());
+            match handle {
+                Some(h) => h(input, at, dotted),
+                None => Vec::new(),
+            }
+        }))
+    }
+
+    fn load_file(&mut self, path: &str) -> EngineResponse {
+        self.active_mut().load_file(path)
+    }
+
+    fn reload(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        self.active_mut().reload(mode)
+    }
+
+    fn set_module(&mut self, module: &str) -> EngineResponse {
+        self.active_mut().set_module(module)
+    }
+
+    fn active_module(&self) -> Option<String> {
+        self.active_ref().active_module()
+    }
+
+    fn tracked_watch_paths(&self) -> Vec<PathBuf> {
+        self.active_ref().tracked_watch_paths()
+    }
+
+    fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
+        let slot = Arc::clone(&self.watch_slot);
+        Some(Arc::new(move |mode| {
+            let handle = slot.lock().ok().and_then(|g| g.clone());
+            match handle {
+                Some(h) => h(mode),
+                None => ReloadOutcome::Error {
+                    message: "`:reload` is not supported by the active backend".to_owned(),
+                    already_reported: false,
+                },
+            }
+        }))
+    }
+
+    fn redef(&mut self, decl: &str) -> EngineResponse {
+        self.active_mut().redef(decl)
+    }
+
+    fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        self.active_mut().migrate(cell, expr)
+    }
+
+    fn take_startup_notice(&mut self) -> Option<String> {
+        self.active_mut().take_startup_notice()
+    }
+
+    fn rerun(&mut self, phrase_id: usize, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(entry) = self.log.get(phrase_id).cloned() {
+            return match entry.kind {
+                SessionPhraseKind::Handle => self.handle(&entry.source, interrupt),
+                SessionPhraseKind::Provide => self.provide(&entry.source, interrupt),
+                SessionPhraseKind::Import
+                | SessionPhraseKind::Declaration
+                | SessionPhraseKind::LetBang
+                | SessionPhraseKind::Expression => self.eval(&entry.source, interrupt),
+            };
+        }
+        if let Some(source) = self.active_ref().phrase_source(Some(phrase_id)) {
+            return self.eval(&source, interrupt);
+        }
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("no phrase {phrase_id} in session history"),
+        }
+    }
+
+    fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|e| e.measure_time(args, interrupt))
+    }
+
+    fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|e| e.measure_alloc(args, interrupt))
+    }
+
+    fn measure_profile(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|e| e.measure_profile(args, interrupt))
+    }
+
+    fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
+        self.active_mut().render_saved_module(module_name)
+    }
+
+    fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {
+        match phrase_id {
+            Some(id) => self.log.get(id).map(|e| e.source.clone()),
+            None => self.log.entries().last().map(|e| e.source.clone()),
+        }
+        .or_else(|| self.active_ref().phrase_source(phrase_id))
+    }
+
+    fn save_image(&mut self, path: &Path) -> EngineResponse {
+        self.active_mut().save_image(path)
+    }
+
+    fn load_image(&mut self, path: &Path) -> EngineResponse {
+        self.combined_notices.clear();
+        self.active_mut().load_image(path)
+    }
+
+    fn last_diagnostics(&self) -> Vec<StructuredDiag> {
+        self.active_ref().last_diagnostics()
+    }
+
+    fn lost_binding_names(&self) -> Vec<String> {
+        self.active_ref().lost_binding_names()
+    }
+
+    fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
+        self.active_ref().complete_pending(input, at)
+    }
+
+    fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
+        self.active_ref().hover_pending(input, at)
+    }
+
+    fn session_history(&self) -> Vec<(usize, String)> {
+        if self.log.entries().is_empty() {
+            self.active_ref().session_history()
+        } else {
+            self.log
+                .entries()
+                .iter()
+                .map(|e| (e.id, e.source.clone()))
+                .collect()
+        }
+    }
+
+    fn shutdown(&mut self) -> Result<(), String> {
+        self.active_mut().shutdown()
+    }
+}
