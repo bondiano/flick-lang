@@ -7,7 +7,7 @@ use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::adt::align_up;
 use super::arith::Native;
-use super::go_type::{GoType, TypeDecls};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{Code, call};
 
 /// Which `Option` constructor a [`Constructor`] is, if any.
@@ -99,17 +99,39 @@ impl OptRepr {
     /// Substitution-invariant: if `of(T) == Some(r)`, then for every type
     /// substitution `σ`, `of(σ(T)) == Some(r)`.
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<OptRepr> {
-        let IrType::Named { module, name, args } = ty? else {
+        Self::of_depth(lang, decls, ty, 0)
+    }
+
+    pub(super) fn of_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+    ) -> Option<OptRepr> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };
         if !lang.is(Lang::Option, module, name) || args.len() != 1 {
             return None;
         }
-        Self::for_payload(lang, decls, &args[0])
+        Self::for_payload(lang, decls, &args[0], depth + 1)
     }
 
-    fn for_payload(lang: &Known, decls: &TypeDecls, payload: &IrType) -> Option<OptRepr> {
-        match payload {
+    fn for_payload(
+        lang: &Known,
+        decls: &TypeDecls,
+        payload: &IrType,
+        depth: usize,
+    ) -> Option<OptRepr> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
+        let unfolded = unfold_head(decls, payload).ok()?;
+        match &*unfolded {
             IrType::Var(_) | IrType::App { .. } | IrType::Exists { .. } => None,
             IrType::Forall { constraints, .. } => {
                 (!constraints.is_empty()).then_some(OptRepr::RefSentinel)
@@ -122,15 +144,10 @@ impl OptRepr {
                     if args.len() != 1 {
                         return None;
                     }
-                    let inner = Self::for_payload(lang, decls, &args[0])?;
+                    let inner = Self::for_payload(lang, decls, &args[0], depth + 1)?;
                     return Some(OptRepr::Flag(OptPayload::Nested(Box::new(inner))));
                 }
                 if lang.is(Lang::Errors, module, name) || lang.is(Lang::ServiceImpl, module, name) {
-                    return None;
-                }
-                if let Some(info) = decls.get(&(module.clone(), name.clone()))
-                    && info.decl.alias.is_some()
-                {
                     return None;
                 }
                 if args.is_empty() {

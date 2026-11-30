@@ -215,7 +215,7 @@ fn compile<'a>(
         BTreeSet::new(),
         BTreeMap::<adt::AdtShape, adt::AdtOps>::new(),
         own::records(modules, input.lang, decls),
-        own::fields(input.own, input.lang),
+        own::fields(input.own, input.lang, decls),
     );
     for (m, module) in modules.iter().enumerate() {
         let items: Vec<usize> = (0..module.items.len())

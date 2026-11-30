@@ -7,7 +7,7 @@ use flick_ir::{Constructor, IrType, Lang};
 use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::arith::Native;
-use super::go_type::{GoType, OptRepr, TypeDecls};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, OptRepr, TypeDecls, unfold_head};
 use super::layout::call;
 use super::names;
 use super::record::RecordShape;
@@ -76,27 +76,37 @@ impl AdtOps {
 }
 
 impl AdtSlot {
-    pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: &IrType) -> Option<AdtSlot> {
-        if ty
+    pub(super) fn of_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<AdtSlot> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
+        let unfolded = unfold_head(decls, ty).ok()?;
+        if unfolded
             .as_bare_con()
             .is_some_and(|(m, n)| lang.is(Lang::Unit, m, n))
         {
             return Some(AdtSlot::Unit);
         }
-        if let Some(native) = Native::of(lang, Some(ty)) {
+        if let Some(native) = Native::of(lang, Some(&unfolded)) {
             return Some(AdtSlot::Scalar(native));
         }
-        if let Some(opt) = OptRepr::of(lang, decls, Some(ty))
+        if let Some(opt) = OptRepr::of_depth(lang, decls, Some(&unfolded), depth + 1)
             && !opt.contains_value()
         {
             return Some(AdtSlot::Opt(opt));
         }
-        if let Some(rec) = RecordShape::of(lang, decls, Some(ty))
+        if let Some(rec) = RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
             && !rec.has_value_slots()
         {
             return Some(AdtSlot::Record(rec));
         }
-        AdtShape::of(lang, decls, Some(ty)).map(|adt| AdtSlot::Adt(Box::new(adt)))
+        AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+            .map(|adt| AdtSlot::Adt(Box::new(adt)))
     }
 
     pub(super) fn go_type(&self) -> String {

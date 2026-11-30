@@ -17,7 +17,7 @@ use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::adt::{AdtShape, align_up, native_size_align};
 use super::arith::Native;
-use super::go_type::{GoType, TypeDecls};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::call;
 use super::once::canonical_key_cmp;
 
@@ -106,12 +106,25 @@ impl RecordShape {
     /// `IrType::Record` whose every field has a substitution- and
     /// agreement-invariant Go slot.
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<RecordShape> {
-        let IrType::Record { fields, tail: None } = ty? else {
+        Self::of_depth(lang, decls, ty, 0)
+    }
+
+    pub(super) fn of_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+    ) -> Option<RecordShape> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
+        }
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        let IrType::Record { fields, tail: None } = &*unfolded else {
             return None;
         };
         let mut out = Vec::with_capacity(fields.len());
         for (label, field_ty) in fields {
-            let slot = match Self::field_slot(lang, decls, field_ty) {
+            let slot = match Self::field_slot(lang, decls, field_ty, depth + 1) {
                 FieldSlot::Slot(s) => s,
                 FieldSlot::Erased => return None,
             };
@@ -141,7 +154,7 @@ impl RecordShape {
         let mut out: Vec<(String, RecordSlot)> = fields
             .iter()
             .map(|(label, field_ty)| {
-                let slot = if let Some(n) = Native::of(lang, Some(field_ty)) {
+                let slot = if let Some(n) = Native::of_decls(lang, decls, Some(field_ty)) {
                     RecordSlot::Scalar(n)
                 } else if let Some(adt) = AdtShape::of(lang, decls, Some(field_ty)) {
                     RecordSlot::Adt(adt)
@@ -172,8 +185,14 @@ impl RecordShape {
     /// Determines the Go field slot for `field_ty`, returning `FieldSlot::Erased`
     /// to reject the whole record if `field_ty` could unify or instantiate to a
     /// native scalar or by-value ADT on one side and a different slot on another.
-    fn field_slot(lang: &Known, decls: &TypeDecls, field_ty: &IrType) -> FieldSlot {
-        match field_ty {
+    fn field_slot(lang: &Known, decls: &TypeDecls, field_ty: &IrType, depth: usize) -> FieldSlot {
+        if depth > MAX_LAYOUT_DEPTH {
+            return FieldSlot::Erased;
+        }
+        let Ok(unfolded) = unfold_head(decls, field_ty) else {
+            return FieldSlot::Erased;
+        };
+        match &*unfolded {
             IrType::Var(_) | IrType::App { .. } | IrType::Exists { .. } | IrType::Forall { .. } => {
                 FieldSlot::Erased
             }
@@ -181,22 +200,19 @@ impl RecordShape {
                 FieldSlot::Slot(RecordSlot::Value)
             }
             IrType::Named { module, name, .. } => {
-                if let Some(native) = Native::of(lang, Some(field_ty)) {
+                if let Some(native) = Native::of(lang, Some(&unfolded)) {
                     return FieldSlot::Slot(RecordSlot::Scalar(native));
                 }
                 if lang.is(Lang::Errors, module, name)
                     || lang.is(Lang::ServiceImpl, module, name)
                     || lang.is(Lang::Field, module, name)
-                    || decls
-                        .get(&(module.clone(), name.clone()))
-                        .is_some_and(|info| info.decl.alias.is_some())
                 {
                     return FieldSlot::Erased;
                 }
-                if let Some(adt) = AdtShape::of(lang, decls, Some(field_ty)) {
+                if let Some(adt) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth) {
                     return FieldSlot::Slot(RecordSlot::Adt(adt));
                 }
-                if AdtShape::could_be_adt_under_subst(lang, decls, field_ty) {
+                if AdtShape::could_be_adt_under_subst(lang, decls, &unfolded) {
                     return FieldSlot::Erased;
                 }
                 FieldSlot::Slot(RecordSlot::Value)
