@@ -45,6 +45,18 @@ lua-repl:
     cargo clippy -p flick --features lua-repl-tests --all-targets -- -D warnings
     cargo test -p flick --profile e2e --features lua-repl-tests --bin flick lua_conformance_tests -- --ignored
 
+# Independent Lua semantic conformance suite (debug & release, dynamic inputs,
+# negative/declined cases) on Lua 5.1.5, LuaJIT (JIT on/off), LÖVE 11.5, and WoW luac/sim.
+lua-conformance: e2e-compiler
+    node --test backends/lua/conformance/lib.test.mjs
+    node backends/lua/conformance/run.mjs {{flick}}
+
+# Reproducible WoW/LÖVE Lua performance benchmark harness (Flick debug, Flick release,
+# handwritten Lua; JIT on/off, cold/warm, allocation counters, LÖVE stats, ratcheted budgets).
+lua-bench *args="": e2e-compiler
+    node --test tools/perf/lua/stats.test.mjs
+    node tools/perf/lua/run.mjs {{flick}} {{args}}
+
 # Update the component `name` distributed with every compiler binary;
 # CI only checks that a rebuild reproduces it.
 update-component name: (backend-component name)

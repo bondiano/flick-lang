@@ -18,6 +18,7 @@ import { METRICS } from "./index.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PERF = "tools/perf/budgets.json";
+const LUA_PERF = "tools/perf/lua/budgets.json";
 const BUNDLE = "tools/bundle-size/programs.mjs";
 
 const size = (p) => ({ better: "lower", unit: "KB gzip", budget: p.budget, tolerance: 0, reason: p.reason });
@@ -29,7 +30,7 @@ export const wasmBudget = (text) => {
   return { budget: Number(match[1]), reason: match[2]?.trim() };
 };
 
-const budgets = (perf, programs, chunks = [], wasm) => ({
+const budgets = (perf, programs, chunks = [], wasm, luaPerf = {}) => ({
   ...(wasm === undefined
     ? {}
     : {
@@ -44,6 +45,13 @@ const budgets = (perf, programs, chunks = [], wasm) => ({
   ...Object.fromEntries(
     Object.entries(perf).flatMap(([metric, { runners = {}, ...b }]) => {
       const entry = { better: "lower", unit: "", tolerance: 0, ...METRICS[metric], ...b };
+      const own = Object.entries(runners).map(([cpu, r]) => [`${metric} on ${cpu}`, { ...entry, reason: undefined, ...r }]);
+      return [[metric, entry], ...own];
+    }),
+  ),
+  ...Object.fromEntries(
+    Object.entries(luaPerf).flatMap(([metric, { runners = {}, ...b }]) => {
+      const entry = { better: "lower", unit: "", tolerance: 0, ...b };
       const own = Object.entries(runners).map(([cpu, r]) => [`${metric} on ${cpu}`, { ...entry, reason: undefined, ...r }]);
       return [[metric, entry], ...own];
     }),
@@ -100,11 +108,25 @@ const main = async () => {
     process.exit(2);
   }
   const perf = at(ref, PERF);
+  const luaPerf = at(ref, LUA_PERF);
   const programs = at(ref, BUNDLE);
   // the module only defines the programs and the chunks
   const bundle = programs === null ? {} : await import(`data:text/javascript;base64,${Buffer.from(programs).toString("base64")}`);
-  const base = budgets(perf === null ? {} : JSON.parse(perf), bundle.PROGRAMS ?? [], bundle.CHUNKS, wasmBudget(at(ref, "justfile") ?? ""));
-  const head = budgets(JSON.parse(readFileSync(path.join(root, PERF), "utf8")), PROGRAMS, CHUNKS, wasmBudget(readFileSync(path.join(root, "justfile"), "utf8")));
+  const base = budgets(
+    perf === null ? {} : JSON.parse(perf),
+    bundle.PROGRAMS ?? [],
+    bundle.CHUNKS,
+    wasmBudget(at(ref, "justfile") ?? ""),
+    luaPerf === null ? {} : JSON.parse(luaPerf),
+  );
+  const headLua = JSON.parse(readFileSync(path.join(root, LUA_PERF), "utf8"));
+  const head = budgets(
+    JSON.parse(readFileSync(path.join(root, PERF), "utf8")),
+    PROGRAMS,
+    CHUNKS,
+    wasmBudget(readFileSync(path.join(root, "justfile"), "utf8")),
+    headLua,
+  );
   const changes = compare(base, head);
   if (changes.length === 0) console.log(`no budget changed since ${ref}`);
   for (const { line } of changes) console.log(line);
