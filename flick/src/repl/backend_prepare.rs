@@ -1,14 +1,7 @@
-//! Phrase IR preparation, transitive built-in closure, source-map metadata,
-//! and Node runtime package linking for [`super::backend_engine`].
+//! Phrase IR preparation, transitive built-in closure, and source-map metadata
+//! for [`super::backend_engine`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-#[cfg(windows)]
-use std::os::windows::fs::symlink_dir;
-use std::path::{Path, PathBuf};
 
 use flick_backend::{Descriptor, Diagnostic as BackendDiagnostic, Environment, OptionValue};
 use flick_core::build;
@@ -247,93 +240,6 @@ fn compute_header_lines(module_text: &str, user_input: &str) -> usize {
         }
     }
     0
-}
-
-/// Ensures `session_dir/node_modules/@flick-lang/runtime` resolves to the built
-/// Flick runtime package when running JS sessions inside a temporary directory.
-pub(super) fn link_runtime_package(
-    session_dir: &Path,
-    project_root: Option<&Path>,
-) -> Result<(), String> {
-    let Some(runtime_dir) = find_runtime_package(project_root) else {
-        return Ok(());
-    };
-    let scope_dir = session_dir.join("node_modules").join("@flick-lang");
-    fs::create_dir_all(&scope_dir)
-        .map_err(|e| format!("failed to create {}: {e}", scope_dir.display()))?;
-    let link_path = scope_dir.join("runtime");
-    if link_path.exists() || link_path.symlink_metadata().is_ok() {
-        return Ok(());
-    }
-    #[cfg(unix)]
-    symlink(&runtime_dir, &link_path).map_err(|e| {
-        format!(
-            "failed to symlink {} -> {}: {e}",
-            link_path.display(),
-            runtime_dir.display()
-        )
-    })?;
-    #[cfg(windows)]
-    symlink_dir(&runtime_dir, &link_path).map_err(|e| {
-        format!(
-            "failed to symlink {} -> {}: {e}",
-            link_path.display(),
-            runtime_dir.display()
-        )
-    })?;
-    Ok(())
-}
-
-fn find_runtime_package(project_root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(env_path) = env::var_os("FLICK_RUNTIME_PATH") {
-        let p = PathBuf::from(env_path);
-        if is_runtime_dir(&p) {
-            return Some(p);
-        }
-    }
-    if let Some(root) = project_root {
-        for candidate in [
-            root.join("node_modules/@flick-lang/runtime"),
-            root.join("runtime"),
-        ] {
-            if is_runtime_dir(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    if let Ok(cwd) = env::current_dir()
-        && let Some(found) = walk_ancestors_for_runtime(&cwd)
-    {
-        return Some(found);
-    }
-    if let Ok(exe) = env::current_exe()
-        && let Some(parent) = exe.parent()
-        && let Some(found) = walk_ancestors_for_runtime(parent)
-    {
-        return Some(found);
-    }
-    let manifest_runtime = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .map(|p| p.join("runtime"));
-    manifest_runtime.filter(|p| is_runtime_dir(p))
-}
-
-fn walk_ancestors_for_runtime(start: &Path) -> Option<PathBuf> {
-    for dir in start.ancestors() {
-        let nm = dir.join("node_modules/@flick-lang/runtime");
-        if is_runtime_dir(&nm) {
-            return Some(nm);
-        }
-        let repo_rt = dir.join("runtime");
-        if is_runtime_dir(&repo_rt) {
-            return Some(repo_rt);
-        }
-    }
-    None
-}
-
-fn is_runtime_dir(dir: &Path) -> bool {
-    dir.join("package.json").is_file() && dir.join("dist/rt/repl_session.js").is_file()
 }
 
 fn referenced_modules(module: &Module) -> BTreeSet<String> {

@@ -17,9 +17,13 @@ use crate::project::target;
 use crate::project::target_preflight;
 use crate::project::{companion_of, normalize};
 use crate::resolve::Interface;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::resolve::ModuleSyntax;
 use crate::source::FileId;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::source::SourceMap;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::syntax::Parse;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::NativeOverrideEnv;
 
@@ -55,6 +59,10 @@ pub(super) fn compiled(
         declarations,
         interface,
         expansion: m.expansion.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
+        parse: Some(Arc::clone(&m.parse)),
+        #[cfg(not(target_arch = "wasm32"))]
+        syntax: Some(Arc::clone(&m.syntax)),
     }
 }
 
@@ -104,6 +112,12 @@ pub struct Compiled {
     pub interface: Interface,
     /// The module with its plugin blocks expanded, when it has any.
     pub expansion: Option<Arc<Expansion>>,
+    /// The parsed tree of the unexpanded module, reused by target preflight.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) parse: Option<Arc<Parse>>,
+    /// The module's header and import syntax, reused by target preflight.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) syntax: Option<Arc<ModuleSyntax>>,
 }
 
 impl Compilation {

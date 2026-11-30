@@ -1,10 +1,11 @@
 //! Descriptor cache (`<store>/descriptors/<sha256>.cbor`) and backend
 //! descriptor lookup.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use flick_backend::host::{Budget, WasmBackend};
 use flick_backend::{Backend as _, BackendId, BackendPin, Descriptor, Limits};
@@ -25,12 +26,34 @@ fn descriptor_cache_path(sha256: &str) -> Option<PathBuf> {
     )
 }
 
+fn descriptor_mem_cache() -> &'static Mutex<HashMap<String, Descriptor>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Descriptor>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn read_descriptor(sha256: &str) -> Option<Descriptor> {
+    if let Some(cached) = descriptor_mem_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(sha256)
+        .cloned()
+    {
+        return Some(cached);
+    }
     let bytes = fs::read(descriptor_cache_path(sha256)?).ok()?;
-    ciborium::from_reader(bytes.as_slice()).ok()
+    let desc: Descriptor = ciborium::from_reader(bytes.as_slice()).ok()?;
+    descriptor_mem_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(sha256.to_owned(), desc.clone());
+    Some(desc)
 }
 
 pub(crate) fn save_descriptor(sha256: &str, descriptor: &Descriptor) {
+    descriptor_mem_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(sha256.to_owned(), descriptor.clone());
     let Some(path) = descriptor_cache_path(sha256) else {
         return;
     };

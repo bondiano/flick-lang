@@ -7,7 +7,16 @@ const OBJECT_HEADER_BYTES: usize = 64;
 /// Deterministic inline cost per owned `Value` slot inside a container object.
 const VALUE_SLOT_BYTES: usize = 16;
 
+#[inline]
 fn value_inline_bytes(value: &Value) -> usize {
+    if !matches!(value, Value::Aggregate { .. }) {
+        return VALUE_SLOT_BYTES;
+    }
+    value_inline_bytes_aggregate(value)
+}
+
+#[cold]
+fn value_inline_bytes_aggregate(value: &Value) -> usize {
     let mut total = 0usize;
     let mut stack = vec![value];
     while let Some(current) = stack.pop() {

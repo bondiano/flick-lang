@@ -83,7 +83,7 @@ export const sidebar = [
     items: [
       { slug: "play" },
       { slug: "repl" },
-      ...["cli", "project", "backends", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
+      ...["cli", "repl", "project", "backends", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
       { slug: "contributing/testing" },
       { slug: "contributing/implementation-decisions" },
     ],

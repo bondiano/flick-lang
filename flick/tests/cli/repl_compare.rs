@@ -47,6 +47,7 @@ fn run_repl_eval(evals: &[&str], extra_path: Option<&Path>) -> Output {
 }
 
 #[test]
+#[ignore = "needs Node, the installed runtime, and Go"]
 fn repl_compare_reuses_plain_data_let_bang_without_rerunning_effect_and_shows_replay_build_time() {
     let let_bang = "let! text = task { Platform.stdout_line \"read-once\"; \"hello compare\" }";
     let out = run_repl_eval(

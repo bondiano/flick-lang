@@ -51,6 +51,9 @@ enum Task {
     Stop,
 }
 
+/// Callback invoked on the analysis worker right after a finished snapshot is queued.
+pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// The thread that analyzes changes; drop it to let the thread end.
 pub(super) struct Worker {
     tasks: Sender<Task>,
@@ -60,7 +63,7 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub fn new() -> Self {
+    pub fn with_wake(wake: Option<Wake>) -> Self {
         let (tasks, received) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let len = Arc::new(AtomicUsize::new(0));
@@ -68,7 +71,7 @@ impl Worker {
             .name("flick-lsp-analysis".to_owned())
             .spawn({
                 let len = len.clone();
-                move || run(received, finished, len)
+                move || run(received, finished, len, wake)
             })
             .expect("the analysis thread starts");
         Worker { tasks, done, len }
@@ -128,7 +131,7 @@ impl Drop for Worker {
 }
 
 #[allow(clippy::needless_pass_by_value)]
-fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>) {
+fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: Option<Wake>) {
     let mut caches = Caches::new();
     // submission order, so the newest buffers are the last published
     let mut queued: Vec<Job> = Vec::new();
@@ -194,6 +197,9 @@ fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>) {
             };
             if done.send(finished).is_err() {
                 return;
+            }
+            if let Some(wake) = &wake {
+                wake();
             }
         }
     }

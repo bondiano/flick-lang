@@ -17,6 +17,7 @@ mod unify;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use crate::diagnostics::Diagnostic;
 use crate::iface::{Entity, Interface};
@@ -137,7 +138,7 @@ struct IndexedEntry {
 /// Pure, immutable search index over a set of module interfaces.
 #[derive(Debug, Clone, Default)]
 pub struct SearchIndex {
-    entries: Vec<IndexedEntry>,
+    entries: Vec<Arc<IndexedEntry>>,
     known_types: BTreeSet<String>,
     class_env: ClassEnv,
 }
@@ -156,8 +157,7 @@ impl SearchIndex {
     /// Builds a [`SearchIndex`] purely from [`InterfaceSource`]s with explicit origins.
     #[must_use]
     pub fn from_sources<'a>(sources: impl IntoIterator<Item = InterfaceSource<'a>>) -> Self {
-        let mut cache = SearchCache::default();
-        cache.get_or_build(sources).clone()
+        cache::build_index_direct(sources)
     }
 
     /// Number of indexed value/constructor/operation entries.
@@ -213,7 +213,7 @@ impl SearchIndex {
                 wildcards,
                 &self.class_env,
             ) {
-                scored.push((dist, entry));
+                scored.push((dist, entry.as_ref()));
             }
         }
         scored.sort_by(|(d1, e1), (d2, e2)| {
@@ -240,7 +240,7 @@ impl SearchIndex {
         let mut scored: Vec<(FuzzyScore, &IndexedEntry)> = Vec::new();
         for entry in &self.entries {
             if let Some(score) = fuzzy_match(query, &entry.name_lower, &entry.qualified_lower) {
-                scored.push((score, entry));
+                scored.push((score, entry.as_ref()));
             }
         }
         scored.sort_by(|(s1, e1), (s2, e2)| {

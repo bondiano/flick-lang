@@ -7,6 +7,7 @@
 mod deferred;
 mod diagnostics;
 mod features;
+mod fln;
 mod logging;
 mod members;
 mod proof_search;
@@ -14,32 +15,31 @@ pub mod protocol;
 mod registration;
 mod requests;
 mod snapshot;
+mod stdio;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::ffi::OsStr;
-use std::io::{self, BufReader, Write};
+use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
 use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project;
-use flick_core::source::SourceMap;
 use serde_json::Value;
-use tracing::{debug, error, info, info_span};
+use tracing::error;
 
-use crate::{builtins, fln_files};
+use crate::fln_files;
 use deferred::Deferred;
 use diagnostics::{lsp_diagnostic, publish};
+use fln::apply_changes;
 use proof_search::Search;
 use snapshot::{BUILTIN_DIR, builtin_index, canonical, overlay};
 pub use snapshot::{Caches, Context, Snapshot, analyze};
-use worker::Worker;
+pub use stdio::serve;
+use worker::{Wake, Worker};
 
 /// Changes in other contexts can still touch an input of an in-flight analysis.
 /// Its source map is available when it finishes.
@@ -70,6 +70,8 @@ pub struct Server {
     requests: u64,
     /// The thread that analyzes document changes off the message loop.
     worker: Worker,
+    /// Optional wakeup callback invoked when the analysis worker finishes.
+    wake: Option<Wake>,
     /// The newest analysis asked for each independently published context.
     pending: HashMap<Context, Pending>,
     /// Counts revisions, so a slow analysis of an old text is dropped.
@@ -79,120 +81,13 @@ pub struct Server {
     search: Search,
 }
 
-pub fn serve() -> ExitCode {
-    logging::init();
-    // the server cannot check a file without them; the editor shows the log
-    if let Err(diagnostic) = builtins::prepare() {
-        error!(code = %diagnostic.code, "{}", diagnostic.message);
-        return ExitCode::FAILURE;
-    }
-    info!(
-        version = env!("CARGO_PKG_VERSION"),
-        pid = process::id(),
-        "language server started"
-    );
-    let mut server = Server::new(Box::new(io::stdout()));
-    // the protocol reader has its own thread: waiting for the editor's next
-    // message does not stop a finished analysis from being published
-    let (messages, input) = mpsc::channel::<io::Result<Option<Value>>>();
-    thread::Builder::new()
-        .name("flick-lsp-input".to_owned())
-        .spawn(move || {
-            let mut reader = BufReader::new(io::stdin().lock());
-            loop {
-                let message = protocol::read(&mut reader);
-                let last = !matches!(message, Ok(Some(_)));
-                if messages.send(message).is_err() || last {
-                    return;
-                }
-            }
-        })
-        .expect("the protocol reader starts");
-    let mut shut_down = false;
-    loop {
-        // publish what the worker finished and answer what waited for it
-        server.guarded(Server::poll);
-        let message = match input.recv_timeout(Duration::from_millis(10)) {
-            Ok(Ok(Some(message))) => message,
-            Ok(Ok(None)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                server.guarded(Server::settle);
-                info!(
-                    shutdown = shut_down,
-                    reason = "eof",
-                    "language server stopped"
-                );
-                return ExitCode::from(u8::from(!shut_down));
-            }
-            Ok(Err(err)) => {
-                error!(error = %err, "cannot read protocol message");
-                return ExitCode::FAILURE;
-            }
-            // nothing from the editor for a while: keep publishing analyses
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-        };
-        let method = message["method"].as_str().unwrap_or("");
-        let params = &message["params"];
-        let _span = info_span!(
-            "lsp.message",
-            method,
-            id = %message["id"],
-            uri = params["textDocument"]["uri"].as_str(),
-            line = params["position"]["line"].as_u64(),
-            character = params["position"]["character"].as_u64(),
-        )
-        .entered();
-        let started = Instant::now();
-        debug!("message received");
-        match (method, message.get("id")) {
-            ("exit", _) => {
-                info!(
-                    shutdown = shut_down,
-                    reason = "exit",
-                    "language server stopped"
-                );
-                return ExitCode::from(u8::from(!shut_down));
-            }
-            ("shutdown", Some(id)) => {
-                info!("shutdown requested");
-                shut_down = true;
-                server.cancel_proof_search(None);
-                server.send(&protocol::response(id, &Value::Null));
-            }
-            // what the client answers a request of the server's
-            ("", Some(_)) => debug!("response received"),
-            ("$/cancelRequest", None) => server.cancel_request(params),
-            ("flick/searchProof", Some(id)) if !shut_down => {
-                if server
-                    .guarded(|s| s.start_proof_search(id, params))
-                    .is_none()
-                {
-                    server.send(&protocol::error(
-                        id,
-                        deferred::INTERNAL_ERROR,
-                        "proof search failed",
-                    ));
-                }
-            }
-            (_, Some(id)) => {
-                // a request reads the analysis of its document: holding it
-                // until the background analysis lands keeps the loop free
-                // and lets the client cancel it meanwhile
-                if server.should_defer(method, params) {
-                    server.defer(id.clone(), method, params.clone());
-                } else {
-                    server.answer(id, method, params);
-                }
-            }
-            (_, None) => {
-                server.guarded(|s| s.notify(method, params));
-            }
-        }
-        debug!(elapsed = ?started.elapsed(), "message handled");
-    }
-}
-
 impl Server {
+    #[cfg(test)]
     fn new(out: Box<dyn Write>) -> Self {
+        Self::with_wake(out, None)
+    }
+
+    fn with_wake(out: Box<dyn Write>, wake: Option<Wake>) -> Self {
         Self {
             docs: HashMap::new(),
             versions: HashMap::new(),
@@ -204,7 +99,8 @@ impl Server {
             out,
             registered: None,
             requests: 0,
-            worker: Worker::new(),
+            worker: Worker::with_wake(wake.clone()),
+            wake,
             pending: HashMap::new(),
             generation: 0,
             deferred: Vec::new(),
@@ -300,57 +196,6 @@ impl Server {
         }
         self.input_changed(&path);
         self.refresh(&path);
-    }
-
-    /// Handles LSP document lifecycle notifications for `.fln` files directly
-    /// without running the Flick compiler worker thread.
-    fn notify_fln(&mut self, method: &str, params: &Value, path: &Path) {
-        match method {
-            "textDocument/didOpen" => {
-                let text = params["textDocument"]["text"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned();
-                self.docs.insert(path.to_path_buf(), text);
-            }
-            "textDocument/didChange" => {
-                let changes = params["contentChanges"].as_array();
-                let text = self.docs.entry(path.to_path_buf()).or_default();
-                if let Some(changes) = changes {
-                    apply_changes(text, changes);
-                }
-            }
-            "textDocument/didClose" => {
-                self.docs.remove(path);
-                self.versions.remove(path);
-                self.send(&publish(path, &[]));
-                if self.snapshots.values().any(|s| s.reads(path)) {
-                    self.input_changed(path);
-                }
-                return;
-            }
-            "textDocument/didSave" => {}
-            _ => return,
-        }
-        if let Some(version) = params["textDocument"]["version"].as_i64() {
-            self.versions.insert(path.to_path_buf(), version);
-        }
-        self.publish_fln(path);
-        if self.snapshots.values().any(|s| s.reads(path)) {
-            self.input_changed(path);
-        }
-    }
-
-    fn publish_fln(&mut self, path: &Path) {
-        let Some(text) = self.docs.get(path) else {
-            return;
-        };
-        let mut sources = SourceMap::default();
-        let name = path.to_string_lossy();
-        let file = sources.add(name.as_ref(), text.clone());
-        let diags = fln_files::parse_diagnostics(file, name.as_ref(), text);
-        let lsp: Vec<Value> = diags.iter().map(|d| lsp_diagnostic(&sources, d)).collect();
-        self.send(&publish(path, &lsp));
     }
 
     fn open_in(&self, context: &Context) -> Option<PathBuf> {
@@ -590,7 +435,7 @@ impl Server {
                 // its jobs never finish: held requests fall back to analyzing in place
                 Err(mpsc::TryRecvError::Disconnected) => {
                     error!("analysis thread stopped; starting a new one");
-                    self.worker = Worker::new();
+                    self.worker = Worker::with_wake(self.wake.clone());
                     self.pending.clear();
                     break;
                 }
@@ -643,29 +488,6 @@ impl Server {
             if manifest || contexts.contains(&Context::of(&self.docs, &path)) {
                 self.refresh(&path);
             }
-        }
-    }
-}
-
-/// Applies the changes of a `textDocument/didChange` notification in order:
-/// each range refers to the text as the previous changes left it.
-fn apply_changes(text: &mut String, changes: &[Value]) {
-    for change in changes {
-        let replacement = change["text"].as_str().unwrap_or("");
-        match change.get("range") {
-            Some(range) if !range.is_null() => {
-                let start = protocol::offset(text, &range["start"]) as usize;
-                let end = protocol::offset(text, &range["end"]) as usize;
-                let start = start.min(text.len());
-                let end = end.min(text.len());
-                let (start, end) = if start <= end {
-                    (start, end)
-                } else {
-                    (end, start)
-                };
-                text.replace_range(start..end, replacement);
-            }
-            _ => replacement.clone_into(text),
         }
     }
 }

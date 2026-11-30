@@ -14,13 +14,7 @@ fn list_range(
     let count =
         usize::try_from(i64::from(*until) - i64::from(*from)).map_err(|_| Error::OutOfFuel)?;
     charge(fuel, count.saturating_add(1))?;
-    let mut fields = Vec::with_capacity(count);
-    let mut current = i64::from(*from);
-    let limit = i64::from(*until);
-    while current < limit {
-        fields.push(Value::Int(i32::try_from(current).expect("in i32 range")));
-        current += 1;
-    }
+    let fields: Vec<Value> = (*from..*until).map(Value::Int).collect();
     heap.construct("$list", fields)
 }
 

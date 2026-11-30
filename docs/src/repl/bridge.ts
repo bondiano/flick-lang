@@ -1,5 +1,5 @@
 // Thin TypeScript bridge connecting Flick (`Bridge.fl`) to `ReplSessionHost`
-// (`vm.worker.ts` + `js.worker.ts`) and CodeMirror (`codemirror.ts`).
+// (`vm.worker.ts` + `js.worker.ts`) and CodeMirror (`editor.ts`).
 // All console state, cell history, folding state, `:help`, and view rendering
 // live in Flick (`docs/src/repl/*.fl`).
 
@@ -46,7 +46,7 @@ interface RawFixPlan {
 }
 
 let host: ReplSessionHost | undefined;
-let editorMod: typeof import("./codemirror.ts") | undefined;
+let editorMod: typeof import("./editor.ts") | undefined;
 let editorView: EditorView | undefined;
 let bufferedStdout = "";
 let bufferedStderr = "";
@@ -102,7 +102,7 @@ export const bootRuntime = async (): Promise<void> => {
 /** Loads CodeMirror + highlighter and mounts into `#fr-cm`. */
 export const mountConsoleEditor = async (initialText: string, label: string): Promise<void> => {
   const [loaded] = await Promise.all([
-    import("./codemirror.ts"),
+    import("./editor.ts"),
     loadHighlighting().catch(() => undefined),
   ]);
   editorMod = loaded;

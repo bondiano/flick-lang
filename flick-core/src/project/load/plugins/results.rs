@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 #[cfg(feature = "native-project")]
 use std::mem;
+use std::sync::Arc;
 
 use flick_plugin::{Arena, Block, DeriveTarget, Published};
 #[cfg(feature = "native-project")]
@@ -19,6 +20,8 @@ use serde::de::DeserializeOwned;
 #[cfg(feature = "native-project")]
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "native-project")]
+use super::cache::{KeptEntry, ResultEntries};
 #[cfg(feature = "native-project")]
 use crate::plugin::reach::Used;
 use crate::plugin::source::BlockSource;
@@ -40,10 +43,10 @@ pub(super) struct Results<'h> {
     #[cfg(feature = "native-project")]
     host: &'h dyn Host,
     #[cfg(feature = "native-project")]
-    previous: HashMap<Vec<u8>, Vec<u8>>,
+    previous: ResultEntries,
     /// What this run used, for the next.
     #[cfg(feature = "native-project")]
-    kept: HashMap<Vec<u8>, Vec<u8>>,
+    kept: ResultEntries,
     #[cfg(not(feature = "native-project"))]
     _host: PhantomData<&'h ()>,
 }
@@ -54,8 +57,8 @@ impl<'h> Results<'h> {
         {
             Self {
                 host,
-                previous: cache.map_or_default(|c| mem::take(&mut c.plugins)),
-                kept: HashMap::new(),
+                previous: cache.map_or_default(|c| mem::take(&mut c.plugins.results)),
+                kept: ResultEntries::default(),
             }
         }
         #[cfg(not(feature = "native-project"))]
@@ -72,7 +75,7 @@ impl<'h> Results<'h> {
     pub(super) fn finish(self, cache: Option<&mut ModuleCache>) {
         #[cfg(feature = "native-project")]
         if let Some(cache) = cache {
-            cache.plugins = self.kept;
+            cache.plugins.results = self.kept;
         }
         #[cfg(not(feature = "native-project"))]
         let _ = cache;
@@ -81,48 +84,120 @@ impl<'h> Results<'h> {
 
 #[cfg(feature = "native-project")]
 impl Results<'_> {
-    fn get(&mut self, key: &[u8]) -> Option<Vec<u8>> {
-        let value = (self.previous.remove(key))
-            .or_else(|| self.kept.get(key).cloned())
-            .or_else(|| self.host.cached(key))?;
-        self.kept.insert(key.to_vec(), value.clone());
-        Some(value)
-    }
-
-    fn put(&mut self, key: Vec<u8>, value: Vec<u8>) {
-        self.host.save(&key, &value);
-        self.kept.insert(key, value);
-    }
-
     /// What `make` gives, or what the call `key` gave earlier while each
     /// answer its plugin reached is still the same. A call that reported
     /// anything is not kept: a kept one would not report it again.
-    fn reached<T: Serialize + DeserializeOwned, E>(
-        &mut self,
+    fn reached<T: Clone + Serialize + DeserializeOwned, E>(
+        host: &dyn Host,
+        previous: &mut HashMap<Vec<u8>, KeptEntry<T>>,
+        kept: &mut HashMap<Vec<u8>, KeptEntry<T>>,
         key: Vec<u8>,
         source: &mut BlockSource,
         make: impl FnOnce(&mut BlockSource) -> Result<T, E>,
     ) -> Result<T, E> {
-        // a value that does not read as one is not one
-        let kept = self
-            .get(&key)
-            .and_then(|v| serde_json::from_slice::<Kept<T>>(&v).ok());
-        if let Some(kept) = kept.filter(|k| source.still(&k.used)) {
-            source.reach.used = kept.used;
-            return Ok(kept.value);
+        if let Some(entry) = previous.remove(&key) {
+            if source.still(&entry.used) {
+                source.reach.used.clone_from(&entry.used);
+                let value = entry.value.clone();
+                kept.insert(key, entry);
+                return Ok(value);
+            }
+        } else if let Some(entry) = kept.get(&key)
+            && source.still(&entry.used)
+        {
+            source.reach.used.clone_from(&entry.used);
+            return Ok(entry.value.clone());
+        } else if let Some(entry) = host
+            .cached(&key)
+            .and_then(|v| serde_json::from_slice::<Kept<T>>(&v).ok())
+            .filter(|k| source.still(&k.used))
+        {
+            source.reach.used.clone_from(&entry.used);
+            let value = entry.value.clone();
+            kept.insert(
+                key,
+                KeptEntry {
+                    used: entry.used,
+                    value: entry.value,
+                },
+            );
+            return Ok(value);
         }
         let value = make(source)?;
-        let kept = Kept {
-            used: source.reach.used.clone(),
-            value,
-        };
-        if source.diagnostics.is_empty()
-            && source.reach.problems.is_empty()
-            && let Ok(bytes) = serde_json::to_vec(&kept)
-        {
-            self.put(key, bytes);
+        if source.diagnostics.is_empty() && source.reach.problems.is_empty() {
+            let entry = Kept {
+                used: source.reach.used.clone(),
+                value: value.clone(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&entry) {
+                host.save(&key, &bytes);
+            }
+            kept.insert(
+                key,
+                KeptEntry {
+                    used: entry.used,
+                    value: entry.value,
+                },
+            );
         }
-        Ok(kept.value)
+        Ok(value)
+    }
+
+    fn reached_arena<E>(
+        host: &dyn Host,
+        previous: &mut HashMap<Vec<u8>, KeptEntry<Arc<Arena>>>,
+        kept: &mut HashMap<Vec<u8>, KeptEntry<Arc<Arena>>>,
+        key: Vec<u8>,
+        source: &mut BlockSource,
+        make: impl FnOnce(&mut BlockSource) -> Result<Arena, E>,
+    ) -> Result<Arc<Arena>, E> {
+        if let Some(entry) = previous.remove(&key) {
+            if source.still(&entry.used) {
+                source.reach.used.clone_from(&entry.used);
+                let value = Arc::clone(&entry.value);
+                kept.insert(key, entry);
+                return Ok(value);
+            }
+        } else if let Some(entry) = kept.get(&key)
+            && source.still(&entry.used)
+        {
+            source.reach.used.clone_from(&entry.used);
+            return Ok(Arc::clone(&entry.value));
+        } else if let Some(entry) = host
+            .cached(&key)
+            .and_then(|v| serde_json::from_slice::<Kept<Arena>>(&v).ok())
+            .filter(|k| source.still(&k.used))
+        {
+            source.reach.used.clone_from(&entry.used);
+            let value = Arc::new(entry.value);
+            kept.insert(
+                key,
+                KeptEntry {
+                    used: entry.used,
+                    value: Arc::clone(&value),
+                },
+            );
+            return Ok(value);
+        }
+        let value = make(source)?;
+        let shared = Arc::new(value);
+        if source.diagnostics.is_empty() && source.reach.problems.is_empty() {
+            let disk = Kept {
+                used: source.reach.used.clone(),
+                value: shared.as_ref(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&disk) {
+                host.save(&key, &bytes);
+            }
+            kept.insert(
+                key,
+                KeptEntry {
+                    used: disk.used,
+                    value: Arc::clone(&shared),
+                },
+            );
+        }
+        Ok(shared)
     }
 }
 
@@ -159,7 +234,14 @@ impl Results<'_> {
                 plugin.id().as_bytes(),
             ];
             let key = key(id.into_iter().chain(shown));
-            self.reached(key, source, |source| plugin.collect(blocks, source))
+            Self::reached(
+                self.host,
+                &mut self.previous.collect,
+                &mut self.kept.collect,
+                key,
+                source,
+                |source| plugin.collect(blocks, source),
+            )
         }
         #[cfg(not(feature = "native-project"))]
         plugin.collect(blocks, source)
@@ -180,9 +262,14 @@ impl Results<'_> {
                 plugin.id().as_bytes(),
                 state,
             ];
-            self.reached(key(id), &mut BlockSource::default(), |_| {
-                plugin.publish(state)
-            })
+            Self::reached(
+                self.host,
+                &mut self.previous.publish,
+                &mut self.kept.publish,
+                key(id),
+                &mut BlockSource::default(),
+                |_| plugin.publish(state),
+            )
         }
         #[cfg(not(feature = "native-project"))]
         plugin.publish(state)
@@ -197,7 +284,7 @@ impl Results<'_> {
         block: &Block,
         state: &[u8],
         source: &mut BlockSource,
-    ) -> Result<Arena, Failure> {
+    ) -> Result<Arc<Arena>, Failure> {
         #[cfg(feature = "native-project")]
         {
             let (column, indent) = source.layout();
@@ -216,10 +303,17 @@ impl Results<'_> {
                 &indent,
                 state,
             ]);
-            self.reached(key, source, |source| plugin.expand(block, state, source))
+            Self::reached_arena(
+                self.host,
+                &mut self.previous.arena,
+                &mut self.kept.arena,
+                key,
+                source,
+                |source| plugin.expand(block, state, source),
+            )
         }
         #[cfg(not(feature = "native-project"))]
-        plugin.expand(block, state, source)
+        plugin.expand(block, state, source).map(Arc::new)
     }
 }
 
@@ -237,11 +331,13 @@ impl Results<'_> {
         module: &[DeriveTarget],
         state: &[u8],
         source: &mut BlockSource,
-    ) -> Result<Arena, Failure> {
+    ) -> Result<Arc<Arena>, Failure> {
         #[cfg(feature = "native-project")]
         {
             let Ok(summary) = serde_json::to_vec(&(target, args, module)) else {
-                return plugin.derive(target, class, args, module, state, source);
+                return plugin
+                    .derive(target, class, args, module, state, source)
+                    .map(Arc::new);
             };
             let key = key([
                 b"derive".as_slice(),
@@ -251,12 +347,19 @@ impl Results<'_> {
                 &summary,
                 state,
             ]);
-            self.reached(key, source, |source| {
-                plugin.derive(target, class, args, module, state, source)
-            })
+            Self::reached_arena(
+                self.host,
+                &mut self.previous.arena,
+                &mut self.kept.arena,
+                key,
+                source,
+                |source| plugin.derive(target, class, args, module, state, source),
+            )
         }
         #[cfg(not(feature = "native-project"))]
-        plugin.derive(target, class, args, module, state, source)
+        plugin
+            .derive(target, class, args, module, state, source)
+            .map(Arc::new)
     }
 }
 

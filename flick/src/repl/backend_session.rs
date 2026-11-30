@@ -126,6 +126,7 @@ impl SessionRunner {
         plan: &SessionPlan,
         mode: &str,
         session_dir: &Path,
+        project_root: Option<&Path>,
         host_protocol_version: u32,
         interrupt_grace: Duration,
     ) -> Result<Self, String> {
@@ -135,6 +136,17 @@ impl SessionRunner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(root) = project_root {
+            cmd.env("FLICK_SESSION_PROJECT_ROOT", root);
+        }
+        if let Ok(cwd) = env::current_dir() {
+            cmd.env("FLICK_SESSION_CWD", cwd);
+        }
+        if let Ok(exe) = env::current_exe()
+            && let Some(parent) = exe.parent()
+        {
+            cmd.env("FLICK_SESSION_EXE_DIR", parent);
+        }
         for var in &plan.env {
             cmd.env(&var.key, &var.value);
         }

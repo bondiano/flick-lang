@@ -18,13 +18,17 @@ use flick_core::project::{Foreign, ForeignPackage, Project, store};
 use flick_core::source::{FileId, Span};
 
 use super::options::{self, TargetChoice};
-use super::{native, official, packages, runtimes};
+use super::{foreign_cache, native, official, packages, runtimes};
 use crate::{cache, component, saved, toolchain};
 
 pub(crate) fn foreign(project: &Project) -> Foreign {
-    let Some(backend) = packages_backend(project) else {
+    let Some((pin, patterns, backend)) = packages_backend(project) else {
         return Foreign::default();
     };
+    let canonical_root = PathBuf::from(real_path(&project.root));
+    if let Some(hit) = foreign_cache::get_foreign(&canonical_root, &pin.sha256) {
+        return hit;
+    }
     let options = [
         OptionValue {
             key: "root".into(),
@@ -36,27 +40,37 @@ pub(crate) fn foreign(project: &Project) -> Foreign {
         },
     ];
     match packages::report(&*backend, &project.root, &[], &options) {
-        Ok(report) => Foreign {
-            name: report.name,
-            version: report.version,
-            declared: report.declared,
-            packages: (report.sources.into_iter())
-                .map(|p| ForeignPackage {
-                    name: p.package,
-                    version: Some(p.version).filter(|v| !v.is_empty()),
-                    source_dir: Some(p.root)
-                        .filter(|r| packages::is_safe_relative(r))
-                        .map(PathBuf::from),
-                })
-                .collect(),
-            diagnostics: (report.diagnostics.iter())
-                .map(|d| {
-                    let code =
-                        codes::lookup(&format!("FLICK-{}", d.code)).map_or(codes::P013, |i| i.code);
-                    Diagnostic::new(code, Severity::Error, d.message.clone())
-                })
-                .collect(),
-        },
+        Ok(report) => {
+            let foreign = Foreign {
+                name: report.name,
+                version: report.version,
+                declared: report.declared,
+                packages: (report.sources.into_iter())
+                    .map(|p| ForeignPackage {
+                        name: p.package,
+                        version: Some(p.version).filter(|v| !v.is_empty()),
+                        source_dir: Some(p.root)
+                            .filter(|r| packages::is_safe_relative(r))
+                            .map(PathBuf::from),
+                    })
+                    .collect(),
+                diagnostics: (report.diagnostics.iter())
+                    .map(|d| {
+                        let code = codes::lookup(&format!("FLICK-{}", d.code))
+                            .map_or(codes::P013, |i| i.code);
+                        Diagnostic::new(code, Severity::Error, d.message.clone())
+                    })
+                    .collect(),
+            };
+            foreign_cache::put_foreign(
+                &canonical_root,
+                &pin.sha256,
+                &patterns,
+                &report.inputs,
+                &foreign,
+            );
+            foreign
+        }
         Err(why) => Foreign {
             diagnostics: vec![Diagnostic::new(
                 codes::P013,
@@ -383,23 +397,28 @@ fn selected_choice(project: &Project, target_override: Option<&str>) -> Option<T
 /// The backend that reports the packages of `project`: the official one
 /// built from these sources in process, any other as its component; `None`
 /// without one, or when the project has none of the files its packages are in.
-fn packages_backend(project: &Project) -> Option<Arc<dyn Backend>> {
+fn packages_backend(project: &Project) -> Option<(BackendPin, Vec<String>, Arc<dyn Backend>)> {
     let pin = selected_pin(project, None)?;
     // the backend's patterns, kept by its digest: a project with none of
     // those files needs no backend loaded
-    if let Some(patterns) = cached(&pin.sha256)
-        && !packages::any_match(&project.root, &patterns)
+    let cached_patterns = cached(&pin.sha256);
+    if let Some(patterns) = &cached_patterns
+        && !packages::any_match(&project.root, patterns)
     {
         return None;
     }
     if let Some(own) = native::backend(&pin) {
-        keep(&pin.sha256, &own.package_files());
-        return Some(own);
+        let patterns = cached_patterns.unwrap_or_else(|| {
+            let files = own.package_files();
+            keep(&pin.sha256, &files);
+            files
+        });
+        return Some((pin, patterns, own));
     }
     let (pin, bytes) = selected_bytes(project, None)?;
     let backend = load(&pin, &bytes)?;
-    package_patterns(&pin, &backend)?;
-    Some(backend)
+    let patterns = package_patterns(&pin, &backend)?;
+    Some((pin, patterns, backend))
 }
 
 /// The pin of the component `project` selects, read without its bytes: the
@@ -470,7 +489,13 @@ fn patterns_path(sha256: &str) -> Option<PathBuf> {
 }
 
 fn cached(sha256: &str) -> Option<Vec<String>> {
-    serde_json::from_slice(&fs::read(patterns_path(sha256)?).ok()?).ok()
+    if let Some(patterns) = foreign_cache::get_patterns(sha256) {
+        return Some(patterns);
+    }
+    let patterns: Vec<String> =
+        serde_json::from_slice(&fs::read(patterns_path(sha256)?).ok()?).ok()?;
+    foreign_cache::put_patterns(sha256, &patterns);
+    Some(patterns)
 }
 
 /// The package file patterns of `backend`, kept by its digest only when it
@@ -482,6 +507,7 @@ fn package_patterns(pin: &BackendPin, backend: &WasmBackend) -> Option<Vec<Strin
 }
 
 fn keep(sha256: &str, patterns: &[String]) {
+    foreign_cache::put_patterns(sha256, patterns);
     if let (Some(path), Ok(bytes)) = (patterns_path(sha256), serde_json::to_vec(patterns)) {
         let _ = path.parent().map(fs::create_dir_all);
         let _ = saved::write(&path, &bytes);

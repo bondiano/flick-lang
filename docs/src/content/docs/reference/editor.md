@@ -312,3 +312,11 @@ package modules have no `.fl` file, so their projections are written under
 `.flick/projections` of the project. The mapper is optional: `flick
 doctor` reports the installed TypeScript against the release it is
 verified with (7.1.0-beta), and the Flick checker never depends on it.
+
+## Interactive REPL
+
+For interactive exploration alongside editor workflows, run `flick repl` in a
+terminal or use the [browser REPL](../../repl/). See the
+[REPL reference](../repl/) for the full command list, `reedline` keybindings,
+Emacs/Vi edit modes, `:paste`, `:fix`, and multi-backend `:compare` sessions.
+Dedicated editor REPL client integration over `--listen` is not yet available.
