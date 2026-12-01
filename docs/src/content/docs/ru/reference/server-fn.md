@@ -1,6 +1,6 @@
 ---
 title: "Серверные функции"
-source_hash: 1cd5c516da779fca
+source_hash: 15846576e3d9fb5a
 ---
 
 `server fn` — функция, которая выполняется на сервере и которую любой код,
@@ -105,7 +105,7 @@ let main () =
 # import App.Db
 # import App.Shop
 #
-serve : forall s. Unit ->{Scope s, Server.Server, App.Db.Db} (ServerRequest ->{Async} ServerResponse)^{s}
+serve : Unit ->{Scope s, Server.Server, App.Db.Db} (ServerRequest ->{Async} ServerResponse)^{s}
 let serve () = Server.handler [server App.Shop.place]
 ```
 

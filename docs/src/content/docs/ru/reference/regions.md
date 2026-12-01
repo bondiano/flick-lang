@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: d7f3af3e441f3634
+source_hash: 8929aebf48e3f24c
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -577,6 +577,51 @@ from_acquire :
 `RcRef.make` также приобретает каждый ресурс в новом регионе. Его поле
 `acquire` имеет тип `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: приобретение
 не может сохранить ресурс в ячейке за пределами этого региона.
+
+### Почему эти сигнатуры записаны полностью
+
+Связывание региона пишут только библиотеки: приложение передаёт `task { … }`
+или `fun x -> …` в `ScopedRef.use`, `Resource.manual` или `Pool.get`
+и читает их типы в подсказках, `flick doc` и диагностиках, которые называют
+связанную переменную (`FLICK-T007`: переменная типа `t` вышла бы наружу).
+Каждая часть приобретения — обещание, которое проверщик не может вывести:
+`forall t.` даёт каждому приобретению собственный регион, `Fiber.Provided r t`
+обещает, что сервисы `r` переживают его, `a^{t}` позволяет приобретению
+вернуть то, что живёт в этом регионе, а `^c` ограничивает то, что держит
+функция. Аренда сохраняет записанный `forall t.`, в отличие от строки
+захватов, потому что регион аренды — это то, что функция не может выпустить.
+Поэтому более короткого синтаксиса для этих типов во Flick нет. То, что пишет
+приложение, уже коротко: этапу, который приобретает в регион вызывающего,
+не нужен `forall s.`, а локальная сигнатура внутри `scope` берёт внешний
+квалификатор из того, что держит её значение.
+
+```flick
+# type Conn
+# connect : String ->{} Conn
+# foreign effect connect from "./conn.js" "connect"
+# close : Conn^c ->{} Unit
+# foreign effect close from "./conn.js" "close"
+#   retention call
+# query : Conn^c ->{} String
+# foreign effect query from "./conn.js" "query"
+#   retention call
+#
+open_query : String ->{Scope s} (Unit ->{} String)^{s}
+let open_query name =
+  let conn = Resource.acquire_release (task { connect name }) close
+  fun () -> query conn
+
+both : Unit ->{} String
+let both () = scope {
+  first : Unit ->{} String
+  let first = open_query "a"
+  first ()
+}
+```
+
+`open_query` — тот же контракт, что
+`forall s. String ->{Scope s} (Unit ->{} String)^{s}`, а возврат `first`
+из его `scope` отклоняется (`FLICK-G002`) так же, как при записанном `^{s}`.
 
 ## Дочерние файберы
 

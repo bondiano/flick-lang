@@ -205,6 +205,24 @@ fn normal_row(row: &Type) -> Type {
     )
 }
 
+/// An application writes a stage's region without its `forall`: the elided
+/// signature is the same scheme as the one written out.
+#[test]
+fn an_elided_stage_region_is_the_written_out_signature() {
+    let interface = probe(&format!(
+        "{}{}",
+        foreign("written", "forall s. String ->{Scope s} (Unit ->{} String)^{s}"),
+        foreign("elided", "String ->{Scope s} (Unit ->{} String)^{s}"),
+    ));
+    let scheme = |name: &str| {
+        let export = (interface.exports.iter())
+            .find(|e| e.entity.name == name)
+            .expect("the export");
+        show_signature(&normal(export.scheme.as_ref().expect("its scheme")))
+    };
+    assert_eq!(scheme("elided"), scheme("written"));
+}
+
 /// The short form is good only if a program can write it: for everything the
 /// built-in modules export, written out and checked again it is the same type.
 #[test]
