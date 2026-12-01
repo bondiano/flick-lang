@@ -1,0 +1,420 @@
+// `BigDecimal` keeps an exact integer coefficient and decimal scale: parsing,
+// formatting thresholds at scale ±16, negative-scale and negative-zero
+// normalization, exact arithmetic, 100-digit default division, and ordering.
+module Language.BigDecimals exposing (tests)
+
+import BigDecimal exposing (BigDecimal, DecimalError(..))
+import EqHash
+import HashSet
+
+dec : String -> BigDecimal
+let dec s = Result.with_default (BigDecimal.from_integer 0n) (BigDecimal.from_string s)
+
+unwrapped : Result DecimalError BigDecimal -> String
+let unwrapped r =
+  match r with
+  | Ok d -> BigDecimal.to_string d
+  | Err (DecimalError reason) -> "err: " ++ reason
+
+tests : List Test.Test
+let tests = [
+  Test.group "constructors and parsing" [
+    Test.test "from_string valid forms and whitespace" (fun () ->
+      Test.equal
+        [
+          "0",
+          "0",
+          "123",
+          "-12.345",
+          "12.345",
+          "0.5",
+          "-0.5",
+          "0.5",
+          "5",
+          "-5",
+          "1500",
+          "0.0015",
+          "50000",
+          "500",
+          "1e+10000",
+          "1e-10000",
+        ]
+        (List.map (fun s -> unwrapped (BigDecimal.from_string s)) [
+          "",
+          "  \t\n ",
+          "123",
+          " -12.345\n",
+          "+12.345",
+          ".5",
+          "-.5",
+          "+.5",
+          "5.",
+          "-5.",
+          "1.5e3",
+          "1.5E-3",
+          ".5e5",
+          "5.e+2",
+          "1e10000",
+          "1e-10000",
+        ])
+    ),
+    Test.test "from_string invalid inputs preserve quoted raw text" (fun () ->
+      Test.equal
+        [
+          "err: not a decimal: \"abc\"",
+          "err: not a decimal: \" 1.2.3 \"",
+          "err: not a decimal: \".\"",
+          "err: not a decimal: \"+.\"",
+          "err: not a decimal: \"-.\"",
+          "err: not a decimal: \"+\"",
+          "err: not a decimal: \"-\"",
+          "err: not a decimal: \".e5\"",
+          "err: not a decimal: \"e5\"",
+          "err: not a decimal: \"1e\"",
+          "err: not a decimal: \"1e+\"",
+          "err: not a decimal: \"1e2e3\"",
+          "err: not a decimal: \"1_000\"",
+          "err: not a decimal: \"0x10\"",
+          "err: not a decimal: \"12 34\"",
+          "err: not a decimal: \"NaN\"",
+          "err: not a decimal: \"Infinity\"",
+          "err: not a decimal: \"a\\\"b\"",
+        ]
+        (List.map (fun s -> unwrapped (BigDecimal.from_string s)) [
+          "abc",
+          " 1.2.3 ",
+          ".",
+          "+.",
+          "-.",
+          "+",
+          "-",
+          ".e5",
+          "e5",
+          "1e",
+          "1e+",
+          "1e2e3",
+          "1_000",
+          "0x10",
+          "12 34",
+          "NaN",
+          "Infinity",
+          "a\"b",
+        ])
+    ),
+    Test.test "from_bigint and from_integer" (fun () ->
+      Test.equal
+        [
+          "123.45",
+          "-42",
+          "err: scale 1.5 is not a safe integer",
+          "err: scale NaN is not a safe integer",
+          "err: scale Infinity is not a safe integer",
+          "err: scale 9007199254740992 is not a safe integer",
+        ]
+        [
+          unwrapped (BigDecimal.from_bigint 12345n 2.0),
+          BigDecimal.to_string (BigDecimal.from_integer (-42n)),
+          unwrapped (BigDecimal.from_bigint 1n 1.5),
+          unwrapped (BigDecimal.from_bigint 1n Float.nan),
+          unwrapped (BigDecimal.from_bigint 1n Float.infinity),
+          unwrapped (BigDecimal.from_bigint 1n 9007199254740992.0),
+        ]
+    ),
+    Test.test "from_number finite and non-finite" (fun () ->
+      Test.equal
+        [
+          "0",
+          "0",
+          "123.456",
+          "-0.0000001",
+          "1e+21",
+          "5e-324",
+          "err: NaN is not finite",
+          "err: Infinity is not finite",
+          "err: -Infinity is not finite",
+        ]
+        (List.map unwrapped [
+          BigDecimal.from_number 0.0,
+          BigDecimal.from_number (-0.0),
+          BigDecimal.from_number 123.456,
+          BigDecimal.from_number (-1e-7),
+          BigDecimal.from_number 1e21,
+          BigDecimal.from_number 5e-324,
+          BigDecimal.from_number Float.nan,
+          BigDecimal.from_number Float.infinity,
+          BigDecimal.from_number (-Float.infinity),
+        ])
+    ),
+  ],
+  Test.group "normalization, scale and formatting thresholds" [
+    Test.test "negative zero and negative zero scale normalize to 0 at scale 0" (fun () ->
+      let neg_zero = dec "-0.00"
+      let neg_scale_zero = dec "0e10"
+      let bigint_zero = Result.with_default (dec "1") (BigDecimal.from_bigint 0n (-7.0))
+      Test.all [
+        Test.equal [2.0, -10.0, -7.0] [
+          BigDecimal.scale neg_zero,
+          BigDecimal.scale neg_scale_zero,
+          BigDecimal.scale bigint_zero,
+        ],
+        Test.equal [0.0, 0.0, 0.0] [
+          BigDecimal.scale (BigDecimal.normalize neg_zero),
+          BigDecimal.scale (BigDecimal.normalize neg_scale_zero),
+          BigDecimal.scale (BigDecimal.normalize bigint_zero),
+        ],
+        Test.equal ["0", "0", "0"] [
+          BigDecimal.to_string neg_zero,
+          BigDecimal.to_string neg_scale_zero,
+          BigDecimal.to_string bigint_zero,
+        ],
+        Test.equal ["0e+0", "0e+0", "0e+0"] [
+          BigDecimal.to_exponential neg_zero,
+          BigDecimal.to_exponential neg_scale_zero,
+          BigDecimal.to_exponential bigint_zero,
+        ],
+      ]
+    ),
+    Test.test "normalize strips trailing zeros and adjusts scale" (fun () ->
+      let a = BigDecimal.normalize (dec "123.4500")
+      let b = BigDecimal.normalize (dec "123000")
+      let c = BigDecimal.normalize (dec "-40.0")
+      Test.all [
+        Test.equal [2.0, -3.0, -1.0] [BigDecimal.scale a, BigDecimal.scale b, BigDecimal.scale c],
+        Test.equal ["123.45", "123000", "-40"] [
+          BigDecimal.to_string a,
+          BigDecimal.to_string b,
+          BigDecimal.to_string c,
+        ],
+      ]
+    ),
+    Test.test "to_string switches to exponential at normalized scale ±16" (fun () ->
+      Test.equal
+        [
+          "0.000000000000001",
+          "1e-16",
+          "-0.000000000000001",
+          "-1e-16",
+          "0.000000000000001",
+          "1000000000000000",
+          "1e+16",
+          "-1000000000000000",
+          "-1e+16",
+          "123000000000000000",
+          "1.23e+18",
+          "-0.00123",
+        ]
+        [
+          BigDecimal.to_string (dec "1e-15"),
+          BigDecimal.to_string (dec "1e-16"),
+          BigDecimal.to_string (dec "-1e-15"),
+          BigDecimal.to_string (dec "-1e-16"),
+          unwrapped (BigDecimal.from_bigint 10n 16.0),
+          BigDecimal.to_string (dec "1e15"),
+          BigDecimal.to_string (dec "1e16"),
+          BigDecimal.to_string (dec "-1e15"),
+          BigDecimal.to_string (dec "-1e16"),
+          unwrapped (BigDecimal.from_bigint 123n (-15.0)),
+          unwrapped (BigDecimal.from_bigint 123n (-16.0)),
+          BigDecimal.to_string (dec "-0.0012300"),
+        ]
+    ),
+    Test.test "to_exponential, to_string_normal and show" (fun () ->
+      Test.equal ["5e+2", "-5e+0", "-1.2345e+2", "4.2e-3", "12.5", "-0.25"] [
+        BigDecimal.to_exponential (dec "500"),
+        BigDecimal.to_exponential (dec "-5.00"),
+        BigDecimal.to_exponential (dec "-123.450"),
+        BigDecimal.to_exponential (dec "0.00420"),
+        BigDecimal.to_string_normal (dec "12.500"),
+        show (dec "-0.250"),
+      ]
+    ),
+    Test.test "set_scale pads or cuts toward zero" (fun () ->
+      let grown = BigDecimal.set_scale 4.0 (dec "12.34")
+      Test.all [
+        Test.equal (Ok 4.0) (Result.map BigDecimal.scale grown),
+        Test.equal ["12.34", "12.3", "-12.3", "140", "err: scale 0.5 is not a safe integer"] [
+          unwrapped grown,
+          unwrapped (BigDecimal.set_scale 1.0 (dec "12.39")),
+          unwrapped (BigDecimal.set_scale 1.0 (dec "-12.39")),
+          unwrapped (BigDecimal.set_scale (-1.0) (dec "149")),
+          unwrapped (BigDecimal.set_scale 0.5 (dec "12.34")),
+        ],
+      ]
+    ),
+  ],
+  Test.group "arithmetic, division and remainder" [
+    Test.test "add, subtract, abs, negate and sign" (fun () ->
+      Test.equal ["0.3", "-1.75", "0", "12.5", "0", "-12.5", "12.5", "0"] [
+        BigDecimal.to_string (BigDecimal.add (dec "0.1") (dec "0.2")),
+        BigDecimal.to_string (BigDecimal.subtract (dec "1.5") (dec "3.25")),
+        BigDecimal.to_string (BigDecimal.add (dec "1.25") (dec "-1.25")),
+        BigDecimal.to_string (BigDecimal.abs (dec "-12.5")),
+        BigDecimal.to_string (BigDecimal.abs (dec "-0.00")),
+        BigDecimal.to_string (BigDecimal.negate (dec "12.5")),
+        BigDecimal.to_string (BigDecimal.negate (dec "-12.5")),
+        BigDecimal.to_string (BigDecimal.negate (dec "0.00")),
+      ]
+    ),
+    Test.test "sign, is_zero, is_negative, is_positive and is_integer" (fun () ->
+      Test.all [
+        Test.equal
+          [LT, EQ, EQ, GT]
+          (List.map BigDecimal.sign [dec "-0.01", dec "-0.00", dec "0e10", dec "0.01"]),
+        Test.equal
+          [false, true, true, false]
+          (List.map BigDecimal.is_zero [dec "-0.01", dec "-0.00", dec "0e10", dec "0.01"]),
+        Test.equal
+          [true, false, false, false]
+          (List.map BigDecimal.is_negative [dec "-0.01", dec "-0.00", dec "0e10", dec "0.01"]),
+        Test.equal
+          [false, false, false, true]
+          (List.map BigDecimal.is_positive [dec "-0.01", dec "-0.00", dec "0e10", dec "0.01"]),
+        Test.equal
+          [true, true, true, true, false, false]
+          (List.map BigDecimal.is_integer [
+            dec "0",
+            dec "0.000",
+            dec "12.00",
+            dec "1e5",
+            dec "1.25",
+            dec "-0.1",
+          ]),
+      ]
+    ),
+    Test.test "multiply, sum_all and multiply_all" (fun () ->
+      let huge = Result.with_default (dec "0") (BigDecimal.from_bigint 2n 9007199254740991.0)
+      let tenth = dec "0.1"
+      Test.equal
+        [
+          "-3.75",
+          "0",
+          "err: the product's scale 9007199254740992 is not a safe integer",
+          "0",
+          "6.35",
+          "1",
+          "-15",
+          "0",
+        ]
+        [
+          unwrapped (BigDecimal.multiply (dec "1.5") (dec "-2.5")),
+          unwrapped (BigDecimal.multiply (dec "0.00") (dec "99.9")),
+          unwrapped (BigDecimal.multiply huge tenth),
+          BigDecimal.to_string (BigDecimal.sum_all []),
+          BigDecimal.to_string (BigDecimal.sum_all [dec "1.1", dec "2.25", dec "3"]),
+          BigDecimal.to_string (BigDecimal.multiply_all []),
+          BigDecimal.to_string (BigDecimal.multiply_all [dec "2.5", dec "-3", dec "2"]),
+          BigDecimal.to_string (BigDecimal.multiply_all [dec "2.5", dec "0.0", dec "9"]),
+        ]
+    ),
+    Test.test "divide default 100-digit precision and remainder pipe order" (fun () ->
+      let one_third = dec "1" |> BigDecimal.divide (dec "3")
+      let two_thirds = dec "2" |> BigDecimal.divide (dec "3")
+      let threes = "3." ++ String.repeat 99 "3" ++ "e-1"
+      let sixes = "6." ++ String.repeat 98 "6" ++ "7e-1"
+      Test.all [
+        Test.equal
+          [Some "1.5", Some "0", Some "10", None]
+          (List.map (Option.map BigDecimal.to_string) [
+            dec "6" |> BigDecimal.divide (dec "4"),
+            dec "0" |> BigDecimal.divide (dec "5"),
+            dec "3.0" |> BigDecimal.divide (dec "0.30"),
+            dec "5" |> BigDecimal.divide (dec "0.0"),
+          ]),
+        Test.equal [Some threes, Some sixes] [
+          Option.map BigDecimal.to_exponential one_third,
+          Option.map BigDecimal.to_exponential two_thirds,
+        ],
+        Test.equal
+          [Some "1.5", Some "-1.5", Some "1.5", None]
+          (List.map (Option.map BigDecimal.to_string) [
+            dec "5.5" |> BigDecimal.remainder (dec "2"),
+            dec "-5.5" |> BigDecimal.remainder (dec "2"),
+            dec "5.5" |> BigDecimal.remainder (dec "-2"),
+            dec "5.5" |> BigDecimal.remainder (dec "0"),
+          ]),
+      ]
+    ),
+  ],
+  Test.group "ordering, bounds and instances" [
+    Test.test "pipe-order predicates, min, max, between and clamp" (fun () ->
+      let bounds = { minimum = dec "-2.5"; maximum = dec "4.5" }
+      Test.all [
+        Test.equal [true, false, false] [
+          dec "1.5" |> BigDecimal.is_less_than (dec "2.0"),
+          dec "1.5" |> BigDecimal.is_less_than (dec "1.50"),
+          dec "2.0" |> BigDecimal.is_less_than (dec "1.5"),
+        ],
+        Test.equal [true, true, false] [
+          dec "1.5" |> BigDecimal.is_less_than_or_equal_to (dec "2.0"),
+          dec "1.5" |> BigDecimal.is_less_than_or_equal_to (dec "1.50"),
+          dec "2.0" |> BigDecimal.is_less_than_or_equal_to (dec "1.5"),
+        ],
+        Test.equal [true, false, false] [
+          dec "2.0" |> BigDecimal.is_greater_than (dec "1.5"),
+          dec "1.5" |> BigDecimal.is_greater_than (dec "1.50"),
+          dec "1.5" |> BigDecimal.is_greater_than (dec "2.0"),
+        ],
+        Test.equal [true, true, false] [
+          dec "2.0" |> BigDecimal.is_greater_than_or_equal_to (dec "1.5"),
+          dec "1.5" |> BigDecimal.is_greater_than_or_equal_to (dec "1.50"),
+          dec "1.5" |> BigDecimal.is_greater_than_or_equal_to (dec "2.0"),
+        ],
+        Test.equal ["-2.5", "4.5"] [
+          BigDecimal.to_string (dec "-2.5" |> BigDecimal.min (dec "4.5")),
+          BigDecimal.to_string (dec "-2.5" |> BigDecimal.max (dec "4.5")),
+        ],
+        Test.equal
+          [false, true, true, true, false]
+          (List.map (BigDecimal.between bounds) [
+            dec "-3",
+            dec "-2.50",
+            dec "0",
+            dec "4.50",
+            dec "5",
+          ]),
+        Test.equal
+          ["-2.5", "1.25", "4.5"]
+          (List.map (fun x -> BigDecimal.to_string (BigDecimal.clamp bounds x)) [
+            dec "-9",
+            dec "1.25",
+            dec "9",
+          ]),
+      ]
+    ),
+    Test.test "compare_decimal, Ord, Eq and Hash across wide scale differences" (fun () ->
+      let tiny = Result.with_default (dec "0") (BigDecimal.from_bigint 9n 250.0)
+      let huge = Result.with_default (dec "0") (BigDecimal.from_bigint 1n (-250.0))
+      let same_a = Result.with_default (dec "0") (BigDecimal.from_bigint 15n 201.0)
+      let same_b = Result.with_default (dec "0") (BigDecimal.from_bigint 150000n 205.0)
+      let set =
+        HashSet.from_list EqHash.canonical [
+          dec "1.5",
+          dec "1.50",
+          dec "1.500",
+          dec "-0.00",
+          dec "0e10",
+        ]
+      Test.all [
+        Test.equal [LT, GT, EQ] [
+          BigDecimal.compare_decimal tiny huge,
+          BigDecimal.compare_decimal (BigDecimal.negate tiny) (BigDecimal.negate huge),
+          BigDecimal.compare_decimal same_a same_b,
+        ],
+        Test.equal
+          ["-10", "-1.5", "0", "1.5", "20"]
+          (List.map
+            BigDecimal.to_string
+            (List.sort [
+              dec "20",
+              dec "-1.5",
+              dec "0.00",
+              dec "-10",
+              dec "1.50",
+            ])),
+        Test.is_true "hash normalizes scale" (hash (dec "1.5") == hash (dec "1.500")),
+        Test.is_true "hash normalizes zero" (hash (dec "-0.00") == hash (dec "0e10")),
+        Test.equal 2 (HashSet.size set),
+      ]
+    ),
+  ],
+]

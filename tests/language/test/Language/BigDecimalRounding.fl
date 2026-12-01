@@ -1,0 +1,205 @@
+// All eleven `BigDecimal.RoundingMode` variants across `divide_to_scale`,
+// `round`, `truncate`, `ceil`, and `floor` on positive and negative ties,
+// non-ties, negative scales, exact quotients, and invalid-scale / division errors.
+module Language.BigDecimalRounding exposing (tests)
+
+import BigDecimal exposing (BigDecimal, DecimalError(..), RoundingMode(..))
+
+dec : String -> BigDecimal
+let dec s = Result.with_default (BigDecimal.from_integer 0n) (BigDecimal.from_string s)
+
+unwrapped : Result DecimalError BigDecimal -> String
+let unwrapped r =
+  match r with
+  | Ok d -> BigDecimal.to_string d
+  | Err (DecimalError reason) -> "err: " ++ reason
+
+all_modes : List RoundingMode
+let all_modes = [
+  TowardZero,
+  AwayFromZero,
+  Floor,
+  Ceiling,
+  HalfEven,
+  HalfOdd,
+  HalfAwayFromZero,
+  HalfTowardZero,
+  HalfFloor,
+  HalfCeiling,
+  Exact,
+]
+
+divide_modes : String -> String -> List String
+let divide_modes num den =
+  List.map (fun m -> unwrapped (BigDecimal.divide_to_scale 0.0 m (dec num) (dec den))) all_modes
+
+round_modes : Float -> String -> List String
+let round_modes s x = List.map (fun m -> unwrapped (BigDecimal.round s m (dec x))) all_modes
+
+tests : List Test.Test
+let tests = [
+  Test.test "divide_to_scale across all 11 modes on positive and negative ties" (fun () ->
+    Test.all [
+      Test.equal
+        [
+          "2",
+          "3",
+          "2",
+          "3",
+          "2",
+          "3",
+          "3",
+          "2",
+          "2",
+          "3",
+          "err: the quotient needs rounding, and the mode is Exact",
+        ]
+        (divide_modes "5" "2"),
+      Test.equal
+        [
+          "3",
+          "4",
+          "3",
+          "4",
+          "4",
+          "3",
+          "4",
+          "3",
+          "3",
+          "4",
+          "err: the quotient needs rounding, and the mode is Exact",
+        ]
+        (divide_modes "7" "2"),
+      Test.equal
+        [
+          "-2",
+          "-3",
+          "-3",
+          "-2",
+          "-2",
+          "-3",
+          "-3",
+          "-2",
+          "-3",
+          "-2",
+          "err: the quotient needs rounding, and the mode is Exact",
+        ]
+        (divide_modes "-5" "2"),
+      Test.equal
+        [
+          "-3",
+          "-4",
+          "-4",
+          "-3",
+          "-4",
+          "-3",
+          "-4",
+          "-3",
+          "-4",
+          "-3",
+          "err: the quotient needs rounding, and the mode is Exact",
+        ]
+        (divide_modes "-7" "2"),
+    ]
+  ),
+  Test.test "divide_to_scale non-ties, exact quotients and error cases" (fun () ->
+    Test.equal
+      [
+        "0.3333",
+        "2",
+        "err: division by zero",
+        "err: scale NaN is not a safe integer",
+      ]
+      [
+        unwrapped (BigDecimal.divide_to_scale 4.0 HalfEven (dec "1") (dec "3")),
+        unwrapped (BigDecimal.divide_to_scale 2.0 Exact (dec "4") (dec "2")),
+        unwrapped (BigDecimal.divide_to_scale 2.0 HalfEven (dec "1") (dec "0.0")),
+        unwrapped (BigDecimal.divide_to_scale Float.nan HalfEven (dec "1") (dec "2")),
+      ]
+  ),
+  Test.test "round across all 11 modes on ties, negative scales and Exact" (fun () ->
+    Test.all [
+      Test.equal
+        [
+          "1.2",
+          "1.3",
+          "1.2",
+          "1.3",
+          "1.2",
+          "1.3",
+          "1.3",
+          "1.2",
+          "1.2",
+          "1.3",
+          "err: rounding is needed, and the mode is Exact",
+        ]
+        (round_modes 1.0 "1.25"),
+      Test.equal
+        [
+          "-1.3",
+          "-1.4",
+          "-1.4",
+          "-1.3",
+          "-1.4",
+          "-1.3",
+          "-1.4",
+          "-1.3",
+          "-1.4",
+          "-1.3",
+          "err: rounding is needed, and the mode is Exact",
+        ]
+        (round_modes 1.0 "-1.35"),
+      Test.equal
+        [
+          "140",
+          "150",
+          "140",
+          "150",
+          "140",
+          "150",
+          "150",
+          "140",
+          "140",
+          "150",
+          "err: rounding is needed, and the mode is Exact",
+        ]
+        (round_modes (-1.0) "145"),
+      Test.equal ["1.5", "1.5", "err: scale Infinity is not a safe integer"] [
+        unwrapped (BigDecimal.round 1.0 Exact (dec "1.500")),
+        unwrapped (BigDecimal.round 4.0 Exact (dec "1.5")),
+        unwrapped (BigDecimal.round Float.infinity HalfEven (dec "1.5")),
+      ],
+    ]
+  ),
+  Test.test "truncate, ceil and floor" (fun () ->
+    Test.equal
+      [
+        "1.2",
+        "-1.2",
+        "1.3",
+        "-1.2",
+        "1.2",
+        "-1.3",
+        "140",
+        "150",
+        "-150",
+        "err: scale 1.5 is not a safe integer",
+        "err: scale 1.5 is not a safe integer",
+        "err: scale 1.5 is not a safe integer",
+      ]
+      [
+        unwrapped (BigDecimal.truncate 1.0 (dec "1.29")),
+        unwrapped (BigDecimal.truncate 1.0 (dec "-1.29")),
+        unwrapped (BigDecimal.ceil 1.0 (dec "1.21")),
+        unwrapped (BigDecimal.ceil 1.0 (dec "-1.29")),
+        unwrapped (BigDecimal.floor 1.0 (dec "1.29")),
+        unwrapped (BigDecimal.floor 1.0 (dec "-1.21")),
+        unwrapped (BigDecimal.truncate (-1.0) (dec "149")),
+        unwrapped (BigDecimal.ceil (-1.0) (dec "141")),
+        unwrapped (BigDecimal.floor (-1.0) (dec "-141")),
+        unwrapped (BigDecimal.truncate 1.5 (dec "1.2")),
+        unwrapped (BigDecimal.ceil 1.5 (dec "1.2")),
+        unwrapped (BigDecimal.floor 1.5 (dec "1.2")),
+      ]
+  ),
+]
