@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { METRICS, budgetOn, coldStart, peakRss, report } from "./index.mjs";
+import { METRICS, budgetOn, coldStart, peakRss, phaseMillis, report, stageMillis, timingsEvent } from "./index.mjs";
 import { createServer } from "node:http";
 
 const budgets = Object.fromEntries(Object.keys(METRICS).map((key) => [key, { budget: null, tolerance: 0.25 }]));
@@ -19,6 +19,26 @@ test("every metric must be finite and have a budget entry", () => {
   assert.deepEqual(report(values, budgets).errors, []);
   assert.ok(report({ ...values, "check.corpus": NaN }, budgets).errors.some((e) => e.includes("check.corpus was not measured")));
   assert.ok(report(values, {}).errors.some((e) => e.includes("has no entry")));
+});
+
+test("a build's emission stage is read from its timings event", () => {
+  const stderr = [
+    "warning: something",
+    '{"type":"diagnostic"}',
+    '{"type":"timings","stages":[{"label":"Resolving project","micros":7000},{"label":"Emitting backend output","micros":365400}]}',
+    "{not json",
+  ].join("\n");
+  const event = timingsEvent(stderr);
+  assert.equal(stageMillis(event, "Emitting backend output"), 365.4);
+  assert.ok(Number.isNaN(stageMillis(event, "Saving build cache")));
+  assert.equal(timingsEvent("no events"), undefined);
+  assert.ok(Number.isNaN(stageMillis(undefined, "Emitting backend output")));
+});
+
+test("a phase that runs more than once is summed", () => {
+  const event = { phases: [{ label: "backend packages report", micros: 1500 }, { label: "other", micros: 9 }, { label: "backend packages report", micros: 500 }] };
+  assert.equal(phaseMillis(event, "backend packages report"), 2);
+  assert.ok(Number.isNaN(phaseMillis(event, "missing")));
 });
 
 test("unavailable RSS stays missing without discarding the other measurements", () => {

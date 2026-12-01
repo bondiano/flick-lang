@@ -1,5 +1,6 @@
 //! A verified package invocation. No component failure calls native codegen.
 
+mod outputs;
 mod support;
 
 use std::collections::BTreeMap;
@@ -22,16 +23,14 @@ use flick_core::source::{FileId, SourceMap, Span};
 
 use super::request::Prepared;
 use super::tools::{self, Tool};
-use super::{execute, failure, launch, runtimes};
+use super::{failure, launch, runtimes};
 use crate::artifact::Artifact;
 use crate::commands::build::Purpose;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::component;
 use crate::sources::FsHost;
 use crate::timings;
-use support::{
-    host_preflight, record_stage_timings, required_launches, reserved_outputs, standalone_files,
-};
+use support::{host_preflight, record_stage_timings, reserved_outputs, standalone_files};
 
 pub(crate) struct Package {
     pin: BackendPin,
@@ -57,12 +56,13 @@ impl Package {
         };
         let limit = Limits::default().artifact_bytes;
         let mut bytes = Vec::new();
-        File::open(project.root.join(&package.component))
-            .and_then(|f| {
+        timings::timed("backend component read", || {
+            File::open(project.root.join(&package.component)).and_then(|f| {
                 f.take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
                     .read_to_end(&mut bytes)
             })
-            .map_err(|e| failure(format!("cannot read backend component: {e}")))?;
+        })
+        .map_err(|e| failure(format!("cannot read backend component: {e}")))?;
         if bytes.len() > limit {
             return Err(failure("backend component exceeds its file size limit"));
         }
@@ -78,7 +78,8 @@ impl Package {
         let timing = timings::enabled();
         let t_init = timing.then(Instant::now);
         let mut cache_hit = false;
-        let backend = if flick_backend::sha256(bytes) == pin.sha256
+        let digest = timings::timed("backend component digest", || flick_backend::sha256(bytes));
+        let backend = if digest == pin.sha256
             && let Some(loaded) = runtimes::find(&pin)
         {
             cache_hit = true;
@@ -110,9 +111,11 @@ impl Package {
             };
             timings::phase(label, t.elapsed());
         }
-        let t_tools = timing.then(Instant::now);
         let descriptor = backend.describe();
-        super::options::save_descriptor(&pin.sha256, &descriptor);
+        timings::timed("backend descriptor cache", || {
+            super::options::save_descriptor(&pin.sha256, &descriptor);
+        });
+        let t_tools = timing.then(Instant::now);
         // outside a project only `--allow-tool` grants a tool
         let allowed = allowed.map_or_else(
             || super::allowed_tools().to_vec(),
@@ -340,9 +343,16 @@ impl Package {
                 }
             }
             Ok(generated) => {
-                if let Err(diagnostic) = self.outputs(
+                let started = timings::enabled().then(|| (Instant::now(), *steps_dur));
+                let written = self.outputs(
                     &generated, prepared, output, descriptor, in_project, steps_dur,
-                ) {
+                );
+                // part of the residual; the steps are their own phase
+                if let Some((started, before)) = started {
+                    let steps = steps_dur.saturating_sub(before);
+                    timings::phase("backend outputs", started.elapsed().saturating_sub(steps));
+                }
+                if let Err(diagnostic) = written {
                     return Emission {
                         artifacts: vec![],
                         diagnostics: vec![*diagnostic],
@@ -368,86 +378,6 @@ impl Package {
                 ))],
             },
         }
-    }
-
-    /// Adds the launch manifest, the artifacts of a generation and the
-    /// outputs of its steps to the shared files.
-    fn outputs(
-        &self,
-        generated: &Generated,
-        prepared: &mut Prepared,
-        output: &BuildPlan,
-        descriptor: &flick_backend::Descriptor,
-        in_project: bool,
-        steps_dur: &mut Duration,
-    ) -> Result<(), Box<Diagnostic>> {
-        let result = generated.result();
-        let missing_runtime = descriptor
-            .launch_runtimes
-            .iter()
-            .any(|id| !self.tools.iter().any(|t| t.pin.id == *id));
-        let require_runs = !(output.purpose == Purpose::Build && missing_runtime);
-        required_launches(result, output, require_runs).map_err(|why| Box::new(failure(why)))?;
-        let manifest = launch::artifact(&self.pin, result).map_err(|why| Box::new(failure(why)))?;
-        let outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
-        prepared.shared.push(manifest);
-        (prepared.shared).extend(result.artifacts.iter().cloned().map(Artifact::from));
-        prepared.shared.extend(outputs);
-        Ok(())
-    }
-
-    /// Runs the steps of a generation once every tool they name is allowed.
-    fn steps(
-        &self,
-        generated: &Generated,
-        sources: &BTreeMap<String, Vec<u8>>,
-        output: &BuildPlan,
-        in_project: bool,
-        steps_dur: &mut Duration,
-    ) -> Result<Vec<Artifact>, Box<Diagnostic>> {
-        let result = generated.result();
-        let cancel = component::cancellation().map_err(|why| Box::new(failure(why)))?;
-        let id = &self.pin.identity.id;
-        if let Some(step) = (result.steps.iter()).find(|s| !self.allowed.contains(&s.toolchain.id))
-        {
-            let tool = &step.toolchain.id;
-            let hint = if in_project {
-                format!("allow it in `flick.toml`: `[tools]` `\"{id}\" = [\"{tool}\"]`")
-            } else {
-                format!("allow it with `--allow-tool {tool}`")
-            };
-            return Err(Box::new(
-                Diagnostic::new(
-                    codes::P051,
-                    Severity::Error,
-                    format!(
-                        "backend `{id}` runs `{tool}` in step `{}`, which `[tools]` does not allow",
-                        step.id
-                    ),
-                )
-                .with_fix(|| (hint, Vec::new())),
-            ));
-        }
-        let t_steps = timings::enabled().then(Instant::now);
-        let ran = execute::run(
-            result,
-            generated.execution_order(),
-            sources,
-            &execute::Reads::new(),
-            &self.tools,
-            &output.out_dir,
-            cancel,
-        );
-        if let Some(t) = t_steps {
-            *steps_dur = t.elapsed();
-        }
-        ran.map_err(|failure| {
-            let message = match failure {
-                execute::Failure::Cancelled => "the build was cancelled".to_owned(),
-                execute::Failure::Step(why) => why,
-            };
-            Box::new(Diagnostic::new(codes::P050, Severity::Error, message))
-        })
     }
 
     fn runtime_dependencies(

@@ -249,9 +249,31 @@ cache missed, the inputs that differ from the build cached last. What a
 command spends in a process it starts, the app or the tests, is the phase
 `Running a child process`. A watching command reports each run: `check` and
 `build` after it, `test --watch` and `dev` after its build. With `--diagnostics json` the report is one event of type
-`timings` with `stages` and `phases` (each a `label` and `micros`), `modules`
-(each a `module` and `micros`, the slowest first) and `cache-misses`. The
-measurements are no input of the build cache.
+`timings` with `stages` and `phases` (each a `label` and `micros`), `metrics`
+(each a `label` and `bytes`), `modules` (each a `module` and `micros`, the
+slowest first) and `cache-misses`. The measurements are no input of the build
+cache.
+
+A build through a backend component names its work by phase. While it
+resolves the project and checks the build cache: `project resolved`,
+`backend component read`, `backend component digest`, `backend component
+init`, `backend descriptor cache`, `backend component tools discovery`,
+`backend packages report` (once for each time the build asks the component
+for its packages) and `build cache key`. While it emits: `backend prepare
+request`, with its parts `backend prepare: …` (preflight and pruning, the
+program, its CBOR encoding, foreign bindings and exports, source inputs,
+interface inputs, Go facts, JavaScript facts, resources and environment);
+then `backend handshake`, `backend host input snapshot` and the request
+validation; each component call, `backend check-target`, `backend generate
+#1` and `backend determinism replay generate #2`, with its parts `host
+inputs & request`, `instantiate` and `guest call`; the validation of each
+result, `backend cache key`, `backend external tool steps`, `backend
+outputs`, and `backend emission residual`, the time no phase names. `Sizes`
+in the human report, and `metrics` in the event, give the bytes the backend
+request carries: `program_bytes` (the CBOR program), `inputs_bytes` and that
+of each kind of input (`source_bytes`, `interface_bytes`,
+`target_facts_bytes`, `foreign_bytes`, `resource_bytes`, `lockfile_bytes`),
+and `request_bytes`, both together.
 
 The report also says what the module cache did with each module of the
 run: `reused` (kept in memory by a watching command), `taken from the store`

@@ -82,9 +82,21 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
         .filter_map(|p| p["label"].as_str())
         .collect();
     for expected in [
+        "backend component digest",
         "backend component init (wasmtime load)",
+        "backend packages report",
+        "build cache key",
         "backend prepare: program CBOR encode",
+        "backend prepare: source inputs",
+        "backend prepare: interface inputs",
+        "backend prepare: JavaScript facts",
+        "backend prepare: resources & environment",
         "backend host input snapshot",
+        "backend check-target: host inputs & request",
+        "backend check-target: instantiate",
+        "backend check-target: guest call",
+        "backend generate #1: guest call",
+        "backend outputs",
         "backend host request validation (decode #1)",
         "backend check-target (guest decode #2)",
         "backend generate #1 (guest decode #3)",
@@ -100,18 +112,40 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
             "missing attributed phase `{expected}` in {phases:?}"
         );
     }
+    request_sizes_add_up(&timings);
+}
+
+/// The request's byte counts: each kind of input, their sum and the whole request.
+fn request_sizes_add_up(timings: &serde_json::Value) {
     let metrics = timings["metrics"].as_array().expect("metrics");
-    assert!(
-        metrics
-            .iter()
-            .any(|m| m["label"] == "program_bytes" && m["bytes"].as_u64().unwrap_or(0) > 0),
-        "expected non-zero program_bytes in {metrics:?}"
-    );
-    assert!(
-        metrics
-            .iter()
-            .any(|m| m["label"] == "inputs_bytes" && m["bytes"].as_u64().unwrap_or(0) > 0),
-        "expected non-zero inputs_bytes in {metrics:?}"
+    let size = |label: &str| {
+        (metrics.iter())
+            .find(|m| m["label"] == label)
+            .and_then(|m| m["bytes"].as_u64())
+            .unwrap_or_else(|| panic!("no `{label}` in {metrics:?}"))
+    };
+    for label in [
+        "program_bytes",
+        "inputs_bytes",
+        "source_bytes",
+        "interface_bytes",
+        "target_facts_bytes",
+    ] {
+        assert!(size(label) > 0, "expected non-zero {label} in {metrics:?}");
+    }
+    let kinds = ["source_bytes", "interface_bytes", "target_facts_bytes"]
+        .into_iter()
+        .chain(
+            ["foreign_bytes", "resource_bytes", "lockfile_bytes"]
+                .into_iter()
+                .filter(|label| metrics.iter().any(|m| m["label"] == *label)),
+        )
+        .map(size)
+        .sum::<u64>();
+    assert_eq!(kinds, size("inputs_bytes"), "{metrics:?}");
+    assert_eq!(
+        size("request_bytes"),
+        size("program_bytes") + size("inputs_bytes")
     );
 }
 

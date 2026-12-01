@@ -1,4 +1,5 @@
-// The performance baseline: the time to check the check corpus, the
+// The performance baseline: the time to check the check corpus, to rebuild
+// a copy of examples/mtl after an edit and to hit its build cache, the
 // language server's hover latency, the throughput of the load servers of
 // tools/load at concurrency 16 and the size of the Go one, the resident
 // memory of the language server and those servers at their peak, and the
@@ -15,7 +16,7 @@
 //
 //   node tools/perf/index.mjs <flick binary>
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 /** Each metric, its unit and which way is better. */
 export const METRICS = {
   "check.corpus": { unit: "ms", better: "lower" },
+  "build.mtl.miss": { unit: "ms", better: "lower" },
+  "build.mtl.emit": { unit: "ms", better: "lower" },
+  "build.mtl.hit": { unit: "ms", better: "lower" },
   "lsp.hover.p95": { unit: "ms", better: "lower" },
   "lsp.hover_after_edit.p95": { unit: "ms", better: "lower" },
   "lsp.completion_after_dot.p95": { unit: "ms", better: "lower" },
@@ -104,6 +108,67 @@ export const checkCorpus = (flick) => {
   };
   once();
   return median(Array.from({ length: RUNS }, once));
+};
+
+/** The `timings` event of a `--diagnostics json` stderr, or undefined. */
+export const timingsEvent = (stderr) =>
+  stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return undefined;
+      }
+    })
+    .findLast((event) => event?.type === "timings");
+
+/** Milliseconds of the stage `label` of a timings event, NaN when it did not run. */
+export const stageMillis = (event, label) => {
+  const stage = event?.stages?.find((s) => s.label === label);
+  return stage === undefined ? NaN : stage.micros / 1000;
+};
+
+/** Milliseconds of the phases named `label` of a timings event together, NaN when none ran. */
+export const phaseMillis = (event, label) => {
+  const found = (event?.phases ?? []).filter((p) => p.label === label);
+  return found.length === 0 ? NaN : found.reduce((sum, p) => sum + p.micros, 0) / 1000;
+};
+
+/**
+ * Building a copy of examples/mtl for js: the wall time of a fresh process after a
+ * comment line is appended to one module, its "Emitting backend output" stage, and
+ * the wall time of a fresh process that hits the build cache.
+ */
+export const buildMtl = (flick) => {
+  // inside the repository, so packages resolve as they do for examples/mtl
+  const dir = path.join(root, "target/perf/build-mtl");
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(root, "examples/mtl"), dir, {
+    recursive: true,
+    filter: (source) => !/[\\/](\.flick|dist|node_modules)$/.test(source),
+  });
+  const edited = path.join(dir, "src/App/Capabilities.fl");
+  const once = () => {
+    const started = performance.now();
+    const args = ["build", "--target", "js", "--timings", "--diagnostics", "json", "--color", "never"];
+    const { status, stderr } = spawnSync(flick, args, { cwd: dir, encoding: "utf8" });
+    const wall = performance.now() - started;
+    if (status !== 0) throw new Error(`flick build of examples/mtl exited with ${status}:\n${stderr}`);
+    return { wall, emit: stageMillis(timingsEvent(stderr), "Emitting backend output") };
+  };
+  once();
+  const misses = Array.from({ length: RUNS }, (_, i) => {
+    appendFileSync(edited, `// perf ${i}\n`);
+    return once();
+  });
+  const hits = Array.from({ length: RUNS }, once);
+  return {
+    miss: Math.round(median(misses.map((r) => r.wall))),
+    emit: Math.round(median(misses.map((r) => r.emit))),
+    hit: Math.round(median(hits.map((r) => r.wall))),
+  };
 };
 
 /** The p95 of the hovers and of the hovers after an edit, from `lsp-bench --repeat`. */
@@ -194,6 +259,12 @@ const main = async () => {
   try {
     values["check.corpus"] = Math.round(checkCorpus(flick));
     console.log(`check corpus: median ${values["check.corpus"]} ms of ${RUNS}`);
+
+    const mtl = buildMtl(flick);
+    values["build.mtl.miss"] = mtl.miss;
+    values["build.mtl.emit"] = mtl.emit;
+    values["build.mtl.hit"] = mtl.hit;
+    console.log(`build examples/mtl: rebuild ${mtl.miss} ms (emitting ${mtl.emit} ms), cache hit ${mtl.hit} ms, medians of ${RUNS}`);
 
     const { hover, afterEdit, afterDot, afterInterfaceEdit, rss } = hovers(flick);
     values["lsp.hover.p95"] = hover;

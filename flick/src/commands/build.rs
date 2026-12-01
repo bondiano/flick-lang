@@ -25,6 +25,7 @@ use crate::command::{Command, Outcome};
 use crate::package_cache;
 use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
+use crate::timings;
 use crate::vm;
 
 mod cached;
@@ -140,12 +141,14 @@ impl Command for BuildCommand {
         let mut sources = SourceMap::default();
         let host = FsHost::new();
         progress.stage("Resolving project");
-        let selected = select(
-            &host,
-            &mut sources,
-            self.project.as_deref(),
-            &self.options.paths,
-        );
+        let selected = timings::timed("project resolved", || {
+            select(
+                &host,
+                &mut sources,
+                self.project.as_deref(),
+                &self.options.paths,
+            )
+        });
         let (project, roots) = match selected {
             Ok(selected) => selected,
             Err(diagnostic) => {
@@ -248,7 +251,7 @@ impl Command for BuildCommand {
         let initial_key = project
             .as_ref()
             .zip(cached_plan.as_ref())
-            .map(|(p, output)| self.key(p, &roots, output));
+            .map(|(p, output)| timings::timed("build cache key", || self.key(p, &roots, output)));
         // a cached build has no IR to write
         let cached = project
             .as_ref()

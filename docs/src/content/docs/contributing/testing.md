@@ -171,11 +171,22 @@ time budget, and the ratio between the sizes must stay linear.
 
 ## Performance and runtime cost
 
-`just perf` checks compiler and LSP latency, server throughput, executable size,
-RSS and cold start against `tools/perf/budgets.json`. Cold start is the median
+`just perf` checks compiler and LSP latency, build time, server throughput,
+executable size, RSS and cold start against `tools/perf/budgets.json`. Cold start is the median
 of five fresh server processes, from spawn to the first successful HTTP response,
 with 10 ms readiness polling and no warm-up. Throughput uses separate warmed
 processes. A missing measurement fails the run, even when a later stage fails.
+
+The build metrics copy `examples/mtl` to `target/perf/build-mtl` and build it
+for JS once to fill the caches. `build.mtl.miss` is the median wall time of five
+fresh `flick build --target js` processes, each after a comment line is appended
+to `src/App/Capabilities.fl`; `build.mtl.emit` is the median `Emitting backend
+output` stage of the same runs, read from the `timings` event; `build.mtl.hit`
+is the median of five fresh processes that change nothing and hit the build
+cache. `node tools/perf/build-scaling.mjs target/release/flick` builds a wide
+import graph of 10, 100 and 1000 leaf modules (the graph the language server
+measurements use) and prints request preparation and emission for each width,
+so preparation that grows faster than the module count shows.
 
 Linux reads RSS from `/proc`; macOS uses `ps`. The LSP uses Linux's lifetime
 high-water mark or samples every 250 ms on macOS. Server RSS is sampled during

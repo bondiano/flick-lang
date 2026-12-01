@@ -1,0 +1,113 @@
+//! A compiled backend component with its linkers, kept per process by digest,
+//! and how one call instantiates it in a fresh store.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::{Engine, Store};
+
+use super::super::runtime::{Cancellation, prepare, why};
+use super::super::session as host_session;
+use super::{Budget, State, bindings};
+use crate::CallTimings;
+
+pub(super) struct Image {
+    sha256: String,
+    pub(super) component: Component,
+    linker: Linker<State>,
+    pub(super) session_linker: Option<Linker<State>>,
+}
+
+impl Image {
+    pub(super) fn load(engine: &Engine, digest: &str, bytes: &[u8]) -> Result<Arc<Self>, String> {
+        static KEPT: Mutex<Vec<Arc<Image>>> = Mutex::new(Vec::new());
+        let find = |images: &mut Vec<Arc<Image>>| {
+            images
+                .iter()
+                .position(|image| {
+                    image.sha256 == digest && Engine::same(image.component.engine(), engine)
+                })
+                .map(|at| images.remove(at))
+        };
+        {
+            let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(image) = find(&mut images) {
+                images.insert(0, image.clone());
+                return Ok(image);
+            }
+        }
+        let component =
+            Component::new(engine, bytes).map_err(|e| format!("not a backend component: {e}"))?;
+        let inputs_abi = format!("flick:backend/inputs@{}", crate::VERSION);
+        let types_abi = format!("flick:backend/types@{}", crate::VERSION);
+        for (name, _) in component.component_type().imports(engine) {
+            if name.starts_with("flick:backend/") && name != inputs_abi && name != types_abi {
+                return Err(format!("incompatible backend import `{name}`"));
+            }
+        }
+        let mut linker = Linker::new(engine);
+        linker.allow_shadowing(true);
+        linker
+            .define_unknown_imports_as_traps(&component)
+            .map_err(|e| e.to_string())?;
+        bindings::Backend::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
+            .map_err(|e| e.to_string())?;
+        let session_linker = host_session::build_linker(engine, &component)?;
+        let image = Arc::new(Self {
+            sha256: digest.into(),
+            component,
+            linker,
+            session_linker,
+        });
+        let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let image = find(&mut images).unwrap_or(image);
+        images.insert(0, image.clone());
+        images.truncate(8);
+        Ok(image)
+    }
+
+    pub(super) fn call<T>(
+        &self,
+        state: State,
+        budget: Budget,
+        cancellation: &Cancellation,
+        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
+    ) -> Result<T, String> {
+        self.call_timed(
+            state,
+            budget,
+            cancellation,
+            call,
+            &mut CallTimings::default(),
+        )
+    }
+
+    /// [`Self::call`], recording its instantiation and the guest's own work.
+    pub(super) fn call_timed<T>(
+        &self,
+        state: State,
+        budget: Budget,
+        cancellation: &Cancellation,
+        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
+        timed: &mut CallTimings,
+    ) -> Result<T, String> {
+        let started = Instant::now();
+        let mut store = Store::new(self.component.engine(), state);
+        store.limiter(|state| &mut state.limits);
+        prepare(&mut store, budget.fuel, budget.output).map_err(|e| why(&e))?;
+        let _active = cancellation.enter(&mut store)?;
+        let instance = bindings::Backend::instantiate(&mut store, &self.component, &self.linker)
+            .map_err(|e| why(&e))?;
+        timed.instantiate = started.elapsed();
+        let called = Instant::now();
+        let result = call(&instance, &mut store);
+        timed.guest = called.elapsed();
+        let result =
+            result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| why(&e)))?;
+        if let Some(violation) = store.data().violation.as_ref() {
+            return Err(violation.clone());
+        }
+        Ok(result)
+    }
+}

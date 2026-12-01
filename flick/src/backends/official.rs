@@ -17,7 +17,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::component::Package;
-use crate::fetch;
+use crate::{fetch, timings};
 
 pub(super) const JS: &str = "flick/js";
 pub(super) const GO: &str = "flick/go";
@@ -244,7 +244,10 @@ fn pin_of(entry: &LockedBackend) -> BackendPin {
 fn checkout(id: &str) -> Option<(BackendPin, Vec<u8>)> {
     let package = checkout_root(id)?;
     let pin = checkout_pin(id)?;
-    let bytes = fs::read(package.join("component.wasm")).ok()?;
+    let bytes = timings::timed("backend component read", || {
+        fs::read(package.join("component.wasm"))
+    })
+    .ok()?;
     Some((pin, bytes))
 }
 

@@ -1,0 +1,99 @@
+//! What a generation leaves behind: the launch manifest, the artifacts and
+//! the outputs of the steps the backend asks the host to run.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use flick_backend::Generated;
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
+
+use super::super::request::Prepared;
+use super::super::{execute, failure, launch};
+use super::Package;
+use super::support::required_launches;
+use crate::artifact::Artifact;
+use crate::commands::build::{BuildPlan, Purpose};
+use crate::component;
+use crate::timings;
+
+impl Package {
+    /// Adds the launch manifest, the artifacts of a generation and the
+    /// outputs of its steps to the shared files.
+    pub(super) fn outputs(
+        &self,
+        generated: &Generated,
+        prepared: &mut Prepared,
+        output: &BuildPlan,
+        descriptor: &flick_backend::Descriptor,
+        in_project: bool,
+        steps_dur: &mut Duration,
+    ) -> Result<(), Box<Diagnostic>> {
+        let result = generated.result();
+        let missing_runtime = descriptor
+            .launch_runtimes
+            .iter()
+            .any(|id| !self.tools.iter().any(|t| t.pin.id == *id));
+        let require_runs = !(output.purpose == Purpose::Build && missing_runtime);
+        required_launches(result, output, require_runs).map_err(|why| Box::new(failure(why)))?;
+        let manifest = launch::artifact(&self.pin, result).map_err(|why| Box::new(failure(why)))?;
+        let outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
+        prepared.shared.push(manifest);
+        (prepared.shared).extend(result.artifacts.iter().cloned().map(Artifact::from));
+        prepared.shared.extend(outputs);
+        Ok(())
+    }
+
+    /// Runs the steps of a generation once every tool they name is allowed.
+    fn steps(
+        &self,
+        generated: &Generated,
+        sources: &BTreeMap<String, Vec<u8>>,
+        output: &BuildPlan,
+        in_project: bool,
+        steps_dur: &mut Duration,
+    ) -> Result<Vec<Artifact>, Box<Diagnostic>> {
+        let result = generated.result();
+        let cancel = component::cancellation().map_err(|why| Box::new(failure(why)))?;
+        let id = &self.pin.identity.id;
+        if let Some(step) = (result.steps.iter()).find(|s| !self.allowed.contains(&s.toolchain.id))
+        {
+            let tool = &step.toolchain.id;
+            let hint = if in_project {
+                format!("allow it in `flick.toml`: `[tools]` `\"{id}\" = [\"{tool}\"]`")
+            } else {
+                format!("allow it with `--allow-tool {tool}`")
+            };
+            return Err(Box::new(
+                Diagnostic::new(
+                    codes::P051,
+                    Severity::Error,
+                    format!(
+                        "backend `{id}` runs `{tool}` in step `{}`, which `[tools]` does not allow",
+                        step.id
+                    ),
+                )
+                .with_fix(|| (hint, Vec::new())),
+            ));
+        }
+        let t_steps = timings::enabled().then(Instant::now);
+        let ran = execute::run(
+            result,
+            generated.execution_order(),
+            sources,
+            &execute::Reads::new(),
+            &self.tools,
+            &output.out_dir,
+            cancel,
+        );
+        if let Some(t) = t_steps {
+            *steps_dur = t.elapsed();
+        }
+        ran.map_err(|failure| {
+            let message = match failure {
+                execute::Failure::Cancelled => "the build was cancelled".to_owned(),
+                execute::Failure::Step(why) => why,
+            };
+            Box::new(Diagnostic::new(codes::P050, Severity::Error, message))
+        })
+    }
+}

@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
-use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Error, Store};
 
 use super::command as commands;
-use super::runtime::{Cancellation, MemoryLimits, memory_limits, prepare, why};
+use super::runtime::{Cancellation, MemoryLimits, memory_limits};
 use super::session as host_session;
 use crate::command;
 use crate::request::validate_size;
@@ -13,8 +13,9 @@ use crate::session::{
     BackendSession, PhraseOutput, PhraseRequest, SessionCapability, SessionConfig, SessionPlan,
 };
 use crate::{
-    Backend, BackendPin, BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Inputs,
-    Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport, sha256,
+    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, DeclaredInputs, Descriptor,
+    Diagnostic, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
+    sha256,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -23,6 +24,10 @@ pub mod bindings {
 }
 
 crate::wit_conversions!(bindings::flick::backend::types);
+
+mod image;
+
+use image::Image;
 
 /// Limits are supplied by the host/project, never by the component.
 #[derive(Clone, Copy, Debug)]
@@ -137,83 +142,6 @@ impl bindings::flick::backend::inputs::Host for State {
     }
 }
 
-struct Image {
-    sha256: String,
-    component: Component,
-    linker: Linker<State>,
-    session_linker: Option<Linker<State>>,
-}
-
-impl Image {
-    fn load(engine: &Engine, digest: &str, bytes: &[u8]) -> Result<Arc<Self>, String> {
-        static KEPT: Mutex<Vec<Arc<Image>>> = Mutex::new(Vec::new());
-        let find = |images: &mut Vec<Arc<Image>>| {
-            images
-                .iter()
-                .position(|image| {
-                    image.sha256 == digest && Engine::same(image.component.engine(), engine)
-                })
-                .map(|at| images.remove(at))
-        };
-        {
-            let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(image) = find(&mut images) {
-                images.insert(0, image.clone());
-                return Ok(image);
-            }
-        }
-        let component =
-            Component::new(engine, bytes).map_err(|e| format!("not a backend component: {e}"))?;
-        let inputs_abi = format!("flick:backend/inputs@{}", crate::VERSION);
-        let types_abi = format!("flick:backend/types@{}", crate::VERSION);
-        for (name, _) in component.component_type().imports(engine) {
-            if name.starts_with("flick:backend/") && name != inputs_abi && name != types_abi {
-                return Err(format!("incompatible backend import `{name}`"));
-            }
-        }
-        let mut linker = Linker::new(engine);
-        linker.allow_shadowing(true);
-        linker
-            .define_unknown_imports_as_traps(&component)
-            .map_err(|e| e.to_string())?;
-        bindings::Backend::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
-            .map_err(|e| e.to_string())?;
-        let session_linker = host_session::build_linker(engine, &component)?;
-        let image = Arc::new(Self {
-            sha256: digest.into(),
-            component,
-            linker,
-            session_linker,
-        });
-        let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        let image = find(&mut images).unwrap_or(image);
-        images.insert(0, image.clone());
-        images.truncate(8);
-        Ok(image)
-    }
-
-    fn call<T>(
-        &self,
-        state: State,
-        budget: Budget,
-        cancellation: &Cancellation,
-        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
-    ) -> Result<T, String> {
-        let mut store = Store::new(self.component.engine(), state);
-        store.limiter(|state| &mut state.limits);
-        prepare(&mut store, budget.fuel, budget.output).map_err(|e| why(&e))?;
-        let _active = cancellation.enter(&mut store)?;
-        let instance = bindings::Backend::instantiate(&mut store, &self.component, &self.linker)
-            .map_err(|e| why(&e))?;
-        let result = call(&instance, &mut store)
-            .map_err(|e| store.data().violation.clone().unwrap_or_else(|| why(&e)))?;
-        if let Some(violation) = store.data().violation.as_ref() {
-            return Err(violation.clone());
-        }
-        Ok(result)
-    }
-}
-
 /// A pinned component, compiled by content hash. Calls always instantiate
 /// a fresh store and instance; only immutable compiled code is retained.
 pub struct WasmBackend {
@@ -222,6 +150,8 @@ pub struct WasmBackend {
     image: Arc<Image>,
     budget: Budget,
     cancellation: Cancellation,
+    /// Where the last `check_target` or `generate` spent its time.
+    last_call: Mutex<Option<CallTimings>>,
 }
 
 impl WasmBackend {
@@ -264,6 +194,7 @@ impl WasmBackend {
             image,
             budget,
             cancellation,
+            last_call: Mutex::new(None),
         })
     }
 
@@ -339,6 +270,13 @@ impl WasmBackend {
 impl Backend for WasmBackend {
     fn loaded_pin(&self) -> Option<&BackendPin> {
         Some(&self.pin)
+    }
+
+    fn last_call_timings(&self) -> Option<CallTimings> {
+        *self
+            .last_call
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn check_cancelled(&self) -> Result<(), Vec<Diagnostic>> {
@@ -486,17 +424,29 @@ impl Backend for WasmBackend {
                 "request backend pin differs from the loaded component",
             ));
         }
+        let started = Instant::now();
         let state = State::new(Some(request), inputs, self.budget, &self.cancellation)
             .map_err(|e| self.failure("preflight", &e))?;
         self.cancellation
             .check()
             .map_err(|e| self.failure("preflight", &e))?;
         let request = convert::request(request);
-        match self
-            .image
-            .call(state, self.budget, &self.cancellation, |i, store| {
-                i.call_check_target(store, &request)
-            }) {
+        let mut timed = CallTimings {
+            prepare: started.elapsed(),
+            ..CallTimings::default()
+        };
+        let outcome = self.image.call_timed(
+            state,
+            self.budget,
+            &self.cancellation,
+            |i, store| i.call_check_target(store, &request),
+            &mut timed,
+        );
+        *self
+            .last_call
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(timed);
+        match outcome {
             Ok(Ok(support)) => Ok(convert::support(support)),
             Ok(Err(diagnostics)) => Err(convert::diagnostics(diagnostics)),
             Err(error) => Err(self.failure("preflight", &error)),
@@ -514,17 +464,29 @@ impl Backend for WasmBackend {
                 "request backend pin differs from the loaded component",
             ));
         }
+        let started = Instant::now();
         let state = State::new(Some(request), inputs, self.budget, &self.cancellation)
             .map_err(|e| self.failure("generation", &e))?;
         self.cancellation
             .check()
             .map_err(|e| self.failure("generation", &e))?;
         let request = convert::request(request);
-        match self
-            .image
-            .call(state, self.budget, &self.cancellation, |i, store| {
-                i.call_generate(store, &request)
-            }) {
+        let mut timed = CallTimings {
+            prepare: started.elapsed(),
+            ..CallTimings::default()
+        };
+        let outcome = self.image.call_timed(
+            state,
+            self.budget,
+            &self.cancellation,
+            |i, store| i.call_generate(store, &request),
+            &mut timed,
+        );
+        *self
+            .last_call
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(timed);
+        match outcome {
             Ok(Ok(result)) => Ok(convert::result(result)),
             Ok(Err(diagnostics)) => Err(convert::diagnostics(diagnostics)),
             Err(error) => Err(self.failure("generation", &error)),

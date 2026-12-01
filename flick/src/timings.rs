@@ -82,6 +82,16 @@ pub fn phase(label: &str, elapsed: Duration) {
     debug!(micros = micros(elapsed), "{label}");
 }
 
+/// Runs `work`, recorded as the phase `label` when `--timings` is on.
+pub fn timed<T>(label: &str, work: impl FnOnce() -> T) -> T {
+    let started = enabled().then(Instant::now);
+    let result = work();
+    if let Some(started) = started {
+        phase(label, started.elapsed());
+    }
+    result
+}
+
 /// Byte size metric recorded during a stage when `--timings` is enabled.
 #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
 pub fn bytes(label: &str, count: u64) {
