@@ -7,23 +7,61 @@ interface Props { locale: "en" | "ru"; course: string }
 const ru = Astro.props.locale === "ru";
 const found = courses().find((course) => course.id === Astro.props.course);
 if (found === undefined) throw new Error(`No course ${Astro.props.course}`);
-const lessons = found.lessons.map((lesson) => ({
-  ...lesson,
-  exercises: lesson.exercises.map((id) => {
+const lessons = found.lessons.map((lesson) => {
+  const title = ru ? lesson.ru : lesson.en;
+  const exercises = lesson.exercises.map((id, idx) => {
     const exercise = loadExercise(id);
-    return { key: id.replaceAll("/", "."), title: ru ? exercise.title_ru : exercise.title, href: `./${pageOf(id)}/` };
-  }),
-}));
-const input = { id: `course-progress-${found.id}`, ru, exercises: lessons.flatMap((lesson) => lesson.exercises) };
+    return {
+      key: id.replaceAll("/", "."),
+      title: ru ? exercise.title_ru : exercise.title,
+      href: `./${pageOf(id)}/`,
+      chapter: title,
+      index: idx + 1,
+      chapter_total: lesson.exercises.length,
+    };
+  });
+  return { ...lesson, title, exercises };
+});
+const input = {
+  id: `course-progress-${found.id}`,
+  ru,
+  exercises: lessons.flatMap((lesson) => lesson.exercises),
+  groups: lessons.map((lesson) => ({ id: lesson.id, title: lesson.title, keys: lesson.exercises.map((ex) => ex.key) })),
+};
+const pad = (n: number): string => String(n).padStart(2, "0");
 ---
 
 <div id={input.id} class="course-progress-shell not-content"></div>
 <script is:inline type="application/json" id={`${input.id}-input`} set:html={JSON.stringify(input).replaceAll("<", "\\u003c")}></script>
-<ol class="tour-chapters">
-  {lessons.map((lesson) => (
-    <li>
-      <h2 id={lesson.id}>{ru ? lesson.ru : lesson.en}</h2>
-      <ol>{lesson.exercises.map((exercise) => <li><a href={exercise.href}>{exercise.title}</a></li>)}</ol>
+<ol class="tour-chapters learning-grid course-grid not-content" data-board="course">
+  {lessons.map((lesson, idx) => (
+    <li class="learning-chapter" data-chapter-id={lesson.id}>
+      <div class="learning-chapter-head">
+        <span class="learning-chapter-num">{pad(idx + 1)}</span>
+        <h2 id={lesson.id}>{lesson.title}</h2>
+        <span class="learning-chapter-progress">0/{lesson.exercises.length}</span>
+      </div>
+      <div class="learning-chapter-bar" aria-hidden="true"><span class="learning-chapter-bar-fill"></span></div>
+      <ol class="learning-items">
+        {lesson.exercises.map((exercise, exIdx) => (
+          <li data-exercise-key={exercise.key}>
+            <a href={exercise.href}>
+              <span class="learning-dot" aria-hidden="true"></span>
+              <span class="learning-item-index">{exIdx + 1}.</span>
+              <span class="learning-item-title">{exercise.title}</span>
+              <span class="learning-item-state" data-label-done={ru ? "Решено" : "Done"} data-label-next={ru ? "Дальше" : "Next"}></span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      {lesson.tour && (
+        <div class="learning-chapter-foot">
+          <a class="learning-tour-link" href={`../tour/${lesson.tour}/`}>
+            {ru ? "Теория в туре" : "See in tour"}
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      )}
     </li>
   ))}
 </ol>

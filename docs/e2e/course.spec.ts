@@ -61,6 +61,17 @@ test("the Russian contents count the same exercises", async ({ page }) => {
   await expect(page.locator(".course-progress")).toContainText(`Пройдено упражнений: 0 из ${exercises.length}.`, { timeout: 30_000 });
 });
 
+test("the course uses the top lesson rail and syllabus drawer without a fixed sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/flick-lang/course/options-02/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".learning-rail[data-kind='course']")).toContainText("Exercise 2 of 3");
+  await expect(page.locator(".learning-step.is-current")).toHaveText("2");
+  await page.locator(".learning-menu-btn").click();
+  await expect(page.locator("#learning-syllabus")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("a running exercise rejects its starter and wrong output, then accepts its solution", async ({ page }) => {
   await page.goto("/flick-lang/tour/failures/");
   await ready(page);

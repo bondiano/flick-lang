@@ -6,7 +6,8 @@
         { "id": "hello", "en": "Hello", "ru": "Приветствие", "expect": "run" },
         { "id": "shapes", "en": "Data and patterns", "ru": "Данные и образцы", "expect": "run" },
         { "id": "records", "en": "Records and lists", "ru": "Записи и списки", "expect": "run" },
-        { "id": "options", "en": "Option and Result", "ru": "Option и Result", "expect": "run" }
+        { "id": "options", "en": "Option and Result", "ru": "Option и Result", "expect": "run" },
+        { "id": "pipes-and-composition", "en": "Pipes and composition", "ru": "Конвейеры и композиция", "expect": "run" }
       ]
     },
     {
@@ -21,7 +22,15 @@
       "id": "types", "en": "Types", "ru": "Типы",
       "examples": [
         { "id": "classes", "en": "Classes and instances", "ru": "Классы и экземпляры", "expect": "run" },
-        { "id": "gadt", "en": "A typed interpreter", "ru": "Типизированный интерпретатор", "expect": "run" }
+        { "id": "gadt", "en": "A typed interpreter", "ru": "Типизированный интерпретатор", "expect": "run" },
+        { "id": "functors", "en": "Parameterized modules", "ru": "Параметризованные модули", "expect": "run" }
+      ]
+    },
+    {
+      "id": "guarantees", "en": "Checked guarantees", "ru": "Проверяемые гарантии",
+      "examples": [
+        { "id": "refined-types", "en": "Refined types and prove", "ru": "Уточнённые типы и prove", "expect": "run" },
+        { "id": "contracts", "en": "Pre- and postconditions", "ru": "Пред- и постусловия", "expect": "run" }
       ]
     },
     {
@@ -32,7 +41,8 @@
         { "id": "handlers", "en": "Handlers", "ru": "Обработчики", "expect": "run" },
         { "id": "resources", "en": "Resources", "ru": "Ресурсы", "expect": "run" },
         { "id": "retry", "en": "Retry", "ru": "Повторные попытки", "expect": "run" },
-        { "id": "concurrency", "en": "Concurrency", "ru": "Конкурентность", "expect": "run" }
+        { "id": "concurrency", "en": "Concurrency", "ru": "Конкурентность", "expect": "run" },
+        { "id": "lazy-memo", "en": "Lazy memoized values", "ru": "Ленивые мемоизированные значения", "expect": "run" }
       ]
     },
     {
@@ -41,7 +51,9 @@
         { "id": "pokeapi", "en": "PokéAPI: HTTP and JSON", "ru": "PokéAPI: HTTP и JSON", "expect": "run" },
         { "id": "json-validation", "en": "Validate and serialize JSON", "ru": "Проверка и сериализация JSON", "expect": "run" },
         { "id": "sales-report", "en": "Group and sort orders", "ru": "Группировка и сортировка заказов", "expect": "run" },
-        { "id": "state-machine", "en": "An order state machine", "ru": "Автомат состояний заказа", "expect": "run" }
+        { "id": "state-machine", "en": "An order state machine", "ru": "Автомат состояний заказа", "expect": "run" },
+        { "id": "rpn-calculator", "en": "RPN expression evaluator", "ru": "Калькулятор обратной польской записи", "expect": "run" },
+        { "id": "runnable-tests", "en": "Built-in test suites", "ru": "Встроенные наборы тестов", "expect": "run" }
       ]
     },
     {
@@ -50,13 +62,16 @@
         { "id": "type-error", "en": "A type error", "ru": "Ошибка типа", "expect": "fail FLICK-T003" },
         { "id": "missing-service", "en": "A service the signature hides", "ru": "Сервис, которого нет в сигнатуре", "expect": "fail FLICK-E002" },
         { "id": "missing-case", "en": "A forgotten case", "ru": "Забытый вариант", "expect": "fail FLICK-T009" },
-        { "id": "escaping-resource", "en": "A resource leaving its scope", "ru": "Ресурс покидает scope", "expect": "fail FLICK-G002" }
+        { "id": "escaping-resource", "en": "A resource leaving its scope", "ru": "Ресурс покидает scope", "expect": "fail FLICK-G002" },
+        { "id": "unproved-refinement", "en": "An unproved refinement", "ru": "Недоказанное уточнение", "expect": "fail FLICK-T077" }
       ]
     },
     {
       "id": "ui", "en": "Interface", "ru": "Интерфейс",
       "examples": [
-        { "id": "counter", "en": "A counter", "ru": "Счётчик", "expect": "ui" }
+        { "id": "counter", "en": "A counter", "ru": "Счётчик", "expect": "ui" },
+        { "id": "todo-list", "en": "Interactive todo list", "ru": "Интерактивный список задач", "expect": "ui" },
+        { "id": "unit-converter", "en": "Live temperature converter", "ru": "Конвертер температур", "expect": "ui" }
       ]
     }
   ]
