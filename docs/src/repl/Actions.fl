@@ -123,8 +123,18 @@ let fallback_status_note locale res =
   if res.hash_changed then
     tr
       locale
-      ("Compiler changed (" ++ res.saved_build ++ " -> " ++ res.current_build ++ "); replayed declarations" ++ lost_suffix)
-      ("Сменилась сборка компилятора (" ++ res.saved_build ++ " -> " ++ res.current_build ++ "); объявления повторены" ++ lost_suffix)
+      ("Compiler changed ("
+        ++ res.saved_build
+        ++ " -> "
+        ++ res.current_build
+        ++ "); replayed declarations"
+        ++ lost_suffix)
+      ("Сменилась сборка компилятора ("
+        ++ res.saved_build
+        ++ " -> "
+        ++ res.current_build
+        ++ "); объявления повторены"
+        ++ lost_suffix)
   else if lost_suffix != "" then
     tr locale ("Replayed declarations" ++ lost_suffix) ("Объявления повторены" ++ lost_suffix)
   else
@@ -142,8 +152,7 @@ let restore_status_note locale res =
         "Общая сессия загружена — нажмите «Запустить» у ожидающих фраз let!"
     else
       tr locale "Shared session replayed" "Общая сессия воспроизведена"
-  | "share_invalid" ->
-    tr locale "Invalid shared session link" "Некорректная ссылка на сессию"
+  | "share_invalid" -> tr locale "Invalid shared session link" "Некорректная ссылка на сессию"
   | "share_too_large" ->
     tr locale "Shared session link is too large" "Ссылка на сессию слишком велика"
   | "restored_image" ->
@@ -537,8 +546,12 @@ let run_image model locale raw rest =
     update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
     let res =
       try image_save name (locale_code locale) with
-      | JsError err ->
-        { ok = false; message = err.message; backend = "vm"; storage_available = true }
+      | JsError err -> {
+        ok = false
+        message = err.message
+        backend = "vm"
+        storage_available = true
+      }
     let tag = if res.ok then "info" else "fault"
     append_cell model raw (info_output tag res.message)
     update model (fun m -> { ...m; running = false; storage_available = res.storage_available })
@@ -546,8 +559,12 @@ let run_image model locale raw rest =
     update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
     let res =
       try image_load name (locale_code locale) with
-      | JsError err ->
-        { ok = false; message = err.message; backend = "vm"; storage_available = true }
+      | JsError err -> {
+        ok = false
+        message = err.message
+        backend = "vm"
+        storage_available = true
+      }
     let tag = if res.ok then "info" else "fault"
     let next_backend = if res.ok then Vm else (Atom.current model).backend
     append_cell model raw (info_output tag res.message)
@@ -570,10 +587,7 @@ let parse_pos_int raw =
     else
       match String.char_code_at idx trimmed with
       | Some code ->
-        if code >= 48 && code <= 57 then
-          step (idx + 1) (acc * 10 + (code - 48))
-        else
-          None
+        if code >= 48 && code <= 57 then step (idx + 1) (acc * 10 + (code - 48)) else None
       | None -> None
   if len == 0 then None else step 0 0
 
@@ -659,6 +673,7 @@ let run_pending_cell model cell_id =
         cells = List.map (replace_cell_output cell_id output) cur.cells
       })
       save_session model
+      ignore (focus_editor ())
 
 shareable_tags : List String
 let shareable_tags = ["declaration", "value", "let_bang", "pending_let_bang"]
@@ -801,7 +816,7 @@ let submit model raw from_prompt =
       if from_prompt then clear_pending model
       push_history model trimmed
       if peer.role == "local" then dispatch_command model m raw trimmed
-      if from_prompt then ignore (focus_editor ())
+      ignore (focus_editor ())
 
 submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
 let submit_pending model =
@@ -935,6 +950,7 @@ let stop_running model =
       else
         tr m.locale "Stopped" "Остановлено"
     update model (fun cur -> { ...cur; running = false; status_note = note })
+    ignore (focus_editor ())
 
 reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
@@ -1004,3 +1020,4 @@ let switch_backend model target =
   append_cell model (":backend " ++ name) report_out
   update model (fun cur -> { ...cur; running = false })
   save_session model
+  ignore (focus_editor ())

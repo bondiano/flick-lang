@@ -16,6 +16,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
 | `just bench` | release builds of `tools/bench/*.fl` on Node, as Go executables and against hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
 | `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
+| `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile` |
 
 Snapshot tests use [`insta`](https://insta.rs); review changes with
 `cargo insta review` or accept them with `INSTA_UPDATE=always cargo test`.
@@ -250,7 +251,7 @@ in `tools/bench/budgets.json`.
 bytes attributed to the runtime, adapter, Effect and UI/React. Those categories
 describe retained code; gzip sizes cannot be added per category. Action spans
 are opt-in through `Ui.Tracing`; a bundle regression checks that unused span
-construction is removed. `just ratchet` prevents silently loosening budgets in
+construction is removed. `just ratchet` prevents silently loosening budgets in `justfile` (`just wasm`),
 `tools/perf/budgets.json`, `tools/bench/budgets.json` and
 `tools/bundle-size/programs.mjs`.
 
