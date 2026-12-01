@@ -11,7 +11,7 @@ let area s =
   | Rect w h -> w * h
 
 add : Float -> Float -> Float
-let add a b = a + b
+let add = (+)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

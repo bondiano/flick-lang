@@ -6,7 +6,8 @@ title: "REPL reference"
 declarations, bindings, and live runtime state between prompts. It runs on the
 in-process VM (`--target vm`, default) or on any backend exporting the
 [`flick:backend/session@0.1.0`](../backends/) contract. For a zero-install
-browser session, see the interactive [browser REPL](../../repl/).
+browser session, see the interactive [browser REPL](../../repl/) and the
+[REPL tour chapter](../../tour/repl/).
 
 ## Starting the REPL
 
@@ -371,12 +372,15 @@ clickable type signatures.
   compiler build change or a `:backend js` session), the page replays
   declarations and marks `let!` bindings as lost without re-running effects
   (recoverable via `:rerun <n>`). `:reset` clears the autosaved session.
-- **Share links (`Share` / `#session=...`)**: compresses the session's phrases
-  and active backend (`vm` or `js`) into a URL-safe `gzip` + `base64url` hash
-  fragment without embedding binary VM images. Opening a share link starts a
-  fresh session, replays declarations and expressions, and renders `let!`
-  phrases as pending cells with an explicit **Run** button so effects never run
-  silently.
+- **Share links (`Share` / `#session=...`) and `Open in REPL`**: compresses the
+  session's phrases and active backend (`vm` or `js`) into a URL-safe `gzip` +
+  `base64url` hash fragment without embedding binary VM images. Opening a share
+  link starts a fresh session, replays declarations and expressions, and renders
+  `let!` phrases as pending cells with an explicit **Run** button so effects
+  never run silently. **Open in REPL** on tour and playground examples uses the
+  same link format: it splits the module's top-level declarations into phrases,
+  leaves `main` out of the replayed declarations, and offers `main`'s body as a
+  pending `let! () = …` phrase.
 - **Storage unavailability**: when `IndexedDB` is blocked or unavailable (such
   as strict private browsing), interactive evaluation and share links still
   work and the toolbar displays a notice that sessions and VM images are not

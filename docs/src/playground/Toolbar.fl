@@ -1,6 +1,15 @@
 module Toolbar exposing (choice, view)
 
-import Actions exposing (choose, discard_draft, download, format, run_program, share, update)
+import Actions exposing (
+  choose,
+  discard_draft,
+  download,
+  format,
+  open_in_repl,
+  run_program,
+  share,
+  update,
+)
 import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import State exposing (Model, Profile(..), RunMode(..), errors, status, tr)
@@ -175,6 +184,9 @@ let view model m = ui {
     run_button model m
     if m.lesson then empty else modes_view model m
     format_button model m
+    Ui.button
+      { disabled = false; on_click = Ui.Event.exhaust (fun _ -> task { open_in_repl model }) }
+      Ui.text (tr m.locale "Open in REPL" "Открыть в REPL")
     Ui.button { disabled = false; on_click = Ui.Event.exhaust (fun _ -> task { share model }) }
       Ui.text (tr m.locale "Share" "Поделиться")
     Ui.button { disabled = false; on_click = Ui.Event.exhaust (fun _ -> task { download model }) }

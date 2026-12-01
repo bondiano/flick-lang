@@ -19,6 +19,12 @@
       ]
     },
     {
+      "id": "repl", "en": "The REPL", "ru": "REPL",
+      "lessons": [
+        { "id": "repl", "expect": "run" }
+      ]
+    },
+    {
       "id": "data", "en": "Data and patterns", "ru": "Данные и сопоставление с образцом",
       "lessons": [
         { "id": "tuples", "expect": "run" },

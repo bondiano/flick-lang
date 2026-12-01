@@ -1,3 +1,4 @@
+import { buildReplShareUrl } from "../repl/share.ts";
 import { configuration, lessonKey } from "./dom.ts";
 
 /** Browser persistence and URL encoding for a single-file playground. */
@@ -92,4 +93,36 @@ export const downloadSource = (source: string): void => {
   link.download = "Main.fl";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+};
+
+export const replPageUrl = (currentHref: string, ru: boolean): string => {
+  const url = new URL(currentHref);
+  const envBase = (import.meta as { readonly env?: { readonly BASE_URL?: string } }).env?.BASE_URL;
+  const match = /^(.*?)(?:\/ru)?\/(?:play|tour|course)(?:\/|$)/.exec(url.pathname);
+  const base = (envBase ?? match?.[1] ?? "").replace(/\/$/, "");
+  url.pathname = `${base}${ru ? "/ru" : ""}/repl/`;
+  url.search = "";
+  url.hash = "";
+  return url.href;
+};
+
+export const openReplSession = async (
+  ru: boolean,
+  phrases: ReadonlyArray<string>,
+): Promise<string> => {
+  const baseUrl = replPageUrl(location.href, ru);
+  let url = baseUrl;
+  if (phrases.length > 0) {
+    try {
+      url = await buildReplShareUrl(baseUrl, { backend: "vm", phrases });
+    } catch (error) {
+      return error instanceof RangeError ? "too-large" : "unavailable";
+    }
+  }
+  const opened =
+    typeof window !== "undefined" && typeof window.open === "function"
+      ? window.open(url, "_blank", "noopener")
+      : null;
+  if (!opened) location.assign(url);
+  return "opened";
 };
