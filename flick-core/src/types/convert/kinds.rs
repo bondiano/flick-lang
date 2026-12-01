@@ -7,10 +7,11 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
+use crate::types::type_let::is_index_expression;
 
 /// Whether a syntax node is a type rather than a row or annotation part.
 pub fn is_type(kind: K) -> bool {
-    (K::NameType..=K::CaptureType).contains(&kind)
+    ((K::NameType..=K::CaptureType).contains(&kind) || is_index_expression(kind))
         && !matches!(
             kind,
             K::EffectAnnot | K::Row | K::RowTail | K::RowSpread | K::RowOmit | K::RecordTypeField

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 9e155765d7807433
+source_hash: 47c21694704ee473
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -31,6 +31,7 @@ source_hash: 9e155765d7807433
 | имя | `[a-z_][A-Za-z0-9_]*`, кроме плейсхолдера | значения, функции, поля, переменные типов |
 | имя с заглавной буквы | `[A-Z][A-Za-z0-9_]*` | типы, конструкторы, модули, классы, сервисы, ошибки |
 | метка | `'[a-z_][A-Za-z0-9_]*` | метки циклов (`'outer: loop { … }`, `break 'outer`) |
+| символ | `'`, одна скалярная величина Unicode или одна escape-последовательность, `'` | индексы `Char` уровня типов: `'a'`, `'🦌'`, `'\n'`, `'\u{1F98C}'` |
 | `_` | отдельно | образец без связывания имени, дырка типа или дырка аргумента вызова |
 | плейсхолдер | `_[1-9][0-9]*`, не больше `_255` | нумерованный параметр секции выражения; никогда не имя (`FLICK-S021`), а вне секции — ошибка (`FLICK-S022`); `_0`, `_01` и `_256` — ошибки (`FLICK-S020`); `_1_value` остаётся именем |
 
@@ -456,6 +457,7 @@ item        = name | Con | Con "(..)" | ".." | "plugin" name   // см. plugins.
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
+            | kind_sig | type_let
             | service | class | instance | foreign | module_contract | inline_module | proof
             | head { head_arg } ("{" { token } "}" | { token })   // плагина, до следующего decl
 attribute   = "@" name { name | String }   // перед объявлением, членом или вариантом
@@ -479,6 +481,10 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
+kind_sig    = "type" Con ":" kind      // кинд `type`, `type alias` или `type let` Con этого модуля
+type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
+index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
+            // локальные `let`, затем результат
 error_decl  = "type" "error" Con { param } ["=" variant] [deriving]
 service     = ("service" | "effect") Con { param } [ "=" operations ]
 operations  = block of: [ "tail" | "abort" | "control" ] signature | let | type_decl
@@ -646,13 +652,19 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter
+            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | "if" type "then" index_block "else" index_block
+            | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
-union       = app { "+" app }                  // row or capture union
+union       = app { op app }                   // `+`: объединение строк или захватов, либо сумма
+            // остальные операторы таблицы операторов, кроме `orelse`, — над
+            // индексами, с приоритетами термов
 app         = capture { capture }
 capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
+            | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
             | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
 ```
@@ -673,6 +685,26 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
 - `T^c`, `T^{s}`, `T^(c + d)` задают верхнюю границу захватов значения.
   Приоритет `^` выше применения, поэтому `List a^c` — это `List (a^c)`.
 - Кинды записываются по той же грамматике: `Type`, `Type -> Type`, `ServiceRow`.
+- Выражения индексов допустимы везде, где допустим тип: литералы, списки,
+  операторы, `fun`, `if`, `match`, а в блоке `type let` — ещё и локальные
+  `let`. Форма с ключевым словом владеет `->` после своих параметров или
+  образца; в остальных местах `->` — тип-стрелка. `type F : K` задаёт кинд
+  объявления того же модуля, до или после него. Этот компилятор проверяет
+  такие объявления и имена в их телах, но пока не вычисляет применения
+  `type let` (`FLICK-T096`).
+
+```flick
+kind Truth = Yes | No
+
+type Not : Truth -> Truth
+type let Not x =
+  match x with
+  | Yes -> No
+  | No -> Yes
+
+type Xor : Truth -> Truth -> Truth
+type let Xor x y = if x then Not y else y
+```
 
 ```flick
 # type alias User = { name : String }

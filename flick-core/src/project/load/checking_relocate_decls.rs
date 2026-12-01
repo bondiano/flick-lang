@@ -287,7 +287,7 @@ impl Relocation<'_> {
                     self.ty(ty);
                 }
             }
-            F::Nominal { .. } | F::Error | F::Kind | F::KindMember => {}
+            F::Nominal { .. } | F::Error | F::Kind | F::KindMember | F::TypeLet { .. } => {}
         }
     }
 

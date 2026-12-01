@@ -5,17 +5,7 @@
 
 #[path = "codes/code.rs"]
 mod code;
-pub use code::{Area, Code, CodeInfo};
-
-/// Interns a plugin code, keeping its package namespace.
-pub fn plugin(package: &str, code: &str) -> Option<Code> {
-    self::code::plugin(package, code)
-}
-
-/// Finds a registered code by its public spelling or numeric key.
-pub fn lookup(code: &str) -> Option<&'static CodeInfo> {
-    self::code::lookup(code)
-}
+pub use code::{Area, Code, CodeInfo, lookup, plugin};
 
 macro_rules! codes {
     ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
@@ -171,6 +161,10 @@ codes! {
     T090 = Types 90, "a proof step requires an equality between different sides";
     T091 = Types 91, "two applications of `symm` leave the same equation";
     T092 = Types 92, "an unused premise of a checked proof";
+    T093 = Types 93, "a kind signature without one declaration of its module to describe";
+    T094 = Types 94, "a type-level binding without the kind signature it needs";
+    T095 = Types 95, "a term in a type-level expression";
+    T096 = Types 96, "a type-level computation that does not reduce";
     T097 = Types 97, "a function with a shorter equivalent form";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
