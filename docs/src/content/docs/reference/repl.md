@@ -149,7 +149,7 @@ per-project deduplicated JSON Lines history (up to `10,000` entries under
 
 | Key / command | Action |
 | - | - |
-| `Enter` | Submits a complete phrase, or inserts an auto-indented continuation line (`.. `) when the phrase is incomplete. |
+| `Enter` | Runs a complete single line or continues a multiline phrase with auto-indentation (`.. `). Press Enter on a blank continuation line to submit. |
 | `Alt+Enter` | Forces submission regardless of multi-line validation. |
 | `Shift+Enter` | Inserts a raw newline. |
 | `Up` / `Down` | Navigates lines inside a multi-line buffer first, then moves through history. |
@@ -158,6 +158,25 @@ per-project deduplicated JSON Lines history (up to `10,000` entries under
 | `Tab` / `Shift+Tab` | Opens and cycles the live-session IDE completion menu (showing kind badge, signature, and first doc line for earlier phrases, `let!` bindings, open imports, project modules, `Module.` paths, record fields, constructors, service operations, `:` commands, and project-relative `.fl` paths after `:load`). |
 | `:set editmode <emacs\|vi>` | Switches live between Emacs (`flick> `) and Vi (`flick[I]> `, `flick[N]> `, `flick[V]> `) modes and persists the choice in `$FLICK_CONFIG_DIR/repl.json` (or `$XDG_CONFIG_HOME/flick/repl.json`). |
 | `:paste` | Enters raw paste mode; reads verbatim lines until `Ctrl-D` or a line containing `:end` (`Ctrl-C` cancels) and evaluates the block as one phrase. |
+
+A signature or a `///` comment can start an input block. Paste code directly
+in a terminal with bracketed paste support to keep its line breaks and indentation.
+
+```text
+flick> /// The product of the integers from 1 through n.
+.. fac : Int -> Int
+.. let rec fac n = match n with
+..   | 0 -> 1
+..   | _ -> n * fac (n - 1)
+..
+flick> fac 5
+120 : Int
+flick> :doc fac
+```
+
+`:?` (also `:help` or `:h`) opens the command and keyboard guide. Use the
+arrow keys or Space to browse, `/` to search, `n` / `N` to repeat the search,
+and `q` or Esc to return to the prompt. Non-interactive help prints plain text.
 
 ## Inspection, search, and code views
 
@@ -177,7 +196,10 @@ List.map : (a -> b)^c -> List a -> List b
     and instances in scope.
   - `:browse [Mod]` (alias `:b`): lists exports of a module or the current
     session.
-  - `:doc <name>`: renders documentation for a symbol or module.
+  - `:ls [prefix|Module]` lists visible definitions with signatures and
+    known namespaces. For example, `:ls List` shows the exports of `List`.
+  - `:doc <name>` shows the signature and any `///` comments attached to the
+    symbol or module.
   - `:search [--all] <query>`: searches functions across the standard library
     and session by type signature (with instantiation, argument permutation, and
     constraint/effect subsumption) or by fuzzy name fallback.
@@ -186,7 +208,9 @@ List.map : (a -> b)^c -> List a -> List b
     by that backend for a phrase, folding session boilerplate by default.
   - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
     with `--opt`).
-  - `:bc [--all] [--debug|--release] <phrase>`: shows prepared VM bytecode.
+  - `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) opens the
+    bytecode pager. Use Left and Right for long instructions. Piped input and
+    `--eval` print the disassembly directly.
 - **Cross-backend comparison (`:compare`)**:
   - `:compare [--backends <names>] [--pure] <expr>` compiles session
     declarations across selected or available `vm`, `live`, and `replay`
@@ -196,6 +220,20 @@ List.map : (a -> b)^c -> List a -> List b
     difference highlighting (honoring Float SameValueZero and exact integer
     equality), refuses effectful expressions under `--pure`, and exits non-zero
     in `--eval` mode when backends disagree.
+
+## Terminal inspector and debugger
+
+`:tui` opens tabs for session phrases, visible symbols, bytecode, and jobs.
+The bytecode tab shows the last `:bc` view when available. `:debug <expr>`
+or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
+and registers. The debugger can read live session bindings. Its result
+appears in the inspector and leaves the REPL's `it` binding untouched.
+Debugging expressions requires the VM backend. Awaiting `Eff` tasks stays
+in the main REPL.
+
+Use `Tab` / `Shift+Tab` to switch panes and the arrows or Page Up / Page Down
+to navigate. In the debugger, `s` or Space steps one instruction and `c` runs
+or pauses. `q`, Esc, or Ctrl+C returns to the prompt.
 
 ## Projects, live reload, hot-swap, persistence, and profiling
 
@@ -351,20 +389,23 @@ A Pages deployment can set the repository variable `FLICK_REPL_ROOM_SERVER` to i
 
 ## Command reference
 
-The table below matches `flick repl --eval ':help'`:
+Run `flick repl --eval ':?'` to print the command guide.
 
 | Command | Aliases | Description |
 | - | - | - |
 | `:t <expr>` | `:type` | Print the type of an expression without evaluating it. |
 | `:k <type>` | `:kind` | Print the kind of a type expression. |
 | `:i <name>` | `:info` | Inspect a name, its definition, and instances in scope. |
+| `:ls [prefix\|Module]` | — | List visible names and namespaces, or narrow the list. |
 | `:browse [Mod]` | `:b` | List exports of a module or the current session. |
 | `:doc <name>` | — | Render documentation for a name or module. |
 | `:search [--all] <query>` | — | Search functions by type signature or name. |
 | `:js [flags] <phrase>` | — | Show emitted JavaScript (`--all`, `--debug`, `--release`). |
 | `:go [flags] <phrase>` | — | Show emitted Go (`--all`, `--debug`, `--release`). |
 | `:ir [flags] <phrase>` | — | Show portable IR (`--opt`, `--all`). |
-| `:bc [flags] <phrase>` | — | Show prepared VM bytecode (`--all`, `--debug`, `--release`). |
+| `:bc [flags] <phrase>` | `:bytecode` | Browse prepared VM bytecode (`--all`, `--debug`, `--release`). |
+| `:tui [expr]` | — | Open the terminal inspector. |
+| `:debug <expr>` | — | Step through a VM expression in the terminal inspector. |
 | `:fix` | — | Preview safe fixes for the last failed phrase and prompt to apply. |
 | `:fix!` | — | Apply safe fixes for the last failed phrase immediately. |
 | `:handle <expr>` | — | Install a session-wide effect handler. |
@@ -392,5 +433,5 @@ The table below matches `flick repl --eval ':help'`:
 | `:output` | — | Show full stdout buffered from the last truncated phrase. |
 | `:paste` | — | Read raw lines until `Ctrl-D` or `:end` and evaluate together. |
 | `:set [opt val]` | — | Show or configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`, `redef-mode`. |
-| `:help` | `:h` | Print the command summary. |
+| `:?` | `:help`, `:h` | Open the REPL guide. |
 | `:quit` | `:q` | Exit the REPL. |

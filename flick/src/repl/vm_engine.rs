@@ -42,6 +42,7 @@ pub struct VmReplEngine {
     pub(super) project_state: VmProjectState,
     pub(super) last_committed: Option<CommittedPhrase>,
     pub(super) last_diagnostics: Vec<StructuredDiag>,
+    pub(super) debug_task: Option<super::vm_debug::DebugTask>,
 }
 
 impl Default for VmReplEngine {
@@ -66,6 +67,7 @@ impl VmReplEngine {
             project_state: VmProjectState::default(),
             last_committed: None,
             last_diagnostics: Vec::new(),
+            debug_task: None,
         }
     }
 
@@ -382,6 +384,13 @@ impl ReplEngine for VmReplEngine {
         }
     }
 
+    fn list_scope(&mut self, query: &str) -> EngineResponse {
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: Some(self.session.list_scope(query)),
+        }
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         let options = self.print_options;
         match self.session.doc_of(name, &options) {
@@ -569,6 +578,10 @@ impl ReplEngine for VmReplEngine {
             .iter()
             .map(|p| (p.id, p.source.clone()))
             .collect()
+    }
+
+    fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
+        self.vm_debug_action(action)
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

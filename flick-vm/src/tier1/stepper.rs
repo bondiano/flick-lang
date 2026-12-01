@@ -49,10 +49,10 @@ pub(super) enum StepLoopExit {
 /// A paused tier-1 VM execution that survives across safe-point hot swaps and
 /// state migrations without holding borrows into `VmSession`.
 pub(crate) struct SuspendedTier1 {
-    image: Prepared,
+    pub(super) image: Prepared,
     execution: usize,
     initializing_globals: Vec<Name>,
-    state: Tier1State,
+    pub(super) state: Tier1State,
 }
 
 impl SuspendedTier1 {

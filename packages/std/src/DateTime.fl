@@ -74,6 +74,7 @@ let no_parts = {
 
 /// The time zone a program runs in; `layer_current_zone` provides it.
 service CurrentTimeZone =
+  /// Reads the time zone supplied by the current service.
   current_zone : Unit ->{} TimeZone
 
 /// Parses an ISO date-time; a string without an offset is read as UTC.

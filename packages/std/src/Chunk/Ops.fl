@@ -308,6 +308,7 @@ let zip_with that f self =
     arity 2
     retention call
 
+/// Applies a function to each element of a chunk in order.
 map_chunk : (a^v -> b)^c -> (Chunk a)^d -> (Chunk b)^c
 let map_chunk f chunk =
   match chunk with
@@ -316,6 +317,8 @@ let map_chunk f chunk =
     arity 2
     retention call
 
+/// Reads a zero-based element, yielding `None` when the index is outside the
+/// chunk.
 get_chunk_held : Int -> (Chunk a)^d -> Option a
 let get_chunk_held index chunk =
   match chunk with
@@ -323,15 +326,18 @@ let get_chunk_held index chunk =
   @native "flick:rt" "chunkGet" when js || go || vm
     retention call
 
+/// Reads the first element, or returns `None` for an empty chunk.
 head_chunk_held : (Chunk a)^d -> Option a
 let head_chunk_held chunk = get_chunk_held 0 chunk
 
+/// Creates a lazy sequence over the chunk's elements, in index order.
 chunk_to_seq_held : (Chunk a)^d -> (Seq a)^d
 let chunk_to_seq_held chunk =
   Seq.unfold
     (fun index -> Option.map (fun value -> (value, index + 1)) (get_chunk_held index chunk))
     0
 
+/// Maps the elements in order and preserves the non-empty guarantee.
 map_non_empty_chunk : (a^v -> b)^c -> (NonEmptyChunk a)^d -> (NonEmptyChunk b)^c
 let map_non_empty_chunk f chunk =
   match chunk with
@@ -340,6 +346,7 @@ let map_non_empty_chunk f chunk =
     arity 2
     retention call
 
+/// Views a non-empty chunk as a general chunk while sharing its contents.
 to_chunk_held : (NonEmptyChunk a)^d -> (Chunk a)^d
 let to_chunk_held chunk =
   match chunk with
@@ -347,6 +354,7 @@ let to_chunk_held chunk =
   @native "flick:rt" "identity" when js || go || vm
     retention call
 
+/// Returns the elements of the chunk as a list in index order.
 to_list_held : (Chunk a)^d -> (List a)^d
 let to_list_held chunk =
   match chunk with
@@ -354,11 +362,13 @@ let to_list_held chunk =
   @native "flick:rt" "chunkToList" when js || go || vm
     retention call
 
+/// Wraps a list in a chunk, preserving its element order.
 from_list_held : (List a)^d -> (Chunk a)^d
 let from_list_held xs = ChunkTree (Tree.Leaf xs)
   @native "flick:rt" "chunkFromList" when js || go || vm
     retention call
 
+/// Makes a chunk containing exactly one element.
 pure_chunk_held : a^c -> (Chunk a)^c
 let pure_chunk_held x = from_list_held [x]
 

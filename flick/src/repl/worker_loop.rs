@@ -64,6 +64,10 @@ pub(super) enum WorkerRequest {
         module: String,
         reply: Sender<Result<EngineResponse, String>>,
     },
+    ListScope {
+        query: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
     DocOf {
         name: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -187,6 +191,11 @@ pub(super) enum WorkerRequest {
     },
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
+    },
+    #[cfg(feature = "vm")]
+    Debug {
+        action: super::tui::DebugAction,
+        reply: Sender<Result<super::tui::DebugReply, String>>,
     },
     SetPrintOptions(PrintOptions),
     SetMaxValueBytes(usize),
@@ -329,6 +338,12 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            #[cfg(feature = "vm")]
+            WorkerRequest::Debug { action, reply } => {
+                if send_guarded(&reply, || engine.debug_action(action)) {
+                    return;
+                }
+            }
             other => {
                 let failed = dispatch_guarded(&mut engine, other);
                 if failed {
@@ -342,6 +357,8 @@ pub(super) fn worker_main<E, F>(
 #[allow(clippy::too_many_lines)]
 fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bool {
     let (reply, result) = match request {
+        #[cfg(feature = "vm")]
+        WorkerRequest::Debug { .. } => return false,
         WorkerRequest::Eval {
             input,
             interrupt,
@@ -389,6 +406,10 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::Browse { module, reply } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.browse(&module))),
+        ),
+        WorkerRequest::ListScope { query, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.list_scope(&query))),
         ),
         WorkerRequest::DocOf { name, reply } => (
             reply,

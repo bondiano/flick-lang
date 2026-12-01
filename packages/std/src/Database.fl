@@ -6,13 +6,17 @@ module Database exposing (..)
 import Sql
 
 service Database =
+  /// Runs a typed query and decodes each returned row.
   run_query :
     forall a. Sql.Query Sql.Pg a ->{Async; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List a
+  /// Runs a typed SQL command and returns the affected row count.
   run_execute : forall a. Sql.Query Sql.Pg a ->{Async; Sql.EncodeError, Sql.DbError} Int
 
+/// Runs a typed PostgreSQL query and decodes each returned row.
 query : Sql.Query Sql.Pg a ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List a
 let query q = Database.run_query q
 
+/// Runs a typed PostgreSQL command and returns the affected row count.
 execute : Sql.Query Sql.Pg a ->{Async, Database; Sql.EncodeError, Sql.DbError} Int
 let execute q = Database.run_execute q
 
@@ -46,6 +50,8 @@ let config url = {
   acquire_timeout_ms = None
 }
 
+/// Provides a PostgreSQL database service with the supplied configuration and
+/// tag.
 pg_layer : ServiceTag {Database} -> PgConfig -> Layer none none {Database}
 foreign pure pg_layer from "flick:sql" "pgLayer"
 

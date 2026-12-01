@@ -154,37 +154,48 @@ type Ordering = LT | EQ | GT
 @lang eq
 /// Canonical equality; `Eq Float` is SameValueZero, like `==`.
 class Eq a =
+  /// Tests canonical equality. For floating-point inputs, NaN equals itself and
+  /// both signed zeros compare equal.
   eq : a -> a -> Bool
 
 @lang ord
 /// A total order that agrees with `Eq`.
 class Eq a => Ord a =
+  /// Compares the first value with the second, returning `LT`, `EQ`, or `GT` in
+  /// the instance's total order.
   compare : a -> a -> Ordering
 
 @lang hash
 /// Equal values have equal hashes.
 class Eq a => Hash a =
+  /// Computes a hash. Values equal under `Eq` produce equal hashes.
   hash : a -> Int
 
 @lang show
 class Show a =
   @lang show_method
+  /// Renders a value for inspection. Strings include quotes and escapes.
   show : a -> String
 
 /// Values as a reader sees them, what a hole `\{e}` of a string holds: a
 /// `String` is itself, without the quotes of `show`.
 class Display a =
   @lang display_method
+  /// Renders a value as in string interpolation. Strings keep their contents
+  /// without quotes.
   display : a -> String
 
 /// Conversions that lose nothing, named where they happen: `into n` with
 /// `n : Int` is a `Float` or a `BigInt`, whichever its place expects.
 class Into a b =
+  /// Converts to the type expected by the caller without losing information.
   into : a -> b
 
 /// Containers whose elements a pure function maps. A container may apply
 /// the function later, so the result keeps the captures of both.
 class Functor (f : Type -> Type) =
+  /// Applies a pure function inside the container. The result retains captures
+  /// from the function and input.
   map : forall c d a b. (a^v -> b)^c -> (f a)^d -> (f b)^(c + d)
   law identity (v : f a) where equal (map identity v) v
   law composition (g : b -> c) (h : a -> b) (v : f a)
@@ -192,6 +203,8 @@ class Functor (f : Type -> Type) =
 
 /// Containers folded from the first element to the last.
 class Foldable (f : Type -> Type) =
+  /// Works left to right, passing the accumulator and each element in that
+  /// order to the step function.
   fold : forall c a b. (b -> a -> b)^c -> b^c -> f a -> b
   /// The elements, each mapped by `f`, combined from `empty`.
   fold_map : forall a m. Monoid m => (a -> m) -> f a -> m
@@ -200,10 +213,13 @@ class Foldable (f : Type -> Type) =
 /// Containers whose elements a runtime function maps, one after another
 /// from the first.
 class Functor f => Traversable (f : Type -> Type) =
+  /// Applies a runtime function to each element in order, preserving the
+  /// container's shape.
   traverse : forall c a b r e. (a ->{r; e} b)^c -> f a ->{r; e} f b
 
 class Functor f => Applicative (f : Type -> Type) =
   @lang pure
+  /// Lifts a value into the applicative container without adding effects.
   pure : forall c a. a^c -> (f a)^c
   @lang map2
   /// `f` of the values of both, in order: for `List`, every pair.
@@ -225,6 +241,8 @@ class Functor f => Applicative (f : Type -> Type) =
 
 class Applicative m => Monad (m : Type -> Type) =
   @lang flat_map
+  /// Runs a function that returns a container for the values of the input
+  /// container, flattening the result.
   flat_map : forall c d a b. (a^v -> (m b)^(c + v))^c -> (m a)^d -> (m b)^(c + d)
   law left_identity (g : a -> m b) (x : a) where equal (flat_map g (pure x)) (g x)
   law right_identity (v : m a) where equal (flat_map pure v) v
@@ -239,7 +257,10 @@ class Applicative m => Monad (m : Type -> Type) =
 /// `or_else` keeps the first that holds one (`List` keeps both).
 class Applicative f => Alternative (f : Type -> Type) =
   @lang nothing
+  /// Returns the empty alternative for the container.
   nothing : forall a. f a
+  /// Chooses the first available alternative, or combines both for instances
+  /// such as `List`.
   or_else : forall a. f a -> f a -> f a
 
 @lang iterable
@@ -247,16 +268,20 @@ class Applicative f => Alternative (f : Type -> Type) =
 /// so `iter` costs nothing.
 class Iterable (f : Type -> Type) =
   @lang iter
+  /// Exposes the container's elements as a sequence for `for` without copying
+  /// them.
   iter : forall d a. (f a)^d -> (Seq a)^d
 
 /// Values with an associative `combine`.
 class Semigroup a =
+  /// Combines two values associatively in argument order.
   combine : a -> a -> a
   law associativity (x : a) (y : a) (z : a)
   where equal (combine (combine x y) z) (combine x (combine y z))
 
 /// A `Semigroup` whose `empty` changes nothing it is combined with.
 class Semigroup a => Monoid a =
+  /// Returns the identity for `combine` in either argument position.
   empty : a
   law left_identity (x : a) where equal (combine empty x) x
   law right_identity (x : a) where equal (combine x empty) x
@@ -266,6 +291,8 @@ class Semigroup a => Monoid a =
 /// Its input type `t` determines all three.
 class Awaitable t (r : ServiceRow) (e : ErrorRow) a | t -> r e a =
   @lang await_method
+  /// Runs or awaits the computation and returns its result, with its service
+  /// requirements and typed errors.
   await : t ->{r; e} a
 
 @lang exit
@@ -307,6 +334,7 @@ type FieldCodec (rd : ServiceRow) a
 /// The error an application fails with through `App.fail`.
 type error AppError = AppError { message : String; details : Option String }
 
+/// Returns its argument unchanged.
 identity : a -> a
 let identity value = value
 

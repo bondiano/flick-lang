@@ -29,6 +29,7 @@ ffi = ["flick-vm?/ffi"]
 anstyle = "1.0.14"
 clap = { version = "4.6.7", features = ["derive", "string"] }
 ciborium = "0.2.2"
+crossterm = "0.29"
 flate2 = "1.1.1"
 flick-core = { path = "../flick-core", features = ["ide", "commands"] }
 flick-backend = { path = "../flick-backend", features = ["session"] }
@@ -39,6 +40,7 @@ flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-plugin = { path = "../flick-plugin" }
 flick-vm = { path = "../flick-vm", default-features = false, features = ["native-host", "record-shapes"], optional = true }
 fln = { workspace = true }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 reedline = "=0.53.0"
 wasmtime = { workspace = true, optional = true }
 serde_json = { workspace = true }

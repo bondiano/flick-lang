@@ -1,5 +1,6 @@
 /// Failing an application with a message the entry runner prints.
 module App exposing (fail)
 
+/// Fails the application task with the supplied message.
 fail : String ->{; AppError} a
 foreign effect fail from "flick:rt" "appFail"

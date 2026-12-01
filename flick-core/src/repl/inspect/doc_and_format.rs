@@ -240,6 +240,9 @@ impl Session {
                     set.insert(name.clone());
                 }
             }
+            for export in self.project_open_exports() {
+                set.insert(export.entity.name.clone());
+            }
             if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
                 for export in &prelude.exports {
                     set.insert(export.entity.name.clone());
@@ -256,6 +259,11 @@ impl Session {
         let mut set = BTreeSet::new();
         set.insert("Repl".to_owned());
         for iface in builtins() {
+            if !iface.private {
+                set.insert(iface.module.clone());
+            }
+        }
+        for (iface, _) in &self.extra_interfaces {
             if !iface.private {
                 set.insert(iface.module.clone());
             }

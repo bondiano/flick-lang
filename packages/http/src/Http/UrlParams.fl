@@ -115,10 +115,13 @@ foreign pure to_list from "flick:http/UrlParams" "flickToList"
 to_unknown : UrlParams -> Unknown
 foreign pure to_unknown from "flick:http/UrlParams" "flickToUnknown"
 
+/// Tests whether two collections have the same ordered query-parameter pairs.
 equivalent : UrlParams -> UrlParams -> Bool
 foreign pure equivalent from "flick:http/UrlParams" "Equivalence"
   arity 2
 
+/// Formats the query parameters with values for the default secret names
+/// masked.
 show_params : UrlParams -> String
 foreign pure show_params from "flick:http/UrlParams" "flickShow"
 

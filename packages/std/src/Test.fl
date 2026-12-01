@@ -19,6 +19,8 @@ type Assertion = Pass | Failed String
 type error AssertionFailed = AssertionFailed String
   deriving Eq, Show
 
+/// Compares values and returns a test verdict with an expected-versus-actual
+/// diff on failure.
 equal : (Eq a, Show a) => a -> a -> Assertion
 let equal expected actual =
   if eq expected actual then Pass else Failed (differ (show expected) (show actual))
@@ -110,13 +112,18 @@ let to = {
   fail_with = to_fail_with
 }
 
+/// Fails the subject assertion with a diff if its value differs from the
+/// expected one.
 to_equal : (Eq a, Show a) => a -> Subject a ->{; AssertionFailed} Unit
 let to_equal expected (Subject actual) =
   if eq expected actual then () else mismatch (differ (show expected) (show actual))
 
+/// Fails the subject assertion if its Boolean value is false.
 to_be_true : Subject Bool ->{; AssertionFailed} Unit
 let to_be_true (Subject actual) = if actual then () else mismatch "expected true, got false"
 
+/// Fails the subject assertion unless its value is strictly greater than the
+/// bound.
 to_be_greater_than : (Ord a, Show a) => a -> Subject a ->{; AssertionFailed} Unit
 let to_be_greater_than bound (Subject actual) =
   if actual > bound then
@@ -124,6 +131,8 @@ let to_be_greater_than bound (Subject actual) =
   else
     mismatch ("expected a value greater than " ++ show bound ++ ", got " ++ show actual)
 
+/// Fails the subject assertion if the list has no element equal to the
+/// expected item.
 to_contain : (Eq a, Show a) => a -> Subject (List a) ->{; AssertionFailed} Unit
 let to_contain item (Subject items) =
   if List.contains item items then
@@ -131,6 +140,8 @@ let to_contain item (Subject items) =
   else
     mismatch ("expected a list that contains " ++ show item ++ ", got " ++ show items)
 
+/// Runs the subject task and asserts that it fails with the given typed
+/// error.
 to_fail_with :
   (Eq (Errors e), Show (Errors e)) => Errors e -> Subject (Eff r e a) ->{r; AssertionFailed} Unit
 let to_fail_with expected (Subject run) =

@@ -13,7 +13,9 @@ module Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
 @lang generic
 /// `to_rep` and `from_rep` convert between a type and its representation.
 class Generic a rep | a -> rep =
+  /// Converts a value to its sum-of-products representation.
   to_rep : a -> rep
+  /// Reconstructs a value from its sum-of-products representation.
   from_rep : rep -> a
 
 @lang generic_sum

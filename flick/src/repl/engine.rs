@@ -164,6 +164,9 @@ pub trait ReplEngine {
     /// Lists exports of `module` (or the current session when empty) (`:browse [Module]`).
     fn browse(&mut self, module: &str) -> EngineResponse;
 
+    /// Lists visible names and namespaces, optionally filtered (`:ls [prefix]`).
+    fn list_scope(&mut self, query: &str) -> EngineResponse;
+
     /// Renders documentation for `name` (`:doc <name>`).
     fn doc_of(&mut self, name: &str) -> EngineResponse;
 
@@ -478,6 +481,16 @@ pub trait ReplEngine {
     fn session_history(&self) -> Vec<(usize, String)> {
         Vec::new()
     }
+
+    /// Performs one bounded operation on the interactive bytecode debugger.
+    #[cfg(feature = "vm")]
+    fn debug_action(&mut self, _action: super::tui::DebugAction) -> super::tui::DebugReply {
+        Err(format!(
+            "stepping requires the vm backend (active backend: {})",
+            self.backend_name()
+        ))
+    }
+
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;
 }
