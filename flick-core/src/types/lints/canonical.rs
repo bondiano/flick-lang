@@ -130,9 +130,10 @@ impl Checker<'_> {
             .flat_map(|h| h.nodes().filter(|n| n.kind == K::Exposing))
             .any(|exposing| {
                 exposing.has_token(K::DotDot)
-                    || exposing
-                        .nodes()
-                        .any(|item| self.source_of(item).trim() == name)
+                    || exposing.nodes().any(|item| {
+                        let text = self.source_of(item).trim();
+                        text == ".." || text == name
+                    })
             })
     }
 
@@ -146,7 +147,8 @@ impl Checker<'_> {
         declaration: Option<(u32, u32)>,
     ) {
         let Some(function) = function else { return };
-        if whole.tokens().iter().any(|t| t.kind.is_comment()) {
+        // code a plugin generated has no source to rewrite
+        if whole.range().0 >= self.generated || whole.tokens().iter().any(|t| t.kind.is_comment()) {
             return;
         }
         let (start, end) = declaration.unwrap_or_else(|| whole.range());

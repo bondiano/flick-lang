@@ -215,23 +215,27 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
         let (source, out) = fix(kept);
         assert_eq!(out, source);
     }
-    // an exposed declaration keeps its parameters
-    let public = "module App.Main exposing (inc)\n\ninc : Int -> Int\nlet inc x = x + 1\n";
-    let reports = {
-        let mut sources = SourceMap::default();
-        let mut project = library(&mut sources);
-        project.config.thresholds = Thresholds {
-            short_functions: ShortFunctions::Require,
-            ..Thresholds::default()
+    // an exposed declaration keeps its parameters, also under `exposing (..)`
+    for public in [
+        "module App.Main exposing (inc)\n\ninc : Int -> Int\nlet inc x = x + 1\n",
+        "module App.Main exposing (..)\n\ninc : Int -> Int\nlet inc x = x + 1\n",
+    ] {
+        let reports = {
+            let mut sources = SourceMap::default();
+            let mut project = library(&mut sources);
+            project.config.thresholds = Thresholds {
+                short_functions: ShortFunctions::Require,
+                ..Thresholds::default()
+            };
+            check(
+                &host(public),
+                &mut sources,
+                Some(&project),
+                &[PathBuf::from("/p/src/App/Main.fl")],
+            )
         };
-        check(
-            &host(public),
-            &mut sources,
-            Some(&project),
-            &[PathBuf::from("/p/src/App/Main.fl")],
-        )
-    };
-    assert!(reports.iter().all(|d| d.code != codes::T097), "{reports:?}");
+        assert!(reports.iter().all(|d| d.code != codes::T097), "{reports:?}");
+    }
 }
 
 #[test]
