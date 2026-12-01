@@ -94,6 +94,46 @@ The standard library declares every signature the specification gives for
 it word for word: `flick-core/tests/stdlib_signatures.rs` reads them from the
 Russian spec's (`ru/spec`) `text` blocks.
 
+## Book project snapshots
+
+The book follows Birdwatch, a bird-observation log. Chapter `01-hello` prints
+a greeting. Chapter `02-values-and-functions` adds a function that totals
+observations and keeps the first chapter's greeting and test.
+
+The fixtures live in `tests/book/chapters/`. Name each directory
+`NN-topic` and put files to add or replace under its `overlay/`. The
+harness starts with an empty temporary project outside the checkout and
+applies overlays in directory order. Files omitted from an overlay carry
+forward. Chapter 1 declares its Flick dependency at a versioned relative
+path and includes the package sources at that path. Its manifest also pins
+the exact JS runtime version. The harness stages that runtime from the
+checkout build and uses the checkout's standard library and backend
+components. Each Flick command runs offline.
+
+For each chapter, write down the expected stdout, exit code and full test
+names in `expected.stdout`, `expected.exit` and `expected.tests`. Put the
+intentional error in `diagnostic.fl` and its full error code in
+`diagnostic.code`. After a clean whole-project check, the harness checks the
+project with the diagnostic example temporarily added. It then runs
+`flick test` and `flick run` on both Node (`js/node`) and Go (`go/native`).
+Every named test must pass and stdout must match exactly.
+
+The browser is outside the first two chapters' target matrix. The browser
+compiler accepts a single module and its built-in dependencies. Use the
+existing Playwright worker tests under `docs/e2e/` for a chapter with a
+browser entry. The [T2a environment inventory](https://github.com/bondiano/flick-lang/blob/main/docs/backends/targets.md)
+describes the host capabilities.
+
+To run just the chapter checks from the repository root with Node and Go
+on your PATH, use the commands below. The docs test suite and the Pages
+workflow also run these checks.
+
+```sh
+just e2e-compiler
+pnpm -C runtime build
+FLICK_BIN="$PWD/target/e2e/flick" node --test docs/test/book-chapters.test.ts
+```
+
 ## Language tests — `tests/language/`
 
 A Flick project whose test modules, one per area of the language
