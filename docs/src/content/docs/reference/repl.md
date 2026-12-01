@@ -268,6 +268,14 @@ limits and a browser host without filesystem or C ABI) and can switch to a live
 `rt` JavaScript worker with `:backend js` or the toolbar toggle using the same
 plain-data `let!` transfer rules.
 
+The transcript exposes an ARIA `log` region with polite live announcements, and
+focus returns to the phrase input after submitting, stopping, or resetting.
+`Enter` submits a complete phrase (`Shift-Enter` inserts a newline), `Up`/`Down`
+walks history while preserving an unsubmitted draft, `Tab` opens and accepts
+completions on non-empty input or moves focus when the prompt is empty, and
+`Escape` closes completions, interrupts a running phrase (alongside `Ctrl-C`),
+or enables temporary `Tab` focus movement out of a non-empty prompt.
+
 `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) compiles the
 phrase without committing it or evaluating effects and opens an interactive
 Tier-1 register VM inspector regardless of which execution backend is active.

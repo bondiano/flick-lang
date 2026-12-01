@@ -1,6 +1,6 @@
 ---
 title: "Тестирование"
-source_hash: ba3b006252b82d91
+source_hash: 101b95930689fc4c
 ---
 
 Установите инструмент проверки зависимостей, используемый локально и в CI:
@@ -17,6 +17,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just language` | языковые тесты `tests/language` на Node и исполняемым файлом Go: оба запуска должны пройти с одинаковым отчётом |
 | `just bench` | release-сборки `tools/bench/*.fl` на Node, исполняемыми файлами Go и против рукописного Go в `tools/bench/native/<name>/main.go`; падает при расхождении stdout или превышении бюджета отношения `Go / native` по времени CPU из `tools/bench/budgets.json` |
 | `just bundle-size` | release-сборки `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` и плейграунда, собранные для браузера через rolldown; падает, если размер в gzip превышает бюджет из `tools/bundle-size/programs.mjs` |
+| `just wasm` | сборки `flick_wasm.wasm` (компилятор плейграунда и `ReplSession`) и `flick_vm_wasm.wasm` (браузерная ВМ) с `wasm-opt -Oz`, печатью и проверкой сырых и gzip-бюджетов в `justfile` |
 
 Тесты сравнивают результаты с эталонными снимками через [`insta`](https://insta.rs).
 Просмотреть изменения можно командой `cargo insta review`, а принять их —
@@ -271,8 +272,8 @@ CPU, версию Node и методику рядом с результатам�
 удержанный код; размеры gzip по категориям нельзя складывать. Спаны действий
 включаются через `Ui.Tracing`; регрессионный тест бандла проверяет удаление
 неиспользуемого кода создания спанов. `just ratchet` запрещает незаметно ослаблять
-бюджеты в `tools/perf/budgets.json`, `tools/bench/budgets.json` и
-`tools/bundle-size/programs.mjs`.
+бюджеты в `justfile` (`just wasm`), `tools/perf/budgets.json`,
+`tools/bench/budgets.json` и `tools/bundle-size/programs.mjs`.
 
 ## Что покрывают наборы тестов
 

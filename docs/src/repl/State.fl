@@ -390,7 +390,7 @@ let help_text locale =
       "  :reset                         Сбросить сессию, кучу и историю",
       "  :help                          Показать эту справку",
       "",
-      "Клавиши: Enter — отправить (Shift-Enter — перенос строки), Up/Down — история, Tab — дополнение, Ctrl-C — стоп.",
+      "Клавиши: Enter — отправить (Shift-Enter — перенос строки), Up/Down — история, Tab — дополнение, Esc/Ctrl-C — стоп.",
     ]
   else
     String.join "\n" [
@@ -411,7 +411,7 @@ let help_text locale =
       "  :reset                         Reset session state, heap, and cells",
       "  :help                          Show this help text",
       "",
-      "Keys: Enter submits (Shift-Enter inserts newline), Up/Down walks history, Tab completes, Ctrl-C stops.",
+      "Keys: Enter submits (Shift-Enter inserts newline), Up/Down walks history, Tab completes, Esc/Ctrl-C stops.",
     ]
 
 history_prev : Model -> Model

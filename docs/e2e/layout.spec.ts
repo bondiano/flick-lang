@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { scanAccessibility } from "./a11y.ts";
 
 for (const locale of ["en", "ru"]) {
   test(`documentation centers a readable column within the main pane (${locale})`, async ({ page }) => {
@@ -141,3 +142,79 @@ test("table of contents highlights the section being read across scroll, clicks,
   expect(nested).toBe("#types");
   await expect(currentMobile).toHaveAttribute("href", "#types");
 });
+
+for (const [locale, readyWord] of [
+  ["", "Ready"],
+  ["ru/", "Готов"],
+] as const) {
+  test(`the web REPL avoids horizontal scroll at 360px and desktop width, wraps long values, and keeps the input visible with an on-screen keyboard (${locale || "en"})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto(`/flick-lang/${locale}repl/`);
+    await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 60_000 });
+    await expect(page.locator("#fr-cm .cm-content")).toBeVisible();
+
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await scanAccessibility(page), `360px ${locale || "en"} a11y`).toEqual([]);
+
+    for (const selector of [
+      "#fr-stop-btn",
+      "#fr-reset-btn",
+      "#fr-share-btn",
+      "#fr-peer-toggle",
+      "#fr-cm",
+      "#fr-run-btn",
+    ]) {
+      const box = await page.locator(selector).boundingBox();
+      expect(box, `${selector} visible at 360px`).not.toBeNull();
+      if (box !== null) {
+        expect(box.x, `${selector} left >= 0`).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `${selector} right <= 360`).toBeLessThanOrEqual(360.5);
+      }
+    }
+
+    // Long unspaced values and wide diagnostics wrap or scroll internally without horizontal page overflow.
+    const editor = page.locator("#fr-cm .cm-content");
+    await editor.click();
+    await page.keyboard.insertText(`"${"abcdefghij".repeat(24)}"`);
+    await page.keyboard.press("Enter");
+
+    const valueCell = page.locator(".fr-cell").nth(0);
+    await expect(valueCell.locator(".fr-value-code")).toContainText("abcdefghij", { timeout: 20_000 });
+    const cellBox = await valueCell.boundingBox();
+    const valueBox = await valueCell.locator(".fr-value-code").boundingBox();
+    if (cellBox === null || valueBox === null) throw new Error("missing value cell");
+    expect(cellBox.x).toBeGreaterThanOrEqual(0);
+    expect(cellBox.x + cellBox.width).toBeLessThanOrEqual(360.5);
+    expect(valueBox.height, "240-char value wraps across multiple lines at 360px").toBeGreaterThan(40);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= 360)).toBe(true);
+
+    await page.keyboard.insertText(`1 + "${"z".repeat(80)}"`);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".fr-cell").nth(1)).toContainText("FLICK-T003", { timeout: 20_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= 360)).toBe(true);
+
+    // Shrinking viewport height when an on-screen keyboard opens keeps the input editor visible.
+    await page.setViewportSize({ width: 360, height: 300 });
+    await editor.click();
+    const header = await page.locator(".site-frame-header").boundingBox();
+    const promptRow = await page.locator(".fr-prompt-row").boundingBox();
+    const cmBox = await page.locator("#fr-cm").boundingBox();
+    const runBox = await page.locator("#fr-run-btn").boundingBox();
+    if (header === null || promptRow === null || cmBox === null || runBox === null) {
+      throw new Error("missing prompt geometry at 360x300");
+    }
+    expect(promptRow.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+    expect(promptRow.y + promptRow.height).toBeLessThanOrEqual(300.5);
+    expect(cmBox.height).toBeGreaterThanOrEqual(32);
+    expect(runBox.x + runBox.width).toBeLessThanOrEqual(360.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= 360)).toBe(true);
+
+    // Desktop width (1440x900) stays full-bleed with zero horizontal overflow and zero a11y violations.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= 1440)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= 900)).toBe(true);
+    expect(await scanAccessibility(page), `1440px ${locale || "en"} a11y`).toEqual([]);
+  });
+}
