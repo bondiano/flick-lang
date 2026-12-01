@@ -154,3 +154,81 @@ fn the_level_sets_the_severity() {
     assert_eq!(count(ShortFunctions::Warn), [Severity::Warning]);
     assert!(count(ShortFunctions::Off).is_empty());
 }
+
+#[test]
+fn a_private_or_local_declaration_takes_its_shorter_form() {
+    let module = |body: &str| {
+        format!("module App.Main exposing (main)\n\n{body}main : Unit -> Int\nlet main () = 0\n")
+    };
+    let fix = |body: &str| {
+        let source = module(body);
+        let mut sources = SourceMap::default();
+        let mut project = library(&mut sources);
+        project.config.thresholds = Thresholds {
+            short_functions: ShortFunctions::Require,
+            ..Thresholds::default()
+        };
+        let diagnostics = check(
+            &host(&source),
+            &mut sources,
+            Some(&project),
+            &[PathBuf::from("/p/src/App/Main.fl")],
+        );
+        let mut edits: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == codes::T097)
+            .flat_map(|d| d.fixes.iter().flat_map(|f| &f.edits))
+            .collect();
+        edits.sort_by_key(|e| e.span.start);
+        let mut out = source.clone();
+        for edit in edits.iter().rev() {
+            out.replace_range(
+                edit.span.start as usize..edit.span.end as usize,
+                &edit.replacement,
+            );
+        }
+        (source, out)
+    };
+    for (written, want) in [
+        (
+            "/// One more.\ninc : Int -> Int\nlet inc x = x + 1\n\n",
+            "/// One more.\ninc : Int -> Int\nlet inc = (+ 1)\n\n",
+        ),
+        (
+            "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
+            "sub : Int -> Int -> Int\nlet sub = (_2 - _1)\n\n",
+        ),
+        (
+            "outer : Int -> Int\nlet outer n =\n  let twice x = x * 2\n  twice n\n\n",
+            "outer : Int -> Int\nlet outer n =\n  let twice = (* 2)\n  twice n\n\n",
+        ),
+    ] {
+        let (source, out) = fix(written);
+        assert_eq!(out, module(want), "{source}");
+    }
+    for kept in [
+        "rec_inc : Int -> Int\nlet rec rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
+        "typed : Int -> Int\nlet typed x : Int = x + 1\n\n",
+        "pair : (Int, Int) -> Int\nlet pair (a, b) = a + b\n\n",
+    ] {
+        let (source, out) = fix(kept);
+        assert_eq!(out, source);
+    }
+    // an exposed declaration keeps its parameters
+    let public = "module App.Main exposing (inc)\n\ninc : Int -> Int\nlet inc x = x + 1\n";
+    let reports = {
+        let mut sources = SourceMap::default();
+        let mut project = library(&mut sources);
+        project.config.thresholds = Thresholds {
+            short_functions: ShortFunctions::Require,
+            ..Thresholds::default()
+        };
+        check(
+            &host(public),
+            &mut sources,
+            Some(&project),
+            &[PathBuf::from("/p/src/App/Main.fl")],
+        )
+    };
+    assert!(reports.iter().all(|d| d.code != codes::T097), "{reports:?}");
+}

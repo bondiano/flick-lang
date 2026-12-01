@@ -57,33 +57,100 @@ fn owns_holes(kind: K) -> bool {
 
 impl Checker<'_> {
     pub(super) fn canonical_lints(&mut self, node: &Node) {
-        let level = self.options.thresholds.short_functions;
-        if level == ShortFunctions::Off {
+        if self.options.thresholds.short_functions == ShortFunctions::Off {
             return;
         }
         // the `fun` and the parentheses around it go together
-        let (whole, function) = match node.kind {
-            K::ParenExpr => match node.nodes().next().filter(|f| f.kind == K::FunExpr) {
-                Some(f) => (node, self.lambda_function(f)),
-                None => return,
-            },
-            K::Block => match single(node).filter(|f| f.kind == K::FunExpr) {
-                Some(f) => (f, self.lambda_function(f)),
-                None => return,
-            },
-            K::SectionExpr => (node, self.section_function(node)),
-            _ => return,
+        match node.kind {
+            K::ParenExpr => {
+                if let Some(f) = node.nodes().next().filter(|f| f.kind == K::FunExpr) {
+                    self.shorten(node, self.lambda_function(f), None);
+                }
+            }
+            K::Block => {
+                if let Some(f) = single(node).filter(|f| f.kind == K::FunExpr) {
+                    self.shorten(f, self.lambda_function(f), None);
+                }
+                for decl in node.nodes().filter(|n| n.kind == K::LetDecl) {
+                    self.shorten_declaration(decl, false);
+                }
+            }
+            K::SourceFile => {
+                for decl in node.nodes().filter(|n| n.kind == K::LetDecl) {
+                    self.shorten_declaration(decl, true);
+                }
+            }
+            K::SectionExpr => self.shorten(node, self.section_function(node), None),
+            _ => {}
+        }
+    }
+
+    /// `let f x = x + 1` as `let f = (+ 1)`: a private or local declaration
+    /// with plain parameters, keeping its name, signature and documentation.
+    fn shorten_declaration(&mut self, decl: &Node, top: bool) {
+        let Some(params) = decl.nodes().find(|n| n.kind == K::Params) else {
+            return;
         };
+        // a result annotation, `rec`, a contract or an attribute is written
+        // on the parameters, and a public declaration keeps its own
+        let written_form = decl.has_token(K::Colon)
+            || decl.has_token(K::RecKw)
+            || decl
+                .nodes()
+                .any(|n| matches!(n.kind, K::Contract | K::Attribute));
+        let name = decl.nodes().next().map_or("", |n| self.source_of(n).trim());
+        if written_form || (top && self.exposes(name)) {
+            return;
+        }
+        let Some(body) = decl.nodes().find(|n| n.kind == K::Block) else {
+            return;
+        };
+        let params: Vec<&Node> = params.nodes().collect();
+        let function = single(body).and_then(|b| self.function_of(&params, b));
+        let (start, _) = params.first().map_or((0, 0), |p| p.range());
+        let (_, end) = body.range();
+        self.shorten(decl, function, Some((start, end)));
+    }
+
+    /// Whether the module's `exposing` names `name`, or exposes everything.
+    fn exposes(&self, name: &str) -> bool {
+        let Some(root) = self.root else { return true };
+        root.nodes()
+            .filter(|n| n.kind == K::ModuleHeader)
+            .flat_map(|h| h.nodes().filter(|n| n.kind == K::Exposing))
+            .any(|exposing| {
+                exposing.has_token(K::DotDot)
+                    || exposing
+                        .nodes()
+                        .any(|item| self.source_of(item).trim() == name)
+            })
+    }
+
+    /// Reports `function`, written as `whole`, when a shorter form spells it.
+    /// `declaration` is the range of a declaration's parameters and body,
+    /// which the form replaces after an `=`.
+    fn shorten(
+        &mut self,
+        whole: &Node,
+        function: Option<Function>,
+        declaration: Option<(u32, u32)>,
+    ) {
         let Some(function) = function else { return };
         if whole.tokens().iter().any(|t| t.kind.is_comment()) {
             return;
         }
-        let written = self.source_of(whole).trim().to_owned();
+        let (start, end) = declaration.unwrap_or_else(|| whole.range());
+        let written = self.text[start as usize..end as usize].trim().to_owned();
         let before = (tokens(&written), function.family);
-        let Some((replacement, after)) = self
+        let Some((form, after)) = self
             .shorter_forms(&function)
             .into_iter()
             .map(|(text, family)| {
+                let text = if declaration.is_some() {
+                    format!("= {text}")
+                } else {
+                    text
+                };
                 let cost = (tokens(&text), family);
                 (text, cost)
             })
@@ -94,16 +161,21 @@ impl Checker<'_> {
         if after >= before {
             return;
         }
-        let severity = if level == ShortFunctions::Require {
+        let severity = if self.options.thresholds.short_functions == ShortFunctions::Require {
             Severity::Error
         } else {
             Severity::Warning
         };
-        let message = format!("`{written}` is shorter as `{replacement}`, the same function");
-        let edit = self.replace(whole, &replacement);
+        let shown = if declaration.is_some() {
+            self.source_of(whole).trim()
+        } else {
+            &written
+        };
+        let message = format!("`{shown}` is shorter with `{form}`, the same function");
+        let edit = self.edit(start, end, &form);
         let diagnostic = Diagnostic::new(codes::T097, severity, message)
             .with_span(self.span(whole))
-            .with_safe_fix(|| (format!("write `{replacement}`"), vec![edit]));
+            .with_safe_fix(|| (format!("write `{form}`"), vec![edit]));
         self.diagnostic(diagnostic);
     }
 
@@ -115,6 +187,12 @@ impl Checker<'_> {
         }
         let params: Vec<&Node> = fun.nodes().filter(|n| n.kind != K::Block).collect();
         let body = fun.nodes().find(|n| n.kind == K::Block).and_then(single)?;
+        self.function_of(&params, body)
+    }
+
+    /// The function of `params`, each a plain name not bound again, and
+    /// `body`.
+    fn function_of<'n>(&self, params: &[&Node], body: &'n Node) -> Option<Function<'n>> {
         let names: Vec<&str> = params
             .iter()
             .map(|p| (p.kind == K::VarPat).then(|| self.source_of(p).trim()))
