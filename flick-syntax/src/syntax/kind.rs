@@ -205,6 +205,9 @@ syntax_kinds! {
         /// Postfix `?`: the value of an `Option` or a `Result`, or an early exit.
         Question,
         Underscore,
+        /// `_1`, `_2`, …: a numbered placeholder of an expression section.
+        /// Exact `_` plus ASCII digits is never a name.
+        Placeholder,
         /// A character that starts no token.
         Unknown,
         Eof,
@@ -329,6 +332,8 @@ syntax_kinds! {
         TodoExpr,
         /// `_`: an expression hole capturing one argument of an application.
         HoleExpr,
+        /// `_1`: a numbered placeholder, a parameter of its expression section.
+        PlaceholderExpr,
         ParenExpr,
         TupleExpr,
         UnitExpr,
@@ -512,6 +517,7 @@ pub fn describe(kind: SyntaxKind) -> &'static str {
     match kind {
         K::Label => "a label",
         K::Ident => "a name",
+        K::Placeholder => "a numbered placeholder",
         K::Con => "a capitalized name",
         K::Number | K::BigInt => "a number",
         K::String => "a string",

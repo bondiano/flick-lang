@@ -14,7 +14,7 @@ mod proof_search;
 pub mod protocol;
 mod registration;
 mod requests;
-mod snapshot;
+pub(crate) mod snapshot;
 mod stdio;
 mod worker;
 

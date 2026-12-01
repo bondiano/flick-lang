@@ -15,6 +15,7 @@ pub(crate) mod inputs;
 mod inspect;
 mod libraries;
 mod manifest;
+mod migrate;
 mod out_dir;
 mod pack;
 pub(crate) mod plugins;
@@ -41,6 +42,7 @@ pub use inspect::{doc, inspect, inspect_batch};
 #[cfg(feature = "wasm-backends")]
 pub use inspect::{interface_of, projection_of};
 pub use libraries::add_library;
+pub use migrate::MigrateCommand;
 pub use pack::pack;
 pub use plugins::plugins;
 pub use prove::proof_paths;
