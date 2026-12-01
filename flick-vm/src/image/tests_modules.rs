@@ -1,13 +1,11 @@
 //! Unit tests for host-resource rejection, per-module interface linking, and module unloading.
 
 use std::collections::BTreeMap;
-use std::{env, fs, process};
 
 use flick_core::iface::{self, Decl, Entity, Export, Interface, Namespace};
 use flick_core::ir::Lit;
 use flick_core::ir::memory::{
-    Block, CodeId, Exit, Function, Global, HostServiceIntrinsic, Instruction, Intrinsic, Name,
-    Operation, Program,
+    Block, CodeId, Exit, Function, Global, Instruction, Name, Operation, Program,
 };
 use flick_core::types::Type;
 
@@ -126,8 +124,13 @@ fn saving_host_resources_fails_with_exact_global_and_field_or_index_path() {
     assert_eq!(s.shutdown(), Ok(()));
 }
 
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[test]
 fn saving_live_os_file_handle_fails_with_exact_global_and_field_path() {
+    use std::{env, fs, process};
+
+    use flick_core::ir::memory::{HostServiceIntrinsic, Intrinsic};
+
     let tmp = env::temp_dir().join(format!("flick_vm_image_host_res_{}.txt", process::id()));
     fs::write(&tmp, "hi").expect("write temp file");
     let mut live = VmSession::with_host_mode(HostMode::LiveOs);

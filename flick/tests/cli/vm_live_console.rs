@@ -24,7 +24,8 @@ let main () =
     );
 
     for (label, extra_args) in [
-        ("tier1-default", &[][..]),
+        ("default", &[][..]),
+        ("tier2-explicit", &["--vm-tier", "2"][..]),
         ("tier1-explicit", &["--vm-tier", "1"][..]),
         ("tier0", &["--vm-tier", "0"][..]),
     ] {

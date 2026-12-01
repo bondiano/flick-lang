@@ -12,9 +12,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["native-host", "record-shapes"]
+default = ["native-host", "record-shapes", "native-regions"]
 native-host = []
 record-shapes = []
+native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime"]
 
 [[example]]
 name = "record_shapes_bench"
@@ -31,6 +32,11 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = "0.10.9"
 unicode-normalization = "0.1.26"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasm-encoder = { version = "=0.262.0", default-features = false, optional = true }
+wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"], optional = true }
+wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
 
 [dev-dependencies]
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std"] }

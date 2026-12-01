@@ -12,8 +12,7 @@ use crate::stdlib::primitives::IsaacRng;
 use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 use crate::tier0::causes::StepFailure;
 use crate::tier0::{
-    CauseToken, Data, Error, Heap, HostMode, LanguageExit, ObjectId, Value,
-    program as tier0_program,
+    CauseToken, Error, Heap, HostMode, LanguageExit, ObjectId, Value, program as tier0_program,
 };
 
 use super::machine_coords::{CachedCellState, CoordState, DeferredState};
@@ -32,6 +31,7 @@ use super::machine_scopes::{ClosingScopeState, OwnerState};
 pub(super) use super::machine_state::{
     End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
 };
+use super::machine_tier2::Tier2Runtime;
 use super::machine_unwind::Discard;
 use super::opcode::{Instr, Prepared};
 use super::profile::Instrumentation;
@@ -128,6 +128,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
+    pub(super) tier2: Option<Tier2Runtime<'p>>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -243,54 +244,12 @@ impl<'p, 'h> Machine<'p, 'h> {
             runtime_fibers_started: 0,
             external_interrupt: None,
             instrumentation: None,
+            tier2: None,
         }
     }
 }
 
 impl Machine<'_, '_> {
-    pub(super) fn start_entry(&mut self) -> Result<(), Error> {
-        let start = if matches!(
-            self.main_stage,
-            MainStage::Root { .. } | MainStage::RootValue { .. }
-        ) {
-            self.image.root.expect("rooted image has root global")
-        } else {
-            self.image.entry
-        };
-        self.start_global_top(start)
-    }
-
-    pub(super) fn start_global_top(&mut self, id: usize) -> Result<(), Error> {
-        match &self.globals[id] {
-            GlobalState::Ready(reg) => {
-                let dup = match reg {
-                    RegVal::StaticClosure(code) => RegVal::StaticClosure(*code),
-                    RegVal::Value(val) => {
-                        self.heap.admit_ordinary(val)?;
-                        let rep = val.representation();
-                        RegVal::Value(self.heap.dup(&rep)?)
-                    }
-                };
-                self.top = Some(dup);
-                Ok(())
-            }
-            GlobalState::Initializing => {
-                Err(Error::GlobalCycle(self.image.global_names[id].clone()))
-            }
-            GlobalState::Empty => {
-                self.globals[id] = GlobalState::Initializing;
-                self.push_call(
-                    self.image.globals[id],
-                    [],
-                    End::Global {
-                        id,
-                        dst: usize::MAX,
-                    },
-                )
-            }
-        }
-    }
-
     pub(super) fn run(&mut self) -> Result<LanguageExit, Error> {
         self.run_loop::<false>()
     }
@@ -421,6 +380,9 @@ impl Machine<'_, '_> {
                 if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
                     inst.on_dispatch(&self.frames, instr);
                 }
+                if let Some(t2) = self.tier2.as_mut() {
+                    t2.counters.instructions_dispatched += 1;
+                }
                 if let Err(error) = self.step_at(code, pc, instr) {
                     match StepFailure::classify(error) {
                         StepFailure::Language(spec) => {
@@ -438,53 +400,6 @@ impl Machine<'_, '_> {
                 }
             }
         }
-    }
-
-    pub(super) fn advance_main(&mut self) -> Result<(), Error> {
-        if let MainStage::Root { main } = self.main_stage {
-            self.install_root()?;
-            self.main_stage = MainStage::Function;
-            return self.start_global_top(main);
-        }
-        if let MainStage::RootValue { main } = self.main_stage {
-            self.install_root()?;
-            self.main_stage = MainStage::Done;
-            return self.start_global_top(main);
-        }
-        let stage = self.main_stage;
-        self.main_stage = if stage == MainStage::Function {
-            MainStage::Task
-        } else {
-            MainStage::Done
-        };
-        let callable = match (self.top.as_ref(), stage) {
-            (Some(RegVal::StaticClosure(_)), MainStage::Function) => true,
-            (Some(RegVal::Value(Value::Object(tok))), MainStage::Function) => {
-                matches!(self.heap.object(tok.id)?.data, Data::Closure { .. })
-            }
-            (Some(RegVal::Value(Value::Object(tok))), MainStage::Task) => matches!(
-                self.heap.object(tok.id)?.data,
-                Data::Task { .. }
-                    | Data::MaskedTask { .. }
-                    | Data::CachedRunTask { .. }
-                    | Data::CachedInvalidateTask { .. }
-                    | Data::ExitTask(_)
-            ),
-            _ => false,
-        };
-        if callable {
-            if self.fuel == 0 {
-                return Err(Error::OutOfFuel);
-            }
-            self.fuel -= 1;
-            let callee = self.top.take().expect("main callable");
-            if stage == MainStage::Function {
-                self.apply_reg(callee, RegVal::Value(Value::Unit), End::Top, false)?;
-            } else {
-                self.await_task_reg(callee, End::Top)?;
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn restore_evidence(&mut self) {

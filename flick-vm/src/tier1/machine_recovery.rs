@@ -15,6 +15,9 @@ impl Machine<'_, '_> {
         code: usize,
         args: &[usize],
     ) -> Result<(), Error> {
+        if self.try_run_tier2_loop(dst, id, code, args)? {
+            return Ok(());
+        }
         let mut call_args = Vec::with_capacity(args.len());
         for &slot in args {
             call_args.push(self.take_reg(slot)?);

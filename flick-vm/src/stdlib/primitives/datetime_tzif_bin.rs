@@ -380,7 +380,7 @@ fn parse_uint(s: &str) -> Option<(i32, &str)> {
     Some((s[..end].parse().ok()?, &s[end..]))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-host", not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

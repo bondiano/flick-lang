@@ -26,6 +26,7 @@ mod machine_coords;
 mod machine_coords_done;
 mod machine_deferred;
 mod machine_dict;
+mod machine_entry;
 mod machine_fibers;
 mod machine_fibers_wake;
 mod machine_generators;
@@ -47,6 +48,7 @@ mod machine_scope_close;
 mod machine_scopes;
 mod machine_state;
 mod machine_step_control;
+mod machine_tier2;
 mod machine_unwind;
 mod machine_unwind_ends;
 pub(crate) mod opcode;
@@ -459,6 +461,11 @@ fn execute_prepared(
         stderr: machine.stderr,
     }
 }
+
+pub(crate) use machine_tier2::execute_prepared_tier2;
+pub(crate) use test_runner::{
+    execute_prepared_tests_tier2, execute_prepared_tests_with_options_tier2,
+};
 
 fn success_only(heap: &mut Heap, report: ExecutionReport) -> Result<Executed, Error> {
     match report.outcome {

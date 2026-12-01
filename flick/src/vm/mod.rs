@@ -1,4 +1,4 @@
-//! Built-in in-process VM target (`--target vm`) on `flick_vm::{tier0, tier1}`.
+//! Built-in in-process VM target (`--target vm`) on `flick_vm::{tier0, tier1, tier2}`.
 
 #[cfg(feature = "vm")]
 mod build;
@@ -7,7 +7,11 @@ pub(crate) mod lower;
 #[cfg(feature = "vm")]
 mod run;
 #[cfg(feature = "vm")]
+mod run_image;
+#[cfg(feature = "vm")]
 mod test;
+#[cfg(feature = "vm")]
+mod test_report;
 
 #[cfg(feature = "vm")]
 use std::collections::BTreeMap;
@@ -40,15 +44,33 @@ pub(crate) enum VmTier {
     Tier0,
     /// Register bytecode tier-1 executor (`flick_vm::tier1`).
     Tier1,
+    /// Cranelift-compiled native-loop tier-2 executor (`flick_vm::tier2`).
+    Tier2,
 }
 
 #[cfg(any(test, feature = "vm"))]
 impl VmTier {
+    const VALID: [&str; 6] = ["0", "tier0", "1", "tier1", "2", "tier2"];
+
     fn parse(raw: &str) -> Option<Self> {
         match raw {
             "0" | "tier0" => Some(Self::Tier0),
             "1" | "tier1" => Some(Self::Tier1),
+            "2" | "tier2" => Some(Self::Tier2),
             _ => None,
+        }
+    }
+
+    /// Default tier for native runs and tests: tier 2 when `native-regions` is
+    /// enabled, falling back cleanly to tier 1 otherwise.
+    pub(crate) const fn default_tier() -> Self {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        {
+            Self::Tier2
+        }
+        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        {
+            Self::Tier1
         }
     }
 }
@@ -90,12 +112,11 @@ pub(crate) fn resolve_tier(
                             codes::P058,
                             format!(
                                 "invalid value `{text}` for option `tier` of `flick/vm`; \
-                                 expected one of: `0`, `tier0`, `1`, `tier1`"
+                                 expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
                             ),
                             entry.value_span,
                         );
-                        if let Some(closest) = suggest::closest(text, ["0", "tier0", "1", "tier1"])
-                        {
+                        if let Some(closest) = suggest::closest(text, VmTier::VALID) {
                             diag = diag
                                 .did_you_mean(entry.value_span, || Some(format!("\"{closest}\"")));
                         }
@@ -106,7 +127,7 @@ pub(crate) fn resolve_tier(
                     diagnostics.push(Diagnostic::error(
                         codes::P058,
                         "option `tier` of `flick/vm` expects a string \
-                         (`\"0\"`, `\"tier0\"`, `\"1\"`, or `\"tier1\"`)",
+                         (`\"0\"`, `\"tier0\"`, `\"1\"`, `\"tier1\"`, `\"2\"`, or `\"tier2\"`)",
                         entry.value_span,
                     ));
                 }
@@ -124,10 +145,10 @@ pub(crate) fn resolve_tier(
                     Severity::Error,
                     format!(
                         "invalid VM tier `{raw}` for `--vm-tier`; \
-                         expected one of: `0`, `tier0`, `1`, `tier1`"
+                         expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
                     ),
                 );
-                if let Some(closest) = suggest::closest(raw, ["0", "tier0", "1", "tier1"]) {
+                if let Some(closest) = suggest::closest(raw, VmTier::VALID) {
                     diag = diag
                         .with_fix(|| (format!("did you mean `--vm-tier {closest}`?"), Vec::new()));
                 }
@@ -141,7 +162,9 @@ pub(crate) fn resolve_tier(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    Ok(cli_parsed.or(toml_tier).unwrap_or(VmTier::Tier1))
+    Ok(cli_parsed
+        .or(toml_tier)
+        .unwrap_or_else(VmTier::default_tier))
 }
 
 /// Builds the compiler `TargetOverride` for the `vm` target.
@@ -221,7 +244,23 @@ pub(crate) fn disabled_diagnostic() -> Diagnostic {
 
 /// Status lines reported by `flick doctor --target vm`.
 pub(crate) fn doctor_lines() -> Vec<(Option<bool>, String, String)> {
-    #[cfg(feature = "vm")]
+    #[cfg(all(
+        feature = "vm",
+        feature = "native-regions",
+        not(target_arch = "wasm32")
+    ))]
+    {
+        vec![(
+            Some(true),
+            "backend".to_owned(),
+            "flick/vm (in-process, tier 2 default with Cranelift native loops; tier 1 and tier 0 oracle available)"
+                .to_owned(),
+        )]
+    }
+    #[cfg(all(
+        feature = "vm",
+        not(all(feature = "native-regions", not(target_arch = "wasm32")))
+    ))]
     {
         vec![(
             Some(true),
@@ -291,11 +330,12 @@ mod tests {
 
     #[test]
     fn resolve_tier_accepts_default_and_tier0_and_rejects_invalid() {
-        assert_eq!(resolve_tier(None, None), Ok(VmTier::Tier1));
+        let default = VmTier::default_tier();
+        assert_eq!(resolve_tier(None, None), Ok(default));
         let proj_default = project_from(
             "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n",
         );
-        assert_eq!(resolve_tier(None, Some(&proj_default)), Ok(VmTier::Tier1));
+        assert_eq!(resolve_tier(None, Some(&proj_default)), Ok(default));
 
         let proj = project_from(
             "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
@@ -306,6 +346,8 @@ mod tests {
         assert_eq!(resolve_tier(Some("tier0"), None), Ok(VmTier::Tier0));
         assert_eq!(resolve_tier(Some("1"), Some(&proj)), Ok(VmTier::Tier1));
         assert_eq!(resolve_tier(Some("tier1"), None), Ok(VmTier::Tier1));
+        assert_eq!(resolve_tier(Some("2"), Some(&proj)), Ok(VmTier::Tier2));
+        assert_eq!(resolve_tier(Some("tier2"), None), Ok(VmTier::Tier2));
 
         let proj_t1 = project_from(
             "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
@@ -313,12 +355,20 @@ mod tests {
         );
         assert_eq!(resolve_tier(None, Some(&proj_t1)), Ok(VmTier::Tier1));
         assert_eq!(resolve_tier(Some("0"), Some(&proj_t1)), Ok(VmTier::Tier0));
+        assert_eq!(resolve_tier(Some("2"), Some(&proj_t1)), Ok(VmTier::Tier2));
+
+        let proj_t2 = project_from(
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"vm\"\n\
+             [target.vm]\ntier = \"tier2\"\n",
+        );
+        assert_eq!(resolve_tier(None, Some(&proj_t2)), Ok(VmTier::Tier2));
+        assert_eq!(resolve_tier(Some("1"), Some(&proj_t2)), Ok(VmTier::Tier1));
 
         let bad_cli = resolve_tier(Some("tier9"), None).expect_err("bad cli tier");
         assert_eq!(bad_cli[0].code, codes::P058);
 
         let bad_toml = project_from(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[target.vm]\ntier = \"2\"\n",
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[target.vm]\ntier = \"3\"\n",
         );
         let errs = resolve_tier(None, Some(&bad_toml)).expect_err("bad toml tier");
         assert_eq!(errs[0].code, codes::P058);

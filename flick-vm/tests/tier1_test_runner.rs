@@ -600,6 +600,7 @@ let tests = [
     }
 }
 
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[test]
 fn live_sleep_respects_test_timeout_promptly_on_both_tiers() {
     use std::time::{Duration, Instant};

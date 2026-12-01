@@ -78,6 +78,7 @@ pub mod vm_live_console;
 pub mod vm_live_timers;
 pub mod vm_std_cli;
 pub mod vm_test_runner;
+pub mod vm_tier2;
 pub mod wasm_demo;
 pub mod workflows;
 pub mod workspace;

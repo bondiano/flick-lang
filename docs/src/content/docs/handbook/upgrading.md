@@ -74,6 +74,7 @@ change needs.
 | [`flick-vm` `native-host` feature gate and `wasm32` runtime](#flick-vm-native-host-feature-gate-and-wasm32-runtime) | no | — |
 | [Live VM hot swap and atomic typed state migrations](#live-vm-hot-swap-and-atomic-typed-state-migrations) | no | — |
 | [VM Tier 1 is the default for `--target vm`](#vm-tier-1-is-the-default-for---target-vm) | no | — |
+| [VM Tier 2 compiles integer loops through Cranelift](#vm-tier-2-compiles-integer-loops-through-cranelift) | no | — |
 | [Plugin protocol `0.6.0`: extensible `@attributes`](#plugin-protocol-060-extensible-attributes) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044`, `FLICK-S014` |
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 
@@ -1048,3 +1049,11 @@ depended on leaving astral leading characters unchanged.
 ## REPL type-directed search (`:search`)
 
 `flick repl` adds `:search [--all] <type|name>` for searching exported values across std, project modules, dependencies, and earlier REPL phrases without evaluating anything. Queries are parsed as Flick types with free variables generalized, matching after instantiating candidate type variables, permuting function arguments, and comparing class constraints, effect rows, and capture/region qualifiers by subsumption; results rank exact before instantiation before permutation before extra constraints, cap at 20 unless `--all` is given, and fall back to fuzzy name search for identifier queries. Existing Flick sources require no edits.
+
+## VM Tier 2 compiles integer loops through Cranelift
+
+`flick-vm` adds `flick_vm::tier2` behind the `native-regions` Cargo feature (enabled by default on native hosts and excluded on `wasm32-unknown-unknown`):
+
+- Eligible pure 32-bit integer `while` loops over `let mut` variables and `Ref` cells compile once per prepared program through `wasmtime` and Cranelift as `wasmparser`-validated core WebAssembly with zero `unsafe`, preserving cell identity, writing updated cells back on exit, and peeling/unrolling periods for positive countdowns with literal divisors `2..=8`.
+- Overflow, division by zero (`0`), `Int.min_value / -1` (`Int.min_value`), and `Int.min_value % -1` (`0`) follow the backend numeric policy without host traps; any non-`i32` input, cell alias, invalid cell, active scheduler/deadline state, trap, or mid-loop fuel boundary bails out cleanly to tier 1 with the loop's original unmodified inputs.
+- `flick run --target vm` and `flick test --target vm` default to tier 2 (`--vm-tier 2` / `tier2`, or `[target.vm] tier = "2"`) on native builds with `native-regions` enabled and fall back to tier 1 when `native-regions` is disabled; `--vm-tier 1` and `--vm-tier 0` remain selectable (`flick repl` continues to default to tier 0). Existing Flick sources require no edits.

@@ -1,4 +1,6 @@
 //! Regression tests for live host monotonic timer scheduling on VM Tiers 0 and 1 (#1219).
+
+#![cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 //!
 //! Covers:
 //! 1. Idle scheduler sleeping on the live monotonic clock (`HostMode::LiveOs`),
