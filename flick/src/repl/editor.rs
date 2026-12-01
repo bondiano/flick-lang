@@ -252,13 +252,25 @@ where
         dispatch_terminal_input(engine, line, state, stdout, stderr, interrupt)?
     };
     let _ = editor.sync_history();
+    Ok(apply_dispatch_outcome(editor, snapshot, outcome))
+}
+
+fn apply_dispatch_outcome(
+    editor: &mut Reedline,
+    snapshot: &EditorSnapshot,
+    outcome: DispatchOutcome,
+) -> bool {
     match outcome {
-        DispatchOutcome::Continue => Ok(true),
-        DispatchOutcome::Quit => Ok(false),
+        DispatchOutcome::Continue => true,
+        DispatchOutcome::Quit => false,
+        DispatchOutcome::EditInput(source) => {
+            editor.run_edit_commands(&[EditCommand::InsertString(source)]);
+            true
+        }
         DispatchOutcome::SwitchEditMode(mode) => {
             let prev = mem::replace(editor, Reedline::create());
             *editor = prev.with_edit_mode(Box::new(build_edit_mode(mode, Arc::clone(snapshot))));
-            Ok(true)
+            true
         }
     }
 }

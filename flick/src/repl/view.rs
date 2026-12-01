@@ -66,6 +66,16 @@ pub enum ViewProfile {
     Release,
 }
 
+impl ViewProfile {
+    pub(super) const fn resolve_release(self, default_release: bool) -> bool {
+        match self {
+            Self::Session => default_release,
+            Self::Debug => false,
+            Self::Release => true,
+        }
+    }
+}
+
 /// Pipeline stage for `:ir`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum IrStage {
@@ -157,11 +167,7 @@ pub(crate) fn render_code_view(
     default_release: bool,
     color: bool,
 ) -> EngineResponse {
-    let release = match options.profile {
-        ViewProfile::Session => default_release,
-        ViewProfile::Debug => false,
-        ViewProfile::Release => true,
-    };
+    let release = options.profile.resolve_release(default_release);
     match view_emit::emit(session, kind, expr, options, release, color) {
         Ok(raw) => {
             let folded = view_fold::fold(kind, &raw, options.scope);

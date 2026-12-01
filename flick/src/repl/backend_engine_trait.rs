@@ -9,6 +9,8 @@ use flick_core::types::show_signature;
 
 use super::backend_engine::BackendReplEngine;
 use super::backend_types::{exec_for_eval, exec_for_handle, exec_for_provide};
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::compare::history::{HistoryEntry, build_compare_plan, find_missing_let_bang_binders};
 use super::config::ReplayEffectsPolicy;
@@ -214,6 +216,20 @@ impl ReplEngine for BackendReplEngine {
             expr,
             options,
             false,
+            self.print_options.color,
+        )
+    }
+
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        BytecodeView::compile(
+            &mut self.session_lock(),
+            phrase,
+            options,
             self.print_options.color,
         )
     }

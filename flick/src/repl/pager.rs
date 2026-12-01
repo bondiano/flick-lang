@@ -227,6 +227,7 @@ fn push_span<'a>(spans: &mut Vec<Span<'a>>, text: &'a str, style: Style) {
     }
 }
 
+#[cfg(feature = "vm")]
 pub(super) fn plain_text(text: &str) -> String {
     text.lines()
         .map(|line| {

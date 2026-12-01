@@ -25,6 +25,7 @@ Finding names and documentation
 
 Inspecting and debugging code
   :bc [flags] <phrase>   Browse VM bytecode (:bytecode)
+                         a expands session code, Enter follows a link, e edits
   :ir [flags] <phrase>   Show portable IR (use --opt for optimized IR)
   :js [flags] <phrase>   Show emitted JavaScript
   :go [flags] <phrase>   Show emitted Go

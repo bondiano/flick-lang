@@ -7,7 +7,6 @@ use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::diagnostics::Diagnostic;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
     HandlerStyle, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
@@ -16,6 +15,7 @@ use flick_core::repl::{
 use flick_core::types::show_signature;
 use flick_vm::session::{EvalOutcome, HandlerKind, VmSession};
 
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::compare::history::CompareHistory;
 use super::config::{RedefMode, ReplayEffectsPolicy};
@@ -78,10 +78,6 @@ impl VmReplEngine {
     #[cfg(test)]
     pub(super) fn vm_session_mut(&mut self) -> &mut VmSession {
         &mut self.vm
-    }
-
-    fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
-        vm_errors::render_diagnostics(&self.session, diagnostics, self.print_options.color)
     }
 }
 
@@ -432,6 +428,14 @@ impl ReplEngine for VmReplEngine {
             false,
             self.print_options.color,
         )
+    }
+
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        BytecodeView::compile(&mut self.session, phrase, options, self.print_options.color)
     }
 
     fn prepare_fix(&self) -> FixPreview {

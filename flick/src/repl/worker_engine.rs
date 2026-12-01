@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseKind};
 
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -188,6 +190,22 @@ where
                 options,
                 reply,
             }
+        })
+    }
+
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        self.call_query(|reply| WorkerRequest::InspectBytecode {
+            phrase: phrase.to_owned(),
+            options,
+            reply,
+        })
+        .unwrap_or_else(|| {
+            Err("could not reach the REPL worker for bytecode inspection".to_owned())
         })
     }
 
