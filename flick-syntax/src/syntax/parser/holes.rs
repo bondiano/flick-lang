@@ -33,25 +33,36 @@ pub(super) fn argument(p: &mut Parser, has_hole: &mut bool) -> Option<Done> {
 }
 
 /// Reports `_` in an expression position where an application argument cannot
-/// start (`FLICK-S018`).
-pub(super) fn unexpected(p: &mut Parser) -> K {
+/// start and no section owns it (`FLICK-S018`).
+fn unexpected(p: &mut Parser) -> K {
     let span = p.here_span();
     p.error_at(
         codes::S018,
         span,
-        "`_` is only allowed as a direct argument of an application".into(),
+        "`_` is only allowed as a direct argument of an application or inside an expression section such as `(_ + 1)`".into(),
     );
     p.bump();
     K::Error
 }
 
-/// Parses a numbered placeholder `_1`. No expression section owns one yet,
-/// so each is reported (`FLICK-S022`).
+/// Parses `_` where an application argument cannot start: a hole of the
+/// enclosing section, or else `FLICK-S018`.
+pub(super) fn anonymous(p: &mut Parser) -> K {
+    if super::sections::claim(p) {
+        p.bump();
+        return K::HoleExpr;
+    }
+    unexpected(p)
+}
+
+/// Parses a numbered placeholder `_1`, a parameter of the enclosing section;
+/// without one it is reported (`FLICK-S022`).
 pub(super) fn placeholder(p: &mut Parser) -> K {
     let span = p.here_span();
     let text = p.text_of(p.raw());
+    let owned = super::sections::claim(p);
     // a malformed index already has its lexer error (`FLICK-S020`)
-    if placeholder_index(text).is_some() {
+    if !owned && placeholder_index(text).is_some() {
         p.error_at(
             codes::S022,
             span,

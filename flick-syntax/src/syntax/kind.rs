@@ -337,6 +337,9 @@ syntax_kinds! {
         /// `(+)`, `(+ 10)` or `(10 +)`: an operator as a function, or with one
         /// operand given.
         OperatorSection,
+        /// `(_.price * 0.9)`, `(_2 - _1)` or `(_, 0)`: parentheses or a tuple
+        /// owning the holes of their expression, a function of them.
+        SectionExpr,
         ParenExpr,
         TupleExpr,
         UnitExpr,
