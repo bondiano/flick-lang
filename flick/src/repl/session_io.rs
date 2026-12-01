@@ -416,7 +416,9 @@ where
                 .map(|r| &mut **r as &mut dyn BufRead);
             match dispatch_input(engine, entry, reader, state, stdout, stderr, interrupt)? {
                 DispatchOutcome::Quit => return Ok(DispatchOutcome::Quit),
-                DispatchOutcome::Continue | DispatchOutcome::SwitchEditMode(_) => loaded += 1,
+                DispatchOutcome::Continue
+                | DispatchOutcome::SwitchEditMode(_)
+                | DispatchOutcome::EditInput(_) => loaded += 1,
             }
         }
         writeln!(stdout, "loaded {loaded} phrase(s) from {}", path.display())?;
@@ -459,7 +461,9 @@ where
             .map(|r| &mut **r as &mut dyn BufRead);
         match dispatch_input(engine, entry, reader, state, stdout, stderr, interrupt)? {
             DispatchOutcome::Quit => return Ok(DispatchOutcome::Quit),
-            DispatchOutcome::Continue | DispatchOutcome::SwitchEditMode(_) => loaded += 1,
+            DispatchOutcome::Continue
+            | DispatchOutcome::SwitchEditMode(_)
+            | DispatchOutcome::EditInput(_) => loaded += 1,
         }
     }
     writeln!(stdout, "loaded {loaded} phrase(s) from {}", path.display())?;

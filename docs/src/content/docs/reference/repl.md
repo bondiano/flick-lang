@@ -209,8 +209,9 @@ List.map : (a -> b)^c -> List a -> List b
   - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
     with `--opt`).
   - `:bc [--all] [--debug|--release] <phrase>` (alias `:bytecode`) opens the
-    bytecode pager. Use Left and Right for long instructions. Piped input and
-    `--eval` print the disassembly directly.
+    tier-1 bytecode inspector. It shows the phrase signature, functions,
+    instructions, and references. Piped input and `--eval` print the
+    disassembly directly.
 - **Cross-backend comparison (`:compare`)**:
   - `:compare [--backends <names>] [--pure] <expr>` compiles session
     declarations across selected or available `vm`, `live`, and `replay`
@@ -224,8 +225,21 @@ List.map : (a -> b)^c -> List a -> List b
 ## Terminal inspector and debugger
 
 `:tui` opens tabs for session phrases, visible symbols, bytecode, and jobs.
-The bytecode tab shows the last `:bc` view when available. `:debug <expr>`
-or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
+In the Bytecode tab, press Enter to open the last `:bc` report or inspect the
+latest session phrase. The bytecode inspector works the same way from either
+entry point.
+
+- `Tab` switches between the function list and the instructions. Use the
+  arrows to move and Enter to follow a reference. A reference into folded
+  session code opens All automatically. Backspace returns to the previous
+  location.
+- `a` switches between Phrase and All, `r` rebuilds with the other optimization
+  profile, and `t` switches between the inspector and raw disassembly.
+- `p` opens the image pools, `m` opens metrics, and `/` searches functions.
+  `e` returns the `:bc` command to the REPL editor so you can change and
+  submit it. `q` or Esc returns to the previous screen.
+
+`:debug <expr>` or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
 and registers. The debugger can read live session bindings. Its result
 appears in the inspector and leaves the REPL's `it` binding untouched.
 Debugging expressions requires the VM backend. Awaiting `Eff` tasks stays

@@ -1,14 +1,20 @@
 //! Non-evaluating REPL commands and their terminal presentation.
 
 use std::io::{self, Write};
+use std::sync::atomic::Ordering;
 
 use crossterm::terminal::size;
 use flick_core::repl::SearchLimit;
 
+#[cfg(feature = "vm")]
+use super::bytecode;
+use super::dispatch::finish_response;
 use super::engine::{EngineResponse, ReplEngine};
 use super::pager;
+#[cfg(feature = "vm")]
+use super::terminal;
 use super::view::{CodeViewKind, parse_view_args};
-use super::{DispatchState, InterruptHandle};
+use super::{DispatchOutcome, DispatchState, InterruptHandle, tui};
 
 pub(super) fn inspect_command(
     engine: &mut impl ReplEngine,
@@ -90,6 +96,77 @@ fn overflows_screen(text: &str) -> bool {
     size().is_ok_and(|(_, height)| text.lines().count() > usize::from(height.saturating_sub(2)))
 }
 
+pub(super) fn open_inspector(
+    engine: &mut impl ReplEngine,
+    phrase: &str,
+    state: &mut DispatchState,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome> {
+    stdout.flush()?;
+    interrupt.store(false, Ordering::Release);
+    let result = tui::run(engine, phrase, state, interrupt);
+    interrupt.store(false, Ordering::Release);
+    match result {
+        Ok(edit) => Ok(edit.map_or(DispatchOutcome::Continue, DispatchOutcome::EditInput)),
+        Err(message) => finish_response(
+            EngineResponse::Error {
+                stdout: String::new(),
+                message,
+            },
+            None,
+            state,
+            stdout,
+            stderr,
+        ),
+    }
+}
+
+#[cfg(feature = "vm")]
+pub(super) fn browse_bytecode(
+    engine: &mut impl ReplEngine,
+    args: &str,
+    state: &mut DispatchState,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome> {
+    let result = parse_view_args(CodeViewKind::Bytecode, args)
+        .and_then(|(phrase, options)| engine.inspect_bytecode(phrase, options));
+    let mut view = match result {
+        Ok(view) => view,
+        Err(message) => {
+            return finish_response(
+                EngineResponse::Error {
+                    stdout: String::new(),
+                    message,
+                },
+                None,
+                state,
+                stdout,
+                stderr,
+            );
+        }
+    };
+
+    stdout.flush()?;
+    let edit = terminal::with_terminal(|screen| {
+        bytecode::browse_on_screen(screen, engine, &mut view, state.color, interrupt)
+    });
+    let outcome = match edit {
+        Ok(edit) => edit.map_or(DispatchOutcome::Continue, DispatchOutcome::EditInput),
+        Err(error) => {
+            writeln!(stderr, "could not open bytecode inspector: {error}")?;
+            writeln!(stdout, "{}", view.raw_text(view.options.scope))?;
+            stdout.flush()?;
+            DispatchOutcome::Continue
+        }
+    };
+    state.last_bytecode = Some(view);
+    Ok(outcome)
+}
+
 pub(super) fn page_inspection(
     response: &EngineResponse,
     cmd: &str,
@@ -109,10 +186,6 @@ pub(super) fn page_inspection(
         return Ok(false);
     }
     let title = match cmd {
-        ":bc" | ":bytecode" => {
-            state.last_bytecode = Some(pager::plain_text(text));
-            "VM bytecode"
-        }
         ":ls" if overflows_screen(text) => "Names in scope",
         ":doc" if overflows_screen(text) => "Documentation",
         _ => return Ok(false),

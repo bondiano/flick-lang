@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
 
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -82,6 +84,12 @@ pub(super) enum WorkerRequest {
         expr: String,
         options: CodeViewOptions,
         reply: Sender<Result<EngineResponse, String>>,
+    },
+    #[cfg(feature = "vm")]
+    InspectBytecode {
+        phrase: String,
+        options: CodeViewOptions,
+        reply: Sender<Result<Result<BytecodeView, String>, String>>,
     },
     MeasureTime {
         args: String,
@@ -237,6 +245,16 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::PrepareFix { reply } => {
                 if send_guarded(&reply, || engine.prepare_fix()) {
+                    return;
+                }
+            }
+            #[cfg(feature = "vm")]
+            WorkerRequest::InspectBytecode {
+                phrase,
+                options,
+                reply,
+            } => {
+                if send_guarded(&reply, || engine.inspect_bytecode(&phrase, options)) {
                     return;
                 }
             }
@@ -482,6 +500,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.load_image(&path))),
         ),
+        #[cfg(feature = "vm")]
+        WorkerRequest::InspectBytecode { .. } => return false,
         WorkerRequest::SetPrintOptions(_)
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)

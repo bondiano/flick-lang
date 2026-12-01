@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::config;
-use super::dispatch_inspect::{display_page, inspect_command, page_inspection};
+#[cfg(feature = "vm")]
+use super::dispatch_inspect::browse_bytecode;
+use super::dispatch_inspect::{display_page, inspect_command, open_inspector, page_inspection};
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
@@ -164,17 +166,7 @@ where
                 writeln!(stderr, "`{cmd}` requires a local interactive terminal")?;
                 return Ok(record_error(state));
             }
-            stdout.flush()?;
-            interrupt.store(false, Ordering::Release);
-            let result = super::tui::run(
-                engine,
-                rest,
-                state.color,
-                interrupt,
-                state.last_bytecode.as_deref(),
-            );
-            interrupt.store(false, Ordering::Release);
-            finish_response(result, None, state, stdout, stderr)
+            open_inspector(engine, rest, state, stdout, stderr, interrupt)
         }
         ":save" | ":stash" | ":load" | ":edit" | ":image" => {
             session_io::dispatch_session_io_command(
@@ -193,6 +185,10 @@ where
             Ok(DispatchOutcome::Continue)
         }
         ":set" => dispatch_set_command(engine, rest, state, stdout, stderr),
+        #[cfg(feature = "vm")]
+        ":bc" | ":bytecode" if screen => {
+            browse_bytecode(engine, rest, state, stdout, stderr, interrupt)
+        }
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
         | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => {
             let outcome = inspect_command(engine, cmd, rest);

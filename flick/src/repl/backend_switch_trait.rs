@@ -9,6 +9,8 @@ use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseK
 
 use super::backend_catalog::{discover_backends, format_backend_table};
 use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::{CompareConfig, ComparePlan, run_compare};
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -77,6 +79,15 @@ impl ReplEngine for SwitchingReplEngine {
         options: CodeViewOptions,
     ) -> EngineResponse {
         self.active_mut().code_view(kind, expr, options)
+    }
+
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        self.active_mut().inspect_bytecode(phrase, options)
     }
 
     fn prepare_fix(&self) -> FixPreview {

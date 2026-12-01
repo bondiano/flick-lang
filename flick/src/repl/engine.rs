@@ -12,6 +12,8 @@ use std::time::Duration;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit};
 
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::recovery::CommittedPhrase;
@@ -188,6 +190,16 @@ pub trait ReplEngine {
                 kind.command()
             ),
         }
+    }
+
+    /// Compiles a read-only structured bytecode view for the terminal.
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        _phrase: &str,
+        _options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        Err("bytecode inspection is unavailable on this REPL engine".to_owned())
     }
 
     /// Computes a safe-fix preview for the most recent failed phrase (`:fix` / `:fix!`).
