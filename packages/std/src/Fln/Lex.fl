@@ -1,7 +1,7 @@
 /// Lexing, string-escaping, and formatting primitives for `Fln`.
 module Fln.Lex exposing (..)
 
-import Bytes
+import Fln.Lex.Text as LexText
 
 /// A source span in UTF-16 code-unit offsets and 1-based line/column positions.
 type alias Span = {
@@ -21,6 +21,7 @@ type alias Cursor = {
   col : Int
 }
 
+/// Starts at UTF-16 offset zero with the supplied initial line and column.
 make_cursor : String -> Int -> Int -> Cursor
 let make_cursor text line col = {
   src = text
@@ -30,6 +31,7 @@ let make_cursor text line col = {
   col = col
 }
 
+/// Slices the cursor's source between absolute UTF-16 offsets. The end offset is exclusive.
 slice_cursor : Int -> Int -> Cursor -> String
 let slice_cursor start end_pos c = String.slice start end_pos c.src
 
@@ -63,6 +65,7 @@ let rev_to_list count rev =
   let (out, _) = build count rev
   out
 
+/// Tests the reversed list from its head and stops at the first match.
 any_rev : (a -> Bool) -> RevList a -> Bool
 let rec any_rev p xs =
   match xs with
@@ -70,15 +73,19 @@ let rec any_rev p xs =
   | RCons h t -> if p h then true else any_rev p t
 
 // Pure O(N) list helpers using kernel primitives so `Fln` runs fast on every target.
+/// Applies a function in list order and preserves that order in the result.
 map_list : (a -> b) -> List a -> List b
 let map_list f xs = List.map f xs
 
+/// Returns whether an element in the dense list satisfies the predicate.
 any_list : (a -> Bool) -> List a -> Bool
 let any_list p xs = List.any p xs
 
+/// Returns the first element in list order that satisfies the predicate, or `None`.
 find_list : (a -> Bool) -> List a -> Option a
 let find_list p xs = List.find p xs
 
+/// Maps a fallible function over the list in order. Stops at the first error.
 map_result : (a -> Result e b) -> List a -> Result e (List b)
 let map_result f xs =
   let n = List.length xs
@@ -95,6 +102,7 @@ let map_result f xs =
       | None -> Ok (rev_to_list i acc)
   go 0 RNil
 
+/// Builds a half-open source span from two cursor positions in the same source.
 make_span : Cursor -> Cursor -> Span
 let make_span a b = {
   start = a.pos
@@ -105,6 +113,7 @@ let make_span a b = {
   end_column = b.col
 }
 
+/// Returns a lexical error located at the first cursor, with a span through the second cursor.
 err_span : Cursor -> Cursor -> String -> Result LexError a
 let err_span a b msg =
   Err {
@@ -115,18 +124,23 @@ let err_span a b msg =
     span = make_span a b
   }
 
+/// Returns a lexical error with a zero-width span at the cursor.
 err_at : Cursor -> String -> Result LexError a
 let err_at c msg = err_span c c msg
 
+/// Reads the current UTF-16 code unit. Returns `-1` at end of input.
 peek : Cursor -> Int
 let peek c =
   if c.pos >= c.len then -1 else Option.with_default (-1) (String.char_code_at c.pos c.src)
 
+/// Reads a UTF-16 code unit relative to the cursor. Returns `-1` outside the source.
 peek_at : Int -> Cursor -> Int
 let peek_at delta c =
   let i = c.pos + delta
   if i < 0 || i >= c.len then -1 else Option.with_default (-1) (String.char_code_at i c.src)
 
+/// Advances one UTF-16 code unit and updates the line and column on LF. A cursor at EOF stays in
+/// place.
 bump : Cursor -> Cursor
 let bump c =
   let ch = peek c
@@ -137,92 +151,51 @@ let bump c =
   else
     ({ src = c.src; len = c.len; pos = c.pos + 1; line = c.line; col = c.col + 1 })
 
+/// Advances a cursor by up to `n` UTF-16 code units, stopping at EOF. Nonpositive counts leave it
+/// in place.
 bump_n : Int -> Cursor -> Cursor
 let rec bump_n n c = if n <= 0 then c else bump_n (n - 1) (bump c)
 
+/// Tests whether a code unit is an ASCII capital letter.
 is_upper : Int -> Bool
-let is_upper ch = ch >= 65 && ch <= 90
+let is_upper = LexText.is_upper
 
+/// Tests whether a code unit is an ASCII lowercase letter.
 is_lower : Int -> Bool
-let is_lower ch = ch >= 97 && ch <= 122
+let is_lower = LexText.is_lower
 
+/// Tests whether a code unit is an ASCII decimal digit.
 is_digit : Int -> Bool
-let is_digit ch = ch >= 48 && ch <= 57
+let is_digit = LexText.is_digit
 
+/// Tests whether an ASCII letter or underscore can begin an FLN identifier.
 is_ident_start : Int -> Bool
-let is_ident_start ch = is_upper ch || is_lower ch || ch == 95
+let is_ident_start = LexText.is_ident_start
 
+/// Tests whether an ASCII letter, underscore, or digit can continue an FLN identifier.
 is_ident_cont : Int -> Bool
-let is_ident_cont ch = is_ident_start ch || is_digit ch
+let is_ident_cont = LexText.is_ident_cont
 
+/// Converts an ASCII hexadecimal digit to its value. Returns `-1` for other code units.
 hex_val : Int -> Int
-let hex_val ch =
-  if ch >= 48 && ch <= 57 then
-    ch - 48
-  else if ch >= 65 && ch <= 70 then
-    ch - 55
-  else if ch >= 97 && ch <= 102 then
-    ch - 87
-  else
-    -1
+let hex_val = LexText.hex_val
 
+/// Contains the words that FLN rejects as record field names, including the bare underscore.
 reserved_keywords : List String
-let reserved_keywords = [
-  "_",
-  "as",
-  "assert",
-  "await",
-  "break",
-  "class",
-  "continue",
-  "deriving",
-  "do",
-  "else",
-  "error",
-  "exposing",
-  "false",
-  "for",
-  "forall",
-  "foreign",
-  "from",
-  "fun",
-  "if",
-  "ignore",
-  "import",
-  "in",
-  "instance",
-  "kind",
-  "lazy",
-  "let",
-  "match",
-  "module",
-  "mut",
-  "none",
-  "not",
-  "opaque",
-  "provide",
-  "rec",
-  "scope",
-  "service",
-  "task",
-  "then",
-  "true",
-  "try",
-  "type",
-  "when",
-  "where",
-  "with",
-  "yield",
-]
+let reserved_keywords = LexText.reserved_keywords
 
+/// Checks the FLN reserved-word list for an exact, case-sensitive match.
 is_reserved_keyword : String -> Bool
 let is_reserved_keyword w = any_list (fun k -> k == w) reserved_keywords
 
+/// Advances to LF or EOF and leaves the line feed for the caller to consume.
 skip_line_comment : Cursor -> Cursor
 let rec skip_line_comment c =
   let ch = peek c
   if ch < 0 || ch == 10 then c else skip_line_comment (bump c)
 
+/// Skips a nested block comment from just after its opener. Returns the cursor after the matching
+/// close, or an error on EOF or excessive nesting.
 skip_block_comment : Int -> Cursor -> Int -> Cursor -> Result LexError Cursor
 let rec skip_block_comment max_depth opened depth c =
   if depth > max_depth then
@@ -239,6 +212,8 @@ let rec skip_block_comment max_depth opened depth c =
     else
       skip_block_comment max_depth opened depth (bump c)
 
+/// Skips spaces, line endings, and comments. Returns the next cursor and whether it crossed a line
+/// break. Tabs outside comments are errors.
 skip_trivia_with : Int -> Cursor -> Result LexError (Cursor, Bool)
 let skip_trivia_with max_depth start =
   go : Cursor -> Bool -> Result LexError (Cursor, Bool)
@@ -262,27 +237,17 @@ let skip_trivia_with max_depth start =
       Ok (c, saw_nl)
   go start false
 
+/// Skips trivia with a block-comment depth limit of 200 and reports whether it crossed a line
+/// break.
 skip_trivia : Cursor -> Result LexError (Cursor, Bool)
 let skip_trivia start = skip_trivia_with 200 start
 
+/// Encodes one Unicode scalar as a string. Returns `None` for surrogates and out-of-range values.
 encode_codepoint : Int -> Option String
-let encode_codepoint cp =
-  if cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) then
-    None
-  else
-    let bytes =
-      if cp < 128 then
-        [cp]
-      else if cp < 2048 then
-        [192 + cp / 64, 128 + cp % 64]
-      else if cp < 65536 then
-        [224 + cp / 4096, 128 + (cp / 64) % 64, 128 + cp % 64]
-      else
-        [240 + cp / 262144, 128 + (cp / 4096) % 64, 128 + (cp / 64) % 64, 128 + cp % 64]
-    match Bytes.from_list bytes with
-    | Ok packed -> Bytes.decode_utf8 packed
-    | Err _ -> None
+let encode_codepoint = LexText.encode_codepoint
 
+/// Reads the braces and one to six hexadecimal digits after a Unicode escape marker. Returns the
+/// scalar and the cursor after the closing brace.
 parse_unicode_escape : Cursor -> Cursor -> Result LexError (String, Cursor)
 let parse_unicode_escape esc_start c =
   if peek c != 123 then
@@ -309,6 +274,8 @@ let parse_unicode_escape esc_start c =
           read_hex (bump cur) (count + 1) (acc * 16 + d)
     read_hex c1 0 0
 
+/// Decodes a string escape from its leading backslash. Returns the decoded text and the next
+/// cursor, or a lexical error.
 parse_escape : Cursor -> Result LexError (String, Cursor)
 let parse_escape slash =
   let c1 = bump slash
@@ -333,6 +300,8 @@ let parse_escape slash =
     let next = bump c1
     err_span slash next ("invalid escape sequence `\\" ++ slice_cursor c1.pos next.pos c1 ++ "`")
 
+/// Reads and decodes a quoted string from its opening quote. Raw line breaks and missing closing
+/// quotes are errors.
 parse_quoted_string : Cursor -> Result LexError (Span, String, Cursor)
 let parse_quoted_string opened =
   let c0 = bump opened
@@ -356,6 +325,8 @@ let parse_quoted_string opened =
       go (bump c) seg_start count parts
   go c0 c0.pos 0 RNil
 
+/// Decodes escapes in a string body with no delimiters. Error positions use the supplied origin for
+/// lines and columns, and offsets start at the body.
 decode_escapes_in : Cursor -> String -> Result LexError String
 let decode_escapes_in origin text =
   let sub = make_cursor text origin.line origin.col
@@ -374,70 +345,21 @@ let decode_escapes_in origin text =
       go (bump c) seg_start count parts
   go sub 0 0 RNil
 
+/// Splits on LF and CRLF, preserving empty lines, including a trailing empty line.
 split_lines_lf : String -> List String
-let split_lines_lf text =
-  let n = String.length text
-  go : Int -> Int -> List String -> List String
-  let rec go i start acc =
-    if i >= n then
-      List.reverse ([String.slice start n text] ++ acc)
-    else
-      let ch = Option.with_default (-1) (String.char_code_at i text)
-      if ch == 13 && i + 1 < n && String.char_code_at (i + 1) text == Some 10 then
-        go (i + 2) (i + 2) ([String.slice start i text] ++ acc)
-      else if ch == 10 then
-        go (i + 1) (i + 1) ([String.slice start i text] ++ acc)
-      else
-        go (i + 1) start acc
-  go 0 0 []
+let split_lines_lf = LexText.split_lines_lf
 
+/// Counts leading ASCII spaces. The count stops at a tab or any other character.
 count_leading_spaces : String -> Int
-let count_leading_spaces s =
-  let n = String.length s
-  go : Int -> Int
-  let rec go i = if i < n && String.char_code_at i s == Some 32 then go (i + 1) else i
-  go 0
+let count_leading_spaces = LexText.count_leading_spaces
 
+/// Removes an opening line break and shared space indentation. A whitespace-only closing line
+/// contributes its indentation and is omitted from the result.
 dedent_multiline : String -> String
-let dedent_multiline raw =
-  let n = String.length raw
-  let trimmed_lead =
-    if n >= 2 && String.char_code_at 0 raw == Some 13 && String.char_code_at 1 raw == Some 10 then
-      String.slice 2 n raw
-    else if n >= 1 && String.char_code_at 0 raw == Some 10 then
-      String.slice 1 n raw
-    else
-      raw
-  let lines = split_lines_lf trimmed_lead
-  let count = List.length lines
-  let last_line = Option.with_default "" (List.get (count - 1) lines)
-  let last_spaces = count_leading_spaces last_line
-  let closing_only_spaces = count > 1 && last_spaces == String.length last_line
-  let body_lines = if closing_only_spaces then List.take (count - 1) lines else lines
-  min_of : Int -> List String -> Int
-  let rec min_of cur xs =
-    match xs with
-    | [] -> cur
-    | [line, ...rest] ->
-      let ln = String.length line
-      let sp = count_leading_spaces line
-      if ln == 0 || sp == ln then
-        min_of cur rest
-      else
-        min_of (if cur < 0 || sp < cur then sp else cur) rest
-  let base_min = if closing_only_spaces then last_spaces else -1
-  let indent =
-    let m = min_of base_min body_lines
-    if m < 0 then 0 else m
-  let stripped =
-    map_list
-      (fun line ->
-        let ln = String.length line
-        if ln <= indent then "" else String.slice indent ln line
-      )
-      body_lines
-  String.join "\n" stripped
+let dedent_multiline = LexText.dedent_multiline
 
+/// Reads a triple-quoted string, removes its common indentation, and decodes escapes. Returns its
+/// source span and the cursor after the closing quotes.
 parse_multiline_string : Cursor -> Result LexError (Span, String, Cursor)
 let parse_multiline_string opened =
   let c0 = bump_n 3 opened
@@ -463,6 +385,8 @@ let parse_multiline_string opened =
       scan (bump c)
   scan c0
 
+/// Reads a raw string with the given delimiter hash count. Returns the literal body, complete span,
+/// and cursor just after the closing delimiter.
 parse_raw_string : Cursor -> Int -> Result LexError (Span, String, Cursor)
 let parse_raw_string opened hashes =
   let c0 = bump_n (hashes + 2) opened
@@ -481,6 +405,8 @@ let parse_raw_string opened hashes =
       scan (bump c)
   scan c0
 
+/// Returns the number of hash marks in a raw-string opener at the cursor, or `None` if no opener is
+/// present.
 raw_string_hashes : Cursor -> Option Int
 let raw_string_hashes c =
   if peek c != 114 then
@@ -492,6 +418,7 @@ let raw_string_hashes c =
       if ch == 35 then go (k + 1) else if ch == 34 then Some k else None
     go 0
 
+/// Removes ASCII underscores, as needed before parsing a numeric literal.
 strip_underscores : String -> String
 let strip_underscores s =
   let n = String.length s
@@ -508,6 +435,8 @@ let strip_underscores s =
       go (i + 1) seg count parts
   go 0 0 0 RNil
 
+/// Reads contiguous FLN identifier characters and returns the text and the next cursor. The caller
+/// checks whether the starting character is allowed.
 scan_ident : Cursor -> (String, Cursor)
 let scan_ident start =
   go : Cursor -> Cursor
@@ -515,6 +444,8 @@ let scan_ident start =
   let end_c = go start
   (slice_cursor start.pos end_c.pos start, end_c)
 
+/// Reads a dot-separated chain of capitalized names and returns the module path, constructor name,
+/// and next cursor.
 scan_con_path : Cursor -> Result LexError (List String, String, Cursor)
 let scan_con_path start =
   go : Cursor -> List String -> Result LexError (List String, String, Cursor)
@@ -529,6 +460,7 @@ let scan_con_path start =
         Ok (List.reverse rev_segs, seg, c1)
   go start []
 
+/// Looks for an identifier followed by trivia and a single equals sign without consuming input.
 is_field_assign_ahead : Cursor -> Bool
 let is_field_assign_ahead c =
   if not (is_ident_start (peek c)) then
@@ -539,6 +471,8 @@ let is_field_assign_ahead c =
     | Ok (c2, _) -> peek c2 == 61 && peek_at 1 c2 != 61
     | Err _ -> false
 
+/// Checks whether the next token can begin an unparenthesized constructor argument. A field
+/// assignment ends argument scanning.
 can_start_con_arg : Cursor -> Bool
 let can_start_con_arg c =
   let ch = peek c
@@ -554,16 +488,16 @@ let can_start_con_arg c =
   else
     false
 
+/// Returns the lowercase hexadecimal digit for a value from 0 through 15.
 hex_digit : Int -> String
-let hex_digit d = String.slice d (d + 1) "0123456789abcdef"
+let hex_digit = LexText.hex_digit
 
+/// Formats one or two hexadecimal digits as an FLN Unicode escape. The input must be a code unit
+/// from 0 through 255.
 hex_escape : Int -> String
-let hex_escape cp =
-  if cp < 16 then
-    "\\u{" ++ hex_digit cp ++ "}"
-  else
-    "\\u{" ++ hex_digit (cp / 16) ++ hex_digit (cp % 16) ++ "}"
+let hex_escape = LexText.hex_escape
 
+/// Quotes text as an FLN string literal and escapes control characters, quotes, and backslashes.
 escape_string : String -> String
 let escape_string s =
   let n = String.length s
@@ -602,26 +536,15 @@ let escape_string s =
       | None -> go (i + 1) seg count parts
   go 0 0 0 RNil
 
+/// Checks numeric text for a decimal point or exponent marker.
 has_dot_or_exp : String -> Bool
-let has_dot_or_exp s =
-  let n = String.length s
-  go : Int -> Bool
-  let rec go i =
-    if i >= n then
-      false
-    else
-      let ch = Option.with_default 0 (String.char_code_at i s)
-      if ch == 46 || ch == 101 || ch == 69 then true else go (i + 1)
-  go 0
+let has_dot_or_exp = LexText.has_dot_or_exp
 
+/// Builds a string of `n` ASCII spaces. Nonpositive counts produce an empty string.
 spaces : Int -> String
-let spaces n =
-  go : Int -> List String -> String
-  let rec go k acc = if k <= 0 then String.join "" acc else go (k - 1) ([" "] ++ acc)
-  go n []
+let spaces = LexText.spaces
 
+/// Qualifies a constructor name with its dot-separated module path. An empty path produces the bare
+/// name.
 format_con_name : List String -> String -> String
-let format_con_name path name =
-  match path with
-  | [] -> name
-  | _ -> String.join "." path ++ "." ++ name
+let format_con_name = LexText.format_con_name

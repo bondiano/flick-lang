@@ -1,4 +1,4 @@
-//! Non-evaluating REPL inspection commands: `:t`, `:k`, `:i`, `:browse`, and `:doc`.
+//! Non-evaluating REPL inspection commands: `:t`, `:k`, `:i`, `:browse`, `:ls`, and `:doc`.
 
 use std::collections::BTreeSet;
 
@@ -8,13 +8,14 @@ use super::render::{Layout, Space};
 use super::value::PrintOptions;
 
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::iface::{Export, Interface};
+use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::resolve::module_syntax;
 use crate::syntax::parse;
 use crate::types::{Form, Kind, Operation, Type, TypeDef, builtins, infer_type_kind};
 
 mod doc_and_format;
 mod info;
+mod list;
 
 use doc_and_format::{format_doc_body, phrase_number_of};
 
@@ -248,12 +249,21 @@ impl Session {
                     .map(|(iface, _)| iface)
             })
             .or_else(|| builtins().iter().find(|i| i.module == module))
+            .or_else(|| {
+                let (parent, child) = module.rsplit_once('.')?;
+                self.find_module_interface(parent)?.modules.get(child)
+            })
     }
 
     pub(super) fn resolve_module_name(&self, name: &str) -> String {
+        let (head, rest) = name.split_once('.').unwrap_or((name, ""));
         for (module, alias) in &self.scope.modules {
-            if alias.as_deref() == Some(name) {
-                return module.clone();
+            if alias.as_deref() == Some(head) {
+                return if rest.is_empty() {
+                    module.clone()
+                } else {
+                    format!("{module}.{rest}")
+                };
             }
         }
         name.to_owned()
@@ -264,9 +274,9 @@ impl Session {
             return self.resolve_qualified(query, qualifier, member);
         }
 
-        // Unqualified lookup: session scope first (values and constructors/types),
-        // then Prelude.
+        // Unqualified lookup follows the checker's explicit and implicit imports.
         let mut entries = Vec::new();
+        let mut occupied = BTreeSet::new();
         for space in [Space::Con, Space::Value] {
             if let Some((phrase_idx, source_mod)) = self.scope.names.get(&(space, query.to_owned()))
             {
@@ -278,6 +288,7 @@ impl Session {
                         if is_internal_binding(&export.entity.name) {
                             continue;
                         }
+                        occupied.insert(space);
                         entries.push(ExportMatch {
                             export: export.clone(),
                             defining_module: export.entity.module.clone(),
@@ -288,35 +299,29 @@ impl Session {
                 }
             }
         }
-        if !entries.is_empty() {
-            return Some(ResolvedSymbol::Exports {
-                display_name: query.to_owned(),
-                entries,
-            });
-        }
 
-        // Fall back to Prelude unqualified exports.
-        if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
-            let found: Vec<ExportMatch> = prelude
-                .exports
-                .iter()
-                .filter(|e| e.entity.name == query)
-                .map(|export| ExportMatch {
-                    export: export.clone(),
-                    defining_module: export.entity.module.clone(),
-                    phrase_number: None,
-                    shadowed_phrases: Vec::new(),
-                })
-                .collect();
-            if !found.is_empty() {
-                return Some(ResolvedSymbol::Exports {
-                    display_name: query.to_owned(),
-                    entries: found,
-                });
+        for export in self.project_open_exports() {
+            if export.entity.name == query {
+                occupied.insert(Space::of(export.entity.namespace));
+                entries.push(export_match(export));
             }
         }
 
-        None
+        if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
+            let found = prelude
+                .exports
+                .iter()
+                .filter(|e| {
+                    e.entity.name == query && !occupied.contains(&Space::of(e.entity.namespace))
+                })
+                .map(export_match);
+            entries.extend(found);
+        }
+
+        (!entries.is_empty()).then(|| ResolvedSymbol::Exports {
+            display_name: query.to_owned(),
+            entries,
+        })
     }
 
     fn resolve_qualified(
@@ -332,12 +337,7 @@ impl Session {
                 .exports
                 .iter()
                 .filter(|e| e.entity.name == member && !is_internal_binding(&e.entity.name))
-                .map(|export| ExportMatch {
-                    export: export.clone(),
-                    defining_module: export.entity.module.clone(),
-                    phrase_number: phrase_number_of(&export.entity.module),
-                    shadowed_phrases: Vec::new(),
-                })
+                .map(export_match)
                 .collect();
             if !found.is_empty() {
                 return Some(ResolvedSymbol::Exports {
@@ -347,9 +347,22 @@ impl Session {
             }
         }
 
-        // 2. Qualifier as a service or effect (`Ask.ask`, `Host.Console.stdout_line`).
+        // 2. Qualifier as a class, service, or effect (`Show.show`, `Ask.ask`).
         if let Some(ResolvedSymbol::Exports { entries, .. }) = self.resolve_symbol(qualifier) {
             for service in entries {
+                if matches!(service.export.decl, Decl::Class)
+                    && let Some(export) = self
+                        .find_module_interface(&service.defining_module)
+                        .and_then(|i| i.find(Namespace::Value, member))
+                        .filter(|e| {
+                            e.parent.as_deref() == Some(service.export.entity.name.as_str())
+                        })
+                {
+                    return Some(ResolvedSymbol::Exports {
+                        display_name: full_query.to_owned(),
+                        entries: vec![export_match(export)],
+                    });
+                }
                 let matched_op = match &service.export.definition {
                     Some(TypeDef {
                         form:
@@ -389,5 +402,14 @@ impl Session {
             }
         }
         earlier
+    }
+}
+
+fn export_match(export: &Export) -> ExportMatch {
+    ExportMatch {
+        export: export.clone(),
+        defining_module: export.entity.module.clone(),
+        phrase_number: phrase_number_of(&export.entity.module),
+        shadowed_phrases: Vec::new(),
     }
 }

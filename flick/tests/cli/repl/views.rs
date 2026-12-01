@@ -100,3 +100,25 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
     assert!(text.contains(":ir "), "missing :ir in :help:\n{text}");
     assert!(text.contains(":bc "), "missing :bc in :help:\n{text}");
 }
+
+#[test]
+fn repl_help_and_bytecode_are_scriptable_without_a_terminal() {
+    let output = run_repl_piped_args(
+        &["--keep-going"],
+        ":?\n:bytecode 1 + 1\n:bc 1 + 1\n:debug 1 + 1\n40 + 2\n",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("requires a local interactive terminal"));
+    let text = stdout(&output);
+    for expected in [
+        "Flick REPL",
+        "Blank line + Enter",
+        ":ls ",
+        ":tui ",
+        "42 : Int",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in {text}");
+    }
+    assert_eq!(text.matches("<Repl.View.it>()").count(), 2, "{text}");
+    assert!(!text.contains('\x1b'), "{text:?}");
+}

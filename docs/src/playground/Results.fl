@@ -63,7 +63,7 @@ let problem model m diagnostic =
       if String.starts_with "FLICK-" code then
         match
           Ui.safe_url
-            ("/flick-lang/"
+            ("/"
               ++ (if m.locale == Ru then "ru/" else "")
               ++ "reference/errors/"
               ++ String.to_lower code

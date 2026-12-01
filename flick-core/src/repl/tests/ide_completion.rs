@@ -239,6 +239,14 @@ fn completes_repl_commands_and_typed_arguments() {
         "expected App.Users in `:browse App`: {browse_app:?}"
     );
 
+    let list_app = session.complete_pending(":ls App.", 7, true);
+    assert!(
+        list_app
+            .iter()
+            .any(|c| c.label == "Users" && c.kind == "module"),
+        "expected child namespace in `:ls App.`: {list_app:?}"
+    );
+
     // `:set` completes options and option values.
     let set_opts = session.complete_pending(":set ", 5, false);
     for opt in [

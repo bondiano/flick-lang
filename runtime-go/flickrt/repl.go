@@ -46,7 +46,9 @@ func RunRepl(fn func(*Fiber) Value) ReplOutcome {
 	})
 	close(done)
 	signal.Stop(signals)
-	stdout.Flush()
+	outMu.Lock()
+	flushStdout()
+	outMu.Unlock()
 
 	if cause == nil {
 		return ReplOutcome{Kind: "value", Value: val}

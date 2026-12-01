@@ -24,14 +24,7 @@ use flick_core::project::{self, Compilation};
 use flick_core::source::SourceMap;
 
 #[cfg(feature = "vm")]
-use flick_core::ir::memory::Name as MemoryName;
-#[cfg(feature = "vm")]
-use flick_core::project::TargetOverride;
-#[cfg(feature = "vm")]
-use flick_vm::tier1::{self, DisasmScope};
-
-#[cfg(feature = "vm")]
-use crate::vm::lower;
+use super::bytecode;
 
 #[cfg(feature = "wasm-backends")]
 use crate::backends::Selected;
@@ -123,37 +116,7 @@ fn emit_bytecode(
     release: bool,
     color: bool,
 ) -> Result<String, String> {
-    let vm_override = TargetOverride {
-        target: Some("vm".to_owned()),
-        target_overridden: true,
-        rt: Some(false),
-        skip_backend_check_target: true,
-        ..TargetOverride::default()
-    };
-    let checked = session
-        .check_view(expr, Some(&vm_override))
-        .map_err(|ds| render_diagnostics(session.sources(), &ds, color))?;
-    if checked.entry_names.is_empty() {
-        return Err("phrase defines no value binding to disassemble".to_owned());
-    }
-    let entries: Vec<MemoryName> = checked
-        .entry_names
-        .iter()
-        .map(|name| MemoryName::new(&checked.module, name))
-        .collect();
-    let lowered = lower::lower(&checked.compilation, &entries, release)?;
-    let entry = entries.last().expect("checked non-empty entry_names");
-    let prepared = if let Some(root) = &lowered.root {
-        tier1::prepare_rooted(&lowered.program, entry, root)
-    } else {
-        tier1::prepare(&lowered.program, entry)
-    }
-    .map_err(|err| format!("bytecode preparation error: {err}"))?;
-    let scope = match options.scope {
-        ViewScope::PhraseOnly => DisasmScope::PhraseOnly,
-        ViewScope::All => DisasmScope::All,
-    };
-    Ok(prepared.disassemble(&checked.module, scope))
+    bytecode::raw(session, expr, options.scope, release, color)
 }
 
 #[cfg(not(feature = "vm"))]

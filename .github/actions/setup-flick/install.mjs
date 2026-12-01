@@ -46,12 +46,12 @@ export const DEFAULT_REPOSITORY = "bondiano/flick-lang";
 
 /** The releases this action installs, by `process.platform` and `process.arch`. */
 const TARGETS = {
-  "darwin/x64": { target: "x86_64-apple-darwin", archive: "tar.gz", binary: "flick" },
-  "darwin/arm64": { target: "aarch64-apple-darwin", archive: "tar.gz", binary: "flick" },
-  "linux/x64": { target: "x86_64-unknown-linux-gnu", archive: "tar.gz", binary: "flick" },
-  "linux/arm64": { target: "aarch64-unknown-linux-gnu", archive: "tar.gz", binary: "flick" },
-  "win32/x64": { target: "x86_64-pc-windows-msvc", archive: "zip", binary: "flick.exe" },
-  "win32/arm64": { target: "aarch64-pc-windows-msvc", archive: "zip", binary: "flick.exe" },
+  "darwin/x64": { target: "x86_64-apple-darwin", archive: "tar.gz", binary: "flick", vmBinary: "flick-vm" },
+  "darwin/arm64": { target: "aarch64-apple-darwin", archive: "tar.gz", binary: "flick", vmBinary: "flick-vm" },
+  "linux/x64": { target: "x86_64-unknown-linux-gnu", archive: "tar.gz", binary: "flick", vmBinary: "flick-vm" },
+  "linux/arm64": { target: "aarch64-unknown-linux-gnu", archive: "tar.gz", binary: "flick", vmBinary: "flick-vm" },
+  "win32/x64": { target: "x86_64-pc-windows-msvc", archive: "zip", binary: "flick.exe", vmBinary: "flick-vm.exe" },
+  "win32/arm64": { target: "aarch64-pc-windows-msvc", archive: "zip", binary: "flick.exe", vmBinary: "flick-vm.exe" },
 };
 
 /** What this runner installs: its target triple, archive type and binary name. */
@@ -250,7 +250,7 @@ const download = async ({ fetch, base, repo, tagName, file, log }) => {
  * so nothing else an archive names, such as `../x`, is ever written; a member
  * that is not a regular file, such as a symlink, is refused.
  */
-const unpack = (bytes, file, binary) => {
+const unpack = (bytes, file, binary, vmBinary) => {
   const dir = mkdtempSync(path.join(tmpdir(), "flick-action-"));
   try {
     const archive = path.join(dir, file);
@@ -269,24 +269,44 @@ const unpack = (bytes, file, binary) => {
     }
     // an archive carries no usable mode for the runner, and a zip carries none
     chmodSync(unpacked, 0o755);
-    return { unpacked, dir };
+
+    let unpackedVm;
+    if (vmBinary !== undefined) {
+      try {
+        execFileSync("tar", [...flags, archive, "-C", dir, vmBinary], {
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch {
+        // pre-0.2 release archives contain only `flick` without `flick-vm`
+      }
+      const vmInfo = lstatSync(path.join(dir, vmBinary), { throwIfNoEntry: false });
+      if (vmInfo !== undefined) {
+        if (!vmInfo.isFile()) {
+          throw new Error(`the archive's \`${vmBinary}\` is not a regular file: nothing was installed`);
+        }
+        unpackedVm = path.join(dir, vmBinary);
+        chmodSync(unpackedVm, 0o755);
+      }
+    }
+    return { unpacked, unpackedVm, dir };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
 };
 
-/** The line `flick --version` prints, checked against the release it came from. */
-export const confirms = (binary, tagName) => {
+/** The line `<name> --version` prints, checked against the release it came from. */
+export const confirms = (binary, tagName, expectedName = "flick") => {
   const printed = execFileSync(binary, ["--version"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-  const match = /^flick (\d+\.\d+\.\d+)$/.exec(printed);
+  const escaped = expectedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^${escaped} (\\d+\\.\\d+\\.\\d+)$`).exec(printed);
   if (match === null) throw new Error(`\`${binary} --version\` printed \`${printed}\``);
   if (tagName !== "latest" && tagName !== `v${match[1]}`) {
     throw new Error(
-      `the release ${tagName} gave flick ${match[1]}: the archive is not the release's`,
+      `the release ${tagName} gave ${expectedName} ${match[1]}: the archive is not the release's`,
     );
   }
   return printed;
@@ -332,20 +352,31 @@ export const install = async ({ env = process.env, fetch = globalThis.fetch, log
     printed = confirms(binary, tagName);
   } else {
     const bytes = await download({ fetch, base, repo, tagName, file: found.file, log });
-    const { unpacked, dir } = unpack(bytes, found.file, found.binary);
+    const { unpacked, unpackedVm, dir } = unpack(bytes, found.file, found.binary, found.vmBinary);
     try {
       // a binary that does not start, or that is another release, is never
       // installed: it is run from the temporary directory first
       printed = confirms(unpacked, tagName);
+      if (unpackedVm !== undefined) {
+        confirms(unpackedVm, tagName, "flick-vm");
+      }
       mkdirSync(directory, { recursive: true });
       const staged = `${binary}.${process.pid}.part`;
+      const vmTarget = path.join(directory, found.vmBinary);
+      const stagedVm = `${vmTarget}.${process.pid}.part`;
       try {
         copyFileSync(unpacked, staged);
         chmodSync(staged, 0o755);
+        if (unpackedVm !== undefined) {
+          copyFileSync(unpackedVm, stagedVm);
+          chmodSync(stagedVm, 0o755);
+          renameSync(stagedVm, vmTarget);
+        }
         // `flick` appears whole, or not at all
         renameSync(staged, binary);
       } catch (error) {
         rmSync(staged, { force: true });
+        rmSync(stagedVm, { force: true });
         throw error;
       }
     } finally {

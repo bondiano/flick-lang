@@ -1,8 +1,7 @@
-/// User interfaces as values. A `Ui` describes elements and the handlers
-/// of their events; building one runs no handler and reads no state.
-/// `Ui.Dom.mount` renders it with React and runs each event as a task under
-/// the policy of its handler (`Action`, `Ui.Event`). Inside `ui { … }` the
-/// names of this module need no `Ui.`, and a `Component p` takes its props
+/// `Ui` describes elements and event handlers. Building it runs no handlers
+/// and reads no state. `Ui.Dom.mount` renders it with React and runs each
+/// event as a task under its handler's policy (`Action`, `Ui.Event`).
+/// Inside `ui { … }`, omit the `Ui.` prefix. A `Component p` takes props
 /// directly: `badge props` means `Ui.component badge props`.
 @when "js"
 module Ui exposing (.., SafeUrl, SanitizedHtml, safe_url, trusted_html)
@@ -14,17 +13,15 @@ import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
 
 @label component
 @lang ui_handler
-/// What handles DOM events with snapshot `s`: a task per event under a
-/// concurrency policy. Only `Ui.Event.exhaust`, `latest`, `queue` and
-/// `concurrent` and their `Action` forms make one, so no handler is
-/// fire-and-forget. A handler's task writes atoms and uses the browser's
-/// host services, which `Ui.Dom.mount` asks of its caller; it provides any
-/// other service itself and handles its own errors.
+/// A task per DOM event with snapshot `s`. Create one with
+/// `Ui.Event.exhaust`, `latest`, `queue`, `concurrent` or their `Action`
+/// forms, each with a concurrency policy. No fire-and-forget. The task writes atoms
+/// and uses the browser services required by `Ui.Dom.mount`. It supplies
+/// other services and handles errors itself.
 type Handler s
 
-/// A click, as an inert copy of the DOM event: the mouse button (0 the main
-/// one, 1 the wheel, 2 the secondary one) and whether Alt (Option), Control,
-/// Shift and Meta (Command, Windows) were held.
+/// An inert copy of a DOM click: button (0 primary, 1 wheel, 2 secondary)
+/// and held modifiers Alt (Option), Control, Shift and Meta (Command, Windows).
 type alias ClickSnapshot = { button : Int; alt : Bool; ctrl : Bool; shift : Bool; meta : Bool }
 
 /// The text of an input after an edit.
@@ -36,13 +33,12 @@ type alias InputSnapshot = {
 /// A tab of `tabs`: a label and its content.
 type Tab
 
-/// A React renderer factory bound with `foreign pure`: `mount_with` calls it
-/// for `render(node)` and `unmount()`; importing it mounts nothing.
+/// A `foreign pure` React renderer factory. `mount_with` calls it for
+/// `render(node)` and `unmount()`. Importing it mounts nothing.
 type Renderer
 
 @lang ui_component
-/// A React component of foreign code taking props `p`, bound with
-/// `foreign pure`: Flick renders it and never calls it.
+/// A `foreign pure` React component with props `p`. Flick only renders it.
 type Component p
 
 /// The props of `div`, `span` and `pre`.
@@ -58,19 +54,16 @@ type alias LinkProps = {
   href : SafeUrl
 }
 
-/// The props of `image`: a URL with a safe scheme or a relative one, the
-/// text that stands for it, and its CSS classes.
+/// The props of `image`: a safe or relative URL, alternative text and CSS classes.
 type alias ImageProps = { src : SafeUrl; alt : String; class_name : String }
 
-/// The props of `form`: what runs on a submit, by Enter or by `submit`;
-/// the page never reloads.
+/// The handler for `form` submission via Enter or `submit` without reloading.
 type alias FormProps c = { on_submit : (Handler Unit)^c }
 
 /// The props of `submit`.
 type alias SubmitProps = { disabled : Bool }
 
-/// The props of `route_link`: the state of `Atom.route`, the URLs of its
-/// type and the page the link goes to.
+/// A `route_link`'s `Atom.route` state, URL mapping and destination page.
 type alias RouteLinkProps a = { route : Atom.Writable a; url : Url a; to : a }
 
 /// The props of `tabs`.
@@ -129,13 +122,13 @@ foreign pure text from "flick:ui/react" "uiText"
 empty : Ui
 let empty = fragment []
 
+/// Groups children in order without adding an enclosing DOM element.
 fragment : List (Ui^c) -> Ui^c
 foreign pure fragment from "flick:ui/react" "uiFragment"
   retention call
 
-/// A node for each of `items`, in their order: what a computed list of
-/// children is inside `ui { … }`, where the children of an element stand one
-/// by one. Give each node a `keyed` name when the list changes.
+/// Builds one node per item in order, for computed children inside
+/// `ui { … }`. Use `keyed` for each node in a changing list.
 each : List a -> (a -> Ui^c) -> Ui^c
 let each items node = fragment (List.map node items)
 
@@ -149,30 +142,38 @@ keyed : String -> Ui^c -> Ui^c
 foreign pure keyed from "flick:ui/react" "uiKeyed"
   retention call
 
+/// A block container (`div`) with CSS classes and children.
 div : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure div from "flick:ui/react" "uiDiv"
   retention call
 
+/// An inline container (`span`) with CSS classes and children.
 span : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure span from "flick:ui/react" "uiSpan"
   retention call
 
+/// A paragraph (`p`) of inline nodes.
 paragraph : List (Ui^c) -> Ui^c
 foreign pure paragraph from "flick:ui/react" "uiParagraph"
   retention call
 
+/// A level-one heading (`h1`). Use `heading_at` for other levels.
 heading : List (Ui^c) -> Ui^c
 foreign pure heading from "flick:ui/react" "uiHeading"
   retention call
 
+/// An unordered list (`ul`). Build each child with `item`.
 list : List (Ui^c) -> Ui^c
 foreign pure list from "flick:ui/react" "uiList"
   retention call
 
+/// A list item (`li`) for use inside a list.
 item : List (Ui^c) -> Ui^c
 foreign pure item from "flick:ui/react" "uiItem"
   retention call
 
+/// A button that invokes `on_click` with a click snapshot when enabled. Use
+/// `submit` for a button that submits an enclosing form.
 button : ButtonProps c -> List (Ui^c) -> Ui^c
 foreign pure button from "flick:ui/react" "uiButton"
   retention call
@@ -192,6 +193,7 @@ pre : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure pre from "flick:ui/react" "uiPre"
   retention call
 
+/// A browser link to a safe URL. Use `route_link` for atom-backed navigation.
 link : LinkProps -> List (Ui^c) -> Ui^c
 foreign pure link from "flick:ui/react" "uiLink"
   retention call
@@ -203,14 +205,17 @@ route_link : RouteLinkProps a -> List (Ui^c) -> Ui^c
 foreign pure route_link from "flick:ui/react" "uiRouteLink"
   retention call
 
+/// A navigation landmark (`nav`) with CSS classes.
 nav : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure nav from "flick:ui/react" "uiNav"
   retention call
 
+/// A footer with CSS classes and children.
 footer : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure footer from "flick:ui/react" "uiFooter"
   retention call
 
+/// A `fieldset` grouping related controls with CSS classes.
 fieldset : ElementProps -> List (Ui^c) -> Ui^c
 foreign pure fieldset from "flick:ui/react" "uiFieldset"
   retention call
@@ -223,9 +228,12 @@ foreign pure icon from "flick:ui/react" "uiIcon"
 hr : Ui
 foreign pure hr from "flick:ui/react" "uiHr"
 
+/// An image from a safe URL, with alternative text.
 image : ImageProps -> Ui
 foreign pure image from "flick:ui/react" "uiImage"
 
+/// On submit, calls `on_submit` and cancels browser submission. Use
+/// `submit` for its submit button.
 form : FormProps c -> List (Ui^c) -> Ui^c
 foreign pure form from "flick:ui/react" "uiForm"
   retention call
@@ -249,6 +257,7 @@ panel : PanelSlots c -> Ui^c
 foreign pure panel from "flick:ui/react" "uiPanel"
   retention call
 
+/// A label and the content shown when its tab is selected.
 tab : String -> Ui^c -> Tab^c
 foreign pure tab from "flick:ui/react" "uiTab"
   retention call
@@ -258,9 +267,8 @@ tabs : TabsProps -> NonEmpty.NonEmpty (Tab^c) -> Ui^c
 foreign pure tabs from "flick:ui/react" "uiTabs"
   retention call
 
-/// A foreign component with its props, which React gets as they are.
-/// Inside `ui { … }`, `value props` inserts this operation automatically
-/// when `value` has type `Component p`; the component itself stays opaque.
+/// Passes props unchanged to an opaque React component. Inside `ui { … }`,
+/// `value props` inserts this operation when `value` is a `Component p`.
 component : Component p -> p -> Ui
 foreign pure component from "flick:ui/react" "uiComponent"
 

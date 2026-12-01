@@ -114,6 +114,9 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn skip_interrupted_handler(&mut self) -> Result<bool, Error> {
+        if self.sandbox.abort.is_some() {
+            return Ok(true);
+        }
         let Some(by) = self.interrupt_requested else {
             return Ok(false);
         };

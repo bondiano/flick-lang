@@ -120,6 +120,12 @@ fn lost_bindings_preserve_type_info_completion_and_fail_at_use_with_rerun_hint()
     );
     session.rollback_last();
 
+    let view = session.check_view("Ref.get r", None).expect("check view");
+    let lost_in_view = session
+        .check_uses_lost_binding(&view.compilation, &view.module)
+        .expect("non-committing view must detect the lost binding");
+    assert_eq!(lost_in_view.diagnostic_message(), msg);
+
     // Tainted declaration keeps `:t` intact and reports `:rerun 7` when called.
     let tainted = session
         .enter_lost_declaration(8, "let read_r () = Ref.get r", &lost)

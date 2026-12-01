@@ -236,7 +236,7 @@ func BigIntBetween(options, x Value) Value { return between(bigOrder, options, x
 func BigIntClamp(options, x Value) Value   { return clamp(bigOrder, options, x) }
 func BigIntSign(n Value) Value             { return ordering(n.(*big.Int).Sign()) }
 
-func bigintError(message string) Value { return Err(NewData(arithmeticTag, message)) }
+func bigintError(message string) Value { return Err(NewData(arithmeticTagOf(), message)) }
 
 // BigIntDivide and BigIntRemainder truncate towards zero; by zero they are
 // an error.

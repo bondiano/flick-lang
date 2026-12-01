@@ -94,9 +94,12 @@ func (d *Duration) negative() bool {
 	return d.tag == durationNegativeInfinite
 }
 
-var durationTagged = Tag("Duration.DurationError.DurationError")
+var durationTagged onFirstUse[string]
 
-func durationError(message string) Value { return Err(NewData(durationTagged, message)) }
+func durationError(message string) Value {
+	tag := durationTagged.get(func() string { return Tag("Duration.DurationError.DurationError") })
+	return Err(NewData(tag, message))
+}
 
 func nonNegative(what string, d *Duration) Value {
 	if d.negative() {
@@ -165,7 +168,23 @@ func parseNanos(text string, scale int64) *big.Int {
 	return q
 }
 
-var unitMillis = map[string]float64{"milli": 1, "second": 1000, "minute": 60000, "hour": 3600000, "day": 86400000, "week": 604800000}
+func unitMillisOf(unit string) float64 {
+	switch unit {
+	case "milli":
+		return 1
+	case "second":
+		return 1000
+	case "minute":
+		return 60000
+	case "hour":
+		return 3600000
+	case "day":
+		return 86400000
+	case "week":
+		return 604800000
+	}
+	return 0
+}
 
 // DurationFromInput reads `"Infinity"` or `"<number> <unit>"`.
 func DurationFromInput(s Value) Value {
@@ -193,7 +212,7 @@ func parseDuration(text string) (*Duration, bool) {
 		return fromNanos(parseNanos(m[1], 1000)), true
 	default:
 		n, _ := strconv.ParseFloat(m[1], 64)
-		return fromMillis(n * unitMillis[unit]), true
+		return fromMillis(n * unitMillisOf(unit)), true
 	}
 }
 
@@ -457,3 +476,21 @@ func DurationGreater(a, self Value) Value    { return greater(durationOrder, a, 
 func DurationGreaterEq(a, self Value) Value  { return greaterEq(durationOrder, a, self) }
 func DurationBetween(options, d Value) Value { return between(durationOrder, options, d) }
 func DurationClamp(options, d Value) Value   { return clamp(durationOrder, options, d) }
+
+func (d *Duration) equalScalar(other Value, _ bool) bool {
+	y, ok := other.(*Duration)
+	return ok && durationOrder(d, y) == 0
+}
+
+// String is the text of a duration, as JS `String(duration)` writes it.
+func (d *Duration) String() string {
+	switch d.tag {
+	case durationInfinite:
+		return "Infinity"
+	case durationNegativeInfinite:
+		return "-Infinity"
+	case durationNanos:
+		return d.nanos.String() + " nanos"
+	}
+	return formatNumber(d.millis) + " millis"
+}

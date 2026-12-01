@@ -153,3 +153,51 @@ let my_value = 99
         "expected did-you-mean suggestion `my_value` in stderr:\n{err_text}"
     );
 }
+
+#[test]
+fn repl_ls_and_doc_follow_session_shadowing_and_module_aliases() {
+    let out = run_repl_piped(
+        "\
+import List as L
+:paste
+/// Adds one.
+catalog_inc : Int -> Int
+let catalog_inc n = n + 1
+:end
+:doc catalog_inc
+:paste
+/// Prefixes the supplied text.
+catalog_inc : String -> String
+let catalog_inc text = \"new\" ++ text
+:end
+:doc catalog_inc
+:ls catalog_
+:ls L.map
+:doc L.map
+:quit
+",
+    );
+    let output = stdout(&out);
+    assert!(out.status.success(), "{output}\n{}", stderr(&out));
+    assert!(
+        output.contains("catalog_inc : Int -> Int\n\nAdds one."),
+        "{output}"
+    );
+    assert!(
+        output.contains("catalog_inc : String -> String\n\nPrefixes the supplied text."),
+        "{output}"
+    );
+    assert!(
+        output.contains("catalog_inc : String -> String  [session <repl:3>]"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("catalog_inc : Int -> Int  [session"),
+        "{output}"
+    );
+    assert!(
+        output.contains("  map : (a -> b)^c -> List a -> List b"),
+        "{output}"
+    );
+    assert!(output.contains("Applies a pure function"), "{output}");
+}

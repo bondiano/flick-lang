@@ -1,6 +1,6 @@
 module Render exposing (render_cell_output, render_linked_text)
 
-import Actions exposing (apply_safe_fix, toggle_fold)
+import Actions exposing (apply_safe_fix, run_pending_cell, toggle_fold)
 import Bridge exposing (attributes, render_markdown)
 import Bytecode exposing (render_bytecode_body, render_inline_code, render_linked_text)
 import State exposing (
@@ -43,8 +43,8 @@ let fix_button model locale fix =
   else
     ui {
       span { class_name = "fr-fix-hint" }
-        (text (tr locale "hint: " "подсказка: "))
-        (Ui.fragment (render_inline_code "fr-inline-code" fix.message))
+        text (tr locale "hint: " "подсказка: ")
+        Ui.fragment (render_inline_code "fr-inline-code" fix.message)
     }
 
 render_diagnostic : Atom.Writable Model -> Locale -> DiagnosticView -> Ui
@@ -55,8 +55,8 @@ let render_diagnostic model locale diag =
       div { class_name = "fr-diag-head" }
         span { class_name = "fr-diag-code" } (text (diag.severity ++ "[" ++ diag.code ++ "]"))
         span { class_name = "fr-diag-msg" }
-          (text ": ")
-          (Ui.fragment (render_inline_code "fr-inline-code" diag.message))
+          text ": "
+          Ui.fragment (render_inline_code "fr-inline-code" diag.message)
       if diag.at != "" then
         div { class_name = "fr-diag-loc" } (text ("  --> " ++ diag.at))
       else
@@ -73,20 +73,19 @@ let render_diagnostic model locale diag =
 
 render_streams : String -> String -> Ui
 let render_streams stdout stderr = ui {
-  if stdout != "" then
-    pre { class_name = "fr-stdout" } (text stdout)
-  else
-    empty
-  if stderr != "" then
-    pre { class_name = "fr-stderr" } (text stderr)
-  else
-    empty
+  if stdout != "" then pre { class_name = "fr-stdout" } (text stdout) else empty
+  if stderr != "" then pre { class_name = "fr-stderr" } (text stderr) else empty
 }
 
 render_value_body : Atom.Writable Model -> Model -> Cell -> Ui
 let render_value_body model m cell =
   let out = cell.output
   let expanded = is_expanded cell.id m.expanded_cells
+  let fold_label =
+    if expanded then
+      tr m.locale "Collapse value" "Свернуть значение"
+    else
+      tr m.locale "Expand value" "Развернуть значение"
   let val_shown =
     if out.foldable then
       if expanded then out.fold_full else out.fold_summary
@@ -97,22 +96,24 @@ let render_value_body model m cell =
       if out.foldable then
         attributes
           [("aria-expanded", if expanded then "true" else "false")]
-          (Ui.with_host
-            { ...Ui.host; class_name = Some "fr-fold-btn" }
-            (button
-              {
-                disabled = false
-                on_click = Ui.Event.latest (fun _ -> task { toggle_fold model cell.id })
-              }
-              (text (if expanded then "▾" else "▸"))))
+          Ui.with_host {
+            ...Ui.host
+            class_name = Some "fr-fold-btn"
+            aria_label = Some fold_label
+          }
+            button {
+              disabled = false
+              on_click = Ui.Event.latest (fun _ -> task { toggle_fold model cell.id })
+            }
+              text (if expanded then "▾" else "▸")
       else
         empty
       pre { class_name = "fr-value-code" }
         span { class_name = "fr-value-expr" } (text val_shown)
         if out.display_type != "" then
           span { class_name = "fr-value-type" }
-            (text " : ")
-            (Ui.fragment (render_linked_text model out.display_type out.type_links))
+            text " : "
+            Ui.fragment (render_linked_text model out.display_type out.type_links)
         else
           empty
   }
@@ -121,19 +122,19 @@ render_doc_section : Atom.Writable Model -> Locale -> DocSectionView -> Ui
 let render_doc_section model locale sec = ui {
   div { class_name = "fr-doc-section" }
     pre { class_name = "fr-doc-header" }
-      (Ui.fragment (render_linked_text model sec.header sec.links))
+      Ui.fragment (render_linked_text model sec.header sec.links)
     if sec.has_markdown then
       div { class_name = "fr-doc-body" }
-        (render_markdown sec.markdown)
+        render_markdown sec.markdown
     else
       div { class_name = "fr-doc-empty" }
-        (text (tr locale "(no documentation comment)" "(нет комментария документации)"))
+        text (tr locale "(no documentation comment)" "(нет комментария документации)")
 }
 
 render_diagnostics_body : Atom.Writable Model -> Model -> CellOutput -> Ui
 let render_diagnostics_body model m out = ui {
   div { class_name = "fr-diag-list" }
-    (Ui.fragment (List.map (render_diagnostic model m.locale) out.diagnostics))
+    Ui.fragment (List.map (render_diagnostic model m.locale) out.diagnostics)
     if out.safe_fix_rewritten != "" then
       div { class_name = "fr-safe-fix-bar" }
         if out.safe_fix_diff != "" then
@@ -142,12 +143,12 @@ let render_diagnostics_body model m out = ui {
           empty
         Ui.with_host
           { ...Ui.host; class_name = Some "fr-fix-btn" }
-          (button
-            {
-              disabled = m.running
-              on_click = Ui.Event.exhaust (fun _ -> task { apply_safe_fix model out.safe_fix_rewritten })
-            }
-            (text (tr m.locale "Apply safe :fix & run" "Применить :fix и выполнить")))
+          button {
+            disabled = m.running
+            on_click =
+              Ui.Event.exhaust (fun _ -> task { apply_safe_fix model out.safe_fix_rewritten })
+          }
+            text (tr m.locale "Apply safe :fix & run" "Применить :fix и выполнить")
     else
       empty
 }
@@ -157,7 +158,7 @@ let runtime_error_view tag_text body = ui {
   div { class_name = "fr-runtime-err" }
     span { class_name = "fr-err-tag" } (text tag_text)
     span { class_name = "fr-err-body" }
-      (Ui.fragment (render_inline_code "fr-inline-code" body))
+      Ui.fragment (render_inline_code "fr-inline-code" body)
 }
 
 render_runtime_outcome : Locale -> CellOutput -> Ui
@@ -172,17 +173,23 @@ let render_runtime_outcome locale out =
       out.message
   | "limit_exceeded" ->
     runtime_error_view (tr locale "sandbox limit: " "лимит песочницы: ") out.message
-  | "interrupted" -> ui { div { class_name = "fr-note" } (text (tr locale "Interrupted." "Прервано.")) }
+  | "interrupted" -> ui {
+    div { class_name = "fr-note" } (text (tr locale "Interrupted." "Прервано."))
+  }
   | _ -> ui {
     div { class_name = "fr-runtime-err" }
-      (Ui.fragment (render_inline_code "fr-inline-code" out.message))
+      Ui.fragment (render_inline_code "fr-inline-code" out.message)
   }
 
 render_note_if_present : String -> Ui
-let render_note_if_present msg = if msg != "" then ui {
-          div { class_name = "fr-note" }
-            (Ui.fragment (render_inline_code "fr-inline-code" msg))
-        } else Ui.fragment []
+let render_note_if_present msg =
+  if msg != "" then
+    ui {
+      div { class_name = "fr-note" }
+        Ui.fragment (render_inline_code "fr-inline-code" msg)
+    }
+  else
+    Ui.fragment []
 
 declaration_note : Locale -> String -> String
 let declaration_note locale msg =
@@ -194,6 +201,31 @@ let declaration_note locale msg =
       "Added to the session; `:t <name>` shows its type."
       "Добавлено в сессию; `:t <имя>` покажет тип."
 
+render_pending_let_bang : Atom.Writable Model -> Model -> Cell -> Ui
+let render_pending_let_bang model m cell =
+  let note =
+    if cell.output.message == "depends_on_pending" then
+      tr
+        m.locale
+        "Depends on an unrun let! binding — run earlier let! phrases first, then click Run."
+        "Зависит от незапущенной привязки let! — сначала запустите предыдущие let!, затем нажмите «Запустить»."
+    else
+      tr
+        m.locale
+        "Effectful let! phrase from shared link — not run automatically."
+        "Фраза let! с эффектами из ссылки — не запущена автоматически."
+  ui {
+    div { class_name = "fr-pending-let-bang" }
+      span { class_name = "fr-note" } (text note)
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fr-btn fr-primary fr-run-pending-btn" }
+        button {
+          disabled = m.running || m.loading
+          on_click = Ui.Event.exhaust (fun _ -> task { run_pending_cell model cell.id })
+        }
+          text (tr m.locale "Run" "Запустить")
+  }
+
 cell_body : Atom.Writable Model -> Model -> Cell -> Ui
 let cell_body model m cell =
   let out = cell.output
@@ -202,14 +234,15 @@ let cell_body model m cell =
   | "bytecode" -> render_bytecode_body model m cell
   | "doc" -> ui {
     div { class_name = "fr-doc" }
-      (Ui.fragment (List.map (render_doc_section model m.locale) out.doc_sections))
+      Ui.fragment (List.map (render_doc_section model m.locale) out.doc_sections)
   }
   | "inspect" -> ui {
     pre { class_name = "fr-inspect" }
-      (Ui.fragment (render_linked_text model out.formatted out.type_links))
+      Ui.fragment (render_linked_text model out.formatted out.type_links)
   }
   | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
   | "declaration" -> render_note_if_present (declaration_note m.locale out.message)
+  | "pending_let_bang" -> render_pending_let_bang model m cell
   | "let_bang" | "info" -> render_note_if_present out.message
   | "diagnostics" -> render_diagnostics_body model m out
   | _ -> render_runtime_outcome m.locale out

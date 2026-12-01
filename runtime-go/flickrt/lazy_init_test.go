@@ -201,3 +201,18 @@ func TestLazyFirstUsePanic(t *testing.T) {
 		t.Fatalf("a later use got %v after %d calls", got, calls)
 	}
 }
+
+func TestStaticOrderingTagsMatchTagHash(t *testing.T) {
+	for _, tc := range []struct {
+		got  Value
+		name string
+	}{
+		{LT, "Prelude.Ordering.LT"},
+		{EQ, "Prelude.Ordering.EQ"},
+		{GT, "Prelude.Ordering.GT"},
+	} {
+		if want := Tag(tc.name); tc.got.(*Data).Tag != want {
+			t.Fatalf("%s: got %q, want %q", tc.name, tc.got.(*Data).Tag, want)
+		}
+	}
+}

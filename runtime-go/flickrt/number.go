@@ -2,7 +2,6 @@ package flickrt
 
 import (
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 )
@@ -85,45 +84,27 @@ func PowFloat(x, y float64) float64 {
 	return math.Pow(x, y)
 }
 
-// BigInt values are never mutated: each operation makes a new one.
-
-func AddB(a, b Value) Value { return new(big.Int).Add(a.(*big.Int), b.(*big.Int)) }
-func SubB(a, b Value) Value { return new(big.Int).Sub(a.(*big.Int), b.(*big.Int)) }
-func MulB(a, b Value) Value { return new(big.Int).Mul(a.(*big.Int), b.(*big.Int)) }
-func NegB(a Value) Value    { return new(big.Int).Neg(a.(*big.Int)) }
-
-// DivB truncates towards zero; division by zero is 0.
-func DivB(a, b Value) Value {
-	if b.(*big.Int).Sign() == 0 {
-		return new(big.Int)
+func toInt32(x float64) int32 {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return 0
 	}
-	return new(big.Int).Quo(a.(*big.Int), b.(*big.Int))
+	return int32(uint32(int64(math.Mod(math.Trunc(x), 4294967296))))
 }
 
-// RemB has the sign of the dividend; by zero it is 0.
-func RemB(a, b Value) Value {
-	if b.(*big.Int).Sign() == 0 {
-		return new(big.Int)
+// NumberSameValue is JS `Object.is`: NaN is itself, and 0 is not -0.
+func NumberSameValue(x, y float64) bool {
+	if math.IsNaN(x) || math.IsNaN(y) {
+		return math.IsNaN(x) && math.IsNaN(y)
 	}
-	return new(big.Int).Rem(a.(*big.Int), b.(*big.Int))
+	return x == y && math.Signbit(x) == math.Signbit(y)
 }
 
-// PowB is `a ** b` on BigInt; a negative power is a defect, as JS throws.
-func PowB(a, b Value) Value {
-	e := b.(*big.Int)
-	if e.Sign() < 0 {
-		panic(Defect{"RangeError: Exponent must be non-negative"})
+// formatNumber is JS `String(x)` with `-0` written as `0`.
+func formatNumber(x float64) string {
+	if x == 0 {
+		return "0"
 	}
-	return new(big.Int).Exp(a.(*big.Int), e, nil)
-}
-
-// BigLit is a BigInt literal in decimal or `0x`/`0o`/`0b` digits.
-func BigLit(text string) Value {
-	n, ok := new(big.Int).SetString(text, 0)
-	if !ok {
-		panic(Defect{"malformed BigInt literal " + text})
-	}
-	return n
+	return ShowNumber(x)
 }
 
 // ShowNumber is JS `String(x)`, but `-0` for negative zero like `show`.

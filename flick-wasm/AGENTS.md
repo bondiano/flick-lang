@@ -22,8 +22,8 @@ and `ide.worker.ts` beside it.
   ([Cargo features](../CONTRIBUTING.md#cargo-features)).
 - The playground compiles for Flick's own runtime as `flick build --rt`
   does; `flick/tests/cli/wasm_demo.rs` pins that parity.
-- Stay within the raw-byte budget, the `-le` line of the justfile's
-  `wasm` recipe; `just ratchet` fails a raise without a new `# reason:`.
+- Stay within the raw and gzipped byte budgets in the justfile's `wasm`
+  recipe; `just ratchet` fails a raise without a new `# reason:`.
 
 ## Checks
 

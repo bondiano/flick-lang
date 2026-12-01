@@ -3,27 +3,36 @@
 /// and `0.0f32 == -0.0f32`), and `Ord` is total with `NaN` greatest.
 module Float32 exposing (..)
 
+/// The most negative finite binary32 value.
 min_value : Float32
 let min_value = -3.4028234663852886e38f32
 
+/// The largest finite binary32 value.
 max_value : Float32
 let max_value = 3.4028234663852886e38f32
 
+/// The smallest positive normal binary32 value. Positive subnormal values can
+/// be smaller.
 min_positive : Float32
 let min_positive = 1.1754943508222875e-38f32
 
+/// The gap between `1.0f32` and the next larger representable value.
 epsilon : Float32
 let epsilon = 1.1920928955078125e-7f32
 
+/// The nearest representable value to π.
 pi : Float32
 let pi = 3.1415927f32
 
+/// Positive infinity.
 infinity : Float32
 let infinity = 1.0f32 / 0.0f32
 
+/// Negative infinity.
 neg_infinity : Float32
 let neg_infinity = -1.0f32 / 0.0f32
 
+/// The not-a-number value.
 nan : Float32
 let nan = 0.0f32 / 0.0f32
 
@@ -35,39 +44,54 @@ let to_float x = into x
 from_float : Float -> Float32
 foreign pure from_float from "flick:rt" "toFloat32"
 
+/// Converts an `Int8` exactly to binary32.
 from_int8 : Int8 -> Float32
 let from_int8 n = into n
 
+/// Converts an `Int16` exactly to binary32.
 from_int16 : Int16 -> Float32
 let from_int16 n = into n
 
+/// Rounds an `Int` to the nearest binary32 value, with ties to even.
 from_int : Int -> Float32
 foreign pure from_int from "flick:rt" "toFloat32"
 
+/// Rounds an `Int32` to the nearest binary32 value, with ties to even.
 from_int32 : Int32 -> Float32
 let from_int32 n = from_int n
 
+/// Rounds an `Int64` to the nearest binary32 value, with ties to even.
 from_int64 : Int64 -> Float32
 foreign pure from_int64 from "flick:rt" "toFloat32"
 
+/// Converts a `UInt8` exactly to binary32.
 from_uint8 : UInt8 -> Float32
 let from_uint8 n = into n
 
+/// Converts a `UInt16` exactly to binary32.
 from_uint16 : UInt16 -> Float32
 let from_uint16 n = into n
 
+/// Rounds a `UInt32` to the nearest binary32 value, with ties to even.
 from_uint32 : UInt32 -> Float32
 foreign pure from_uint32 from "flick:rt" "toFloat32"
 
+/// Rounds a `UInt64` to the nearest binary32 value, with ties to even.
 from_uint64 : UInt64 -> Float32
 foreign pure from_uint64 from "flick:rt" "toFloat32"
 
+/// Rounds a `BigInt` directly to binary32, with ties to even and no
+/// intermediate binary64 rounding.
 from_bigint : BigInt -> Float32
 foreign pure from_bigint from "flick:rt" "toFloat32"
 
+/// Formats the exactly widened value as `Float.to_string` does, including
+/// `"-0"` for negative zero.
 to_string : Float32 -> String
 let to_string x = display x
 
+/// Parses with `Float.parse`, then rounds to binary32 with `from_float`.
+/// Malformed or blank text returns `None`.
 parse : String -> Option Float32
 let parse s = Option.map from_float (Float.parse s)
 
@@ -79,33 +103,43 @@ let strict_equal a b = Float.strict_equal (to_float a) (to_float b)
 same_value : Float32 -> Float32 -> Bool
 let same_value a b = Float.same_value (to_float a) (to_float b)
 
+/// Whether the value is NaN.
 is_nan : Float32 -> Bool
 let is_nan x = Float.is_nan (to_float x)
 
+/// Whether the value is finite. NaN and both infinities are excluded.
 is_finite : Float32 -> Bool
 let is_finite x = Float.is_finite (to_float x)
 
+/// Whether the value is positive or negative infinity.
 is_infinite : Float32 -> Bool
 let is_infinite x = not (is_finite x) && not (is_nan x)
 
+/// Whether the value is finite with no fractional part.
 is_integer : Float32 -> Bool
 let is_integer x = Float.is_integer (to_float x)
 
+/// Returns the magnitude, converting negative zero to positive zero.
 abs : Float32 -> Float32
 let abs x = from_float (Float.abs (to_float x))
 
+/// Rounds down to a whole number, toward negative infinity.
 floor : Float32 -> Float32
 let floor x = from_float (Float.floor (to_float x))
 
+/// Rounds up to a whole number, toward positive infinity.
 ceil : Float32 -> Float32
 let ceil x = from_float (Float.ceil (to_float x))
 
+/// Rounds to the nearest whole number, with ties toward positive infinity.
 round : Float32 -> Float32
 let round x = from_float (Float.round (to_float x))
 
+/// Drops the fractional part, rounding toward zero.
 trunc : Float32 -> Float32
 let trunc x = from_float (Float.trunc (to_float x))
 
+/// Returns the square root, yielding NaN for values strictly below zero.
 sqrt : Float32 -> Float32
 let sqrt x = from_float (Float.sqrt (to_float x))
 

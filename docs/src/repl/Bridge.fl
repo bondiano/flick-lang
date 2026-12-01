@@ -20,10 +20,18 @@ module Bridge exposing (
   interrupt_eval,
   switch_engine,
   reset_engine,
+  restore_on_boot,
+  image_save,
+  image_load,
+  image_list,
+  persist_autosave,
+  clear_autosave_and_hash,
+  share_session_link,
+  phrase_source_by_id,
 )
 
 import JsError exposing (JsError(..))
-import State exposing (CellOutput, Configuration)
+import State exposing (BootRestore, Cell, CellOutput, Configuration)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./bridge.ts" "attributes"
@@ -126,4 +134,50 @@ foreign switch_engine from "./bridge.ts" "switchEngine"
 reset_engine : Unit ->{Async; JsError} Unit
 foreign reset_engine from "./bridge.ts" "resetEngine"
   arity 0
+  catch JsError.from_js
+
+restore_on_boot : String ->{Async; JsError} BootRestore
+foreign restore_on_boot from "./bridge.ts" "restoreOnBoot"
+  arity 1
+  catch JsError.from_js
+
+image_save :
+  String ->
+  String ->{Async; JsError}
+  { ok : Bool; message : String; backend : String; storage_available : Bool }
+foreign image_save from "./bridge.ts" "imageSave"
+  arity 2
+  catch JsError.from_js
+
+image_load :
+  String ->
+  String ->{Async; JsError}
+  { ok : Bool; message : String; backend : String; storage_available : Bool }
+foreign image_load from "./bridge.ts" "imageLoad"
+  arity 2
+  catch JsError.from_js
+
+image_list : String ->{Async; JsError} { ok : Bool; text : String; storage_available : Bool }
+foreign image_list from "./bridge.ts" "imageList"
+  arity 1
+  catch JsError.from_js
+
+persist_autosave : List Cell -> List String ->{Async; JsError} Bool
+foreign persist_autosave from "./bridge.ts" "persistAutosave"
+  arity 2
+  catch JsError.from_js
+
+clear_autosave_and_hash : Unit ->{Async; JsError} Bool
+foreign clear_autosave_and_hash from "./bridge.ts" "clearAutosaveAndHash"
+  arity 0
+  catch JsError.from_js
+
+share_session_link : String -> List String ->{Async; JsError} String
+foreign share_session_link from "./bridge.ts" "shareSessionLink"
+  arity 2
+  catch JsError.from_js
+
+phrase_source_by_id : Int ->{Async; JsError} String
+foreign phrase_source_by_id from "./bridge.ts" "phraseSourceById"
+  arity 1
   catch JsError.from_js

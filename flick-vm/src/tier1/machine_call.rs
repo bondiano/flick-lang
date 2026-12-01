@@ -29,6 +29,15 @@ impl Machine<'_, '_> {
                 actual,
             });
         }
+        if let Err(err) = self.check_stack_depth(1) {
+            let mut roots = Vec::new();
+            for arg in args {
+                Self::reg_into_roots(arg, &mut roots);
+            }
+            self.drain_end_roots(end, &mut roots);
+            self.heap.drop_values(roots)?;
+            return Err(err);
+        }
         let recovery_id = match &end {
             End::RecoverySelection { id } | End::RecoveryHelper { id, .. } => Some(*id),
             _ => None,

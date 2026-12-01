@@ -1,6 +1,8 @@
 /// The whole native cause of a failure, which only an inert report shows.
 module RawCause exposing (inspect, describe)
 
+/// Decodes a runtime cause into a report that distinguishes failure, defect,
+/// and interruption.
 inspect : RawCause ->{} CauseReport
 foreign effect inspect from "flick:rt" "rawCauseInspect"
 

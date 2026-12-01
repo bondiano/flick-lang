@@ -89,12 +89,19 @@ foreign pure idle_ttl from "flick:reactivity/Atom" "flickIdleTtl"
 @lang atom_registry
 /// The registry that holds the values of atoms.
 service Registry =
+  /// Reads the atom's value, computing it if the registry has none yet.
   get : forall a. Atom a ->{} a
+  /// Replaces the value and notifies the atom's readers in this registry.
   set : forall a. Writable a -> a ->{} Unit
+  /// Replaces the value with the result of applying the update function.
   update : forall a. Writable a -> (a -> a) ->{} Unit
+  /// Returns the first component of the update and stores the second.
   modify : forall a b. Writable a -> (a -> (b, a)) ->{} b
+  /// Recomputes the atom in this registry, rerunning any task it wraps.
   refresh : forall a. Atom a ->{} Unit
 
+/// A layer that installs a fresh atom registry under the supplied service
+/// tag. The registry is disposed when the layer closes.
 layer_of : ServiceTag {Registry} -> Layer none none {Registry}
 foreign pure layer_of from "flick:reactivity/Atom" "flickLayer"
 

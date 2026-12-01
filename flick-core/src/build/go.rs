@@ -11,7 +11,8 @@ use super::{Artifact, Settings, builtin_modules, optimized_with_cost, specifier}
 use crate::codegen::Known;
 pub use crate::codegen::go::go_mod;
 use crate::codegen::go::{
-    self, Bindings, GO_SUM, Input, PACKAGES, Package, RUNTIME, Unsupported, go_mod_with_deps,
+    self, Bindings, GO_SUM, Input, PACKAGES, Package, Unsupported, go_mod_with_deps,
+    reachable_runtime,
 };
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::ir::{self, ItemKind};
@@ -129,47 +130,58 @@ pub fn emit(
             lang: &known,
         });
         diagnostics.extend(output.diagnostics.into_iter().map(unsupported));
-        let packages: Vec<&Package> = PACKAGES
-            .iter()
-            .filter(|p| output.packages.contains(&p.name))
-            .collect();
         let go_deps: BTreeMap<String, String> = compilation
             .target_dependencies
             .iter()
             .filter(|d| d.target == "go")
             .map(|d| (d.name.clone(), d.version.clone()))
             .collect();
-        out.push(Artifact {
-            path: format!("{dir}/go.mod"),
-            contents: go_mod_with_deps(&packages, &go_deps),
-        });
-        // the modules of a package go build downloads once; go.sum pins them
-        if !packages.is_empty() {
-            out.push(Artifact {
-                path: format!("{dir}/go.sum"),
-                contents: GO_SUM.to_owned(),
-            });
-        }
-        out.extend(
-            packages
-                .iter()
-                .flat_map(|p| p.files)
-                .map(|(path, contents)| Artifact {
-                    path: format!("{dir}/{path}"),
-                    contents: (*contents).to_owned(),
-                }),
-        );
-        out.extend(output.files.into_iter().map(|(path, contents)| Artifact {
-            path: format!("{dir}/{path}"),
-            contents,
-        }));
-        out.extend(RUNTIME.iter().map(|(path, contents)| Artifact {
-            path: format!("{dir}/flickrt/{path}"),
-            contents: (*contents).to_owned(),
-        }));
-        out.push(listing(&dir, &out));
+        append_program_artifacts(&dir, output.files, &output.packages, &go_deps, &mut out);
     }
     (out, diagnostics)
+}
+
+fn append_program_artifacts(
+    dir: &str,
+    code: Vec<(String, String)>,
+    reached_packages: &[&str],
+    go_deps: &BTreeMap<String, String>,
+    out: &mut Vec<Artifact>,
+) {
+    let packages: Vec<&Package> = PACKAGES
+        .iter()
+        .filter(|p| reached_packages.contains(&p.name))
+        .collect();
+    out.push(Artifact {
+        path: format!("{dir}/go.mod"),
+        contents: go_mod_with_deps(&packages, go_deps),
+    });
+    // the modules of a package go build downloads once; go.sum pins them
+    if !packages.is_empty() {
+        out.push(Artifact {
+            path: format!("{dir}/go.sum"),
+            contents: GO_SUM.to_owned(),
+        });
+    }
+    out.extend(
+        packages
+            .iter()
+            .flat_map(|p| p.files)
+            .map(|(path, contents)| Artifact {
+                path: format!("{dir}/{path}"),
+                contents: (*contents).to_owned(),
+            }),
+    );
+    let runtime = reachable_runtime(&code, &packages);
+    out.extend(code.into_iter().map(|(path, contents)| Artifact {
+        path: format!("{dir}/{path}"),
+        contents,
+    }));
+    out.extend(runtime.into_iter().map(|(path, contents)| Artifact {
+        path: format!("{dir}/flickrt/{path}"),
+        contents: contents.to_owned(),
+    }));
+    out.push(listing(dir, out));
 }
 
 /// The path the `//line` directives of a Go module of the build give the

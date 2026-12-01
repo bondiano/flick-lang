@@ -50,12 +50,15 @@ func asData(v Value) Value {
 	return v
 }
 
-var builders = map[string]func([]Value) Value{}
+var builders map[string]func([]Value) Value
 
 // Owned tells the runtime how to build a value of the constructor tagged
 // `tag`, whose values have a Go type of their own, from its fields.
 // Generated code calls it as the program starts.
 func Owned(tag string, build func(fields []Value) Value) bool {
+	if builders == nil {
+		builders = map[string]func([]Value) Value{}
+	}
 	builders[tag] = build
 	return true
 }

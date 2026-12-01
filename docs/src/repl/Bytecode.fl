@@ -44,12 +44,17 @@ let render_linked_text model source links =
         let before =
           if link.start > cursor then [Ui.text (String.slice cursor link.start source)] else []
         let label = String.slice link.start link.end source
+        let doc_label =
+          if String.contains label link.target then
+            ":doc " ++ link.target
+          else
+            label ++ " (:doc " ++ link.target ++ ")"
         let btn =
           Ui.with_host
             {
               ...Ui.host
               class_name = Some "fr-type-link"
-              aria_label = Some (":doc " ++ link.target)
+              aria_label = Some doc_label
             }
             (Ui.button
               {
@@ -310,7 +315,11 @@ let render_global_row model cell_id g = ui {
   div { class_name = if g.in_phrase then "fr-bc-pool-row fr-bc-pool-phrase" else "fr-bc-pool-row" }
     span { class_name = "fr-bc-pool-idx" } (text ("g" ++ show g.index))
     Ui.with_host
-      { ...Ui.host; class_name = Some "fr-bc-tok-fn" }
+      {
+        ...Ui.host
+        class_name = Some "fr-bc-tok-fn"
+        aria_label = Some ("fn f" ++ show g.code ++ " (" ++ g.module_name ++ "." ++ g.name ++ ")")
+      }
       button {
         disabled = false
         on_click = Ui.Event.latest (fun _ -> task { focus_bc_function model cell_id g.code })
@@ -416,7 +425,8 @@ let render_bytecode_body model m cell =
   let bc = cell.output.bytecode
   let all_mode = bc.bc_scope == "all"
   let raw_text = if all_mode then bc.text_all else bc.text_phrase
-  let visible_fns = if all_mode then bc.functions else List.filter .in_phrase bc.functions
+  let visible_fns =
+    if all_mode then bc.functions else List.filter (fun f -> f.in_phrase) bc.functions
   ui {
     div { class_name = "fr-bc" }
       render_bc_header model m cell.id bc raw_text

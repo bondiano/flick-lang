@@ -33,6 +33,7 @@ let config = {
 
 /// What a route's handler knows of the match.
 service RouteContext =
+  /// Returns path parameters captured by the matched route.
   params : Unit ->{} List (String, String)
 
 /// The parameters of the matched path: `[("id", "7")]` for `/users/7` of

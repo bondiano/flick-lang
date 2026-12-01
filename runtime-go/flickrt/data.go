@@ -2,10 +2,34 @@ package flickrt
 
 import (
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 )
+
+type scalarEqual interface {
+	equalScalar(other Value, strictZero bool) bool
+}
+
+type gadtDict interface {
+	isGadtDict()
+}
+
+var (
+	bigIntEqual   func(a, b Value) (bool, bool)
+	bigIntCompare func(a, b Value) (int, bool)
+	bigIntText    func(a Value) (string, bool)
+)
+
+func registerBigInt(
+	eq func(a, b Value) (bool, bool),
+	cmp func(a, b Value) (int, bool),
+	text func(a Value) (string, bool),
+) bool {
+	bigIntEqual = eq
+	bigIntCompare = cmp
+	bigIntText = text
+	return true
+}
 
 // Equals is `==`: structural equality, SameValueZero on numbers.
 func Equals(a, b Value) bool { return equalValues(a, b, false) }
@@ -40,9 +64,6 @@ func equalValues(a, b Value, strictZero bool) bool {
 			return NumberSameValue(float64(x), float64(y))
 		}
 		return x == y || (x != x && y != y)
-	case *big.Int:
-		y, ok := b.(*big.Int)
-		return ok && x.Cmp(y) == 0
 	case []Value:
 		y, ok := b.([]Value)
 		if !ok || len(x) != len(y) {
@@ -82,19 +103,11 @@ func equalValues(a, b Value, strictZero bool) bool {
 			return true
 		}
 		return equalRecordViews(x, b, strictZero)
-	case *Decimal:
-		y, ok := b.(*Decimal)
-		return ok && decCompare(x, y) == 0
-	case *Duration:
-		y, ok := b.(*Duration)
-		return ok && durationOrder(x, y) == 0
-	case *Chunk:
-		// a Chunk equals one with the same elements, by structural equality
-		y, ok := b.(*Chunk)
-		return ok && x.equalsWith(y, strictZero)
-	case *Dict:
+	case scalarEqual:
+		return x.equalScalar(b, strictZero)
+	case gadtDict:
 		// a dictionary a value of a GADT holds: the fields beside it decide
-		_, ok := b.(*Dict)
+		_, ok := b.(gadtDict)
 		return ok
 	case Fn, Fn2, Fn3, Poly:
 		// functions compare by identity on the JS target; Go cannot compare them
@@ -102,6 +115,11 @@ func equalValues(a, b Value, strictZero bool) bool {
 	case int8, int16, int32, int64, uint8, uint16, uint32, uint64, string, bool, UnitType:
 		return a == b
 	default:
+		if bigIntEqual != nil {
+			if eq, ok := bigIntEqual(a, b); ok {
+				return eq
+			}
+		}
 		// a constructor value or closed record of a Go type of its own, asked
 		// last: a number or a string never gets here
 		if x, ok := a.(Constructed); ok {
@@ -161,10 +179,12 @@ func sameConstructedValues(x Constructed, b Value, strictZero bool) bool {
 
 // Same is `===` on values whose identity is their equality.
 func Same(a, b Value) bool {
+	if bigIntEqual != nil {
+		if eq, ok := bigIntEqual(a, b); ok {
+			return eq
+		}
+	}
 	switch x := a.(type) {
-	case *big.Int:
-		y, ok := b.(*big.Int)
-		return ok && x.Cmp(y) == 0
 	case *Record:
 		y, ok := b.(*Record)
 		return ok && x == y
@@ -332,10 +352,13 @@ func compare(a, b Value) int {
 		return 0
 	case string:
 		return CompareStrings(x, b.(string))
-	case *big.Int:
-		return x.Cmp(b.(*big.Int))
 	case bool:
 		return boolInt(x) - boolInt(b.(bool))
+	}
+	if bigIntCompare != nil {
+		if c, ok := bigIntCompare(a, b); ok {
+			return c
+		}
 	}
 	panic(Defect{"compare of values without an order"})
 }
@@ -460,8 +483,6 @@ func hash(a Value) int32 {
 		return hashNumber(x)
 	case string:
 		return hashString(x)
-	case *big.Int:
-		return hashString(x.String())
 	case bool:
 		if x {
 			return hashTrue
@@ -492,6 +513,11 @@ func hash(a Value) int32 {
 	case Constructed:
 		return hashConstructed(x.TagName(), x.Fields())
 	}
+	if bigIntText != nil {
+		if s, ok := bigIntText(a); ok {
+			return hashString(s)
+		}
+	}
 	panic(Defect{"hash of a value without a hash"})
 }
 
@@ -500,7 +526,7 @@ func hash(a Value) int32 {
 func hashConstructed(tag string, fields []Value) int32 {
 	h := int32(12289) ^ effectCombine(hashOfTag, hashString(tag))
 	for i, v := range fields {
-		if _, ok := v.(*Dict); ok {
+		if _, ok := v.(gadtDict); ok {
 			continue
 		}
 		h ^= effectCombine(hashString(nativeField(tag, i)), hash(v))
@@ -527,8 +553,6 @@ func Show(a Value) Value {
 	switch x := a.(type) {
 	case string:
 		return QuoteJSON(x)
-	case *big.Int:
-		return x.String() + "n"
 	case *Data:
 		return ConstructorName(x.Tag)
 	case int8:
@@ -560,6 +584,11 @@ func Show(a Value) Value {
 		return "undefined"
 	case Constructed:
 		return ConstructorName(x.TagName())
+	}
+	if bigIntText != nil {
+		if s, ok := bigIntText(a); ok {
+			return s + "n"
+		}
 	}
 	return "[object Object]"
 }

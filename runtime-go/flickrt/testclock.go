@@ -11,10 +11,6 @@ import (
 	"time"
 )
 
-// testClocks counts the test clocks in use: with none, a blocking wait only
-// flushes stdout.
-var testClocks atomic.Int64
-
 // A testClock is virtual time from 0 that moves only by `adjust` and
 // `setTime`, which wake the sleepers due on the way in order. Where the JS
 // runtime tracks the tasks a wake schedules, this counts the fibers under
@@ -40,11 +36,7 @@ type sleeper struct {
 // waits for has come.
 type probe struct{ ready func() bool }
 
-var closedChan = func() chan struct{} {
-	ch := make(chan struct{})
-	close(ch)
-	return ch
-}()
+func (c *testClock) addRunning(delta int64) { c.running.Add(delta) }
 
 func newTestClock() *testClock {
 	return &testClock{wall: new(big.Int), mono: new(big.Int), probes: map[*probe]struct{}{}}
@@ -76,7 +68,7 @@ func (c *testClock) timer(d time.Duration) (<-chan struct{}, func()) {
 	defer c.mu.Unlock()
 	end := c.now + float64(d)/1e6
 	if end <= c.now {
-		return closedChan, func() {}
+		return closedChannel(), func() {}
 	}
 	s := &sleeper{end, make(chan struct{})}
 	// before the sleepers of the same time, so that those wake in the order they came
@@ -230,14 +222,4 @@ func TestAdjust(fb *Fiber, d Value) Value {
 func TestSetTime(fb *Fiber, millis Value) Value {
 	clockOf(fb).(*testClock).run(fb, func(float64) float64 { return millis.(float64) }, nil)
 	return Unit
-}
-
-// counted is the test clock a fiber forked by `fb` runs under, which counts
-// it as running until it ends.
-func counted(fb *Fiber) *testClock {
-	if testClocks.Load() == 0 {
-		return nil
-	}
-	c, _ := clockOf(fb).(*testClock)
-	return c
 }

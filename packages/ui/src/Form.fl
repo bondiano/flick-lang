@@ -124,6 +124,8 @@ let input form field label on_input =
 /// whether it may be empty.
 type Spec
 
+/// Describes a field by its label and schema. Pass `True` for an optional
+/// field whose empty text decodes to `None`.
 spec : String -> Schema a -> Bool -> Spec
 foreign pure spec from "flick:rt" "formFieldSpec"
 

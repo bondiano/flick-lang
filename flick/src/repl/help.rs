@@ -1,49 +1,67 @@
-//! REPL `:help` command reference text.
+//! Command and keyboard reference for the native REPL.
 
-use std::io::{self, Write};
+pub(super) const HELP: &str = "\
+Writing and editing
+  Enter                  Run a complete line or continue a multiline phrase
+  Blank line + Enter     Submit a complete multiline phrase
+  Alt+Enter              Submit even when the phrase looks incomplete
+  Shift+Enter            Insert a newline (terminal support varies)
+  Tab / Shift+Tab        Complete names and commands
+  ↑ / ↓                  Move within the phrase, then through history
+  Home / End             Move to the start or end of the current line
+  Ctrl+R                 Search the history
+  Ctrl+C                 Cancel input or interrupt evaluation
+  Ctrl+D                 Exit from an empty prompt
+  :paste                 Read a block verbatim until :end or Ctrl+D
 
-pub(super) fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
-    writeln!(
-        stdout,
-        "commands:\n  \
-         :t <expr>        print the type of an expression without evaluating it\n  \
-         :k <type>        print the kind of a type expression\n  \
-         :i <name>        inspect a name, its definition, and instances in scope\n  \
-         :browse [Mod]    list exports of a module (or the current session)\n  \
-         :doc <name>      render documentation for a name or module\n  \
-         :search [--all] <q> search functions by type signature or name\n  \
-         :js [flags] <p>  show emitted JavaScript for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :go [flags] <p>  show emitted Go for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :ir [flags] <p>  show portable IR (`--opt` for optimized IR, `--all`)\n  \
-         :bc [flags] <p>  show prepared VM bytecode (`--all`, `--debug`, `--release`)\n  \
-         :fix             preview safe fixes for the last failed phrase and confirm\n  \
-         :fix!            apply safe fixes for the last failed phrase immediately\n  \
-         :handle <expr>   install a session-wide effect handler\n  \
-         :provide <expr>  install a session-wide service layer\n  \
-         :bg <expr>       run a task in the background\n  \
-         :jobs            list background jobs\n  \
-         :kill <n>        stop background job <n> with finalization\n  \
-         :backend [name]  list engines or switch the active REPL execution backend\n  \
-         :restart         restart the active backend and restore declarations and plain-data `let!`\n  \
-         :rerun <n>       re-run recorded phrase <n> (for example, to recreate a lost `let!` binding)\n  \
-         :compare [opts] <expr>  compare an expression across backends (--backends, --pure)\n  \
-         :time [--runs N] <expr> measure wall time (and VM counts or replay build/run split)\n  \
-         :alloc [--check-leaks] <expr> measure exact tier-0 VM heap allocations, frees, reuse, RC, peak\n  \
-         :profile [--interval N] [--folded f] <expr> sample VM frame stack with source-mapped profile\n  \
-         :save <file.fl> [Mod]   save latest declarations and `let!` session to a checked `.fl` module\n  \
-         :stash <file>    write the raw session transcript (including failed phrases) to a file\n  \
-         :load <file>     load a `.fl` module or replay a stashed transcript into the session\n  \
-         :reload          re-check changed modules and hot-swap compatible definitions\n  \
-         :reload!         confirm a full reload and replay session declarations\n  \
-         :module [M|-]    focus module M (with private names) or `-` to reset\n  \
-         :redef <decl>    hot-swap an existing definition in place (or `with <fn>` to migrate)\n  \
-         :migrate <c> <f> atomically migrate live state cell <c> with pure function <f>\n  \
-         :edit [n]        open phrase `n` (or the last phrase) in `$VISUAL`/`$EDITOR` and submit if changed\n  \
-         :image save|load <file.fvm>  persist or restore the live VM session image\n  \
-         :output          show full stdout buffered from the last truncated phrase\n  \
-         :paste           read raw lines until Ctrl-D or `:end` and evaluate together\n  \
-         :set [opt val]   configure `editmode`, `print-depth`, `print-width`, `timeout`, `replay-effects`, `redef-mode`\n  \
-         :quit / :q       exit the REPL"
-    )?;
-    stdout.flush()
-}
+Finding names and documentation
+  :ls [prefix|Module]    List visible names and modules, or narrow the list
+  :doc <name>            Show a signature and its /// documentation
+  :browse [Module]       List exports of a module or the current session (:b)
+  :search [--all] <q>    Search for functions by type signature or name
+  :t <expr>              Show the type of an expression (:type)
+  :k <type>              Show the kind of a type (:kind)
+  :i <name>              Inspect a name, its definition, and instances (:info)
+
+Inspecting and debugging code
+  :bc [flags] <phrase>   Browse VM bytecode (:bytecode)
+                         a expands session code, Enter follows a link, e edits
+  :ir [flags] <phrase>   Show portable IR (use --opt for optimized IR)
+  :js [flags] <phrase>   Show emitted JavaScript
+  :go [flags] <phrase>   Show emitted Go
+                         View flags include --all, --debug, and --release
+  :tui [expr]            Open the terminal inspector, optionally at an expression
+  :debug <expr>          Step through an expression in the VM inspector
+  :fix / :fix!           Preview or immediately apply safe fixes for the last error
+  :output                Show full stdout from the last truncated phrase
+
+Running and measuring
+  :handle <expr>         Install a session-wide effect handler
+  :provide <expr>        Install a session-wide service layer
+  :bg <expr>             Start a task in the background
+  :jobs / :kill <id>     List or stop background jobs
+  :backend [name]        List or switch execution backends
+  :restart               Restart the backend and restore the session
+  :rerun <n>             Re-run recorded phrase n
+  :compare [--backends LIST] [--pure] <expr>
+                         Compare results across backends
+  :time [--runs N] <expr>
+                         Measure wall time and backend counters
+  :alloc [--check-leaks] <expr>
+                         Count VM heap allocations, frees, reuse, and RC
+  :profile [--interval N] [--folded FILE] <expr>
+                         Sample VM frames and optionally export folded stacks
+
+Files and session settings
+  :save <file.fl> [Mod]  Save the latest declarations as a checked module
+  :stash <file>          Save the session transcript, including failed phrases
+  :load <file>           Load a Flick module or replay a transcript
+  :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :module [M|-]          Focus a module or reset focus
+  :redef <decl>          Hot-swap an existing definition
+  :migrate <cell> <fn>   Atomically migrate the contents of a live cell
+  :edit [n]              Edit phrase n (or the last phrase) in your editor
+  :image save|load FILE  Persist or restore a live VM image
+  :set [option value]    Show or change session options
+  :?                     Open this guide (:help, :h)
+  :q                     Exit the REPL (:quit)";

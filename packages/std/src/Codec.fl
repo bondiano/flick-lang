@@ -49,6 +49,8 @@ foreign pure json from "flick:rt" "schemaJsonCodec"
 fln : Schema a -> PureCodec Fln.Value a
 foreign pure fln from "flick:rt" "schemaFlnCodec"
 
+/// Widens a parsed FLN value to `Unknown` without decoding it through a
+/// schema.
 fln_to_unknown : Fln.Value -> Unknown
 foreign pure fln_to_unknown from "flick:rt" "identity"
 

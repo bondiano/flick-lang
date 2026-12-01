@@ -16,6 +16,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
 | `just bench` | release builds of `tools/bench/*.fl` on Node, as Go executables and against hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
 | `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
+| `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile` |
 
 Snapshot tests use [`insta`](https://insta.rs); review changes with
 `cargo insta review` or accept them with `INSTA_UPDATE=always cargo test`.
@@ -93,6 +94,46 @@ previous one released its resources.
 The standard library declares every signature the specification gives for
 it word for word: `flick-core/tests/stdlib_signatures.rs` reads them from the
 Russian spec's (`ru/spec`) `text` blocks.
+
+## Book project snapshots
+
+The book follows Birdwatch, a bird-observation log. Chapter `01-hello` prints
+a greeting. Chapter `02-values-and-functions` adds a function that totals
+observations and keeps the first chapter's greeting and test.
+
+The fixtures live in `tests/book/chapters/`. Name each directory
+`NN-topic` and put files to add or replace under its `overlay/`. The
+harness starts with an empty temporary project outside the checkout and
+applies overlays in directory order. Files omitted from an overlay carry
+forward. Chapter 1 declares its Flick dependency at a versioned relative
+path and includes the package sources at that path. Its manifest also pins
+the exact JS runtime version. The harness stages that runtime from the
+checkout build and uses the checkout's standard library and backend
+components. Each Flick command runs offline.
+
+For each chapter, write down the expected stdout, exit code and full test
+names in `expected.stdout`, `expected.exit` and `expected.tests`. Put the
+intentional error in `diagnostic.fl` and its full error code in
+`diagnostic.code`. After a clean whole-project check, the harness checks the
+project with the diagnostic example temporarily added. It then runs
+`flick test` and `flick run` on both Node (`js/node`) and Go (`go/native`).
+Every named test must pass and stdout must match exactly.
+
+The browser is outside the first two chapters' target matrix. The browser
+compiler accepts a single module and its built-in dependencies. Use the
+existing Playwright worker tests under `docs/e2e/` for a chapter with a
+browser entry. The [T2a environment inventory](https://github.com/bondiano/flick-lang/blob/main/docs/backends/targets.md)
+describes the host capabilities.
+
+To run just the chapter checks from the repository root with Node and Go
+on your PATH, use the commands below. The docs test suite and the Pages
+workflow also run these checks.
+
+```sh
+just e2e-compiler
+pnpm -C runtime build
+FLICK_BIN="$PWD/target/e2e/flick" node --test docs/test/book-chapters.test.ts
+```
 
 ## Language tests — `tests/language/`
 
@@ -210,7 +251,7 @@ in `tools/bench/budgets.json`.
 bytes attributed to the runtime, adapter, Effect and UI/React. Those categories
 describe retained code; gzip sizes cannot be added per category. Action spans
 are opt-in through `Ui.Tracing`; a bundle regression checks that unused span
-construction is removed. `just ratchet` prevents silently loosening budgets in
+construction is removed. `just ratchet` prevents silently loosening budgets in `justfile` (`just wasm`),
 `tools/perf/budgets.json`, `tools/bench/budgets.json` and
 `tools/bundle-size/programs.mjs`.
 

@@ -5,100 +5,156 @@ module UInt64 exposing (..)
 import BigInt
 import Int64
 
+/// Smallest `UInt64` value (`0`).
 min_value : UInt64
 let min_value = 0u64
 
+/// Largest `UInt64` value (`18446744073709551615`).
 max_value : UInt64
 let max_value = 18446744073709551615u64
 
+/// Largest `UInt64` value as a `BigInt` (`18446744073709551615`).
 max_bigint : BigInt
 let max_bigint = 18446744073709551615n
 
+/// Formats the integer in decimal without a type suffix.
 to_string : UInt64 -> String
 let to_string n = display n
 
+/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
+/// outside the `UInt64` range return `None`.
 parse : String -> Option UInt64
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
+/// Converts to `Float`, rounding to the nearest representable value with ties
+/// to even.
 to_float : UInt64 -> Float
 foreign pure to_float from "flick:rt" "toFloat64"
 
+/// Converts to `Float32`, rounding to the nearest representable value with ties
+/// to even.
 to_float32 : UInt64 -> Float32
 foreign pure to_float32 from "flick:rt" "toFloat32"
 
+/// Converts the integer exactly to a `BigInt`.
 to_bigint : UInt64 -> BigInt
 foreign pure to_bigint from "flick:rt" "toBigInt"
 
+/// Converts a `UInt8` exactly to `UInt64`.
 from_uint8 : UInt8 -> UInt64
 let from_uint8 n = into n
 
+/// Converts a `UInt16` exactly to `UInt64`.
 from_uint16 : UInt16 -> UInt64
 let from_uint16 n = into n
 
+/// Converts a `UInt32` exactly to `UInt64`.
 from_uint32 : UInt32 -> UInt64
 let from_uint32 n = into n
 
+/// Keeps the low 64 bits of an `Int8` and interprets them as an unsigned
+/// integer.
 wrapping_from_int8 : Int8 -> UInt64
 foreign pure wrapping_from_int8 from "flick:rt" "toUInt64"
 
+/// Keeps the low 64 bits of an `Int16` and interprets them as an unsigned
+/// integer.
 wrapping_from_int16 : Int16 -> UInt64
 foreign pure wrapping_from_int16 from "flick:rt" "toUInt64"
 
+/// Keeps the low 64 bits of an `Int` and interprets them as an unsigned
+/// integer.
 wrapping_from_int : Int -> UInt64
 foreign pure wrapping_from_int from "flick:rt" "toUInt64"
 
+/// Keeps the low 64 bits of an `Int32` and interprets them as an unsigned
+/// integer.
 wrapping_from_int32 : Int32 -> UInt64
 let wrapping_from_int32 n = wrapping_from_int n
 
+/// Keeps the low 64 bits of an `Int64` and interprets them as an unsigned
+/// integer.
 wrapping_from_int64 : Int64 -> UInt64
 foreign pure wrapping_from_int64 from "flick:rt" "toUInt64"
 
+/// Keeps the low 64 bits of a `BigInt` and interprets them as an unsigned
+/// integer.
 wrapping_from_bigint : BigInt -> UInt64
 foreign pure wrapping_from_bigint from "flick:rt" "toUInt64"
 
+/// Converts a `BigInt` when it fits in `UInt64`, returning `None` on overflow
+/// or underflow.
 from_bigint : BigInt -> Option UInt64
 let from_bigint n = if n < 0n || n > max_bigint then None else Some (wrapping_from_bigint n)
 
+/// Converts an `Int8` when it fits in `UInt64`, returning `None` on overflow or
+/// underflow.
 from_int8 : Int8 -> Option UInt64
 let from_int8 n = if n < 0i8 then None else Some (wrapping_from_int8 n)
 
+/// Converts an `Int16` when it fits in `UInt64`, returning `None` on overflow
+/// or underflow.
 from_int16 : Int16 -> Option UInt64
 let from_int16 n = if n < 0i16 then None else Some (wrapping_from_int16 n)
 
+/// Converts an `Int` when it fits in `UInt64`, returning `None` on overflow or
+/// underflow.
 from_int : Int -> Option UInt64
 let from_int n = if n < 0 then None else Some (wrapping_from_int n)
 
+/// Converts an `Int32` when it fits in `UInt64`, returning `None` on overflow
+/// or underflow.
 from_int32 : Int32 -> Option UInt64
 let from_int32 n = from_int n
 
+/// Converts an `Int64` when it fits in `UInt64`, returning `None` on overflow
+/// or underflow.
 from_int64 : Int64 -> Option UInt64
 let from_int64 n = if n < 0i64 then None else Some (wrapping_from_int64 n)
 
+/// Converts a finite whole number in the `UInt64` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float : Float -> Option UInt64
 let from_float x = Option.bind from_bigint (BigInt.from_number x)
 
+/// Converts a finite whole number in the `UInt64` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float32 : Float32 -> Option UInt64
 let from_float32 x = from_float (into x)
 
+/// Converts a `BigInt`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_bigint : BigInt -> UInt64
 let saturating_from_bigint n =
   if n < 0n then min_value else if n > max_bigint then max_value else wrapping_from_bigint n
 
+/// Converts an `Int8`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_int8 : Int8 -> UInt64
 let saturating_from_int8 n = if n < 0i8 then min_value else wrapping_from_int8 n
 
+/// Converts an `Int16`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_int16 : Int16 -> UInt64
 let saturating_from_int16 n = if n < 0i16 then min_value else wrapping_from_int16 n
 
+/// Converts an `Int`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_int : Int -> UInt64
 let saturating_from_int n = if n < 0 then min_value else wrapping_from_int n
 
+/// Converts an `Int32`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_int32 : Int32 -> UInt64
 let saturating_from_int32 n = saturating_from_int n
 
+/// Converts an `Int64`, clamping to `min_value` or `max_value` outside the
+/// `UInt64` range.
 saturating_from_int64 : Int64 -> UInt64
 let saturating_from_int64 n = if n < 0i64 then min_value else wrapping_from_int64 n
 
+/// Drops the fractional part toward zero and clamps to the `UInt64` range. NaN
+/// gives zero.
 saturating_from_float : Float -> UInt64
 let saturating_from_float x =
   if Float.is_nan x || x <= 0.0 then
@@ -110,9 +166,13 @@ let saturating_from_float x =
     | Some n -> saturating_from_bigint n
     | None -> 0u64
 
+/// Drops the fractional part toward zero and clamps to the `UInt64` range. NaN
+/// gives zero.
 saturating_from_float32 : Float32 -> UInt64
 let saturating_from_float32 x = saturating_from_float (into x)
 
+/// Drops the fractional part toward zero and wraps modulo `2^64`. NaN and
+/// infinities return zero.
 truncate : Float -> UInt64
 let truncate x =
   if not (Float.is_finite x) then
@@ -122,40 +182,52 @@ let truncate x =
     | Some n -> wrapping_from_bigint n
     | None -> 0u64
 
+/// Returns the smaller of the two integers.
 min : UInt64 -> UInt64 -> UInt64
 let min a b = if a <= b then a else b
 
+/// Returns the larger of the two integers.
 max : UInt64 -> UInt64 -> UInt64
 let max a b = if a >= b then a else b
 
+/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
 checked_add : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_add a b =
   let r = a + b
   if r < a then Err (Int.ArithmeticError "UInt64.checked_add: overflow") else Ok r
 
+/// Returns `Ok (a - b)` when `a >= b`, or `Err` on underflow.
 checked_sub : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_sub a b =
   if a < b then Err (Int.ArithmeticError "UInt64.checked_sub: underflow") else Ok (a - b)
 
+/// Returns `Ok (a * b)` if the product fits, or `Err` on overflow.
 checked_mul : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_mul a b =
   let p = to_bigint a * to_bigint b
   if p > max_bigint then Err (Int.ArithmeticError "UInt64.checked_mul: overflow") else Ok (a * b)
 
+/// Divides and rounds toward zero. Returns `Err` for division by zero.
 checked_div : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_div a b =
   if b == 0u64 then Err (Int.ArithmeticError "UInt64.checked_div: division by zero") else Ok (a / b)
 
+/// Returns the integer remainder, or `Err` for a zero divisor.
 checked_rem : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_rem a b =
   if b == 0u64 then Err (Int.ArithmeticError "UInt64.checked_rem: division by zero") else Ok (a % b)
 
+/// Like `checked_div`, divides and rounds toward zero. Returns `Err` for
+/// division by zero.
 divide : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let divide a b = checked_div a b
 
+/// Like `checked_rem`, returns the integer remainder, or `Err` for a zero
+/// divisor.
 remainder : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let remainder a b = checked_rem a b
 
+/// Divides and rounds toward zero. A zero divisor raises a defect.
 unsafe_div : UInt64 -> UInt64 -> UInt64
 let unsafe_div a b =
   if b == 0u64 then
@@ -164,6 +236,7 @@ let unsafe_div a b =
   else
     a / b
 
+/// Returns the integer remainder. A zero divisor raises a defect.
 unsafe_rem : UInt64 -> UInt64 -> UInt64
 let unsafe_rem a b =
   if b == 0u64 then
@@ -172,24 +245,31 @@ let unsafe_rem a b =
   else
     a % b
 
+/// Keeps bits set in both operands.
 bit_and : UInt64 -> UInt64 -> UInt64
 let bit_and a b =
   wrapping_from_int64 (Int64.bit_and (Int64.wrapping_from_uint64 a) (Int64.wrapping_from_uint64 b))
 
+/// Sets each bit present in at least one operand.
 bit_or : UInt64 -> UInt64 -> UInt64
 let bit_or a b =
   wrapping_from_int64 (Int64.bit_or (Int64.wrapping_from_uint64 a) (Int64.wrapping_from_uint64 b))
 
+/// Sets each bit present in exactly one operand.
 bit_xor : UInt64 -> UInt64 -> UInt64
 let bit_xor a b =
   wrapping_from_int64 (Int64.bit_xor (Int64.wrapping_from_uint64 a) (Int64.wrapping_from_uint64 b))
 
+/// Flips every bit of the integer.
 bit_not : UInt64 -> UInt64
 let bit_not a = wrapping_from_int64 (Int64.bit_not (Int64.wrapping_from_uint64 a))
 
+/// Shifts left by the count modulo 64, discarding high bits that leave the
+/// word.
 shift_left : UInt64 -> Int -> UInt64
 let shift_left a n = wrapping_from_int64 (Int64.shift_left (Int64.wrapping_from_uint64 a) n)
 
+/// Shifts right by the count modulo 64, filling high bits with zeros.
 shift_right : UInt64 -> Int -> UInt64
 let shift_right a n =
   wrapping_from_int64 (Int64.shift_right_unsigned (Int64.wrapping_from_uint64 a) n)
