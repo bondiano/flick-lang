@@ -16,25 +16,44 @@ peer_accept : String ->{Async} Unit
 foreign peer_accept from "./peer-session.ts" "peerAccept"
   arity 1
 
+peer_create_room : String ->{Async} Unit
+foreign peer_create_room from "./peer-session.ts" "peerCreateRoom"
+  arity 1
+
+peer_join_room : Unit ->{Async} Unit
+foreign peer_join_room from "./peer-session.ts" "peerJoinRoom"
+  arity 0
+
 peer_leave : Unit ->{} Unit
 foreign peer_leave from "./peer-session.ts" "peerLeave"
   arity 0
 
+disclosure : String -> String -> String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+let disclosure id target label expanded toggle =
+  attributes
+    [("aria-expanded", if expanded then "true" else "false"), ("aria-controls", target)]
+    (Ui.with_host
+      { ...Ui.host; id = Some id; class_name = Some "fr-btn" }
+      (Ui.button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { toggle () }) } [
+        Ui.text label,
+      ]))
+
+has_connection : Model -> Bool
+let has_connection m = m.peer.role != "local" || m.peer.phase != "idle" || m.peer.room_active
+
 peer_toggle : Atom.Writable Model -> Model -> Ui
 let peer_toggle model m =
-  attributes
-    [("aria-expanded", if m.peer_open then "true" else "false"), ("aria-controls", "fr-peer-panel")]
-    (Ui.with_host
-      { ...Ui.host; id = Some "fr-peer-toggle"; class_name = Some "fr-btn" }
-      (Ui.button
-        {
-          disabled = false
-          on_click =
-            Ui.Event.latest (fun _ -> task {
-              Atom.update model (fun cur -> { ...cur; peer_open = not cur.peer_open })
-            })
-        }
-        [Ui.text (tr m.locale "Connect REPLs" "Связать REPL")]))
+  let toggle =
+    disclosure
+      "fr-peer-toggle"
+      "fr-peer-panel"
+      (tr m.locale "Connect REPLs" "Связать REPL")
+      m.peer_open
+      (fun () -> Atom.update model (fun cur -> { ...cur; peer_open = not cur.peer_open }))
+  Ui.fragment [
+    toggle,
+    if not m.peer_open && has_connection m then leave_button model m else Ui.empty,
+  ]
 
 action : String -> String -> Bool -> (Unit ->{Atom.Write, Async} Unit) -> Ui
 let action id label disabled act =
@@ -58,35 +77,48 @@ let disconnect model =
   clear_fields model
   peer_leave ()
 
-copy_code : Atom.Writable Model -> Model ->{Atom.Write, Async} Unit
-let copy_code model m =
+copy_shared : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+let copy_shared model m value fallback =
   let ok =
-    try copy_text m.peer.code with
+    try copy_text value with
     | JsError _ -> false
-  let note =
-    if ok then
-      tr m.locale "Copied" "Скопировано"
-    else
-      tr m.locale "Select the code and copy it manually." "Выделите код и скопируйте вручную."
+  let note = if ok then tr m.locale "Copied" "Скопировано" else fallback
   Atom.update model (fun cur ->
-    if cur.peer.code == m.peer.code then ({ ...cur; peer_copy_note = note }) else cur
+    if cur.peer.code == value || cur.peer.room_link == value then
+      ({ ...cur; peer_copy_note = note })
+    else
+      cur
   )
+
+ready_status : Model -> String
+let ready_status m =
+  if m.peer.role == "guest" then
+    tr m.locale "Connected to host" "Вы подключены к ведущему"
+  else if m.peer.role == "host" then
+    tr m.locale "Connected guests" "Подключено гостей" ++ " · " ++ show m.peer.peers
+  else if m.peer.room_invited then
+    tr m.locale "Classroom invitation" "Приглашение в комнату"
+  else
+    tr m.locale "Classroom" "Учебная комната"
 
 status : Model -> String
 let status m =
   match m.peer.phase with
+  | "room-creating" -> tr m.locale "Creating room…" "Создаём комнату…"
+  | "room-joining" -> tr m.locale "Joining room…" "Входим в комнату…"
   | "creating" -> tr m.locale "Creating invitation…" "Создаём приглашение…"
   | "answering" -> tr m.locale "Creating reply…" "Готовим ответ…"
   | "offer" -> tr m.locale "Waiting for a reply" "Ждём ответ гостя"
   | "answer" -> tr m.locale "Waiting for the host" "Ждём подключения ведущего"
   | "connecting" -> tr m.locale "Connecting…" "Подключаемся…"
-  | _ ->
-    if m.peer.role == "guest" then
-      tr m.locale "Connected to host" "Вы подключены к ведущему"
-    else if m.peer.role == "host" then
-      tr m.locale "Connected guests" "Подключено гостей" ++ " · " ++ show m.peer.peers
-    else
-      tr m.locale "Local session" "Локальная сессия"
+  | _ -> ready_status m
+
+copy_feedback : Model -> Ui
+let copy_feedback m =
+  if m.peer_copy_note == "" then
+    Ui.empty
+  else
+    Ui.with_host { ...Ui.host; role = Some "status" } (Ui.paragraph [Ui.text m.peer_copy_note])
 
 code_output : Atom.Writable Model -> Model -> Ui
 let code_output model m = ui {
@@ -100,13 +132,10 @@ let code_output model m = ui {
       }
       pre { class_name = "fr-peer-code" } (text m.peer.code)
     action "fr-peer-copy" (tr m.locale "Copy code" "Скопировать код") false (fun () ->
-      copy_code model m
+      copy_shared model m m.peer.code
+        tr m.locale "Select the code and copy it manually." "Выделите код и скопируйте вручную."
     )
-  if m.peer_copy_note != "" then
-    Ui.with_host { ...Ui.host; role = Some "status" }
-      paragraph (text m.peer_copy_note)
-  else
-    empty
+  copy_feedback m
 }
 
 code_input : Atom.Writable Model -> Model -> Ui
@@ -190,8 +219,12 @@ let leave_button model m =
   let label =
     if m.peer.role == "guest" then
       tr m.locale "Leave session" "Выйти из сессии"
+    else if m.peer.room_active then
+      tr m.locale "Close room" "Закрыть комнату"
     else if m.peer.peers > 0 then
       tr m.locale "End sharing" "Отключить гостей"
+    else if m.peer.room_invited && m.peer.phase == "idle" then
+      tr m.locale "Stay in my REPL" "Остаться в своём REPL"
     else
       tr m.locale "Cancel connection" "Отменить подключение"
   action "fr-peer-leave" label false (fun () -> disconnect model)
@@ -217,6 +250,242 @@ let handshake_controls model m = ui {
     empty
 }
 
+connection_error : Model -> String
+let connection_error m =
+  let say = tr m.locale
+  match m.peer.message with
+  | "no-direct-route" | "room-no-route" ->
+    say
+      "The browsers could not connect through WebRTC. The host can run a room server on the class network or use a server reachable over HTTPS."
+      "Браузерам не удалось установить связь по WebRTC. Ведущий может запустить сервер комнат в общей локальной сети или указать адрес доступного HTTPS-сервера."
+  | "room-full" ->
+    say
+      "The room is full. Try joining again after a guest leaves."
+      "В комнате нет свободных мест. Попробуйте войти, когда кто-нибудь выйдет."
+  | "room-gone" ->
+    say
+      "This room has closed. Ask the host for a new link."
+      "Комната закрыта. Попросите ведущего прислать новую ссылку."
+  | "room-denied" ->
+    say
+      "The server refused access. Check the room link and server address."
+      "Сервер отклонил подключение. Проверьте ссылку на комнату и адрес сервера."
+  | "room-unreachable" ->
+    say
+      "Could not reach the room server. Check its address and try again."
+      "Сервер комнат недоступен. Проверьте адрес и попробуйте ещё раз."
+  | "room-invalid" ->
+    say
+      "The room link or server address is invalid. Check the full address."
+      "Некорректная ссылка на комнату или адрес сервера. Проверьте, что адрес скопирован целиком."
+  | "room-no-server" ->
+    say "Enter the HTTPS address of your room server." "Укажите HTTPS-адрес вашего сервера комнат."
+  | _ -> m.peer.message
+
+setup_guide : Model -> Ui
+let setup_guide m =
+  let label = tr m.locale "Set up a room server" "Как настроить сервер комнат"
+  match Ui.safe_url "../reference/repl/#classroom" with
+  | Some url -> Ui.link { href = url } [Ui.text label]
+  | None -> Ui.text label
+
+room_server_field : Atom.Writable Model -> Model -> Ui
+let room_server_field model m = ui {
+  div { class_name = "fr-room-row" }
+    Ui.with_host
+      {
+        ...Ui.host
+        id = Some "fr-room-server"
+        aria_label = Some (tr m.locale "Room server HTTPS address" "HTTPS-адрес сервера комнат")
+        auto_capitalize = Some false
+        auto_correct = Some false
+      }
+      input {
+        value = m.room_server_input
+        placeholder = "https://rooms.example.org"
+        on_input =
+          Ui.Event.latest (fun ev -> task {
+            Atom.update model (fun cur -> { ...cur; room_server_input = ev.value })
+          })
+      }
+    setup_guide m
+}
+
+start_room : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let start_room model origin =
+  clear_fields model
+  Atom.update model (fun cur -> { ...cur; peer_direct_open = false })
+  peer_create_room origin
+
+primary : Ui -> Ui
+let primary node = Ui.with_host { ...Ui.host; class_name = Some "fr-btn fr-primary" } node
+
+uses_cloud : Model -> Bool
+let uses_cloud m = m.peer.room_server == "https://0.peerjs.com" || m.peer.room_server == ""
+
+server_disclosure : Model -> String
+let server_disclosure m =
+  if uses_cloud m then
+    tr
+      m.locale
+      "The browsers use the public PeerJS Cloud service to find one another. Code and results travel directly over WebRTC."
+      "Публичная служба PeerJS Cloud помогает браузерам найти друг друга. Код и результаты передаются напрямую по WebRTC."
+  else
+    tr
+      m.locale
+      "The room server can read shared commands, results and session history."
+      "Сервер комнаты видит общие команды, результаты и историю сессии."
+
+own_server_form : Atom.Writable Model -> Model -> Ui
+let own_server_form model m =
+  let origin = String.trim m.room_server_input
+  let disabled = origin == "" || m.backend != Vm || m.running || m.loading
+  ui {
+    paragraph
+      text
+        (tr
+          m.locale
+          "Enter your server’s HTTPS address. It can read shared commands, results and session history."
+          "Укажите HTTPS-адрес вашего сервера. Он сможет читать общие команды, результаты и историю сессии.")
+    room_server_field model m
+    action "fr-room-create-local" (tr m.locale "Create on this server" "Создать на этом сервере") disabled (fun () ->
+        start_room model origin
+      )
+  }
+
+own_server : Atom.Writable Model -> Model -> Ui
+let own_server model m = ui {
+  div { class_name = "fr-peer-direct-section" }
+    disclosure "fr-room-server-toggle" "fr-room-server-panel" (tr
+        m.locale
+        "Use your own room server"
+        "Свой сервер комнат") m.room_server_open
+      (fun () ->
+        Atom.update model (fun cur -> { ...cur; room_server_open = not cur.room_server_open })
+      )
+    Ui.with_host {
+      ...Ui.host
+      id = Some "fr-room-server-panel"
+      aria_hidden = Some (not m.room_server_open)
+    }
+      div { class_name = if m.room_server_open then "fr-room-fields" else "fr-hidden" }
+        if m.room_server_open then own_server_form model m else empty
+}
+
+create_controls : Atom.Writable Model -> Model -> Ui
+let create_controls model m = ui {
+  div { class_name = "fr-room-row" }
+    primary
+      (action
+        "fr-room-create"
+        (tr m.locale "Create room" "Создать комнату")
+        (m.loading || m.running || m.backend != Vm)
+        (fun () -> start_room model ""))
+    if m.backend == Vm then
+      paragraph
+        text
+          (tr
+            m.locale
+            "Anyone with the link can see recent history and run Flick in your VM. Keep this tab open."
+            "По ссылке гости увидят последние записи и смогут выполнять код в вашей ВМ. Оставьте вкладку открытой.")
+    else
+      paragraph
+        text
+          tr m.locale "Switch to VM to host a room." "Чтобы создать комнату, переключитесь на ВМ."
+  paragraph (text (server_disclosure m))
+  if uses_cloud m then own_server model m else empty
+}
+
+join_controls : Model -> Ui
+let join_controls m = ui {
+  div { class_name = "fr-room-row" }
+    paragraph
+      text (
+          if uses_cloud m then
+            tr m.locale "Signaling service " "Служба соединения "
+          else
+            tr m.locale "Room server " "Сервер комнаты "
+        )
+      Ui.with_host { ...Ui.host; id = Some "fr-room-origin" }
+        span { class_name = "fr-room-origin" } (text m.peer.room_server)
+    primary
+      (action
+        "fr-room-join"
+        (tr m.locale "Join room" "Войти в комнату")
+        (m.loading || m.running || m.peer.phase != "idle")
+        (fun () -> peer_join_room ()))
+  paragraph (text (server_disclosure m))
+}
+
+room_link : Atom.Writable Model -> Model -> Ui
+let room_link model m = ui {
+  paragraph
+    text
+      (tr
+        m.locale
+        "Share this link with everyone joining the room."
+        "Отправьте эту ссылку всем участникам комнаты.")
+  div { class_name = "fr-room-row" }
+    Ui.keyed m.peer.room_link
+      attributes [("readOnly", "readonly")]
+        Ui.with_host {
+          ...Ui.host
+          id = Some "fr-room-link"
+          aria_label = Some (tr m.locale "Room invitation link" "Ссылка на комнату")
+        }
+          Ui.input {
+            value = m.peer.room_link
+            placeholder = ""
+            on_input = Ui.Event.latest (fun _ -> task { () })
+          }
+    primary
+      action "fr-room-copy" (tr m.locale "Copy link" "Скопировать ссылку") false (fun () ->
+        copy_shared model m m.peer.room_link
+          (tr
+            m.locale
+            "Select the link and copy it manually."
+            "Выделите ссылку и скопируйте вручную.")
+      )
+  copy_feedback m
+}
+
+classroom_controls : Atom.Writable Model -> Model -> Ui
+let classroom_controls model m =
+  if m.peer.room_link != "" then
+    room_link model m
+  else if m.peer.room_invited && not m.peer.room_active then
+    join_controls m
+  else if m.peer.role == "local" && m.peer.phase == "idle" then
+    create_controls model m
+  else
+    Ui.empty
+
+direct_section : Atom.Writable Model -> Model -> Ui
+let direct_section model m = ui {
+  div { class_name = "fr-peer-direct-section" }
+    disclosure "fr-peer-direct-toggle" "fr-peer-direct" (tr
+        m.locale
+        "Direct connection"
+        "Прямое подключение") m.peer_direct_open
+      (fun () ->
+        Atom.update model (fun cur -> { ...cur; peer_direct_open = not cur.peer_direct_open })
+      )
+    Ui.with_host {
+      ...Ui.host
+      id = Some "fr-peer-direct"
+      aria_hidden = Some (not m.peer_direct_open)
+    }
+      div { class_name = if m.peer_direct_open then "fr-peer-outgoing" else "fr-hidden" }
+        if m.peer_direct_open then handshake_controls model m else empty
+}
+
+show_direct : Model -> Bool
+let show_direct m =
+  not m.peer.room_active
+    && not m.peer.room_invited
+    && not (String.starts_with "room-" m.peer.phase)
+    && m.peer.role != "guest"
+
 peer_panel : Atom.Writable Model -> Model -> Ui
 let peer_panel model m =
   if not m.peer_open then
@@ -230,34 +499,26 @@ let peer_panel model m =
           ...Ui.host
           id = Some "fr-peer-panel"
           role = Some "region"
-          aria_label = Some (tr m.locale "Peer connection" "P2P-соединение")
+          aria_label = Some (tr m.locale "Shared REPL" "Совместная сессия REPL")
         }
         div { class_name = "fr-peer-panel" }
-          connection_status m
+          div { class_name = "fr-room-heading" }
+            connection_status m
+            if has_connection m || m.peer.room_invited then leave_button model m else empty
           if m.peer.message != "" then
             Ui.with_host { ...Ui.host; role = Some "alert" }
-              div { class_name = "fr-stderr" }
-                (text
-                  (
-                    if m.peer.message == "no-direct-route" then
-                      tr
-                        m.locale
-                        "These browsers could not connect directly. A VPN or firewall can block WebRTC."
-                        "Браузеры не смогли соединиться напрямую. VPN или сетевой экран могут блокировать WebRTC."
-                    else
-                      m.peer.message
-                  ))
+              div { class_name = "fr-stderr" } (text (connection_error m))
           else
             empty
-          handshake_controls model m
+          classroom_controls model m
           if m.peer.role == "guest" then
             paragraph
               text
                 (tr
                   m.locale
-                  "This session runs in the host’s VM. The host controls Stop and Reset."
+                  "Your commands run in the host’s VM. The host controls Stop and Reset."
                   "Ваши команды выполняются в ВМ ведущего. Остановить вычисление и сбросить сессию может ведущий.")
           else
             empty
-          if m.peer.role != "local" || m.peer.phase != "idle" then leave_button model m else empty
+          if show_direct m then direct_section model m else empty
     }

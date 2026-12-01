@@ -189,6 +189,10 @@ type alias PeerStatus = {
   code : String
   message : String
   peers : Int
+  room_link : String
+  room_server : String
+  room_invited : Bool
+  room_active : Bool
 }
 
 type alias Model = {
@@ -197,6 +201,9 @@ type alias Model = {
   cells : List Cell
   peer : PeerStatus
   peer_open : Bool
+  peer_direct_open : Bool
+  room_server_open : Bool
+  room_server_input : String
   peer_input : String
   peer_copy_note : String
   peer_cells : List Cell
@@ -284,8 +291,21 @@ let initial_model config = {
   locale = if config.locale == "ru" then Ru else En
   backend = Vm
   cells = []
-  peer = { role = "local"; phase = "idle"; code = ""; message = ""; peers = 0 }
+  peer = {
+    role = "local"
+    phase = "idle"
+    code = ""
+    message = ""
+    peers = 0
+    room_link = ""
+    room_server = ""
+    room_invited = false
+    room_active = false
+  }
   peer_open = false
+  peer_direct_open = false
+  room_server_open = false
+  room_server_input = ""
   peer_input = ""
   peer_copy_note = ""
   peer_cells = []
@@ -437,7 +457,7 @@ let status_text m =
     let eng =
       if m.peer.role == "guest" then
         tr m.locale "Host VM" "ВМ ведущего"
-      else if m.peer.peers > 0 then
+      else if m.peer.peers > 0 || m.peer.room_active then
         tr m.locale "Guests connected" "Подключено гостей" ++ " · " ++ show m.peer.peers
       else if m.backend == Vm then
         tr m.locale "VM (sandboxed)" "ВМ (песочница)"

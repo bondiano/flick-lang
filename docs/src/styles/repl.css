@@ -79,15 +79,43 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 .fr-peer-panel [role="alert"] { overflow-wrap: anywhere; }
 .fr-peer-panel > button { justify-self: start; }
 .fr-peer-panel .fr-btn { border-color: var(--fr-rule); }
+.fr-room-heading, .fr-room-row,
 .fr-peer-code-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem 0.75rem;
 }
-.fr-peer-code-row > p { flex: 1 1 15rem; }
+.fr-room-row > p, .fr-peer-code-row > p { flex: 1 1 15rem; }
+.fr-room-heading { justify-content: space-between; }
+.fr-room-heading p { color: var(--sl-color-white); font-weight: 600; }
+.fr-room-fields > button { justify-self: start; }
+.fr-room-fields, .fr-peer-direct-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+.fr-peer-direct-section {
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--fr-rule);
+}
+.fr-room-row a { color: var(--sl-color-accent-high); }
+.fr-room-origin { overflow-wrap: anywhere; font-family: var(--sl-font-mono); }
+:is(#fr-peer-direct-toggle, #fr-room-server-toggle) { justify-self: start; border-color: transparent; padding-inline: 0.3rem; }
+:is(#fr-peer-direct-toggle, #fr-room-server-toggle)::before {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-inline: 0.1rem 0.6rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  vertical-align: 0.12em;
+}
+:is(#fr-peer-direct-toggle, #fr-room-server-toggle)[aria-expanded="true"]::before { transform: rotate(45deg); }
 .fr-peer-outgoing { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
-.fr .fr-peer-code, #fr-peer-input {
+.fr .fr-peer-code, #fr-peer-input, #fr-room-link, #fr-room-server {
   flex: 1 1 14rem;
   min-width: 0;
   max-width: 42rem;
@@ -99,6 +127,9 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 }
 .fr .fr-peer-code { overflow-x: auto; white-space: pre; user-select: all; }
 #fr-peer-input { height: 2rem; resize: vertical; }
+#fr-room-link, #fr-room-server { height: 2rem; }
+#fr-room-link { user-select: all; }
+#fr-room-server { max-width: 24rem; }
 .fr-peer-panel :focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 2px; }
 
 .fr button {

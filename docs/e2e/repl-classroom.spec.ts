@@ -1,0 +1,127 @@
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import { createRoomServer } from "../../tools/repl-rooms/server.mjs";
+
+const test = base.extend<{ classroomURL: string }>({
+  classroomURL: async ({}, use) => {
+    const siteDir = fileURLToPath(new URL("../dist/", import.meta.url));
+    const server = createRoomServer({ siteDir });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing classroom listener address");
+      await use(`http://127.0.0.1:${address.port}/flick-lang/repl/`);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  },
+});
+
+function withoutWebRTC(context: BrowserContext) {
+  return context.addInitScript(() => Object.defineProperty(window, "RTCPeerConnection", { value: undefined }));
+}
+
+function cell(page: Page, source: string) {
+  return page.locator(".fr-cell").filter({ has: page.getByText(source, { exact: true }) });
+}
+
+async function typePhrase(page: Page, source: string) {
+  await expect(page.locator("#fr-run-btn")).toBeEnabled();
+  await page.locator("#fr-cm .cm-content").click();
+  await page.keyboard.insertText(source);
+}
+
+async function submit(page: Page, source: string) {
+  await typePhrase(page, source);
+  await page.locator("#fr-run-btn").click();
+}
+
+test("a class of twelve shares one host VM by invitation even when WebRTC is unavailable", async ({
+  page: host, browser, classroomURL,
+}) => {
+  test.setTimeout(180_000);
+  const contexts: BrowserContext[] = [];
+  const guests: Page[] = [];
+  const size = 12;
+  const initialize = "let! shared = Ref.make 0";
+  const draft = "let privateDraft = 17";
+
+  try {
+    await withoutWebRTC(host.context());
+    await host.goto(classroomURL);
+    await expect(host.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+    await host.locator("#fr-peer-toggle").click();
+    await host.locator("#fr-room-create").click({ timeout: 10_000 });
+    const link = host.locator("#fr-room-link");
+    await expect(link).toHaveJSProperty("readOnly", true);
+    const invite = await link.inputValue();
+    expect(new URL(invite).origin).toBe(new URL(classroomURL).origin);
+    await submit(host, initialize);
+    await expect(cell(host, initialize)).toContainText("bound shared", { timeout: 30_000 });
+
+    let joins = 0;
+    for (let group = 0; group < size / 3; group++) {
+      const batch = await Promise.all(Array.from({ length: 3 }, async () => {
+        const context = await browser.newContext();
+        contexts.push(context);
+        await withoutWebRTC(context);
+        context.on("request", req => {
+          if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/join")) joins++;
+        });
+        const page = await context.newPage();
+        await page.goto(invite);
+        await expect(page.locator("#fr-room-join")).toBeEnabled({ timeout: 60_000 });
+        await expect(page.locator("#fr-peer-status")).toHaveAttribute("data-role", "local");
+        return page;
+      }));
+      guests.push(...batch);
+    }
+    await typePhrase(guests[0], draft);
+    expect(joins).toBe(0);
+    await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", "0");
+    await Promise.all(guests.map(page => page.locator("#fr-room-join").click()));
+    await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", String(size), { timeout: 30_000 });
+    await Promise.all(guests.map(async page => {
+      await expect(page.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest", { timeout: 30_000 });
+      await expect(cell(page, initialize)).toContainText("bound shared");
+    }));
+    expect(joins).toBe(size);
+    await expect(guests[0].locator("#fr-cm .cm-content")).toHaveText("");
+
+    // Distinct phrases make dropped and duplicated deliveries observable independently.
+    const updates = guests.map((_, i) => `Ref.update shared (fun n${i} -> n${i} + 1)`);
+    await Promise.all(guests.map((page, i) => typePhrase(page, updates[i])));
+    await Promise.all(guests.map(page => page.locator("#fr-run-btn").click()));
+    await Promise.all(updates.map(async source => {
+      await expect(cell(host, source)).toHaveCount(1, { timeout: 30_000 });
+      await expect(cell(host, source)).toContainText("Unit", { timeout: 30_000 });
+    }));
+    await submit(host, "Ref.get shared");
+    await Promise.all([host, ...guests].map(async page => {
+      await expect(cell(page, "Ref.get shared")).toContainText("12 : Int", { timeout: 30_000 });
+      await expect(page.locator(".fr-cell")).toHaveCount(size + 2);
+    }));
+
+    await guests[0].locator("#fr-peer-leave").click();
+    await expect(guests[0].locator("#fr-cm .cm-content")).toHaveText(draft);
+    await expect(cell(guests[0], initialize)).toHaveCount(0);
+    await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", "11");
+    const afterLeave = "Ref.get shared + 1";
+    await submit(guests[1], afterLeave);
+    await expect(cell(host, afterLeave)).toContainText("13 : Int");
+    await expect(cell(guests[0], afterLeave)).toHaveCount(0);
+
+    await host.locator("#fr-peer-leave").click();
+    await Promise.all(guests.slice(1).map(page =>
+      expect(page.locator("#fr-peer-status")).toHaveAttribute("data-role", "local", { timeout: 30_000 })));
+    await guests[0].goto("about:blank");
+    await guests[0].goto(invite);
+    await guests[0].locator("#fr-room-join").click();
+    await expect(guests[0].locator("#fr-peer-panel").getByRole("alert")).toContainText(/closed/i);
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+  }
+});

@@ -1,18 +1,29 @@
 import { PeerTransport } from "./peer-transport.ts";
 import { encodeCell, isSharedSource, isWireCell, recentCells, type LocalCell, type WireCell } from "./peer-cells.ts";
+import { parseRoomInvite, roomInviteUrl, roomServerOrigin } from "./room-invite.ts";
+import type { RoomClient } from "./room-transport.ts";
 
 // The hosting tab executes queued inputs. A guest receives display records and
 // acknowledgements, so its private compiler and VM stay available after leaving.
 type Role = "local" | "host" | "guest";
-type Phase = "idle" | "creating" | "offer" | "answering" | "answer" | "connecting";
+type Phase = "idle" | "creating" | "offer" | "answering" | "answer" | "connecting" | "room-creating" | "room-joining";
 
-interface Link {
-  readonly transport: PeerTransport;
+interface Link<T extends Pick<PeerTransport, "send" | "close"> = Pick<PeerTransport, "send" | "close">> {
+  readonly transport: T;
   readonly hosting: boolean;
   seeded: boolean;
   lastCell: number;
   sequence: number;
   outstanding: boolean;
+}
+
+interface Classroom {
+  life: AbortController;
+  origin: string;
+  hosting: boolean;
+  links: Map<string, Link>;
+  client?: RoomClient;
+  url?: string;
 }
 
 interface Input {
@@ -23,7 +34,10 @@ interface Input {
 const QUEUE_LIMIT = 64;
 const guests = new Set<Link>();
 let host: Link | undefined;
-let pairing: Link | undefined;
+let pairing: Link<PeerTransport> | undefined;
+let classroom: Classroom | undefined;
+const publicSignaling = "https://0.peerjs.com";
+let invitation = typeof window === "undefined" ? undefined : parseRoomInvite(window.location.href);
 let phase: Phase = "idle";
 let code = "";
 let message = "";
@@ -40,11 +54,22 @@ let updateChars = 0;
 
 function role(): Role {
   if (host) return "guest";
-  return guests.size > 0 || pairing?.hosting || active || inputs.length > 0 ? "host" : "local";
+  return classroom?.hosting || guests.size > 0 || pairing?.hosting || active || inputs.length > 0 ? "host" : "local";
+}
+
+function defaultRoomServer(): string {
+  if (typeof window === "undefined") return "";
+  const config = document.getElementById("flick-repl")?.dataset.roomServer;
+  if (config) return roomServerOrigin(config, location.href) ?? "";
+  return location.hostname.endsWith(".github.io") ? publicSignaling : location.origin;
 }
 
 export function peerStatus() {
-  return { role: role(), phase, code, message, peers: host ? 1 : guests.size };
+  return {
+    role: role(), phase, code, message: message || (invitation === null ? "room-invalid" : ""), peers: host ? 1 : guests.size,
+    room_link: classroom?.url ?? "", room_server: classroom?.origin ?? invitation?.origin ?? defaultRoomServer(),
+    room_invited: !!invitation, room_active: !!classroom?.client,
+  };
 }
 
 function refresh(): void {
@@ -71,6 +96,10 @@ function clearUpdates(): void {
 }
 
 function end(link: Link, reason: string): void {
+  if (classroom && host === link) {
+    closeClassroom(classroom, reason);
+    return;
+  }
   if (pairing === link) {
     pairing = undefined;
     phase = "idle";
@@ -82,6 +111,9 @@ function end(link: Link, reason: string): void {
     clearUpdates();
   } else if (guests.delete(link)) {
     inputs = inputs.filter(input => input.origin !== link);
+    if (classroom) {
+      for (const [peer, member] of classroom.links) if (member === link) classroom.links.delete(peer);
+    }
   } else {
     return;
   }
@@ -91,12 +123,31 @@ function end(link: Link, reason: string): void {
 }
 
 export function peerLeave(): void {
+  if (classroom) closeClassroom(classroom, "");
+  forgetInvitation();
   if (pairing) end(pairing, "");
   if (host) end(host, "");
   for (const guest of guests) end(guest, "");
   message = "";
   refresh();
 }
+
+function forgetInvitation(): void {
+  if (invitation === undefined) return;
+  invitation = undefined;
+  if (typeof window !== "undefined" && parseRoomInvite(location.href) !== undefined) {
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
+}
+
+if (typeof window !== "undefined") window.addEventListener("hashchange", () => {
+  if (classroom || host || guests.size || pairing) return;
+  const next = parseRoomInvite(location.href);
+  if (next === undefined && invitation === undefined) return;
+  invitation = next;
+  message = "";
+  refresh();
+});
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => {
   peerLeave();
@@ -188,9 +239,7 @@ function receive(link: Link, text: string): void {
   end(link, "Unexpected REPL message from the peer.");
 }
 
-function open(link: Link): void {
-  if (pairing !== link) return;
-  pairing = undefined;
+function connected(link: Link): void {
   phase = "idle";
   code = "";
   message = "";
@@ -203,12 +252,87 @@ function open(link: Link): void {
   refresh();
 }
 
+function closeClassroom(room: Classroom, reason: string): void {
+  if (classroom !== room) return;
+  classroom = undefined;
+  room.life.abort();
+  room.client?.close();
+  if (room.hosting) {
+    for (const link of room.links.values()) guests.delete(link);
+    inputs = inputs.filter(input => !input.origin);
+  } else if (host) {
+    host = undefined;
+    pendingSource = "";
+    clearUpdates();
+  }
+  room.links.clear();
+  phase = "idle";
+  message = reason;
+  refresh();
+}
+
+async function enterClassroom(hosting: boolean, server = ""): Promise<void> {
+  if (classroom || pairing || host || guests.size || active || inputs.length) return;
+  const target = invitation;
+  if ((!hosting && !target) || (hosting && target)) return;
+  if (hosting && target === null) forgetInvitation();
+  const origin = roomServerOrigin(hosting ? server || defaultRoomServer() : target!.origin, location.href);
+  if (!origin) {
+    message = server ? "room-invalid" : "room-no-server";
+    refresh();
+    return;
+  }
+  const room: Classroom = { life: new AbortController(), hosting, origin, links: new Map() };
+  classroom = room;
+  phase = hosting ? "room-creating" : "room-joining";
+  message = "";
+  refresh();
+  try {
+    const connect = origin === publicSignaling
+      ? (await import("./p2p-room.ts")).openP2pRoom
+      : (await import("./room-transport.ts")).openClassroom;
+    const client = await connect(origin, hosting ? undefined : target!, room.life.signal);
+    if (classroom !== room) { client.close(); return; }
+    room.client = client;
+    if (hosting) room.url = roomInviteUrl(location.href, origin, client);
+    client.start({
+      join(peer, transport) {
+        if (classroom !== room) return;
+        const link: Link = { hosting, transport, seeded: false, lastCell: 0, sequence: 0, outstanding: false };
+        room.links.set(peer, link);
+        connected(link);
+        if (!hosting) forgetInvitation();
+      },
+      data(peer, data) {
+        const link = room.links.get(peer);
+        if (classroom === room && link) receive(link, data);
+      },
+      leave(peer, reason) {
+        const link = room.links.get(peer);
+        if (classroom === room && link) end(link, hosting ? "" : reason);
+      },
+      close(reason) { closeClassroom(room, reason); },
+    });
+    if (hosting) phase = "idle";
+    refresh();
+  } catch (error) {
+    closeClassroom(room, errorText(error));
+  }
+}
+
+export const peerCreateRoom = (server: string): Promise<void> => enterClassroom(true, server.trim());
+export const peerJoinRoom = (): Promise<void> => enterClassroom(false);
+
 async function pair(hosting: boolean, invitation = ""): Promise<void> {
-  if (pairing || host || (!hosting && (guests.size || active || inputs.length))) return;
-  const link: Link = {
+  if (classroom || pairing || host || (!hosting && (guests.size || active || inputs.length))) return;
+  const link: Link<PeerTransport> = {
     hosting, seeded: false, lastCell: 0, sequence: 0, outstanding: false,
     transport: new PeerTransport({
-      open: () => open(link),
+      open: () => {
+        if (pairing !== link) return;
+        pairing = undefined;
+        connected(link);
+      },
       close: reason => end(link, reason),
       message: text => receive(link, text),
     }),
