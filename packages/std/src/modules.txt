@@ -28,6 +28,7 @@ Fln.Parse
 Fln.Path
 Fln
 Redacted
+BigDecimal.Decimal
 BigDecimal
 Duration
 EqHash

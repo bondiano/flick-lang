@@ -1,0 +1,255 @@
+/// Coefficient-and-scale algorithms for `BigDecimal` where a backend has no
+/// decimal representation of its own.
+private module BigDecimal.Decimal exposing (..)
+
+import BigInt
+
+type Mode =
+  | ModeTowardZero
+  | ModeAwayFromZero
+  | ModeFloor
+  | ModeCeiling
+  | ModeHalfEven
+  | ModeHalfOdd
+  | ModeHalfAwayFromZero
+  | ModeHalfTowardZero
+  | ModeHalfFloor
+  | ModeHalfCeiling
+  | ModeExact
+
+scale_bigint : Float -> BigInt
+let scale_bigint sc = Option.with_default 0n (BigInt.from_number sc)
+
+pow10_aligned : BigInt -> BigInt
+let pow10_aligned n =
+  if n > 20000n then
+    Flick.Defect.defect ("Scale alignment must not exceed 20000 digits, got " ++ BigInt.to_string n)
+  else
+    10n ** n
+
+all_digits : Int -> String -> Bool
+let rec all_digits i s =
+  match String.char_code_at i s with
+  | Some c -> c >= 48 && c <= 57 && all_digits (i + 1) s
+  | None -> true
+
+signed_digits : String -> Bool
+let signed_digits s =
+  let first = String.char_code_at 0 s
+  let start = if first == Some 43 || first == Some 45 then 1 else 0
+  String.length s > start && all_digits start s
+
+trailing_zeros : String -> Int -> Int
+let rec trailing_zeros s end =
+  match String.char_code_at (end - 1) s with
+  | Some 48 -> trailing_zeros s (end - 1)
+  | _ -> String.length s - end
+
+/// Parses trimmed decimal text into `(coefficient, scale)`.
+parse : String -> Option (BigInt, Float)
+let parse text =
+  let source = String.trim text
+  find_exp : Int -> Option Int
+  let rec find_exp i =
+    match String.char_code_at i source with
+    | Some 101 | Some 69 -> Some i
+    | Some _ -> find_exp (i + 1)
+    | None -> None
+  if source == "" then
+    Some (0n, 0.0)
+  else
+    let parsed_exp =
+      match find_exp 0 with
+      | Some at ->
+        let base = String.slice 0 at source
+        let trail = String.slice (at + 1) (String.length source) source
+        if base == "" || not (signed_digits trail) then
+          None
+        else
+          match BigInt.parse trail with
+          | Some e when BigInt.abs e <= 9007199254740991n -> Some (base, e)
+          | _ -> None
+      | None -> Some (source, 0n)
+    match parsed_exp with
+    | None -> None
+    | Some (base, exp) ->
+      let parsed_base =
+        match String.index_of "." base with
+        | Some dot ->
+          let lead = String.slice 0 dot base
+          let trail = String.slice (dot + 1) (String.length base) base
+          if all_digits 0 trail then Some (lead ++ trail, into (String.length trail)) else None
+        | None -> Some (base, 0n)
+      match parsed_base with
+      | None -> None
+      | Some (digits, offset) ->
+        if not (signed_digits digits) then
+          None
+        else
+          let sc = offset - exp
+          if BigInt.abs sc > 9007199254740991n then
+            None
+          else
+            match BigInt.parse digits with
+            | None -> None
+            | Some value ->
+              let normalized =
+                if value == 0n then sc else sc - into (trailing_zeros digits (String.length digits))
+              if sc > 10000n || normalized < -10000n then
+                None
+              else
+                Some (value, BigInt.to_number sc)
+
+/// Strips trailing decimal zeros; zero normalizes to `(0n, 0.0)`.
+normalize_pair : BigInt -> Float -> (BigInt, Float)
+let normalize_pair value sc =
+  if value == 0n then
+    (0n, 0.0)
+  else if value % 10n != 0n then
+    (value, sc)
+  else
+    let digits = BigInt.to_string value
+    let dropped = trailing_zeros digits (String.length digits)
+    let end = String.length digits - dropped
+    let trimmed = Option.with_default 0n (BigInt.parse (String.slice 0 end digits))
+    (trimmed, BigInt.to_number (scale_bigint sc - into dropped))
+
+/// Formats `(value, sc)` in scientific notation after normalization.
+format_exponential : BigInt -> Float -> String
+let format_exponential raw_value raw_sc =
+  let (value, sc) = normalize_pair raw_value raw_sc
+  if value == 0n then
+    "0e+0"
+  else
+    let digits = BigInt.to_string value
+    let point = if value < 0n then 2 else 1
+    let head = String.slice 0 point digits
+    let tail = String.slice point (String.length digits) digits
+    let exp = into (String.length tail) - scale_bigint sc
+    let mantissa = if tail == "" then head else head ++ "." ++ tail
+    let exp_text = if exp >= 0n then "+" ++ BigInt.to_string exp else BigInt.to_string exp
+    mantissa ++ "e" ++ exp_text
+
+/// Formats `(value, sc)`, switching to exponential notation from normalized scale `±16`.
+format_plain : BigInt -> Float -> String
+let format_plain raw_value raw_sc =
+  let (value, sc) = normalize_pair raw_value raw_sc
+  if Float.abs sc >= 16.0 then
+    format_exponential value sc
+  else
+    let s = Int.truncate sc
+    let negative = value < 0n
+    let absolute = BigInt.to_string (if negative then -value else value)
+    let digits =
+      if s > 0 then
+        String.pad_start (s + 1) "0" absolute
+      else
+        String.pad_end (String.length absolute - s) "0" absolute
+    let point = String.length digits - s
+    let plain =
+      if s > 0 then
+        String.slice 0 point digits ++ "." ++ String.slice point (String.length digits) digits
+      else
+        digits
+    if negative then "-" ++ plain else plain
+
+/// Rescales `(value, sc)` to `target`, truncating dropped digits toward zero.
+rescale : Float -> BigInt -> Float -> BigInt
+let rescale target value sc =
+  let st = scale_bigint target
+  let cur = scale_bigint sc
+  if st > cur then
+    value * pow10_aligned (st - cur)
+  else if st < cur then
+    value / pow10_aligned (cur - st)
+  else
+    value
+
+/// Integer quotient `num / den` rounded by `mode`; `None` when `ModeExact` needs rounding.
+round_quotient : BigInt -> BigInt -> Mode -> Option BigInt
+let round_quotient num den mode =
+  let q = num / den
+  let r = num % den
+  if r == 0n then
+    Some q
+  else
+    let dir = if (num < 0n) != (den < 0n) then -1n else 1n
+    let half = 2n * BigInt.abs r - BigInt.abs den
+    let step up = Some (if up then q + dir else q)
+    match mode with
+    | ModeTowardZero -> Some q
+    | ModeAwayFromZero -> step true
+    | ModeFloor -> step (dir < 0n)
+    | ModeCeiling -> step (dir > 0n)
+    | ModeHalfAwayFromZero -> step (half >= 0n)
+    | ModeHalfTowardZero -> step (half > 0n)
+    | ModeHalfFloor -> step (half > 0n || (half == 0n && dir < 0n))
+    | ModeHalfCeiling -> step (half > 0n || (half == 0n && dir > 0n))
+    | ModeHalfEven -> step (half > 0n || (half == 0n && q % 2n != 0n))
+    | ModeHalfOdd -> step (half > 0n || (half == 0n && q % 2n == 0n))
+    | ModeExact -> None
+
+/// Default 100-digit division `(av, as_) / (bv, bs)` for non-zero `bv`.
+divide_precision : BigInt -> Float -> BigInt -> Float -> (BigInt, Float)
+let divide_precision av as_ bv bs =
+  if av == 0n then
+    (0n, 0.0)
+  else
+    let sc0 = scale_bigint as_ - scale_bigint bs
+    if av == bv then
+      (1n, BigInt.to_number sc0)
+    else
+      let negative = (av < 0n) != (bv < 0n)
+      let den = BigInt.abs bv
+      shift_up : BigInt -> BigInt -> (BigInt, BigInt)
+      let rec shift_up num sc = if num < den then shift_up (num * 10n) (sc + 1n) else (num, sc)
+      let (num, sc1) = shift_up (BigInt.abs av) sc0
+      let q0 = num / den
+      let r0 = num % den
+      digits_loop : BigInt -> BigInt -> Int -> BigInt -> (BigInt, BigInt, BigInt)
+      let rec digits_loop q r count sc =
+        if r == 0n || count >= 100 then
+          (q, r, sc)
+        else
+          let r10 = r * 10n
+          digits_loop (q * 10n + r10 / den) (r10 % den) (count + 1) (sc + 1n)
+      let count0 = String.length (BigInt.to_string q0)
+      let (q_mid, r_end, sc_end) = digits_loop q0 r0 count0 sc1
+      let q_final = if r_end * 10n / den >= 5n then q_mid + 1n else q_mid
+      (if negative then -q_final else q_final, BigInt.to_number sc_end)
+
+compare_pos : BigInt -> Float -> BigInt -> Float -> Ordering
+let compare_pos av as_ bv bs =
+  let sa = scale_bigint as_
+  let sb = scale_bigint bs
+  let diff = sa - sb
+  if BigInt.abs diff <= 100n then
+    if diff >= 0n then compare av (bv * 10n ** diff) else compare (av * 10n ** (-diff)) bv
+  else
+    let da = BigInt.to_string av
+    let db = BigInt.to_string bv
+    let la = String.length da
+    let lb = String.length db
+    let ea = into la - sa
+    let eb = into lb - sb
+    if ea != eb then
+      compare ea eb
+    else
+      let width = if la >= lb then la else lb
+      compare (String.pad_end width "0" da) (String.pad_end width "0" db)
+
+/// Exact numeric order of `(av, as_)` and `(bv, bs)`.
+compare_pair : BigInt -> Float -> BigInt -> Float -> Ordering
+let compare_pair av as_ bv bs =
+  if as_ == bs then
+    compare av bv
+  else if av == 0n && bv == 0n then
+    EQ
+  else if av <= 0n && bv >= 0n then
+    LT
+  else if av >= 0n && bv <= 0n then
+    GT
+  else if av < 0n then
+    compare_pos (-bv) bs (-av) as_
+  else
+    compare_pos av as_ bv bs
