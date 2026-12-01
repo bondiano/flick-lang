@@ -3,7 +3,7 @@ module Main exposing (main)
 type alias Point = { x : Int; y : Int }
 
 move : Point -> Int -> Point
-let move point dx = { ...point; x = point.x + dx }
+let move = ({ ..._1; x = _1.x + _2 })
 
 distance : Point -> Int
 let distance point = Int.abs point.x + Int.abs point.y

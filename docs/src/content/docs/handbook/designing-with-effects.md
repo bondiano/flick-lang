@@ -348,7 +348,7 @@ let users_live =
   }
 
 log_live : Layer none none {Log}
-let log_live = Layer.succeed Log { info = fun line -> console_log "[log] \{line}" }
+let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 ```
 
 `Layer.succeed Users` takes a record with the operations of `Users`.
@@ -505,7 +505,7 @@ user-facing response:
 #   }
 #
 # log_live : Layer none none {Log}
-# let log_live = Layer.succeed Log { info = fun line -> console_log "[log] \{line}" }
+# let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 #
 describe : String ->{Async, Users, Log} String
 let describe raw =
@@ -591,7 +591,7 @@ users_test : Layer none none {Users}
 let users_test =
   Layer.succeed Users {
     get = fun id ->
-      match List.find (fun user -> eq user.id id) [ada, grace] with
+      match List.find (eq _.id id) [ada, grace] with
       | Some user -> user
       | None -> Fail.fail (NotFound id);
   }
@@ -667,7 +667,7 @@ The example then exports these three tests:
 # let users_test =
 #   Layer.succeed Users {
 #     get = fun id ->
-#       match List.find (fun user -> eq user.id id) [ada, grace] with
+#       match List.find (eq _.id id) [ada, grace] with
 #       | Some user -> user
 #       | None -> Fail.fail (NotFound id);
 #   }

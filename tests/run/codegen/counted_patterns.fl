@@ -65,7 +65,7 @@ type Flag =
 type Ordinary = Ordinary { allow : Int }
 
 equal_flag : Flag -> Flag -> Bool
-let equal_flag left right = left == right
+let equal_flag = (==)
 
 render : Packed -> String
 let render packed =

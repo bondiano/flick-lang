@@ -26,7 +26,7 @@ export before a top-level function.
 ```flick fail S014
 @inline
 double : Float -> Float
-let double x = x * 2
+let double = (* 2)
 ```
 
 A misspelled item, such as `@lang integer`, an unknown attribute, such as

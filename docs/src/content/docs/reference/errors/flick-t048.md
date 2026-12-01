@@ -8,5 +8,5 @@ that none matches. The quick fix rewrites it.
 
 ```flick
 has_adult : List Float -> Bool
-let has_adult ages = List.any (fun a -> a >= 18) ages
+let has_adult ages = List.any (>= 18) ages
 ```

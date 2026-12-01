@@ -4,7 +4,7 @@ apply : FuncRef (Int -> Int) -> Int -> Int
 let apply r x = FuncRef.fun r x
 
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 
 describe : Show a => a -> String
 let describe value = show value
@@ -22,7 +22,7 @@ let partial = apply (add 1) 2
 
 local_function : Int -> Int
 let local_function by =
-  let step n = n + by
+  let step = (+ by)
   apply step 1
 //      ^^^^ FLICK-F015 `step` is a local
 

@@ -9,7 +9,7 @@ fields : Poly -> (Int, String)
 let fields p = (.id p 1, (p |> .id) "a")
 
 lambdas : Poly -> (Int, String)
-let lambdas p = ((fun r -> r.id) p 1, (p |> fun r -> r.id) "a")
+let lambdas p = (.id p 1, (p |> fun r -> r.id) "a")
 
 service Log =
   info : String ->{} Unit
@@ -20,6 +20,6 @@ let say () = Log.info "hi"
 // an effectful callback fits, and its call is the caller's
 callbacks : Unit ->{Log} Unit
 let callbacks () =
-  (fun h -> h ()) say
+  (_ ()) say
   say |> fun h -> h ()
   (fun h _ -> h ()) say 1

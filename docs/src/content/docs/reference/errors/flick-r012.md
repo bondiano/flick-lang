@@ -11,7 +11,7 @@ module App.Report exposing (total)
 import List exposing (map, filter)
 
 total : List Float -> Float
-let total xs = List.sum (map (fun x -> x * 2) xs)
+let total xs = List.sum (map (* 2) xs)
 ```
 
 `filter` is never used. An import whose module declares instances is kept:

@@ -19,7 +19,7 @@ no_instance : String
 let no_instance = show (Circle 1)
 
 no_function_show : String
-let no_function_show = show (fun x -> x + 1)
+let no_function_show = show (+ 1)
 
 ambiguous : String
 let ambiguous = show []

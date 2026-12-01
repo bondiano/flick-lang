@@ -1,6 +1,6 @@
 ---
 title: "Кинды и типы"
-source_hash: 8ae8699c0fe528f7
+source_hash: 4920bf35bfa2c26c
 ---
 
 После разрешения имён компилятор проверяет типы в каждом модуле без
@@ -128,7 +128,7 @@ let swap (a, b) = (b, a)
 проверяется по сигнатуре, и одну переданную функцию можно использовать
 с несколькими типами:
 
-```flick
+```flick keep
 apply_twice :
   (forall a. a -> a) -> (Float, String)
 let apply_twice transform =

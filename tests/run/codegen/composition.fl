@@ -7,10 +7,10 @@ say : String ->{Host.Console} Unit
 let say line = Platform.stdout_line line
 
 double : Int -> Int
-let double n = n * 2
+let double = (* 2)
 
 inc : Int -> Int
-let inc n = n + 1
+let inc = (+ 1)
 
 /// `f`, after saying that it was evaluated.
 named : String -> (Int -> Int) ->{Host.Console} (Int -> Int)
@@ -35,7 +35,7 @@ let main () =
   say <| show <| (double >> inc) 5
   say <| show <| (double << inc) 5
   say <| (double >> inc >> show) 20
-  say <| (show >> (fun s -> s ++ "!")) 12345
+  say <| (show >> (++ "!")) 12345
   say <| show <| List.map (inc >> double) [1, 2, 3]
   forward : Int -> Int
   let forward = named "f" double >> named "g" inc

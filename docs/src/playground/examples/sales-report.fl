@@ -8,7 +8,7 @@ type alias Order = { category : String; cents : Int; paid : Bool }
 
 totals : List Order -> List (String, Int)
 let totals orders =
-  let paid = List.filter (fun order -> order.paid) orders
+  let paid = List.filter .paid orders
   List.fold_left
     (fun report order ->
       let previous = Option.with_default 0 (HashMap.get order.category report)

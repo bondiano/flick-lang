@@ -24,7 +24,7 @@ let escaping path = scope {
 generic : Path ->{FileSystem; OpenError} (Int ->{FileSystem; ReadError} (Int, String))
 let generic path = scope {
   let file = FileSystem.open_scoped path
-  let with_text x = (x, FileSystem.read_all file)
+  let with_text = (_, FileSystem.read_all file)
   with_text
 }
 

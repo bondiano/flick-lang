@@ -49,7 +49,7 @@ let argument () = use_poly (Ref.make None)
 counted : Unit ->{} Int
 let counted () =
   let cell = Ref.make 0
-  let n : Show Int => Int = Ref.modify cell (fun k -> (k + 1, k + 1))
+  let n : Show Int => Int = Ref.modify cell (_1 + 1, _1 + 1)
   n
 
 //~ FLICK-T003 @11:31-11:36 expected `String`, found `Int`
@@ -60,4 +60,4 @@ let counted () =
 //~ FLICK-T013 @35:41-35:54 this is computed by a runtime call, so it cannot have the polymorphic type
 //~ FLICK-T013 @40:15-40:28 this is computed by a runtime call, so it cannot have the polymorphic type
 //~ FLICK-T013 @47:28-47:43 this is computed by a runtime call, so it cannot have the polymorphic type
-//~ FLICK-T013 @52:29-52:70 this is computed by a runtime call, so it cannot have the constrained type `Show Int => Int`
+//~ FLICK-T013 @52:29-52:61 this is computed by a runtime call, so it cannot have the constrained type `Show Int => Int`

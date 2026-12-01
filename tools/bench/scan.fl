@@ -4,7 +4,7 @@ module App.Main exposing (main)
 
 by_chars : String -> Bool
 let by_chars text =
-  not (String.is_empty text) && List.all (fun c -> c >= "0" && c <= "9") (String.chars text)
+  not (String.is_empty text) && List.all (_1 >= "0" && _1 <= "9") (String.chars text)
 
 by_places : String -> Bool
 let by_places text =

@@ -57,7 +57,7 @@ outcome : Result SchemaError a -> String
 let outcome result =
   match result with
   | Ok _ -> "ok"
-  | Err (SchemaError issues) -> show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+  | Err (SchemaError issues) -> show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 exported : Result Codec.ExportError String -> String
 let exported result =

@@ -27,7 +27,7 @@ let sum = (_ + _)
 
 Number the parameters:
 
-```flick
+```flick keep
 module App.Example exposing (sum)
 
 sum : Int -> Int -> Int

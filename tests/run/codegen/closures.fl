@@ -57,5 +57,5 @@ let main () =
   compose : (Int -> Int) -> (Int -> Int) -> Int -> Int
   let compose = fun f g x -> f (g x)
   twice : Int -> Int
-  let twice = compose (fun x -> x * 2) (fun x -> x + 1)
+  let twice = compose (* 2) (+ 1)
   Platform.stdout_line (show (twice 4))

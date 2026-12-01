@@ -20,7 +20,7 @@ let greeter_live =
     Greeter
     (task {
       let p = Config.prefix ()
-      { greet = fun name -> p ++ ", " ++ name }
+      { greet = (p ++ ", " ++ _) }
     })
 
 greet : String ->{Host.Console, Greeter} Unit
@@ -30,7 +30,7 @@ failing : Layer none {BootError} {Greeter}
 let failing = Layer.effect Greeter (task { Fail.fail (BootError "no greeter") })
 
 fallback : Layer none none {Greeter}
-let fallback = Layer.succeed Greeter { greet = fun name -> "fallback " ++ name }
+let fallback = Layer.succeed Greeter { greet = ("fallback " ++) }
 
 recovered : Layer {Host.Console} none {Greeter}
 let recovered =
@@ -46,7 +46,7 @@ let counting count =
   Layer.effect
     Config
     (task {
-      Ref.update count (fun n -> n + 1)
+      Ref.update count (+ 1)
       { prefix = fun () -> "counted" }
     })
 
@@ -58,10 +58,10 @@ let layers () =
   }
   provide recovered { greet "catch" }
   provide (Layer.catch_cause (fun _ -> fallback) failing) { greet "catch_cause" }
-  provide Layer.sync Greeter (fun () -> { greet = fun n -> "sync " ++ n }) { greet "x" }
+  provide Layer.sync Greeter (fun () -> { greet = ("sync " ++) }) { greet "x" }
   provide Layer.suspend (fun () -> fallback) { greet "suspend" }
   provide Layer.unwrap (task { fallback }) { greet "unwrap" }
-  provide Layer.merge_all fallback [Layer.succeed Greeter { greet = fun n -> "second " ++ n }] {
+  provide Layer.merge_all fallback [Layer.succeed Greeter { greet = ("second " ++) }] {
     greet "merge_all"
   }
   provide Layer.merge
@@ -80,9 +80,7 @@ let layers () =
   let tapped = Layer.tap (fun _ -> Platform.stdout_line "tap") config_layer
   provide tapped { () }
   let mapped =
-    Layer.flat_map
-      (fun _ -> Layer.succeed Greeter { greet = fun n -> "flat_map " ++ n })
-      config_layer
+    Layer.flat_map (fun _ -> Layer.succeed Greeter { greet = ("flat_map " ++) }) config_layer
   provide mapped { greet "x" }
   let exits =
     parallel_exits [
@@ -143,7 +141,7 @@ let failed_build_cleanup () =
     Layer.from_build (fun _ ->
       Scope.add_finalizer
         (task {
-          Ref.update released (fun n -> n + 1)
+          Ref.update released (+ 1)
           ignore (Int.unsafe_div 1 (Ref.get zero))
         })
       Fail.fail (BootError "build failed")

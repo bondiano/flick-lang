@@ -126,4 +126,4 @@ let signed_in () =
 
 /// The id of the reader, if anyone.
 reader : Unit ->{Session} Option BigInt
-let reader () = Option.map (fun me -> me.account.id) (Session.current ())
+let reader () = Option.map .account.id (Session.current ())

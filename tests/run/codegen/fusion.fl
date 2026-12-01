@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 double : Int -> Int
-let double x = x * 2
+let double = (* 2)
 
 // `?` in a combinator's lambda returns from the lambda, fused or not
 unwrapped : Unit -> Option (List (Option Float))
@@ -19,9 +19,7 @@ let main () =
   let xs = [1, 2, 3, 4]
   // map, filter and to_list into one strict loop
   Platform.stdout_line
-    (show
-      (Seq.to_list
-        (Seq.map (fun x -> x * 10) (Seq.filter (fun x -> x > 1) (for { x <- xs } yield x)))))
+    (show (Seq.to_list (Seq.map (* 10) (Seq.filter (> 1) (for { x <- xs } yield x)))))
   // a named function is bound once, not inlined
   Platform.stdout_line (show (Seq.to_list (Seq.map double (for { x <- xs } yield x + 1))))
   // flat_map nests a loop
@@ -29,7 +27,7 @@ let main () =
     (show
       (Seq.to_list
         (Seq.flat_map
-          (fun x -> Seq.of_list [x, x])
+          (Seq.of_list [_1, _1])
           (for {
             x <- xs
             if x < 3
@@ -50,11 +48,9 @@ let main () =
       List.take (Int.truncate 1.5) xs,
     ])
   // List.map and List.filter of a `[for …]`
-  Platform.stdout_line
-    (show (List.map (fun x -> x + 1) (List.filter (fun x -> x % 2 == 0) [for x <- xs yield x * 3])))
+  Platform.stdout_line (show (List.map (+ 1) (List.filter (_ % 2 == 0) [for x <- xs yield x * 3])))
   // two yields: the lambda is bound, not copied
-  Platform.stdout_line
-    (show (List.map (fun x -> x - 1) [for x <- xs yield if x > 2 then x else 0 - x]))
+  Platform.stdout_line (show (List.map (_ - 1) [for x <- xs yield if x > 2 then x else 0 - x]))
   // a `for` over a `for` nests its clauses
   Platform.stdout_line
     (show [

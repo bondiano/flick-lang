@@ -24,7 +24,7 @@ suspended : Ui.View Unit
 let suspended =
   Ui.suspended (fun _ -> ui { text "failed" }) (ui { text "loading" }) (fun () ->
     let doubled = for { atom <- [first, second] } yield Atom.value atom * 2
-    ui { text (show (Seq.fold (fun a b -> a + b) 0 doubled)) }
+    ui { text (show (Seq.fold (+) 0 doubled)) }
   )
 
 main : Unit ->{Host.Console, Async; AppError} Unit

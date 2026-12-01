@@ -8,7 +8,7 @@ import Gen
 
 constraints_gen : Gen.Gen (Tier, Constraints)
 let constraints_gen =
-  let tier_gen = Gen.map (fun b -> if b then Production else Preview) Gen.bool
+  let tier_gen = Gen.map (if _ then Production else Preview) Gen.bool
   let cost_gen = Gen.int 20 950
   let lat_gen = Gen.int 12 75
   let sla_gen = Gen.one_of [9850, 9900, 9950, 9990, 9995, 9999, 10000]

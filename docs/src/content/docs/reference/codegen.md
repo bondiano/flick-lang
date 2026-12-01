@@ -430,7 +430,7 @@ list:
 ```flick
 @export "addNumbers"
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 ```
 
 The attribute itself is target-neutral. The active target backend validates each

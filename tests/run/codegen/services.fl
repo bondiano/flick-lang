@@ -9,10 +9,10 @@ service Counter =
   next : Unit ->{} Float
 
 greeter_impl : Greeter.Impl
-let greeter_impl = { greet = fun name -> "hello, " ++ name }
+let greeter_impl = { greet = ("hello, " ++) }
 
 counter_impl : Ref Float -> Counter.Impl
-let counter_impl cell = { next = fun () -> Ref.modify cell (fun n -> (n + 1, n + 1)) }
+let counter_impl cell = { next = fun () -> Ref.modify cell (_1 + 1, _1 + 1) }
 
 welcome : String ->{Greeter, Counter} String
 let welcome name =
@@ -28,7 +28,7 @@ let main () =
   let second = provide layer { welcome "bob" }
   // built outside `provide`, the task reads the service where it runs
   let later = task { Greeter.greet "later" }
-  let third = provide (Layer.succeed Greeter { greet = fun name -> "hi, " ++ name }) { await later }
+  let third = provide (Layer.succeed Greeter { greet = ("hi, " ++) }) { await later }
   Platform.stdout_line first
   Platform.stdout_line second
   Platform.stdout_line third

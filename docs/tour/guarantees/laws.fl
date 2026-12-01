@@ -28,7 +28,7 @@ where lawful Functor Maybe = {
 
 main : Unit ->{Host.Console} Unit
 let main () =
-  let value = map (fun n -> n + 1) (Full 2)
+  let value = map (+ 1) (Full 2)
   Platform.stdout_line
     (
       match value with

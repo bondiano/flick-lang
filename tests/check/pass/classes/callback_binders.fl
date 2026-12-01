@@ -25,7 +25,7 @@ boxed : Box Float -> Box String
 let boxed box = over (fun n -> show (n + 1)) box
 
 later : Eff none none Float -> Eff none none Float -> Eff none none Float
-let later left right = both (fun a b -> a + b) left right
+let later left right = both (+) left right
 
 // the same shape outside a class, with the binder written on the other
 apply_pair : ((a, a)^v -> b)^c -> a -> b

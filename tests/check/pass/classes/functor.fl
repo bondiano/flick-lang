@@ -16,7 +16,7 @@ instance Functor (Eff r e) =
   let map f eff = task { f (await eff) }
 
 twice : Functor f => f Float -> f Float
-let twice values = map (fun n -> n * 2) values
+let twice values = map (* 2) values
 
 double_all : Option Float -> Option Float
 let double_all value = twice value

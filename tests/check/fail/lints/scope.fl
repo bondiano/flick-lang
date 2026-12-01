@@ -13,7 +13,7 @@ total : Float -> Float
 let total n =
   let m = n + 1
   f : Float -> Float
-  let f = fun m -> m * 2
+  let f = (* 2)
   let n = n + m
   let m = 2
   f (n + m)
@@ -25,7 +25,7 @@ let outer n =
     let twice = x * 2
     twice
   add : Float -> Float
-  let add x = x + n
+  let add = (+ n)
   add (double n)
 
 pick : Option Float -> Float

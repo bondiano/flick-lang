@@ -37,7 +37,7 @@ let hello _ =
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   let handlers : Handlers none = {
-    double = fun n -> n * 2
+    double = (* 2)
     count_to = fun n -> Stream.from_list (List.map Int.to_float (List.range 1 (Int.truncate n + 1)))
   }
   provide (Layer.merge Http.FetchClient.layer Http.Server.layer_services) {

@@ -58,8 +58,8 @@ let rec eval e =
   match e with
   | IntLit n -> n
   | BoolLit b -> b
-  | Plus -> fun x y -> x + y
-  | Less -> fun x y -> x < y
+  | Plus -> (+)
+  | Less -> (<)
   | If c t f -> if eval c then eval t else eval f
   | Apply f x -> (eval f) (eval x)
   | Named _ inner -> eval inner

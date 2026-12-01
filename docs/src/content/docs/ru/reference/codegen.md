@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: 79269abe9c8535af
+source_hash: 62461e09759a76f8
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -460,7 +460,7 @@ type Cursor
 ```flick
 @export "addNumbers"
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 ```
 
 Сам атрибут нейтрален к целевой платформе. Активный бэкенд проверяет каждое

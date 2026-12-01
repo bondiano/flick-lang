@@ -30,7 +30,7 @@ let deferred_read path = task {
 }
 
 open_two : Path ->{FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path = (FileSystem.open_scoped path, FileSystem.open_scoped path)
+let open_two = (FileSystem.open_scoped _1, FileSystem.open_scoped _1)
 
 callbacks : Path ->{FileSystem; OpenError, ReadError} String
 let callbacks path = scope {

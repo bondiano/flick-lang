@@ -19,7 +19,7 @@ let main () =
     (show (
       Chunk.to_list (Chunk.to_chunk (Chunk.of 1)),
       Chunk.to_list (Chunk.to_chunk (Chunk.make 1 [2, 3])),
-      Chunk.to_list (Chunk.to_chunk (Chunk.make_by 3 (fun i -> i * 10))),
+      Chunk.to_list (Chunk.to_chunk (Chunk.make_by 3 (* 10))),
       Chunk.to_list (Chunk.to_chunk (Chunk.range 1 4)),
     ))
   line "size" (show (Chunk.size c, Chunk.is_empty nothing, Chunk.is_empty c, Chunk.get 2 c))
@@ -65,8 +65,8 @@ let main () =
   line
     "while"
     (show (
-      Chunk.to_list (Chunk.take_while (fun n -> n < 5) c),
-      Chunk.to_list (Chunk.drop_while (fun n -> n < 5) c),
+      Chunk.to_list (Chunk.take_while (< 5) c),
+      Chunk.to_list (Chunk.drop_while (< 5) c),
     ))
   let pair = Chunk.split_at 3 c
   let (l, r) = pair
@@ -83,7 +83,7 @@ let main () =
     "edit"
     (show (
       Chunk.to_list (Chunk.remove 0 c),
-      Option.map Chunk.to_list (Chunk.modify 1 (fun n -> n * 100) c),
+      Option.map Chunk.to_list (Chunk.modify 1 (* 100) c),
       Option.map Chunk.to_list (Chunk.replace 9 0 c),
       Chunk.to_list (Chunk.reverse c),
     ))
@@ -98,14 +98,14 @@ let main () =
   line
     "flat"
     (show (
-      Chunk.to_list (Chunk.flat_map (fun n -> Chunk.from_list [n, n]) (Chunk.from_list [1, 2])),
+      Chunk.to_list (Chunk.flat_map (Chunk.from_list [_1, _1]) (Chunk.from_list [1, 2])),
       Chunk.to_list (Chunk.flatten (Chunk.from_list [Chunk.from_list [1], Chunk.from_list [2, 3]])),
     ))
   line
     "map"
     (show (
-      Chunk.to_list (Chunk.map (fun n -> n + 1) c),
-      Chunk.map_accum 0 (fun s x -> (s + x, s)) (Chunk.from_list [1, 2, 3])
+      Chunk.to_list (Chunk.map (+ 1) c),
+      Chunk.map_accum 0 (_1 + _2, _1) (Chunk.from_list [1, 2, 3])
         |> fun (s, m) -> (s, Chunk.to_list m),
     ))
   line
@@ -126,7 +126,7 @@ let main () =
     "sets"
     (show (
       Chunk.to_list (Chunk.difference (Chunk.from_list [1, 2]) small),
-      Chunk.to_list (Chunk.difference_with (fun a b -> a == b) (Chunk.from_list [3]) small),
+      Chunk.to_list (Chunk.difference_with (==) (Chunk.from_list [3]) small),
       Chunk.to_list (Chunk.intersection (Chunk.from_list [2, 3, 4]) small),
       Chunk.to_list (Chunk.union (Chunk.from_list [3, 4]) small),
     ))
@@ -158,13 +158,13 @@ let main () =
     (show (
       Chunk.to_list (Chunk.sort c),
       Chunk.to_list (Chunk.sort_with String.length (Chunk.from_list ["ccc", "a", "bb"])),
-      Chunk.to_list (Chunk.sort_by (fun a b -> compare b a) small),
+      Chunk.to_list (Chunk.sort_by (compare _2 _1) small),
     ))
   line
     "zip"
     (show (
       Chunk.to_list (Chunk.zip (Chunk.from_list ["a", "b"]) small),
-      Chunk.to_list (Chunk.zip_with (Chunk.from_list [10, 20]) (fun a b -> a * b) small),
+      Chunk.to_list (Chunk.zip_with (Chunk.from_list [10, 20]) (*) small),
       Chunk.unzip (Chunk.from_list [(1, "a"), (2, "b")])
         |> fun (a, b) -> (Chunk.to_list a, Chunk.to_list b),
     ))

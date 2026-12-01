@@ -46,3 +46,8 @@ let quiet n = if n > 1 then n else 0
 //~ FLICK-T044 @27:16-27:22 `x` compared with itself is always `true`
 //~ FLICK-T045 @30:16-30:20 this condition is always `true`
 //~ FLICK-T046 @34:3-36:15 a `match` on a `Bool`: `if` says it directly
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @21:1-21:20
+//~ FLICK-T097 @24:1-24:23

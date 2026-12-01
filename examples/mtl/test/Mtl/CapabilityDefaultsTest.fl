@@ -38,8 +38,8 @@ suite "capability defaults" {
   test "state, reader and writer execute their class default bodies" {
     action : Defaults (Float, Float)
     let action = do {
-      old_state <- state (fun old -> (old, old + 2))
-      environment_value <- reader (fun environment -> environment + 1)
+      old_state <- state (_1, _1 + 2)
+      environment_value <- reader (+ 1)
       writer_value <- writer (environment_value, ["default"])
       pure (old_state, writer_value)
     }

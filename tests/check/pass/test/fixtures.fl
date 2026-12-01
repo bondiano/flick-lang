@@ -31,7 +31,7 @@ suite "store" {
 
   test "stores a copy" {
     let label = await label
-    SynchronizedRef.update (fun names -> names ++ [label]) (await seen)
+    SynchronizedRef.update (++ [label]) (await seen)
   }
 
   test "captures in a closure used here" {
@@ -44,7 +44,7 @@ suite "store" {
   suite parallel "at once" {
     fixture shared concurrent pool = SynchronizedRef.make 0
 
-    test "one" { SynchronizedRef.update (fun n -> n + 1) (await pool) }
-    test "two" { SynchronizedRef.update (fun n -> n + 1) (await pool) }
+    test "one" { SynchronizedRef.update (+ 1) (await pool) }
+    test "two" { SynchronizedRef.update (+ 1) (await pool) }
   }
 }

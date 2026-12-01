@@ -10,7 +10,7 @@ let tenant builds key =
   Layer.effect
     Tenant
     (task {
-      Ref.update builds (fun n -> n + 1)
+      Ref.update builds (+ 1)
       Platform.stdout_line ("build " ++ key)
       { name = fun () -> key }
     })

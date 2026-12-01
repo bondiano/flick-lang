@@ -16,7 +16,7 @@ let round show_value text c =
   | Ok input ->
     match Codec.decode_result c input with
     | Err (SchemaError found) ->
-      "err " ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) found)
+      "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) found)
     | Ok value ->
       match Codec.encode_result c value with
       | Ok wire -> show_value value ++ " -> " ++ Json.stringify wire

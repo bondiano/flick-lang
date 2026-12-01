@@ -116,7 +116,7 @@ let check result = Result.map (fun _ -> ()) result
 
 /// `value` when there are no problems.
 valid : Problems -> a -> Result Problems a
-let valid problems value = if List.is_empty problems then Ok value else Err problems
+let valid = (if List.is_empty _1 then Ok _2 else Err _1)
 
 /// The problems of a sign-up, or the sign-up.
 registration : NewUser -> Result Problems Registration

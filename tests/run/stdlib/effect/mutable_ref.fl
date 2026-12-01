@@ -5,10 +5,10 @@ main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let cell = Ref.make 1
   Ref.set cell 2
-  Ref.update cell (fun n -> n * 10)
+  Ref.update cell (* 10)
   Platform.stdout_line ("update: " ++ show (Ref.get cell))
-  let after = Ref.update_and_get cell (fun n -> n + 1)
-  let before = Ref.get_and_update cell (fun n -> n + 1)
+  let after = Ref.update_and_get cell (+ 1)
+  let before = Ref.get_and_update cell (+ 1)
   Platform.stdout_line ("update_and_get, get_and_update: " ++ show (after, before, Ref.get cell))
   let old = Ref.get_and_set cell 5
   let now = Ref.set_and_get cell 6

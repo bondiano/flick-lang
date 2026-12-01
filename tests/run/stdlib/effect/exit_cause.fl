@@ -106,8 +106,7 @@ let exits () =
   Platform.stdout_line ("is_success: " ++ show (List.map Exit.is_success all))
   Platform.stdout_line ("is_failure: " ++ show (List.map Exit.is_failure all))
   Platform.stdout_line
-    ("has: "
-      ++ show (List.map (fun x -> (Exit.has_fails x, Exit.has_dies x, Exit.has_interrupts x)) all))
+    ("has: " ++ show (List.map (Exit.has_fails _1, Exit.has_dies _1, Exit.has_interrupts _1) all))
   Platform.stdout_line ("value: " ++ show (List.map Exit.value all))
   Platform.stdout_line
     ("find_error_option: " ++ show (List.map (fun x -> boom_text (Exit.find_error_option x)) all))
@@ -120,8 +119,7 @@ let exits () =
     ("filter_failure: " ++ show (List.map (fun x -> side (Exit.filter_failure x)) all))
   Platform.stdout_line ("filter_cause: " ++ show (List.map cause_of all))
   Platform.stdout_line ("match_: " ++ show (List.map described all))
-  Platform.stdout_line
-    ("map: " ++ show (List.map (fun x -> Exit.value (Exit.map (fun n -> n * 10) x)) all))
+  Platform.stdout_line ("map: " ++ show (List.map (fun x -> Exit.value (Exit.map (* 10) x)) all))
   let renamed = Exit.map_error rename bad
   Platform.stdout_line ("map_error: " ++ other_text (Exit.find_error_option renamed))
   let both = Exit.map_both rename (fun n -> show n) ok

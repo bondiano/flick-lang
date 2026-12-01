@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: f3e86cbb33b2cb33
+source_hash: aa457e59a097a524
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -614,7 +614,7 @@ let escaped body =
 #   greet : String ->{} String
 #
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hello, \{name}" }
+let greeter = { greet = ("hello, \{_}") }
 
 greeted : Unit ->{} String
 let greeted () = provide Greeter greeter { Greeter.greet "ada" }
