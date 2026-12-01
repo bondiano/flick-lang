@@ -263,7 +263,8 @@ all the rounds of files it asks the component for together) and `build cache
 key`. While it emits: `backend prepare
 request`, with its parts `backend prepare: …` (preflight and pruning, the
 program, its CBOR encoding, foreign bindings and exports, source inputs,
-interface inputs, Go facts, JavaScript facts, resources and environment);
+interface inputs, the facts of each projection the backend asks for,
+resources and environment);
 then `backend handshake`, `backend host input snapshot` and the request
 validation; each component call, `backend check-target`, `backend generate
 #1` and `backend determinism replay generate #2`, with its parts `host

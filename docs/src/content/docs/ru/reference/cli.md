@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: 9d0febea2b8d6204
+source_hash: 977fdf388d46f919
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -270,7 +270,8 @@ packages report` (по разу на каждый отчёт о пакетах �
 раундами файлов, которые он запрашивает у компонента) и `build cache key`. Пока она генерирует вывод: `backend prepare request` с частями
 `backend prepare: …` (предварительная проверка и обрезка, программа, её
 кодирование в CBOR, внешние привязки и экспорты, входы-исходники,
-входы-интерфейсы, факты Go, факты JavaScript, ресурсы и окружение); затем
+входы-интерфейсы, факты каждой проекции, которую просит бэкенд, ресурсы
+и окружение); затем
 `backend handshake`, `backend host input snapshot` и проверка запроса;
 каждый вызов компонента, `backend check-target`, `backend generate #1`
 и `backend determinism replay generate #2`, с частями `host inputs & request`,
