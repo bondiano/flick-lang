@@ -274,7 +274,7 @@ let main () =
         "{go_src}"
     );
     assert!(
-        fn_body(go_src, "F_App__derived_ops").contains("Ord_A_App__Shape(l_a, l_b)"),
+        fn_body(go_src, "F_App__derived_ops").contains("Cmp_A_App__Shape(l_a, l_b)"),
         "{go_src}"
     );
     assert!(

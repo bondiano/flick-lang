@@ -32,7 +32,7 @@ func TxPubSubUnbounded() Value       { return newTxPubSub(queueSuspend, unbounde
 // TxPubSubCapacity is Infinity for an unbounded hub, as on JS.
 func TxPubSubCapacity(p Value) Value {
 	if c := txPubSubOf(p).capacity; c != unboundedCapacity {
-		return int32(c)
+		return float64(c)
 	}
 	return math.Inf(1)
 }

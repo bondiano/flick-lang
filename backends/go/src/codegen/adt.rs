@@ -11,14 +11,17 @@ use super::go_type::{GoType, MAX_LAYOUT_DEPTH, OptRepr, TypeDecls, unfold_head};
 use super::layout::call;
 use super::names;
 use super::record::RecordShape;
+use super::tuple::{TupleShape, is_ordering_type};
 
 /// A typed payload slot inside a by-value closed ADT struct (never `flickrt.Value`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum AdtSlot {
     Scalar(Native),
+    Ordering,
     Opt(OptRepr),
     Record(RecordShape),
     Adt(Box<AdtShape>),
+    Tuple(Box<TupleShape>),
     Unit,
 }
 
@@ -92,6 +95,12 @@ impl AdtSlot {
         {
             return Some(AdtSlot::Unit);
         }
+        if unfolded
+            .as_bare_con()
+            .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
+        {
+            return Some(AdtSlot::Ordering);
+        }
         if let Some(native) = Native::of(lang, Some(&unfolded)) {
             return Some(AdtSlot::Scalar(native));
         }
@@ -105,6 +114,11 @@ impl AdtSlot {
         {
             return Some(AdtSlot::Record(rec));
         }
+        if let Some(tup) = TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+            && !tup.contains_value()
+        {
+            return Some(AdtSlot::Tuple(Box::new(tup)));
+        }
         AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
             .map(|adt| AdtSlot::Adt(Box::new(adt)))
     }
@@ -112,9 +126,11 @@ impl AdtSlot {
     pub(super) fn go_type(&self) -> String {
         match self {
             AdtSlot::Scalar(n) => n.go().to_owned(),
+            AdtSlot::Ordering => "int8".to_owned(),
             AdtSlot::Opt(r) => r.go_type(),
             AdtSlot::Record(r) => r.go_type(),
             AdtSlot::Adt(a) => a.go_type(),
+            AdtSlot::Tuple(t) => t.go_type(),
             AdtSlot::Unit => "flickrt.UnitType".to_owned(),
         }
     }
@@ -122,9 +138,11 @@ impl AdtSlot {
     pub(super) fn to_go_type(&self) -> Option<GoType> {
         match self {
             AdtSlot::Scalar(n) => Some(GoType::Scalar(*n)),
+            AdtSlot::Ordering => Some(GoType::Ordering),
             AdtSlot::Opt(r) => Some(GoType::Opt(r.clone())),
             AdtSlot::Record(r) => Some(GoType::Record(r.clone())),
             AdtSlot::Adt(a) => Some(GoType::Adt((**a).clone())),
+            AdtSlot::Tuple(t) => Some(GoType::Tuple((**t).clone())),
             AdtSlot::Unit => None,
         }
     }
@@ -132,19 +150,22 @@ impl AdtSlot {
     pub(super) fn has_pointers(&self) -> bool {
         match self {
             AdtSlot::Scalar(Native::String | Native::BigInt) => true,
-            AdtSlot::Scalar(_) | AdtSlot::Unit => false,
+            AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => false,
             AdtSlot::Opt(r) => r.has_pointers(),
             AdtSlot::Record(r) => r.has_pointers(),
             AdtSlot::Adt(a) => a.has_pointers(),
+            AdtSlot::Tuple(t) => t.has_pointers(),
         }
     }
 
     pub(super) fn size_align(&self) -> (usize, usize) {
         match self {
             AdtSlot::Scalar(n) => native_size_align(*n),
+            AdtSlot::Ordering => (1, 1),
             AdtSlot::Opt(r) => r.size_align(),
             AdtSlot::Record(r) => r.size_align(),
             AdtSlot::Adt(a) => a.size_align(),
+            AdtSlot::Tuple(t) => t.size_align(),
             AdtSlot::Unit => (0, 1),
         }
     }
@@ -164,10 +185,11 @@ impl AdtSlot {
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
             AdtSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
-            AdtSlot::Scalar(_) | AdtSlot::Unit => true,
+            AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => true,
             AdtSlot::Opt(r) => r.is_go_comparable(),
             AdtSlot::Record(r) => r.is_go_comparable(),
             AdtSlot::Adt(a) => a.is_go_comparable(),
+            AdtSlot::Tuple(t) => t.is_go_comparable(),
         }
     }
 
@@ -188,6 +210,11 @@ impl AdtSlot {
             AdtSlot::Adt(a) => {
                 feed(&[5]);
                 feed(&a.shape_hash().to_le_bytes());
+            }
+            AdtSlot::Ordering => feed(&[6]),
+            AdtSlot::Tuple(t) => {
+                feed(&[7]);
+                feed(&t.shape_hash().to_le_bytes());
             }
         }
     }
@@ -296,10 +323,6 @@ impl AdtShape {
 
     pub(super) fn cmp_fn(&self) -> String {
         format!("Cmp_{}", self.go_type())
-    }
-
-    pub(super) fn ord_fn(&self) -> String {
-        format!("Ord_{}", self.go_type())
     }
 
     pub(super) fn hash_fn(&self) -> String {

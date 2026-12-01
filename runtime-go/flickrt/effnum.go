@@ -124,14 +124,14 @@ func NumberMultiplyAll(xs Value) float64 {
 }
 
 // NumberSign is `Float.sign`: NaN is less.
-func NumberSign(x float64) Value {
+func NumberSign(x float64) Ord {
 	switch {
 	case x > 0:
-		return GT
+		return OrdGT
 	case x == 0:
-		return EQ
+		return OrdEQ
 	}
-	return LT
+	return OrdLT
 }
 
 // NumberNextPow2 is the least power of two at least n and at least 2, NaN
@@ -250,7 +250,7 @@ func BigIntClamp(options Value, x *big.Int) *big.Int {
 	return BigIntMin(hi.(*big.Int), BigIntMax(lo.(*big.Int), x))
 }
 
-func BigIntSign(n *big.Int) Value { return ordering(n.Sign()) }
+func BigIntSign(n *big.Int) Ord { return Ord(n.Sign()) }
 
 func bigintError(message string) Value { return Err(NewData(arithmeticTagOf(), message)) }
 

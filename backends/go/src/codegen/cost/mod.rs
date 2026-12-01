@@ -199,7 +199,7 @@ fn collect_module_sigs<'a>(
                     let param_types: Vec<Option<GoType>> = params
                         .iter()
                         .map(|p| match p.pat {
-                            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) => {
+                            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_) => {
                                 GoType::of(lang, decls, p.ty.as_deref())
                             }
                             _ => None,

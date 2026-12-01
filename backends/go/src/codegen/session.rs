@@ -7,6 +7,7 @@
 //! regeneration of unchanged cached prefix phrase modules.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::mem;
 
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{Expr, ExprKind, FileId, ItemKind, Module, Span};
@@ -14,11 +15,10 @@ use flick_pretty::{DocumentArena, docvec};
 
 use super::layout::{StmtItem, block, statement};
 use super::main_file::{dedup, item_order};
-use super::order::collect_shapes;
+use super::order::{TypeShapes, collect_shapes};
 use super::session_main::emit_session_main;
 use super::{
-    Gen, Input, Unsupported, adt, adt_derive, emit_type_files, go_type, main_file, names, own,
-    shape,
+    Gen, Input, Unsupported, adt_derive, emit_type_files, go_type, main_file, names, own, shape,
 };
 use crate::inline::imported_packages;
 
@@ -138,10 +138,8 @@ pub fn go_session(input: &Input, plan: &SessionCompilePlan) -> SessionOutput {
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut emitted_modules: BTreeSet<String> = BTreeSet::new();
     let mut seen = HashSet::new();
-    let (mut owned, mut record_shapes, mut adt_shapes, records, fields) = (
-        own::Owned::new(),
-        BTreeSet::new(),
-        BTreeMap::<adt::AdtShape, adt::AdtOps>::new(),
+    let (mut type_shapes, records, fields) = (
+        TypeShapes::default(),
         own::records(modules, input.lang, &decls),
         own::fields(input.own, input.lang, &decls),
     );
@@ -185,22 +183,21 @@ pub fn go_session(input: &Input, plan: &SessionCompilePlan) -> SessionOutput {
             Some(mode) => g.let_bang_module(module, &order, mode),
             None => g.module(module, &order),
         };
-        diagnostics.extend((g.errors.into_iter()).map(|(message, span)| Unsupported {
-            message,
-            span: span.filter(|_| m < input.own.len()),
+        diagnostics.extend(mem::take(&mut g.errors).into_iter().map(|(message, span)| {
+            Unsupported {
+                message,
+                span: span.filter(|_| m < input.own.len()),
+            }
         }));
-        let mod_deps = g.modules;
-        let mod_imports: BTreeSet<String> = g.go_imports.into_keys().collect();
         let has_type_shapes = !g.owned.is_empty()
             || !g.record_shapes.is_empty()
             || !g.adt_shapes.is_empty()
+            || !g.tuple_shapes.is_empty()
             || !g.sources.is_empty();
+        type_shapes.absorb_gen(&mut g);
+        let mod_deps = g.modules;
+        let mod_imports: BTreeSet<String> = g.go_imports.into_keys().collect();
         deps.insert(module.name.clone(), mod_deps.clone());
-        owned.extend(g.owned);
-        record_shapes.extend(g.record_shapes);
-        for (shape, ops) in g.adt_shapes {
-            adt_shapes.entry(shape).or_default().merge(ops);
-        }
         sources.extend(g.sources);
         go_imports.extend(mod_imports.iter().cloned());
         let file_name = names::file(&module.name);
@@ -243,14 +240,7 @@ pub fn go_session(input: &Input, plan: &SessionCompilePlan) -> SessionOutput {
     files.extend(sources);
 
     let before_types = files.len();
-    emit_type_files(
-        &mut files,
-        &mut owned,
-        &mut record_shapes,
-        &mut adt_shapes,
-        &records,
-        &fields,
-    );
+    emit_type_files(&mut files, &mut type_shapes, &records, &fields);
     for (path, _) in &files[before_types..] {
         active_files.push(path.clone());
     }

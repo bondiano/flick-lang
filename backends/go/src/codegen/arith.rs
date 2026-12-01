@@ -228,6 +228,7 @@ impl<'a> Gen<'a> {
 
     fn compare_opt(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, repr: &OptRepr) -> Typed<'a> {
         let a = self.a;
+        repr.visit_tuples(&mut |t| self.register_tuple(t));
         let want = Some(GoType::Opt(repr.clone()));
         let go = self.ordered_into(&[lhs, rhs], &[want.clone(), want]);
         let eq = repr.eq_doc(a, go[0].doc, go[1].doc);
@@ -412,9 +413,18 @@ impl<'a> Gen<'a> {
             && let ExprKind::Field(r_inner, r_lbl) = &rhs.kind
             && l_lbl.label == "_tag"
             && r_lbl.label == "_tag"
-            && let Some(shape) = self.compared_adt(l_inner, r_inner)
         {
-            return self.compare_adt_tag(op, l_inner, r_inner, &shape);
+            if self.compared_ordering(l_inner, r_inner) {
+                return self.compare_ordering(op == BinOp::NotSame, l_inner, r_inner);
+            }
+            if let Some(shape) = self.compared_adt(l_inner, r_inner) {
+                return self.compare_adt_tag(op, l_inner, r_inner, &shape);
+            }
+        }
+        if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
+            && self.compared_ordering(lhs, rhs)
+        {
+            return self.compare_ordering(matches!(op, BinOp::NotEq | BinOp::NotSame), lhs, rhs);
         }
         if let Some(n) = self.compared_scalar(lhs, rhs)
             && let Some(typed) = self.compare_scalar(op, lhs, rhs, n)
@@ -435,6 +445,11 @@ impl<'a> Gen<'a> {
             && let Some(shape) = self.compared_adt(lhs, rhs)
         {
             return self.compare_adt(op, lhs, rhs, &shape);
+        }
+        if matches!(op, BinOp::Eq | BinOp::NotEq)
+            && let Some(shape) = self.compared_tuple(lhs, rhs)
+        {
+            return self.compare_tuple(op, lhs, rhs, &shape);
         }
         if op == BinOp::Concat
             && self.predict_go_type(lhs, &[]) == Some(GoType::Scalar(Native::String))
