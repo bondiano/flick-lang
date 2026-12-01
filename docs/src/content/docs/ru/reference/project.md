@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: 49ff064277cbf181
+source_hash: b8a579892c5d69a0
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).

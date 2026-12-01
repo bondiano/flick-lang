@@ -294,10 +294,7 @@ fn js_live_session_supports_handle_provide_and_value_shapes() {
             result: None,
         }
     );
-    let handled = js.handle(
-        "(try _ () with | Ask.ask () -> 42)",
-        Arc::clone(&no_int),
-    );
+    let handled = js.handle("(try _ () with | Ask.ask () -> 42)", Arc::clone(&no_int));
     assert_eq!(
         handled,
         EngineResponse::Output {
