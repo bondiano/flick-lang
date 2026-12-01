@@ -260,8 +260,8 @@ mod tests {
         };
         assert_eq!(map_in(&go), "foreign", "and on go");
         let other = NativeOverrideEnv {
-            active_tags: Some(BTreeSet::from(["lua".to_owned()])),
-            active_backend_id: Some("flick/lua".to_owned()),
+            active_tags: Some(BTreeSet::from(["ext".to_owned()])),
+            active_backend_id: Some("example/ext".to_owned()),
             ..NativeOverrideEnv::official_js()
         };
         assert_eq!(

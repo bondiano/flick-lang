@@ -231,7 +231,6 @@ fn shipped_components_report_expected_session_capabilities_and_still_load() {
     for (name, expected) in [
         ("js", SessionCapability::Live),
         ("go", SessionCapability::Replay),
-        ("lua", SessionCapability::Live),
     ] {
         let pkg_dir = repo.join("backends").join(name).join("package");
         let manifest_bytes = fs::read(pkg_dir.join("backend.json")).expect("backend.json");

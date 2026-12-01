@@ -80,7 +80,7 @@ fn collect_wasm_backends(active_name: &str, entries: &mut Vec<BackendEntry>) {
     use flick_core::source::SourceMap;
 
     use super::backend_types::capability_label;
-    use crate::backends::Selected;
+    use crate::backends::{Selected, options};
     use crate::sources::FsHost;
 
     let host = FsHost::new();
@@ -88,16 +88,16 @@ fn collect_wasm_backends(active_name: &str, entries: &mut Vec<BackendEntry>) {
     let found = project::discover(&host, &mut sources, &host.cwd, None)
         .ok()
         .flatten();
-    for name in ["js", "lua", "go"] {
-        let selected = match Selected::load_target(&host, found.as_ref(), Some(name)) {
-            Ok((selected, _, _)) => selected,
-            Err(_) if found.is_none() && name == "lua" => {
-                let Ok(selected) = Selected::load_checkout_lua(&host) else {
-                    continue;
-                };
-                selected
-            }
-            Err(_) => continue,
+    let mut names = vec!["js".to_owned(), "go".to_owned()];
+    if let Some(pkg) = found.as_ref().and_then(|p| p.config.build.backend.as_ref()) {
+        let short = options::short_name(&pkg.id).to_owned();
+        if !names.contains(&short) {
+            names.push(short);
+        }
+    }
+    for name in &names {
+        let Ok((selected, _, _)) = Selected::load_target(&host, found.as_ref(), Some(name)) else {
+            continue;
         };
         let Some(wasm) = selected.wasm_backend() else {
             continue;
@@ -110,7 +110,7 @@ fn collect_wasm_backends(active_name: &str, entries: &mut Vec<BackendEntry>) {
             .pin()
             .map_or_else(|| toolchain::COMPILER.to_owned(), |p| p.identity.version);
         entries.push(BackendEntry {
-            name: name.to_owned(),
+            name: name.clone(),
             mode: capability_label(cap).to_owned(),
             version,
             active: active_name == name,
@@ -118,7 +118,7 @@ fn collect_wasm_backends(active_name: &str, entries: &mut Vec<BackendEntry>) {
     }
 }
 
-/// Resolves a CLI target name (`js`, `go`, `lua`, or project-pinned target) into
+/// Resolves a CLI target name (`js`, `go`, or project-pinned target) into
 /// an open [`BackendReplEngine`] when its component exports `flick:backend/session@0.1.0`.
 pub fn resolve_cli_backend(
     name: &str,
@@ -136,7 +136,7 @@ pub fn resolve_cli_backend(
         use flick_core::source::SourceMap;
 
         use super::backend_session::DEFAULT_INTERRUPT_GRACE;
-        use crate::backends::Selected;
+        use crate::backends::{Selected, options};
         use crate::sources::FsHost;
 
         let host = FsHost::new();
@@ -144,13 +144,8 @@ pub fn resolve_cli_backend(
         let found = project::discover(&host, &mut sources, &host.cwd, None)
             .ok()
             .flatten();
-        let selected = match Selected::load_target(&host, found.as_ref(), Some(name)) {
-            Ok((selected, _, _)) => selected,
-            Err(_) if found.is_none() && (name == "lua" || name == "flick/lua") => {
-                Selected::load_checkout_lua(&host).map_err(|diag| diag.message)?
-            }
-            Err(diag) => return Err(diag.message),
-        };
+        let (selected, _, _) = Selected::load_target(&host, found.as_ref(), Some(name))
+            .map_err(|diag| diag.message)?;
         let Some(wasm) = selected.wasm_backend() else {
             return Err(format!(
                 "backend `{name}` is not a WebAssembly backend component"
@@ -162,20 +157,21 @@ pub fn resolve_cli_backend(
         let descriptor = selected
             .descriptor()
             .ok_or_else(|| format!("backend `{name}` descriptor unavailable"))?;
-        let environment = if descriptor.identity.id == "flick/lua" {
-            Environment {
-                backend: "lua".to_owned(),
-                platform: "repl".to_owned(),
-            }
-        } else {
+        let short = options::short_name(&descriptor.identity.id).to_owned();
+        let environment = if matches!(descriptor.identity.id.as_str(), "flick/js" | "flick/go") {
             descriptor
                 .environments
                 .into_iter()
                 .next()
                 .unwrap_or(Environment {
-                    backend: name.to_owned(),
+                    backend: short,
                     platform: "node".to_owned(),
                 })
+        } else {
+            Environment {
+                backend: short,
+                platform: "repl".to_owned(),
+            }
         };
         let project_root = found.as_ref().map(|p| p.root.as_path());
         let engine = BackendReplEngine::open_with_project(

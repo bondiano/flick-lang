@@ -405,10 +405,7 @@ fn build_query(line: &str, pos: usize) -> CompletionQuery {
         }
         let ws_word_start = line[..pos].rfind(char::is_whitespace).map_or(0, |i| i + 1);
         if line[ws_word_start..pos].starts_with('-')
-            && matches!(
-                cmd,
-                ":js" | ":go" | ":lua" | ":ir" | ":bc" | ":compare" | ":search"
-            )
+            && matches!(cmd, ":js" | ":go" | ":ir" | ":bc" | ":compare" | ":search")
         {
             return CompletionQuery {
                 line: line.to_owned(),

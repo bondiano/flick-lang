@@ -1,4 +1,4 @@
-//! REPL code-view commands (`:js`, `:go`, `:lua`, `:ir`, `:bc`), flag parsing,
+//! REPL code-view commands (`:js`, `:go`, `:ir`, `:bc`), flag parsing,
 //! and unified rendering pipeline (emit -> fold -> highlight).
 
 use flick_core::repl::Session;
@@ -13,8 +13,6 @@ pub enum CodeViewKind {
     Js,
     /// Emitted Go (`:go`).
     Go,
-    /// Emitted Lua (`:lua`).
-    Lua,
     /// Portable IR (`:ir` / `:ir --opt`).
     Ir,
     /// Prepared tier-1 VM bytecode (`:bc`).
@@ -28,7 +26,6 @@ impl CodeViewKind {
         match self {
             Self::Js => ":js",
             Self::Go => ":go",
-            Self::Lua => ":lua",
             Self::Ir => ":ir",
             Self::Bytecode => ":bc",
         }
@@ -40,7 +37,6 @@ impl CodeViewKind {
         match cmd {
             ":js" => Some(Self::Js),
             ":go" => Some(Self::Go),
-            ":lua" => Some(Self::Lua),
             ":ir" => Some(Self::Ir),
             ":bc" => Some(Self::Bytecode),
             _ => None,

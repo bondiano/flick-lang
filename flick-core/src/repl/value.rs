@@ -81,7 +81,7 @@ impl PrintOptions {
 
 /// Engine-independent printable view of a runtime Flick value.
 ///
-/// Any execution backend (`flick-vm`, JS, Lua, Go) produces this tree so the
+/// Any execution backend (`flick-vm`, JS, Go, or an external component) produces this tree so the
 /// REPL pretty-printer, width wrapping, truncation, cycle markers, and ANSI
 /// color palette stay identical across backends.
 #[derive(Debug, Clone, PartialEq, Eq)]

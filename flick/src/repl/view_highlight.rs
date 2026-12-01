@@ -1,5 +1,5 @@
 //! Built-in zero-dependency ANSI syntax highlighter for REPL code views
-//! (`:js`, `:go`, `:lua`, `:ir`, `:bc`).
+//! (`:js`, `:go`, `:ir`, `:bc`).
 //!
 //! Emits ANSI escape sequences only when `color` is `true` (TTY / `--color always`).
 //! When `color` is `false`, returns the input text verbatim with zero escapes.
@@ -104,11 +104,6 @@ const GO_KEYWORDS: &[&str] = &[
     "uint32",
     "uint64",
     "var",
-];
-
-const LUA_KEYWORDS: &[&str] = &[
-    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
-    "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
 ];
 
 const IR_KEYWORDS: &[&str] = &[
@@ -310,7 +305,6 @@ fn highlight_line(kind: CodeViewKind, line: &str, out: &mut String) {
 fn line_comment_start(kind: CodeViewKind, rest: &str) -> Option<&str> {
     match kind {
         CodeViewKind::Js | CodeViewKind::Go if rest.starts_with("//") => Some(rest),
-        CodeViewKind::Lua if rest.starts_with("--") => Some(rest),
         CodeViewKind::Bytecode | CodeViewKind::Ir if rest.starts_with(';') => Some(rest),
         _ => None,
     }
@@ -320,7 +314,6 @@ fn keywords_for(kind: CodeViewKind) -> &'static [&'static str] {
     match kind {
         CodeViewKind::Js => JS_KEYWORDS,
         CodeViewKind::Go => GO_KEYWORDS,
-        CodeViewKind::Lua => LUA_KEYWORDS,
         CodeViewKind::Ir => IR_KEYWORDS,
         CodeViewKind::Bytecode => BC_KEYWORDS,
     }

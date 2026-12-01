@@ -800,18 +800,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "flick-backend-lua"
-version = "0.1.0"
-dependencies = [
- "flick-backend",
- "flick-backend-support",
- "flick-ffi",
- "flick-ir",
- "flick-pretty",
- "toml 1.1.8+spec-1.1.0",
-]
-
-[[package]]
 name = "flick-backend-support"
 version = "0.1.0"
 dependencies = [

@@ -1,6 +1,6 @@
 //! Source maps, version 3: each mapped position of the generated code
-//! points at the start of the Flick node it comes from. The JS and Lua
-//! emitters write them.
+//! points at the start of the Flick node it comes from. The JS emitter and
+//! external backends write them.
 
 use std::collections::BTreeMap;
 

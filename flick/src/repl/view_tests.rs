@@ -1,4 +1,4 @@
-//! Unit and `insta` snapshot tests for REPL code views (`:js`, `:go`, `:lua`,
+//! Unit and `insta` snapshot tests for REPL code views (`:js`, `:go`,
 //! `:ir`, `:ir --opt`, `:bc`), prelude folding, flag parsing, and ANSI
 //! highlighting.
 
@@ -63,7 +63,7 @@ fn parse_view_args_flags_and_errors() {
     assert!(parse_view_args(CodeViewKind::Js, "--debug --release 1 + 1").is_err());
     assert!(parse_view_args(CodeViewKind::Go, "--bogus 1 + 1").is_err());
     assert!(parse_view_args(CodeViewKind::Bytecode, "").is_err());
-    assert!(parse_view_args(CodeViewKind::Lua, "--all").is_err());
+    assert!(parse_view_args(CodeViewKind::Go, "--all").is_err());
 }
 
 #[test]
@@ -201,52 +201,4 @@ fn snapshot_go_views() {
     let handler = render_plain(&mut eff_session, CodeViewKind::Go, HANDLER_PHRASE, opts)
         .expect("code view should succeed");
     insta::assert_snapshot!("go_handler", handler);
-}
-
-#[cfg(feature = "wasm-backends")]
-#[test]
-fn snapshot_lua_views() {
-    let mut session = Session::new();
-    let opts = CodeViewOptions::default();
-
-    let closure = render_plain(&mut session, CodeViewKind::Lua, CLOSURE_PHRASE, opts)
-        .expect("code view should succeed");
-    assert!(
-        closure.starts_with("… "),
-        "expected folded Lua prelude:\n{closure}"
-    );
-    insta::assert_snapshot!("lua_closure", closure);
-
-    let matched = render_plain(&mut session, CodeViewKind::Lua, MATCH_PHRASE, opts)
-        .expect("code view should succeed");
-    insta::assert_snapshot!("lua_match", matched);
-
-    let mut eff_session = session_with_effect();
-    let handler = match render_plain(&mut eff_session, CodeViewKind::Lua, HANDLER_PHRASE, opts) {
-        Ok(code) => code,
-        Err(diag) => redact_component_sha256(&diag),
-    };
-    insta::assert_snapshot!("lua_handler", handler);
-}
-
-#[cfg(feature = "wasm-backends")]
-fn redact_component_sha256(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find('#') {
-        out.push_str(&rest[..=pos]);
-        let after = &rest[pos + 1..];
-        if after.len() >= 64
-            && after[..64]
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            out.push_str("<sha256>");
-            rest = &after[64..];
-        } else {
-            rest = after;
-        }
-    }
-    out.push_str(rest);
-    out
 }

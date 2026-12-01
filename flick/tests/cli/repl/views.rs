@@ -62,7 +62,6 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
 
     let all_views_script = "\
 :go 1 + 1
-:lua 1 + 1
 :ir 1 + 1
 :ir --opt 1 + 1
 :bc List.map (fun x -> x + 1) [1, 2]
@@ -98,32 +97,6 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
     );
     assert!(text.contains(":js "), "missing :js in :help:\n{text}");
     assert!(text.contains(":go "), "missing :go in :help:\n{text}");
-    assert!(text.contains(":lua "), "missing :lua in :help:\n{text}");
     assert!(text.contains(":ir "), "missing :ir in :help:\n{text}");
     assert!(text.contains(":bc "), "missing :bc in :help:\n{text}");
-}
-
-#[test]
-fn repl_lua_unsupported_phrase_reports_clean_target_diagnostic() {
-    // Lazy sequence generation remains outside the Lua target's supported subset.
-    let script = "\
-:lua for x <- [1, 2, 3] yield x + 1
-40 + 2
-:quit
-";
-    let out = run_repl_piped_args(&["--keep-going"], script);
-    let out_text = stdout(&out);
-    let err_text = stderr(&out);
-    assert!(
-        out_text.contains("42 : Int"),
-        "session must stay alive after :lua target diagnostic:\nstdout={out_text}\nstderr={err_text}"
-    );
-    assert!(
-        !err_text.is_empty(),
-        "expected clean target diagnostic on stderr for unsupported Lua phrase:\nstdout={out_text}"
-    );
-    assert!(
-        err_text.contains("FLICK-P012") && err_text.contains("generator"),
-        "expected Lua target diagnostic on stderr, got:\n{err_text}"
-    );
 }

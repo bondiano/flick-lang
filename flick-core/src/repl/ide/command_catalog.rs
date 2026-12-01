@@ -72,7 +72,6 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     (":js", "show emitted JavaScript for a phrase"),
     (":go", "show emitted Go for a phrase"),
-    (":lua", "show emitted Lua for a phrase"),
     (":ir", "show portable IR for a phrase"),
     (":bc", "show prepared VM bytecode for a phrase"),
     (":fix", "preview safe fixes for the last failed phrase"),
@@ -153,7 +152,6 @@ const BACKENDS: &[(&str, &str)] = &[
     ("vm", "in-process Flick virtual machine"),
     ("js", "live JavaScript backend session"),
     ("go", "replay Go backend session"),
-    ("lua", "live Lua backend session"),
 ];
 
 pub(super) fn complete_commands(prefix: &str) -> Vec<ReplCompletion> {

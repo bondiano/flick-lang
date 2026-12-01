@@ -19,7 +19,7 @@ native-project = []
 # `flick-wasm` disables it to stay within its bundle budget.
 typed-ir = []
 # Opt-in whole-program polymorphic specialization + boxed-cell fallback for
-# layout-aware backends; omitted from existing JS/Go/Lua components and browser
+# layout-aware backends; omitted from existing JS/Go components and browser
 # builds until a target backend opts in.
 specialize = []
 

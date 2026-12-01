@@ -1037,10 +1037,10 @@ The `flick:plugin` component protocol moves from `0.5.0` to `0.6.0`:
 ## `String.capitalize` and `String.uncapitalize` case the first code point
 
 `String.capitalize` and `String.uncapitalize` now case the first **Unicode code point**
-on every target (JS `rt`, JS `effect`, Go, VM, and Lua), including characters outside
+on every target (JS `rt`, JS `effect`, Go, and VM), including characters outside
 the Basic Multilingual Plane such as Deseret (`"\u{10428}x"` → `"\u{10400}x"`,
 `"\u{10400}X"` → `"\u{10428}X"`). Previously only the JS `effect` runtime cased
-astral leading letters while JS `rt`, Go, VM, and Lua operated on the first UTF-16
+astral leading letters while JS `rt`, Go, and VM operated on the first UTF-16
 code unit and left them unchanged. A leading lone surrogate continues to remain
 unchanged on every target. Existing Flick sources require no edits unless they
 depended on leaving astral leading characters unchanged.

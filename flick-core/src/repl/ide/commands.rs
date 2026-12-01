@@ -17,7 +17,7 @@ use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
 use crate::types::{Form, TypeDef, builtin_sources, builtins, show_signature};
 
-const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":lua", ":ir", ":bc"];
+const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":ir", ":bc"];
 
 impl Session {
     pub(super) fn complete_command_arg(
@@ -103,7 +103,7 @@ impl Session {
         dotted: bool,
     ) -> Vec<ReplCompletion> {
         let flags = &[
-            ("--backends", "comma-separated backends (e.g. vm,js,go,lua)"),
+            ("--backends", "comma-separated backends (e.g. vm,js,go)"),
             ("--pure", "reject effectful expressions"),
         ];
         if let Some(flag_items) = maybe_complete_flags(arg, rel_cursor, flags) {

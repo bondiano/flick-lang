@@ -156,7 +156,7 @@ pub fn phrase_number(module: &str) -> Option<usize> {
 
 /// Identifies `(entry_index, binder_index, module, name)` for any `let!`
 /// binders that `expr` depends on and whose runtime [`PrintableValue`] has not
-/// been captured yet (for example, on live JS/Lua sessions).
+/// been captured yet (for example, on live component sessions).
 pub fn find_missing_let_bang_binders(
     session: &mut Session,
     history: &CompareHistory,
@@ -224,7 +224,7 @@ pub fn find_missing_let_bang_binders(
 /// checks.
 ///
 /// `fetch_binder` is invoked lazily when a depended-on `let!` binder has no
-/// cached [`PrintableValue`] yet (for example, on live JS/Lua sessions).
+/// cached [`PrintableValue`] yet (for example, on live component sessions).
 pub fn build_compare_plan<F>(
     session: &mut Session,
     history: &mut CompareHistory,

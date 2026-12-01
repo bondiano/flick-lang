@@ -29,9 +29,9 @@ backend-specific options live in `[target.<name>]` and on the CLI as declared
 by the selected backend's `describe` descriptor. Unpinned `js` selects the
 official `flick/js` component and `go` selects the official `flick/go`
 component, whose `go build` step needs `[tools]` `"flick/go" = ["go"]` (or
-`--allow-tool go` outside a project). `flick/lua` is a preview component in
-`backends/lua` that is not in the official release index; select it explicitly
-with `[build.backend]` and see [Lua host profiles](lua-profiles.md).
+`--allow-tool go` outside a project). External backends select their component
+via `[build.backend]` (or `FLICK_BACKENDS_PATH` during local backend
+development).
 User-facing configuration and migration guidance is in
 [Backends](../src/content/docs/reference/backends.md).
 
@@ -114,7 +114,7 @@ not an official backend. It supports a pure Unit `main` and a deliberately
 small pure-test subset. Its tests execute both passing and failing assertions
 through the real test runtime. Unsupported IR is diagnosed before generation.
 `just wasm-backends` builds the actual guest and checks SDK/native parity,
-reproducible `flick/js`, `flick/go` and `flick/lua` components, CLI selection,
+reproducible `flick/js` and `flick/go` components, CLI selection,
 build/run/test, binary cache restoration, profiles, offline operation, host
 tool steps, and target/identity refusals.
 

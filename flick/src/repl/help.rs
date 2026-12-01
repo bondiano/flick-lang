@@ -14,7 +14,6 @@ pub(super) fn write_help<WOut: Write>(stdout: &mut WOut) -> io::Result<()> {
          :search [--all] <q> search functions by type signature or name\n  \
          :js [flags] <p>  show emitted JavaScript for a phrase (`--all`, `--debug`, `--release`)\n  \
          :go [flags] <p>  show emitted Go for a phrase (`--all`, `--debug`, `--release`)\n  \
-         :lua [flags] <p> show emitted Lua for a phrase (`--all`, `--debug`, `--release`)\n  \
          :ir [flags] <p>  show portable IR (`--opt` for optimized IR, `--all`)\n  \
          :bc [flags] <p>  show prepared VM bytecode (`--all`, `--debug`, `--release`)\n  \
          :fix             preview safe fixes for the last failed phrase and confirm\n  \

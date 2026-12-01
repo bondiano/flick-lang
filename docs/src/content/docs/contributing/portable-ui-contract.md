@@ -7,13 +7,13 @@ description: "Design for per-component MVU, stores as services, compiled templat
 
 ## Problem
 
-A Flick UI today is a typed layer over React 19 that runs only on the JS target. State lives in atoms. A view becomes a memoized React component that subscribes to the atoms its render read, and a handler is a supervised task that writes atoms under an event policy. The node tree carries DOM tags and React props, `Ui.mount_with` takes a React renderer factory, and the runtime exists twice: once on the plain runtime and once on the Effect adapter. Go and Lua refuse UI. [JS tree](https://github.com/bondiano/flick-lang/blob/main/runtime/src/ui/react/nodes.ts) · [Views on rt](https://github.com/bondiano/flick-lang/blob/main/runtime/src/rt/ui/views.ts) · [Adapter copy](https://github.com/bondiano/flick-lang/tree/main/packages/effect-ts/src/ui) · [UI package](https://github.com/bondiano/flick-lang/blob/main/packages/ui/flick.toml)
+A Flick UI today is a typed layer over React 19 that runs only on the JS target. State lives in atoms. A view becomes a memoized React component that subscribes to the atoms its render read, and a handler is a supervised task that writes atoms under an event policy. The node tree carries DOM tags and React props, `Ui.mount_with` takes a React renderer factory, and the runtime exists twice: once on the plain runtime and once on the Effect adapter. Go refuses UI. [JS tree](https://github.com/bondiano/flick-lang/blob/main/runtime/src/ui/react/nodes.ts) · [Views on rt](https://github.com/bondiano/flick-lang/blob/main/runtime/src/rt/ui/views.ts) · [Adapter copy](https://github.com/bondiano/flick-lang/tree/main/packages/effect-ts/src/ui) · [UI package](https://github.com/bondiano/flick-lang/blob/main/packages/ui/flick.toml)
 
 Three goals need a different core:
 
 - A typed message log: replay, time travel, tests without a browser, and devtools that agents can query.
 - Native SwiftUI and Compose applications, whose bridge should carry data, not live subscriptions.
-- One small core in Flick that runs on JS, Go, Lua and the VM. Only host operations stay platform code.
+- One small core in Flick that runs on JS, Go and the VM. Only host operations stay platform code.
 
 ## Components and messages
 
@@ -108,7 +108,7 @@ EventSink.dispatch(BindingId, S) -> AllowDefault | PreventDefault
 
 The host owns its handles and listeners. A binding stores its handler as data. The host calls `dispatch` for the innermost element with a handler for the event. The host copies the typed snapshot while its callback is valid. Dispatch evaluates a pure `prevent_default` predicate synchronously and returns its decision before the callback returns. A revoked sink or an inactive binding sends no message and returns `AllowDefault`. A host releases what it acquired on unmount and rolls back a failed attach, including on error paths.
 
-The imperative hosts are the DOM, the server HTML writer, the in-memory test host, the terminal and World of Warcraft frames. SwiftUI and Compose do not implement this interface. They consume the checked facts below and generate their own views.
+The imperative hosts are the DOM, the server HTML writer, the in-memory test host and the terminal. SwiftUI and Compose do not implement this interface. They consume the checked facts below and generate their own views.
 
 ## Identity, ownership, and close
 
@@ -167,7 +167,6 @@ The UI core is written in Flick over the kernel, and only host operations are fo
 | JS | DOM, server HTML with streaming and hydration, terminal |
 | VM | In-memory test host for Story, Scene and replay; the REPL |
 | Go | Server HTML |
-| Lua | World of Warcraft frames, built on the event, timer and pool helpers of [#842](https://github.com/bondiano/flick-lang/issues/842) |
 | Swift, Kotlin | Generated SwiftUI and Compose views over the native core, from the checked facts |
 
 A headless kit in the UI package provides keyboard, focus and ARIA behavior for select and listbox, tabs, field and form, dialog, menu, popover, combobox, toast, tooltip, checkbox, radio and switch. The author supplies the markup and the style.
@@ -224,7 +223,7 @@ The UI language items leave the compiler. A view's read effect and the setup reg
 
 **Atoms with read sets (the previous design).** Fine-grained and already shipped. Writes happen inside effectful tasks, so there is no complete message log, no replay without running effects, and a native bridge would have to carry dynamic subscriptions.
 
-**Depend on an existing TypeScript MVU library.** Effect UI implements per-component MVU, a public host interface, story tests and devtools with an MCP server, and it is the closest prior art for this design. As a dependency it would tie every UI program to one JS runtime, and it provides no checked facts for native, Go or Lua targets.
+**Depend on an existing TypeScript MVU library.** Effect UI implements per-component MVU, a public host interface, story tests and devtools with an MCP server, and it is the closest prior art for this design. As a dependency it would tie every UI program to one JS runtime, and it provides no checked facts for native or Go targets.
 
 **A virtual DOM per component.** Simple and proven: the view runs again and the result is compared, stopping at children with unchanged props. Templates with holes keep the same component boundary and skip both the rerun of static structure and the comparison.
 

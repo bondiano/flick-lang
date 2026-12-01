@@ -212,7 +212,7 @@ pub enum PrimitiveOutcome<'a> {
 }
 
 /// Target-specific hook for evaluating reviewed native/foreign primitives
-/// (plugged in by #805 for JS/Go shared primitives and #831/#836 for Lua).
+/// (plugged in by #805 for JS/Go shared and target-specific primitives).
 pub trait PrimitiveEval {
     /// Returns the expected pure argument arity if `(module, name)` is a
     /// reviewed pure primitive supported by this target.

@@ -28,8 +28,6 @@ pub mod history;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod js_conformance_tests;
 pub mod listen;
-#[cfg(all(test, feature = "lua-repl-tests"))]
-mod lua_conformance_tests;
 pub mod measure;
 #[cfg(test)]
 mod measure_tests;

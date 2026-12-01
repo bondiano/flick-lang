@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 2756aaa67cbf421f
+source_hash: ca88e62cbf37615b
 ---
 
 ## Архитектура компилятора
@@ -93,7 +93,7 @@ Go проверяет лишь проекции и целевые артефак
   <text class="arch-title" x="550" y="338">Компонентные таргеты</text>
   <text class="arch-mono" x="550" y="357">flick/js: ESM/CJS · rt | effect</text>
   <text class="arch-mono" x="550" y="374">flick/go: Go без бокса + flickrt</text>
-  <text class="arch-mono" x="550" y="392">flick/lua: превью-диалекты</text>
+  <text class="arch-mono" x="550" y="392">[build.backend]: внешние WASM</text>
   <rect class="arch-box" x="72" y="420" width="286" height="88"/>
   <rect class="arch-bar-coral" x="72" y="420" width="4" height="88"/>
   <text class="arch-title" x="84" y="440">IR владения (фаза M)</text>
@@ -127,7 +127,7 @@ Go проверяет лишь проекции и целевые артефак
 | Переносимый IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
-| Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go,lua}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и превью `flick/lua` (см. [Бэкенды](../../reference/backends/)) |
+| Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
 | Виртуальная машина и REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | самоописываемые образы `.fvm` (`FLKM`); регистровая байткодовая ВМ `tier1` (по умолчанию для `run`/`test --target vm`) и счётный оракул `tier0` (по умолчанию для `flick repl`) поверх общей `stdlib`; `CapabilitySet` и лимиты топлива, кучи, времени и стека; горячая замена в безопасных точках с двухверсионной миграцией `Ref`; сессия `VmSession` на `wasm32` |
 | TypeScript и интерфейсы | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | версионируемый JSON `.iface` (`IFACE_VERSION = 35`) с шаблонами модулей `template`, ABI данных и словарей и транзитивными отпечатками (см. [Интерфейсы](../../reference/iface/)); строгие `.d.ts`, `--typescript` и `--promise-facade` без подстановки `any` |
 | FFI и инспекция внешних пакетов | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` по `.d.ts` через TypeScript и `go:ffi import` / `go:ffi check` через встроенный инспектор `go/types`; адаптеры `foreign-adapters`, таблицы `value-abi` (`FLICK-F013`/`FLICK-F014`), переопределения `@native` и атрибуты `@ts` / `@go` (см. [FFI](../../reference/ffi/)) |
@@ -198,7 +198,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-box" x="546" y="16" width="260" height="116"/>
   <rect class="arch-bar-green" x="546" y="16" width="4" height="116"/>
   <text class="arch-title" x="558" y="36">Автономные генераторы</text>
-  <text class="arch-mono" x="558" y="56">backends/{js, go, lua}</text>
+  <text class="arch-mono" x="558" y="56">backends/{js, go}</text>
   <text class="arch-sub" x="558" y="75">WASM-гости без flick-core</text>
   <text class="arch-sub" x="558" y="93">Линкуют flick-backend (0.1.0),</text>
   <text class="arch-sub" x="558" y="111">backend-support и flick-ir</text>
@@ -314,7 +314,7 @@ Go проверяет лишь проекции и целевые артефак
   <rect class="arch-box" x="14" y="292" width="792" height="50"/>
   <rect class="arch-bar-cobalt" x="14" y="292" width="4" height="50"/>
   <text class="arch-title" x="28" y="312">Единая стандартная библиотека на самом Flick</text>
-  <text class="arch-sub" x="28" y="331">HAMT HashMap/HashSet, EqHash, таблицы Unicode String.CaseData, числовые кодеки и парсер Fln едины для JS, Go, Lua и ВМ</text>
+  <text class="arch-sub" x="28" y="331">HAMT HashMap/HashSet, EqHash, таблицы Unicode String.CaseData, числовые кодеки и парсер Fln едины для JS, Go и ВМ</text>
   <circle class="arch-station" cx="410" cy="120" r="4.5"/>
 </svg>
 </div>
@@ -439,7 +439,7 @@ WASI-доступа к файловой системе, сети, часам, г
   `complete`/`hover`/`highlight`/`format` и добавлять подкоманды
   `flick:command@0.1.0`.
 - **Песочница бэкендов (`flick:backend@0.1.0`):** штатные таргеты (`flick/js`,
-  `flick/go`), превью-таргет `flick/lua` и сторонние генераторы поставляются как
+  `flick/go`) и внешние сторонние генераторы (`[build.backend]`, внешние реестры) поставляются как
   пакеты `component.wasm`, сверяемые по SHA-256 с `flick.lock`. Единственный
   импорт гостя — чтение входных блобов по дайджесту (`inputs.read`). При
   кодогенерации (`flick-backend/src/driver.rs`) хост проверяет `describe` и
@@ -577,7 +577,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | pnpm | Версия закреплена через `packageManager` (`pnpm@12.16.1`) в шаблонах `backends/js` и сверяется в `flick js:doctor`. Команды управления зависимостями отключают автозагрузку Corepack и перезапись поля менеджера до запуска pnpm, поэтому отказ установки с `--frozen-lockfile` не меняет `package.json` и `pnpm-lock.yaml` |
 | Effect | Точная версия `4.1.2`, коммит `506eef143bcc1750ce58920aac1e45da7265d103`, закреплённая в `packages/effect-ts/package.json` (см. [Сложный Cause](../../spec/05-errors-and-concurrency/#сложный-cause-что-обещает-строка-ошибок), [Архитектура компилятора](#архитектура-компилятора) и [Версия Effect](../../reference/runtime/#версия-effect)) |
 | Покрытие Effect API | Каждый экспорт `effect`, `effect/cli`, `effect/http` и `effect/http-api` классифицирован в `flick-effect-surface`; тест-линтер в `cargo test` падает при появлении неклассифицированного, устаревшего или сменившего сигнатуру экспорта (см. [Покрытие Effect](../../reference/runtime/#покрытие-effect)) |
-| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` — превью-компонент; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir-0200)) |
+| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); внешние таргеты подключаются через `[build.backend]`; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir-0200)) |
 | Числа фиксированной и произвольной ширины | Переносимый IR сохраняет точные значения литералов (`Int`, `Float`, `BigInt`, а также `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) и исполняет арифметику и преобразования по единой спецификации `flick.kernel@0.1.0` в JS, Go и ВМ (см. [Ядро примитивов](../../reference/kernel/)) |
 | Платформа Node для Effect | Серверный HTTP и `Terminal`/`FileSystem`/`Path` в режиме Effect приходят из `@effect/platform-node`, закреплённого на `4.1.2` вместе с Effect в `@flick-lang/effect-ts`; штатная среда `rt`, Go и ВМ используют собственные реализации сервисов хоста |
 | Драйвер PostgreSQL | `pg` (`node-postgres`) на JS (необязательная peer-зависимость `@flick-lang/effect-ts`, привязанная в `Database.pg`) и нативный стек `database/sql` с протоколом PostgreSQL на Go для одних и тех же проверенных блоков `sql { … }` |

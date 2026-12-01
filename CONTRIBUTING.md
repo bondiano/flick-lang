@@ -56,7 +56,6 @@ errors and time-zone names differently.
 | [`flick-backend-support`](./flick-backend-support/) | Portable release optimizer, constant folder, layout engine, specialization, decision trees and `flick.kernel` tables shared by emitters |
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
-| [`flick-backend-lua`](./backends/lua/) | Sandboxed `flick/lua` preview component emitter (plain Lua, Luau, LuaJIT and embedded dialects) |
 | [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: `tier1` register bytecode VM, `tier0` reference-counted oracle, shared `stdlib` kernel and live hot swap |
 | [`flick-vm-wasm`](./flick-vm-wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
 | [`flick`](./flick/) | The `flick` CLI, language server, REPL driver and Wasmtime component host |

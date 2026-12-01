@@ -1,4 +1,4 @@
-//! Non-committing phrase checking for REPL code views (`:js`, `:go`, `:lua`, `:ir`, `:bc`).
+//! Non-committing phrase checking for REPL code views (`:js`, `:go`, `:ir`, `:bc`).
 //!
 //! Compiles a phrase into a deterministic synthetic module (`Repl.View`) against
 //! all earlier session phrases without mutating session state, scope, or the

@@ -34,22 +34,22 @@ fn parses_compare_flags_in_any_order_and_preserves_negative_expr() {
         }
     );
     assert_eq!(
-        parse_compare_args("--backends vm,js,go,lua,js 40 + 2").expect("parse backends flag"),
+        parse_compare_args("--backends vm,js,go,ext,js 40 + 2").expect("parse backends flag"),
         CompareArgs {
             backends: Some(vec![
                 "vm".to_owned(),
                 "js".to_owned(),
                 "go".to_owned(),
-                "lua".to_owned(),
+                "ext".to_owned(),
             ]),
             pure: false,
             expr: "40 + 2".to_owned(),
         }
     );
     assert_eq!(
-        parse_compare_args("--pure --backends=vm,lua Console.log \"x\"").expect("parse pure flag"),
+        parse_compare_args("--pure --backends=vm,js Console.log \"x\"").expect("parse pure flag"),
         CompareArgs {
-            backends: Some(vec!["vm".to_owned(), "lua".to_owned()]),
+            backends: Some(vec!["vm".to_owned(), "js".to_owned()]),
             pure: true,
             expr: "Console.log \"x\"".to_owned(),
         }

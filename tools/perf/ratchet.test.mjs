@@ -82,14 +82,3 @@ test("a runner's own budget is held to its metric's budget in the base", () => {
   assert.deepEqual(errors(base, flat(runners({ Slow: { budget: 3300, reason: "a slower CPU" } }))), []);
   assert.deepEqual(errors(base, flat(runners({ Fast: { budget: 6000 } }))), []);
 });
-
-test("Lua performance budgets ratchet identically and reject unreasoned loosening", () => {
-  const zeroAlloc = (budget, extra = {}) => ({
-    "lua.zero_alloc_numeric.release.alloc_bytes": { better: "lower", unit: "bytes", budget, tolerance: 0, ...extra },
-  });
-  assert.deepEqual(errors({}, zeroAlloc(0)), []);
-  assert.deepEqual(errors(zeroAlloc(0), zeroAlloc(64)), [
-    "lua.zero_alloc_numeric.release.alloc_bytes has a looser budget without a new `reason` beside it",
-  ]);
-  assert.deepEqual(errors(zeroAlloc(0), zeroAlloc(64, { reason: "measured baseline update" })), []);
-});
