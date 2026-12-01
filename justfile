@@ -57,6 +57,7 @@ unit-crates:
 unit-flick part="":
     #!/usr/bin/env bash
     set -euo pipefail
+    cargo build --profile e2e -p flick-vm --bin flick-vm
     if [ -z "{{part}}" ]; then
         cargo test --profile e2e -p flick
     else
@@ -105,6 +106,7 @@ feature-check:
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
+    for feature in native-host record-shapes http ffi native-regions; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
@@ -150,6 +152,7 @@ e2e-go:
 # `cargo build -p flick` is another build, which the suites would then redo
 e2e-compiler:
     cargo build -p flick --profile e2e --test e2e
+    cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
 # packages, the runtime and the `.d.ts` importer
@@ -246,7 +249,7 @@ lsp-proof-bench samples="30" cycles="100":
 # The performance baseline: corpus check time, hover latency, load-server throughput and Go binary size,
 # written to target/perf.json and held to tools/perf/budgets.json
 perf:
-    cargo build --release -p flick
+    cargo build --release -p flick -p flick-vm
     node tools/perf/index.mjs target/release/flick
 
 # Budgets go down: those of justfile (`wasm`), tools/perf, tools/bench and tools/bundle-size against a base ref; a looser one needs a `reason` beside it

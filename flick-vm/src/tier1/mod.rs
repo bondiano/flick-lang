@@ -26,6 +26,7 @@ mod machine_coords;
 mod machine_coords_done;
 mod machine_deferred;
 mod machine_dict;
+mod machine_drive;
 mod machine_entry;
 mod machine_fibers;
 mod machine_fibers_wake;
@@ -43,6 +44,7 @@ mod machine_race;
 mod machine_record_fields;
 mod machine_recovery;
 mod machine_resources;
+mod machine_sandbox;
 mod machine_scheduler;
 mod machine_scope_close;
 mod machine_scopes;
@@ -74,6 +76,10 @@ pub use disasm::{DisasmScope, disassemble};
 pub use disasm_view::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools, DisasmStats, DisasmView,
     inspect_disassembly,
+};
+pub use machine_sandbox::{
+    execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
+    execute_sandboxed_program_outcome,
 };
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
@@ -462,6 +468,7 @@ fn execute_prepared(
     }
 }
 
+pub(crate) use machine_sandbox::execute_prepared_sandboxed_tier2;
 pub(crate) use machine_tier2::execute_prepared_tier2;
 pub(crate) use test_runner::{
     execute_prepared_tests_tier2, execute_prepared_tests_with_options_tier2,

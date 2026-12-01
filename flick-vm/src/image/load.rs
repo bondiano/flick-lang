@@ -7,7 +7,7 @@ use flick_core::ir::memory::{CodeId, Name};
 
 use super::save::canonical_closed_interface;
 use super::{ImageError, VmImage, compiler_hash, memory_ir_hash};
-use crate::sandbox::{check_program_capabilities, verify_image};
+use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_image};
 use crate::session::VmSession;
 use crate::stdlib::ConsoleSink;
 use crate::tier0::{
@@ -154,7 +154,16 @@ pub fn execute_image_main_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, ImageError> {
-    execute_image_main_opt_sink(heap, image, entry, fuel, host_mode, program_args, None)
+    execute_image_main_opt_sink(
+        heap,
+        image,
+        entry,
+        fuel,
+        host_mode,
+        program_args,
+        None,
+        None,
+    )
 }
 
 /// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
@@ -176,9 +185,38 @@ pub fn execute_image_main_with_sink(
         host_mode,
         program_args,
         Some(console_sink),
+        None,
     )
 }
 
+/// Executes `entry` in a standalone [`VmImage`] using the `main` protocol on
+/// tier 0 under `sandbox`, streaming console writes to `console_sink`.
+pub fn execute_sandboxed_image_main_with_sink(
+    heap: &mut Heap,
+    image: &VmImage,
+    entry: &Name,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<ExecutionReport, ImageError> {
+    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+    execute_image_main_opt_sink(
+        heap,
+        image,
+        entry,
+        fuel,
+        host_mode,
+        program_args,
+        Some(console_sink),
+        Some(sandbox),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal standalone image runner"
+)]
 fn execute_image_main_opt_sink(
     heap: &mut Heap,
     image: &VmImage,
@@ -187,6 +225,7 @@ fn execute_image_main_opt_sink(
     host_mode: HostMode,
     program_args: Vec<String>,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
     verify_hashes(image)?;
     verify_image(image)?;
@@ -203,6 +242,7 @@ fn execute_image_main_opt_sink(
         host_mode,
         program_args,
         console_sink,
+        sandbox,
     ))
 }
 

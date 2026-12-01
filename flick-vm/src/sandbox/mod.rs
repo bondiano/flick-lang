@@ -20,6 +20,7 @@
 
 pub mod bytecode_fuzz;
 pub mod capabilities;
+mod capabilities_scan;
 pub mod limits;
 pub mod verify_bytecode;
 mod verify_bytecode_ctrl;
