@@ -221,7 +221,7 @@ fn js_live_external_sigkill_ctrl_c_and_vm_switch_recover_without_rerunning_effec
         EngineResponse::Output { .. }
     ));
     assert!(matches!(
-        eval_plain(&mut host, "let double x = x * 2"),
+        eval_plain(&mut host, "let double = (* 2)"),
         EngineResponse::Output { .. }
     ));
     let read_resp = eval_plain(

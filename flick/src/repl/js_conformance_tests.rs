@@ -104,7 +104,7 @@ fn js_live_session_matches_vm_on_five_phrase_conformance_sequence() {
 fn js_live_session_reuses_bindings_and_runs_let_bang_once_in_node() {
     let mut js = open_pinned_js_engine(Duration::from_secs(2));
 
-    // Acceptance #1: `let xs = [1, 2, 3]`, `List.map (fun x -> x * 2) xs` -> `[2, 4, 6] : List Int`
+    // Acceptance #1: `let xs = [1, 2, 3]`, `List.map (* 2) xs` -> `[2, 4, 6] : List Int`
     assert_eq!(
         eval_ok(&mut js, "let xs = [1, 2, 3]"),
         EngineResponse::Output {
@@ -117,7 +117,7 @@ fn js_live_session_reuses_bindings_and_runs_let_bang_once_in_node() {
         .modified()
         .expect("P1 mtime");
     assert_eq!(
-        eval_ok(&mut js, "List.map (fun x -> x * 2) xs"),
+        eval_ok(&mut js, "List.map (* 2) xs"),
         EngineResponse::Output {
             stdout: String::new(),
             result: Some("[2, 4, 6] : List Int".to_owned()),
@@ -295,7 +295,7 @@ fn js_live_session_supports_handle_provide_and_value_shapes() {
         }
     );
     let handled = js.handle(
-        "fun body -> try body () with | Ask.ask () -> 42",
+        "(try _ () with | Ask.ask () -> 42)",
         Arc::clone(&no_int),
     );
     assert_eq!(
@@ -348,7 +348,7 @@ fn js_live_session_supports_handle_provide_and_value_shapes() {
         }
     );
     assert_eq!(
-        eval_ok(&mut js, "fun x -> x + 1"),
+        eval_ok(&mut js, "(+ 1)"),
         EngineResponse::Output {
             stdout: String::new(),
             result: Some("<function> : Int -> Int".to_owned()),
