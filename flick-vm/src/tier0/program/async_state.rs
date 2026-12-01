@@ -292,7 +292,7 @@ fn execute_rooted_main_with_sink_opt(
 }
 
 /// Runs the main apply/await protocol with an explicit [`HostBridge`].
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub fn execute_main_program_outcome_with_bridge(
     heap: &mut Heap,
     program: &Program,
@@ -314,7 +314,7 @@ pub fn execute_main_program_outcome_with_bridge(
 }
 
 /// [`execute_rooted_main_program_outcome`] with an explicit [`HostBridge`].
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub fn execute_rooted_main_program_outcome_with_bridge(
     heap: &mut Heap,
     program: &Program,
@@ -338,7 +338,7 @@ pub fn execute_rooted_main_program_outcome_with_bridge(
 
 /// Executes `entry` with optional root layer, optional entry-module eager
 /// top-level initializers, and an explicit [`HostBridge`].
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[expect(clippy::too_many_arguments, reason = "explicit bridge main runner")]
 pub fn execute_main_with_bridge_and_inits(
     heap: &mut Heap,
@@ -464,7 +464,7 @@ fn execute_with_host_and_args(
     }
 }
 
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[expect(clippy::too_many_arguments, reason = "internal execution entrypoint")]
 fn execute_with_host_and_bridge(
     heap: &mut Heap,
@@ -587,7 +587,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             root_defects: Vec::new(),
             runtime_fibers_started: 0,
             host_mode: HostMode::Deterministic,
-            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
             bridge: None,
             host_callbacks: None,
             console_sink: None,

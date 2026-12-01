@@ -8,7 +8,7 @@ import "os"
 // stderrWrite writes text to stderr after what stdout holds so far.
 func stderrWrite(text string) {
 	outMu.Lock()
-	stdout.Flush()
+	flushStdout()
 	os.Stderr.WriteString(wellFormed(text))
 	outMu.Unlock()
 }

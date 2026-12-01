@@ -1,7 +1,7 @@
 ---
 title: Начало работы
 description: Установите инструменты, создайте приложение и запустите его.
-source_hash: ea6a186929231122
+source_hash: 409a8155050af231
 ---
 
 ## Установка
@@ -11,7 +11,7 @@ source_hash: ea6a186929231122
 командой:
 
 ```sh
-curl -fsSL https://bondiano.github.io/flick-lang/install.sh | sh
+curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 

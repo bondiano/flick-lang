@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 async function openRepl(page: Page, locale: "en" | "ru") {
-  await page.goto(locale === "en" ? "/flick-lang/repl/" : "/flick-lang/ru/repl/");
+  await page.goto(locale === "en" ? "/repl/" : "/ru/repl/");
   await expect(page.locator(".fr-status")).toContainText(locale === "en" ? "Ready" : "Готов", { timeout: 60_000 });
 }
 

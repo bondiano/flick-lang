@@ -73,16 +73,34 @@ impl Artifact {
     }
 }
 
+/// Maximum size in bytes of an in-process standalone executable artifact
+/// (such as a debug-profile `flick-vm` binary with an appended `.fvm` image).
+pub const EXECUTABLE_ARTIFACT_BYTES: usize = 256 << 20;
+
+/// Maximum serialized `.flick/cache/*.cbor` entry size when executable
+/// artifacts are present.
+pub const EXECUTABLE_CACHE_BYTES: usize = 512 << 20;
+
 pub fn validate(files: &[Artifact]) -> Result<(), String> {
     let limits = Limits::default();
     validate_output_paths(files.iter().map(|f| f.path.as_str()), limits)?;
-    if files
-        .iter()
-        .any(|f| f.contents.len() > limits.artifact_bytes)
-    {
+    if files.iter().any(|f| {
+        let limit = if f.kind == ArtifactKind::Executable {
+            EXECUTABLE_ARTIFACT_BYTES
+        } else {
+            limits.artifact_bytes
+        };
+        f.contents.len() > limit
+    }) {
         return Err("a build artifact exceeds its file size limit".into());
     }
-    validate_serialized_size(files, limits.result_bytes)
+    let has_exe = files.iter().any(|f| f.kind == ArtifactKind::Executable);
+    let result_limit = if has_exe {
+        EXECUTABLE_CACHE_BYTES
+    } else {
+        limits.result_bytes
+    };
+    validate_serialized_size(files, result_limit)
 }
 
 /// Refuse redirects and incompatible existing paths before touching any

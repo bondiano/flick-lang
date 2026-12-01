@@ -12,7 +12,7 @@ const test = base.extend<{ classroomURL: string }>({
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing classroom listener address");
-      await use(`http://127.0.0.1:${address.port}/flick-lang/repl/`);
+      await use(`http://127.0.0.1:${address.port}/repl/`);
     } finally {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));

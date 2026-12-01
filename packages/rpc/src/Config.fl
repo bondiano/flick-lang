@@ -41,6 +41,7 @@ parse : ConfigProvider.ConfigProvider -> Config a ->{; ConfigError} a
 foreign effect parse from "flick:Config" "flickParse"
   arity 2
 
+/// Transforms the value produced when the configuration is loaded.
 map : (a -> b) -> Config a -> Config b
 foreign pure map from "flick:Config" "map"
   arity 1

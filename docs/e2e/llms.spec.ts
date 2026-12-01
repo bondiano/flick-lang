@@ -5,17 +5,17 @@ import { loadExercise } from "../exercises/load.ts";
 import { lessons } from "../tour/load.ts";
 
 test("llms.txt links the pages of the site and the whole tour", async ({ request }) => {
-  const response = await request.get("/flick-lang/llms.txt");
+  const response = await request.get("/llms.txt");
   expect(response.status()).toBe(200);
   const text = await response.text();
   expect(text.startsWith("# Flick\n")).toBe(true);
-  expect(text).toContain("](https://bondiano.github.io/flick-lang/tour/program/)");
-  expect(text).toContain("](https://bondiano.github.io/flick-lang/reference/types/)");
-  expect(text).toContain("](https://bondiano.github.io/flick-lang/llms-full.txt)");
+  expect(text).toContain("](https://flick-lang.dev/tour/program/)");
+  expect(text).toContain("](https://flick-lang.dev/reference/types/)");
+  expect(text).toContain("](https://flick-lang.dev/llms-full.txt)");
 });
 
 test("llms-full.txt holds every lesson of the tour with its program", async ({ request }) => {
-  const response = await request.get("/flick-lang/llms-full.txt");
+  const response = await request.get("/llms-full.txt");
   expect(response.status()).toBe(200);
   const text = await response.text();
   expect(text.split("\n### ").length - 1).toBe(lessons().length);

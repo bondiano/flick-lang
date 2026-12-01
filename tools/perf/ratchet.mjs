@@ -1,5 +1,5 @@
-// Budgets go down: compares the budgets of the checkout, those of
-// tools/perf/budgets.json, tools/bench/budgets.json and
+// Budgets go down: compares the budgets of the checkout, those of `justfile`
+// (`wasm`), tools/perf/budgets.json, tools/bench/budgets.json and
 // tools/bundle-size/programs.mjs, with those of a base ref and prints each
 // change. Tightening a budget needs nothing. Loosening one, that is raising
 // it (lowering it for a throughput), widening its tolerance or setting it
@@ -42,25 +42,69 @@ export const benchBudgets = (bench = {}) =>
     }),
   );
 
-/** The compiler WASM byte budget in `justfile`, and an optional `# reason:` beside it. */
+const WASM_GATES = [
+  {
+    name: "wasm.compiler.raw",
+    label: "compiler WASM",
+    pattern: /test \$\(wc -c < "?\$wasm"?\) -le (\d+)(?:[ \t]*# reason: ([^\n]+))?/,
+  },
+  {
+    name: "wasm.compiler.gzip",
+    label: "compiler gzipped WASM",
+    pattern: /test \$\(gzip -6c "?\$wasm"? \| wc -c\) -le (\d+)(?:[ \t]*# reason: ([^\n]+))?/,
+  },
+  {
+    name: "wasm.vm.raw",
+    label: "VM raw WASM",
+    pattern: /test \$\(wc -c < "?\$vm_wasm"?\) -le (\d+)(?:[ \t]*# reason: ([^\n]+))?/,
+  },
+  {
+    name: "wasm.vm.gzip",
+    label: "VM gzipped WASM",
+    pattern: /test (?:"\$vm_gz"|\$\(gzip -6c "?\$vm_wasm"? \| wc -c\)) -le (\d+)(?:[ \t]*# reason: ([^\n]+))?/,
+  },
+];
+
+/** The compiler raw WASM byte budget in `justfile`, and an optional `# reason:` beside it. */
 export const wasmBudget = (text) => {
-  const match = /test \$\(wc -c < \$wasm\) -le (\d+)(?:[ \t]*# reason: ([^\n]+))?/.exec(text);
+  const match = WASM_GATES[0].pattern.exec(text);
   if (!match) throw new Error("missing compiler WASM budget in justfile");
   return { budget: Number(match[1]), reason: match[2]?.trim() };
 };
 
-const budgets = (perf, programs, chunks = [], wasm, bench = {}) => ({
-  ...(wasm === undefined
-    ? {}
-    : {
-        "wasm.compiler.raw": {
-          better: "lower",
-          unit: "bytes",
-          budget: wasm.budget,
-          tolerance: 0,
-          ...(wasm.reason ? { reason: wasm.reason } : {}),
-        },
-      }),
+/**
+ * Raw and gzipped byte budgets for `flick_wasm.wasm` and `flick_vm_wasm.wasm` in `justfile`.
+ * When `strict` is true (default, used for HEAD), every gate must be present; when `strict`
+ * is false (used for historical base refs), `wasm.compiler.raw` is required and newer gates
+ * are included when present.
+ */
+export const wasmBudgets = (text, { strict = true } = {}) => {
+  const entries = [];
+  for (const gate of WASM_GATES) {
+    const match = gate.pattern.exec(text);
+    if (!match) {
+      if (strict || gate.name === "wasm.compiler.raw") {
+        throw new Error(`missing ${gate.label} budget in justfile`);
+      }
+      continue;
+    }
+    const reason = match[2]?.trim();
+    entries.push([
+      gate.name,
+      {
+        better: "lower",
+        unit: "bytes",
+        budget: Number(match[1]),
+        tolerance: 0,
+        ...(reason ? { reason } : {}),
+      },
+    ]);
+  }
+  return Object.fromEntries(entries);
+};
+
+const budgets = (perf, programs, chunks = [], wasm = {}, bench = {}) => ({
+  ...wasm,
   ...Object.fromEntries(
     Object.entries(perf).flatMap(([metric, { runners = {}, ...b }]) => {
       const entry = { better: "lower", unit: "", tolerance: 0, ...METRICS[metric], ...b };
@@ -125,18 +169,19 @@ const main = async () => {
   const programs = at(ref, BUNDLE);
   // the module only defines the programs and the chunks
   const bundle = programs === null ? {} : await import(`data:text/javascript;base64,${Buffer.from(programs).toString("base64")}`);
+  const baseJustfile = at(ref, "justfile");
   const base = budgets(
     perf === null ? {} : JSON.parse(perf),
     bundle.PROGRAMS ?? [],
     bundle.CHUNKS,
-    wasmBudget(at(ref, "justfile") ?? ""),
+    baseJustfile === null ? {} : wasmBudgets(baseJustfile, { strict: false }),
     bench === null ? {} : JSON.parse(bench),
   );
   const head = budgets(
     JSON.parse(readFileSync(path.join(root, PERF), "utf8")),
     PROGRAMS,
     CHUNKS,
-    wasmBudget(readFileSync(path.join(root, "justfile"), "utf8")),
+    wasmBudgets(readFileSync(path.join(root, "justfile"), "utf8"), { strict: true }),
     JSON.parse(readFileSync(path.join(root, BENCH), "utf8")),
   );
   const changes = compare(base, head);

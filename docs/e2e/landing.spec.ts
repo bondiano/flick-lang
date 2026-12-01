@@ -4,9 +4,27 @@ import { hoverWord, wordAt } from "./helpers.ts";
 // The compiler loads on the first hover, so the first answer may wait for it.
 const LOADING = { timeout: 60_000 };
 
+test("the homepage serves its styles and wordmark from the site root", async ({ page }) => {
+  const homepage = await page.goto("/");
+  expect(homepage?.status()).toBe(200);
+  expect(new URL(page.url()).pathname).toBe("/");
+
+  const stylesheets = await page.locator('link[rel="stylesheet"]').evaluateAll(links =>
+    links.map(link => ({ path: link.getAttribute("href"), loaded: link instanceof HTMLLinkElement && link.sheet !== null })));
+  expect(stylesheets.length).toBeGreaterThan(0);
+  for (const { path, loaded } of stylesheets) {
+    expect(path).toMatch(/^\/_astro\//);
+    expect(loaded, path ?? "missing stylesheet URL").toBe(true);
+  }
+
+  const wordmark = page.locator(".site-header .brand-light");
+  await expect(wordmark).toHaveAttribute("src", "/flick-wordmark.svg");
+  await expect.poll(() => wordmark.evaluate(image => image instanceof HTMLImageElement && image.naturalWidth > 0)).toBe(true);
+});
+
 for (const locale of ["", "ru/"]) {
   test(`a Flick panel of the landing page shows what the compiler knows (${locale || "en/"})`, async ({ page }) => {
-    await page.goto(`/flick-lang/${locale}`);
+    await page.goto(`/${locale}`);
     const tip = page.locator("#flick-code-hover");
     await expect(page.locator(".hover-hint")).toBeVisible();
     await page.locator(".read-code").scrollIntoViewIfNeeded();
@@ -28,7 +46,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("the landing page fits, and a tap asks the compiler", async ({ page }) => {
-    await page.goto("/flick-lang/");
+    await page.goto("/");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.locator(".read-code").scrollIntoViewIfNeeded();
     const word = await wordAt(page, "let load_view id", "load_view", ".read-code .line");

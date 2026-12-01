@@ -17,7 +17,19 @@ pub(crate) fn execute_main_with_persistent_state(
     host_mode: HostMode,
     program_args: Vec<String>,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
 ) -> ExecutionReport {
+    if let Some(cfg) = sandbox
+        && let Err(err) =
+            check_program_capabilities(program, Some(slice::from_ref(entry)), cfg.capabilities)
+    {
+        let _ = shutdown_persistent_state(heap, &mut persistent);
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(sandbox_error_to_vm_error(err)),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
     if let Err(error) = memory::validate_program(program) {
         let _ = shutdown_persistent_state(heap, &mut persistent);
         return ExecutionReport {
@@ -57,8 +69,14 @@ pub(crate) fn execute_main_with_persistent_state(
     machine.host_mode = host_mode;
     machine.program_args = program_args;
     machine.console_sink = console_sink;
+    if let Some(cfg) = sandbox {
+        machine.configure_sandbox(cfg);
+    }
     machine.load_persistent(&mut persistent);
-    let result = machine.global(start_entry, None).and_then(|()| machine.run());
+    let start_res = machine.global(start_entry, None);
+    let result = machine
+        .handle_sandbox_step_result(start_res)
+        .and_then(|()| machine.run());
     let outcome = machine.finish(result);
     ExecutionReport {
         outcome,

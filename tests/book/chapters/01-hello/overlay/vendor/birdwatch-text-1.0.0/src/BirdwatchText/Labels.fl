@@ -1,0 +1,4 @@
+module BirdwatchText.Labels exposing (journal_title)
+
+journal_title : String
+let journal_title = "Birdwatch"

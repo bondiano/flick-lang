@@ -16,9 +16,11 @@ let valid x = Validation (Ok x)
 invalid : e -> Validation e a
 let invalid e = Validation (Err e)
 
+/// Wraps a result for applicative validation that can accumulate errors.
 from_result : Result e a -> Validation e a
 let from_result result = Validation result
 
+/// Extracts the underlying success or accumulated failure.
 to_result : Validation e a -> Result e a
 let to_result (Validation result) = result
 
@@ -29,6 +31,8 @@ instance Semigroup e => Applicative (Validation e) =
   let pure x = Validation (Ok x)
   let map2 f = map2_validation combine f
 
+/// Applies the success function when both inputs succeed. Combines two errors
+/// with the supplied function.
 map2_validation :
   (e -> e -> e) ->
   (a^u -> (b^v -> x)^(c + u))^c ->

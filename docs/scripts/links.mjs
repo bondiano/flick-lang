@@ -71,7 +71,7 @@ export const site = (dist, base) => {
 };
 
 if (import.meta.main) {
-  const base = "/flick-lang";
+  const base = "";
   const { pages, files } = site(path.join(import.meta.dirname, "../dist"), base);
   if (pages.size === 0) throw new Error("docs/dist has no pages: build the site first");
   const found = deadLinks(pages, files, base);

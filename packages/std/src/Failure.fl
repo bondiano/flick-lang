@@ -6,6 +6,7 @@ module Failure exposing (primary, raw_cause, inspect, rethrow)
 primary : Failure e -> Option (Errors e)
 foreign pure primary from "flick:rt" "failurePrimary"
 
+/// Extracts the stored runtime cause for further inspection.
 raw_cause : Failure e -> RawCause
 foreign pure raw_cause from "flick:rt" "failureRawCause"
 

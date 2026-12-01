@@ -83,10 +83,12 @@ foreign pure to_list from "flick:http/Headers" "flickToList"
 to_unknown : Headers -> Unknown
 foreign pure to_unknown from "flick:http/Headers" "flickToUnknown"
 
+/// Compares the names and values of two header collections.
 equivalent : Headers -> Headers -> Bool
 foreign pure equivalent from "flick:http/Headers" "Equivalence"
   arity 2
 
+/// Formats the headers and masks values for the default secret header names.
 show_headers : Headers -> String
 foreign pure show_headers from "flick:http/Headers" "flickShow"
 

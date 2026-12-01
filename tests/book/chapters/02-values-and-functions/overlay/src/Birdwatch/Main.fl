@@ -1,0 +1,12 @@
+module Birdwatch.Main exposing (main)
+
+import Birdwatch.Sightings exposing (total_sightings)
+import Birdwatch.Welcome exposing (greeting)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let morning = 2
+  let afternoon = 3
+  let total = total_sightings morning afternoon
+  Platform.stdout_line greeting
+  Platform.stdout_line "Sightings today: \{Int.to_string total}."

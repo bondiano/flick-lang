@@ -12,6 +12,8 @@ module Actions exposing (
   resubmit_edited_cell,
   apply_safe_fix,
   run_doc_target,
+  run_pending_cell,
+  share_session,
   toggle_fold,
   set_bc_scope,
   set_bc_view_mode,
@@ -33,18 +35,26 @@ module Actions exposing (
 import Bridge exposing (
   boot_runtime,
   bytecode_query,
+  clear_autosave_and_hash,
   copy_text,
   editor_text,
   eval_phrase,
   focus_editor,
+  image_list,
+  image_load,
+  image_save,
   inspect_query,
   interrupt_eval,
   mount_console_editor,
+  persist_autosave,
+  phrase_source_by_id,
   preview_last_fix,
   reset_engine,
+  restore_on_boot,
   scroll_to_element,
   scroll_transcript,
   set_editor_text,
+  share_session_link,
   use_guest_editor,
   switch_engine,
   take_live_streams,
@@ -53,6 +63,7 @@ import JsError exposing (JsError(..))
 import PeerIO
 import State exposing (
   Backend(..),
+  BootRestore,
   BcView,
   Cell,
   CellOutput,
@@ -64,6 +75,7 @@ import State exposing (
   history_next,
   history_prev,
   info_output,
+  locale_code,
   toggle_expanded,
   tr,
 )
@@ -90,6 +102,79 @@ open_invitation : PeerStatus -> PeerStatus -> Bool -> Bool
 let open_invitation old peer visible =
   visible || (room_invitation peer && not (room_invitation old))
 
+max_cell_id : List Cell -> Int
+let rec max_cell_id cells =
+  match cells with
+  | [] -> 0
+  | [c, ...rest] ->
+    let tail_max = max_cell_id rest
+    if c.id > tail_max then c.id else tail_max
+
+fallback_status_note : Locale -> BootRestore -> String
+let fallback_status_note locale res =
+  let lost_suffix =
+    if List.is_empty res.lost_bindings then
+      ""
+    else
+      tr
+        locale
+        ("; lost let! bindings: " ++ String.join ", " res.lost_bindings)
+        ("; потеряны привязки let!: " ++ String.join ", " res.lost_bindings)
+  if res.hash_changed then
+    tr
+      locale
+      ("Compiler changed ("
+        ++ res.saved_build
+        ++ " -> "
+        ++ res.current_build
+        ++ "); replayed declarations"
+        ++ lost_suffix)
+      ("Сменилась сборка компилятора ("
+        ++ res.saved_build
+        ++ " -> "
+        ++ res.current_build
+        ++ "); объявления повторены"
+        ++ lost_suffix)
+  else if lost_suffix != "" then
+    tr locale ("Replayed declarations" ++ lost_suffix) ("Объявления повторены" ++ lost_suffix)
+  else
+    ""
+
+restore_status_note : Locale -> BootRestore -> String
+let restore_status_note locale res =
+  let has_pending = List.any (fun c -> c.output.tag == "pending_let_bang") res.cells
+  match res.mode with
+  | "shared" ->
+    if has_pending then
+      tr
+        locale
+        "Shared session loaded — click Run on pending let! phrases"
+        "Общая сессия загружена — нажмите «Запустить» у ожидающих фраз let!"
+    else
+      tr locale "Shared session replayed" "Общая сессия воспроизведена"
+  | "share_invalid" -> tr locale "Invalid shared session link" "Некорректная ссылка на сессию"
+  | "share_too_large" ->
+    tr locale "Shared session link is too large" "Ссылка на сессию слишком велика"
+  | "restored_image" ->
+    if List.is_empty res.lost_bindings then
+      ""
+    else
+      tr
+        locale
+        ("Restored session; lost host handles: " ++ String.join ", " res.lost_bindings)
+        ("Сессия восстановлена; потеряны дескрипторы хоста: " ++ String.join ", " res.lost_bindings)
+  | "restored_fallback" -> fallback_status_note locale res
+  | _ -> ""
+
+save_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+let save_session model =
+  let cur = Atom.current model
+  if cur.peer.role == "local" && (PeerIO.peer_status ()).role == "local" then
+    let ok =
+      try persist_autosave cur.cells cur.history with
+      | JsError _ -> false
+    update model (fun m -> { ...m; storage_available = ok })
+
 boot : Atom.Writable Model ->{Atom.Write, Async} Unit
 let boot model =
   let m = Atom.current model
@@ -108,7 +193,27 @@ let boot model =
     if not invited then ignore (focus_editor ())
   try
     boot_runtime ()
-    update model (fun cur -> { ...cur; loading = false; load_error = "" })
+    let restored =
+      try Some (restore_on_boot (locale_code m.locale)) with
+      | JsError _ -> None
+    match restored with
+    | None -> update model (fun cur -> { ...cur; loading = false; load_error = "" })
+    | Some res ->
+      let note = restore_status_note m.locale res
+      let next = max_cell_id res.cells + 1
+      let target_backend = if res.backend == "js" then Js else Vm
+      update model (fun cur -> {
+        ...cur
+        backend = target_backend
+        storage_available = res.storage_available
+        cells = res.cells
+        next_id = next
+        history = res.history
+        status_note = note
+        loading = false
+        load_error = ""
+      })
+      if not (List.is_empty res.cells) then scroll_transcript ()
     if not invited then ignore (focus_editor ())
   with
   | JsError err -> update model (fun cur -> { ...cur; loading = false; load_error = err.message })
@@ -385,6 +490,116 @@ let run_fix_preview model raw =
   append_cell model raw output
   update model (fun cur -> { ...cur; running = false })
 
+type ImageCmd = SaveImage String | LoadImage String | ListImages
+
+parse_image_cmd : Locale -> String -> Result String ImageCmd
+let parse_image_cmd locale rest =
+  let usage =
+    tr
+      locale
+      "usage: `:image save <name>` | `:image load <name>` | `:image list`"
+      "использование: `:image save <имя>` | `:image load <имя>` | `:image list`"
+  let (sub, after) = split_first_word rest
+  if sub == "" then
+    Err usage
+  else if sub == "list" then
+    if String.trim after == "" then Ok ListImages else Err usage
+  else if sub == "save" || sub == "load" then
+    let (name, extra) = split_first_word after
+    if name == "" || String.trim extra != "" then
+      Err usage
+    else if sub == "save" then
+      Ok (SaveImage name)
+    else
+      Ok (LoadImage name)
+  else
+    Err usage
+
+image_command_rest : String -> Option String
+let image_command_rest trimmed =
+  if trimmed == ":image" then
+    Some ""
+  else if String.starts_with ":image " trimmed
+    || String.starts_with ":image\t" trimmed
+    || String.starts_with ":image\n" trimmed then
+    Some (String.slice 6 (String.length trimmed) trimmed)
+  else
+    None
+
+run_image : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_image model locale raw rest =
+  match parse_image_cmd locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok ListImages ->
+    update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
+    let res =
+      try image_list (locale_code locale) with
+      | JsError err -> { ok = false; text = err.message; storage_available = false }
+    let out =
+      if res.ok then
+        ({ ...(info_output "inspect" ""); formatted = res.text })
+      else
+        info_output "fault" res.text
+    append_cell model raw out
+    update model (fun m -> { ...m; running = false; storage_available = res.storage_available })
+  | Ok (SaveImage name) ->
+    update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
+    let res =
+      try image_save name (locale_code locale) with
+      | JsError err -> {
+        ok = false
+        message = err.message
+        backend = "vm"
+        storage_available = true
+      }
+    let tag = if res.ok then "info" else "fault"
+    append_cell model raw (info_output tag res.message)
+    update model (fun m -> { ...m; running = false; storage_available = res.storage_available })
+  | Ok (LoadImage name) ->
+    update model (fun m -> { ...m; running = true; in_flight = raw; status_note = "" })
+    let res =
+      try image_load name (locale_code locale) with
+      | JsError err -> {
+        ok = false
+        message = err.message
+        backend = "vm"
+        storage_available = true
+      }
+    let tag = if res.ok then "info" else "fault"
+    let next_backend = if res.ok then Vm else (Atom.current model).backend
+    append_cell model raw (info_output tag res.message)
+    update model (fun m -> {
+      ...m
+      backend = next_backend
+      running = false
+      storage_available = res.storage_available
+    })
+    if res.ok then save_session model
+
+parse_pos_int : String -> Option Int
+let parse_pos_int raw =
+  let trimmed = String.trim raw
+  let len = String.length trimmed
+  step : Int -> Int -> Option Int
+  let rec step idx acc =
+    if idx >= len then
+      if acc > 0 then Some acc else None
+    else
+      match String.char_code_at idx trimmed with
+      | Some code ->
+        if code >= 48 && code <= 57 then step (idx + 1) (acc * 10 + (code - 48)) else None
+      | None -> None
+  if len == 0 then None else step 0 0
+
+rerun_command_rest : String -> Option String
+let rerun_command_rest trimmed =
+  if trimmed == ":rerun" then
+    Some ""
+  else if String.starts_with ":rerun " trimmed || String.starts_with ":rerun\t" trimmed then
+    Some (String.slice 6 (String.length trimmed) trimmed)
+  else
+    None
+
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
@@ -401,6 +616,96 @@ let run_eval model raw =
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
   update model (fun cur -> { ...cur; running = false })
+  save_session model
+
+run_rerun : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_rerun model locale raw rest =
+  let usage = tr locale "usage: `:rerun <phrase-number>`" "использование: `:rerun <номер-фразы>`"
+  match parse_pos_int rest with
+  | None -> append_cell model raw (info_output "fault" usage)
+  | Some id ->
+    let from_host =
+      try phrase_source_by_id id with
+      | JsError _ -> ""
+    let src =
+      if from_host != "" then
+        from_host
+      else
+        match List.find (fun c -> c.id == id) (Atom.current model).cells with
+        | Some c -> c.input
+        | None -> ""
+    if String.trim src == "" then
+      let msg =
+        tr
+          locale
+          ("No recorded phrase " ++ show id ++ " in this session.")
+          ("Фраза " ++ show id ++ " не найдена в текущей сессии.")
+      append_cell model raw (info_output "fault" msg)
+    else
+      run_eval model src
+
+replace_cell_output : Int -> CellOutput -> Cell -> Cell
+let replace_cell_output cell_id output c =
+  if c.id == cell_id then ({ ...c; output = output }) else c
+
+run_pending_cell : Atom.Writable Model -> Int ->{Atom.Write, Async} Unit
+let run_pending_cell model cell_id =
+  let m = Atom.current model
+  if not m.running && not m.loading then
+    match List.find (fun c -> c.id == cell_id && c.output.tag == "pending_let_bang") m.cells with
+    | None -> ()
+    | Some cell ->
+      update model (fun cur -> {
+        ...cur
+        running = true
+        live_stdout = ""
+        live_stderr = ""
+        status_note = ""
+      })
+      let output =
+        try eval_phrase cell.input with
+        | JsError err -> info_output "fault" err.message
+      update model (fun cur -> {
+        ...cur
+        running = false
+        live_stdout = ""
+        live_stderr = ""
+        cells = List.map (replace_cell_output cell_id output) cur.cells
+      })
+      save_session model
+      ignore (focus_editor ())
+
+shareable_tags : List String
+let shareable_tags = ["declaration", "value", "let_bang", "pending_let_bang"]
+
+meta_prefixes : List String
+let meta_prefixes = [":image", ":backend", ":reset", ":clear", ":help", ":h", ":?", ":rerun"]
+
+is_shareable_cell : Cell -> Bool
+let is_shareable_cell cell =
+  let trimmed = String.trim cell.input
+  let is_meta = List.any (fun p -> String.starts_with p trimmed) meta_prefixes
+  List.contains cell.output.tag shareable_tags && not is_meta && trimmed != ""
+
+share_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+let share_session model =
+  let m = Atom.current model
+  if not m.loading && not m.running then
+    let phrases = List.map (fun c -> c.input) (List.filter is_shareable_cell m.cells)
+    let status =
+      try share_session_link (backend_name m.backend) phrases with
+      | JsError _ -> "unavailable"
+    let note =
+      match status with
+      | "copied" -> tr m.locale "Share link copied" "Ссылка скопирована"
+      | "address-bar" ->
+        tr m.locale "Share link ready in address bar" "Ссылка готова в адресной строке"
+      | "empty" ->
+        tr m.locale "Evaluate a phrase before sharing" "Выполните фразу перед созданием ссылки"
+      | "too-large" ->
+        tr m.locale "Session is too large to fit in a link" "Сессия слишком велика для ссылки"
+      | _ -> tr m.locale "Could not create share link" "Не удалось создать ссылку"
+    update model (fun cur -> { ...cur; status_note = note })
 
 inspect_pair : String -> Option (String, String)
 let inspect_pair trimmed =
@@ -425,6 +730,22 @@ let inspect_pair trimmed =
   else
     None
 
+dispatch_parametric_command :
+  Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let dispatch_parametric_command model locale raw trimmed =
+  match image_command_rest trimmed with
+  | Some rest -> run_image model locale trimmed rest
+  | None ->
+    match rerun_command_rest trimmed with
+    | Some rest -> run_rerun model locale trimmed rest
+    | None ->
+      match bc_command_rest trimmed with
+      | Some rest -> run_bytecode model locale trimmed rest
+      | None ->
+        match inspect_pair trimmed with
+        | Some (cmd, arg) -> run_inspect model trimmed cmd arg
+        | None -> run_eval model raw
+
 dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
 let dispatch_command model m raw trimmed =
   if trimmed == ":help" || trimmed == ":h" || trimmed == ":?" then
@@ -438,12 +759,7 @@ let dispatch_command model m raw trimmed =
   else if trimmed == ":fix" then
     run_fix_preview model trimmed
   else
-    match bc_command_rest trimmed with
-    | Some rest -> run_bytecode model m.locale trimmed rest
-    | None ->
-      match inspect_pair trimmed with
-      | Some (cmd, arg) -> run_inspect model trimmed cmd arg
-      | None -> run_eval model raw
+    dispatch_parametric_command model m.locale raw trimmed
 
 run_peer : Atom.Writable Model ->{Atom.Write, Async} Unit
 let run_peer model =
@@ -500,7 +816,7 @@ let submit model raw from_prompt =
       if from_prompt then clear_pending model
       push_history model trimmed
       if peer.role == "local" then dispatch_command model m raw trimmed
-      if from_prompt then ignore (focus_editor ())
+      ignore (focus_editor ())
 
 submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
 let submit_pending model =
@@ -634,6 +950,7 @@ let stop_running model =
       else
         tr m.locale "Stopped" "Остановлено"
     update model (fun cur -> { ...cur; running = false; status_note = note })
+    ignore (focus_editor ())
 
 reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
@@ -641,6 +958,9 @@ let reset_session model =
   update model (fun cur -> { ...cur; running = true })
   try
     reset_engine ()
+    let storage_ok =
+      try clear_autosave_and_hash () with
+      | JsError _ -> false
     set_editor_text ""
     update model (fun cur -> {
       ...cur
@@ -658,6 +978,7 @@ let reset_session model =
       in_flight = ""
       live_stdout = ""
       live_stderr = ""
+      storage_available = storage_ok
       status_note = tr m.locale "Session reset" "Сессия сброшена"
     })
     PeerIO.clear_transcript ()
@@ -698,3 +1019,5 @@ let switch_backend model target =
     | JsError err -> info_output "fault" err.message
   append_cell model (":backend " ++ name) report_out
   update model (fun cur -> { ...cur; running = false })
+  save_session model
+  ignore (focus_editor ())

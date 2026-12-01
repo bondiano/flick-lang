@@ -123,7 +123,8 @@ impl Machine<'_, '_> {
                 let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
                     .with_stderr(&mut self.stderr)
                     .with_program_args(&self.program_args)
-                    .with_host_services(&mut self.host_services);
+                    .with_host_services(&mut self.host_services)
+                    .with_capabilities(self.sandbox.capabilities);
                 if let Some(sink) = self.console_sink.as_deref_mut() {
                     hooks = hooks.with_console_sink(sink);
                 }
@@ -143,7 +144,8 @@ impl Machine<'_, '_> {
                 let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
                     .with_stderr(&mut self.stderr)
                     .with_program_args(&self.program_args)
-                    .with_host_services(&mut self.host_services);
+                    .with_host_services(&mut self.host_services)
+                    .with_capabilities(self.sandbox.capabilities);
                 if let Some(sink) = self.console_sink.as_deref_mut() {
                     hooks = hooks.with_console_sink(sink);
                 }

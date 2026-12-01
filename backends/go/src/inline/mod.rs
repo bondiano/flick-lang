@@ -2,7 +2,7 @@
 //! `.fl` span mapping.
 
 mod expr;
-mod lex;
+pub(crate) mod lex;
 mod parse;
 mod uses;
 

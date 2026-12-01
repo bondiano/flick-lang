@@ -12,7 +12,7 @@ const ready = async (page: Page): Promise<void> => {
 
 test("Next leads through every exercise of the course", async ({ page }) => {
   test.setTimeout(exercises.length * 20_000);
-  await page.goto("/flick-lang/course/");
+  await page.goto("/course/");
   await page.locator(".tour-chapters a").first().click();
   for (const [index, id] of exercises.entries()) {
     await expect(page).toHaveURL(new RegExp(`/course/${pageOf(id)}/$`));
@@ -22,7 +22,7 @@ test("Next leads through every exercise of the course", async ({ page }) => {
 });
 
 test("hints open one at a time, and the last lesson has none", async ({ page }) => {
-  await page.goto("/flick-lang/course/values-01/");
+  await page.goto("/course/values-01/");
   await ready(page);
   const lesson = page.locator(".fp-lesson");
   await page.getByRole("button", { name: "Hint", exact: true }).click();
@@ -30,13 +30,13 @@ test("hints open one at a time, and the last lesson has none", async ({ page }) 
   await page.getByRole("button", { name: "Next hint", exact: true }).click();
   await expect(lesson.locator("li")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Next hint", exact: true })).toBeDisabled();
-  await page.goto("/flick-lang/course/capstone-01/");
+  await page.goto("/course/capstone-01/");
   await ready(page);
   await expect(page.getByRole("button", { name: "Hint", exact: true })).toHaveCount(0);
 });
 
 test("a question is answered before the code counts, and Ctrl+Enter checks the answer", async ({ page }) => {
-  await page.goto("/flick-lang/course/values-03/");
+  await page.goto("/course/values-03/");
   await ready(page);
   const lesson = page.locator(".fp-lesson");
   await page.getByRole("button", { name: "Show solution" }).click();
@@ -51,18 +51,29 @@ test("a question is answered before the code counts, and Ctrl+Enter checks the a
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(lesson).toContainText("Correct.", { timeout: 30_000 });
-  await page.goto("/flick-lang/course/");
+  await page.goto("/course/");
   await expect(page.locator(".course-progress")).toContainText(`Exercises done: 1 of ${exercises.length}.`, { timeout: 30_000 });
   await expect(page.locator(".course-progress a")).toHaveAttribute("href", `./${pageOf(exercises[0] ?? "")}/`);
 });
 
 test("the Russian contents count the same exercises", async ({ page }) => {
-  await page.goto("/flick-lang/ru/course/");
+  await page.goto("/ru/course/");
   await expect(page.locator(".course-progress")).toContainText(`Пройдено упражнений: 0 из ${exercises.length}.`, { timeout: 30_000 });
 });
 
+test("the course uses the top lesson rail and syllabus drawer without a fixed sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/course/options-02/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".learning-rail[data-kind='course']")).toContainText("Exercise 2 of 3");
+  await expect(page.locator(".learning-step.is-current")).toHaveText("2");
+  await page.locator(".learning-menu-btn").click();
+  await expect(page.locator("#learning-syllabus")).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("a running exercise rejects its starter and wrong output, then accepts its solution", async ({ page }) => {
-  await page.goto("/flick-lang/tour/failures/");
+  await page.goto("/tour/failures/");
   await ready(page);
   const lesson = page.locator(".fp-lesson");
   for (const [name, message] of [

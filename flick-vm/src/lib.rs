@@ -14,7 +14,13 @@
 )]
 
 pub mod image;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod quickbin;
+#[cfg(not(target_arch = "wasm32"))]
+mod quickbin_stamp;
 pub mod record_shapes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod runner;
 pub mod sandbox;
 pub mod session;
 pub mod stdlib;
