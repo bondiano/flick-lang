@@ -30,7 +30,7 @@ fn hom_expression_cases() -> &'static [(&'static str, &'static str, &'static str
         ),
         (
             "private_nominals",
-            "private module App.Factory(K : App.Contracts.Input) exposing (Equality(..), equality, Clock, read)\nclass Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = fun a b -> a == b }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()\n",
+            "private module App.Factory(K : App.Contracts.Input) exposing (Equality(..), equality, Clock, read)\nclass Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = (==) }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()\n",
             "module App.Instances exposing (Chosen, Checked)\nmodule Chosen = App.Factory(App.Argument)\nmodule Checked = App.UseEquality(Chosen)\n",
         ),
         (
