@@ -67,9 +67,9 @@ const (
 )
 
 var (
-	spanStartedTag   = Tag("Tracer.SpanStatus.Started")
-	spanEndedTag     = Tag("Tracer.SpanStatus.Ended")
-	noAttributes     = newRecord(0)
+	spanStartedTag   onFirstUse[string]
+	spanEndedTag     onFirstUse[string]
+	noAttributes     = &Record{}
 	emptySpanLinks   = []Value{}
 	defaultSpanLevel = "Info"
 )
@@ -231,16 +231,6 @@ func endSpan(s *span, exit *Cause, clock Clock, timing bool) {
 	}
 }
 
-// A stackFrame is `References.CurrentStackFrame`: the span a task runs in.
-// Its stack is the Flick line that opened the span, `at file.fl:line`.
-//
-// shortcut: a stack only when the options ask for it with `captureStackTrace = true`, where the JS target captures one unless they say `false`; capture by default if a program needs it
-type stackFrame struct {
-	name   string
-	stack  string
-	parent Value // an Option of a stackFrame
-}
-
 // withParentSpan runs `task` with the span as the parent of its spans.
 // A failure that leaves it is annotated with its stack frame.
 func withParentSpan(fb *Fiber, s *span, task Value) Value {
@@ -346,13 +336,15 @@ func TracerStatus(s Value) Value {
 	sp := spanOf(s)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
+	started := func() string { return spanStartedTag.get(func() string { return Tag("Tracer.SpanStatus.Started") }) }
 	switch {
 	case sp.external:
-		return NewData(spanStartedTag, bigZero)
+		return NewData(started(), bigZero)
 	case sp.ended:
-		return NewData(spanEndedTag, sp.start, sp.end)
+		ended := spanEndedTag.get(func() string { return Tag("Tracer.SpanStatus.Ended") })
+		return NewData(ended, sp.start, sp.end)
 	}
-	return NewData(spanStartedTag, sp.start)
+	return NewData(started(), sp.start)
 }
 
 func TracerAttributes(s Value) Value {

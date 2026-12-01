@@ -48,9 +48,6 @@ func exactly(kw ...Value) func(string) (*Record, bool) {
 	return func(string) (*Record, bool) { return record(Rec(kw...)), true }
 }
 
-// formatNumber is the text of a number in an issue.
-func formatNumber(n float64) string { return jsString(n) }
-
 func numberOf(v Value) float64 { x, _ := number(v); return x }
 
 // isInt is the check of a safe integer.
