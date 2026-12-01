@@ -156,6 +156,14 @@ code, pre, kbd { font-variant-ligatures: none; }
 .site-header { display: flex; align-items: center; width: 100%; height: 100%; padding: 0 var(--flick-gutter); gap: 1.5rem; }
 /* One inset on docs, playground and REPL, so switching between them does not move the header; the landing keeps its own. */
 .site-frame-header .site-header { padding-inline: 1.5rem; }
+/* Reading progress: a violet hairline under the header that fills as the page scrolls. It starts empty, because a
+   scroll timeline on a page with nothing to scroll is inactive and drops the animation. Longhands, not the
+   `animation` shorthand: the minifier folds a timeline into the shorthand, which browsers reject. */
+.site-frame-header::after { content: ''; position: absolute; left: 0; bottom: -1px; width: 100%; height: 1px; background: var(--sl-color-accent); transform: scaleX(0); transform-origin: 0 50%; pointer-events: none; }
+@supports (animation-timeline: scroll()) {
+  .site-frame-header::after { animation-name: flick-read-progress; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(root); }
+}
+@keyframes flick-read-progress { to { transform: scaleX(1); } }
 .flick-brand { display: inline-flex; flex-shrink: 0; align-items: center; width: 118px; min-height: 44px; border-radius: var(--flick-radius-control); text-decoration: none; }
 .flick-brand img { display: block; width: 100%; height: auto; }
 .flick-brand .brand-dark, :root[data-theme='dark'] .flick-brand .brand-light { display: none; }
@@ -390,6 +398,9 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .expressive-code { position: relative; }
 .flick-code-copy { position: absolute; top: 0.2rem; right: 0.3rem; z-index: 2; }
 .flick-code-copy button { min-width: 40px; min-height: 40px; padding: 0.5rem; color: var(--sl-color-gray-3); background: var(--flick-editor-bg); }
+/* A terminal frame has a 34px title bar: its copy button sits inside it, on the bar's colour. */
+.expressive-code:has(> .frame.is-terminal) .flick-code-copy { top: 1px; }
+.expressive-code:has(> .frame.is-terminal) .flick-code-copy button { min-width: 32px; min-height: 32px; padding: 0.3rem; background: transparent; }
 
 .flick-code-example { margin: 1rem 0; border: 1px solid var(--sl-color-hairline); background: var(--flick-editor-bg); max-width: 100%; min-width: 0; }
 .flick-code-example > .flick-code-bar-slot, .flick-code-example > .flick-code-panel { margin: 0; }
@@ -474,6 +485,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 }
 @media (prefers-reduced-motion: reduce) {
   .doc-nav-token, .doc-nav-group > summary, .doc-nav-list a, .doc-nav-nested a::before, .sl-markdown-content .sl-anchor-link, .flick-toc-list a { transition: none; }
+  .site-frame-header::after { animation: none; }
 }
 
 /* Course and Tour overview pages: full-width centered syllabus without a redundant sidebar. */
