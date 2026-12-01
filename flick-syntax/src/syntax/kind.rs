@@ -69,6 +69,8 @@ syntax_kinds! {
         StringMid,
         /// `}text"` after the last hole.
         StringEnd,
+        /// `'a'`, `'\n'`: one Unicode scalar, an index of the kind `Char`.
+        Char,
 
     }
     keywords {
@@ -431,6 +433,32 @@ syntax_kinds! {
         /// `todo`: a required type placeholder that keeps checking the draft.
         TodoType,
         CaptureType,
+
+        // nodes: type-level functions and index expressions
+        /// `type F : K`: the kind of a type-level name, apart from its definition.
+        KindSignature,
+        /// `type let [rec] F params = body`: a type-level function or constant.
+        TypeLetDecl,
+        /// The body of a type-level binding, arm, lambda or branch: local
+        /// `let`s, then the result.
+        TypeBlock,
+        /// `let p = body` in a type-level block.
+        TypeLet,
+        /// `fun x y -> body` at the type level.
+        FunType,
+        /// `if c then a else b` at the type level.
+        IfType,
+        /// `match t with | p -> body …` at the type level.
+        MatchType,
+        /// `| p -> body`, an arm of a type-level `match`.
+        TypeArm,
+        /// `3`, `-1`, `'a'`: a literal index.
+        LitType,
+        /// `[a, b]`: a list of indices.
+        ListType,
+        /// `a * b`, `a < b`, `xs |> F`: an operator on indices; `+` stays a
+        /// `UnionType`, whose meaning its kind decides.
+        BinaryType,
     }
 }
 
@@ -515,6 +543,7 @@ pub fn describe(kind: SyntaxKind) -> &'static str {
         K::Con => "a capitalized name",
         K::Number | K::BigInt => "a number",
         K::String => "a string",
+        K::Char => "a character",
         K::StringMid | K::StringEnd => "`}` to close `\\{`",
         K::LParen => "`(`",
         K::RParen => "`)`",

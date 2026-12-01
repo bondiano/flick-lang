@@ -27,6 +27,7 @@ UTF-8 byte ranges; layout columns count characters.
 | name | `[a-z_][A-Za-z0-9_]*` | values, functions, fields, type variables |
 | capitalized name | `[A-Z][A-Za-z0-9_]*` | types, constructors, modules, classes, services, errors |
 | label | `'[a-z_][A-Za-z0-9_]*` | loop labels (`'outer: loop { … }`, `break 'outer`) |
+| char | `'` one Unicode scalar or one escape `'` | type-level `Char` indices: `'a'`, `'🦌'`, `'\n'`, `'\u{1F98C}'` |
 | `_` | alone | wildcard pattern, type hole, or application argument hole |
 
 Qualified names are written without spaces around `.`: `Users.get`,
@@ -432,6 +433,7 @@ item        = name | Con | Con "(..)" | ".." | "plugin" name   // see plugins.md
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
+            | kind_sig | type_let
             | service | class | instance | foreign | module_contract | inline_module | proof
             | head { head_arg } ("{" { token } "}" | { token })   // a plugin's, to the next decl
 attribute   = "@" name { name | String }   // before a declaration, a member or a variant
@@ -455,6 +457,10 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
+kind_sig    = "type" Con ":" kind      // the kind of this module's `type`, `type alias` or `type let` Con
+type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
+index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
+            // local `let`s, then the result
 error_decl  = "type" "error" Con { param } ["=" variant] [deriving]
 service     = ("service" | "effect") Con { param } [ "=" operations ]
 operations  = block of: [ "tail" | "abort" | "control" ] signature | let | type_decl
@@ -618,13 +624,19 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter
+            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | "if" type "then" index_block "else" index_block
+            | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
-union       = app { "+" app }                  // row or capture union
+union       = app { op app }                   // `+`: row or capture union, or a sum
+            // other operators of the operator table except `orelse`, on indices,
+            // at the binding powers of terms
 app         = capture { capture }
 capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
+            | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
 ```
@@ -642,6 +654,26 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
 - `T^c`, `T^{s}`, `T^(c + d)` qualify a type with the captures it holds; `^`
   binds tighter than application, so `List a^c` is `List (a^c)`.
 - Kinds use the same grammar: `Type`, `Type -> Type`, `ServiceRow`.
+- Index expressions stand wherever a type does: literals, lists, operators,
+  `fun`, `if`, `match`, and local `let`s in the block of a `type let`. A
+  keyword form owns the `->` after its parameters or pattern; elsewhere `->`
+  is an arrow type. `type F : K` gives the kind of a declaration of the same
+  module, before or after it. This compiler checks these declarations and the
+  names in their bodies, but does not reduce an application of a `type let`
+  yet (`FLICK-T096`).
+
+```flick
+kind Truth = Yes | No
+
+type Not : Truth -> Truth
+type let Not x =
+  match x with
+  | Yes -> No
+  | No -> Yes
+
+type Xor : Truth -> Truth -> Truth
+type let Xor x y = if x then Not y else y
+```
 
 ```flick
 # type alias User = { name : String }

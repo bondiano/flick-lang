@@ -157,6 +157,10 @@ impl Lexer<'_> {
                 }
             }
             b'/' if bytes.get(start + 1) == Some(&b'*') => self.block_comment(),
+            b'\'' if let Some(end) = char_literal_end(self.text, start) => {
+                self.pos = end;
+                K::Char
+            }
             b'\'' if matches!(bytes.get(start + 1), Some(b'a'..=b'z' | b'_')) => self.label(start),
             b'"' => self.string(),
             b'r' if self.raw_string_start().is_some() => self.raw_string(),
@@ -448,6 +452,26 @@ impl Lexer<'_> {
 
 fn plural(s: &str) -> &'static str {
     if s.chars().count() > 1 { "s" } else { "" }
+}
+
+/// The end of a char literal `'x'` or `'\n'` opening at `start`: one
+/// scalar, or one escape, then `'`. A label `'outer` never closes with `'`.
+fn char_literal_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start + 1..];
+    let mut chars = rest.char_indices();
+    let (_, first) = chars.next()?;
+    let body_end = match first {
+        '\'' | '\n' | '\r' => return None,
+        '\\' => match chars.next()? {
+            (i, 'u') if rest[i + 1..].starts_with('{') => i + 1 + rest[i + 1..].find('}')? + 1,
+            (i, c) if c != '\n' => i + c.len_utf8(),
+            _ => return None,
+        },
+        c => c.len_utf8(),
+    };
+    rest[body_end..]
+        .starts_with('\'')
+        .then_some(start + 1 + body_end + 1)
 }
 
 #[cfg(test)]

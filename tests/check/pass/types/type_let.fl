@@ -1,0 +1,46 @@
+module App.TypeLet exposing (Truth(..), Not, Xor, Pick, Box, Wrapped, Handle, run)
+
+kind Truth = Yes | No
+
+// a kind signature stands apart from its declaration
+type Box : (Type -> Type) -> Type
+
+type Unused = Unused
+
+type Box f = Box (f Int)
+
+type Wrapped : Type -> Type
+type alias Wrapped a = Pair a
+
+type Pair a = Pair a a
+
+// a parameter the body does not use takes its kind from the signature
+type Holder : (Type -> Type) -> Type
+type Holder f = Holder
+
+// an abstract type takes its kind from its signature
+type Handle : Type -> Type
+type Handle
+
+type Not : Truth -> Truth
+type let Not x =
+  match x with
+  | Yes -> No
+  | No -> Yes
+
+type Xor : Truth -> Truth -> Truth
+type let Xor x y = if x then Not y else y
+
+type Pick : Truth -> Type
+type let Pick b =
+  let flip = fun t -> Not t
+  let chosen = flip b
+  match chosen with
+  | Yes -> Int
+  | No -> List String
+
+// a private binding that is not recursive may leave its kind to inference
+type let Counts = [1, 2, 10 * 3 + 4]
+
+run : Box List -> Holder Option -> Handle Int -> Unit
+let run _box _holder _handle = ()

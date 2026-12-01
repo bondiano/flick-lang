@@ -1,0 +1,61 @@
+module App.TypeLet exposing (Truth(..), Not, Shown, Box, Wrong)
+
+kind Truth = Yes | No
+
+type Not : Truth -> Truth
+type let Not x =
+  match x with
+  | Yes -> No
+  | No -> Yes
+
+type let Shown x = x
+
+type let rec Loop x = Loop x
+
+type let Phase x = flip x
+
+type let Ctor x = Some x
+
+type let Free = y
+
+type Orphan : Type
+
+type Twice : Type
+type Twice : Type
+type Twice = Twice
+
+type List : Type -> Type
+
+type Wrong : Type
+type Wrong a = Wrong a
+
+type Truth : Type
+
+type Two : Truth -> Truth
+type let Two x y = x
+
+type Box : Type -> Type
+type Box a = Box a
+
+uses : Not Yes -> Int
+let uses x = 1
+
+literal : Box 3 -> Int
+let literal x = 2
+
+flip : Int -> Int
+let flip x = x
+
+//~ FLICK-T094 @11:10-11:15 `Shown` is exported, so it needs its kind written: add `type Shown : …
+//~ FLICK-T094 @13:14-13:18 `Loop` is recursive, so it needs its kind written: add `type Loop : …`
+//~ FLICK-T095 @15:20-15:24 `flip` is a term, and a type-level expression uses only type-level nam
+//~ FLICK-T095 @17:19-17:23 `Some` is a constructor of a term type: a type-level expression builds
+//~ FLICK-T001 @19:17-19:18 unknown type-level variable `y`: bind it as a parameter or with `let`
+//~ FLICK-T093 @21:6-21:12 no declaration of `Orphan` in this module: write `type Orphan …` or `t
+//~ FLICK-T093 @24:6-24:11 `Twice` has a kind signature already
+//~ FLICK-T093 @27:6-27:10 `List` is declared in `Prelude`: a kind signature describes a declarat
+//~ FLICK-T002 @29:14-29:18 `Wrong` is declared with kind _ -> Type, but its kind signature says T
+//~ FLICK-T093 @32:6-32:11 a kind signature describes a `type`, a `type alias` or a `type let`; `
+//~ FLICK-T002 @34:12-34:26 `Two` takes 2 parameter(s), but its kind signature has 1 arrow(s)
+//~ FLICK-T096 @40:8-40:11 `Not` is a type-level computation, and this compiler does not reduce t
+//~ FLICK-T096 @43:15-43:16 `3` is a type-level computation, and this compiler does not reduce typ

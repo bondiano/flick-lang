@@ -166,6 +166,10 @@ codes! {
     T090 = Types 90, "a proof step requires an equality between different sides";
     T091 = Types 91, "two applications of `symm` leave the same equation";
     T092 = Types 92, "an unused premise of a checked proof";
+    T093 = Types 93, "a kind signature without one declaration of its module to describe";
+    T094 = Types 94, "a type-level binding without the kind signature it needs";
+    T095 = Types 95, "a term in a type-level expression";
+    T096 = Types 96, "a type-level computation that does not reduce";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

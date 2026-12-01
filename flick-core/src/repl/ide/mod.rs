@@ -260,6 +260,7 @@ impl Session {
                     | Decl::Service
                     | Decl::Kind
                     | Decl::KindMember
+                    | Decl::TypeLet
                     | Decl::ModuleType => "type",
                 },
             });

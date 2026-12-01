@@ -249,6 +249,7 @@ pub(super) fn decl_completion_kind(decl: Decl) -> &'static str {
         | Decl::Service
         | Decl::Kind
         | Decl::KindMember
+        | Decl::TypeLet
         | Decl::ModuleType => "type",
     }
 }

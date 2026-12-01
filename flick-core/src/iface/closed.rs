@@ -144,9 +144,12 @@ fn def_is_closed(def: &TypeDef) -> bool {
 
 fn form_is_closed(form: &Form) -> bool {
     match form {
-        Form::Nominal { .. } | Form::Adt { .. } | Form::Error | Form::Kind | Form::KindMember => {
-            true
-        }
+        Form::Nominal { .. }
+        | Form::Adt { .. }
+        | Form::Error
+        | Form::Kind
+        | Form::KindMember
+        | Form::TypeLet { .. } => true,
         Form::Alias { body, .. } => type_is_closed(body),
         Form::ModuleContract { requirements } => requirements.iter().all(requirement_is_closed),
         Form::ModuleSignature { signature } => signature_is_closed(signature),
