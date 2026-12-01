@@ -7,5 +7,5 @@ let main () =
   let flip = not
   Platform.stdout_line (show (List.map not [true, false]))
   Platform.stdout_line (show (flip true))
-  Platform.stdout_line (show ([true, false] |> List.filter not))
+  Platform.stdout_line (show ([true, false] |> List.map not))
   Platform.stdout_line (show (not true))
