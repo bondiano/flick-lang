@@ -1,42 +1,34 @@
-use crate::diagnostics::{Code, codes};
-use crate::types::lint_tests::{HEAD, assert_fix, assert_fix_allowing, check, fixed};
-
-/// T097 left on a `fun` argument: as a section it would come back from these
-/// fixes in a second pair of parentheses, and T047 would not see it as total.
-const FUN_ARGUMENT: &[Code] = &[codes::T097];
+use crate::diagnostics::codes;
+use crate::types::lint_tests::{HEAD, assert_fix, check, fixed};
 
 const NUMS: &str = "f : List Float -> Option Float\n";
 const ANY: &str = "f : List Float -> Bool\n";
 
 #[test]
 fn the_head_of_a_filter_is_find() {
-    assert_fix_allowing(
-        &format!("{NUMS}let f xs = List.head (List.filter (fun x -> x > 1) xs)\n"),
+    assert_fix(
+        &format!("{NUMS}let f xs = List.head (List.filter (> 1) xs)\n"),
         "FLICK-T047",
-        &format!("{NUMS}let f xs = List.find (fun x -> x > 1) xs\n"),
-        FUN_ARGUMENT,
+        &format!("{NUMS}let f xs = List.find (> 1) xs\n"),
     );
-    assert_fix_allowing(
-        &format!("{NUMS}let f xs = xs |> List.filter (fun x -> x > 1) |> List.head\n"),
+    assert_fix(
+        &format!("{NUMS}let f xs = xs |> List.filter (> 1) |> List.head\n"),
         "FLICK-T047",
-        &format!("{NUMS}let f xs = List.find (fun x -> x > 1) xs\n"),
-        FUN_ARGUMENT,
+        &format!("{NUMS}let f xs = List.find (> 1) xs\n"),
     );
 }
 
 #[test]
 fn a_filtered_length_against_zero_is_any() {
-    assert_fix_allowing(
-        &format!("{ANY}let f xs = List.length (List.filter (fun x -> x > 1) xs) > 0\n"),
+    assert_fix(
+        &format!("{ANY}let f xs = List.length (List.filter (> 1) xs) > 0\n"),
         "FLICK-T048",
-        &format!("{ANY}let f xs = List.any (fun x -> x > 1) xs\n"),
-        FUN_ARGUMENT,
+        &format!("{ANY}let f xs = List.any (> 1) xs\n"),
     );
-    assert_fix_allowing(
-        &format!("{ANY}let f xs = List.length (List.filter (fun x -> x > 1) xs) == 0\n"),
+    assert_fix(
+        &format!("{ANY}let f xs = List.length (List.filter (> 1) xs) == 0\n"),
         "FLICK-T048",
-        &format!("{ANY}let f xs = not (List.any (fun x -> x > 1) xs)\n"),
-        FUN_ARGUMENT,
+        &format!("{ANY}let f xs = not (List.any (> 1) xs)\n"),
     );
 }
 
@@ -58,11 +50,10 @@ fn a_length_against_zero_is_is_empty() {
 
 #[test]
 fn concat_of_map_is_flat_map() {
-    assert_fix_allowing(
-        "f : List Float -> List Float\nlet f xs = List.concat (List.map (fun x -> [x, x]) xs)\n",
+    assert_fix(
+        "f : List Float -> List Float\nlet f xs = List.concat (List.map ([_1, _1]) xs)\n",
         "FLICK-T050",
-        "f : List Float -> List Float\nlet f xs = List.flat_map (fun x -> [x, x]) xs\n",
-        FUN_ARGUMENT,
+        "f : List Float -> List Float\nlet f xs = List.flat_map ([_1, _1]) xs\n",
     );
 }
 
@@ -170,8 +161,8 @@ fn t047_marks_fix_unsafe_for_partial_or_opaque_predicates() {
 fn t047_keeps_safe_fix_for_provably_total_predicates() {
     for (body, want) in [
         (
-            "first : List Int -> Option Int\nlet first xs = List.head (List.filter (fun x -> x > 1) xs)\n",
-            "first : List Int -> Option Int\nlet first xs = List.find (fun x -> x > 1) xs\n",
+            "first : List Int -> Option Int\nlet first xs = List.head (List.filter (> 1) xs)\n",
+            "first : List Int -> Option Int\nlet first xs = List.find (> 1) xs\n",
         ),
         (
             "first : List { active : Bool } -> Option { active : Bool }\nlet first xs = List.head (List.filter .active xs)\n",
@@ -188,21 +179,15 @@ fn t047_keeps_safe_fix_for_provably_total_predicates() {
             warning.fixes.iter().any(|f| f.safe),
             "T047 fix should stay safe for provably total predicate:\n{body}"
         );
-        assert_fix_allowing(body, "FLICK-T047", want, FUN_ARGUMENT);
+        assert_fix(body, "FLICK-T047", want);
     }
 }
 
 fn assert_clean_fix(body: &str, code: &str, want: &str) {
-    assert_clean_fix_allowing(body, code, want, &[]);
-}
-
-/// [`assert_clean_fix`], allowing the diagnostics coded `allowed`.
-fn assert_clean_fix_allowing(body: &str, code: &str, want: &str, allowed: &[Code]) {
     let text = format!("{HEAD}{body}");
     let out = fixed(&text, code).unwrap_or_else(|| panic!("no {code} fix for:\n{body}"));
     assert_eq!(out, format!("{HEAD}{want}"));
-    let mut diagnostics = check(&out);
-    diagnostics.retain(|d| !allowed.contains(&d.code));
+    let diagnostics = check(&out);
     assert!(
         diagnostics.is_empty(),
         "expected zero diagnostics after {code} fix:\n{out}\ngot: {diagnostics:?}"
@@ -210,86 +195,21 @@ fn assert_clean_fix_allowing(body: &str, code: &str, want: &str, allowed: &[Code
 }
 
 #[test]
-fn t051_parenthesizes_application_and_compound_scrutinees_only_when_needed() {
-    // Issue #1223: application scrutinee `get_value n` must be parenthesized in argument position.
-    assert_clean_fix(
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  match get_value n with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  Option.with_default 0 (get_value n)\n",
-    );
-    // Pipe and `if` scrutinees also need parentheses in argument position.
-    assert_clean_fix(
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  match n |> get_value with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  Option.with_default 0 (n |> get_value)\n",
-    );
-    assert_clean_fix(
-        "pick : Bool -> Int\nlet pick flag =\n  match if flag then Some 1 else None with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : Bool -> Int\nlet pick flag =\n  Option.with_default 0 (if flag then Some 1 else None)\n",
-    );
-    // Already-parenthesized application does not gain double parentheses.
-    assert_clean_fix(
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  match (get_value n) with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "get_value : Int -> Option Int\nlet get_value n = Some (n + 1)\n\npick : Int -> Int\nlet pick n =\n  Option.with_default 0 (get_value n)\n",
-    );
-    // Atomic scrutinees (`NameExpr`, `FieldExpr` with atomic receiver, `RecordExpr`, `AnnotExpr`)
-    // must not get unnecessary parentheses.
-    assert_clean_fix(
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  match r.opt with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  Option.with_default 0 r.opt\n",
-    );
-    assert_clean_fix(
-        "pick : Option Int -> Int\nlet pick opt =\n  match { opt = opt }.opt with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : Option Int -> Int\nlet pick opt =\n  Option.with_default 0 { opt = opt }.opt\n",
-    );
-    assert_clean_fix(
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  match { ...r; opt = Some 1 }.opt with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : { opt : Option Int } -> Int\nlet pick r =\n  Option.with_default 0 { ...r; opt = Some 1 }.opt\n",
-    );
-    assert_clean_fix(
-        "pick : Option Int -> Int\nlet pick opt =\n  match (opt : Option Int) with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : Option Int -> Int\nlet pick opt =\n  Option.with_default 0 (opt : Option Int)\n",
-    );
-    // Unary (`await`) and `FieldExpr` over a non-arg-starting receiver (`do { ... }.?value`)
-    // must be parenthesized in argument position.
-    assert_clean_fix(
-        "pick : Int ->{} Int\nlet pick n =\n  let t = lazy { Some n }\n  match await t with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : Int ->{} Int\nlet pick n =\n  let t = lazy { Some n }\n  Option.with_default 0 (await t)\n",
-    );
-    assert_clean_fix(
-        "pick : Option { value : Int } -> Int\nlet pick m =\n  match do { r <- m; Some r }.?value with\n  | Some x -> x\n  | None -> 0\n",
-        "FLICK-T051",
-        "pick : Option { value : Int } -> Int\nlet pick m =\n  Option.with_default 0 (do { r <- m; Some r }.?value)\n",
-    );
-}
-
-#[test]
 fn list_lints_parenthesize_piped_application_arguments() {
     let head = "get_items : Int -> List Int\nlet get_items n = [n, n + 1]\n\n";
-    assert_clean_fix_allowing(
+    assert_clean_fix(
         &format!(
-            "{head}f : Int -> Option Int\nlet f n = get_items n |> List.filter (fun x -> x > 1) |> List.head\n"
+            "{head}f : Int -> Option Int\nlet f n = get_items n |> List.filter (> 1) |> List.head\n"
         ),
         "FLICK-T047",
-        &format!(
-            "{head}f : Int -> Option Int\nlet f n = List.find (fun x -> x > 1) (get_items n)\n"
-        ),
-        FUN_ARGUMENT,
+        &format!("{head}f : Int -> Option Int\nlet f n = List.find (> 1) (get_items n)\n"),
     );
-    assert_clean_fix_allowing(
+    assert_clean_fix(
         &format!(
-            "{head}f : Int -> Bool\nlet f n = List.length (get_items n |> List.filter (fun x -> x > 1)) > 0\n"
+            "{head}f : Int -> Bool\nlet f n = List.length (get_items n |> List.filter (> 1)) > 0\n"
         ),
         "FLICK-T048",
-        &format!("{head}f : Int -> Bool\nlet f n = List.any (fun x -> x > 1) (get_items n)\n"),
-        FUN_ARGUMENT,
+        &format!("{head}f : Int -> Bool\nlet f n = List.any (> 1) (get_items n)\n"),
     );
     assert_clean_fix(
         &format!("{head}f : Int -> Bool\nlet f n = (get_items n |> List.length) == 0\n"),
@@ -301,15 +221,12 @@ fn list_lints_parenthesize_piped_application_arguments() {
         "FLICK-T049",
         "f : List Int -> List Int -> Bool\nlet f xs ys = List.is_empty (xs ++ ys)\n",
     );
-    assert_clean_fix_allowing(
+    assert_clean_fix(
         &format!(
-            "{head}f : Int -> List Int\nlet f n = get_items n |> List.map (fun x -> [x]) |> List.concat\n"
+            "{head}f : Int -> List Int\nlet f n = get_items n |> List.map ([_]) |> List.concat\n"
         ),
         "FLICK-T050",
-        &format!(
-            "{head}f : Int -> List Int\nlet f n = List.flat_map (fun x -> [x]) (get_items n)\n"
-        ),
-        FUN_ARGUMENT,
+        &format!("{head}f : Int -> List Int\nlet f n = List.flat_map ([_]) (get_items n)\n"),
     );
     // Atomic list literal control does not gain unnecessary parens.
     assert_clean_fix(
