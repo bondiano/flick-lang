@@ -81,7 +81,7 @@ fn replay_on_vm(scenario: &SessionScenario, oracle: &SessionOracleReport, tier: 
     let mut entry_finished: Option<EvalOutcome> = None;
     let initial_pause_steps = match tier {
         ExecutionTier::Tier0 => 9,
-        ExecutionTier::Tier1 => 8,
+        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 8,
     };
     let paused = session
         .step_eval(task_id, initial_pause_steps)

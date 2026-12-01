@@ -52,6 +52,8 @@ use migrate::StateCellRecord;
 pub(crate) use program::SessionProgram;
 use stepper::{CachedPrepared, SuspendedTask};
 
+use crate::tier2::{ExecutionCounters, NativeRegionCache};
+
 use crate::image::{
     self, HeapInventory, ImageError, LoadReport, SaveSelection, UnloadReport, VmImage,
 };
@@ -160,6 +162,8 @@ pub struct VmSession {
     pub(crate) binding_schemes: BTreeMap<Name, Type>,
     pub(crate) state_cells: BTreeMap<Name, StateCellRecord>,
     pub(crate) tier1_cache: BTreeMap<(Name, Option<Name>), CachedPrepared>,
+    pub(crate) tier2_cache: NativeRegionCache,
+    pub(crate) last_tier2_counters: Option<ExecutionCounters>,
     pub(crate) region_invalidators: Vec<Box<dyn RegionInvalidator>>,
     pub(crate) step_tasks: BTreeMap<StepTaskId, SuspendedTask>,
     pub(crate) next_step_task: StepTaskId,
@@ -198,6 +202,9 @@ impl VmSession {
     /// Creates a live VM session with an explicit [`HostMode`] and [`SandboxConfig`].
     pub fn with_sandbox(host_mode: HostMode, sandbox: SandboxConfig) -> Self {
         let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+        let tier2_cache = NativeRegionCache::new();
+        let region_invalidators: Vec<Box<dyn RegionInvalidator>> =
+            vec![Box::new(tier2_cache.clone())];
         Self {
             heap: Heap::new(),
             execution: allocate_execution_id(),
@@ -214,7 +221,9 @@ impl VmSession {
             binding_schemes: BTreeMap::new(),
             state_cells: BTreeMap::new(),
             tier1_cache: BTreeMap::new(),
-            region_invalidators: Vec::new(),
+            tier2_cache,
+            last_tier2_counters: None,
+            region_invalidators,
             step_tasks: BTreeMap::new(),
             next_step_task: 1,
             jobs: JobTable::new(),

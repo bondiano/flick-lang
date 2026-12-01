@@ -4,7 +4,10 @@ use std::slice;
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::Name;
-use flick_vm::tier0::{Heap, HostMode, ProgramOutcome};
+use flick_vm::sandbox::bytecode_fuzz::malformed_bytecode_corpus;
+use flick_vm::sandbox::verify_bytecode;
+use flick_vm::tier0::{Error, Heap, HostMode, ProgramOutcome};
+use flick_vm::tier1;
 use flick_vm::tier2::{self, BailoutHook, BailoutKind};
 
 use super::tier2_loops_support::{
@@ -141,4 +144,35 @@ fn spawned_runnable_fiber_triggers_scheduler_active_bailout() {
             assert_eq!(counters.bailouts_of(BailoutKind::SchedulerActive), 1);
         }
     }
+}
+
+#[test]
+fn duplicate_loop_arg_slot_rejected_before_any_cell_mutation() {
+    let (_, bad) = malformed_bytecode_corpus()
+        .into_iter()
+        .find(|(name, _)| *name == "duplicate_loop_arg_slot")
+        .expect("duplicate_loop_arg_slot in malformed corpus");
+    let verify_err = verify_bytecode(&bad).expect_err("verifier must reject duplicate loop arg");
+    assert!(
+        verify_err.to_string().contains("duplicate loop arg slot"),
+        "unexpected verify error: {verify_err}"
+    );
+    let mut heap = Heap::new();
+    let report =
+        tier1::execute_prepared_outcome(&mut heap, &bad, vec![], 1_000, HostMode::Deterministic);
+    assert!(
+        matches!(
+            report.outcome,
+            ProgramOutcome::Fault(Error::VerificationFailed(_))
+        ),
+        "expected VerificationFailed before cell mutation, got {:?}",
+        report.outcome
+    );
+    let _ = report.outcome.release(&mut heap);
+    heap.finish()
+        .expect("no cell allocated or leaked on rejected bytecode");
+    assert!(
+        tier2::compile_prepared(bad).is_err(),
+        "tier2::compile_prepared must reject duplicate loop arg slot"
+    );
 }
