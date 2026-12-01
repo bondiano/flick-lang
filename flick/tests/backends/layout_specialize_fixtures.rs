@@ -32,12 +32,12 @@ let main () =
   let c = Circle 3.0
   let r = Rect 2.0 5.0
   let shape_total = area c + area r
-  let mapped = opt_map (fun x -> x + 1.5) (Some shape_total)
+  let mapped = opt_map (+ 1.5) (Some shape_total)
   let opt_val =
     match mapped with
     | Some v -> v
     | None -> 0.0
-  let list_total = fold_sum (fun a b -> a + b) 0 [10, 20, 12]
+  let list_total = fold_sum (+) 0 [10, 20, 12]
   let rec_val : Metrics = { flag = true; value = opt_val; tag = list_total }
   let flag_str = if rec_val.flag then "T" else "F"
   Platform.stdout_line

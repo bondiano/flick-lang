@@ -31,10 +31,10 @@ let add a b = Helper.bump (a + b)
 /// Private function still exported under its host name.
 @export \"doubleValue\"
 double_val : Int -> Int
-let double_val x = x * 2
+let double_val = (* 2)
 
 internal_only : Int -> Int
-let internal_only x = x + 100
+let internal_only = (+ 100)
 ";
 
 fn run_node(cwd: &Path, args: &[&str]) -> String {
