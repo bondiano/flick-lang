@@ -124,6 +124,27 @@ impl Walker<'_> {
         self.release(mark);
     }
 
+    /// The names of a `for`'s clauses scope over the clauses after them and
+    /// the element.
+    fn for_expr(&mut self, node: &Node) {
+        let mut parts = node.nodes();
+        for clause in parts.next().into_iter().flat_map(Node::nodes) {
+            if clause.kind == K::LetDecl {
+                self.let_decl(clause);
+                continue;
+            }
+            for child in clause.nodes() {
+                self.walk(child);
+            }
+            if clause.kind == K::BindStmt {
+                self.bind_patterns(clause);
+            }
+        }
+        for rest in parts {
+            self.walk(rest);
+        }
+    }
+
     fn walk(&mut self, node: &Node) {
         let mark = self.locals.len();
         match node.kind {
@@ -178,23 +199,7 @@ impl Walker<'_> {
                 return;
             }
             K::ForExpr => {
-                // the names of the clauses scope over the clauses after them and the element
-                let mut parts = node.nodes();
-                for clause in parts.next().into_iter().flat_map(Node::nodes) {
-                    if clause.kind == K::LetDecl {
-                        self.let_decl(clause);
-                        continue;
-                    }
-                    for child in clause.nodes() {
-                        self.walk(child);
-                    }
-                    if clause.kind == K::BindStmt {
-                        self.bind_patterns(clause);
-                    }
-                }
-                for rest in parts {
-                    self.walk(rest);
-                }
+                self.for_expr(node);
                 self.release(mark);
                 return;
             }
