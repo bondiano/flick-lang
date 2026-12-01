@@ -1,5 +1,5 @@
-//! The Go release adapter supplies primitive bindings and visibility to the
-//! shared type-preserving optimizer passes.
+//! The Go release adapter supplies primitive bindings, the Go boundary cost
+//! model, and visibility to the shared type-preserving optimizer passes.
 
 use flick_backend::{BuildRequest, ModuleRole};
 use flick_backend_support::Known;
@@ -30,7 +30,8 @@ pub(super) fn module(
     module: &Module,
     lang: &Known<'_>,
     primitives: &dyn opt::eval::PrimitiveEval,
-) -> Module {
+    inline_cost: &dyn opt::InlineCost,
+) -> (Module, opt::ModuleInlineStats) {
     let mut result = module.clone();
     let exports = |owner: &str| data.facts.get(owner).map(|f| f.exports.as_slice());
     let exported = |name: &str| {
@@ -57,15 +58,16 @@ pub(super) fn module(
         (request.modules.iter()).any(|m| m.name == owner && m.role == ModuleRole::Builtin)
     };
     let config = opt::eval::EvalConfig::default();
-    let _ = opt::optimize_with_eval(
-        &mut result,
-        &exported,
-        &generics,
-        &arity,
+    let ctx = opt::OptimizeContext {
+        exported: &exported,
+        generics: &generics,
+        arity: &arity,
         lang,
-        &builtin,
-        &config,
+        builtin: &builtin,
+        eval_config: &config,
         primitives,
-    );
-    result
+        inline_cost,
+    };
+    let report = opt::optimize_with_cost(&mut result, &ctx);
+    (result, report.inline)
 }

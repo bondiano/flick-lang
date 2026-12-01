@@ -87,7 +87,7 @@ let main () =
     );
     assert_eq!(stdout(&default_run), "hello from vm project\n");
 
-    for tier in ["0", "tier0", "1", "tier1"] {
+    for tier in ["0", "tier0", "1", "tier1", "2", "tier2"] {
         let out = flick_no_path(&dir, &["run", "--target", "vm", "--vm-tier", tier]);
         assert!(
             out.status.success(),
@@ -205,23 +205,33 @@ let tests = [
     assert_eq!(filtered_json["passed"], 1);
     assert_eq!(filtered_json["tests"].as_array().map(Vec::len), Some(1));
 
-    // Tier 0 remains selectable as the reference oracle and matches Tier 1 (default).
-    let tier0_out = flick_no_path(
-        &dir,
-        &[
-            "test",
-            "--target",
-            "vm",
-            "--vm-tier",
-            "0",
-            "--seed",
-            "42",
-            "--reporter",
-            "json",
-        ],
-    );
-    assert!(tier0_out.status.success(), "{}", stderr(&tier0_out));
-    assert_eq!(stdout(&tier0_out), stdout(&json_out));
+    // Tier 0 and Tier 1 remain selectable and match Tier 2 (default on native builds with native-regions).
+    for tier in ["0", "1", "2"] {
+        let tier_out = flick_no_path(
+            &dir,
+            &[
+                "test",
+                "--target",
+                "vm",
+                "--vm-tier",
+                tier,
+                "--seed",
+                "42",
+                "--reporter",
+                "json",
+            ],
+        );
+        assert!(
+            tier_out.status.success(),
+            "--vm-tier {tier} failed:\n{}",
+            stderr(&tier_out)
+        );
+        assert_eq!(
+            stdout(&tier_out),
+            stdout(&json_out),
+            "--vm-tier {tier} output mismatch"
+        );
+    }
 }
 
 #[test]
@@ -448,9 +458,14 @@ fn build_target_vm_emits_image_and_doctor_reports_vm() {
         "doctor --target vm failed:\n{}",
         stderr(&doctor_out)
     );
+    let expected_default = if cfg!(feature = "native-regions") {
+        "tier 2 default"
+    } else {
+        "tier 1 default"
+    };
     assert!(
-        stdout(&doctor_out).contains("flick/vm") && stdout(&doctor_out).contains("tier 1 default"),
-        "expected flick/vm tier 1 default in doctor output:\n{}",
+        stdout(&doctor_out).contains("flick/vm") && stdout(&doctor_out).contains(expected_default),
+        "expected flick/vm {expected_default} in doctor output:\n{}",
         stdout(&doctor_out)
     );
 }

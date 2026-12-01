@@ -8,7 +8,9 @@ use crate::types;
 use flick_backend_support::opt as portable;
 pub use flick_backend_support::opt::tuple_match;
 pub use flick_backend_support::opt::{
-    Arity, Generic, arity, js_log, js_number, json_string, names_only, rename,
+    Arity, CostScope, Generic, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats,
+    NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, arity, js_log, js_number,
+    json_string, module_ir_nodes, names_only, rename,
 };
 #[cfg(feature = "native-project")]
 pub use flick_backend_support::opt::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -37,6 +39,17 @@ pub fn optimize_with_primitives(
     arity: Arity,
     primitives: &dyn portable::eval::PrimitiveEval,
 ) {
+    let _ = optimize_with_cost(module, exported, generics, arity, primitives, &NoInlineCost);
+}
+
+pub fn optimize_with_cost(
+    module: &mut Module,
+    exported: &dyn Fn(&str) -> bool,
+    generics: Generics,
+    arity: Arity,
+    primitives: &dyn portable::eval::PrimitiveEval,
+    inline_cost: &dyn InlineCost,
+) -> OptimizeReport {
     let table = ir::lang_items();
     let known = Known::of(&table);
     let builtin = |module: &str| {
@@ -45,9 +58,17 @@ pub fn optimize_with_primitives(
             .any(|(name, _)| *name == module)
     };
     let config = portable::eval::EvalConfig::default();
-    let _ = portable::optimize_with_eval(
-        module, exported, generics, arity, &known, &builtin, &config, primitives,
-    );
+    let ctx = OptimizeContext {
+        exported,
+        generics,
+        arity,
+        lang: &known,
+        builtin: &builtin,
+        eval_config: &config,
+        primitives,
+        inline_cost,
+    };
+    portable::optimize_with_cost(module, &ctx)
 }
 
 #[cfg(feature = "native-project")]

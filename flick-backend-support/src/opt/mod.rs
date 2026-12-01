@@ -32,6 +32,7 @@
 //! each a contextual equivalence of the core.
 
 mod beta;
+pub mod cost;
 pub mod devirt;
 pub mod eval;
 mod fold;
@@ -49,6 +50,10 @@ mod sroa;
 pub mod tuple_match;
 mod types;
 mod walk;
+pub use cost::{
+    CostScope, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats, NoInlineCost,
+    OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
+};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use walk::{Arity, arity, rename};
@@ -120,8 +125,7 @@ pub fn optimize_legacy_bare(
     eval_config: &eval::EvalConfig,
     primitives: &dyn eval::PrimitiveEval,
 ) -> eval::EvalCounters {
-    optimize_inner(
-        module,
+    let ctx = OptimizeContext {
         exported,
         generics,
         arity,
@@ -129,8 +133,9 @@ pub fn optimize_legacy_bare(
         builtin,
         eval_config,
         primitives,
-        false,
-    )
+        inline_cost: &NoInlineCost,
+    };
+    optimize_inner(module, &ctx, false).eval
 }
 
 /// [`optimize`], with explicit evaluator budgets and a target [`eval::PrimitiveEval`]
@@ -149,8 +154,7 @@ pub fn optimize_with_eval(
     eval_config: &eval::EvalConfig,
     primitives: &dyn eval::PrimitiveEval,
 ) -> eval::EvalCounters {
-    optimize_inner(
-        module,
+    let ctx = OptimizeContext {
         exported,
         generics,
         arity,
@@ -158,37 +162,33 @@ pub fn optimize_with_eval(
         builtin,
         eval_config,
         primitives,
-        true,
-    )
+        inline_cost: &NoInlineCost,
+    };
+    optimize_inner(module, &ctx, true).eval
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "explicit optimizer configuration boundary"
-)]
+/// Optimizes `module` in place with both [`eval::PrimitiveEval`] and a target
+/// [`InlineCost`] model, returning evaluator and per-module inlining statistics.
+pub fn optimize_with_cost(module: &mut Module, ctx: &OptimizeContext<'_>) -> OptimizeReport {
+    optimize_inner(module, ctx, true)
+}
+
 fn optimize_inner(
     module: &mut Module,
-    exported: &dyn Fn(&str) -> bool,
-    generics: Generics,
-    arity: Arity,
-    lang: &crate::Known<'_>,
-    builtin: &dyn Fn(&str) -> bool,
-    eval_config: &eval::EvalConfig,
-    primitives: &dyn eval::PrimitiveEval,
+    ctx: &OptimizeContext<'_>,
     preserve_types: bool,
-) -> eval::EvalCounters {
+) -> OptimizeReport {
+    let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
     let preserve_types = cfg!(feature = "typed-ir") && preserve_types;
     let mut fresh = 0;
-    let foreign = inline::Foreign::new(generics, builtin);
-    // what other modules' functions take, by `module.name`: one map type
-    // the compiler has already
+    let foreign = inline::Foreign::new(ctx.generics, ctx.builtin);
     let found: RefCell<HashMap<String, usize>> = RefCell::default();
     let elsewhere = |m: &str, name: &str| {
         let key = format!("{m}.{name}");
         let known = found.borrow().get(&key).copied();
         let taken = known.unwrap_or_else(|| {
-            let taken = arity(m, name).unwrap_or(NO_ARITY);
+            let taken = (ctx.arity)(m, name).unwrap_or(NO_ARITY);
             found.borrow_mut().insert(key, taken);
             taken
         });
@@ -196,91 +196,150 @@ fn optimize_inner(
     };
     devirt::defaults(
         module,
-        &devirt::Lookup::new(module, generics, lang),
+        &devirt::Lookup::new(module, ctx.generics, ctx.lang),
         &mut fresh,
     );
-    specialize::specialize_with_types(module, generics, lang, preserve_types);
-    let mut module_steps = eval_config.max_module_steps;
-    let mut retries = eval::RetryTracker::default();
-    let mut counters = eval::EvalCounters::default();
+    specialize::specialize_with_types(module, ctx.generics, ctx.lang, preserve_types);
+    let budget = ctx.inline_cost.budget();
+    let mut state = RoundState {
+        fresh,
+        module_steps: ctx.eval_config.max_module_steps,
+        retries: eval::RetryTracker::default(),
+        counters: eval::EvalCounters::default(),
+        inline_stats: ModuleInlineStats {
+            ir_nodes_before,
+            max_module_growth: budget.max_module_growth,
+            ..ModuleInlineStats::default()
+        },
+        preserve_types,
+    };
     for _ in 0..ROUNDS {
-        constants(module, lang, preserve_types);
-        let lookup = devirt::Lookup::new(module, generics, lang);
-        let candidates = inline::candidates(&module.name, &module.items, exported);
-        let mut own: HashMap<String, usize> = HashMap::new();
-        for (name, n) in module.items.iter().filter_map(walk::arity) {
-            own.insert(name.to_owned(), n);
-        }
-        let name = module.name.clone();
-        let arities = |m: &str, n: &str| {
-            if m == name {
-                own.get(n).copied()
-            } else {
-                elsewhere(m, n)
-            }
-        };
-        for item in &mut module.items {
-            for body in bodies(item) {
-                devirt::methods(body, &lookup, &mut fresh, 0);
-                inline::inline(
-                    body,
-                    &module.name,
-                    &candidates,
-                    &foreign,
-                    &mut fresh,
-                    preserve_types,
-                );
-                project::projections(body, &module.name, &candidates, &foreign, lang, &mut fresh);
-                fuse::fuse(body, &mut fresh, lang);
-                lazy::hoist(body, &mut fresh, lang);
-                simplify_with(body, &arities, lang, preserve_types);
-                // a value built only to be taken apart: each step may
-                // show the next one
-                for _ in 0..STEPS {
-                    let inlined =
-                        inline::shaped(body, &foreign, &mut fresh, &mut Vec::new(), preserve_types);
-                    if !(inlined
-                        | known::branches(body, &mut fresh)
-                        | devirt::named_scrutinees(body, &mut fresh, lang, preserve_types)
-                        | shape::shapes(body, &mut fresh, primitives, preserve_types))
-                    {
-                        break;
-                    }
-                    simplify_with(body, &arities, lang, preserve_types);
-                }
-                if lazy::hoist(body, &mut fresh, lang) {
-                    simplify_with(body, &arities, lang, preserve_types);
-                }
-            }
-        }
-        let eval_lookup = devirt::Lookup::new(module, generics, lang);
-        if eval::run_module_pass_with_types(
-            module,
-            exported,
-            &eval_lookup,
-            generics,
-            lang,
-            primitives,
-            eval_config,
-            &mut module_steps,
-            &mut retries,
-            &mut counters,
-            preserve_types,
-        ) {
-            for item in &mut module.items {
-                for body in bodies(item) {
-                    simplify_with(body, &arities, lang, preserve_types);
-                }
-            }
-        }
+        run_round(module, ctx, &foreign, &elsewhere, &mut state);
     }
     for item in &mut module.items {
         for body in bodies(item) {
-            lazy::localize(body, lang);
+            lazy::localize(body, ctx.lang);
         }
     }
-    unused_items(module, exported);
-    counters
+    unused_items(module, ctx.exported);
+    state.inline_stats.ir_nodes_after = module_ir_nodes(module);
+    OptimizeReport {
+        eval: state.counters,
+        inline: state.inline_stats,
+    }
+}
+
+struct RoundState {
+    fresh: usize,
+    module_steps: u32,
+    retries: eval::RetryTracker,
+    counters: eval::EvalCounters,
+    inline_stats: ModuleInlineStats,
+    preserve_types: bool,
+}
+
+fn run_round(
+    module: &mut Module,
+    ctx: &OptimizeContext<'_>,
+    foreign: &inline::Foreign<'_>,
+    elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
+    st: &mut RoundState,
+) {
+    constants(module, ctx.lang, st.preserve_types);
+    let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
+    let candidates = inline::candidates(&module.name, &module.items, ctx.exported);
+    let own: HashMap<String, usize> = module
+        .items
+        .iter()
+        .filter_map(walk::arity)
+        .map(|(n, a)| (n.to_owned(), a))
+        .collect();
+    let mod_name = module.name.clone();
+    let cost_round = cost::CostRound::new(&mod_name, &module.items, ctx);
+    let arities = |m: &str, n: &str| {
+        if m == mod_name {
+            own.get(n).copied()
+        } else {
+            elsewhere(m, n)
+        }
+    };
+    for item in &mut module.items {
+        let mode = cost::CostRound::mode_of(item);
+        for body in bodies(item) {
+            devirt::methods(body, &lookup, &mut st.fresh, 0);
+            inline::inline(
+                body,
+                &mod_name,
+                &candidates,
+                foreign,
+                &mut st.fresh,
+                st.preserve_types,
+            );
+            project::projections(
+                body,
+                &mod_name,
+                &candidates,
+                foreign,
+                ctx.lang,
+                &mut st.fresh,
+            );
+            fuse::fuse(body, &mut st.fresh, ctx.lang);
+            lazy::hoist(body, &mut st.fresh, ctx.lang);
+            simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            for _ in 0..STEPS {
+                let mut inlined = inline::shaped(
+                    body,
+                    foreign,
+                    &mut st.fresh,
+                    &mut Vec::new(),
+                    st.preserve_types,
+                );
+                if let Some(cr) = &cost_round {
+                    inlined |= cr.run_body(
+                        body,
+                        mode,
+                        ctx,
+                        foreign,
+                        &arities,
+                        st.preserve_types,
+                        &mut st.fresh,
+                        &mut st.inline_stats,
+                    );
+                }
+                if !(inlined
+                    | known::branches(body, &mut st.fresh)
+                    | devirt::named_scrutinees(body, &mut st.fresh, ctx.lang, st.preserve_types)
+                    | shape::shapes(body, &mut st.fresh, ctx.primitives, st.preserve_types))
+                {
+                    break;
+                }
+                simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            }
+            if lazy::hoist(body, &mut st.fresh, ctx.lang) {
+                simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            }
+        }
+    }
+    let eval_lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
+    if eval::run_module_pass_with_types(
+        module,
+        ctx.exported,
+        &eval_lookup,
+        ctx.generics,
+        ctx.lang,
+        ctx.primitives,
+        ctx.eval_config,
+        &mut st.module_steps,
+        &mut st.retries,
+        &mut st.counters,
+        st.preserve_types,
+    ) {
+        for item in &mut module.items {
+            for body in bodies(item) {
+                simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            }
+        }
+    }
 }
 
 fn bodies(item: &mut Item) -> Vec<&mut Expr> {

@@ -191,7 +191,7 @@ pub fn candidates(module: &str, items: &[Item], exported: &dyn Fn(&str) -> bool)
         .collect()
 }
 
-fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
+pub(super) fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
     let a = &foreign.adapter;
     a.has_word("caller")
         || a.has_word("combat")
@@ -286,7 +286,7 @@ fn plain(e: &Expr, choosing: bool) -> bool {
     here && children
 }
 
-fn calls(e: &Expr, module: &str, name: &str) -> bool {
+pub(super) fn calls(e: &Expr, module: &str, name: &str) -> bool {
     if matches!(&e.kind, ExprKind::Global { module: m, name: n, .. } if m == module && n == name) {
         return true;
     }
@@ -337,7 +337,7 @@ pub fn inline(
     true
 }
 
-fn prepare_lambda(
+pub(super) fn prepare_lambda(
     type_params: &[String],
     params: Vec<Param>,
     body: Expr,

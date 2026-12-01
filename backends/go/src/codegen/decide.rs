@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use flick_pretty::{Document, docvec};
 
-use super::go_type::{GoType, Typed};
+use super::go_type::{GoType, OptCon, Typed};
 use super::layout::{StmtItem, block, statement};
 use super::{Gen, names};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Test};
@@ -80,8 +80,13 @@ impl<'a> Gen<'a> {
         };
         w.places[0] = Some(subject);
         let shared = w.labels.iter().any(Option::is_some);
-        let mut out: Vec<StmtItem<'a>> = Vec::new();
         let saved_types = self.go_types.clone();
+        if !shared && out_mode.uses_loop() && self.is_exhaustive_if_tree(&w, graph.root) {
+            self.emit_if_tree(&mut w, graph.root);
+            self.go_types = saved_types;
+            return true;
+        }
+        let mut out: Vec<StmtItem<'a>> = Vec::new();
         if shared {
             // the names of an arm gone to, assigned by each branch that goes there;
             // keep a typed Go type when every branch reaching the arm agrees on it
@@ -288,6 +293,136 @@ impl<'a> Gen<'a> {
             saved.push(((*name).to_owned(), prev));
         }
         saved
+    }
+
+    fn is_exhaustive_if_tree(&self, w: &Walk<'_, 'a>, id: NodeId) -> bool {
+        match &w.graph.nodes[id] {
+            Node::Leaf { .. } => true,
+            Node::Guard { .. } | Node::Fail => false,
+            Node::Switch {
+                place,
+                cases,
+                default,
+            } => {
+                if cases.is_empty() {
+                    return self.is_exhaustive_if_tree(w, *default);
+                }
+                let cases_ok = cases.iter().all(|(_, next)| {
+                    w.graph.chain(*next, *default).0.is_empty()
+                        && self.is_exhaustive_if_tree(w, *next)
+                });
+                if !cases_ok {
+                    return false;
+                }
+                if matches!(w.graph.nodes[*default], Node::Fail) {
+                    self.covers_all_variants(w, *place, cases)
+                } else {
+                    self.is_exhaustive_if_tree(w, *default)
+                }
+            }
+        }
+    }
+
+    fn covers_all_variants(
+        &self,
+        w: &Walk<'_, 'a>,
+        place: Place,
+        cases: &[(Vec<Test<'_>>, NodeId)],
+    ) -> bool {
+        match self.place_type(w, place) {
+            Some(GoType::Opt(_)) => {
+                let mut saw_none = false;
+                let mut saw_some = false;
+                for (tests, _) in cases {
+                    for t in tests {
+                        if let Test::Tag(c) = t {
+                            match self.opt_con(c) {
+                                Some(OptCon::None) => saw_none = true,
+                                Some(OptCon::Some) => saw_some = true,
+                                None => {}
+                            }
+                        }
+                    }
+                }
+                saw_none && saw_some
+            }
+            Some(GoType::Adt(shape)) if !shape.variants.is_empty() => {
+                let mut covered = vec![false; shape.variants.len()];
+                for (tests, _) in cases {
+                    for t in tests {
+                        if let Test::Tag(c) = t
+                            && let Some(vi) = shape.variant_index(c)
+                        {
+                            covered[vi] = true;
+                        }
+                    }
+                }
+                covered.into_iter().all(|b| b)
+            }
+            _ => false,
+        }
+    }
+
+    fn emit_if_tree(&mut self, w: &mut Walk<'_, 'a>, id: NodeId) {
+        let a = self.a;
+        let graph = w.graph;
+        match &graph.nodes[id] {
+            Node::Leaf { arm, binds } => {
+                let saved = self.bind_arm(w, *arm, binds);
+                match &w.out_mode {
+                    ArmOut::Assign(r, want) => {
+                        let v = self.expr_into(&w.arms[*arm].body, want.as_ref());
+                        self.emit(docvec![a, *r, " = ", v]);
+                    }
+                    ArmOut::Discard => self.discard(&w.arms[*arm].body),
+                    ArmOut::Return => {
+                        unreachable!("emit_if_tree is only used for loop-backed modes")
+                    }
+                }
+                self.restore_go_types(saved);
+            }
+            Node::Switch {
+                place,
+                cases,
+                default,
+            } => {
+                let (tested, fallback) = if matches!(graph.nodes[*default], Node::Fail) {
+                    let ((_, last), rest) = cases.split_last().expect("exhaustive non-empty cases");
+                    (rest, *last)
+                } else {
+                    (&cases[..], *default)
+                };
+                if tested.is_empty() {
+                    self.emit_if_tree(w, fallback);
+                    return;
+                }
+                let mut branches = Vec::with_capacity(tested.len());
+                for (tests, next) in tested {
+                    let cond = self.any(w, *place, tests);
+                    let (stmts, ()) = self.block(|g| g.emit_if_tree(w, *next));
+                    branches.push((cond, block(a, stmts)));
+                }
+                let (else_stmts, ()) = self.block(|g| g.emit_if_tree(w, fallback));
+                let mut tail = else_stmts
+                    .iter()
+                    .any(|s| matches!(s, StmtItem::Doc(_)))
+                    .then(|| block(a, else_stmts));
+                for (cond, then_block) in branches.into_iter().rev() {
+                    tail = Some(match tail {
+                        Some(else_doc) => {
+                            docvec![a, "if ", cond, " ", then_block, " else ", else_doc]
+                        }
+                        None => docvec![a, "if ", cond, " ", then_block],
+                    });
+                }
+                if let Some(doc) = tail {
+                    self.emit(doc);
+                }
+            }
+            Node::Guard { .. } | Node::Fail => {
+                unreachable!("guarded or failing nodes excluded by is_exhaustive_if_tree")
+            }
+        }
     }
 }
 

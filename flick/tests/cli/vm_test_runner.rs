@@ -67,7 +67,7 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/SelectTest.fl"), suite).expect("write suite");
 
-    for tier in ["0", "1"] {
+    for tier in ["0", "1", "2"] {
         let _ = fs::remove_file(&marker);
 
         // 1. `--list --filter selected` must print only `selected` and run ZERO bodies.
@@ -165,7 +165,7 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/OnlyTest.fl"), suite).expect("write suite");
 
-    for tier in ["0", "1"] {
+    for tier in ["0", "1", "2"] {
         let _ = fs::remove_file(&marker_only);
         let _ = fs::remove_file(&marker_other);
 
@@ -264,7 +264,7 @@ let tests = [
     fs::write(dir.join("test/App/ATest.fl"), mod_a).expect("write ATest");
     fs::write(dir.join("test/App/BTest.fl"), mod_b).expect("write BTest");
 
-    for tier in ["0", "1"] {
+    for tier in ["0", "1", "2"] {
         let _ = fs::remove_file(&marker_a);
 
         // `--forbid-only` must see BTest's `only` tests before executing ATest.
@@ -374,7 +374,7 @@ let tests = [
     fs::create_dir_all(dir.join("test/App")).expect("test dir");
     fs::write(dir.join("test/App/TimeoutTest.fl"), suite).expect("write TimeoutTest");
 
-    for tier in ["0", "1"] {
+    for tier in ["0", "1", "2"] {
         let _ = fs::remove_file(&cleanup_marker);
         assert_timeout_case(&dir, tier, "explicit_slow", "timed out after 1 ms");
         assert!(

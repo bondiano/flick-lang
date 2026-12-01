@@ -8,6 +8,7 @@ use flick_backend::{
     ModuleRole, OptionValue, Profile, Severity, Span, StepOutput, Toolchain, ToolchainStep,
 };
 use flick_backend_support::Known;
+use flick_backend_support::opt::ModuleInlineStats;
 use flick_ir::Module;
 
 use super::data::{BuildKind, Command, Data};
@@ -71,32 +72,54 @@ fn inspect(
     })
 }
 
-pub(super) fn generate(
+fn prepare_modules<'a>(
     request: &BuildRequest,
-    data: &Data,
-) -> Result<BuildResult, Vec<Diagnostic>> {
-    let lang = Known::of(&data.program.lang);
+    data: &'a Data,
+    lang: &Known<'a>,
+) -> (
+    Vec<Module>,
+    Vec<&'a Module>,
+    BTreeMap<String, ModuleInlineStats>,
+) {
     let role = |m: &Module| {
         (request.modules.iter())
             .find(|i| i.name == m.name)
             .map(|i| i.role)
     };
-    let release = request.target.profile == Profile::Release;
-    let primitives = release.then(|| optimize::primitives(request, data, &lang));
-    let own: Vec<Module> = (data.program.modules.iter())
+    let raw_own: Vec<&Module> = (data.program.modules.iter())
         .filter(|m| role(m) == Some(ModuleRole::Own))
-        .map(|m| {
-            if let Some(prims) = primitives.as_ref() {
-                optimize::module(request, data, m, &lang, prims)
-            } else {
-                m.clone()
-            }
-        })
         .collect();
-    let own: Vec<&Module> = own.iter().collect();
     let builtins: Vec<&Module> = (data.program.modules.iter())
         .filter(|m| role(m) == Some(ModuleRole::Builtin))
         .collect();
+    if request.target.profile != Profile::Release {
+        return (
+            raw_own.iter().copied().cloned().collect(),
+            builtins,
+            BTreeMap::new(),
+        );
+    }
+    let prims = optimize::primitives(request, data, lang);
+    let cost = codegen::GoInlineCost::new(lang, &raw_own, &builtins, &data.bindings);
+    let mut inline_stats = BTreeMap::new();
+    let own_owned = raw_own
+        .iter()
+        .map(|&m| {
+            let (opt_mod, stats) = optimize::module(request, data, m, lang, &prims, &cost);
+            inline_stats.insert(opt_mod.name.clone(), stats);
+            opt_mod
+        })
+        .collect();
+    (own_owned, builtins, inline_stats)
+}
+
+pub(super) fn generate(
+    request: &BuildRequest,
+    data: &Data,
+) -> Result<BuildResult, Vec<Diagnostic>> {
+    let lang = Known::of(&data.program.lang);
+    let (own_owned, builtins, inline_stats) = prepare_modules(request, data, &lang);
+    let own: Vec<&Module> = own_owned.iter().collect();
     // a built-in module has no source of the build to name
     let paths: BTreeMap<String, String> = (own.iter())
         .filter_map(|m| Some((m.name.clone(), data.facts.get(&m.name)?.line_path.clone())))
@@ -160,6 +183,14 @@ pub(super) fn generate(
             bindings: &data.bindings,
             lang: &lang,
         });
+        let size_report = codegen::ModuleSizeReport::from_output(&output, &own, &inline_stats);
+        debug_assert!(
+            size_report.modules.iter().all(|m| {
+                m.inline_stats
+                    .is_none_or(|s| s.inline_node_growth <= s.max_module_growth)
+            }),
+            "module inline growth exceeded configured budget: {size_report:?}"
+        );
         unsupported.extend(output.diagnostics);
         add(
             &mut result,

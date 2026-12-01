@@ -322,7 +322,7 @@ pub struct TestArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// VM execution tier for `--target vm` (`0`, `tier0`, `1`, or `tier1`; defaults to tier 1).
+    /// VM execution tier for `--target vm` (`0`, `tier0`, `1`, `tier1`, `2`, or `tier2`; defaults to tier 2 on native builds).
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
 

@@ -1,6 +1,7 @@
 //! Verifies that `flick-vm` and `flick-vm-wasm` built for
-//! `wasm32-unknown-unknown` pull in zero OS-only runtime dependencies
-//! (`tokio`, `hyper`, `wasmtime`, `libffi`, `rustix`, `mio`).
+//! `wasm32-unknown-unknown` pull in zero OS-only or native-codegen runtime
+//! dependencies (`tokio`, `hyper`, `wasmtime`, `wasm-encoder`, `wasmparser`,
+//! `libffi`, `rustix`, `mio`).
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -9,7 +10,16 @@ use std::env;
 use std::path::Path;
 use std::process::Command;
 
-const FORBIDDEN_WASM_DEPS: &[&str] = &["tokio", "hyper", "wasmtime", "libffi", "rustix", "mio"];
+const FORBIDDEN_WASM_DEPS: &[&str] = &[
+    "tokio",
+    "hyper",
+    "wasmtime",
+    "wasm-encoder",
+    "wasmparser",
+    "libffi",
+    "rustix",
+    "mio",
+];
 
 fn collect_wasm32_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());

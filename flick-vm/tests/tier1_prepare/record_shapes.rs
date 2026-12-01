@@ -1,3 +1,4 @@
+use flick_core::ir::memory::Intrinsic;
 use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
 use flick_vm::tier1::Tier1Metrics;
 

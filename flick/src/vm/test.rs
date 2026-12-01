@@ -1,10 +1,9 @@
-//! In-process `flick test --target vm` execution on `flick_vm::{tier0, tier1}`.
+//! In-process `flick test --target vm` execution on `flick_vm::{tier0, tier1, tier2}`.
 
-use std::io::{self, IsTerminal as _, Write as _};
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use std::{env, fmt::Write as _};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
@@ -14,24 +13,17 @@ use flick_vm::tier0::{
     DiscoveredTest, Heap, HostMode, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome,
     discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
 };
-use flick_vm::tier1;
+use flick_vm::{tier1, tier2};
 
+use super::test_report::{ReportItem, emit_report, push_suite_results};
 use super::{VmTier, lower, resolve_tier, target_override};
-use crate::args::{Color, GlobalArguments, Reporter, TestArguments};
+use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options;
 use crate::commands::build;
 use crate::commands::check::select;
 use crate::progress::{Mode, Progress};
 use crate::sources::{self, FsHost};
 use crate::{builtins, package_cache, report};
-
-#[derive(Clone)]
-struct ReportItem {
-    name: String,
-    status: &'static str,
-    kind: Option<&'static str>,
-    message: Option<String>,
-}
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
@@ -186,9 +178,15 @@ fn render_prepare_error(
     ExitCode::from(1)
 }
 
+enum PreparedSuite {
+    Tier0,
+    Tier1(tier1::Prepared),
+    Tier2(tier2::Prepared),
+}
+
 struct DiscoveredSuite<'a> {
     entry: &'a MemoryName,
-    prepared: Option<tier1::Prepared>,
+    prepared: PreparedSuite,
     cases: Vec<DiscoveredTest>,
 }
 
@@ -203,21 +201,31 @@ fn discover_suites<'a>(
     let mut discovered = Vec::with_capacity(entries.len());
     for entry in entries {
         let prepared = match tier {
-            VmTier::Tier0 => None,
+            VmTier::Tier0 => PreparedSuite::Tier0,
             VmTier::Tier1 => {
                 let image = match lowered.root.as_ref() {
                     Some(root) => tier1::prepare_rooted(&lowered.program, entry, root),
                     None => tier1::prepare(&lowered.program, entry),
                 };
                 match image {
-                    Ok(image) => Some(image),
+                    Ok(image) => PreparedSuite::Tier1(image),
+                    Err(err) => return Err(render_prepare_error(&err, sources, global)),
+                }
+            }
+            VmTier::Tier2 => {
+                let image = match lowered.root.as_ref() {
+                    Some(root) => tier2::prepare_rooted(&lowered.program, entry, root),
+                    None => tier2::prepare(&lowered.program, entry),
+                };
+                match image {
+                    Ok(image) => PreparedSuite::Tier2(image),
                     Err(err) => return Err(render_prepare_error(&err, sources, global)),
                 }
             }
         };
         let mut heap = Heap::new();
         let cases_res = match &prepared {
-            None => discover_tests_program_with_host(
+            PreparedSuite::Tier0 => discover_tests_program_with_host(
                 &mut heap,
                 &lowered.program,
                 entry,
@@ -227,7 +235,15 @@ fn discover_suites<'a>(
                 options.timeout,
                 HostMode::LiveOs,
             ),
-            Some(image) => tier1::discover_prepared_tests(
+            PreparedSuite::Tier1(image) => tier1::discover_prepared_tests(
+                &mut heap,
+                image,
+                u64::MAX,
+                &[],
+                options.timeout,
+                HostMode::LiveOs,
+            ),
+            PreparedSuite::Tier2(image) => tier2::discover_prepared_tests(
                 &mut heap,
                 image,
                 u64::MAX,
@@ -352,7 +368,7 @@ fn run_discovered_suite(
 ) -> Result<Vec<TestCaseResult>, ExitCode> {
     let mut heap = Heap::new();
     let run_res = match &suite.prepared {
-        None => execute_tests_program_with_options(
+        PreparedSuite::Tier0 => execute_tests_program_with_options(
             &mut heap,
             &lowered.program,
             suite.entry,
@@ -362,7 +378,15 @@ fn run_discovered_suite(
             run_options,
             HostMode::LiveOs,
         ),
-        Some(image) => tier1::execute_prepared_tests_with_options(
+        PreparedSuite::Tier1(image) => tier1::execute_prepared_tests_with_options(
+            &mut heap,
+            image,
+            seed_i32,
+            u64::MAX,
+            run_options,
+            HostMode::LiveOs,
+        ),
+        PreparedSuite::Tier2(image) => tier2::execute_prepared_tests_with_options(
             &mut heap,
             image,
             seed_i32,
@@ -391,169 +415,4 @@ fn run_discovered_suite(
         return Err(ExitCode::from(1));
     }
     Ok(results)
-}
-
-fn push_suite_results(
-    results: Vec<TestCaseResult>,
-    ran: &mut Vec<ReportItem>,
-    skipped: &mut Vec<ReportItem>,
-) {
-    for case in results {
-        if case.skipped {
-            skipped.push(ReportItem {
-                name: case.name,
-                status: "skipped",
-                kind: None,
-                message: None,
-            });
-        } else if case.passed {
-            ran.push(ReportItem {
-                name: case.name,
-                status: "passed",
-                kind: None,
-                message: None,
-            });
-        } else {
-            let (kind, message) = classify_failure(case.message.unwrap_or_default());
-            ran.push(ReportItem {
-                name: case.name,
-                status: "failed",
-                kind: Some(kind),
-                message: Some(message),
-            });
-        }
-    }
-}
-
-fn classify_failure(message: String) -> (&'static str, String) {
-    if message.starts_with("timed out after ") {
-        ("timeout", message)
-    } else if message.starts_with("die: ") {
-        ("defect", message)
-    } else if message == "interrupted" {
-        ("interrupted", message)
-    } else if message.starts_with("fail: ") {
-        ("failure", message)
-    } else {
-        ("assertion", message)
-    }
-}
-
-fn use_color(global: &GlobalArguments) -> bool {
-    match global.color {
-        Color::Always => true,
-        Color::Never => false,
-        Color::Auto => {
-            io::stdout().is_terminal()
-                && env::var_os("NO_COLOR").is_none()
-                && env::var_os("TERM").is_none_or(|term| term != "dumb")
-        }
-    }
-}
-
-fn emit_report(
-    ran: &[ReportItem],
-    skipped: &[ReportItem],
-    seed: u32,
-    options: &TestArguments,
-    global: &GlobalArguments,
-    elapsed_ms: u128,
-) -> ExitCode {
-    let failed = ran.iter().filter(|r| r.status == "failed").count();
-    let passed = ran.len() - failed;
-    let mut stdout = io::stdout().lock();
-    match options.reporter {
-        Reporter::Json => {
-            let mut out = String::new();
-            let _ = write!(
-                out,
-                "{{\"seed\":{seed},\"passed\":{passed},\"failed\":{failed}"
-            );
-            if !skipped.is_empty() {
-                let _ = write!(out, ",\"skipped\":{}", skipped.len());
-            }
-            out.push_str(",\"tests\":[");
-            for (idx, item) in ran.iter().chain(skipped).enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                let name_json = serde_json::to_string(&item.name).expect("string json");
-                let status_json = serde_json::to_string(item.status).expect("status json");
-                let _ = write!(out, "{{\"name\":{name_json},\"status\":{status_json}");
-                if let Some(kind) = item.kind {
-                    let kind_json = serde_json::to_string(kind).expect("kind json");
-                    let _ = write!(out, ",\"kind\":{kind_json}");
-                }
-                if let Some(msg) = &item.message {
-                    let msg_json = serde_json::to_string(msg).expect("message json");
-                    let _ = write!(out, ",\"message\":{msg_json}");
-                }
-                out.push('}');
-            }
-            out.push_str("]}\n");
-            let _ = stdout.write_all(out.as_bytes());
-        }
-        Reporter::Human => {
-            let color = use_color(global);
-            let reset = if color { "\x1b[0m" } else { "" };
-            let dim = if color { "\x1b[2m" } else { "" };
-            let title = if color {
-                "\x1b[1;36mflick test\x1b[0m"
-            } else {
-                "flick test"
-            };
-            let _ = writeln!(stdout, "  {title}  {} tests\n", ran.len());
-            for (idx, item) in ran.iter().enumerate() {
-                let marker = if item.status == "passed" {
-                    format!("{}✓{reset}", if color { "\x1b[32m" } else { "" })
-                } else {
-                    format!("{}✗{reset}", if color { "\x1b[31m" } else { "" })
-                };
-                let _ = writeln!(
-                    stdout,
-                    "  {marker} {dim}[{}/{}]{reset} {}  {dim}(0 ms){reset}",
-                    idx + 1,
-                    ran.len(),
-                    item.name
-                );
-                if item.status == "failed" {
-                    let kind = item.kind.unwrap_or("failure");
-                    let msg = item
-                        .message
-                        .as_deref()
-                        .unwrap_or("")
-                        .replace('\n', "\n    ");
-                    let _ = writeln!(stdout, "    {kind}: {msg}");
-                }
-            }
-            if !skipped.is_empty() {
-                let _ = writeln!(stdout);
-                for item in skipped {
-                    let _ = writeln!(stdout, "  {dim}- {}  (skipped){reset}", item.name);
-                }
-            }
-            let pass_color = if color && passed > 0 { "\x1b[32m" } else { dim };
-            let fail_color = if color && failed > 0 { "\x1b[31m" } else { dim };
-            let also = if skipped.is_empty() {
-                String::new()
-            } else {
-                format!(" · {dim}{}{reset} skipped", skipped.len())
-            };
-            let total = ran.len() + skipped.len();
-            let _ = writeln!(
-                stdout,
-                "\n  Tests  {pass_color}{passed}{reset} passed · {fail_color}{failed}{reset} failed{also} · {total} total"
-            );
-            let _ = writeln!(stdout, "  Time   {dim}{elapsed_ms} ms{reset}");
-            if failed > 0 {
-                let _ = writeln!(stdout, "seed: {seed} (rerun with --seed {seed})");
-            }
-        }
-    }
-    let _ = stdout.flush();
-    if failed > 0 {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    }
 }

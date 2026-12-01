@@ -13,7 +13,7 @@ use flick_core::ir::memory::{
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
-use super::{EvalOutcome, JobStatus, VmSession};
+use super::{EvalOutcome, VmSession};
 use crate::tier0::HostMode;
 
 fn int_program(module: &str, name: &str, value: i32) -> Program {
@@ -272,8 +272,11 @@ fn external_interrupt_runs_scope_finalizer_once_and_preserves_earlier_bindings()
     assert_eq!(session.shutdown(), Ok(()));
 }
 
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[test]
 fn background_job_lists_as_running_and_kill_runs_finalizer_without_leaks() {
+    use super::JobStatus;
+
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
     let bg_prog = looping_task_with_finalizer_program("Repl.P1", "__repl_bg", "bg cleaned");
     let id = session
