@@ -315,7 +315,13 @@ impl Checker<'_> {
             if f.uses.len() == 1 && once && f.family != Family::Anonymous && placeable(true) {
                 out.push((self.section_text(body, f, true), Family::Anonymous));
             }
-            if f.family == Family::Lambda && !(f.uses.len() == 1 && once) && placeable(false) {
+            // a numbered section is for a repeated or reordered parameter:
+            // `fun a b -> f a b` and `fun a b -> a + g b` keep their names
+            let mut firsts: Vec<(u32, u32)> =
+                f.uses.iter().filter_map(|u| u.first().copied()).collect();
+            let in_order = firsts.windows(2).all(|w| w[0] < w[1]);
+            firsts.clear();
+            if f.family == Family::Lambda && !(once && in_order) && placeable(false) {
                 out.push((self.section_text(body, f, false), Family::Numbered));
             }
         }

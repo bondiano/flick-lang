@@ -237,6 +237,8 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
 fn a_long_or_wide_function_keeps_its_names() {
     for kept in [
         "f : Int -> Int -> Int -> Int\nlet f = fun a b c -> c - b - a\n",
+        "f : Int -> List Int -> List Int\nlet f = fun n xs -> List.take n xs\n",
+        "f : Int -> String -> Int\nlet f = fun acc s -> acc + String.length s\n",
         "f : Int -> Int\nlet f = fun x ->\n  x\n    * 2\n    - 1\n",
     ] {
         let reports = run(kept, ShortFunctions::Require);
