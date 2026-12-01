@@ -8,7 +8,7 @@ use crate::project::config::{Config, Dependency};
 use crate::project::{self, Analysis, Host, analysis_fingerprint};
 use crate::projection;
 use crate::source::{FileId, SourceMap};
-use crate::types::builtin_sources;
+use crate::types::{ShortFunctions, Thresholds, builtin_sources};
 
 struct Memory(BTreeMap<PathBuf, String>);
 
@@ -128,7 +128,18 @@ pub(super) struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let fixture = fixture_of(&[("src/App/Domain.fl", DOMAIN), ("src/App/Main.fl", MAIN)]);
+    // the `fun` in `picked` is the subject of a keyword hover: T097 would shorten it
+    let thresholds = Thresholds {
+        short_functions: ShortFunctions::Off,
+        ..Thresholds::default()
+    };
+    let fixture = fixture_with_config(
+        &[("src/App/Domain.fl", DOMAIN), ("src/App/Main.fl", MAIN)],
+        Config {
+            thresholds,
+            ..Config::default()
+        },
+    );
     assert!(
         fixture
             .analysis
@@ -150,6 +161,17 @@ pub(super) fn fixture_with_dependencies(
     files: &[(&str, &str)],
     dependencies: Vec<Dependency>,
 ) -> Fixture {
+    fixture_with_config(
+        files,
+        Config {
+            dependencies,
+            ..Config::default()
+        },
+    )
+}
+
+/// [`fixture_of`] under the project configuration `config`.
+fn fixture_with_config(files: &[(&str, &str)], config: Config) -> Fixture {
     let host = Memory(
         files
             .iter()
@@ -161,10 +183,7 @@ pub(super) fn fixture_with_dependencies(
         root: PathBuf::from("/p"),
         config_file: sources.add("flick.toml", ""),
         workspace: None,
-        config: Config {
-            dependencies,
-            ..Config::default()
-        },
+        config,
     };
     let last = files.last().expect("a file").0;
     let roots = [Path::new("/p").join(last)];

@@ -1,7 +1,7 @@
 module Main exposing (main, sum_of_squares)
 
 sum_of_squares : Int -> Int
-let sum_of_squares n = List.range 1 n |> List.map (fun x -> x * x) |> List.sum
+let sum_of_squares n = List.range 1 n |> List.map (_1 * _1) |> List.sum
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (sum_of_squares 3))

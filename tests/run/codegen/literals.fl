@@ -20,7 +20,7 @@ let small n =
   | _ -> "other"
 
 twice : Numeric a => a -> a
-let twice x = x * 2
+let twice = (* 2)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

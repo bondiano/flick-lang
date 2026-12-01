@@ -9,7 +9,7 @@ let welcome name = "\{Greeter.greet name}!"
 
 main : Unit ->{Host.Console} Unit
 let main () =
-  let polite = Layer.succeed Greeter { greet = fun name -> "Good day, \{name}" }
-  let casual = Layer.succeed Greeter { greet = fun name -> "Hi, \{name}" }
+  let polite = Layer.succeed Greeter { greet = ("Good day, \{_}") }
+  let casual = Layer.succeed Greeter { greet = ("Hi, \{_}") }
   Platform.stdout_line (provide polite { welcome "Ada" })
   Platform.stdout_line (provide casual { welcome "Ada" })

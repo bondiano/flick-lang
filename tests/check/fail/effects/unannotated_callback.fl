@@ -13,7 +13,7 @@ let say () = Log.info "hi"
 
 apply : Unit ->{Log} Unit
 let apply () =
-  let run = fun h -> h ()
+  let run = (_ ())
   run say
 
 //~ FLICK-T003 @17:7-17:10 expected `Unit -> _`, found `Unit ->{Log} Unit`
@@ -25,7 +25,7 @@ let say_host () = Platform.stdout_line "hi"
 
 apply_host : Unit ->{Host.Console} Unit
 let apply_host () =
-  let run = fun action -> action ()
+  let run = (_ ())
   run say_host
 
 //~ FLICK-T003 @29:7-29:15 expected `Unit -> _`, found `Unit ->{Host.Console} Unit`

@@ -234,3 +234,8 @@ func (c *Chunk) equalsWith(other *Chunk, strictZero bool) bool {
 	}
 	return true
 }
+
+func (c *Chunk) equalScalar(other Value, strictZero bool) bool {
+	y, ok := other.(*Chunk)
+	return ok && c.equalsWith(y, strictZero)
+}

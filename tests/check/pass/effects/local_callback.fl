@@ -72,7 +72,7 @@ let parameterized () =
   let calls = Ref.make 0
   let save_nested_with_live value = scope {
     scope {
-      Ref.update calls (fun n -> n + 1)
+      Ref.update calls (+ 1)
       Store.save value
     }
   }

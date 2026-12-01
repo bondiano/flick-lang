@@ -22,8 +22,8 @@ let main () =
     (show (
       List.take_right 3 xs,
       List.drop_right 5 xs,
-      List.take_while (fun n -> n < 5) xs,
-      List.drop_while (fun n -> n < 5) xs,
+      List.take_while (< 5) xs,
+      List.drop_while (< 5) xs,
     ))
   line
     "filters"
@@ -38,10 +38,10 @@ let main () =
       List.span even [2, 4, 5, 6],
       List.split_at 2 xs,
       List.split 3 xs,
-      List.split_where (fun n -> n > 4) xs,
+      List.split_where (> 4) xs,
     ))
   line "chunks" (show (List.chunks_of 3 xs, List.window 3 [1, 2, 3, 4]))
-  line "chop" (show (List.chop (fun ne -> (NonEmpty.head ne * 10, NonEmpty.tail ne)) [1, 2, 3]))
+  line "chop" (show (List.chop (NonEmpty.head _1 * 10, NonEmpty.tail _1) [1, 2, 3]))
   line "ends" (show (List.tail xs, List.init [1, 2, 3], List.tail nothing, List.init nothing))
   line
     "edit"
@@ -55,7 +55,7 @@ let main () =
   line
     "modify"
     (show (
-      List.modify 1 (fun n -> n * 100) [1, 2, 3],
+      List.modify 1 (* 100) [1, 2, 3],
       List.replace 9 0 [1],
       List.intersperse 0 [1, 2, 3],
     ))
@@ -97,7 +97,7 @@ let main () =
       List.difference [1, 2] [1, 2, 3],
       List.difference_with (fun a b -> a == b * 10) [1] [10, 20],
       List.intersection [2, 3, 4] [1, 2, 3],
-      List.intersection_with (fun a b -> a == b) [3] [1, 3],
+      List.intersection_with (==) [3] [1, 3],
     ))
   line
     "union"
@@ -113,21 +113,21 @@ let main () =
     "cartesian"
     (show (
       List.cartesian ["a", "b"] [1, 2],
-      List.cartesian_with [10, 20] (fun a b -> a + b) [1, 2],
+      List.cartesian_with [10, 20] (+) [1, 2],
     ))
   line
     "zip"
     (show (
       List.zip [1, 2, 3] ["a", "b"],
-      List.zip_with [10, 20] (fun a b -> a * b) [1, 2, 3],
+      List.zip_with [10, 20] (*) [1, 2, 3],
       List.unzip [(1, "a"), (2, "b")],
     ))
-  line "map_accum" (show (List.map_accum 0 (fun s x -> (s + x, s)) [1, 2, 3]))
+  line "map_accum" (show (List.map_accum 0 (_1 + _2, _1) [1, 2, 3]))
   line
     "scan"
     (show (
-      List.scan 0 (fun s x -> s + x) [1, 2, 3],
-      List.scan_right 0 (fun s x -> s + x) [1, 2, 3],
+      List.scan 0 (+) [1, 2, 3],
+      List.scan_right 0 (+) [1, 2, 3],
     ))
   line "extend" (show (List.extend List.length [1, 2, 3]))
   line
@@ -143,7 +143,7 @@ let main () =
   line
     "lift"
     (show (
-      List.lift_option (fun n -> if n > 0 then Some n else None) 3,
+      List.lift_option (if _1 > 0 then Some _1 else None) 3,
       List.lift_predicate even 3,
       List.lift_result half 4,
     ))
@@ -152,14 +152,14 @@ let main () =
     (show (
       List.sort xs,
       List.sort_with (fun s -> String.length s) ["ccc", "a", "bb"],
-      List.sort_by (fun a b -> compare b a) [1, 3, 2],
+      List.sort_by (compare _2 _1) [1, 3, 2],
     ))
   line
     "repeat"
     (show (
       List.repeat_all 2 [1, 2],
       List.repeat 3 "x",
-      List.initialize 3 (fun i -> i * i),
+      List.initialize 3 (_1 * _1),
       List.singleton 1,
     ))
   matched : List Float -> String
@@ -185,16 +185,16 @@ let main () =
   line
     "core"
     (show (
-      List.map (fun n -> n + 1) [1, 2],
+      List.map (+ 1) [1, 2],
       List.filter even xs,
-      List.filter_map (fun n -> if even n then Some n else None) xs,
-      List.flat_map (fun n -> [n, n]) [1, 2],
+      List.filter_map (if even _1 then Some _1 else None) xs,
+      List.flat_map ([_1, _1]) [1, 2],
     ))
   line
     "fold"
     (show (
-      List.fold_left (fun s x -> s - x) 0 [1, 2, 3],
-      List.fold_right (fun x s -> s - x) 0 [1, 2, 3],
+      List.fold_left (-) 0 [1, 2, 3],
+      List.fold_right (_2 - _1) 0 [1, 2, 3],
       List.concat [[1], [2, 3]],
       List.reverse [1, 2, 3],
     ))
@@ -215,7 +215,7 @@ let main () =
     "nonempty"
     (show (
       NonEmpty.append 4 [1, 2],
-      NonEmpty.make_by 3 (fun i -> i * 2),
+      NonEmpty.make_by 3 (* 2),
       NonEmpty.range 2 5,
       NonEmpty.range 3 1,
       NonEmpty.replicate 2 "y",
@@ -232,9 +232,9 @@ let main () =
   line
     "ne edit"
     (show (
-      NonEmpty.modify_head (fun n -> n * 2) ne,
+      NonEmpty.modify_head (* 2) ne,
       NonEmpty.set_head 0 ne,
-      NonEmpty.modify_last (fun n -> n * 2) ne,
+      NonEmpty.modify_last (* 2) ne,
       NonEmpty.set_last 0 ne,
     ))
   line

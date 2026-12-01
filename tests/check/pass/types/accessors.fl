@@ -89,4 +89,4 @@ let contextual_labels boxes =
   )
 
 contextual_direct : List Box -> (List Caught, List Int)
-let contextual_direct boxes = (List.map .catch boxes, List.map .catch.value boxes)
+let contextual_direct = (List.map .catch _1, List.map .catch.value _1)

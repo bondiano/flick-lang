@@ -148,6 +148,10 @@ impl Checker<'_> {
                 );
                 None
             }
+            Form::TypeLet { .. } => {
+                self.unreduced(node, &format!("`{name}`"));
+                None
+            }
             _ => Some((ty, def.kind)),
         }
     }

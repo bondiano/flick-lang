@@ -37,6 +37,7 @@ mod pattern;
 pub mod proofs;
 mod question;
 mod ranges;
+mod sections;
 mod type_items;
 mod types;
 mod wire;

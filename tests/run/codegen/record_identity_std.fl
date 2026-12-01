@@ -182,7 +182,7 @@ let check_gadt () =
   let cache : Cache.Cache ShowBox none String =
     Cache.make {
       lookup = fun (k : ShowBox) ->
-        Ref.update lookups (fun n -> n + 1)
+        Ref.update lookups (+ 1)
         match k with
         | ShowBox x -> show x
       capacity = 10

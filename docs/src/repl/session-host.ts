@@ -1,35 +1,51 @@
-// Host-side Web REPL session controller (#1028 + #1029).
-// Orchestrates the persistent VM worker (`vm.worker.ts`) and persistent JS
-// worker (`js.worker.ts`):
+// Host-side Web REPL session controller (#1028 + #1029 + #1031).
+// Orchestrates the persistent VM worker (`vm.worker.ts`), persistent JS worker
+// (`js.worker.ts`), and IndexedDB storage (`storage.ts`):
 // - Supports `:backend js` / `:backend vm` while preserving the inactive
 //   engine's live state until `reset()`.
-// - Replays accepted declarations, `:handle`, and `:provide` on engine switches
-//   or crash/interrupt restarts; restores plain-data `let!` bindings as Flick
-//   literals without re-running effects and reports non-data `let!` bindings
-//   (closures, refs, tasks, opaques) as lost by name (`#1016` policy).
-// - Handles Stop interruption: signals VM interrupt flag first; if the worker
-//   does not reply within the grace period (or on JS worker), terminates it,
-//   spawns a fresh worker, and replays declarations + plain-data `let!`.
+// - Persists named `.fvm` VM images (`:image save`, `:image load`, `:image list`)
+//   with compiler version/hash compatibility checks (refusing mismatched images
+//   without deleting them) and autosaves the active session for reload restore.
+// - Falls back to `#1016` declaration replay + lost `let!` marking on reload
+//   when a VM image cannot be loaded (hash change or `:backend js` session).
+// - Handles Stop interruption with cooperative flag signaling and worker restart.
 
 import type {
   BytecodeResult,
   ClassifyResult,
   CompiledPhrasePayload,
+  EnterLostLetBangResult,
   InspectResult,
   JsWorkerEvent,
   JsWorkerOperation,
   JsWorkerRequest,
   LetBangBinderValue,
+  LoadReplImageResult,
   PrintLimits,
   ReplBackend,
   ReplEvalOutcome,
   ReplSandboxConfig,
+  RestoredPhraseInfo,
+  SaveReplImageResult,
   SubmitResult,
   SwitchBackendReport,
+  VmInitResult,
   VmWorkerEvent,
   VmWorkerOperation,
   VmWorkerRequest,
 } from "./protocol.ts";
+import {
+  AUTOSAVE_KEY,
+  checkImageCompatibility,
+  createIndexedDbReplStorage,
+  formatBuildDescriptor,
+  formatByteSize,
+  formatImageMismatchMessage,
+  type CompilerBuildInfo,
+  type ReplStorage,
+  type StoredAutosaveCell,
+  type StoredAutosavePhrase,
+} from "./storage.ts";
 import { wireValueToFlickLiteral } from "./value.ts";
 import { WorkerClient, type WorkerPort } from "./worker-client.ts";
 
@@ -38,11 +54,42 @@ export type { WorkerPort };
 export interface ReplSessionHostOptions {
   readonly config?: ReplSandboxConfig | undefined;
   readonly interruptGraceMs?: number | undefined;
+  readonly storage?: ReplStorage | undefined;
   readonly onStdout?: ((text: string) => void) | undefined;
   readonly onStderr?: ((text: string) => void) | undefined;
   readonly createVmWorker?: (() => WorkerPort<VmWorkerRequest, VmWorkerEvent>) | undefined;
   readonly createJsWorker?: (() => WorkerPort<JsWorkerRequest, JsWorkerEvent>) | undefined;
 }
+
+export interface ImageOperationResult {
+  readonly ok: boolean;
+  readonly message: string;
+  readonly backend: ReplBackend;
+  readonly storageAvailable: boolean;
+}
+
+export type AutosaveRestoreOutcome =
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "empty"; readonly storageAvailable: true }
+  | {
+      readonly kind: "restored_image";
+      readonly backend: "vm";
+      readonly cells: ReadonlyArray<StoredAutosaveCell>;
+      readonly history: ReadonlyArray<string>;
+      readonly lostBindings: ReadonlyArray<string>;
+      readonly storageAvailable: true;
+    }
+  | {
+      readonly kind: "restored_fallback";
+      readonly backend: ReplBackend;
+      readonly cells: ReadonlyArray<StoredAutosaveCell>;
+      readonly history: ReadonlyArray<string>;
+      readonly lostBindings: ReadonlyArray<string>;
+      readonly hashChanged: boolean;
+      readonly savedBuild: string;
+      readonly currentBuild: string;
+      readonly storageAvailable: true;
+    };
 
 type HistoryEntry =
   | { readonly id: number; readonly kind: "declaration"; readonly source: string }
@@ -61,10 +108,16 @@ const defaultVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> =>
 const defaultJsWorker = (): WorkerPort<JsWorkerRequest, JsWorkerEvent> =>
   new Worker(new URL("./js.worker.ts", import.meta.url), { type: "module" });
 
-/** Stateful browser REPL controller managing VM (#1028) and JS (#1029) engines. */
+const storageUnavailableText = (locale: "en" | "ru"): string =>
+  locale === "ru"
+    ? "Хранилище IndexedDB недоступно: сессии и образы ВМ не сохраняются."
+    : "IndexedDB storage is unavailable: sessions and VM images are not saved.";
+
+/** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
   private readonly jsClient: WorkerClient<JsWorkerOperation, JsWorkerEvent>;
+  private readonly storage: ReplStorage;
   private readonly interruptGraceMs: number;
   private config: ReplSandboxConfig | undefined;
   private interruptBuffer: SharedArrayBuffer | undefined;
@@ -73,15 +126,23 @@ export class ReplSessionHost {
   private vmInitialized = false;
   private jsInitialized = false;
   private activeEval = false;
+  private isStorageAvailable = true;
+  private cachedBuildInfo: CompilerBuildInfo = {
+    compilerVersion: "0.1.0",
+    compilerHash: "",
+    memoryIrHash: "",
+  };
 
   private historySeq = 0;
   private history: Array<HistoryEntry> = [];
+  private autosavePhrases: Array<StoredAutosavePhrase> = [];
   private vmAppliedIds = new Set<number>();
   private jsAppliedIds = new Set<number>();
 
   constructor(options: ReplSessionHostOptions = {}) {
     this.config = options.config;
     this.interruptGraceMs = options.interruptGraceMs ?? 500;
+    this.storage = options.storage ?? createIndexedDbReplStorage();
     this.vmClient = new WorkerClient(
       options.createVmWorker ?? defaultVmWorker,
       options.onStdout,
@@ -102,13 +163,48 @@ export class ReplSessionHost {
     return this.currentBackend;
   }
 
+  get storageAvailable(): boolean {
+    return this.isStorageAvailable;
+  }
+
+  /** Returns committed session phrases in replay order (including phrases restored via `:image load`). */
+  sessionPhrases(): ReadonlyArray<string> {
+    return this.autosavePhrases.map((p) => {
+      if (p.kind === "handle") return `:handle ${p.source}`;
+      if (p.kind === "provide") return `:provide ${p.source}`;
+      return p.source;
+    });
+  }
+
+  async probeStorage(): Promise<boolean> {
+    const ok = await this.storage.probe();
+    this.isStorageAvailable = ok;
+    return ok;
+  }
+
+  async getBuildInfo(): Promise<CompilerBuildInfo> {
+    await this.ensureVm();
+    return this.cachedBuildInfo;
+  }
+
   private async ensureVm(): Promise<void> {
     if (this.vmInitialized && this.vmClient.alive) return;
-    await this.vmClient.request({
+    const init = await this.vmClient.request<Partial<VmInitResult>>({
       action: "init",
       config: this.config,
       interruptBuffer: this.interruptBuffer,
     });
+    if (
+      typeof init.compilerVersion === "string" &&
+      typeof init.compilerHash === "string" &&
+      typeof init.memoryIrHash === "string"
+    ) {
+      this.cachedBuildInfo = {
+        compilerVersion: init.compilerVersion,
+        compilerHash: init.compilerHash,
+        memoryIrHash: init.memoryIrHash,
+      };
+    }
     this.vmInitialized = true;
   }
 
@@ -122,6 +218,7 @@ export class ReplSessionHost {
     kind: "declaration" | "handle" | "provide" | "let_bang",
     source: string,
     engine: ReplBackend,
+    phraseIndex?: number,
     binders?: ReadonlyArray<LetBangBinderValue>,
   ): void {
     const id = ++this.historySeq;
@@ -131,6 +228,54 @@ export class ReplSessionHost {
     this.history.push(entry);
     if (engine === "vm") this.vmAppliedIds.add(id);
     else this.jsAppliedIds.add(id);
+    this.autosavePhrases.push({
+      id: phraseIndex ?? this.autosavePhrases.length + 1,
+      kind,
+      source,
+      binders: binders?.map((b) => b.name),
+    });
+  }
+
+  private recordExpressionPhrase(source: string, phraseIndex?: number): void {
+    this.autosavePhrases.push({
+      id: phraseIndex ?? this.autosavePhrases.length + 1,
+      kind: "expression",
+      source,
+    });
+  }
+
+  private adoptRestoredPhrases(phrases: ReadonlyArray<RestoredPhraseInfo>): void {
+    this.history = [];
+    this.autosavePhrases = [];
+    this.historySeq = 0;
+    this.vmAppliedIds.clear();
+    this.jsAppliedIds.clear();
+
+    for (const p of phrases) {
+      const normalizedKind: StoredAutosavePhrase["kind"] = p.kind === "import" ? "declaration" : p.kind;
+      this.autosavePhrases.push({
+        id: p.id,
+        kind: normalizedKind,
+        source: p.source,
+        binders: p.letBangBinders,
+      });
+      if (normalizedKind === "expression") continue;
+      const id = ++this.historySeq;
+      if (normalizedKind === "let_bang") {
+        this.history.push({
+          id,
+          kind: "let_bang",
+          source: p.source,
+          binders: p.letBangBinders.map((name) => ({
+            name,
+            wireValue: { kind: "opaque", type_name: "VmImageValue" },
+          })),
+        });
+      } else {
+        this.history.push({ id, kind: normalizedKind, source: p.source });
+      }
+      this.vmAppliedIds.add(id);
+    }
   }
 
   /** Submits a Flick phrase (or `:backend` / `:handle` / `:provide`) on the active engine. */
@@ -165,9 +310,11 @@ export class ReplSessionHost {
         });
         if (res.compiled !== undefined) {
           if (res.outcome.kind === "declaration") {
-            this.recordHistory("declaration", input, "vm");
+            this.recordHistory("declaration", input, "vm", res.compiled.index);
           } else if (res.outcome.kind === "let_bang") {
-            this.recordHistory("let_bang", input, "vm", res.outcome.binders);
+            this.recordHistory("let_bang", input, "vm", res.compiled.index, res.outcome.binders);
+          } else if (res.outcome.kind === "value") {
+            this.recordExpressionPhrase(input, res.compiled.index);
           }
         }
         return res.outcome;
@@ -191,9 +338,11 @@ export class ReplSessionHost {
       ) {
         await this.vmClient.request({ action: "drop_last" });
       } else if (jsOutcome.kind === "declaration") {
-        this.recordHistory("declaration", input, "js");
+        this.recordHistory("declaration", input, "js", compiledRes.compiled.index);
       } else if (jsOutcome.kind === "let_bang") {
-        this.recordHistory("let_bang", input, "js", jsOutcome.binders);
+        this.recordHistory("let_bang", input, "js", compiledRes.compiled.index, jsOutcome.binders);
+      } else if (jsOutcome.kind === "value") {
+        this.recordExpressionPhrase(input, compiledRes.compiled.index);
       }
       return jsOutcome;
     } finally {
@@ -210,7 +359,7 @@ export class ReplSessionHost {
           : { action: "submit_provide", expr, evaluate: true },
       );
       if (res.compiled !== undefined && res.outcome.kind === "declaration") {
-        this.recordHistory(kind, expr, "vm");
+        this.recordHistory(kind, expr, "vm", res.compiled.index);
       }
       return res.outcome;
     }
@@ -225,7 +374,7 @@ export class ReplSessionHost {
     }
     const jsOutcome = await this.evalOnJs(compiledRes.compiled, 80);
     if (jsOutcome.kind === "declaration") {
-      this.recordHistory(kind, expr, "js");
+      this.recordHistory(kind, expr, "js", compiledRes.compiled.index);
     } else {
       await this.vmClient.request({ action: "drop_last" });
     }
@@ -334,6 +483,391 @@ export class ReplSessionHost {
     }
   }
 
+  /** Saves a named `.fvm` VM image into IndexedDB (`:image save <name>`). */
+  async saveNamedImage(name: string, locale: "en" | "ru" = "en"): Promise<ImageOperationResult> {
+    await this.ensureVm();
+    if (this.currentBackend !== "vm") {
+      return {
+        ok: false,
+        message: locale === "ru"
+          ? "Сохранение образов ВМ доступно только на движке ВМ (переключитесь через `:backend vm`)."
+          : "Saving VM images requires the VM backend (switch with `:backend vm`).",
+        backend: this.currentBackend,
+        storageAvailable: this.isStorageAvailable,
+      };
+    }
+
+    const snap = await this.vmClient.request<SaveReplImageResult>({ action: "save_image" });
+    const stored = await this.storage.saveImage({
+      name,
+      bytes: snap.bytes,
+      compilerVersion: snap.compilerVersion,
+      compilerHash: snap.compilerHash,
+      memoryIrHash: snap.memoryIrHash,
+      moduleCount: snap.moduleCount,
+      byteLength: snap.bytes.byteLength,
+      savedAt: Date.now(),
+    });
+    if (!stored.ok) {
+      this.isStorageAvailable = false;
+      return {
+        ok: false,
+        message: storageUnavailableText(locale),
+        backend: this.currentBackend,
+        storageAvailable: false,
+      };
+    }
+    this.isStorageAvailable = true;
+    const sizeText = formatByteSize(snap.bytes.byteLength);
+    const buildLabel = formatBuildDescriptor(snap.compilerVersion, snap.compilerHash);
+    let msg = locale === "ru"
+      ? `Образ «${name}» сохранён (${sizeText}, модулей: ${snap.moduleCount}, Flick ${buildLabel}).`
+      : `Saved image "${name}" (${sizeText}, ${snap.moduleCount} module(s), Flick ${buildLabel}).`;
+    if (snap.skippedHostResources.length > 0) {
+      const skipped = snap.skippedHostResources.join(", ");
+      msg += locale === "ru"
+        ? ` Пропущены ресурсы хоста (будут помечены потерянными): ${skipped}.`
+        : ` Skipped host resources (will load as lost): ${skipped}.`;
+    }
+    return { ok: true, message: msg, backend: "vm", storageAvailable: true };
+  }
+
+  /**
+   * Loads a named `.fvm` VM image from IndexedDB (`:image load <name>`).
+   * Refuses images whose compiler/IR hash or version differs from the loaded
+   * compiler, naming both builds while keeping the stored image intact.
+   */
+  async loadNamedImage(name: string, locale: "en" | "ru" = "en"): Promise<ImageOperationResult> {
+    const buildInfo = await this.getBuildInfo();
+    const fetched = await this.storage.loadImage(name);
+    if (!fetched.ok) {
+      this.isStorageAvailable = false;
+      return {
+        ok: false,
+        message: storageUnavailableText(locale),
+        backend: this.currentBackend,
+        storageAvailable: false,
+      };
+    }
+    this.isStorageAvailable = true;
+    const record = fetched.value;
+    if (record === null) {
+      return {
+        ok: false,
+        message: locale === "ru"
+          ? `Образ «${name}» не найден (выполните \`:image list\` для списка сохранённых образов).`
+          : `No saved image named "${name}" (run \`:image list\` to see saved images).`,
+        backend: this.currentBackend,
+        storageAvailable: true,
+      };
+    }
+
+    const compat = checkImageCompatibility(record, buildInfo);
+    if (!compat.compatible) {
+      return {
+        ok: false,
+        message: formatImageMismatchMessage(locale, name, compat.savedBuild, compat.currentBuild),
+        backend: this.currentBackend,
+        storageAvailable: true,
+      };
+    }
+
+    let loaded: LoadReplImageResult;
+    try {
+      loaded = await this.vmClient.request<LoadReplImageResult>({
+        action: "load_image",
+        bytes: record.bytes,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        message: locale === "ru"
+          ? `Не удалось загрузить образ «${name}»: ${detail}`
+          : `Failed to load image "${name}": ${detail}`,
+        backend: this.currentBackend,
+        storageAvailable: true,
+      };
+    }
+
+    if (this.jsInitialized && this.jsClient.alive) {
+      await this.jsClient.request({ action: "reset" });
+    }
+    this.currentBackend = "vm";
+    await this.vmClient.request({ action: "switch_backend", backend: "vm" });
+    this.adoptRestoredPhrases(loaded.phrases);
+
+    const lostSuffix = loaded.lostBindings.length > 0
+      ? locale === "ru"
+        ? `; потеряны: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
+        : `; lost: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
+      : "";
+    const message = locale === "ru"
+      ? `Загружен образ «${name}» (модулей: ${loaded.loadedModules.length}, значений: ${loaded.restoredValues})${lostSuffix}.`
+      : `Loaded image "${name}" (${loaded.loadedModules.length} module(s), ${loaded.restoredValues} restored value(s))${lostSuffix}.`;
+
+    return { ok: true, message, backend: "vm", storageAvailable: true };
+  }
+
+  /** Lists all named VM images stored in IndexedDB (`:image list`). */
+  async listNamedImages(
+    locale: "en" | "ru" = "en",
+  ): Promise<{ readonly ok: boolean; readonly text: string; readonly storageAvailable: boolean }> {
+    const buildInfo = await this.getBuildInfo();
+    const listed = await this.storage.listImages();
+    if (!listed.ok) {
+      this.isStorageAvailable = false;
+      return {
+        ok: false,
+        text: storageUnavailableText(locale),
+        storageAvailable: false,
+      };
+    }
+    this.isStorageAvailable = true;
+    if (listed.value.length === 0) {
+      return {
+        ok: true,
+        text: locale === "ru" ? "(нет сохранённых образов)" : "(no saved images)",
+        storageAvailable: true,
+      };
+    }
+    const lines = listed.value.map((img) => {
+      const compat = checkImageCompatibility(img, buildInfo);
+      const sizeText = formatByteSize(img.byteLength);
+      const savedDesc = formatBuildDescriptor(img.compilerVersion, img.compilerHash);
+      const status = compat.compatible
+        ? locale === "ru"
+          ? "совместим"
+          : "compatible"
+        : locale === "ru"
+          ? `несовместим с Flick ${compat.currentBuild}`
+          : `incompatible with Flick ${compat.currentBuild}`;
+      return `${img.name}  ·  ${sizeText}  ·  Flick ${savedDesc}  ·  ${status}`;
+    });
+    return { ok: true, text: lines.join("\n"), storageAvailable: true };
+  }
+
+  /** Persists the current session (VM `.fvm` image when on VM + phrase/cell log) to IndexedDB. */
+  async saveAutosaveSession(
+    cells: ReadonlyArray<StoredAutosaveCell>,
+    history: ReadonlyArray<string>,
+  ): Promise<boolean> {
+    const buildInfo = await this.getBuildInfo();
+    let imageBytes: Uint8Array | null = null;
+    if (this.currentBackend === "vm" && this.autosavePhrases.length > 0) {
+      try {
+        const snap = await this.vmClient.request<SaveReplImageResult>({ action: "save_image" });
+        imageBytes = snap.bytes;
+      } catch {
+        // If snapshot fails unexpectedly, phrase-level fallback metadata still saves.
+        imageBytes = null;
+      }
+    }
+    const res = await this.storage.saveAutosave({
+      id: AUTOSAVE_KEY,
+      backend: this.currentBackend,
+      imageBytes,
+      compilerVersion: buildInfo.compilerVersion,
+      compilerHash: buildInfo.compilerHash,
+      memoryIrHash: buildInfo.memoryIrHash,
+      phrases: [...this.autosavePhrases],
+      cells,
+      history,
+      savedAt: Date.now(),
+    });
+    this.isStorageAvailable = res.ok;
+    return res.ok;
+  }
+
+  /** Clears the autosaved last session from IndexedDB (`:reset`). */
+  async clearAutosavedSession(): Promise<boolean> {
+    const res = await this.storage.clearAutosave();
+    this.isStorageAvailable = res.ok;
+    return res.ok;
+  }
+
+  /**
+   * Restores the autosaved last session on page reload:
+   * - Loads the `.fvm` VM image directly when on `"vm"` with matching compiler/IR hashes.
+   * - Otherwise (compiler hash changed or `:backend js` session), replays declarations
+   *   and marks `let!` bindings lost without re-running effects (`#1016` policy).
+   */
+  async restoreAutosavedSession(locale: "en" | "ru" = "en"): Promise<AutosaveRestoreOutcome> {
+    const buildInfo = await this.getBuildInfo();
+    const fetched = await this.storage.loadAutosave();
+    if (!fetched.ok) {
+      this.isStorageAvailable = false;
+      return { kind: "unavailable" };
+    }
+    this.isStorageAvailable = true;
+    const saved = fetched.value;
+    if (saved === null || (saved.phrases.length === 0 && saved.cells.length === 0)) {
+      return { kind: "empty", storageAvailable: true };
+    }
+
+    if (saved.backend === "vm" && saved.imageBytes !== null) {
+      const compat = checkImageCompatibility(
+        {
+          compilerVersion: saved.compilerVersion,
+          compilerHash: saved.compilerHash,
+          memoryIrHash: saved.memoryIrHash,
+          bytes: saved.imageBytes,
+        },
+        buildInfo,
+      );
+      if (compat.compatible) {
+        try {
+          const loaded = await this.vmClient.request<LoadReplImageResult>({
+            action: "load_image",
+            bytes: saved.imageBytes,
+          });
+          this.currentBackend = "vm";
+          await this.vmClient.request({ action: "switch_backend", backend: "vm" });
+          this.adoptRestoredPhrases(loaded.phrases);
+          return {
+            kind: "restored_image",
+            backend: "vm",
+            cells: saved.cells,
+            history: saved.history,
+            lostBindings: loaded.lostBindings.map((l) => l.name),
+            storageAvailable: true,
+          };
+        } catch {
+          // Fall through to #1016 declaration replay + lost let! marking.
+        }
+      }
+    }
+
+    // #1016 fallback: replay declarations and mark let! values lost.
+    return this.replayFallbackSession(saved, buildInfo, locale);
+  }
+
+  private async replayFallbackSession(
+    saved: {
+      readonly backend: ReplBackend;
+      readonly compilerVersion: string;
+      readonly compilerHash: string;
+      readonly phrases: ReadonlyArray<StoredAutosavePhrase>;
+      readonly cells: ReadonlyArray<StoredAutosaveCell>;
+      readonly history: ReadonlyArray<string>;
+    },
+    buildInfo: CompilerBuildInfo,
+    locale: "en" | "ru",
+  ): Promise<AutosaveRestoreOutcome> {
+    const target = saved.backend;
+    this.currentBackend = target;
+    if (target === "js") await this.ensureJs();
+    await this.vmClient.request({ action: "switch_backend", backend: target });
+
+    this.history = [];
+    this.autosavePhrases = [];
+    this.historySeq = 0;
+    this.vmAppliedIds.clear();
+    this.jsAppliedIds.clear();
+
+    const hashChanged =
+      saved.backend === "vm" &&
+      (saved.compilerHash !== buildInfo.compilerHash ||
+        saved.compilerVersion !== buildInfo.compilerVersion);
+    const reason = hashChanged
+      ? locale === "ru"
+        ? "сменилась сборка компилятора"
+        : "compiler build changed"
+      : locale === "ru"
+        ? "сессия движка JS"
+        : "JS backend session";
+
+    const lostBindings: Array<string> = [];
+
+    for (const phrase of saved.phrases) {
+      if (phrase.kind === "declaration") {
+        await this.replayDeclarationFallback(target, phrase.id, phrase.source);
+      } else if (phrase.kind === "handle" || phrase.kind === "provide") {
+        await this.submitCommand(phrase.kind, phrase.source);
+      } else if (phrase.kind === "let_bang") {
+        const lostRes = await this.vmClient.request<EnterLostLetBangResult>({
+          action: "enter_lost_let_bang",
+          phraseId: phrase.id,
+          source: phrase.source,
+          binders: phrase.binders,
+          reason,
+        });
+        const binders = lostRes.binders ?? phrase.binders ?? [];
+        for (const name of binders) {
+          if (!lostBindings.includes(name)) lostBindings.push(name);
+        }
+        this.autosavePhrases.push({
+          id: phrase.id,
+          kind: "let_bang",
+          source: phrase.source,
+          binders,
+        });
+      }
+    }
+
+    return {
+      kind: "restored_fallback",
+      backend: target,
+      cells: saved.cells,
+      history: saved.history,
+      lostBindings,
+      hashChanged,
+      savedBuild: formatBuildDescriptor(saved.compilerVersion, saved.compilerHash),
+      currentBuild: formatBuildDescriptor(buildInfo.compilerVersion, buildInfo.compilerHash),
+      storageAvailable: true,
+    };
+  }
+
+  private async replayDeclarationFallback(
+    target: ReplBackend,
+    phraseId: number,
+    source: string,
+  ): Promise<void> {
+    if (target === "vm") {
+      const res = await this.vmClient.request<SubmitResult>({
+        action: "replay_declaration",
+        phraseId,
+        input: source,
+        evaluate: true,
+      });
+      if (res.taintedLost !== true && res.compiled !== undefined) {
+        this.recordHistory("declaration", source, "vm", phraseId);
+      } else {
+        this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+      }
+      return;
+    }
+
+    const compiledRes = await this.vmClient.request<SubmitResult>({
+      action: "replay_declaration",
+      phraseId,
+      input: source,
+      evaluate: false,
+    });
+    if (compiledRes.taintedLost !== true && compiledRes.compiled !== undefined) {
+      const jsOutcome = await this.jsClient.request<ReplEvalOutcome>({
+        action: "eval_chunk",
+        compiled: compiledRes.compiled,
+      });
+      if (jsOutcome.kind === "declaration") {
+        this.recordHistory("declaration", source, "js", phraseId);
+      }
+    } else {
+      this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+    }
+  }
+
+  async phraseSource(phraseId: number): Promise<string | null> {
+    await this.ensureVm();
+    const fromLog = this.autosavePhrases.find((p) => p.id === phraseId);
+    if (fromLog !== undefined) return fromLog.source;
+    const res = await this.vmClient.request<{ readonly source: string | null }>({
+      action: "phrase_source",
+      phraseId,
+    });
+    return res.source;
+  }
+
   /**
    * Interrupts the active evaluation.
    * - On VM: sets the shared interrupt flag and sends an interrupt signal. If
@@ -349,7 +883,9 @@ export class ReplSessionHost {
         Atomics.store(this.interruptView, 0, 1);
       }
       if (this.vmClient.alive) {
-        void this.vmClient.request({ action: "interrupt" }).catch(() => {});
+        void this.vmClient.request({ action: "interrupt" }).catch(() => {
+          // Interrupt signal races worker termination during unresponsive loops.
+        });
       }
       const settled = await this.waitForIdle(this.interruptGraceMs);
       if (settled) {
@@ -449,7 +985,10 @@ export class ReplSessionHost {
 
   async saveImage(): Promise<Uint8Array> {
     await this.ensureVm();
-    return this.vmClient.request<Uint8Array>({ action: "save_image" });
+    const snap = await this.vmClient.request<SaveReplImageResult | Uint8Array>({
+      action: "save_image",
+    });
+    return snap instanceof Uint8Array ? snap : snap.bytes;
   }
 
   async loadImage(bytes: Uint8Array): Promise<unknown> {
@@ -461,6 +1000,7 @@ export class ReplSessionHost {
   async reset(config?: ReplSandboxConfig): Promise<void> {
     if (config !== undefined) this.config = config;
     this.history = [];
+    this.autosavePhrases = [];
     this.historySeq = 0;
     this.vmAppliedIds.clear();
     this.jsAppliedIds.clear();

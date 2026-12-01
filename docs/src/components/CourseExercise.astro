@@ -1,6 +1,8 @@
 ---
-// A page of the course: what it says, beside the exercise it is about.
+// A page of the course: compact chapter rail & stepper above, explanation beside the exercise editor.
 import Playground from "./Playground.astro";
+import { loadExercise } from "../../exercises/load.ts";
+import { courses, pageOf } from "../../course/load.ts";
 
 interface Props {
   locale: "en" | "ru";
@@ -9,14 +11,124 @@ interface Props {
 }
 
 const { locale, exercise } = Astro.props;
+const ru = locale === "ru";
+const course = courses()[0];
+if (course === undefined) throw new Error("No course found");
+const lessons = course.lessons.map((lesson) => ({
+  ...lesson,
+  title: ru ? lesson.ru : lesson.en,
+  items: lesson.exercises.map((id) => {
+    const ex = loadExercise(id);
+    return {
+      id,
+      key: id.replaceAll("/", "."),
+      slug: pageOf(id),
+      title: ru ? ex.title_ru : ex.title,
+    };
+  }),
+}));
+const currentLesson = lessons.find((lesson) => lesson.items.some((item) => item.id === exercise));
+const siblings = currentLesson?.items ?? [];
+const currentIndex = siblings.findIndex((item) => item.id === exercise);
+const railInput = {
+  tour_id: "",
+  exercise_keys: lessons.flatMap((lesson) => lesson.items.map((item) => item.key)),
+  tour_ids: [] as string[],
+};
+const pad = (n: number): string => String(n).padStart(2, "0");
 ---
 
-<div class="tour-lesson">
+<div class="learning-rail not-content" data-kind="course" data-pagefind-ignore>
+  <div class="learning-rail-left">
+    <a class="learning-back" href="../">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+      <span>{ru ? "Курс" : "Course"}</span>
+    </a>
+    <button type="button" class="learning-menu-btn" popovertarget="learning-syllabus">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <span>{ru ? "Все уроки" : "All lessons"}</span>
+    </button>
+    {currentLesson && <span class="learning-chapter-crumb">{currentLesson.title}</span>}
+  </div>
+  <div class="learning-rail-right">
+    {currentLesson?.tour && (
+      <a class="learning-ref-link" href={`../../tour/${currentLesson.tour}/`}>
+        {ru ? "Теория в туре" : "Tour reference"}
+        <span aria-hidden="true">↗</span>
+      </a>
+    )}
+    {siblings.length > 0 && (
+      <nav class="learning-stepper" aria-label={ru ? "Упражнения урока" : "Lesson exercises"}>
+        <span class="learning-stepper-label">
+          {ru ? `Упражнение ${currentIndex + 1} из ${siblings.length}` : `Exercise ${currentIndex + 1} of ${siblings.length}`}
+        </span>
+        <ol class="learning-steps">
+          {siblings.map((item, idx) => (
+            <li>
+              <a
+                href={`../${item.slug}/`}
+                class:list={["learning-step", { "is-current": item.id === exercise }]}
+                data-step-key={item.key}
+                aria-current={item.id === exercise ? "page" : undefined}
+                title={item.title}
+              >
+                <span class="learning-step-mark" aria-hidden="true"></span>
+                <span>{idx + 1}</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+    )}
+  </div>
+  <div id="learning-syllabus" popover="auto" class="learning-drawer" aria-label={ru ? "Содержание курса" : "Course syllabus"}>
+    <div class="learning-drawer-head">
+      <span class="learning-drawer-title">{ru ? "Курс: основы Flick" : "Course: Flick foundations"}</span>
+      <button type="button" class="learning-drawer-close" popovertarget="learning-syllabus" popovertargetaction="hide" aria-label={ru ? "Закрыть" : "Close"}>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+      </button>
+    </div>
+    <ol class="learning-drawer-chapters">
+      {lessons.map((lesson, idx) => (
+        <li class:list={[{ "is-current-group": lesson.id === currentLesson?.id }]}>
+          <details open={lesson.id === currentLesson?.id}>
+            <summary>
+              <span class="learning-drawer-num">{pad(idx + 1)}</span>
+              <span class="learning-drawer-group-title">{lesson.title}</span>
+              <span class="learning-drawer-count">{lesson.items.length}</span>
+            </summary>
+            <ol class="learning-drawer-items">
+              {lesson.items.map((item) => (
+                <li data-exercise-key={item.key}>
+                  <a href={`../${item.slug}/`} aria-current={item.id === exercise ? "page" : undefined}>
+                    <span class="learning-dot" aria-hidden="true"></span>
+                    <span>{item.title}</span>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </details>
+        </li>
+      ))}
+    </ol>
+  </div>
+</div>
+<script is:inline type="application/json" id="learning-rail-input" set:html={JSON.stringify(railInput).replaceAll("<", "\\u003c")}></script>
+
+<div class="tour-lesson tour-lesson-exercise">
   <div class="tour-prose">
     <slot />
-    <p class="tour-contents-link"><a href="../">{locale === "ru" ? "Содержание курса" : "Course contents"}</a></p>
+    <p class="tour-contents-link"><a href="../">{ru ? "Содержание курса" : "Course contents"}</a></p>
   </div>
   <div class="tour-editor">
     <Playground locale={locale} lesson={exercise} />
   </div>
 </div>
+
+<script>
+  import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { mount_rail } from "../widgets/Progress.fl";
+
+  const text = document.getElementById("learning-rail-input")?.textContent;
+  if (text) void run(mount_rail, JSON.parse(text));
+</script>

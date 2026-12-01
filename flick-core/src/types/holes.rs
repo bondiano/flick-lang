@@ -34,8 +34,8 @@ impl Checker<'_> {
         let hole_range = hole.range();
         let node_span = self.span(node);
         let node_range = node.range();
-        let mut body = |c: &mut Self, param: Option<&Type>, rest: Option<Type>| {
-            let param = param.cloned().unwrap_or(Type::Error);
+        let mut body = |c: &mut Self, stages: &super::infer::Stages, rest: Option<Type>| {
+            let param = stages.first().map_or(Type::Error, |(ty, _)| ty.clone());
             c.note_type(hole_span, &param);
             c.note_value(hole_range, &param);
             let index = c.cx.locals.len();

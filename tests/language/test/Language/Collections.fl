@@ -20,9 +20,7 @@ tests : List Test.Test
 let tests = [
   Test.group "lists" [
     Test.test "sort_by is stable" (fun () ->
-      Test.equal
-        ["bob", "dee", "ann", "cid"]
-        (List.map (fun p -> p.name) (List.sort_with (fun p -> p.age) people))
+      Test.equal ["bob", "dee", "ann", "cid"] (List.map .name (List.sort_with .age people))
     ),
     Test.test "range is half open" (fun () ->
       Test.equal ([0, 1, 2], []) (List.range 0 3, List.range 3 0)
@@ -40,11 +38,9 @@ let tests = [
     Test.test "sort_by a comparison" (fun () ->
       Test.equal
         ["ann", "cid", "bob", "dee"]
-        (List.map (fun p -> p.name) (List.sort_by (fun a b -> compare b.age a.age) people))
+        (List.map .name (List.sort_by (compare _2.age _1.age) people))
     ),
-    Test.test "fold_right" (fun () ->
-      Test.equal "abc" (List.fold_right (fun x acc -> x ++ acc) "" ["a", "b", "c"])
-    ),
+    Test.test "fold_right" (fun () -> Test.equal "abc" (List.fold_right (++) "" ["a", "b", "c"])),
     Test.test "list comprehension" (fun () ->
       Test.equal [(1, "a"), (2, "a")] [for n <- [1, 2, 3]; s <- ["a"] if n < 3 yield (n, s)]
     ),
@@ -57,8 +53,8 @@ let tests = [
   Test.group "options and results" [
     Test.test "Option.map and with_default" (fun () ->
       Test.equal [2, 0] [
-        Option.with_default 0 (Option.map (fun x -> x + 1) (Some 1)),
-        Option.with_default 0 (Option.map (fun x -> x + 1) None),
+        Option.with_default 0 (Option.map (+ 1) (Some 1)),
+        Option.with_default 0 (Option.map (+ 1) None),
       ]
     ),
     Test.test "Option.bind" (fun () ->
@@ -70,9 +66,7 @@ let tests = [
     Test.test "Result.bind short-circuits" (fun () ->
       Test.equal
         (Err "first")
-        (Result.bind
-          (fun x -> if x > 0 then Ok x else Err "second")
-          (Err "first" : Result String Int))
+        (Result.bind (if _1 > 0 then Ok _1 else Err "second") (Err "first" : Result String Int))
     ),
     Test.test "do over options" (fun () ->
       Test.equal
@@ -103,7 +97,7 @@ let tests = [
     Test.test "record keys" (fun () ->
       Test.equal
         ["ann", "dee", "cid", "bob"]
-        (List.map (fun p -> p.name) (HashSet.to_list (HashSet.from_list EqHash.canonical people)))
+        (List.map .name (HashSet.to_list (HashSet.from_list EqHash.canonical people)))
     ),
     Test.test "replacing keeps the place" (fun () ->
       let m = HashMap.from_list EqHash.canonical [("a", 1), ("b", 2), ("c", 3)]
@@ -169,7 +163,7 @@ let tests = [
     ),
     Test.test "collisions keep bucket and insertion order in to_seq" (fun () ->
       let constant_hash =
-        EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+        EqHash.with (==) (fun _ -> 7) (fun w ->
           let m =
             HashMap.from_seq
               w
@@ -181,7 +175,7 @@ let tests = [
           )
         )
       let thirds =
-        EqHash.with (fun a b -> a == b) (fun n -> n % 3) (fun w ->
+        EqHash.with (==) (% 3) (fun w ->
           let s = HashSet.from_seq w (Seq.of_list [7, 4, 1, 9, 6, 2, 5, 8, 3])
           (Seq.to_list (Seq.take 4 (HashSet.to_seq s)), Seq.to_list (HashSet.to_seq s))
         )

@@ -5,7 +5,7 @@ let label name = "[\{name}]"
 
 load : Ref Int ->{} String
 let load loads =
-  Ref.update loads (fun n -> n + 1)
+  Ref.update loads (+ 1)
   "dev"
 
 main : Unit ->{Host.Console, Async} Unit

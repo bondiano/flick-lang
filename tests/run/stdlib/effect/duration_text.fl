@@ -5,7 +5,7 @@ module App.Main exposing (main)
 
 issues : SchemaError -> String
 let issues (SchemaError found) =
-  "err " ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) found)
+  "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) found)
 
 round : String -> PureCodec Json Duration.Duration -> String
 let round text c =

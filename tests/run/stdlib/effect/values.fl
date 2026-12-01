@@ -16,19 +16,19 @@ line : String -> String -> Unit ->{Host.Console} Unit
 let line label value () = Platform.stdout_line (label ++ ": " ++ value)
 
 corner : Optic.Lens Shape Point
-let corner = Optic.make_lens (fun s -> s.corner) (fun p s -> { name = s.name; corner = p })
+let corner = Optic.make_lens .corner ({ name = _2.name; corner = _1 })
 
 x_of : Optic.Lens Point Float
-let x_of = Optic.make_lens (fun p -> p.x) (fun x p -> { x = x; y = p.y })
+let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
 
 positive : Optic.Prism Float Float
-let positive = Optic.make_prism (fun n -> if n > 0 then Ok n else Err "not positive") (fun n -> n)
+let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") (fun n -> n)
 
 even_x : Optic.Optional Point Float
 let even_x =
-  Optic.make_optional (fun p -> if p.x % 2 == 0 then Ok p.x else Err "odd x") (fun x p ->
-    if x % 2 == 0 then Ok { x = x; y = p.y } else Err "odd value"
-  )
+  Optic.make_optional
+    (if _1.x % 2 == 0 then Ok _1.x else Err "odd x")
+    (if _1 % 2 == 0 then Ok { x = _1; y = _2.y } else Err "odd value")
 
 shape : Shape
 let shape = { name = "box"; corner = { x = 2; y = 5 } }
@@ -37,14 +37,14 @@ result : Result SchemaError Float -> String
 let result r =
   match r with
   | Ok n -> show n
-  | Err (SchemaError issues) -> "error: " ++ String.join ", " (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> "error: " ++ String.join ", " (List.map .message issues)
 
 /// The messages of a prism that does not match.
 miss : Result SchemaError a -> String
 let miss r =
   match r with
   | Ok _ -> "matched"
-  | Err (SchemaError issues) -> String.join ", " (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> String.join ", " (List.map .message issues)
 
 json : Shape -> Result SchemaError Json
 let json s = Codec.encode_result (Codec.json Shape.schema) s
@@ -83,10 +83,7 @@ let main () =
   let corner_x = corner |> Optic.compose_lens x_of
   line "get" (show (shape |> Optic.get corner_x)) ()
   line "replace" (show ((shape |> Optic.replace (Optic.lens_optional corner_x) 7).corner)) ()
-  line
-    "modify"
-    (show ((shape |> Optic.modify (Optic.lens_optional corner_x) (fun x -> x * 10)).corner))
-    ()
+  line "modify" (show ((shape |> Optic.modify (Optic.lens_optional corner_x) (* 10)).corner)) ()
   line
     "prism"
     (result (Optic.get_result (Optic.prism_optional positive) 3)
@@ -104,14 +101,13 @@ let main () =
   let replaced =
     match Optic.replace_result even_x 5 { x = 4; y = 0 } with
     | Ok p -> show p
-    | Err (SchemaError issues) ->
-      "error: " ++ String.join ", " (List.map (fun i -> i.message) issues)
+    | Err (SchemaError issues) -> "error: " ++ String.join ", " (List.map .message issues)
   line "replace_result" replaced ()
   line
     "compose"
     (result (Optic.get_result (Optic.lens_optional corner |> Optic.compose even_x) shape))
     ()
-  let doubled = Optic.make_iso (fun n -> n * 2) (fun n -> n / 2)
+  let doubled = Optic.make_iso (* 2) (/ 2)
   line
     "iso"
     (show (Optic.get (Optic.iso_lens doubled) 3)
@@ -148,7 +144,7 @@ let main () =
       ++ "; "
       ++ miss (Optic.get_result (Optic.prism_optional err_prism) (Ok 1)))
     ()
-  let small = Optic.from_check (fun n -> n < 10) "too big"
+  let small = Optic.from_check (< 10) "too big"
   line
     "from_check"
     (result (Optic.get_result (Optic.prism_optional small) 3)
@@ -159,7 +155,7 @@ let main () =
     Optic.traversal (Optic.lens_optional (Optic.iso_lens (Optic.id ())))
   line
     "traversal"
-    (show (Optic.get_all all [1, 2]) ++ " " ++ show (Optic.modify_all all (fun n -> n + 1) [1, 2]))
+    (show (Optic.get_all all [1, 2]) ++ " " ++ show (Optic.modify_all all (+ 1) [1, 2]))
     ()
   match (json shape, json { name = "big box"; corner = { x = 2; y = 6 } }) with
   | (Ok before, Ok after) -> patches before after

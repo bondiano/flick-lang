@@ -1,8 +1,11 @@
 ---
-const { hasSidebar, lang } = Astro.locals.starlightRoute;
+const { hasSidebar, lang, entry } = Astro.locals.starlightRoute;
+// Course and Tour use a full-width learning layout with their own chapter rail and syllabus drawer.
+const immersiveLearning = /^(ru\/)?(course|tour)(\/|$)/.test(entry.id);
+const showSidebar = hasSidebar && !immersiveLearning;
 ---
-<div class="site-doc-frame">
+<div class:list={["site-doc-frame", { "site-frame-full": !showSidebar }]}>
   <header class="site-frame-header"><slot name="header" /></header>
-  {hasSidebar && <nav class="site-docs-sidebar" aria-label={lang === "ru" ? "Разделы документации" : "Documentation sections"}><slot name="sidebar" /></nav>}
+  {showSidebar && <nav class="site-docs-sidebar" aria-label={lang === "ru" ? "Разделы документации" : "Documentation sections"}><slot name="sidebar" /></nav>}
   <div class="site-main-frame"><slot /></div>
 </div>

@@ -10,7 +10,9 @@ use flick_core::source::SourceMap;
 
 use crate::args::{CheckArguments, CommandArguments, Commands, GlobalArguments, ProveArguments};
 use crate::command::{Command, Outcome, finish as report, run_command};
-use crate::commands::{BuildCommand, CheckCommand, FmtCommand, ScaffoldCommand, Verb};
+use crate::commands::{
+    BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand, Verb,
+};
 
 mod args;
 mod artifact;
@@ -243,6 +245,10 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Fmt(options) => {
             run_command(&FmtCommand::new(options, global.project.clone()), global)
         }
+        Commands::Migrate(options) => run_command(
+            &MigrateCommand::new(options, global.project.clone()),
+            global,
+        ),
         Commands::Test(options) => commands::test(&options, global),
         Commands::New(options) => run_command(
             &ScaffoldCommand {

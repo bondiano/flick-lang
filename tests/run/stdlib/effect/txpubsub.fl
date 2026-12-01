@@ -68,11 +68,11 @@ let main () =
       Tx.atomically
         (task {
           TxSubscriptionRef.set 2 cell
-          TxSubscriptionRef.update (fun x -> x + 1) cell
+          TxSubscriptionRef.update (+ 1) cell
           let old = TxSubscriptionRef.get_and_set 10 cell
-          let before = TxSubscriptionRef.get_and_update (fun x -> x * 2) cell
-          let after = TxSubscriptionRef.update_and_get (fun x -> x + 1) cell
-          let m = TxSubscriptionRef.modify (fun x -> (x - 1, x)) cell
+          let before = TxSubscriptionRef.get_and_update (* 2) cell
+          let after = TxSubscriptionRef.update_and_get (+ 1) cell
+          let m = TxSubscriptionRef.modify (_1 - 1, _1) cell
           (old, before, after, m, TxSubscriptionRef.get cell)
         })
     (results, Tx.atomically (task { drain sub }))

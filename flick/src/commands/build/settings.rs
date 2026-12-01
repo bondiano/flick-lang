@@ -1,11 +1,15 @@
 //! Shared host preparation of native and component frontend projections.
 
 use super::BuildPlan;
+use crate::backends::Selected;
+use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::sources::FsHost;
 use flick_core::build::{Backend, Settings};
 use flick_core::codegen::EffectBridge;
+use flick_core::project::TargetOverride;
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::FileId;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn with_settings<R>(
@@ -68,4 +72,34 @@ pub(crate) fn with_settings<R>(
         environment: project.and_then(|p| p.config.build.environment.as_ref()),
     };
     prepare(&settings)
+}
+
+/// Builds a core `TargetOverride` from the selected backend and resolved options.
+pub(crate) fn target_override(
+    backend: &Selected,
+    choice: &TargetChoice,
+    target_overridden: bool,
+    resolved: &ResolvedOptions,
+    rt: bool,
+    for_tests: bool,
+    test_paths: Vec<PathBuf>,
+) -> TargetOverride {
+    TargetOverride {
+        target: Some(choice.short().to_owned()),
+        target_overridden,
+        backend: if matches!(backend, Selected::Vm) {
+            None
+        } else {
+            backend.descriptor().map(|d| options::descriptor_tags(&d))
+        },
+        options: resolved.values.clone(),
+        rt: Some(rt),
+        ui: resolved.get("ui").map(str::to_owned),
+        effect_adapter: None,
+        for_tests,
+        test_paths,
+        skip_backend_check_target: false,
+        disable_native_overrides: false,
+        repl_private_access: BTreeMap::new(),
+    }
 }

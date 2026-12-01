@@ -17,9 +17,13 @@ type error QuitError
 
 /// The operations of `Terminal`; the functions below call them.
 service Terminal =
+  /// Terminal width in characters, or zero when stdout is not a terminal.
   columns : Unit ->{} Int
+  /// Terminal height in lines, or zero when stdout is not a terminal.
   rows : Unit ->{} Int
+  /// Reads the next input line. EOF or the quit key raises `QuitError`.
   read_line : Unit ->{Async; QuitError} String
+  /// Writes the supplied text without adding a newline.
   display : String ->{; PlatformError.PlatformError} Unit
 
 /// The width of the terminal in characters; 0 when stdout is not one.
@@ -38,6 +42,8 @@ let read_line () = Terminal.read_line ()
 display : String ->{Terminal; PlatformError.PlatformError} Unit
 let display text = Terminal.display text
 
+/// Provides the Node.js terminal service with an optional predicate for
+/// quitting on input.
 node_of : ServiceTag {Terminal} -> Option (UserInput -> Bool) -> Layer none none {Terminal}
 foreign pure node_of from "flick:Terminal" "flickNode"
   arity 2

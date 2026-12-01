@@ -56,8 +56,7 @@ let first_note =
   Cli.Prompt.text {
     message = "Your first note?"
     default = None
-    validate =
-      Some (fun text -> if String.trim text == "" then Err "a note needs words" else Ok text)
+    validate = Some (if String.trim _1 == "" then Err "a note needs words" else Ok _1)
   }
 
 init_command : Cli.Command {Host.Environment, Async, File.FileSystem} {AppError}

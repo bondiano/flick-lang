@@ -4,10 +4,10 @@
 module App.Ordinary exposing (..)
 
 proof : Int -> Int
-let proof n = n + 1
+let proof = (+ 1)
 
 equal : Int -> Int -> Bool
-let equal a b = a == b
+let equal = (==)
 
 refl : Int
 let refl = proof 1

@@ -23,17 +23,23 @@ let default_limits = {
   max_input_size = 16777216
 }
 
+/// Default nesting ceiling for FLN parsing and nested block comments.
 max_depth : Int
 let max_depth = 200
 
+/// Increments the parsed-node count, or reports an error at the current cursor if the budget is
+/// exhausted.
 bump_node : Limits -> Fln.Lex.Cursor -> Int -> Result Fln.Lex.LexError Int
 let bump_node lim c nodes =
   if nodes >= lim.max_nodes then Fln.Lex.err_at c "node count exceeds limit" else Ok (nodes + 1)
 
+/// Reads a numeric literal with its suffix and passes the span and value to the numeric builder.
 parse_number : Builders a -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
 let parse_number b start = Fln.Number.parse_number b start
 
 rec {
+  /// Parses an atomic value from its first token. Constructor names are nullary here, and negative
+  /// literals use the separate value parser.
   parse_atom :
     Limits ->
     Builders a ->
@@ -104,6 +110,8 @@ rec {
               next
               ("unexpected character `" ++ Fln.Lex.slice_cursor c.pos next.pos c ++ "`")
 
+  /// Parses a value from its first token, including signed numbers and constructor applications.
+  /// Returns the result, next cursor, and updated node count.
   parse_value :
     Limits ->
     Builders a ->
@@ -155,6 +163,8 @@ rec {
       else
         parse_atom lim b depth nodes c
 
+  /// Reads unit, a parenthesized value, or a tuple. A trailing comma distinguishes a one-item tuple
+  /// from grouping.
   parse_paren_or_tuple :
     Limits ->
     Builders a ->
@@ -235,6 +245,8 @@ rec {
             else
               Fln.Lex.err_at c3 "expected `,` or `)` after expression"
 
+  /// Reads a bracketed list of comma-separated values, with an optional trailing comma. Enforces
+  /// node, depth, and item limits.
   parse_list :
     Limits ->
     Builders a ->
@@ -289,6 +301,8 @@ rec {
                   Fln.Lex.err_at c_sep "expected `,` or `]` in list"
       read_items (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
 
+  /// Reads assignments separated by semicolons or line breaks. Rejects duplicate and reserved field
+  /// names, and passes key spans to the builder.
   parse_record :
     Limits ->
     Builders a ->
@@ -367,6 +381,8 @@ rec {
       read_fields (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
 }
 
+/// Parses one complete FLN value with the supplied builders and resource limits. Surrounding trivia
+/// is allowed, and trailing tokens are errors.
 parse_spanned_with : Limits -> Builders a -> String -> Result Fln.Lex.LexError a
 let parse_spanned_with lim b text =
   let len = String.length text
@@ -391,5 +407,6 @@ let parse_spanned_with lim b text =
             else
               Fln.Lex.err_at c2 "unexpected trailing tokens after FLN value"
 
+/// Parses one complete FLN value with the supplied builders and the default limits.
 parse_spanned : Builders a -> String -> Result Fln.Lex.LexError a
 let parse_spanned b text = parse_spanned_with default_limits b text

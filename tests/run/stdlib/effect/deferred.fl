@@ -48,7 +48,7 @@ let deferreds () =
   Platform.stdout_line ("complete: " ++ completed (Deferred.complete (task { 5 })))
   let runs = Ref.make 0
   let counted = task {
-    Ref.update runs (fun n -> n + 1)
+    Ref.update runs (+ 1)
     Ref.get runs
   }
   let shared : Deferred.Deferred {Boom} Float = Deferred.make ()
@@ -105,7 +105,7 @@ let latches () =
   let latch = Latch.make false
   let log = Ref.make []
   note : String ->{} Unit
-  let note s = Ref.update log (fun xs -> xs ++ [s])
+  let note s = Ref.update log (++ [s])
   scope s {
     let child =
       Fiber.spawn
@@ -137,11 +137,11 @@ let semaphores () =
   let running = Ref.make 0
   let most = Ref.make 0
   let work = task {
-    Ref.update running (fun n -> n + 1)
+    Ref.update running (+ 1)
     let now = Ref.get running
-    Ref.update most (fun m -> if now > m then now else m)
+    Ref.update most (if now > _1 then now else _1)
     Effect.sleep tick
-    Ref.update running (fun n -> n - 1)
+    Ref.update running (_ - 1)
   }
   let _ = parallel_all 5 (List.repeat 5 (task { Semaphore.with_permit sem work }))
   Platform.stdout_line ("with_permit: at most " ++ show (Ref.get most))

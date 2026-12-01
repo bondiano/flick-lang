@@ -34,7 +34,10 @@ impl<'a> Printer<'a> {
             let with = self.tok(with);
             docvec![a, keyword, subject, a.break_("", " "), with].group(a)
         };
-        let arms: Vec<&Node> = n.nodes().filter(|c| c.kind == K::MatchArm).collect();
+        let arms: Vec<&Node> = n
+            .nodes()
+            .filter(|c| matches!(c.kind, K::MatchArm | K::TypeArm))
+            .collect();
         let last = arms.last().copied();
         let items = self.items(&arms, n.range().1, None, &mut |p, arm| {
             p.inline_body = inline && last.is_some_and(|l| ptr::eq(l, arm));
@@ -103,7 +106,10 @@ impl<'a> Printer<'a> {
         } else {
             head.group(a)
         };
-        let arms: Vec<&Node> = n.nodes().filter(|c| c.kind == K::MatchArm).collect();
+        let arms: Vec<&Node> = n
+            .nodes()
+            .filter(|c| matches!(c.kind, K::MatchArm | K::TypeArm))
+            .collect();
         let last = arms.last().copied();
         let items = self.items(&arms, n.range().1, None, &mut |p, arm| {
             p.inline_body = inline && last.is_some_and(|l| ptr::eq(l, arm));
@@ -117,7 +123,7 @@ impl<'a> Printer<'a> {
         let (Some(arrow), Some(block)) = (position(n, K::Arrow), n.nodes().last()) else {
             return self.generic(n);
         };
-        if block.kind != K::Block {
+        if !matches!(block.kind, K::Block | K::TypeBlock) {
             return self.generic(n);
         }
         let head = self.elements(n, &n.children[..=arrow]);

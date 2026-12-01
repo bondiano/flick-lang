@@ -14,7 +14,7 @@ ring_of : Option Int -> List (String, Option Float) -> HashRing.HashRing Server
 let ring_of base nodes =
   List.fold_left
     (fun ring (name, weight) -> HashRing.add { weight = weight } (node_of name) ring)
-    (HashRing.make { baseWeight = base } (fun s -> s.name))
+    (HashRing.make { baseWeight = base } .name)
     nodes
 
 inputs : List String
@@ -28,16 +28,14 @@ let landing ring =
   String.join
     ""
     (List.map
-      (fun input ->
-        Option.with_default "-" (Option.map (fun s -> s.name) (HashRing.get input ring))
-      )
+      (fun input -> Option.with_default "-" (Option.map .name (HashRing.get input ring)))
       inputs)
 
 /// The names of the shards, joined; `-` for no ring.
 shards : Int -> HashRing.HashRing Server -> String
 let shards count ring =
   match HashRing.get_shards count ring with
-  | Some nodes -> String.join "" (List.map (fun s -> s.name) nodes)
+  | Some nodes -> String.join "" (List.map .name nodes)
   | None -> "-"
 
 main : Unit ->{Host.Console; AppError} Unit
@@ -67,8 +65,8 @@ let main () =
   line
     "one key twice"
     (show (
-      Option.map (fun s -> s.zone) (HashRing.get "0/" twice),
-      List.map (fun s -> s.zone) (Option.with_default [] (HashRing.get_shards 5 twice)),
+      Option.map .zone (HashRing.get "0/" twice),
+      List.map .zone (Option.with_default [] (HashRing.get_shards 5 twice)),
       landing twice,
     ))
   line "three is as it was" (landing three ++ " " ++ shards 6 three)

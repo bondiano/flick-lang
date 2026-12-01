@@ -26,15 +26,12 @@ let encode wire value =
   | Err e -> show e
 
 bio : String -> Result String (Option (Option String))
-let bio text = Result.map (fun b -> b.user.bio) (decode Input.update_user_body text)
+let bio text = Result.map .user.bio (decode Input.update_user_body text)
 
 /// The checks of the codecs of what clients send.
 suite "inputs" {
   test "a registration with fields missing still decodes" {
-    expect
-      (Result.map
-        (fun b -> b.user)
-        (decode Input.new_user_body "{\"user\":{\"username\":\"ada\"}}"))
+    expect (Result.map .user (decode Input.new_user_body "{\"user\":{\"username\":\"ada\"}}"))
       |> to.equal (Ok { username = Some "ada"; email = None; password = None })
   }
 

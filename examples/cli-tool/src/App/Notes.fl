@@ -3,10 +3,10 @@
 module App.Notes exposing (parse, render, add, remove, listing)
 
 parse : String -> List String
-let parse text = List.filter (fun line -> line != "") (List.map String.trim (String.lines text))
+let parse text = List.filter (!= "") (List.map String.trim (String.lines text))
 
 render : List String -> String
-let render notes = String.join "" (List.map (fun note -> "\{note}\n") notes)
+let render notes = String.join "" (List.map ("\{_}\n") notes)
 
 add : String -> List String -> List String
 let add note notes = notes ++ [note]

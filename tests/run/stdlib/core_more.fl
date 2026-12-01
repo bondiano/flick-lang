@@ -81,8 +81,6 @@ let main () =
   let numbers = Schema.with_generator (Gen.constant 4) Schema.number
   let tests = [
     Test.property "drawn" (Schema.arbitrary numbers) (fun n -> Test.equal 4 n),
-    Test.property "structured" (Schema.arbitrary (Schema.list Schema.string)) (fun xs ->
-      Test.equal xs xs
-    ),
+    Test.property "structured" (Schema.arbitrary (Schema.list Schema.string)) (Test.equal _1 _1),
   ]
   line "properties" (show (List.length tests))

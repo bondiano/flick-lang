@@ -7,8 +7,8 @@ let line xs = show (Seq.to_list xs)
 
 collatz : Float -> Seq Float
 let collatz n =
-  Seq.iterate (fun x -> if x % 2 == 0 then x / 2 else 3 * x + 1) n
-  |> Seq.take_while (fun x -> x != 1)
+  Seq.iterate (if _1 % 2 == 0 then _1 / 2 else 3 * _1 + 1) n
+  |> Seq.take_while (!= 1)
 
 fibs : Seq Float
 let fibs = Seq.unfold (fun (a, b) -> Some (a, (b, a + b))) (0, 1)
@@ -16,7 +16,7 @@ let fibs = Seq.unfold (fun (a, b) -> Some (a, (b, a + b))) (0, 1)
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let naturals = Seq.from 1
-  let squares = Seq.map (fun n -> n * n) naturals
+  let squares = Seq.map (_1 * _1) naturals
   Platform.stdout_line (line (Seq.take 5 squares))
   Platform.stdout_line (line (Seq.take 5 squares))
   Platform.stdout_line (line (Seq.take 10 fibs))
@@ -26,14 +26,14 @@ let main () =
   Platform.stdout_line (line (Seq.range_by 10 0 (-3)))
   Platform.stdout_line (line (Seq.zip (Seq.of_list ["a", "b", "c"]) naturals))
   Platform.stdout_line (line (Seq.take 3 (Seq.enumerate (Seq.of_list ["x", "y", "z", "w"]))))
-  Platform.stdout_line (line (Seq.scan (fun acc x -> acc + x) 0 (Seq.range 1 5)))
+  Platform.stdout_line (line (Seq.scan (+) 0 (Seq.range 1 5)))
   Platform.stdout_line (line (Seq.chunks 2 (Seq.range 0 5)))
   Platform.stdout_line (line (Seq.windows 3 (Seq.range 0 5)))
-  Platform.stdout_line (line (Seq.drop_while (fun x -> x < 3) (Seq.range 0 6)))
-  Platform.stdout_line (show (Seq.find (fun n -> n * n > 50) naturals))
-  Platform.stdout_line (show (Seq.first (Seq.filter (fun n -> n % 7 == 0) naturals)))
-  Platform.stdout_line (show (Seq.any (fun n -> n > 1000) naturals))
-  Platform.stdout_line (show (Seq.fold (fun acc x -> acc + x) 0 (Seq.range 1 101)))
+  Platform.stdout_line (line (Seq.drop_while (< 3) (Seq.range 0 6)))
+  Platform.stdout_line (show (Seq.find (_1 * _1 > 50) naturals))
+  Platform.stdout_line (show (Seq.first (Seq.filter (_ % 7 == 0) naturals)))
+  Platform.stdout_line (show (Seq.any (> 1000) naturals))
+  Platform.stdout_line (show (Seq.fold (+) 0 (Seq.range 1 101)))
   let pairs = do {
     x <- Seq.range 1 4
     y <- Seq.of_list ["a", "b"]

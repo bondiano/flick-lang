@@ -3,13 +3,13 @@
 module App.Main exposing (main)
 
 multiply : BigInt -> BigInt -> BigInt
-let multiply a b = a * b
+let multiply = (*)
 
 divide : BigInt -> BigInt -> BigInt
-let divide a b = a / b
+let divide = (/)
 
 remainder : BigInt -> BigInt -> BigInt
-let remainder a b = a % b
+let remainder = (%)
 
 to_number : BigInt -> Float
 let to_number n = BigInt.to_number n

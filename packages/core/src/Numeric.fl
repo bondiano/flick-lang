@@ -10,43 +10,69 @@ module Numeric exposing (..)
 @lang numeric
 class Ord a => Numeric a =
   @lang add
+  /// Adds the operands with the numeric type's `+` semantics.
   add : a -> a -> a
   @lang sub
+  /// Subtracts the second operand from the first with the numeric type's `-`
+  /// semantics.
   sub : a -> a -> a
   @lang mul
+  /// Multiplies the operands with the numeric type's `*` semantics.
   mul : a -> a -> a
   @lang div
+  /// Divides the first operand by the second with the numeric type's `/`
+  /// semantics.
   div : a -> a -> a
   @lang rem
+  /// Returns the remainder with the numeric type's `%` semantics.
   rem : a -> a -> a
   @lang pow
+  /// Raises the first operand to the power of the second, as `**` does.
   pow : a -> a -> a
   @lang negate
+  /// Changes the sign with the numeric type's unary `-` semantics.
   negate : a -> a
   @lang from_int
+  /// Converts a 32-bit `Int` to the chosen numeric type, with the destination
+  /// type's rounding or wrapping.
   from_int : Int -> a
+  /// Converts to binary64 `Float`, rounding values outside its exact precision.
   to_float : a -> Float
   @lang lt
+  /// Tests whether the first operand is strictly less than the second. NaN is
+  /// unordered.
   lt : a -> a -> Bool
   @lang le
+  /// Tests whether the first operand is less than or equal to the second. NaN
+  /// is unordered.
   le : a -> a -> Bool
   @lang gt
+  /// Tests whether the first operand is strictly greater than the second. NaN
+  /// is unordered.
   gt : a -> a -> Bool
   @lang ge
+  /// Tests whether the first operand is greater than or equal to the second.
+  /// NaN is unordered.
   ge : a -> a -> Bool
 
 @lang integer
 class Numeric a => Integer a =
+  /// Converts an integer exactly to arbitrary precision.
   to_bigint : a -> BigInt
 
 @lang floating
 class Numeric a => Floating a =
   @lang from_float
+  /// Converts a binary64 `Float` to the chosen floating-point type, rounding
+  /// for `Float32`.
   from_float : Float -> a
 
+/// Converts a 32-bit `Int` exactly to a `BigInt`.
 bigint_of : Int -> BigInt
 foreign pure bigint_of from global "BigInt"
 
+/// Rounds a `BigInt` to binary64 `Float`, with ties to even. Magnitudes beyond
+/// the rounding range yield a signed infinity.
 float_of_bigint : BigInt -> Float
 foreign pure float_of_bigint from global "Number"
 
@@ -104,75 +130,106 @@ instance Integer BigInt =
 instance Floating Float =
   let from_float x = x
 
+/// Keeps the low 8 bits of an `Int` and interprets them as a signed
+/// two's-complement integer.
 int8_from_int : Int -> Int8
 foreign pure int8_from_int from "flick:rt" "toInt8"
 
+/// Converts the integer exactly to a `Float`.
 int8_to_float : Int8 -> Float
 foreign pure int8_to_float from "flick:rt" "toFloat64"
 
+/// Converts an `Int8` exactly to `BigInt`.
 int8_to_bigint : Int8 -> BigInt
 foreign pure int8_to_bigint from "flick:rt" "toBigInt"
 
+/// Keeps the low 16 bits of an `Int` and interprets them as a signed
+/// two's-complement integer.
 int16_from_int : Int -> Int16
 foreign pure int16_from_int from "flick:rt" "toInt16"
 
+/// Converts the integer exactly to a `Float`.
 int16_to_float : Int16 -> Float
 foreign pure int16_to_float from "flick:rt" "toFloat64"
 
+/// Converts an `Int16` exactly to `BigInt`.
 int16_to_bigint : Int16 -> BigInt
 foreign pure int16_to_bigint from "flick:rt" "toBigInt"
 
+/// Widens a 32-bit `Int` exactly to an `Int64`.
 int64_from_int : Int -> Int64
 foreign pure int64_from_int from "flick:rt" "toInt64"
 
+/// Converts to `Float`, rounding to the nearest representable value with ties
+/// to even.
 int64_to_float : Int64 -> Float
 foreign pure int64_to_float from "flick:rt" "toFloat64"
 
+/// Converts an `Int64` exactly to `BigInt`.
 int64_to_bigint : Int64 -> BigInt
 foreign pure int64_to_bigint from "flick:rt" "toBigInt"
 
+/// Keeps the low 8 bits of an `Int` and interprets them as an unsigned integer.
 uint8_from_int : Int -> UInt8
 foreign pure uint8_from_int from "flick:rt" "toUInt8"
 
+/// Converts the integer exactly to a `Float`.
 uint8_to_float : UInt8 -> Float
 foreign pure uint8_to_float from "flick:rt" "toFloat64"
 
+/// Converts a `UInt8` exactly to `BigInt`.
 uint8_to_bigint : UInt8 -> BigInt
 foreign pure uint8_to_bigint from "flick:rt" "toBigInt"
 
+/// Keeps the low 16 bits of an `Int` and interprets them as an unsigned
+/// integer.
 uint16_from_int : Int -> UInt16
 foreign pure uint16_from_int from "flick:rt" "toUInt16"
 
+/// Converts the integer exactly to a `Float`.
 uint16_to_float : UInt16 -> Float
 foreign pure uint16_to_float from "flick:rt" "toFloat64"
 
+/// Converts a `UInt16` exactly to `BigInt`.
 uint16_to_bigint : UInt16 -> BigInt
 foreign pure uint16_to_bigint from "flick:rt" "toBigInt"
 
+/// Keeps the low 32 bits of an `Int` and interprets them as an unsigned
+/// integer.
 uint32_from_int : Int -> UInt32
 foreign pure uint32_from_int from "flick:rt" "toUInt32"
 
+/// Converts the integer exactly to a `Float`.
 uint32_to_float : UInt32 -> Float
 foreign pure uint32_to_float from "flick:rt" "toFloat64"
 
+/// Converts a `UInt32` exactly to `BigInt`.
 uint32_to_bigint : UInt32 -> BigInt
 foreign pure uint32_to_bigint from "flick:rt" "toBigInt"
 
+/// Keeps the low 64 bits of an `Int` and interprets them as an unsigned
+/// integer.
 uint64_from_int : Int -> UInt64
 foreign pure uint64_from_int from "flick:rt" "toUInt64"
 
+/// Converts to `Float`, rounding to the nearest representable value with ties
+/// to even.
 uint64_to_float : UInt64 -> Float
 foreign pure uint64_to_float from "flick:rt" "toFloat64"
 
+/// Converts a `UInt64` exactly to `BigInt`.
 uint64_to_bigint : UInt64 -> BigInt
 foreign pure uint64_to_bigint from "flick:rt" "toBigInt"
 
+/// Rounds an `Int` to the nearest binary32 value, with ties to even.
 float32_from_int : Int -> Float32
 foreign pure float32_from_int from "flick:rt" "toFloat32"
 
+/// Rounds a `Float` to the nearest binary32 value, with ties to even.
 float32_from_float : Float -> Float32
 foreign pure float32_from_float from "flick:rt" "toFloat32"
 
+/// Widens a binary32 number exactly to binary64 `Float`.
 float32_to_float : Float32 -> Float
 foreign pure float32_to_float from "flick:rt" "toFloat64"
 

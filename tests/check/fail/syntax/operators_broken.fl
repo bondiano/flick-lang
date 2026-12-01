@@ -3,7 +3,7 @@
 module App.OperatorsBroken exposing (..)
 
 inc : Int -> Int
-let inc n = n + 1
+let inc = (+ 1)
 
 composed : Int -> Int
 let composed = (inc >> >> inc) << inc

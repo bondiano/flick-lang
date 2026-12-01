@@ -202,7 +202,7 @@ fn an_edited_projection_builds_again_the_module_that_inlined_it() {
         import App.Lib exposing (User)\n\n\
         main : Unit ->{Host.Arguments, Host.Console; AppError} Unit\n\
         let main () =\n  \
-        let users = List.map (fun a -> { name = a; nick = a ++ \"!\" }) (Platform.args ())\n  \
+        let users = List.map ({ name = _1; nick = _1 ++ \"!\" }) (Platform.args ())\n  \
         Platform.stdout_line (show (List.map App.Lib.get users))\n";
     let dir = project(
         "build_projection",

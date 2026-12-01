@@ -5,7 +5,7 @@ let twice job = await job + await job
 
 count : Ref Int ->{} Int
 let count cell =
-  Ref.update cell (fun n -> n + 1)
+  Ref.update cell (+ 1)
   Ref.get cell
 
 main : Unit ->{Host.Console} Unit

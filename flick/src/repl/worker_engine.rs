@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseKind};
 
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -147,6 +149,15 @@ where
         })
     }
 
+    fn list_scope(&mut self, query: &str) -> EngineResponse {
+        self.call_response(&format!(":ls {query}"), None, |reply| {
+            WorkerRequest::ListScope {
+                query: query.to_owned(),
+                reply,
+            }
+        })
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.call_response(&format!(":doc {name}"), None, |reply| {
             WorkerRequest::DocOf {
@@ -179,6 +190,22 @@ where
                 options,
                 reply,
             }
+        })
+    }
+
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        self.call_query(|reply| WorkerRequest::InspectBytecode {
+            phrase: phrase.to_owned(),
+            options,
+            reply,
+        })
+        .unwrap_or_else(|| {
+            Err("could not reach the REPL worker for bytecode inspection".to_owned())
         })
     }
 
@@ -443,6 +470,12 @@ where
     fn session_history(&self) -> Vec<(usize, String)> {
         self.call_query(|reply| WorkerRequest::SessionHistory { reply })
             .unwrap_or_default()
+    }
+
+    #[cfg(feature = "vm")]
+    fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
+        self.call_query(|reply| WorkerRequest::Debug { action, reply })
+            .unwrap_or_else(|| Err("could not reach the VM debugger worker".to_owned()))
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

@@ -376,7 +376,8 @@ impl AbiCheck<'_, '_> {
             | Form::ModuleContract { .. }
             | Form::ModuleSignature { .. }
             | Form::Kind
-            | Form::KindMember => {}
+            | Form::KindMember
+            | Form::TypeLet { .. } => {}
         }
     }
 

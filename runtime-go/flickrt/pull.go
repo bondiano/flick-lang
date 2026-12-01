@@ -7,9 +7,6 @@ package flickrt
 // shares one.
 type Pull func(fb *Fiber) Value
 
-// done is the end of a pull; Flick never sees one.
-type done struct{ value Value }
-
 func doneCause(v Value) *Cause { return &Cause{kind: causeFail, err: &done{v}} }
 
 // halt ends a pull with the done value.
@@ -20,11 +17,6 @@ func halt(v Value) Value { panic(&Failure{doneCause(v)}) }
 func haltPull(*Fiber) Value { return halt(Unit) }
 
 func failPull(c *Cause) Pull { return func(*Fiber) Value { panic(&Failure{c}) } }
-
-func isDoneReason(r *Cause) bool {
-	_, ok := r.err.(*done)
-	return ok && r.kind == causeFail
-}
 
 func isDoneCause(c *Cause) bool {
 	for _, r := range c.reasons() {

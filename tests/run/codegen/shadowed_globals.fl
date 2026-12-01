@@ -11,7 +11,7 @@ count : Unit ->{; Missing} Int
 let count () = 4
 
 scale : Int -> Int
-let scale n = n * 10
+let scale = (* 10)
 
 width : Unit -> Int
 let width () = 5

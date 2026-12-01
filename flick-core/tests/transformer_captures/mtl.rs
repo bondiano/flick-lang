@@ -85,7 +85,10 @@ let consume_log output =
 ";
 
 fn consumer(body: &str) -> Vec<Diagnostic> {
-    check(&format!("{CONSUMER}{body}"), library()).1
+    let mut diagnostics = check(&format!("{CONSUMER}{body}"), library()).1;
+    // T097 would shorten the callbacks whose captures are the subject
+    diagnostics.retain(|d| d.code != codes::T097);
+    diagnostics
 }
 
 fn accepts(body: &str) {

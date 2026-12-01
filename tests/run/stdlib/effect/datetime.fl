@@ -148,7 +148,7 @@ let main () =
       ++ show (
         DateTime.to_epoch_millis t,
         DateTime.to_epoch_seconds t,
-        DateTime.format_iso (DateTime.map_epoch_millis (fun n -> n + 1000) t),
+        DateTime.format_iso (DateTime.map_epoch_millis (+ 1000) t),
       ))
   Platform.stdout_line
     ("add: "

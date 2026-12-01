@@ -12,10 +12,7 @@ use super::accept;
 fn completes_earlier_phrases_shadowing_let_bang_and_docs() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "let counter = 1");
-    accept(
-        &mut session,
-        "/// Adds one to an integer.\nlet inc x = x + 1",
-    );
+    accept(&mut session, "/// Adds one to an integer.\nlet inc = (+ 1)");
     accept(&mut session, "let! answer = task { 42 }");
 
     let items = session.complete_pending("cou", 3, false);
@@ -240,6 +237,14 @@ fn completes_repl_commands_and_typed_arguments() {
             .iter()
             .any(|c| c.label == "App.Users" && c.kind == "module"),
         "expected App.Users in `:browse App`: {browse_app:?}"
+    );
+
+    let list_app = session.complete_pending(":ls App.", 7, true);
+    assert!(
+        list_app
+            .iter()
+            .any(|c| c.label == "Users" && c.kind == "module"),
+        "expected child namespace in `:ls App.`: {list_app:?}"
     );
 
     // `:set` completes options and option values.

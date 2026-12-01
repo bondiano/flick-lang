@@ -379,6 +379,7 @@ func outcome(message string, bad bool, cause *Cause) (string, string) {
 
 // writeTestResult writes and flushes a complete result with outMu held by the caller.
 func writeTestResult(r testResult, completed, total int, elapsed time.Duration, color bool) {
+	outWriter()
 	marker := "✓"
 	markerColor, dim, reset := "", "", ""
 	if r.Status != "passed" {
@@ -401,6 +402,7 @@ func writeTestResult(r testResult, completed, total int, elapsed time.Duration, 
 }
 
 func reportTests(results, skipped []testResult, seed int64, reporter string, color bool, elapsed time.Duration) int {
+	outWriter()
 	failed := 0
 	for _, r := range results {
 		if r.Status == "failed" {
@@ -470,6 +472,9 @@ type Suite struct {
 // `--watched` run, the end of stdin) stopped the run after every running
 // test's cleanup.
 func RunTests(fb *Fiber, suites []Suite) {
+	outMu.Lock()
+	outWriter()
+	outMu.Unlock()
 	o := parseTestArgs(os.Args[1:])
 	seed := o.seed
 	if !o.seeded {

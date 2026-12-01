@@ -108,6 +108,13 @@ impl ReplEngine for MockEngine {
         }
     }
 
+    fn list_scope(&mut self, _query: &str) -> EngineResponse {
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: None,
+        }
+    }
+
     fn doc_of(&mut self, _name: &str) -> EngineResponse {
         EngineResponse::Output {
             stdout: String::new(),

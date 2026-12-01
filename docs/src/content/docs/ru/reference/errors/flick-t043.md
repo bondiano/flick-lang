@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T043"
-source_hash: "d54eac51bbeb3c2f"
+source_hash: "0075d61c3cdc3f1f"
 ---
 
 Сравнение с литералом слева, `0 == n`, читается в обратном порядке.  
@@ -9,5 +9,5 @@ source_hash: "d54eac51bbeb3c2f"
 
 ```flick
 empty : Float -> Bool
-let empty n = n == 0
+let empty = (== 0)
 ```

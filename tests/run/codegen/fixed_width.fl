@@ -13,34 +13,34 @@ import UInt64
 import UInt8
 
 add_i8 : Int8 -> Int8 -> Int8
-let add_i8 a b = a + b
+let add_i8 = (+)
 
 div_i8 : Int8 -> Int8 -> Int8
-let div_i8 a b = a / b
+let div_i8 = (/)
 
 rem_i8 : Int8 -> Int8 -> Int8
-let rem_i8 a b = a % b
+let rem_i8 = (%)
 
 mul_u32 : UInt32 -> UInt32 -> UInt32
-let mul_u32 a b = a * b
+let mul_u32 = (*)
 
 add_i64 : Int64 -> Int64 -> Int64
-let add_i64 a b = a + b
+let add_i64 = (+)
 
 div_i64 : Int64 -> Int64 -> Int64
-let div_i64 a b = a / b
+let div_i64 = (/)
 
 rem_i64 : Int64 -> Int64 -> Int64
-let rem_i64 a b = a % b
+let rem_i64 = (%)
 
 neg_u8 : UInt8 -> UInt8
 let neg_u8 a = -a
 
 pow_u64 : UInt64 -> UInt64 -> UInt64
-let pow_u64 a b = a ** b
+let pow_u64 = (**)
 
 add_f32 : Float32 -> Float32 -> Float32
-let add_f32 a b = a + b
+let add_f32 = (+)
 
 classify_u8 : UInt8 -> String
 let classify_u8 n =

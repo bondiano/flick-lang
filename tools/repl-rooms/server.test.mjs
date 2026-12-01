@@ -116,7 +116,7 @@ test('authorization, capacity, removal and closing pending polls', async t => {
 
 test('request origin must match exactly, and credentials are not ambient', async t => {
   const request = await fixture(t, { origins: ['https://school.example'] });
-  for (const origin of ['https://school.example', 'https://bondiano.github.io']) {
+  for (const origin of ['https://school.example', 'https://flick-lang.dev', 'https://bondiano.github.io']) {
     const preflight = await request('/rooms', 'OPTIONS', null, null, { origin });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get('access-control-allow-origin'), origin);

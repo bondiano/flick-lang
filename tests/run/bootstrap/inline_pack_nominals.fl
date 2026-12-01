@@ -20,7 +20,7 @@ let packed = pack Child as Sig
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
-  let greeter : Child.Greeter.Impl = { greet = fun name -> "hello " ++ name }
+  let greeter : Child.Greeter.Impl = { greet = ("hello " ++) }
   let message = provide Child.Greeter greeter {
     unpack packed as K in K.speak "Ada"
   }

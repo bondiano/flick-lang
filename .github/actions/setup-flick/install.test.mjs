@@ -43,6 +43,14 @@ const FILE = `flick-${TARGET}.tar.gz`;
 
 const good = archive("0.1.0");
 const corrupt = archive("0.1.1");
+const withVm = (() => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flick-action-fixture-"));
+  writeFileSync(path.join(dir, "flick"), '#!/bin/sh\necho "flick 0.2.0"\n', { mode: 0o755 });
+  writeFileSync(path.join(dir, "flick-vm"), '#!/bin/sh\necho "flick-vm 0.2.0"\n', { mode: 0o755 });
+  const file = path.join(dir, "flick-with-vm.tar.gz");
+  execFileSync("tar", ["-czf", file, "-C", dir, "flick", "flick-vm"], { stdio: "ignore" });
+  return readFileSync(file);
+})();
 
 /** A tar.gz whose `flick` is a symlink, which no release makes. */
 const symlinked = (() => {
@@ -134,6 +142,8 @@ const routes = {
   [`/owner/repo/releases/download/v0.1.3/${FILE}.sha256`]: { body: Buffer.from(`${sha(escaping)}  ${FILE}\n`) },
   // a redirect the download must not follow: it leaves the release host
   [`/owner/repo/releases/download/v0.1.4/${FILE}`]: { redirect: "http://elsewhere.invalid/flick.tar.gz" },
+  [`/owner/repo/releases/download/v0.2.0/${FILE}`]: { body: withVm },
+  [`/owner/repo/releases/download/v0.2.0/${FILE}.sha256`]: { body: Buffer.from(`${sha(withVm)}  ${FILE}\n`) },
 };
 
 const requests = { count: 0, archives: 0, paths: [] };
@@ -348,4 +358,10 @@ test("a failed step prints no token", async () => {
 test("a message that repeats the token loses it", () => {
   assert.equal(redacts("GET https://x/ghs_t?token=ghs_t", "ghs_t"), "GET https://x/***?token=***");
   assert.equal(redacts("no credential here", ""), "no credential here");
+});
+
+test("a 0.2 release archive installs flick-vm beside flick", async () => {
+  const { env } = environment({ INPUT_VERSION: "v0.2.0" });
+  const { directory } = await install({ env, log: quiet });
+  assert.deepEqual(readdirSync(directory).sort(), ["flick", "flick-vm"]);
 });

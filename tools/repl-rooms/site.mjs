@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const mount = '/flick-lang';
+const legacyMount = '/flick-lang';
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm',
@@ -16,20 +16,24 @@ export function staticSite(directory) {
   const root = realpathSync(directory);
   if (!statSync(root).isDirectory()) throw new Error('SITE_DIR must be a site build directory');
   return async function serve(req, res, url) {
-    if (url.pathname !== mount && !url.pathname.startsWith(mount + '/')) return res.writeHead(404).end();
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+    const pathname = url.pathname.replace(/^\/+/, '/');
+    if (pathname === legacyMount || pathname.startsWith(legacyMount + '/')) {
+      const target = '/' + pathname.slice(legacyMount.length).replace(/^\/+/, '');
+      return res.writeHead(308, { Location: target + url.search }).end();
+    }
     let file;
     try {
-      const path = decodeURIComponent(url.pathname.slice(mount.length));
+      const path = decodeURIComponent(pathname);
       const segments = path.split('/').filter(Boolean);
       if (segments.some(s => s.startsWith('.') || /[\\:\0]/.test(s))) return res.writeHead(404).end();
-      if (url.pathname.endsWith('/')) segments.push('index.html');
+      if (pathname.endsWith('/')) segments.push('index.html');
       const target = join(root, ...segments);
       if (await realpath(target) !== target) return res.writeHead(404).end();
       file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const info = await file.stat();
-      if (info.isDirectory() && !url.pathname.endsWith('/')) {
-        return res.writeHead(308, { Location: url.pathname + '/' + url.search }).end();
+      if (info.isDirectory() && !pathname.endsWith('/')) {
+        return res.writeHead(308, { Location: pathname + '/' + url.search }).end();
       }
       if (!info.isFile()) return res.writeHead(404).end();
       res.writeHead(200, {
@@ -61,5 +65,5 @@ export function classroomUrls(address, port) {
     }
   }
   return Array.from(addresses, ip => 'http://' + (ip.includes(':') ? '[' + ip + ']' : ip)
-    + ':' + port + mount + '/ru/repl/');
+    + ':' + port + '/ru/repl/');
 }

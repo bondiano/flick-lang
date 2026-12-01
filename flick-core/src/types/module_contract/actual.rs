@@ -156,7 +156,8 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
             | Form::Adt { .. }
             | Form::Error
             | Form::Kind
-            | Form::KindMember => {}
+            | Form::KindMember
+            | Form::TypeLet { .. } => {}
         }
         self.binders.truncate(mark);
         Ok(result)

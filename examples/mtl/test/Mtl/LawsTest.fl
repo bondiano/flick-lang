@@ -24,7 +24,7 @@ functions : Gen.Gen (Float -> Float)
 let functions = Gen.function ints
 
 strings : Gen.Gen String
-let strings = Gen.map (fun n -> "s\{n};") ints
+let strings = Gen.map ("s\{_};") ints
 
 validations : Gen.Gen (Validation (List String) Float)
 let validations = Gen.map validated ints
@@ -100,7 +100,7 @@ let monad_laws = [
       Test.equal (flat_map g (flat_map f value)) (flat_map (fun x -> flat_map g (f x)) value)
     ),
   Test.property "map2 is flat_map then map (Option)" (Gen.pair options options) (fun (a, b) ->
-    Test.equal (map2 (fun x y -> x - y) a b) (flat_map (fun x -> map (fun y -> x - y) b) a)
+    Test.equal (map2 (-) a b) (flat_map (fun x -> map (x -) b) a)
   ),
   Test.property "left identity (List)" (Gen.pair ints to_lists) (fun (x, f) ->
     Test.equal (f x) (flat_map f (pure x))
@@ -112,7 +112,7 @@ let monad_laws = [
     Test.equal (flat_map g (flat_map f values)) (flat_map (fun x -> flat_map g (f x)) values)
   ),
   Test.property "map2 is flat_map then map (List)" (Gen.pair lists lists) (fun (a, b) ->
-    Test.equal (map2 (fun x y -> x - y) a b) (flat_map (fun x -> map (fun y -> x - y) b) a)
+    Test.equal (map2 (-) a b) (flat_map (fun x -> map (x -) b) a)
   ),
   Test.property "left identity (Result)" (Gen.pair ints to_results) (fun (x, f) ->
     Test.equal (f x) (flat_map f (pure x))
@@ -127,7 +127,7 @@ let monad_laws = [
       Test.equal (flat_map g (flat_map f value)) (flat_map (fun x -> flat_map g (f x)) value)
     ),
   Test.property "map2 is flat_map then map (Result)" (Gen.pair results results) (fun (a, b) ->
-    Test.equal (map2 (fun x y -> x - y) a b) (flat_map (fun x -> map (fun y -> x - y) b) a)
+    Test.equal (map2 (-) a b) (flat_map (fun x -> map (x -) b) a)
   ),
   Test.property "left identity (Seq)" (Gen.pair ints to_lists) (fun (x, f) ->
     Test.equal (f x) (Seq.to_list (flat_map (fun value -> Seq.of_list (f value)) (pure x)))
@@ -149,8 +149,8 @@ let monad_laws = [
     let left = Seq.of_list a
     let right = Seq.of_list b
     Test.equal
-      (Seq.to_list (map2 (fun x y -> x - y) left right))
-      (Seq.to_list (flat_map (fun x -> map (fun y -> x - y) right) left))
+      (Seq.to_list (map2 (-) left right))
+      (Seq.to_list (flat_map (fun x -> map (x -) right) left))
   ),
 ]
 
@@ -240,7 +240,7 @@ sugar : List Test.Test
 let sugar = [
   Test.property "do is flat_map" (Gen.pair options to_options) (fun (o, f) ->
     Test.equal
-      (flat_map (fun x -> map (fun y -> x + y) (f x)) o)
+      (flat_map (fun x -> map (x +) (f x)) o)
       (do {
         x <- o
         y <- f x
@@ -249,14 +249,14 @@ let sugar = [
   ),
   Test.property "an and group is map2" (Gen.pair options options) (fun (a, b) ->
     Test.equal
-      (map2 (fun x y -> x * y) a b)
+      (map2 (*) a b)
       (do {
         x <- a and y <- b
         pure (x * y)
       })
   ),
   Test.property "a Validation group collects every error" (Gen.pair ints ints) (fun (a, b) ->
-    let errors = List.filter (fun n -> n < 0) [a, b]
+    let errors = List.filter (< 0) [a, b]
     let expected = if List.is_empty errors then Ok (a + b) else Err (List.map show errors)
     Test.equal
       expected
@@ -267,17 +267,15 @@ let sugar = [
         }))
   ),
   Test.property "[for] is filter then map" lists (fun xs ->
-    Test.equal (List.map (fun x -> x * 3) (List.filter (fun x -> x > 0) xs)) [
+    Test.equal (List.map (* 3) (List.filter (> 0) xs)) [
       for x <- xs if x > 0 yield x * 3,
     ]
   ),
   Test.property "a fused chain is the chain" lists (fun xs ->
-    let chained =
-      Seq.to_list (Seq.map (fun x -> x + 1) (Seq.filter (fun x -> x % 2 == 0) (Seq.of_list xs)))
+    let chained = Seq.to_list (Seq.map (+ 1) (Seq.filter (_ % 2 == 0) (Seq.of_list xs)))
     Test.equal
       chained
-      (Seq.to_list
-        (Seq.map (fun x -> x + 1) (Seq.filter (fun x -> x % 2 == 0) (for { x <- xs } yield x))))
+      (Seq.to_list (Seq.map (+ 1) (Seq.filter (_ % 2 == 0) (for { x <- xs } yield x))))
   ),
   Test.property
     "a..<b is Seq.range"

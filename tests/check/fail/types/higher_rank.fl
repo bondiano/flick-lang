@@ -56,3 +56,7 @@ let needs_show () = no_dictionary show
 //~ FLICK-E002 @38:21-38:39 does not allow error `Stop`
 //~ FLICK-E002 @44:32-44:39 the expected type `a ->{} Unit` does not allow error `Stop`
 //~ FLICK-C001 @50:35-50:39 cannot deduce `Show a`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @10:31-10:47

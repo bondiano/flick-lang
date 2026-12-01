@@ -259,7 +259,7 @@ impl Session {
         let modules: BTreeMap<&str, &Module> = compilation
             .modules
             .iter()
-            .filter(|m| m.name.starts_with("Repl.P"))
+            .filter(|m| m.name == root_module || m.name.starts_with("Repl.P"))
             .map(|m| (m.name.as_str(), m.ir.as_ref()))
             .collect();
         let root_ir = modules.get(root_module)?;

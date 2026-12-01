@@ -301,7 +301,7 @@ impl Checker<'_> {
                     body: Box::new(body),
                 };
             }
-            _ => return Type::Error,
+            _ => return self.other_type(node),
         };
         if !self.expect_kind(&kind, expected, node) {
             // an ill-kinded type kept in a row would grow that row without end

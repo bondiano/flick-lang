@@ -1,5 +1,5 @@
 //! Session-aware argument completion for REPL `:` commands (`:t`, `:k`, `:i`,
-//! `:browse`, `:doc`, `:set`, `:backend`, `:search`, `:compare`, and code-view
+//! `:browse`, `:ls`, `:doc`, `:set`, `:backend`, `:search`, `:compare`, and code-view
 //! commands).
 
 use std::collections::BTreeSet;
@@ -17,7 +17,7 @@ use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
 use crate::types::{Form, TypeDef, builtin_sources, builtins, show_signature};
 
-const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":ir", ":bc"];
+const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":ir", ":bc", ":bytecode"];
 
 impl Session {
     pub(super) fn complete_command_arg(
@@ -53,6 +53,9 @@ impl Session {
         }
         if MODULE_COMMANDS.contains(&cmd) {
             return self.complete_module_names(arg, clamped);
+        }
+        if cmd == ":ls" {
+            return self.complete_list_names(arg, clamped, dotted);
         }
         if SYMBOL_COMMANDS.contains(&cmd) {
             return self.complete_symbol_names(arg, clamped, dotted);
@@ -281,6 +284,15 @@ impl Session {
                 out.push(item);
             }
         }
+        for exp in self.project_open_exports() {
+            if exp.entity.name.starts_with(prefix) && seen.insert(exp.entity.name.clone()) {
+                out.push(self.export_completion(
+                    exp,
+                    &exp.entity.module,
+                    decl_completion_kind(exp.decl),
+                ));
+            }
+        }
         if let Some(prelude) = builtins().iter().find(|i| i.module == "Prelude") {
             for exp in &prelude.exports {
                 if exp.entity.name.starts_with(prefix) && seen.insert(exp.entity.name.clone()) {
@@ -298,6 +310,38 @@ impl Session {
             }
         }
         out
+    }
+
+    fn complete_list_names(
+        &self,
+        arg: &str,
+        rel_cursor: usize,
+        dotted: bool,
+    ) -> Vec<ReplCompletion> {
+        let prefix = dotted_or_word_prefix(arg, rel_cursor, dotted);
+        let (namespace, member_prefix) = prefix.rsplit_once('.').unwrap_or(("", prefix));
+        let qualified = if namespace.is_empty() {
+            String::new()
+        } else {
+            format!("{namespace}.")
+        };
+        let mut items = self.complete_symbol_names(arg, rel_cursor, dotted);
+        let mut seen: BTreeSet<_> = items.iter().map(|item| item.label.clone()).collect();
+        for path in self.list_module_paths() {
+            if let Some(label) = path.strip_prefix(&qualified)
+                && label.starts_with(member_prefix)
+                && !label.contains('.')
+                && seen.insert(label.to_owned())
+            {
+                items.push(ReplCompletion {
+                    label: label.to_owned(),
+                    kind: "module",
+                    detail: None,
+                    documentation: self.module_doc_summary(&path),
+                });
+            }
+        }
+        items
     }
 
     fn export_completion(&self, exp: &Export, module: &str, kind: &'static str) -> ReplCompletion {

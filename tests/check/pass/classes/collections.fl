@@ -119,7 +119,7 @@ let scoped_callbacks () = scope {
   let prefix = Arena.alloc arena "p-"
   let mapped = map (fun n -> show n) (Chunk.from_list [1, 2])
   let folded = fold (fun acc s -> acc + String.length s) 0 mapped
-  let traversed = traverse (fun s -> Arena.get prefix ++ s) (NonEmpty.cons "a" ["b"])
+  let traversed = traverse (Arena.get prefix ++) (NonEmpty.cons "a" ["b"])
   let total = Collections.fold_effect (fun acc s -> acc + String.length s) folded traversed
   (total, NonEmpty.to_list traversed)
 }
@@ -133,7 +133,7 @@ let custom_witness =
     (fun s -> hash (String.to_lower s))
     (fun w ->
       let m = HashMap.from_list w [("Ada", 1), ("Bob", 2)]
-      let doubled = map (fun n -> n * 2) m
+      let doubled = map (* 2) m
       let s = HashSet.from_list w ["Ada", "Bob"]
       (lookup "ADA" doubled, member "BOB" s, size doubled)
     )

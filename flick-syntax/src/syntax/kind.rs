@@ -69,6 +69,8 @@ syntax_kinds! {
         StringMid,
         /// `}text"` after the last hole.
         StringEnd,
+        /// `'a'`, `'\n'`: one Unicode scalar, an index of the kind `Char`.
+        Char,
 
     }
     keywords {
@@ -205,6 +207,9 @@ syntax_kinds! {
         /// Postfix `?`: the value of an `Option` or a `Result`, or an early exit.
         Question,
         Underscore,
+        /// `_1`, `_2`, …: a numbered placeholder of an expression section.
+        /// Exact `_` plus ASCII digits is never a name.
+        Placeholder,
         /// A character that starts no token.
         Unknown,
         Eof,
@@ -329,6 +334,14 @@ syntax_kinds! {
         TodoExpr,
         /// `_`: an expression hole capturing one argument of an application.
         HoleExpr,
+        /// `_1`: a numbered placeholder, a parameter of its expression section.
+        PlaceholderExpr,
+        /// `(+)`, `(+ 10)` or `(10 +)`: an operator as a function, or with one
+        /// operand given.
+        OperatorSection,
+        /// `(_.price * 0.9)`, `(_2 - _1)` or `(_, 0)`: parentheses or a tuple
+        /// owning the holes of their expression, a function of them.
+        SectionExpr,
         ParenExpr,
         TupleExpr,
         UnitExpr,
@@ -431,6 +444,32 @@ syntax_kinds! {
         /// `todo`: a required type placeholder that keeps checking the draft.
         TodoType,
         CaptureType,
+
+        // nodes: type-level functions and index expressions
+        /// `type F : K`: the kind of a type-level name, apart from its definition.
+        KindSignature,
+        /// `type let [rec] F params = body`: a type-level function or constant.
+        TypeLetDecl,
+        /// The body of a type-level binding, arm, lambda or branch: local
+        /// `let`s, then the result.
+        TypeBlock,
+        /// `let p = body` in a type-level block.
+        TypeLet,
+        /// `fun x y -> body` at the type level.
+        FunType,
+        /// `if c then a else b` at the type level.
+        IfType,
+        /// `match t with | p -> body …` at the type level.
+        MatchType,
+        /// `| p -> body`, an arm of a type-level `match`.
+        TypeArm,
+        /// `3`, `-1`, `'a'`: a literal index.
+        LitType,
+        /// `[a, b]`: a list of indices.
+        ListType,
+        /// `a * b`, `a < b`, `xs |> F`: an operator on indices; `+` stays a
+        /// `UnionType`, whose meaning its kind decides.
+        BinaryType,
     }
 }
 
@@ -465,6 +504,28 @@ impl SyntaxKind {
     /// `.orelse`, and the same for `catch`).
     pub fn is_record_label(self) -> bool {
         matches!(self, Self::OrElse | Self::CatchKw)
+    }
+
+    /// The operators with a function form `(+)` and sections `(+ 1)`,
+    /// `(1 +)`; `-` has no right section, `(- 1)` is a negation.
+    pub fn is_section_op(self) -> bool {
+        use SyntaxKind as K;
+        matches!(
+            self,
+            K::Plus
+                | K::Minus
+                | K::Star
+                | K::Slash
+                | K::Percent
+                | K::StarStar
+                | K::PlusPlus
+                | K::EqEq
+                | K::NotEq
+                | K::Lt
+                | K::Le
+                | K::Gt
+                | K::Ge
+        )
     }
 
     /// Binary operator tokens of the fixed operator table.
@@ -512,9 +573,11 @@ pub fn describe(kind: SyntaxKind) -> &'static str {
     match kind {
         K::Label => "a label",
         K::Ident => "a name",
+        K::Placeholder => "a numbered placeholder",
         K::Con => "a capitalized name",
         K::Number | K::BigInt => "a number",
         K::String => "a string",
+        K::Char => "a character",
         K::StringMid | K::StringEnd => "`}` to close `\\{`",
         K::LParen => "`(`",
         K::RParen => "`)`",

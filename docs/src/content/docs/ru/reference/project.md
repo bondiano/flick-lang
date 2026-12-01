@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: c815df3e17c59c3b
+source_hash: b8a579892c5d69a0
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -38,6 +38,7 @@ dialect = "postgresql"
 [lint]
 allow = ["FLICK-T021"]
 no-let-assert = false
+short-functions = "require"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -65,6 +66,7 @@ max-params = 5
 | `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
 | `lint.no-let-assert` | `true` делает каждый `let assert` ошибкой (`FLICK-T027`) в `flick check`, `build`, `test` и в редакторе | `false` |
+| `lint.short-functions` | `"require"` делает `fun` или секцию, у которой есть более короткая равносильная форма (аксессор, оператор, секция оператора или выражения), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
 | `lint.unused-proof-premises` | `true` включает предупреждение о неиспользуемых посылках проверенных доказательств (`FLICK-T092`) в `flick prove` и редакторе | `false` |
 | `lint.max-function-lines` | сколько строк может занимать тело функции, дальше — `FLICK-T036` | `60` |
 | `lint.max-nesting` | насколько глубоко вкладываются `if`, `match`, `fun`, `do`, `task` и `for`, дальше — `FLICK-T037` | `4` |
@@ -99,7 +101,15 @@ max-params = 5
 | `target.js.ui` | спецификатор модуля, который рисует и монтирует представления вместо React (экспортирует все имена, которые `Ui` и `Action` берут из `@flick-lang/effect-ts/ui` и `@flick-lang/effect-ts/ui/react`; относительный путь — от корня проекта) | React |
 | `target.go.cgo` | логическое значение; включить cgo (`CGO_ENABLED=1`) при сборке исполняемых файлов Go | `false` |
 | `target.go.kind` | `"app"` или `"library"` (режим `"library"` объявлен, но пока отклоняется `flick/go` с `FLICK-P012`) | `"app"` |
-| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"` или `"tier2"`; уровень исполнения встроенной ВМ (`flick run` и `flick test` по умолчанию используют уровень 2 в нативных сборках с включённой фичей `native-regions` и откатываются на `"1"` при отключённой `native-regions`; `"1"` / `"tier1"` выбирает байткод-ВМ уровня 1; `"0"` / `"tier0"` выбирает эталонный оракул уровня 0; `flick repl` по умолчанию использует уровень 0); переопределяется флагом `--vm-tier` | `"2"` (нативно с `native-regions`) / `"1"` |
+| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"` или `"tier2"`; уровень исполнения ВМ (`flick run`, `flick test` и `flick build --target vm --exe` по умолчанию используют уровень 2 в нативных сборках с включённой фичей `native-regions` и откатываются на `"1"` при отключённой `native-regions`; `"1"` / `"tier1"` выбирает байткод-ВМ уровня 1; `"0"` / `"tier0"` выбирает эталонный оракул уровня 0; `flick repl` по умолчанию использует уровень 0); переопределяется флагом `--vm-tier` / `--tier` | `"2"` (нативно с `native-regions`) / `"1"` |
+| `target.vm.exe` | логическое значение; собирать для каждого входа `flick build --target vm` самодостаточный исполняемый файл Quickbin (`flick-<entry>`) на базе рантайма `flick-vm` | `false` |
+| `target.vm.capabilities` | `"all"`, `"pure"` или `"untrusted"`; базовый набор возможностей хоста, встраиваемый в исполняемый файл `--exe` | `"all"` |
+| `target.vm.allow-capability` | список имён возможностей (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`), разрешаемых в `--exe` | `[]` |
+| `target.vm.deny-capability` | список имён возможностей, отзываемых в `--exe` | `[]` |
+| `target.vm.fuel` | положительное целое число строкой; максимальный бюджет топлива инструкций/шагов ВМ в `--exe` | нет |
+| `target.vm.heap-bytes` | положительное целое число строкой; максимальный объём живой кучи ВМ в байтах в `--exe` | нет |
+| `target.vm.wall-time` | положительная длительность строкой (`"500ms"`, `"5s"`, `"2m"` или миллисекунды); лимит реального времени исполнения в `--exe` | нет |
+| `target.vm.max-stack-depth` | положительное целое число строкой; максимальная глубина стека фреймов ВМ в `--exe` | нет |
 
 `flick new` берёт файлы шаблона у выбранного целевого бэкенда (`--target js` по умолчанию создаёт проект на RT с `[tools] "flick/js" = ["pnpm"]`, зависимостью от `@flick-lang/runtime` и без Effect; `--target go` создаёт проект под Go с `[build] target = "go"`, `[tools] "flick/go" = ["go"]` и без `package.json`) либо у стороннего пакета через `--from`. Передайте `--runtime rt` командам `build`, `run`, `dev`, `test` или `inspect`, чтобы выбрать RT для одного вызова в проекте на Effect. Если проекту нужен адаптер Effect, явно задайте `[target.js] runtime = "effect"` и добавьте зависимость `@flick-lang/effect-ts`.
 

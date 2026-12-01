@@ -40,19 +40,6 @@ func toMillis(d Value) Value {
 	return value(DurationToMillis(d))
 }
 
-// String is the text of a duration, as JS `String(duration)` writes it.
-func (d *Duration) String() string {
-	switch d.tag {
-	case durationInfinite:
-		return "Infinity"
-	case durationNegativeInfinite:
-		return "-Infinity"
-	case durationNanos:
-		return d.nanos.String() + " nanos"
-	}
-	return jsString(d.millis) + " millis"
-}
-
 var (
 	// CodecDurationMillis is `Duration.json_millis`: a finite, non-negative
 	// number of milliseconds.

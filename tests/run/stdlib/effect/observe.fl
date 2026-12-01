@@ -21,8 +21,7 @@ let options = {
 /// A logger writing the level and the message to stdout.
 plain : Logger.Logger Unit
 let plain =
-  Logger.with_console_log
-    (Logger.make (fun o -> show o.logLevel ++ " " ++ String.join " " o.message))
+  Logger.with_console_log (Logger.make (show _1.logLevel ++ " " ++ String.join " " _1.message))
 
 none_loggers : List (Logger.Logger Unit)
 let none_loggers = []
@@ -115,8 +114,7 @@ let spans () =
     [("why", "test")]
     (task {
       Platform.stdout_line
-        ("span_links: "
-          ++ show (List.map (fun l -> Tracer.span_name l.span) (Effect.span_links ())))
+        ("span_links: " ++ show (List.map (Tracer.span_name _.span) (Effect.span_links ())))
     })
   Effect.with_parent_span
     made

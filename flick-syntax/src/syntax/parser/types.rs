@@ -1,6 +1,9 @@
-//! Types, rows, capture qualifiers and kinds (kinds share the type grammar).
+//! Types, rows, capture qualifiers and kinds (kinds share the type grammar),
+//! with the index expressions of type-level functions: literals, lists,
+//! operators, `fun`, `if`, `match` and local `let`s, allowed wherever a
+//! type is.
 
-use super::{Ctx, Done, K, Parser, Sep, decl, expr};
+use super::{Ctx, Done, K, Parser, Sep, decl, expr, pattern};
 use crate::diagnostics::{Diagnostic, Edit, codes};
 
 /// `forall a b. T`, `C => T` or an arrow type.
@@ -18,6 +21,12 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
             }
         }
         Some(p.complete(m, K::ExistsType))
+    } else if p.at(K::FunKw) {
+        Some(fun_type(p))
+    } else if p.at(K::IfKw) {
+        Some(if_type(p))
+    } else if p.at(K::MatchKw) {
+        Some(match_type(p))
     } else if p.at(K::ForallKw) {
         let m = p.start();
         p.bump();
@@ -172,14 +181,31 @@ fn tail(p: &mut Parser) {
     p.complete(m, K::RowTail);
 }
 
-/// `r1 + r2`: union of rows or capture sets.
+/// `r1 + r2`: union of rows or capture sets, or sum of numbers; with the
+/// other operators of terms on indices, at their binding powers.
 pub(super) fn union(p: &mut Parser) -> Option<Done> {
+    binary(p, 0)
+}
+
+fn binary(p: &mut Parser, min_bp: u8) -> Option<Done> {
     let mut lhs = app(p)?;
-    while p.at(K::Plus) {
+    loop {
+        let op = p.current();
+        let Some((left, right)) = op.binding_power().filter(|_| op != K::OrElse) else {
+            break;
+        };
+        if left < min_bp {
+            break;
+        }
         let m = p.precede(lhs);
         p.bump();
-        app(p);
-        lhs = p.complete(m, K::UnionType);
+        binary(p, right);
+        let kind = if op == K::Plus {
+            K::UnionType
+        } else {
+            K::BinaryType
+        };
+        lhs = p.complete(m, kind);
     }
     Some(lhs)
 }
@@ -187,7 +213,16 @@ pub(super) fn union(p: &mut Parser) -> Option<Done> {
 pub(super) fn at_atom_start(p: &Parser) -> bool {
     matches!(
         p.current(),
-        K::Ident | K::Con | K::NoneKw | K::String | K::LParen | K::LBrace | K::TodoKw
+        K::Ident
+            | K::Con
+            | K::NoneKw
+            | K::String
+            | K::Number
+            | K::Char
+            | K::LParen
+            | K::LBracket
+            | K::LBrace
+            | K::TodoKw
     )
 }
 
@@ -262,6 +297,21 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             }
         }
         K::LBrace => brace_type(p),
+        K::Number | K::Char => {
+            p.bump();
+            K::LitType
+        }
+        K::Minus if p.nth(1) == K::Number => {
+            p.bump();
+            p.bump();
+            K::LitType
+        }
+        K::LBracket => {
+            p.delimited(K::RBracket, |p| {
+                type_(p);
+            });
+            K::ListType
+        }
         K::Underscore => {
             p.bump();
             K::HoleType
@@ -330,4 +380,94 @@ fn record_type_field(p: &mut Parser) {
         type_(p);
     }
     p.complete(m, K::RecordTypeField);
+}
+
+/// `fun x (a, b) -> body`: a type-level lambda.
+fn fun_type(p: &mut Parser) -> Done {
+    let m = p.start();
+    p.bump();
+    if !pattern::at_atom_start(p) {
+        p.error_expected("a parameter");
+    }
+    while pattern::at_atom_start(p) {
+        pattern::atom_pattern(p);
+    }
+    if p.expect(K::Arrow) {
+        p.body(K::TypeBlock, block_item);
+    }
+    p.complete(m, K::FunType)
+}
+
+/// `if c then a else b`: both branches are required, as a type-level
+/// expression always has a result.
+fn if_type(p: &mut Parser) -> Done {
+    let m = p.start();
+    p.bump();
+    type_(p);
+    if p.expect(K::ThenKw) {
+        p.body(K::TypeBlock, block_item);
+        if p.expect(K::ElseKw) {
+            if p.at(K::IfKw) && !p.raw().line_start {
+                if_type(p);
+            } else {
+                p.body(K::TypeBlock, block_item);
+            }
+        }
+    }
+    p.complete(m, K::IfType)
+}
+
+/// `match t with | p -> body …`: the arms are tried in order.
+fn match_type(p: &mut Parser) -> Done {
+    let m = p.start();
+    p.bump();
+    type_(p);
+    if p.expect(K::WithKw) {
+        if !p.at(K::Pipe) {
+            p.error_expected("a match arm `| pattern -> …`");
+        }
+        while p.at(K::Pipe) {
+            let arm = p.start();
+            p.bump();
+            pattern::or_pattern(p);
+            if p.expect(K::Arrow) {
+                p.body(K::TypeBlock, block_item);
+            }
+            p.complete(arm, K::TypeArm);
+        }
+    }
+    p.complete(m, K::MatchType)
+}
+
+/// An item of a type-level block: a local `let`, or the result.
+pub(super) fn block_item(p: &mut Parser) {
+    if p.at(K::LetKw) {
+        local_let(p);
+    } else {
+        type_(p);
+    }
+}
+
+/// `let name params = body` or `let pattern = body` in a type-level block.
+fn local_let(p: &mut Parser) {
+    let m = p.start();
+    p.bump();
+    if p.at(K::Ident) {
+        let name = p.start();
+        p.bump();
+        p.complete(name, K::VarPat);
+        if pattern::at_atom_start(p) {
+            let params = p.start();
+            while pattern::at_atom_start(p) {
+                pattern::atom_pattern(p);
+            }
+            p.complete(params, K::Params);
+        }
+    } else {
+        pattern::pattern(p);
+    }
+    if p.expect(K::Eq) {
+        p.body(K::TypeBlock, block_item);
+    }
+    p.complete(m, K::TypeLet);
 }

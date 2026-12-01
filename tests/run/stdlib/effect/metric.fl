@@ -109,9 +109,7 @@ let main () =
     List.filter (fun (m : Metric.Snapshot) -> String.starts_with "test_" m.id) (Metric.snapshot ())
   let lines =
     List.map
-      (fun m ->
-        m.id ++ " " ++ show m.attributes ++ " " ++ show m.description ++ " " ++ describe m.state
-      )
+      (_1.id ++ " " ++ show _1.attributes ++ " " ++ show _1.description ++ " " ++ describe _1.state)
       mine
   List.each_effect (fun l -> Platform.stdout_line l) (List.sort lines)
   Platform.stdout_line ("dump " ++ show (String.contains "test_requests" (Metric.dump ())))

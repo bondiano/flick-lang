@@ -135,18 +135,18 @@ impl<'a> Printer<'a> {
     pub fn node(&mut self, n: &'a Node) -> Doc<'a> {
         match n.kind {
             K::AppExpr | K::AppType => self.app(n, &[]),
-            K::BinExpr => self.binary(n, false, &[]),
+            K::BinExpr | K::BinaryType => self.binary(n, false, &[]),
             K::ParenExpr => self.paren(n, &[]),
-            K::FunExpr => self.fun(n, &[]),
-            K::IfExpr => self.if_(n),
-            K::MatchExpr | K::TryExpr => self.match_(n),
+            K::FunExpr | K::FunType => self.fun(n, &[]),
+            K::IfExpr | K::IfType => self.if_(n),
+            K::MatchExpr | K::TryExpr | K::MatchType => self.match_(n),
             K::CatchExpr => self.catch_(n),
-            K::LetDecl | K::AssignStmt => self.let_(n),
+            K::LetDecl | K::AssignStmt | K::TypeLetDecl | K::TypeLet => self.let_(n),
             K::ProofDecl => self.proof(n),
             K::LawDecl => self.law(n),
             K::BindStmt => self.bind(n),
             K::BindGroup => self.bind_group(n),
-            K::Block => self.block(n),
+            K::Block | K::TypeBlock => self.block(n),
             K::LoopExpr
             | K::TaskExpr
             | K::LazyExpr
@@ -157,14 +157,18 @@ impl<'a> Printer<'a> {
             | K::DoExpr
             | K::RecGroup => self.braced(n, &[]),
             K::ForExpr | K::WhileExpr => self.for_(n),
-            K::ListExpr | K::TupleExpr | K::ListPat | K::TuplePat | K::TupleType | K::Exposing => {
-                self.bracket(n, &[])
-            }
+            K::ListExpr
+            | K::TupleExpr
+            | K::ListPat
+            | K::TuplePat
+            | K::TupleType
+            | K::ListType
+            | K::Exposing => self.bracket(n, &[]),
             K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, &[]),
             K::RecordField => self.field(n),
             K::RecordTypeField => self.record_type_field(n),
             K::ArrowType => self.arrow(n),
-            K::Signature => self.signature(n),
+            K::Signature | K::KindSignature => self.signature(n),
             K::TypeDecl | K::ModuleTypeMember | K::KindDecl | K::ErrorDecl => self.type_decl(n),
             K::ModuleTypeDecl
             | K::ModuleParamExpr
@@ -356,7 +360,7 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
         (_, K::Minus) if b_parent == K::WhenCond => false,
         (K::Minus, _) => !matches!(
             a_parent,
-            K::PrefixExpr | K::LitPat | K::RowOmit | K::Attribute
+            K::PrefixExpr | K::LitPat | K::LitType | K::RowOmit | K::Attribute
         ),
         (K::Tilde, _) => false,
         (K::Con, K::LParen) => !matches!(

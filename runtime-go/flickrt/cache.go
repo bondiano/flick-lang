@@ -277,7 +277,7 @@ func CacheSet(fb *Fiber, key, value, self Value) Value {
 	c := cacheOf(self)
 	exit := &Exit{value: value}
 	ttl := c.ttl(fb, exit, key)
-	done := &child{done: closedChan, value: value, ended: true}
+	done := &child{done: closedChannel(), value: value, ended: true}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if DurationIsZero(ttl).(bool) {

@@ -9,7 +9,7 @@ service Users =
   find : Int ->{; Missing} String
 
 twice : ~(Eff r e String)^c ->{r; e} (String, String)
-let twice job = (await job, await job)
+let twice = (await _1, await _1)
 
 named : Int -> Eff {Users} {Missing} String
 let named id = task { Users.find id }

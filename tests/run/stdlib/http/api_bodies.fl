@@ -127,8 +127,8 @@ let upload =
 handlers : { bodies : Handlers {Async} }
 let handlers = {
   bodies = {
-    bytes = fun request -> List.reverse request.payload
-    form = fun request -> "title " ++ request.payload.title
+    bytes = (List.reverse _.payload)
+    form = ("title " ++ _.payload.title)
     parts = fun request ->
       String.join ", " (Stream.run_collect (Stream.map_effect describe request.payload))
     chunks = fun _ -> Stream.Platform.encode_text (Stream.from_list ["ab", "cd"])

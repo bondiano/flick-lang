@@ -17,9 +17,9 @@ callbacks to JS, and steps evaluations in bounded fuel slices (`start_eval`,
 - Keep VM execution and sandboxing semantics in `flick-vm`; this crate only
   bridges JS configuration, host callbacks, `performance.now()`, and JSON
   serialization across the `wasm-bindgen` boundary.
-- Stay within the gzipped size budget enforced by `just wasm` (separate from
-  `flick_wasm.wasm`'s raw-byte budget); `just ratchet` requires a `# reason:`
-  for any budget increase.
+- Stay within the raw and gzipped byte budgets enforced by `just wasm`
+  (alongside `flick_wasm.wasm`'s raw and gzipped budgets); `just ratchet`
+  requires a `# reason:` for any budget increase.
 
 ## Checks
 

@@ -55,6 +55,7 @@ pub(super) fn member(p: &mut Parser) {
     match p.current() {
         K::At => attribute(p),
         K::LetKw => let_decl(p),
+        _ if super::type_let::ahead(p) => super::type_let::declaration(p),
         K::TypeKw | K::OpaqueKw => type_decl(p),
         // `unboxed type` and `untagged type`: the words are names elsewhere
         K::Ident if (p.at_word("unboxed") || p.at_word("untagged")) && p.nth(1) == K::TypeKw => {
@@ -129,7 +130,7 @@ fn let_member(p: &mut Parser, method: bool) {
     if assert && !mutable {
         p.eat(K::MutKw);
     }
-    let_rest(p, m, assert, method);
+    super::sections::barrier(p, |p| let_rest(p, m, assert, method));
 }
 
 /// Whether the token `n` ahead is the identifier `word`.

@@ -8,10 +8,21 @@
 package flickrt
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 )
+
+// onFirstUse is a value made on first use: unlike sync.OnceValue's, by no code
+// at init, so a table only links into a program that uses it.
+type onFirstUse[T any] struct {
+	once  sync.Once
+	value T
+}
+
+func (l *onFirstUse[T]) get(make func() T) T {
+	l.once.Do(func() { l.value = make() })
+	return l.value
+}
 
 // Value is any Flick value.
 type Value = any
@@ -97,11 +108,16 @@ func some(v Value) (Value, bool) {
 	return nil, false
 }
 
+func opt(v Value) *Data   { return v.(*Data) }
+func isSome(v Value) bool { return IsSome(v) }
+func isOk(v Value) bool   { return opt(v).Tag == "Success" }
+func value(v Value) Value { return opt(v).Fields()[0] }
+
 // Ordering values, tagged as the compiler tags Prelude's constructors.
 var (
-	LT Value = &Data{Tag: Tag("Prelude.Ordering.LT")}
-	EQ Value = &Data{Tag: Tag("Prelude.Ordering.EQ")}
-	GT Value = &Data{Tag: Tag("Prelude.Ordering.GT")}
+	LT Value = &Data{Tag: "LT#44d272764a26"}
+	EQ Value = &Data{Tag: "EQ#44f183764a41"}
+	GT Value = &Data{Tag: "GT#44ea34764a3a"}
 )
 
 // Tag is the tag of the constructor with the qualified id `id`: its name
@@ -111,7 +127,15 @@ func Tag(id string) string {
 	for i := 0; i < len(id); i++ {
 		h = (h ^ uint64(id[i])) * 0x100000001b3
 	}
-	return fmt.Sprintf("%s#%012x", id[strings.LastIndexByte(id, '.')+1:], h>>16)
+	const hex = "0123456789abcdef"
+	var suffix [13]byte
+	suffix[0] = '#'
+	v := h >> 16
+	for i := 12; i >= 1; i-- {
+		suffix[i] = hex[v&0xf]
+		v >>= 4
+	}
+	return id[strings.LastIndexByte(id, '.')+1:] + string(suffix[:])
 }
 
 // ConstructorName is the name in a tag: `Circle` of `Circle#…`.

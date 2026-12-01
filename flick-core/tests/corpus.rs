@@ -386,6 +386,11 @@ fn checked(page: &str, block: &Block, counts: &mut Counts, failures: &mut Vec<St
     } else {
         flick_core::check(&sources, file)
     };
+    // a `keep` block shows the long form T097 would shorten
+    let diagnostics: Vec<_> = diagnostics
+        .into_iter()
+        .filter(|d| !(block.mode == Mode::Keep && d.code == codes::T097))
+        .collect();
     let found: Vec<String> = diagnostics
         .iter()
         .map(|d| {

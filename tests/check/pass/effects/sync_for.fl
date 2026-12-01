@@ -8,7 +8,7 @@ let count = Atom.make 0
 offsets : Unit ->{Atom.Read} Float
 let offsets () =
   Seq.fold
-    (fun a b -> a + b)
+    (+)
     0
     (for {
       n <- [1, 2]

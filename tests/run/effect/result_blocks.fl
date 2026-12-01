@@ -86,7 +86,7 @@ let main () =
   // R04: polymorphic open row `e` and service row `r`
   let p0 : Result Never Int = capture (fun () -> 5)
   let p1 : Result NotFound Int = capture (fun () -> Fail.fail (NotFound 2))
-  let pick_err = fun flag -> if flag then Fail.fail (NotFound 2) else Fail.fail Timeout
+  let pick_err = (if _ then Fail.fail (NotFound 2) else Fail.fail Timeout)
   let p2 : Result (Errors {NotFound, Timeout}) Int = capture (fun () -> pick_err false)
   let p_svc : Result Never Int = provide (Layer.succeed Clock { now = fun () -> 99 }) {
     capture (fun () -> Clock.now () + 1)
@@ -147,7 +147,7 @@ let main () =
   // R17: result { () }, contextual identifier, (result) { field = 1 },
   // hygienic shadowing of Ok/Err/result_value/result_error, and loop break/continue
   let r17_unit = result { () }
-  let result = fun r -> r.field + 1
+  let result = (_.field + 1)
   let called = (result) { field = 41 }
   let result_value = 100
   let result_error = 200

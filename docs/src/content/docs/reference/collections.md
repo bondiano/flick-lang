@@ -326,5 +326,5 @@ let n = Collections.size (Seq.from 0)
 ```
 
 ```flick fail C001
-let bad = map (fun n -> n + 1) (HashSet.from_list EqHash.canonical [1, 2])
+let bad = map (+ 1) (HashSet.from_list EqHash.canonical [1, 2])
 ```

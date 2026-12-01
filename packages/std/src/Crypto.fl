@@ -35,16 +35,28 @@ type DigestAlgorithm = Sha1 | Sha256 | Sha384 | Sha512
 
 /// Cryptographically strong randomness and digests.
 service Crypto =
+  /// Draws the requested number of random bytes. A negative size fails.
   random_bytes : Int ->{; CryptoError} List Int
+  /// Hashes the supplied bytes with the selected digest algorithm.
   digest : DigestAlgorithm -> List Int ->{Async; CryptoError} List Int
+  /// Draws a random number in the interval [0, 1).
   random : Unit ->{} Float
+  /// Draws a random Boolean.
   random_boolean : Unit ->{} Bool
+  /// Draws a random integer across the signed 32-bit range.
   random_int : Unit ->{} Int
+  /// Draws a random floating-point number from the lower bound up to the
+  /// upper bound.
   random_between : Float -> Float ->{} Float
+  /// Draws a random integer between the two inclusive bounds.
   random_int_between : Int -> Int ->{} Int
+  /// Returns a random permutation of the input list.
   random_shuffle : forall a. List a ->{} List a
+  /// Draws a random UUID in version 4 format.
   random_uuid_v4 : Unit ->{; CryptoError} String
+  /// Combines the current time with random bits in a version 7 UUID.
   random_uuid_v7 : Unit ->{; CryptoError} String
+  /// Combines the current time with random bits in a Crockford base-32 ULID.
   random_ulid : Unit ->{; CryptoError} String
 
 /// `size` random bytes; the size must not be negative.

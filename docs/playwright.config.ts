@@ -13,7 +13,7 @@ export default defineConfig({
   },
   webServer: {
     command: `pnpm exec astro preview --ignore-lock --host 127.0.0.1 --port ${port}`,
-    url: `http://127.0.0.1:${port}/flick-lang/`,
+    url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: process.env.CI === undefined,
   },
 });

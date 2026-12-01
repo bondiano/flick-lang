@@ -47,7 +47,7 @@ apply_twice : (Int -> Int) -> Int -> Int
 let apply_twice f x = f (f x)
 
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 
 nested : Int -> Int
 let nested = apply_twice (add 1 _) _
@@ -62,7 +62,7 @@ lifted_outer : String ->{} String
 let lifted_outer s = apply_runtime (label "[" _ "]") s
 
 make_adder : Int -> Int -> Int
-let make_adder a b = a + b
+let make_adder = (+)
 
 lifted_inner : Int -> Int ->{} Int
 let lifted_inner = make_adder _

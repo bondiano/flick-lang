@@ -84,8 +84,8 @@ type Label =
   | Named String Int
 
 double : Int -> Int
-let double n =
-  n * 2
+let double =
+  (* 2)
 
 square : Int -> Int
 let square n =

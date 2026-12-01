@@ -31,7 +31,7 @@ let main () =
     let res : Resource.Resource s none String =
       Resource.manual
         (task {
-          Ref.update version (fun n -> n + 1)
+          Ref.update version (+ 1)
           acquire ("res " ++ show (Ref.get version))
         })
     Resource.use res (fun v ->

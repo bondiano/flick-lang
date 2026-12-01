@@ -67,7 +67,7 @@ let laws = [
           (Identity.run (map2 (fun fn x -> fn x) (pure f) (pure n))),
         Test.equal
           (Identity.run (map2 (fun fn x -> fn x) u (pure n)))
-          (Identity.run (map2 (fun fn x -> fn x) (pure (fun fn -> fn n)) u)),
+          (Identity.run (map2 (fun fn x -> fn x) (pure (_ n)) u)),
         Test.equal
           (Identity.run (map f action))
           (Identity.run (map2 (fun fn x -> fn x) (pure f) action)),
@@ -77,8 +77,8 @@ let laws = [
           (Identity.run (flat_map next (flat_map step action)))
           (Identity.run (flat_map (fun x -> flat_map next (step x)) action)),
         Test.equal
-          (Identity.run (map2 (fun x y -> x - y) action (step n)))
-          (Identity.run (flat_map (fun x -> map (fun y -> x - y) (step n)) action)),
+          (Identity.run (map2 (-) action (step n)))
+          (Identity.run (flat_map (fun x -> map (x -) (step n)) action)),
       ]
     ),
   Test.property
@@ -109,7 +109,7 @@ let laws = [
         Test.equal (run_maybe (pure (f n))) (run_maybe (map2 (fun fn x -> fn x) (pure f) (pure n))),
         Test.equal
           (run_maybe (map2 (fun fn x -> fn x) u (pure n)))
-          (run_maybe (map2 (fun fn x -> fn x) (pure (fun fn -> fn n)) u)),
+          (run_maybe (map2 (fun fn x -> fn x) (pure (_ n)) u)),
         Test.equal (run_maybe (map f action)) (run_maybe (map2 (fun fn x -> fn x) (pure f) action)),
         Test.equal (run_maybe (maybe_step n)) (run_maybe (flat_map maybe_step (pure n))),
         Test.equal (run_maybe action) (run_maybe (flat_map pure action)),
@@ -117,8 +117,8 @@ let laws = [
           (run_maybe (flat_map next (flat_map maybe_step action)))
           (run_maybe (flat_map (fun x -> flat_map next (maybe_step x)) action)),
         Test.equal
-          (run_maybe (map2 (fun x y -> x - y) action (maybe_step n)))
-          (run_maybe (flat_map (fun x -> map (fun y -> x - y) (maybe_step n)) action)),
+          (run_maybe (map2 (-) action (maybe_step n)))
+          (run_maybe (flat_map (fun x -> map (x -) (maybe_step n)) action)),
       ]
     ),
   Test.property
@@ -169,7 +169,7 @@ let laws = [
           (run_state initial (map2 (fun fn x -> fn x) (pure f) (pure n))),
         Test.equal
           (run_state initial (map2 (fun fn x -> fn x) u (pure n)))
-          (run_state initial (map2 (fun fn x -> fn x) (pure (fun fn -> fn n)) u)),
+          (run_state initial (map2 (fun fn x -> fn x) (pure (_ n)) u)),
         Test.equal
           (run_state initial (map f tick))
           (run_state initial (map2 (fun fn x -> fn x) (pure f) tick)),
@@ -179,8 +179,8 @@ let laws = [
           (run_state initial (flat_map next (flat_map step tick)))
           (run_state initial (flat_map (fun x -> flat_map next (step x)) tick)),
         Test.equal
-          (run_state initial (map2 (fun x y -> x - y) tick (step n)))
-          (run_state initial (flat_map (fun x -> map (fun y -> x - y) (step n)) tick)),
+          (run_state initial (map2 (-) tick (step n)))
+          (run_state initial (flat_map (fun x -> map (x -) (step n)) tick)),
       ]
     ),
   Test.property
@@ -188,9 +188,9 @@ let laws = [
     (Gen.pair (Gen.pair ints ints) (Gen.pair functions functions))
     (fun ((env, n), (f, g)) ->
       step : Float -> ReaderT Float Identity Float
-      let step x = map (fun r -> f x + r) ask
+      let step x = map (f x +) ask
       next : Float -> ReaderT Float Identity Float
-      let next x = map (fun r -> g x - r) ask
+      let next x = map (g x -) ask
       let action = step n
       u : ReaderT Float Identity (Float -> Float)
       let u = map (fun r -> fun x -> f x + r) ask
@@ -216,7 +216,7 @@ let laws = [
           (run_reader env (map2 (fun fn x -> fn x) (pure f) (pure n))),
         Test.equal
           (run_reader env (map2 (fun fn x -> fn x) u (pure n)))
-          (run_reader env (map2 (fun fn x -> fn x) (pure (fun fn -> fn n)) u)),
+          (run_reader env (map2 (fun fn x -> fn x) (pure (_ n)) u)),
         Test.equal
           (run_reader env (map f action))
           (run_reader env (map2 (fun fn x -> fn x) (pure f) action)),
@@ -226,8 +226,8 @@ let laws = [
           (run_reader env (flat_map next (flat_map step action)))
           (run_reader env (flat_map (fun x -> flat_map next (step x)) action)),
         Test.equal
-          (run_reader env (map2 (fun x y -> x - y) action (step n)))
-          (run_reader env (flat_map (fun x -> map (fun y -> x - y) (step n)) action)),
+          (run_reader env (map2 (-) action (step n)))
+          (run_reader env (flat_map (fun x -> map (x -) (step n)) action)),
       ]
     ),
   Test.property

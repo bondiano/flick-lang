@@ -72,9 +72,9 @@ let main () =
   let kept = Ref.make []
   let keeping =
     Layer.succeed Host.Console {
-      stdout_line = fun text -> Ref.update kept (fun lines -> lines ++ [text])
-      stderr_line = fun text -> Ref.update kept (fun lines -> lines ++ [text])
-      stdout_write = fun text -> Ref.update kept (fun lines -> lines ++ [text])
+      stdout_line = fun text -> Ref.update kept (++ [text])
+      stderr_line = fun text -> Ref.update kept (++ [text])
+      stdout_write = fun text -> Ref.update kept (++ [text])
     }
   provide keeping { attempt greet ["--version"] }
   Platform.stdout_line ("kept: " ++ show (Ref.get kept))

@@ -14,6 +14,10 @@ export const lessonData = (): Omit<Exercise, "starter"> | undefined => {
 export const lessonKey = (kind: string): string => `flick.lesson.${(document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".")}.${kind}`;
 export const completeLesson = (): void => {
   try { localStorage.setItem(lessonKey("done"), "1"); } catch { /* local progress is optional */ }
+  const key = (document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".");
+  if (key !== "" && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("flick:lesson-done", { detail: { key } }));
+  }
 };
 
 /** Page-provided configuration; decoding and all locale behavior belong to Flick. */

@@ -135,6 +135,13 @@ pub enum Form {
     Kind,
     /// A member of a `kind` declaration.
     KindMember,
+    /// `type let [rec] F params = body`: a type-level function, or a
+    /// constant without parameters.
+    TypeLet {
+        params: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        recursive: bool,
+    },
 }
 
 /// A member required by `type module`; the contract's type members bind

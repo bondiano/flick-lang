@@ -247,6 +247,7 @@ impl Checker<'_> {
                 Form::Class { .. } => Decl::Class,
                 Form::Kind => Decl::Kind,
                 Form::KindMember => Decl::KindMember,
+                Form::TypeLet { .. } => Decl::TypeLet,
             },
             parent: None,
             scheme: None,

@@ -853,3 +853,19 @@ let value = { ...base; name = "Ada"; ...overrides }
     (operator)
     (operator)
     (identifier)))
+
+==================
+Type-level functions and char indices
+==================
+
+type Not : Truth -> Truth
+type let rec Chars = ['a', '\n', '\u{1F98C}']
+'outer: loop { break 'outer }
+
+---
+
+(source_file
+  (keyword) (constructor) (operator) (constructor) (operator) (constructor)
+  (keyword) (keyword) (keyword) (constructor) (operator)
+  (brackets (char) (operator) (char) (operator) (char))
+  (label) (operator) (keyword) (braces (keyword) (label)))

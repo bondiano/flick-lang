@@ -21,7 +21,7 @@ let reader_catch_probe =
     before <- ask
     local_outside <-
       local
-        (fun n -> n + 10)
+        (+ 10)
         (catch_error
           (fun problem -> do {
             environment <- ask
@@ -34,7 +34,7 @@ let reader_catch_probe =
           environment <- ask
           pure (problem, environment)
         })
-        (local (fun n -> n + 10) failed)
+        (local (+ 10) failed)
     after <- ask
     pure (before, local_outside, catch_outside, after)
   }
@@ -135,7 +135,7 @@ suite "capability handler ordering" {
 
   test "a catch does not catch its handler's rethrow" {
     action : ExceptT String Identity Float
-    let action = catch_error (fun problem -> throw_error "\{problem}:handler") (throw_error "bad")
+    let action = catch_error (throw_error "\{_}:handler") (throw_error "bad")
     expect (Identity.run (ExceptT.run action)) |> to.equal (Err "bad:handler")
   }
 
@@ -254,8 +254,8 @@ suite "repeated capability selection" {
     let action = do {
       outer <- ask
       inner <- lift inner_ask
-      changed_outer <- local (fun n -> n + 10) ask
-      unchanged_inner <- local (fun n -> n + 10) (lift inner_ask)
+      changed_outer <- local (+ 10) ask
+      unchanged_inner <- local (+ 10) (lift inner_ask)
       pure (outer, inner, changed_outer, unchanged_inner)
     }
     expect (Identity.run (ReaderT.run (ReaderT.run action 5) 20)) |> to.equal (5, 20, 15, 20)

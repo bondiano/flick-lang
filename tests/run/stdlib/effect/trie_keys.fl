@@ -99,7 +99,7 @@ let order () =
   line
     "empty key changed"
     (show (
-      Trie.get "" (Trie.modify "" (fun n -> n * 2) trie),
+      Trie.get "" (Trie.modify "" (* 2) trie),
       Trie.get "" (Trie.insert "" 9 trie),
       Trie.size (Trie.insert "" 9 trie),
       Trie.keys (Trie.filter (fun n _ -> n > 4) trie),
@@ -130,14 +130,14 @@ let changes () =
     "missing"
     (show (
       Trie.entries (Trie.remove "c" trie),
-      Trie.entries (Trie.modify "c" (fun n -> n + 1) trie),
+      Trie.entries (Trie.modify "c" (+ 1) trie),
       Trie.size (Trie.remove "a" (Trie.remove "a" trie)),
     ))
   line
     "removed part"
     (show (Trie.entries (Trie.remove "a" trie), Trie.get "ab" (Trie.remove "a" trie)))
   line "reduce" (Trie.reduce "" (fun acc n key -> acc ++ key ++ show n) trie)
-  line "map" (show (Trie.entries (Trie.map (fun n key -> key ++ show n) trie)))
+  line "map" (show (Trie.entries (Trie.map (_2 ++ show _1) trie)))
   line "filter" (show (Trie.entries (Trie.filter (fun n key -> n > 1 && key != "ab") trie)))
   line
     "filter_map"

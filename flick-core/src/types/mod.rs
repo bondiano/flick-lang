@@ -107,6 +107,7 @@ mod report;
 mod route_template;
 mod rows;
 mod schemas;
+mod sections;
 mod server;
 mod services;
 mod settle;
@@ -119,6 +120,7 @@ mod suspended;
 mod toplevel;
 mod ts_forms;
 mod ty;
+mod type_let;
 mod typing;
 mod ui;
 mod unify;
@@ -128,7 +130,7 @@ pub mod wire;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
-pub use crate::syntax::structure::Thresholds;
+pub use crate::syntax::structure::{ShortFunctions, Thresholds};
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
@@ -177,6 +179,7 @@ pub use question::Question;
 pub use ranges::range_list;
 pub use records::accessor_keys;
 pub use schemas::companion_name;
+pub use sections::{section_arity, section_holes};
 pub(crate) use services::impl_def;
 pub use services::{OpClass, Operation};
 #[cfg(feature = "ide")]

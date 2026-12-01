@@ -308,6 +308,50 @@ export interface SubmitResult {
   readonly outcome: ReplEvalOutcome;
   readonly compiled?: CompiledPhrasePayload | undefined;
   readonly warnings: ReadonlyArray<unknown>;
+  readonly taintedLost?: boolean | undefined;
+}
+
+export interface VmInitResult {
+  readonly ready: true;
+  readonly compilerVersion: string;
+  readonly compilerHash: string;
+  readonly memoryIrHash: string;
+}
+
+export interface SaveReplImageResult {
+  readonly bytes: Uint8Array;
+  readonly compilerVersion: string;
+  readonly compilerHash: string;
+  readonly memoryIrHash: string;
+  readonly moduleCount: number;
+  readonly skippedHostResources: ReadonlyArray<string>;
+}
+
+export interface RestoredPhraseInfo {
+  readonly id: number;
+  readonly module: string;
+  readonly kind: "import" | "declaration" | "let_bang" | "expression" | "handle" | "provide";
+  readonly source: string;
+  readonly letBangBinders: ReadonlyArray<string>;
+}
+
+export interface RestoredLostBindingInfo {
+  readonly name: string;
+  readonly phraseId: number;
+  readonly reason: string;
+}
+
+export interface LoadReplImageResult {
+  readonly loadedModules: ReadonlyArray<string>;
+  readonly restoredValues: number;
+  readonly phrases: ReadonlyArray<RestoredPhraseInfo>;
+  readonly lostBindings: ReadonlyArray<RestoredLostBindingInfo>;
+}
+
+export interface EnterLostLetBangResult {
+  readonly ok: boolean;
+  readonly binders?: ReadonlyArray<string> | undefined;
+  readonly diagnostics?: ReadonlyArray<unknown> | undefined;
 }
 
 // --- VM Worker Protocol (#1028) ---
@@ -369,6 +413,20 @@ export type VmWorkerOperation =
   | { readonly action: "set_fetch_enabled"; readonly enabled: boolean }
   | { readonly action: "save_image" }
   | { readonly action: "load_image"; readonly bytes: Uint8Array }
+  | {
+      readonly action: "enter_lost_let_bang";
+      readonly phraseId: number;
+      readonly source: string;
+      readonly binders?: ReadonlyArray<string> | undefined;
+      readonly reason: string;
+    }
+  | {
+      readonly action: "replay_declaration";
+      readonly phraseId: number;
+      readonly input: string;
+      readonly evaluate: boolean;
+    }
+  | { readonly action: "phrase_source"; readonly phraseId: number }
   | { readonly action: "switch_backend"; readonly backend: ReplBackend };
 
 export type VmWorkerRequest = VmWorkerOperation & { readonly id: number };
