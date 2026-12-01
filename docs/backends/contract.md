@@ -492,8 +492,23 @@ not cover files the build does not own: they are never moved.
 descriptor's id and version before accepting requests. Incompatible backend
 imports are rejected from the compiled component's actual import types.
 Compiled code is retained by digest and engine, with Wasmtime's disk cache
-available for later processes. Every operation creates a fresh store and
-instance; mutable guest state is never cached between operations.
+available for later processes, and linked once per compiled component
+(`BackendPre`). Every operation creates a fresh store and instance from it;
+mutable guest state is never cached between operations.
+
+The CLI reads and loads a component only when a build calls it. Its
+descriptor comes from the descriptor cache by the pinned digest, and its
+answers to `package-files` and to `packages` from
+`<store>/backends/<sha256>/`, keyed by the exact input of the call (the
+project files with their paths and bytes, the dependencies and the options):
+a component answers the same input the same way. A failed call is never
+kept. So a build that hits its cache reads no `component.wasm`, loads no
+compiled code and calls no component; a changed pin or package file is
+another key. The digest and version of a host tool, and the digest of an
+installed runtime package, are kept in `<store>/stamps/` under what `stat`
+says of their files (canonical path, size, modification time and inode) and
+computed again when one of these differs; a file changed in the last two
+seconds is not kept. Steps and launches still hash a tool before they run it.
 
 The host grants only declared, digest-checked `inputs.read` data. Other
 imports, including WASI filesystem, clock, random and process operations,

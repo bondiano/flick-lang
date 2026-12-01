@@ -1,8 +1,8 @@
 {
   "check.corpus": {"budget": 3400, "tolerance": 0.25},
-  "build.mtl.miss": {"budget": 1100, "tolerance": 0.5},
+  "build.mtl.miss": {"budget": 700, "tolerance": 0.5},
   "build.mtl.emit": {"budget": 560, "tolerance": 0.5},
-  "build.mtl.hit": {"budget": 340, "tolerance": 0.5},
+  "build.mtl.hit": {"budget": 60, "tolerance": 0.5},
   "build.scaling.ratio": {"budget": 1.5, "tolerance": 0},
   "lsp.hover.p95": {"budget": 1, "tolerance": 0.5},
   "lsp.hover_after_edit.p95": {"budget": 55, "tolerance": 0.25, "reason": "includes the 15 ms analysis debounce of flick/src/lsp/worker.rs (#573, #446): main measured 64.1 ms with 25 ms on a Xeon 8573C, and 15 ms takes 10 ms off locally (p95 53 -> 43 ms)"},

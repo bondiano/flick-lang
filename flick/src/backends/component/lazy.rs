@@ -1,0 +1,242 @@
+//! A pinned backend component that is read and loaded only when a build
+//! calls it. A build that hits its cache takes the component's descriptor
+//! and its answers about the project's packages from the store, keyed by
+//! the component's digest and the exact input of each call, so it never
+//! reads `component.wasm`: a component answers the same input the same way.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use flick_backend::command::Dependency;
+use flick_backend::host::{Budget, WasmBackend};
+use flick_backend::{
+    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Descriptor, Diagnostic, Inputs,
+    Limits, OptionValue, Packages, ProjectFile, Severity, TargetSupport,
+};
+use flick_core::project::store;
+use sha2::{Digest, Sha256};
+
+use super::super::{foreign, options, runtimes};
+use crate::{component, saved, timings};
+
+/// Where the bytes of a component are, until a call needs them.
+pub(crate) enum Source {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+}
+
+pub(crate) struct Lazy {
+    pin: BackendPin,
+    descriptor: Descriptor,
+    source: Source,
+    loaded: OnceLock<Result<Arc<WasmBackend>, String>>,
+}
+
+impl Lazy {
+    /// The component of `pin` in `source`, described from the store when a
+    /// component of this digest was described before, else loaded now.
+    pub(crate) fn new(pin: BackendPin, source: Source) -> Result<Self, String> {
+        let described = timings::timed("backend descriptor cache", || {
+            options::read_descriptor(&pin.sha256)
+        });
+        let loaded = OnceLock::new();
+        let descriptor = if let Some(descriptor) = described {
+            descriptor
+        } else {
+            let backend = load(&pin, &source).map_err(|why| refusal(&pin, &why))?;
+            let descriptor = backend.describe();
+            options::save_descriptor(&pin.sha256, &descriptor);
+            let _ = loaded.set(Ok(backend));
+            descriptor
+        };
+        Ok(Self {
+            pin,
+            descriptor,
+            source,
+            loaded,
+        })
+    }
+
+    pub(crate) fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
+    }
+
+    /// The loaded component: read, checked against its pin and compiled once.
+    pub(crate) fn wasm(&self) -> Result<&Arc<WasmBackend>, String> {
+        self.loaded
+            .get_or_init(|| load(&self.pin, &self.source))
+            .as_ref()
+            .map_err(|why| refusal(&self.pin, why))
+    }
+
+    fn refused(why: String) -> Vec<Diagnostic> {
+        vec![Diagnostic {
+            code: "P013".into(),
+            severity: Severity::Error,
+            message: why,
+            span: None,
+            notes: vec![],
+        }]
+    }
+}
+
+/// Why the component of `pin` cannot answer, naming it.
+fn refusal(pin: &BackendPin, why: &str) -> String {
+    let id = &pin.identity;
+    format!("backend {}@{}#{}: {why}", id.id, id.version, pin.sha256)
+}
+
+/// The component of `pin` in `source`: read, checked against its pin and
+/// compiled, once a process.
+fn load(pin: &BackendPin, source: &Source) -> Result<Arc<WasmBackend>, String> {
+    if let Some(loaded) = runtimes::find(pin) {
+        return Ok(loaded);
+    }
+    let read;
+    let bytes = match source {
+        Source::Bytes(bytes) => bytes,
+        Source::File(path) => {
+            read = timings::timed("backend component read", || bounded(path))?;
+            &read
+        }
+    };
+    let digest = timings::timed("backend component digest", || flick_backend::sha256(bytes));
+    if digest != pin.sha256 {
+        return Err("backend component digest does not match its project pin".into());
+    }
+    let loaded = timings::timed("backend component init (wasmtime load)", || {
+        WasmBackend::load_with_cancellation(
+            component::engine()?,
+            pin.clone(),
+            bytes,
+            Budget::default(),
+            component::cancellation()?.clone(),
+        )
+    })?;
+    let loaded = Arc::new(loaded);
+    runtimes::loaded(pin, &loaded);
+    Ok(loaded)
+}
+
+/// The bytes of the component at `path`, within the artifact size limit.
+fn bounded(path: &PathBuf) -> Result<Vec<u8>, String> {
+    let limit = Limits::default().artifact_bytes;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| {
+            f.take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| format!("cannot read backend component: {e}"))?;
+    if bytes.len() > limit {
+        return Err("backend component exceeds its file size limit".into());
+    }
+    Ok(bytes)
+}
+
+/// Where the answer of the component of digest `sha256` to the `packages`
+/// call of exactly this input is kept.
+fn answer_path(sha256: &str, input: &[u8]) -> Option<PathBuf> {
+    let key = format!("{:x}", Sha256::digest(input));
+    Some(
+        store::store_dir()?
+            .join("backends")
+            .join(sha256)
+            .join("packages")
+            .join(key),
+    )
+}
+
+impl Backend for Lazy {
+    fn loaded_pin(&self) -> Option<&BackendPin> {
+        Some(&self.pin)
+    }
+
+    fn check_cancelled(&self) -> Result<(), Vec<flick_backend::Diagnostic>> {
+        match self.loaded.get() {
+            Some(Ok(backend)) => backend.check_cancelled(),
+            _ => Ok(()),
+        }
+    }
+
+    fn last_call_timings(&self) -> Option<CallTimings> {
+        self.loaded.get()?.as_ref().ok()?.last_call_timings()
+    }
+
+    fn describe(&self) -> Descriptor {
+        self.descriptor.clone()
+    }
+
+    fn check_target(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<TargetSupport, Vec<Diagnostic>> {
+        let backend = self.wasm().map_err(Self::refused)?;
+        backend.check_target(request, inputs)
+    }
+
+    fn generate(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        let backend = self.wasm().map_err(Self::refused)?;
+        backend.generate(request, inputs)
+    }
+
+    fn package_files(&self) -> Vec<String> {
+        if let Some(patterns) = foreign::cached(&self.pin.sha256) {
+            return patterns;
+        }
+        (self.wasm().ok())
+            .and_then(|backend| foreign::package_patterns(&self.pin, backend))
+            .unwrap_or_default()
+    }
+
+    fn packages(
+        &self,
+        files: &[ProjectFile],
+        dependencies: &[Dependency],
+        options: &[OptionValue],
+    ) -> Packages {
+        let mut input = Vec::new();
+        let path = ciborium::into_writer(&(files, dependencies, options), &mut input)
+            .ok()
+            .and_then(|()| answer_path(&self.pin.sha256, &input));
+        let kept = (path.as_ref())
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| ciborium::from_reader::<Packages, _>(bytes.as_slice()).ok());
+        if let Some(answer) = kept {
+            return answer;
+        }
+        let answer = match self
+            .wasm()
+            .and_then(|b| b.try_packages(files, dependencies, options))
+        {
+            Ok(answer) => answer,
+            Err(why) => {
+                return Packages {
+                    name: None,
+                    version: None,
+                    declared: Vec::new(),
+                    sources: Vec::new(),
+                    runtime: Vec::new(),
+                    inputs: Vec::new(),
+                    diagnostics: Self::refused(why),
+                    needs: Vec::new(),
+                };
+            }
+        };
+        let mut bytes = Vec::new();
+        if let Some(path) = path
+            && ciborium::into_writer(&answer, &mut bytes).is_ok()
+        {
+            // a store that cannot be written only costs the next build a call
+            let _ = saved::write(&path, &bytes);
+        }
+        answer
+    }
+}

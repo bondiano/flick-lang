@@ -15,7 +15,8 @@ use crate::CallTimings;
 pub(super) struct Image {
     sha256: String,
     pub(super) component: Component,
-    linker: Linker<State>,
+    /// The component linked once; each call instantiates it in a fresh store.
+    pre: bindings::BackendPre<State>,
     pub(super) session_linker: Option<Linker<State>>,
 }
 
@@ -54,10 +55,14 @@ impl Image {
         bindings::Backend::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)
             .map_err(|e| e.to_string())?;
         let session_linker = host_session::build_linker(engine, &component)?;
+        let pre = linker
+            .instantiate_pre(&component)
+            .and_then(bindings::BackendPre::new)
+            .map_err(|e| e.to_string())?;
         let image = Arc::new(Self {
             sha256: digest.into(),
             component,
-            linker,
+            pre,
             session_linker,
         });
         let mut images = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,8 +102,7 @@ impl Image {
         store.limiter(|state| &mut state.limits);
         prepare(&mut store, budget.fuel, budget.output).map_err(|e| why(&e))?;
         let _active = cancellation.enter(&mut store)?;
-        let instance = bindings::Backend::instantiate(&mut store, &self.component, &self.linker)
-            .map_err(|e| why(&e))?;
+        let instance = self.pre.instantiate(&mut store).map_err(|e| why(&e))?;
         timed.instantiate = started.elapsed();
         let called = Instant::now();
         let result = call(&instance, &mut store);
