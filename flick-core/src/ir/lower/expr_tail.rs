@@ -192,6 +192,18 @@ impl Lower<'_> {
         } else {
             rhs
         });
+        self.binary_of(key, op, lhs, rhs, span)
+    }
+
+    /// The operator `op` the checker typed at `key` on lowered operands.
+    pub(super) fn binary_of(
+        &mut self,
+        key: Range,
+        op: Option<K>,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+        span: Span,
+    ) -> Expr {
         if let (Some(kind @ (K::EqEq | K::NotEq)), Some(&identity)) =
             (op, self.typing.identity_eq.get(&key))
         {

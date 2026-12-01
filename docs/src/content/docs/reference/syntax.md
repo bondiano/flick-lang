@@ -777,8 +777,10 @@ sections (`FLICK-S024`). A `fun`, a `let`, `task`, `lazy`, `scope`, `provide`
 and a plugin block are barriers: a hole inside them needs its own
 parentheses. Parenthesizing a direct application hole keeps its owner:
 `(f _)` is `f _`. A `_` outside both is `FLICK-S018`, a placeholder outside a
-section `FLICK-S022`. Sections parse and format; the checker types them from
-#1387 on. Hover on `_` shows its inferred parameter type, and rename refuses
+section `FLICK-S022`. A section is checked, evaluated and lowered as the
+`fun` it stands for: `(_2 - _1)` is `fun a b -> b - a`, `(+ 10)` is
+`fun x -> x + 10`, a repeated placeholder is one parameter, and making a
+section runs nothing. Hover on `_` shows its inferred parameter type, and rename refuses
 `_`.
 
 ```flick

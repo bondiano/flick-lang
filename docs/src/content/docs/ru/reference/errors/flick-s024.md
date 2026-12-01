@@ -1,6 +1,6 @@
 ---
 title: "FLICK-S024"
-source_hash: "2e5acb6b84a94d4b"
+source_hash: "3f5ac384ca35631f"
 ---
 
 Скобки или кортеж, в выражении которых есть `_` или нумерованные
@@ -26,11 +26,11 @@ sum : Int -> Int -> Int
 let sum = (_ + _)
 ```
 
-Пронумеруйте параметры, `(_1 + _2)`, или назовите их:
+Пронумеруйте параметры:
 
 ```flick
 module App.Example exposing (sum)
 
 sum : Int -> Int -> Int
-let sum a b = a + b
+let sum = (_1 + _2)
 ```

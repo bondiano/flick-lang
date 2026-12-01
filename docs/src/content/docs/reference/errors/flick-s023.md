@@ -20,11 +20,11 @@ scaled : List Int -> List Int
 let scaled xs = List.map (* 10 + 2) xs
 ```
 
-Parenthesize the operand, or write a `fun`:
+Parenthesize the operand:
 
 ```flick
 module App.Example exposing (scaled)
 
 scaled : List Int -> List Int
-let scaled xs = List.map (fun x -> x * (10 + 2)) xs
+let scaled xs = List.map (* (10 + 2)) xs
 ```

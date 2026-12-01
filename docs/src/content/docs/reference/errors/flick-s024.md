@@ -25,11 +25,11 @@ sum : Int -> Int -> Int
 let sum = (_ + _)
 ```
 
-Number the parameters, `(_1 + _2)`, or name them:
+Number the parameters:
 
 ```flick
 module App.Example exposing (sum)
 
 sum : Int -> Int -> Int
-let sum a b = a + b
+let sum = (_1 + _2)
 ```

@@ -1,6 +1,6 @@
 ---
 title: "FLICK-S023"
-source_hash: "1444b26b10403aa8"
+source_hash: "6a07becb675e7812"
 ---
 
 Секция оператора задаёт один операнд бинарного оператора, а второй
@@ -21,11 +21,11 @@ scaled : List Int -> List Int
 let scaled xs = List.map (* 10 + 2) xs
 ```
 
-Возьмите операнд в скобки или запишите `fun`:
+Возьмите операнд в скобки:
 
 ```flick
 module App.Example exposing (scaled)
 
 scaled : List Int -> List Int
-let scaled xs = List.map (fun x -> x * (10 + 2)) xs
+let scaled xs = List.map (* (10 + 2)) xs
 ```

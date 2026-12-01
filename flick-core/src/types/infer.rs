@@ -19,7 +19,10 @@ use crate::types::lang::Lang;
 
 /// The body of a function the checker types, given the type of its first
 /// parameter and the result its stages leave, if known; called once.
-pub type Body<'b, 'c> = dyn FnMut(&mut Checker<'c>, Option<&Type>, Option<Type>) -> Type + 'b;
+/// The parameter type and arrow effects of each stage of a function.
+pub type Stages = [(Type, Option<Box<super::ty::Effects>>)];
+
+pub type Body<'b, 'c> = dyn FnMut(&mut Checker<'c>, &Stages, Option<Type>) -> Type + 'b;
 
 /// What [`Checker::function_typed`] keeps across the call of a body.
 struct OpenFunction {
@@ -82,6 +85,12 @@ impl<'c> Checker<'c> {
             }
             (K::AppExpr, _) if super::holes::has_hole(node) => {
                 self.apply_hole(node, Some(expected));
+            }
+            (K::SectionExpr, _) => {
+                self.section(node, Some(expected));
+            }
+            (K::OperatorSection, _) => {
+                self.operator_section(node, Some(expected));
             }
             (K::BinExpr, _) if super::pipes::composes(node) => {
                 self.compose(node, Some(expected));
@@ -194,7 +203,13 @@ impl<'c> Checker<'c> {
     }
 
     /// A tuple literal against a tuple type of its length.
-    fn check_tuple(&mut self, node: &Node, children: &[&Node], items: &[Type], expected: &Type) {
+    pub(super) fn check_tuple(
+        &mut self,
+        node: &Node,
+        children: &[&Node],
+        items: &[Type],
+        expected: &Type,
+    ) {
         let captures = self.whnf_captured(expected).1;
         let mut held = Vec::new();
         for (child, item) in children.iter().zip(items) {
@@ -402,16 +417,12 @@ impl<'c> Checker<'c> {
                 let arguments = super::children::arguments(&children[1..]);
                 self.apply(children[0], &arguments)
             }
-            K::HoleExpr => self.hole_expr(node),
+            K::HoleExpr | K::PlaceholderExpr => self.hole_expr(node),
             K::BinExpr => self.binary(node, &children),
             K::PrefixExpr => self.prefix(node, &children),
             K::TodoExpr => self.todo(node),
-            // shortcut: operator sections parse but are not typed until #1387
-            K::OperatorSection | K::SectionExpr => {
-                let message = "sections are not checked yet: write a `fun`";
-                self.error(codes::S002, self.span(node), message);
-                Type::Error
-            }
+            K::SectionExpr => self.section(node, None),
+            K::OperatorSection => self.operator_section(node, None),
             K::RecordExpr => self.record(node, None),
             K::FunExpr => self.lambda(node, None),
             K::Block => self.block(node, None),
@@ -600,11 +611,11 @@ impl<'c> Checker<'c> {
     ) -> Type {
         let mut body = Some(body);
         let mut once =
-            |c: &mut Self, _: Option<&Type>, rest| body.take().map_or(Type::Error, |b| b(c, rest));
+            |c: &mut Self, _: &Stages, rest| body.take().map_or(Type::Error, |b| b(c, rest));
         self.function_typed(params, &mut once, expected, node)
     }
 
-    /// [`Self::function_with`] whose body also gets the type of the first
+    /// [`Self::function_with`] whose body also gets the type of each
     /// parameter, which it may read without binding a name. The body is
     /// called once; taken as a `dyn`, this is one function for every
     /// caller, not a copy for each.
@@ -619,7 +630,7 @@ impl<'c> Checker<'c> {
         // stays on this frame, so each level of nesting costs little stack
         let mut open = self.open_function(params, expected, node);
         let rest = open.rest.take();
-        let result = body(self, open.stages.first().map(|(ty, _)| ty), rest);
+        let result = body(self, &open.stages, rest);
         self.close_function(open, result, node)
     }
 

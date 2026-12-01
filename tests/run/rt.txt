@@ -45,6 +45,7 @@ codegen/default_signatures
 codegen/defaults
 codegen/defect
 codegen/derive_default
+codegen/sections
 codegen/value_defaults
 codegen/do_notation
 codegen/effect_abi

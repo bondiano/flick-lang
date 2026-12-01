@@ -4,16 +4,14 @@ use std::ptr;
 
 use super::{DocSection, ExportMatch, ResolvedSymbol, Session};
 use crate::diagnostics::suggest::closest;
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{Diagnostic, codes};
 use crate::doc;
 use crate::iface::Interface;
 use crate::repl::doc_render::render_doc_markdown;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::value::PrintOptions;
 use crate::source::{FileId, Span};
-use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::lexer::lex;
 use crate::syntax::parse;
 use crate::types::{
     Form, Instance, Type, TypeDef, builtin_sources, builtins, implicit_package_of, show_type,
@@ -342,106 +340,4 @@ pub(super) fn format_constraints(constraints: &[Type]) -> String {
 pub(super) fn format_instance_head(inst: &Instance) -> String {
     let ctx = format_constraints(&inst.context);
     format!("{ctx}{}", inst.name)
-}
-
-/// Desugars Haskell/ML-style operator sections (`(+)`, `(+ 1)`, `(1 +)`, `(==)`,
-/// `(++)`, etc.) for `:t` when `trimmed` is parenthesized and is either a bare
-/// operator or fails to parse as an ordinary Flick expression.
-pub(super) fn desugar_operator_section(trimmed: &str, file: FileId) -> Option<String> {
-    let inner = strip_outer_parens(trimmed)?;
-    let (raw, lex_diags) = lex(inner, file);
-    if lex_diags.iter().any(|d| d.severity == Severity::Error) {
-        return None;
-    }
-    let tokens: Vec<_> = raw
-        .iter()
-        .filter(|t| !t.kind.is_trivia() && t.kind != K::Eof)
-        .collect();
-    if tokens.is_empty() {
-        return None;
-    }
-
-    // Bare operator: `(+)`, `(==)`, `(++)`, `(<)`, ...
-    if tokens.len() == 1 && tokens[0].kind.is_binary_op() {
-        let op = &inner[tokens[0].start as usize..tokens[0].end as usize];
-        return Some(format!(
-            "fun __repl_lhs __repl_rhs -> __repl_lhs {op} __repl_rhs"
-        ));
-    }
-
-    // Only an operator section, which the checker does not type yet, is
-    // rewritten: `(-1)` and `(1 + 2)` stay untouched.
-    let probe = format!("let __probe = {trimmed}\n");
-    let parsed_probe = parse(&probe, file);
-    let section = parsed_probe
-        .tree
-        .nodes()
-        .flat_map(Node::nodes)
-        .flat_map(Node::nodes)
-        .any(|e| e.kind == K::OperatorSection);
-    if !section
-        && !parsed_probe
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-    {
-        return None;
-    }
-
-    // Right section: `(<op> <rhs>)`, e.g. `(+ 1)`, `(== 0)`, `(++ "!")`.
-    if tokens[0].kind.is_binary_op() {
-        let op = &inner[tokens[0].start as usize..tokens[0].end as usize];
-        let rhs = inner[tokens[0].end as usize..].trim();
-        if !rhs.is_empty() {
-            return Some(format!("fun __repl_lhs -> __repl_lhs {op} ({rhs})"));
-        }
-    }
-
-    // Left section: `(<lhs> <op>)`, e.g. `(1 +)`, `("a" ++)`.
-    if let Some(last) = tokens.last()
-        && last.kind.is_binary_op()
-    {
-        let op = &inner[last.start as usize..last.end as usize];
-        let lhs = inner[..last.start as usize].trim();
-        if !lhs.is_empty() {
-            return Some(format!("fun __repl_rhs -> ({lhs}) {op} __repl_rhs"));
-        }
-    }
-
-    None
-}
-
-/// Strips one balanced pair of enclosing parentheses `( ... )` if the opening
-/// `(` at byte 0 matches the closing `)` at the final byte.
-fn strip_outer_parens(text: &str) -> Option<&str> {
-    if !text.starts_with('(') || !text.ends_with(')') {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (idx, ch) in text.char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (idx + 1 == text.len()).then(|| text[1..text.len() - 1].trim());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
