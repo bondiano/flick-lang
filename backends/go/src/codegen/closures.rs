@@ -217,7 +217,21 @@ impl<'a> Gen<'a> {
                 Pat::Wild | Pat::Lit(Lit::Unit) => "_",
                 pat => {
                     let t = self.temp();
-                    self.destructure(pat, self.a.text(t), types.param(i).cloned());
+                    let sub_ty = types.param(i).cloned();
+                    if sub_ty.is_none()
+                        && self.specialized
+                        && let Some(gt) = self.go_type_of(p.ty.as_deref())
+                    {
+                        self.register_go_type(&gt);
+                        let u = self.temp();
+                        let go_ty = self.go_type_name(Some(&gt));
+                        let unboxed = gt.unbox_doc(self.a, self.a.text(t));
+                        self.emit(docvec![self.a, "var ", u, " ", go_ty, " = ", unboxed]);
+                        self.emit_guard(u);
+                        self.destructure_with_types(pat, self.a.text(u), Some(gt), &p.binder_types);
+                    } else {
+                        self.destructure_with_types(pat, self.a.text(t), sub_ty, &p.binder_types);
+                    }
                     t
                 }
             };

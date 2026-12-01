@@ -451,6 +451,12 @@ impl<'a> Gen<'a> {
         {
             return self.compare_tuple(op, lhs, rhs, &shape);
         }
+        if self.specialized
+            && matches!(op, BinOp::Eq | BinOp::NotEq)
+            && let Some(typed) = self.try_specialized_list_eq(op, lhs, rhs)
+        {
+            return typed;
+        }
         if op == BinOp::Concat
             && self.predict_go_type(lhs, &[]) == Some(GoType::Scalar(Native::String))
             && self.predict_go_type(rhs, &[]) == Some(GoType::Scalar(Native::String))

@@ -290,7 +290,19 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let prev = self.go_types.get(*name).cloned();
-            self.bind_typed(name, path.into(), place_ty);
+            let (bound_doc, bound_ty) = if self.specialized && place_ty.is_none() {
+                if let Some((_, bty)) = w.arms[arm].binder_types.iter().find(|(n, _)| n == name)
+                    && let Some(gt @ GoType::Record(_)) = self.go_type_of(Some(bty))
+                {
+                    self.register_go_type(&gt);
+                    (gt.unbox_doc(a, path), Some(gt))
+                } else {
+                    (path, None)
+                }
+            } else {
+                (path, place_ty)
+            };
+            self.bind_typed(name, bound_doc.into(), bound_ty);
             saved.push(((*name).to_owned(), prev));
         }
         saved

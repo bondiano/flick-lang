@@ -86,6 +86,16 @@ fn head_global(head: &Expr) -> Option<(&str, &str, usize)> {
 }
 
 impl GoInlineCost<'_> {
+    pub(super) fn crosses_erased_at_site(&self, call: &Expr, scope: &CostScope<'_>) -> bool {
+        let natural = GoType::of(self.lang, &self.decls, call.ty.as_deref());
+        let root_want = match scope.result_context {
+            ResultContext::Erased => CostWant::Exact(None),
+            ResultContext::Natural => CostWant::Exact(natural.as_ref()),
+        };
+        let mut env = TypeEnv::new(self, scope.locals);
+        self.call_crosses_erased_boundary(call, root_want, &mut env)
+    }
+
     pub(super) fn compute_savings(
         &self,
         call: &Expr,

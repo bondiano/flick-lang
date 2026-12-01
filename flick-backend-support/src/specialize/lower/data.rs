@@ -4,12 +4,8 @@
 use flick_ir::{BinOp, Expr, ExprKind, Handler, IrType, Span, TypeRef};
 
 use super::super::SpecializeError;
-use super::super::ir::{
-    SpecArm, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm, SpecParam, SpecPat,
-};
-use super::super::type_util::{
-    contains_exists_or_module, contains_open_record, is_concrete_layout_type,
-};
+use super::super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm};
+use super::super::type_util::{contains_exists_or_module, contains_open_record};
 use super::super::types::ValueRep;
 use super::{LowerCtx, LowerMode, coerce};
 
@@ -168,7 +164,7 @@ impl LowerCtx<'_, '_> {
         if self.mode == LowerMode::Specialized
             && !matches!(lowered_rec.rep, ValueRep::Boxed)
             && let Some(rec_ty) = &lowered_rec.ty
-            && let Some((index, offset, size)) = self.spec.record_field_offset(rec_ty, label)?
+            && let Some((index, offset, size)) = self.spec.record_field_offset(rec_ty, label)
         {
             return Ok(SpecExpr {
                 kind: SpecExprKind::FieldOffset {
@@ -218,7 +214,7 @@ impl LowerCtx<'_, '_> {
             let mut offset_fields = Vec::with_capacity(fields.len());
             let mut all_resolved = true;
             for (label, val) in fields {
-                if let Some((index, offset, _)) = self.spec.record_field_offset(rec_ty, label)? {
+                if let Some((index, offset, _)) = self.spec.record_field_offset(rec_ty, label) {
                     let fty = self.subst_opt(val.ty.as_ref());
                     let frep = self.rep_for_ty(fty.as_ref());
                     let lowered_val = self.lower_as(val, &frep)?;
@@ -260,33 +256,58 @@ impl LowerCtx<'_, '_> {
         Ok(coerce(updated, &out_rep, span))
     }
 
-    pub(super) fn lower_binary(
-        &mut self,
-        op: BinOp,
-        lhs: &Expr,
-        rhs: &Expr,
-        span: Span,
-        ty: Option<TypeRef>,
-    ) -> Result<SpecExpr, SpecializeError> {
-        let out_rep = self.rep_for_ty(ty.as_ref());
-        let (lhs, rhs) = if self.mode == LowerMode::Fallback {
-            (
-                self.lower_as(lhs, &ValueRep::Boxed)?,
-                self.lower_as(rhs, &ValueRep::Boxed)?,
-            )
-        } else {
-            let l_ty = self.subst_opt(lhs.ty.as_ref());
-            let r_ty = self.subst_opt(rhs.ty.as_ref());
-            let l_rep = self.rep_for_ty(l_ty.as_ref());
-            let r_rep = self.rep_for_ty(r_ty.as_ref());
-            (self.lower_as(lhs, &l_rep)?, self.lower_as(rhs, &r_rep)?)
-        };
-        Ok(SpecExpr {
-            kind: SpecExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
-            span,
-            ty,
-            rep: out_rep,
-        })
+    pub(super) fn lower_binary_chain(&mut self, root: &Expr) -> Result<SpecExpr, SpecializeError> {
+        struct BinFrame<'e> {
+            op: BinOp,
+            lhs_span: Span,
+            l_rep: ValueRep,
+            rhs: &'e Expr,
+            r_rep: ValueRep,
+            span: Span,
+            ty: Option<TypeRef>,
+            out_rep: ValueRep,
+        }
+
+        let mut spine = Vec::new();
+        let mut cur = root;
+        while let ExprKind::Binary(op, lhs, rhs) = &cur.kind {
+            let ty = self.subst_opt(cur.ty.as_ref());
+            let out_rep = self.rep_for_ty(ty.as_ref());
+            let (l_rep, r_rep) = if self.mode == LowerMode::Fallback {
+                (ValueRep::Boxed, ValueRep::Boxed)
+            } else {
+                let l_ty = self.subst_opt(lhs.ty.as_ref());
+                let r_ty = self.subst_opt(rhs.ty.as_ref());
+                (
+                    self.rep_for_ty(l_ty.as_ref()),
+                    self.rep_for_ty(r_ty.as_ref()),
+                )
+            };
+            spine.push(BinFrame {
+                op: *op,
+                lhs_span: lhs.span,
+                l_rep,
+                rhs,
+                r_rep,
+                span: cur.span,
+                ty,
+                out_rep,
+            });
+            cur = lhs;
+        }
+
+        let mut acc = self.lower_expr(cur)?;
+        for frame in spine.into_iter().rev() {
+            let lhs = coerce(acc, &frame.l_rep, frame.lhs_span);
+            let rhs = self.lower_as(frame.rhs, &frame.r_rep)?;
+            acc = SpecExpr {
+                kind: SpecExprKind::Binary(frame.op, Box::new(lhs), Box::new(rhs)),
+                span: frame.span,
+                ty: frame.ty,
+                rep: frame.out_rep,
+            };
+        }
+        Ok(acc)
     }
 
     pub(super) fn lower_handle(
@@ -448,57 +469,5 @@ impl LowerCtx<'_, '_> {
             ty,
             rep,
         })
-    }
-
-    /// Adapts a lowered expression (value or concrete function) to the uniform
-    /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
-    fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {
-        if matches!(expr.rep, ValueRep::Boxed) {
-            return expr;
-        }
-        let Some(ty) = expr.ty.clone() else {
-            return coerce(expr, &ValueRep::Boxed, span);
-        };
-        let (params, ret) = ty.fun_stages();
-        if params.is_empty() {
-            return coerce(expr, &ValueRep::Boxed, span);
-        }
-        let mut spec_params = Vec::with_capacity(params.len());
-        let mut call = expr;
-        for (i, (pty, stage)) in params.into_iter().enumerate() {
-            let pname = format!("$box_arg_{i}");
-            spec_params.push(SpecParam {
-                pat: SpecPat::Bind(pname.clone()),
-                stage,
-                rep: ValueRep::Boxed,
-                binder_reps: vec![(pname.clone(), ValueRep::Boxed)],
-            });
-            let arg_local = SpecExpr::boxed(SpecExprKind::Local(pname), span, None);
-            let arg_unboxed = if is_concrete_layout_type(pty, &self.spec.index) {
-                let _ = self.spec.ensure_layout(pty);
-                coerce(arg_local, &ValueRep::Unboxed(pty.clone()), span)
-            } else {
-                arg_local
-            };
-            call = SpecExpr::unboxed(
-                SpecExprKind::App {
-                    func: Box::new(call),
-                    arg: Box::new(arg_unboxed),
-                    stage,
-                    arg_first: false,
-                },
-                span,
-                Some(TypeRef::new(ret.clone())),
-            );
-        }
-        let boxed_ret = coerce(call, &ValueRep::Boxed, span);
-        SpecExpr::boxed(
-            SpecExprKind::Lambda {
-                params: spec_params,
-                body: Box::new(boxed_ret),
-            },
-            span,
-            None,
-        )
     }
 }

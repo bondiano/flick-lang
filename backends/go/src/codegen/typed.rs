@@ -116,6 +116,11 @@ impl<'a> Gen<'a> {
                         code: r.none_code(a),
                         ty: Some(GoType::Opt(r)),
                     }
+                } else if self.specialized {
+                    Typed {
+                        code: self.code("flickrt.None"),
+                        ty: None,
+                    }
                 } else {
                     Typed {
                         code: a.text(self.once("flickrt.Nullary(\"None\")")).into(),
@@ -133,8 +138,13 @@ impl<'a> Gen<'a> {
                     }
                 } else {
                     let payload = self.expr(arg);
+                    let code = if self.specialized {
+                        call(a, "flickrt.Some", [payload.doc])
+                    } else {
+                        call(a, "flickrt.NewData", [a.text("\"Some\""), payload.doc])
+                    };
                     Typed {
-                        code: call(a, "flickrt.NewData", [a.text("\"Some\""), payload.doc]).into(),
+                        code: code.into(),
                         ty: None,
                     }
                 })

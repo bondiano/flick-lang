@@ -11,8 +11,8 @@ use super::{Artifact, Settings, builtin_modules, optimized_with_cost, specifier}
 use crate::codegen::Known;
 pub use crate::codegen::go::go_mod;
 use crate::codegen::go::{
-    self, Bindings, GO_SUM, Input, PACKAGES, Package, Unsupported, go_mod_with_deps,
-    reachable_runtime,
+    self, Bindings, GO_SUM, Input, Output, PACKAGES, Package, Unsupported, go_mod_with_deps,
+    reachable_runtime, specialize,
 };
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::ir::{self, ItemKind};
@@ -46,7 +46,6 @@ pub fn executable(name: &str) -> String {
 /// The Go modules of the app's entries, or with `suites` the one Go module
 /// `test` that runs their tests, and what could not be compiled; `read`
 /// gives the text of a Go file beside a foreign JS module, if any.
-#[allow(clippy::too_many_lines)]
 pub fn emit(
     compilation: &Compilation,
     sources: &SourceMap,
@@ -55,7 +54,33 @@ pub fn emit(
     test: bool,
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Vec<Artifact>, Vec<Diagnostic>) {
+    let (out, diagnostics, _) = emit_with_specialize(
+        compilation,
+        sources,
+        settings,
+        (suites, test),
+        &specialize::SpecializeConfig::default(),
+        read,
+    );
+    (out, diagnostics)
+}
+
+/// Emits Go artifacts using `spec_config` in release builds and returns the
+/// per-entry [`specialize::GoSpecializeReport`]s recorded during specialization.
+pub fn emit_with_specialize(
+    compilation: &Compilation,
+    sources: &SourceMap,
+    settings: &Settings,
+    (suites, test): (&[String], bool),
+    spec_config: &specialize::SpecializeConfig,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> (
+    Vec<Artifact>,
+    Vec<Diagnostic>,
+    Vec<specialize::GoSpecializeReport>,
+) {
     let mut diagnostics = Vec::new();
+    let mut reports = Vec::new();
     let tests = [(TEST.to_owned(), String::new())];
     let programs = if !test && suites.is_empty() {
         settings.entries
@@ -68,7 +93,7 @@ pub fn emit(
             Severity::Error,
             "the go target builds an app: there is no entry whose `main` it runs",
         ));
-        return (Vec::new(), diagnostics);
+        return (Vec::new(), diagnostics, reports);
     }
     let modules = &compilation.modules;
     let lang = ir::lang_items();
@@ -83,9 +108,6 @@ pub fn emit(
             &|module, foreign, prim| go_bindings.allows_primitive(module, foreign, prim),
         )
     });
-    // shortcut: the built-in modules as the default environment selects their
-    // `@native` clauses, which today bind the same on go; select them for the
-    // environment (`BuiltinModules::module_for`) once one binds go alone
     let builtins: Vec<&ir::Module> = builtin_modules()
         .iter()
         .filter(|m| is_builtin(&m.name))
@@ -112,33 +134,116 @@ pub fn emit(
     for (name, entry) in programs {
         let dir = module_dir(name);
         let module_path = settings.out_dir.join(&dir);
-        // a path relative to the Go module, as a source map's: no build path ships
         let paths: BTreeMap<String, String> = (modules.iter())
             .map(|c| (c.name.clone(), specifier(&module_path, &normalize(&c.path))))
             .collect();
+        let Some(output) = compile_go_entry(
+            (&own, &builtins, &lang, &known),
+            (entry, suites, test, settings.release),
+            &EntrySources {
+                paths: &paths,
+                lines: &lines,
+                source_texts: &source_texts,
+                foreign: &foreign,
+            },
+            spec_config,
+            (&mut diagnostics, &mut reports),
+        ) else {
+            continue;
+        };
+        push_entry_artifacts(compilation, &dir, output, &mut out);
+    }
+    (out, diagnostics, reports)
+}
+
+struct EntrySources<'a> {
+    paths: &'a BTreeMap<String, String>,
+    lines: &'a [&'a [u32]],
+    source_texts: &'a [&'a str],
+    foreign: &'a BTreeMap<(String, String), (String, String)>,
+}
+
+fn compile_go_entry(
+    (own, builtins, lang, known): (&[&ir::Module], &[&ir::Module], &[ir::LangItem], &Known<'_>),
+    (entry, suites, test, release): (&str, &[String], bool, bool),
+    src: &EntrySources<'_>,
+    spec_config: &specialize::SpecializeConfig,
+    (diagnostics, reports): (
+        &mut Vec<Diagnostic>,
+        &mut Vec<specialize::GoSpecializeReport>,
+    ),
+) -> Option<Output> {
+    if !release {
         let output = go::go(&Input {
-            own: &own,
-            builtins: &builtins,
+            own,
+            builtins,
             entry,
             suites,
             test,
-            paths: &paths,
-            lines: &lines,
-            sources: &source_texts,
-            foreign: &foreign,
+            paths: src.paths,
+            lines: src.lines,
+            sources: src.source_texts,
+            foreign: src.foreign,
             bindings: bindings(),
-            lang: &known,
+            lang: known,
         });
-        diagnostics.extend(output.diagnostics.into_iter().map(unsupported));
-        let go_deps: BTreeMap<String, String> = compilation
-            .target_dependencies
-            .iter()
-            .filter(|d| d.target == "go")
-            .map(|d| (d.name.clone(), d.version.clone()))
-            .collect();
-        append_program_artifacts(&dir, output.files, &output.packages, &go_deps, &mut out);
+        diagnostics.extend(output.diagnostics.iter().cloned().map(unsupported));
+        return Some(output);
     }
-    (out, diagnostics)
+    let roots = specialize::entry_roots(entry, suites, test);
+    let spec = match specialize::specialize_program(own, builtins, lang, &roots, spec_config) {
+        Ok(s) => s,
+        Err(u) => {
+            diagnostics.push(unsupported(u));
+            return None;
+        }
+    };
+    let spec_own: Vec<&ir::Module>;
+    let spec_builtins: Vec<&ir::Module>;
+    let (emit_own, emit_builtins) = match &spec {
+        Some(s) => {
+            spec_own = s.own.iter().collect();
+            spec_builtins = s.builtins.iter().collect();
+            (&spec_own[..], &spec_builtins[..])
+        }
+        None => (own, builtins),
+    };
+    let output = go::go_release(&Input {
+        own: emit_own,
+        builtins: emit_builtins,
+        entry,
+        suites,
+        test,
+        paths: src.paths,
+        lines: src.lines,
+        sources: src.source_texts,
+        foreign: src.foreign,
+        bindings: bindings(),
+        lang: known,
+    });
+    diagnostics.extend(output.diagnostics.iter().cloned().map(unsupported));
+    if let Some(s) = spec {
+        match specialize::finish_report(&output.files, s.stats, spec_config, own, &roots) {
+            Ok(report) => reports.push(report),
+            Err(u) => diagnostics.push(unsupported(u)),
+        }
+    }
+    Some(output)
+}
+
+fn push_entry_artifacts(
+    compilation: &Compilation,
+    dir: &str,
+    output: Output,
+    out: &mut Vec<Artifact>,
+) {
+    let go_deps: BTreeMap<String, String> = compilation
+        .target_dependencies
+        .iter()
+        .filter(|d| d.target == "go")
+        .map(|d| (d.name.clone(), d.version.clone()))
+        .collect();
+    append_program_artifacts(dir, output.files, &output.packages, &go_deps, out);
 }
 
 fn append_program_artifacts(

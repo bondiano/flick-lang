@@ -23,7 +23,7 @@ impl Guest for Component {
         Go.check_target(&request, &mut Imports)
     }
     fn generate(request: BuildRequest) -> Result<BuildResult, Vec<Diagnostic>> {
-        Go.generate(&request, &mut Imports)
+        Go::generate_owned(request, &mut Imports)
     }
     fn package_files() -> Vec<String> {
         Go.package_files()

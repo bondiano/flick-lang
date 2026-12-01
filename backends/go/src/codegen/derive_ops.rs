@@ -79,7 +79,7 @@ impl TypedMethod {
     }
 }
 
-fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
+pub(super) fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
     match gt {
         GoType::Ordering => Some(TypedTarget::Ordering),
         GoType::Opt(r) if !r.contains_value() => Some(TypedTarget::Opt(r.clone())),
@@ -90,7 +90,7 @@ fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
     }
 }
 
-fn matches_target(
+pub(super) fn matches_target(
     dict: &Dict,
     class: Lang,
     target: &TypedTarget,
@@ -104,6 +104,39 @@ fn matches_target(
         TypedTarget::Adt(s) => dict_matches_adt(dict, class, s, lang, derived),
         TypedTarget::Tuple(t) => dict_matches_tuple(dict, class, t, lang, derived),
     }
+}
+
+/// Whether a saturated `eq`, `compare`, or `hash` method call on `dict` at
+/// concrete `call_ty` lowers directly through `TypedMethod` without a runtime
+/// dictionary or specialized wrapper call.
+pub(crate) fn is_native_derived_eq_ord_hash(
+    dict: &Dict,
+    method: &str,
+    call_ty: Option<&IrType>,
+    lang: &flick_backend_support::Known<'_>,
+    decls: &super::go_type::TypeDecls<'_>,
+    derived: &DerivedInstances,
+) -> bool {
+    let class = match method {
+        "eq" => Lang::Eq,
+        "compare" => Lang::Ord,
+        "hash" => Lang::Hash,
+        _ => return false,
+    };
+    let Some(ty) = call_ty else {
+        return false;
+    };
+    let (params, _) = ty.fun_stages();
+    let Some((first_param, _)) = params.first() else {
+        return false;
+    };
+    let Some(gt) = GoType::of(lang, decls, Some(first_param)) else {
+        return false;
+    };
+    let Some(target) = target_of_go_type(&gt) else {
+        return false;
+    };
+    matches_target(dict, class, &target, lang, derived)
 }
 
 impl<'a> Gen<'a> {
@@ -188,7 +221,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn target_cmp_doc(
+    pub(super) fn target_cmp_doc(
         &mut self,
         target: &TypedTarget,
         lhs: Document<'a>,

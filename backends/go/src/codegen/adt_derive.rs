@@ -17,7 +17,7 @@ use super::record::{RecordShape, RecordSlot};
 use super::tuple::{TupleShape, TupleSlot, prelude_mod};
 
 /// Recorded metadata for a compiler-derived `Eq`/`Ord`/`Hash`/`Show` instance.
-pub(super) struct DerivedEntry {
+pub(crate) struct DerivedEntry {
     pub(super) class: Lang,
     pub(super) context: Vec<String>,
     pub(super) field_dicts: Vec<Dict>,
@@ -27,9 +27,9 @@ pub(super) struct DerivedEntry {
 
 /// All derived `Eq`/`Ord`/`Hash`/`Show` instances across the program, keyed by
 /// `(module, instance_name)`.
-pub(super) type DerivedInstances = HashMap<(String, String), DerivedEntry>;
+pub(crate) type DerivedInstances = HashMap<(String, String), DerivedEntry>;
 
-pub(super) fn derived_instances(modules: &[&Module], lang: &Known) -> DerivedInstances {
+pub(crate) fn derived_instances(modules: &[&Module], lang: &Known) -> DerivedInstances {
     let mut out = DerivedInstances::new();
     for m in modules {
         for item in &m.items {

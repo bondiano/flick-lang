@@ -39,7 +39,10 @@ pub(crate) struct TypeCatalog<'p> {
 }
 
 impl<'p> TypeCatalog<'p> {
-    pub(crate) fn new(modules: &'p [Module], lang: &'p [LangItem]) -> TypeCatalog<'p> {
+    pub(crate) fn new(
+        modules: impl IntoIterator<Item = &'p Module>,
+        lang: &'p [LangItem],
+    ) -> TypeCatalog<'p> {
         let mut decls = BTreeMap::new();
         for module in modules {
             for decl in &module.types {

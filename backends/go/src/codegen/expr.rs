@@ -199,9 +199,15 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            ExprKind::Local(name) => Typed {
-                code: self.code(&names::local(name)),
-                ty: self.go_types.get(name).cloned(),
+            ExprKind::Local(name) => match want {
+                Want::Value if self.raw_origins.contains_key(name) => Typed {
+                    code: self.code(self.raw_origins[name]),
+                    ty: None,
+                },
+                _ => Typed {
+                    code: self.code(&names::local(name)),
+                    ty: self.go_types.get(name).cloned(),
+                },
             },
             // not atomic: an operand after it that assigns it is ordered after the read
             ExprKind::Var(name) => Typed {
@@ -252,7 +258,14 @@ impl<'a> Gen<'a> {
             }
             ExprKind::Global { module, name, .. } => self.global_value(module, name, Vec::new()),
             ExprKind::Method { dict, name, .. } => self.method(dict, name),
-            ExprKind::Dicts(inner, dicts) => self.given(inner, dicts),
+            ExprKind::Dicts(inner, dicts) => {
+                if self.specialized
+                    && let Some(direct) = self.try_direct_eq_hash(e, inner, dicts)
+                {
+                    return direct;
+                }
+                self.given(inner, dicts)
+            }
             ExprKind::Abstract(shown, inner) => self.abstraction(shown, inner),
             ExprKind::Lambda { params, body } => self.lambda(params, body, None),
             ExprKind::List(items) => {
@@ -458,13 +471,13 @@ fn plain(e: &Expr) -> bool {
 
 /// Whether `e` reads a `let mut` variable where it is evaluated.
 fn reads_variable(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Var(_) => true,
-        ExprKind::Lambda { .. } | ExprKind::Task(_) => false,
-        _ => {
-            let mut found = false;
-            e.each_child(&mut |c| found |= reads_variable(c));
-            found
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Var(_) => return true,
+            ExprKind::Lambda { .. } | ExprKind::Task(_) => {}
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    false
 }

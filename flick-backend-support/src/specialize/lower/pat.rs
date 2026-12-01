@@ -6,7 +6,7 @@ use flick_ir::{IrType, Pat, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::SpecPat;
-use super::super::type_util::{is_concrete_layout_type, subst_constructor, subst_type};
+use super::super::type_util::subst_constructor;
 use super::super::types::ValueRep;
 use super::{LowerCtx, LowerMode};
 
@@ -25,7 +25,7 @@ impl LowerCtx<'_, '_> {
     ) -> Result<BoundPattern, SpecializeError> {
         let mut type_map: BTreeMap<String, TypeRef> = BTreeMap::new();
         for (name, ty) in binder_types {
-            let sub = subst_type(ty, &self.type_subst, &mut self.spec.interner);
+            let sub = self.subst_ty(ty);
             type_map.insert(name.clone(), sub);
         }
         let mut boxed_binders = BTreeMap::new();
@@ -99,13 +99,13 @@ impl LowerCtx<'_, '_> {
                 let is_closed = self.mode == LowerMode::Specialized
                     && scrut_ty.is_some_and(|t| {
                         matches!(&**t, IrType::Record { tail: None, .. })
-                            && is_concrete_layout_type(t, &self.spec.index)
+                            && self.spec.is_concrete(t)
                     });
                 let mut out = Vec::with_capacity(fields.len());
                 for (label, p) in fields {
                     let loc = if is_closed {
                         scrut_ty
-                            .and_then(|t| self.spec.record_field_offset(t, label).ok().flatten())
+                            .and_then(|t| self.spec.record_field_offset(t, label))
                             .map(|(idx, off, _)| (idx, off))
                     } else {
                         None
@@ -132,10 +132,7 @@ impl LowerCtx<'_, '_> {
                 let is_gadt = self.spec.index.is_gadt_dict_or_existential(&ctor);
                 let boxed = self.mode == LowerMode::Fallback
                     || is_gadt
-                    || !ctor
-                        .fields
-                        .iter()
-                        .all(|f| is_concrete_layout_type(f, &self.spec.index));
+                    || !ctor.fields.iter().all(|f| self.spec.is_concrete(f));
                 self.spec.register_ctor(&ctor, scrut_ty, boxed);
                 let bf = self.spec.ctor_boxed_fields(&ctor, boxed);
                 let mut out = Vec::with_capacity(args.len());

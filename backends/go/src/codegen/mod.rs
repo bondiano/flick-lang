@@ -40,10 +40,14 @@ mod go_type;
 #[cfg(test)]
 mod go_type_tests;
 mod handle;
+mod hash_spec;
 mod input;
 mod inspect;
 mod items;
 mod layout;
+mod list_fold;
+mod list_loops;
+mod list_spec;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -72,15 +76,19 @@ mod tuple;
 mod tuple_emit;
 mod typed;
 
+pub(crate) use adt_derive::{DerivedInstances, derived_instances};
 pub use cost::{GO_MODULE_GROWTH_BUDGET_BYTES, GoInlineCost, ModuleSizeEntry, ModuleSizeReport};
+pub(crate) use derive_ops::is_native_derived_eq_ord_hash;
 pub use foreign::{Bindings, is_relative};
+pub(crate) use go_type::{TypeDecls, type_decls};
 pub use input::Input;
-pub use inspect::go_module;
+pub use inspect::{go_module, go_module_release};
 pub use main_file::OPTIONAL;
 pub use runtime::{
     GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
     merge_go_sum, reachable_runtime,
 };
+pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -132,6 +140,15 @@ pub struct Output {
 /// Compiles the program that runs `main` of `input.entry`, or the tests
 /// of `input.suites`.
 pub fn go(input: &Input) -> Output {
+    go_with_mode(input, false)
+}
+
+/// Compiles `input` with release specialization lowerings enabled.
+pub fn go_release(input: &Input) -> Output {
+    go_with_mode(input, true)
+}
+
+fn go_with_mode(input: &Input, specialized: bool) -> Output {
     let modules: Vec<&Module> = input.own.iter().chain(input.builtins).copied().collect();
     let modules = &modules[..];
     let decls = go_type::type_decls(input.own, input.builtins);
@@ -140,7 +157,14 @@ pub fn go(input: &Input) -> Output {
     let a = &DocumentArena::new();
     if input.test || !input.suites.is_empty() {
         let start = tests_start(a, input.suites);
-        return compile(input, modules, &decls, &index, a, start, input.suites);
+        return compile(
+            input,
+            modules,
+            &decls,
+            &index,
+            a,
+            (start, input.suites, specialized),
+        );
     }
     let main: Key = (input.entry.to_owned(), "main".to_owned());
     let mut diagnostics = Vec::new();
@@ -174,8 +198,7 @@ pub fn go(input: &Input) -> Output {
         &decls,
         &index,
         a,
-        start,
-        slice::from_ref(&entry),
+        (start, slice::from_ref(&entry), specialized),
     )
 }
 
@@ -200,8 +223,7 @@ fn compile<'a>(
     decls: &go_type::TypeDecls<'_>,
     index: &HashMap<Key, (usize, usize)>,
     a: &'a DocumentArena<'a>,
-    start: Document<'a>,
-    roots: &[String],
+    (start, roots, specialized): (Document<'a>, &[String], bool),
 ) -> Output {
     let mut diagnostics = Vec::new();
     let (reached, missing) = reach::reachable(modules, index, &root_keys(input, roots));
@@ -217,7 +239,7 @@ fn compile<'a>(
         .map(|&(m, i)| (&*modules[m].name, &modules[m].items[i]));
     let settled = shape::settled(reached_items, &shapes);
     let derived = adt_derive::derived_instances(modules, input.lang);
-    let item_initializers = modules.iter().any(|m| !m.initialization.is_empty());
+    let item_initializers = specialized || modules.iter().any(|m| !m.initialization.is_empty());
     let mut files = Vec::new();
     let mut sources = BTreeMap::new();
     let mut go_imports = BTreeSet::new();
@@ -239,6 +261,7 @@ fn compile<'a>(
         }
         let arena = DocumentArena::new();
         let mut g = Gen::new(&module.name, &shapes, input, &arena);
+        g.specialized = specialized;
         g.settled = Some(&settled);
         g.records = Some(&records);
         g.fields = Some(&fields);
@@ -299,6 +322,7 @@ fn compile<'a>(
 struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
+    specialized: bool,
     init_mode: InitMode,
     has_init: bool,
     shapes: &'a HashMap<Key, Shape>,
@@ -334,6 +358,9 @@ struct Gen<'a> {
     /// The locals of the definition being emitted whose Go type is not
     /// `flickrt.Value` (native scalars or typed `Option` layouts).
     go_types: HashMap<String, go_type::GoType>,
+    /// Erased `flickrt.Value` loop element temporaries from which immutable
+    /// locals were unboxed, reused directly in `Want::Value` position.
+    raw_origins: HashMap<String, &'a str>,
     /// What the module makes once, each a package variable (`once.rs`).
     once: Vec<String>,
     /// The instances whose dictionary is the same whoever builds it.
@@ -375,6 +402,7 @@ impl<'a> Gen<'a> {
         Gen {
             a,
             module,
+            specialized: false,
             init_mode: InitMode::ModuleWhenNonEmpty,
             has_init: false,
             shapes,
@@ -394,6 +422,7 @@ impl<'a> Gen<'a> {
             grouped: HashMap::new(),
             sources: BTreeMap::new(),
             go_types: HashMap::new(),
+            raw_origins: HashMap::new(),
             once: Vec::new(),
             settled: None,
             returns: None,
