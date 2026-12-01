@@ -62,7 +62,7 @@ fn simulated_runner_crash_and_unresponsive_interrupt_recover_automatically_witho
         }
     );
     assert_eq!(
-        eval_plain(&mut host, "let! cb = task { fun x -> x + 1 }"),
+        eval_plain(&mut host, "let! cb = task { (+ 1) }"),
         EngineResponse::Output {
             stdout: String::new(),
             result: None,

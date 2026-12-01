@@ -38,7 +38,7 @@ fn multi_phrase_error_shows_call_and_earlier_definition_label() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "let a = 1");
     accept(&mut session, "let b = 2");
-    accept(&mut session, "let f x = x + 1");
+    accept(&mut session, "let f = (+ 1)");
 
     let diags = reject(&mut session, "f \"hello\"");
     let rendered = render_diagnostics(session.sources(), &diags, false);
@@ -56,7 +56,7 @@ fn multi_phrase_error_shows_call_and_earlier_definition_label() {
         "missing call snippet:\n{rendered}"
     );
     assert!(
-        rendered.contains("let f x = x + 1"),
+        rendered.contains("let f = (+ 1)"),
         "missing definition snippet:\n{rendered}"
     );
     assert!(
@@ -125,8 +125,8 @@ fn repeated_notes_collapse_without_truncating_long_diagnostics() {
 #[test]
 fn typed_hole_reports_expected_type_ranks_locals_session_imports_and_never_commits() {
     let mut session = Session::with_target("vm");
-    accept(&mut session, "let double x = x * 2");
-    accept(&mut session, "let greet s = \"hi \" ++ s");
+    accept(&mut session, "let double = (* 2)");
+    accept(&mut session, "let greet = (\"hi \" ++)");
 
     let diags = reject(&mut session, "List.map _ [1, 2]");
     let rendered = render_diagnostics(session.sources(), &diags, false);

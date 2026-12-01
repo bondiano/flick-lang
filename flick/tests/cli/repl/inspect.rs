@@ -4,7 +4,7 @@ use super::{run_repl_piped, run_repl_piped_args, stderr, stdout};
 fn repl_type_and_kind_commands_never_evaluate() {
     let script = "\
 :t List.map
-:t fun x -> eq x x
+:t (eq _1 _1)
 :t Platform.stdout_line
 :t (+)
 :t (+ 1)
@@ -12,7 +12,7 @@ fn repl_type_and_kind_commands_never_evaluate() {
 effect Ping =
   ping : Unit ->{} Int
 
-:handle fun body -> try body () with | Ping.ping () -> await (task { Platform.stdout_line \"SHOULD_NOT_RUN\"; 7 })
+:handle (try _ () with | Ping.ping () -> await (task { Platform.stdout_line \"SHOULD_NOT_RUN\"; 7 }))
 :t Ping.ping ()
 :k Option
 :k Eff
@@ -47,7 +47,7 @@ type CapBox (c : CaptureRow) a = CapBox a
     );
     assert!(
         out_text.contains("Eq a => a -> Bool"),
-        "missing :t fun x -> eq x x:\n{out_text}"
+        "missing :t (eq _1 _1):\n{out_text}"
     );
     assert!(
         out_text.contains("String ->{Console} Unit"),

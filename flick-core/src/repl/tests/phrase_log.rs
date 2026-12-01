@@ -14,7 +14,7 @@ fn phrase_log_classifies_every_kind_and_rolls_back_cleanly() {
     accept(&mut session, "base + 2");
     accept(&mut session, "effect Ask =\n  ask : Unit ->{} Int");
     session
-        .enter_handle("fun body -> try body () with | Ask.ask () -> 7")
+        .enter_handle("(try _ () with | Ask.ask () -> 7)")
         .expect("handle");
     accept(&mut session, "service Cfg =\n  port : Unit ->{} Int");
     session

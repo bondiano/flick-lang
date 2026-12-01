@@ -249,7 +249,7 @@ fn lint_thresholds_default_and_override() {
             nesting: 3,
             complexity: 7,
             params: 4,
-            short_functions: ShortFunctions::Off,
+            short_functions: ShortFunctions::Require,
         }
     );
     let zero = lib("max-nesting = 0\n").expect_err("not positive");

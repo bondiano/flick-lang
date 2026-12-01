@@ -9,9 +9,9 @@ func init_Repl_View() {
 	{
 		V_Repl_View__it = F_List__map(
 			nil,
-			flickrt.Fn(func(fb *flickrt.Fiber, l_x flickrt.Value) flickrt.Value {
+			flickrt.Fn(func(fb *flickrt.Fiber, l__x24_section flickrt.Value) flickrt.Value {
 //line ../../../Repl/View.fl:3
-				return flickrt.AddInt(flickrt.AsInt(l_x), int32(1))
+				return flickrt.AddInt(flickrt.AsInt(l__x24_section), int32(1))
 			}),
 			[]flickrt.Value{int32(1), int32(2)},
 		)

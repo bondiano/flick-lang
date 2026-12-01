@@ -52,7 +52,7 @@ fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
 #[test]
 fn repl_restart_and_rerun_follow_unified_three_step_policy() {
     let script = "\
-let triple x = x * 3
+let triple = (* 3)
 let! xs = task { Platform.stdout_line \"once-cli\"; [1, 2, 3] }
 let! r = Ref.make 7
 :t r

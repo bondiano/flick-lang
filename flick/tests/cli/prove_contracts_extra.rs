@@ -244,7 +244,7 @@ let keep_pos opt
 where
   ensure (fun _ -> true)
 =
-  Option.filter (fun x -> x > 0) opt
+  Option.filter (> 0) opt
 ";
     let dir = project(
         "prove_contracts_foreign_span",
@@ -287,7 +287,7 @@ let leak_ovf x
 where
   ensure (fun _ -> true)
 =
-  fun y -> x + y
+  (x +)
 
 pass_ho : ((Int -> Int) -> Int) -> Int -> Int
 let pass_ho k a
