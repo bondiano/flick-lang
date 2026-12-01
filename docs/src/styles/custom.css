@@ -322,6 +322,20 @@ code, pre, kbd { font-variant-ligatures: none; }
    Past 1440px the type grows to 18px on every page, and the page with it, so a wide screen keeps the proportions
    and the header is the same size on docs, playground and REPL. */
 [data-has-sidebar] .main-pane { --sl-content-margin-inline: auto; }
+/* On a wide screen Starlight widens the "On this page" column to keep the text centred in the window, which left
+   the list in a fraction of it and blank space on both sides of the text. The text stays where it was (the middle of
+   the pane Starlight would give it), its contents follow it at their own width, and the spare width goes to the right. */
+@media (min-width: 72rem) {
+  [data-has-sidebar][data-has-toc] .right-sidebar-container { flex: none; width: var(--sl-sidebar-width); margin-inline-start: 0; }
+  /* Starlight's panel is fixed at width 100%, which is the window's: it ran past the screen's edge and caught the wheel over the blank space. */
+  [data-has-sidebar][data-has-toc] .right-sidebar { width: var(--sl-sidebar-width); }
+  [data-has-sidebar][data-has-toc] .main-pane {
+    --flick-text-pane: calc(var(--sl-content-width) + 2 * var(--sl-content-pad-x));
+    --flick-starlight-pane: min(100% - var(--sl-sidebar-width), var(--sl-content-width) + (100% - var(--sl-content-width) - var(--sl-sidebar-width)) / 2);
+    flex: 0 1 auto; width: min(100% - var(--sl-sidebar-width), var(--flick-text-pane));
+    margin-inline-start: max(0px, (var(--flick-starlight-pane) - var(--flick-text-pane)) / 2);
+  }
+}
 :root { font-size: clamp(16px, 10px + 0.4vw, 18px); }
 .content-panel { padding-block: 1.5rem; }
 .content-panel + .content-panel { border-top: 0; padding-top: 0; }
