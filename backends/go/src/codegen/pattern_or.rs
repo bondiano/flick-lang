@@ -37,11 +37,15 @@ impl<'a> Gen<'a> {
                 }
             }
             Pat::List(items, rest) => {
+                let (elem_ty, rest_ty) = match subject_ty {
+                    Some(GoType::List(elem)) => (Some(elem.as_ref()), subject_ty),
+                    _ => (None, None),
+                };
                 for item in items {
-                    self.collect_or_lets(item, None, out);
+                    self.collect_or_lets(item, elem_ty, out);
                 }
                 if let Some(rest) = rest {
-                    self.collect_or_lets(rest, None, out);
+                    self.collect_or_lets(rest, rest_ty, out);
                 }
             }
             Pat::Record(fields) => {

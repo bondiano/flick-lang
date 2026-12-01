@@ -143,7 +143,12 @@ impl<'a> Gen<'a> {
                     .map(|p| {
                         matches!(
                             p.pat,
-                            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_)
+                            Pat::Bind(_)
+                                | Pat::Wild
+                                | Pat::Record(_)
+                                | Pat::Con(_, _)
+                                | Pat::Tuple(_)
+                                | Pat::List(_, _)
                         )
                         .then(|| self.go_type_of(p.ty.as_deref()))
                         .flatten()
@@ -228,20 +233,29 @@ impl<'a> Gen<'a> {
             })
             .collect();
         let mut args = vec![k.to_doc(a)];
-        args.extend(heads.iter().enumerate().map(|(i, &h)| {
-            if h == "_" {
+        for (i, &h) in heads.iter().enumerate() {
+            let doc = if h == "_" {
                 a.text("nil")
             } else if let Some(gt) = types.param(i) {
-                gt.box_if_needed(a, a.text(h))
+                let gtc = gt.clone();
+                self.record_boundary_conv(super::list_conv::ListConvDirection::Box, &gtc);
+                gtc.box_if_needed(a, a.text(h))
             } else {
                 a.text(h)
-            }
-        }));
+            };
+            args.push(doc);
+        }
         args.resize(arity + 1, a.text("nil"));
         args.insert(0, self.context());
         // the group runs on values: its result is made the function's type
         let go = call(a, group, args);
-        let go = types.result().map_or(go, |gt| gt.unbox_doc(a, go));
+        let go = match types.result().cloned() {
+            Some(gt) => {
+                self.record_boundary_conv(super::list_conv::ListConvDirection::Unbox, &gt);
+                gt.unbox_doc(a, go)
+            }
+            None => go,
+        };
         Some((heads, statement(a, docvec![a, "return ", go])))
     }
 

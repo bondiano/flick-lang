@@ -37,6 +37,7 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
             diagnostics: vec![Unsupported::new(format!("unknown module `{module_name}`"))],
             packages: Vec::new(),
             go_imports: BTreeSet::new(),
+            list_conversions: Vec::new(),
         };
     };
     let keys: Vec<Key> = module
@@ -81,6 +82,7 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
     let items: Vec<usize> = (0..module.items.len()).collect();
     let arena = DocumentArena::new();
     let mut g = Gen::new(&module.name, &shapes, input, &arena);
+    g.conv.is_own = m < input.own.len();
     g.specialized = specialized;
     g.settled = Some(&settled);
     g.records = Some(&records);
@@ -99,11 +101,15 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
         span: span.filter(|_| m < input.own.len()),
     }));
     let go_imports = g.go_imports.into_keys().collect();
+    let mut list_conversions = g.list_conversions;
+    list_conversions.sort();
+    list_conversions.dedup();
     dedup(&mut diagnostics);
     Output {
         files: vec![(names::file(&module.name), code)],
         diagnostics,
         packages: Vec::new(),
         go_imports,
+        list_conversions,
     }
 }
