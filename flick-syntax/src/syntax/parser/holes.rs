@@ -1,8 +1,10 @@
-//! Expression holes (`_`) in application arguments (`f a _ c`).
+//! Expression holes (`_`) in application arguments (`f a _ c`) and numbered
+//! placeholders (`_1`).
 
 use super::expr::postfix;
 use super::{Done, Parser};
 use crate::diagnostics::codes;
+use crate::syntax::lexer::placeholder_index;
 use crate::syntax::kind::SyntaxKind as K;
 
 /// Parses `_` in application argument position, enforcing at most one hole per
@@ -41,4 +43,21 @@ pub(super) fn unexpected(p: &mut Parser) -> K {
     );
     p.bump();
     K::Error
+}
+
+/// Parses a numbered placeholder `_1`. No expression section owns one yet,
+/// so each is reported (`FLICK-S022`).
+pub(super) fn placeholder(p: &mut Parser) -> K {
+    let span = p.here_span();
+    let text = p.text_of(p.raw());
+    // a malformed index already has its lexer error (`FLICK-S020`)
+    if placeholder_index(text).is_some() {
+        p.error_at(
+            codes::S022,
+            span,
+            format!("`{text}` is only allowed inside an expression section such as `(_2 - _1)`"),
+        );
+    }
+    p.bump();
+    K::PlaceholderExpr
 }

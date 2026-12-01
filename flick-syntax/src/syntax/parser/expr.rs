@@ -267,6 +267,7 @@ pub(super) fn at_arg_start(p: &Parser) -> bool {
         | K::ScopeKw
         | K::ProvideKw
         | K::Underscore
+        | K::Placeholder
         // an accessor, even a dot alone
         | K::Dot => true,
         K::LazyKw => p.nth(1) == K::LBrace,
@@ -368,6 +369,7 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
         K::StringStart => interpolation(p),
         K::TodoKw => todo(p),
         K::Underscore => super::holes::unexpected(p),
+        K::Placeholder => super::holes::placeholder(p),
         K::LParen => paren(p),
         K::LBracket => {
             p.delimited(K::RBracket, |p| {

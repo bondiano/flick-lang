@@ -582,6 +582,8 @@ mod native_tests;
 #[cfg(test)]
 mod operator_tests;
 #[cfg(test)]
+mod placeholder_tests;
+#[cfg(test)]
 mod plugin_tests;
 #[cfg(test)]
 mod proof_tests;

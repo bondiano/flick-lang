@@ -28,6 +28,7 @@ UTF-8 byte ranges; layout columns count characters.
 | capitalized name | `[A-Z][A-Za-z0-9_]*` | types, constructors, modules, classes, services, errors |
 | label | `'[a-z_][A-Za-z0-9_]*` | loop labels (`'outer: loop { … }`, `break 'outer`) |
 | `_` | alone | wildcard pattern, type hole, or application argument hole |
+| placeholder | `_[1-9][0-9]*`, at most `_255` | a numbered parameter of an expression section; never a name (`FLICK-S021`); `_0`, `_01` and `_256` are errors (`FLICK-S020`); `_1_value` stays a name |
 
 Qualified names are written without spaces around `.`: `Users.get`,
 `Ui.Event.exhaust`, `Sql.Template`. `user.name` is field access.
