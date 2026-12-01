@@ -171,12 +171,17 @@ are sorted by key. The earlier `0.1.0` contract probe used a single
 decoding. These plain data records do not change the world's function
 signatures. The checker and projection rules remain shared.
 
-The CLI also supplies `flick.javascript@0.1.0`, CBOR of
+The CLI also supplies `flick.javascript@0.2.0`, CBOR of
 `javascript-projection`. It records builtin-name classification (including
 own modules replacing builtin names), independently of role or output path,
 exported value names, entry names with
 the defining module and pure/effect classification, and every physical file's
-output path and source-map paths indexed by `Program.files`. Entry validation
+output path with the index of its source-map paths. Those paths come once, in
+the shared input `javascript/source-paths` (CBOR of `javascript-source-paths`):
+one table for each directory a source map is written to, indexed by
+`Program.files`, since a path depends only on that directory. A request of
+`n` files with outputs in `d` directories carries `n × d` paths, not one list
+per output file. Entry validation
 and P026 spans use the same frontend function as the native development
 adapter. Source byte offsets and line starts remain in the source manifest;
 the component calculates UTF-16 columns from declared source bytes. These

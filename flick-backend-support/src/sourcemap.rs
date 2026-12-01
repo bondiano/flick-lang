@@ -2,7 +2,7 @@
 //! points at the start of the Flick node it comes from. The JS emitter and
 //! external backends write them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use flick_ir::{FileId, Span};
 
@@ -22,16 +22,19 @@ pub fn source_map(
 ) -> String {
     let mut files: BTreeMap<FileId, usize> = BTreeMap::new();
     let mut paths: Vec<String> = Vec::new();
+    // names in the order they first appear, each with its index
     let mut names: Vec<&str> = Vec::new();
+    let mut indices: HashMap<&str, i64> = HashMap::new();
     for (_, _, span, name) in mappings {
         files.entry(span.file).or_insert_with(|| {
             paths.push(source_path(span.file));
             paths.len() - 1
         });
-        if let Some(name) = name
-            && !names.contains(&name.as_str())
-        {
-            names.push(name);
+        if let Some(name) = name {
+            indices.entry(name.as_str()).or_insert_with(|| {
+                names.push(name);
+                i64::try_from(names.len() - 1).unwrap_or(i64::MAX)
+            });
         }
     }
     let mut encoded = String::new();
@@ -67,8 +70,7 @@ pub fn source_map(
         }
         (prev_col, prev_src, prev_line, prev_src_col) = (gen_col, src, src_line, src_col);
         if let Some(name) = name {
-            let index = names.iter().position(|n| n == name).unwrap_or(0);
-            let index = i64::try_from(index).unwrap_or(i64::MAX);
+            let index = indices[name.as_str()];
             vlq(index - prev_name, &mut encoded);
             prev_name = index;
         }
@@ -105,6 +107,71 @@ fn vlq(value: i64, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use flick_ir::{FileId, Span};
+
+    use super::{Mapping, source_map};
+
+    /// The names of a map are listed once each, in the order they first
+    /// appear, and each mapping refers to its name by that index.
+    #[test]
+    fn thousands_of_names_are_listed_once_in_first_appearance_order() {
+        let span = Span {
+            file: FileId::new(0),
+            start: 0,
+            end: 1,
+        };
+        let distinct = 5000;
+        let mappings: Vec<Mapping> = (0..2 * distinct)
+            .map(|i| (i, 0, span, Some(format!("v{}", (i * 7) % distinct))))
+            .collect();
+        let map = source_map("out.js", &mappings, &|_| "a.fl".into(), &|_| (0, 0));
+        let json: serde_json::Value = serde_json::from_str(&map).expect("JSON");
+        let names: Vec<&str> = (json["names"].as_array().expect("names").iter())
+            .map(|n| n.as_str().expect("name"))
+            .collect();
+        let expected: Vec<String> = (0..distinct)
+            .map(|i| format!("v{}", (i * 7) % distinct))
+            .collect();
+        assert_eq!(names, expected);
+        // each line has one mapping: [column, source, line, column, name delta]
+        let mut index = 0_i64;
+        for (line, segment) in json["mappings"]
+            .as_str()
+            .expect("mappings")
+            .split(';')
+            .enumerate()
+        {
+            let fields = decode(segment);
+            index += fields[4];
+            let name = format!("v{}", (line as u64 * 7) % u64::from(distinct));
+            assert_eq!(
+                names[usize::try_from(index).expect("index")],
+                name,
+                "line {line}"
+            );
+        }
+    }
+
+    fn decode(segment: &str) -> Vec<i64> {
+        const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let (mut values, mut value, mut shift) = (Vec::new(), 0_i64, 0);
+        for c in segment.chars() {
+            let digit = i64::try_from(DIGITS.find(c).expect("base64")).expect("digit");
+            value |= (digit & 31) << shift;
+            if digit & 32 == 0 {
+                values.push(if value & 1 == 1 {
+                    -(value >> 1)
+                } else {
+                    value >> 1
+                });
+                (value, shift) = (0, 0);
+            } else {
+                shift += 5;
+            }
+        }
+        values
+    }
+
     #[test]
     fn vlq_matches_the_reference_encoding() {
         let mut out = String::new();

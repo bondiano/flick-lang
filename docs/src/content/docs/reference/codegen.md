@@ -981,7 +981,7 @@ WebAssembly component (`backends/js/package/component.wasm`, pinned by
 - **Browser host architecture:** the playground frontend (`flick-wasm`) builds
   and type-checks in memory without statically linking `flick-backend-js`. On
   emit, `prepare_emit` constructs the `BuildRequest` (CBOR `Program`,
-  `flick.javascript@0.1.0` projections, sources, and content-addressed input
+  `flick.javascript@0.2.0` projections, sources, and content-addressed input
   manifest) and dispatches it to a dedicated isolated Web Worker
   (`backend.worker.ts`) that lazily fetches and verifies `component.wasm`.
   `finish_emit` validates the returned `BuildResult` via
