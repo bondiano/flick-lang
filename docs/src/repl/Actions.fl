@@ -26,6 +26,8 @@ module Actions exposing (
   reset_session,
   switch_backend,
   drain_streams,
+  sync_peer,
+  run_peer,
 )
 
 import Bridge exposing (
@@ -43,10 +45,12 @@ import Bridge exposing (
   scroll_to_element,
   scroll_transcript,
   set_editor_text,
+  use_guest_editor,
   switch_engine,
   take_live_streams,
 )
 import JsError exposing (JsError(..))
+import PeerIO
 import State exposing (
   Backend(..),
   BcView,
@@ -54,6 +58,7 @@ import State exposing (
   CellOutput,
   Locale,
   Model,
+  PeerStatus,
   backend_name,
   help_text,
   history_next,
@@ -120,18 +125,88 @@ let drain_streams model =
 
 append_cell : Atom.Writable Model -> String -> CellOutput ->{Atom.Write} Unit
 let append_cell model input output =
-  update model (fun m ->
-    let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
-    {
-      ...m
-      cells = m.cells ++ [cell]
-      next_id = m.next_id + 1
-      in_flight = ""
-      live_stdout = ""
-      live_stderr = ""
-    }
-  )
+  let m = Atom.current model
+  let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
+  update model (fun cur -> {
+    ...cur
+    cells = cur.cells ++ [cell]
+    next_id = cell.id + 1
+    in_flight = ""
+    live_stdout = ""
+    live_stderr = ""
+  })
+  if (PeerIO.peer_status ()).role == "host" then PeerIO.publish cell
   scroll_transcript ()
+
+received_cell : PeerIO.WireCell -> Cell
+let received_cell item =
+  let out = info_output item.tag item.text
+  {
+    id = item.id
+    input = item.input
+    backend = item.backend
+    output = { ...out; formatted = item.text; stdout = item.stdout; stderr = item.stderr }
+  }
+
+enter_editor : Model -> String -> List String -> Model
+let enter_editor m draft history = {
+  ...m
+  pending = draft
+  history = history
+  history_index = -1
+  history_draft = ""
+  editing_cell = -1
+  editing_text = ""
+  expanded_cells = []
+  revision = m.revision + 1
+  running = false
+  in_flight = ""
+  status_note = ""
+  peer_cells = []
+}
+
+switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{Atom.Write} Unit
+let switch_peer_editor model old peer =
+  if peer.role == "guest" && old.peer.role != "guest" then
+    let draft = if old.editor_open then editor_text () else old.pending
+    use_guest_editor true ""
+    update model (fun m -> {
+      ...(enter_editor m "" [])
+      peer_local_draft = draft
+      peer_local_history = m.history
+    })
+  else if peer.role != "guest" && old.peer.role == "guest" then
+    use_guest_editor false old.peer_local_draft
+    update model (fun m -> {
+      ...(enter_editor m m.peer_local_draft m.peer_local_history)
+      peer_local_draft = ""
+      peer_local_history = []
+    })
+
+sync_peer : Atom.Writable Model ->{Atom.Write} Unit
+let sync_peer model =
+  let old = Atom.current model
+  let peer = PeerIO.peer_status ()
+  if PeerIO.needs_seed () then PeerIO.send_seed old.cells
+  switch_peer_editor model old peer
+  let new_code = peer.code != "" && peer.code != old.peer.code
+  let clear_codes = old.peer.role != peer.role || peer.peers > old.peer.peers || new_code
+  update model (fun m -> {
+    ...m
+    peer = peer
+    peer_input = if clear_codes then "" else m.peer_input
+    peer_copy_note = if clear_codes then "" else m.peer_copy_note
+  })
+  let deltas = PeerIO.take_updates ()
+  if peer.role == "guest" then
+    let pending = PeerIO.pending_input ()
+    update model (fun m -> {
+      ...m
+      running = pending != ""
+      in_flight = pending
+      peer_cells = (if deltas.replace then [] else m.peer_cells) ++ List.map received_cell deltas.cells
+    })
+    if not (List.is_empty deltas.cells) then scroll_transcript ()
 
 update_cell_bc : Atom.Writable Model -> Int -> (BcView -> BcView) ->{Atom.Write} Unit
 let update_cell_bc model cell_id fn =
@@ -358,22 +433,49 @@ let dispatch_command model m raw trimmed =
       | Some (cmd, arg) -> run_inspect model trimmed cmd arg
       | None -> run_eval model raw
 
-submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
-let submit_pending model =
+run_peer : Atom.Writable Model ->{Atom.Write, Async} Unit
+let run_peer model =
   let m = Atom.current model
-  let raw = if m.editor_open then editor_text () else m.pending
-  if String.trim raw != "" && not m.running && not m.loading then
-    clear_pending model
-    submit_input model raw
-    ignore (focus_editor ())
+  if m.running || m.loading then PeerIO.defer_input ()
+  else
+    let item = PeerIO.take_input ()
+    if item.source != "" then
+      let trimmed = String.trim item.source
+      if item.remote && (trimmed == ":reset" || trimmed == ":clear") then
+        append_cell model item.source (info_output "fault" (tr m.locale "Only the host can reset the shared session." "Сбросить общую сессию может только хозяин."))
+      else if trimmed == ":backend js" || trimmed == ":backend vm" then
+        append_cell model item.source (info_output "info" (tr m.locale "The shared session uses the VM backend." "Общая сессия работает в ВМ."))
+      else dispatch_command model m item.source trimmed
+      PeerIO.finish_input ()
 
-submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
-let submit_input model raw =
+send_shared : Model -> PeerStatus -> String ->{} String
+let send_shared m peer raw =
+  if m.peer.role != peer.role || (peer.role == "local" && peer.phase != "idle") then
+    tr m.locale "Wait for the connection before submitting." "Дождитесь подключения перед отправкой."
+  else if peer.role != "local" then PeerIO.peer_submit peer.role raw
+  else ""
+
+submit : Atom.Writable Model -> String -> Bool ->{Atom.Write, Async} Unit
+let submit model raw from_prompt =
   let trimmed = String.trim raw
   let m = Atom.current model
   if trimmed != "" && not m.running && not m.loading then
-    push_history model trimmed
-    dispatch_command model m raw trimmed
+    let peer = PeerIO.peer_status ()
+    let problem = send_shared m peer raw
+    if problem != "" then update model (fun cur -> { ...cur; status_note = problem })
+    else
+      if from_prompt then clear_pending model
+      push_history model trimmed
+      if peer.role == "local" then dispatch_command model m raw trimmed
+      if from_prompt then ignore (focus_editor ())
+
+submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
+let submit_pending model =
+  let m = Atom.current model
+  submit model (if m.editor_open then editor_text () else m.pending) true
+
+submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let submit_input model raw = submit model raw false
 
 start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write} Unit
 let start_edit_cell model cell =
@@ -483,7 +585,7 @@ let history_down model =
 stop_running : Atom.Writable Model ->{Atom.Write, Async} Unit
 let stop_running model =
   let m = Atom.current model
-  if m.running then
+  if m.running && m.peer.role != "guest" && (PeerIO.peer_status ()).role != "guest" then
     let res =
       try interrupt_eval () with
       | JsError _ -> { restarted = false; lost = [] }
@@ -504,31 +606,30 @@ reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
   let m = Atom.current model
   update model (fun cur -> { ...cur; running = true })
-  let err =
-    try
-      reset_engine ()
-      ""
-    with
-    | JsError e -> e.message
-  set_editor_text ""
-  update model (fun cur -> {
-    ...cur
-    cells = []
-    next_id = 1
-    pending = ""
-    revision = cur.revision + 1
-    history = []
-    history_index = -1
-    history_draft = ""
-    editing_cell = -1
-    editing_text = ""
-    expanded_cells = []
-    running = false
-    in_flight = ""
-    live_stdout = ""
-    live_stderr = ""
-    status_note = if err != "" then err else tr m.locale "Session reset" "Сессия сброшена"
-  })
+  try
+    reset_engine ()
+    set_editor_text ""
+    update model (fun cur -> {
+      ...cur
+      cells = []
+      next_id = 1
+      pending = ""
+      revision = cur.revision + 1
+      history = []
+      history_index = -1
+      history_draft = ""
+      editing_cell = -1
+      editing_text = ""
+      expanded_cells = []
+      running = false
+      in_flight = ""
+      live_stdout = ""
+      live_stderr = ""
+      status_note = tr m.locale "Session reset" "Сессия сброшена"
+    })
+    PeerIO.clear_transcript ()
+  with
+  | JsError e -> update model (fun cur -> { ...cur; running = false; status_note = e.message })
   ignore (focus_editor ())
 
 switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit

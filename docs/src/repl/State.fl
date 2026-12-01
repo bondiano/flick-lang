@@ -16,6 +16,7 @@ module State exposing (
   DiagnosticView,
   CellOutput,
   Cell,
+  PeerStatus,
   Model,
   tr,
   backend_name,
@@ -27,6 +28,7 @@ module State exposing (
   history_next,
   is_expanded,
   toggle_expanded,
+  running_text,
   status_text,
 )
 
@@ -181,10 +183,25 @@ type alias Cell = {
   output : CellOutput
 }
 
+type alias PeerStatus = {
+  role : String
+  phase : String
+  code : String
+  message : String
+  peers : Int
+}
+
 type alias Model = {
   locale : Locale
   backend : Backend
   cells : List Cell
+  peer : PeerStatus
+  peer_open : Bool
+  peer_input : String
+  peer_copy_note : String
+  peer_cells : List Cell
+  peer_local_draft : String
+  peer_local_history : List String
   next_id : Int
   pending : String
   revision : Int
@@ -267,6 +284,13 @@ let initial_model config = {
   locale = if config.locale == "ru" then Ru else En
   backend = Vm
   cells = []
+  peer = { role = "local"; phase = "idle"; code = ""; message = ""; peers = 0 }
+  peer_open = false
+  peer_input = ""
+  peer_copy_note = ""
+  peer_cells = []
+  peer_local_draft = ""
+  peer_local_history = []
   next_id = 1
   pending = ""
   revision = 0
@@ -392,6 +416,13 @@ toggle_expanded : Int -> List Int -> List Int
 let toggle_expanded id ids =
   if List.contains id ids then List.filter (fun x -> x != id) ids else ids ++ [id]
 
+running_text : Model -> String
+let running_text m =
+  if m.peer.role == "guest" then
+    tr m.locale "Waiting for the host…" "Ждём результат от ведущего…"
+  else
+    tr m.locale "Running…" "Выполняется…"
+
 status_text : Model -> String
 let status_text m =
   if m.loading then
@@ -399,12 +430,16 @@ let status_text m =
   else if m.load_error != "" then
     tr m.locale "Engine unavailable" "Движок недоступен"
   else if m.running then
-    tr m.locale "Running…" "Выполняется…"
+    running_text m
   else if m.status_note != "" then
     m.status_note
   else
     let eng =
-      if m.backend == Vm then
+      if m.peer.role == "guest" then
+        tr m.locale "Host VM" "ВМ ведущего"
+      else if m.peer.peers > 0 then
+        tr m.locale "Guests connected" "Подключено гостей" ++ " · " ++ show m.peer.peers
+      else if m.backend == Vm then
         tr m.locale "VM (sandboxed)" "ВМ (песочница)"
       else
         tr m.locale "JS (rt)" "JS (rt)"

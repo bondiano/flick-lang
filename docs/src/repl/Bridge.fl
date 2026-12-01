@@ -7,6 +7,7 @@ module Bridge exposing (
   mount_console_editor,
   editor_text,
   set_editor_text,
+  use_guest_editor,
   focus_editor,
   scroll_transcript,
   scroll_to_element,
@@ -59,6 +60,10 @@ foreign editor_text from "./bridge.ts" "editorText"
 set_editor_text : String ->{} Unit
 foreign set_editor_text from "./bridge.ts" "setEditorText"
   arity 1
+
+use_guest_editor : Bool -> String ->{} Unit
+foreign use_guest_editor from "./bridge.ts" "useGuestEditor"
+  arity 2
 
 focus_editor : Unit ->{} Bool
 foreign focus_editor from "./bridge.ts" "focusEditor"

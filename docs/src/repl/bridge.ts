@@ -3,7 +3,7 @@
 // All console state, cell history, folding state, `:help`, `:bc` inspector
 // controls, and view rendering live in Flick (`docs/src/repl/*.fl`).
 
-import type { EditorView } from "@codemirror/view";
+import type { ReplEditor } from "./editor.ts";
 
 import { loadHighlighting } from "../playground/highlight.ts";
 import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown-lazy.ts";
@@ -316,8 +316,7 @@ interface RawFixPlan {
 }
 
 let host: ReplSessionHost | undefined;
-let editorMod: typeof import("./editor.ts") | undefined;
-let editorView: EditorView | undefined;
+let editor: ReplEditor | undefined;
 let bufferedStdout = "";
 let bufferedStderr = "";
 
@@ -378,11 +377,10 @@ export const mountConsoleEditor = async (initialText: string, label: string): Pr
     loadHighlighting().catch(() => undefined),
     ensureMarkdownRenderer().catch(() => undefined),
   ]);
-  editorMod = loaded;
   const parent = document.getElementById("fr-cm");
   if (parent === null) throw new Error("REPL CodeMirror host #fr-cm is missing");
-  editorView?.destroy();
-  editorView = loaded.createReplEditor(parent, initialText, label, getHost(), {
+  editor?.view.destroy();
+  editor = loaded.createReplEditor(parent, initialText, label, getHost(), {
     onChange: () => notify("fr-edit"),
     onSubmit: () => notify("fr-submit"),
     onHistoryUp: () => notify("fr-hist-up"),
@@ -392,21 +390,27 @@ export const mountConsoleEditor = async (initialText: string, label: string): Pr
 };
 
 export const editorText = (): string => {
-  if (editorView !== undefined) return editorView.state.doc.toString();
+  if (editor !== undefined) return editor.view.state.doc.toString();
   const field = document.getElementById("fr-fallback-input");
   return field instanceof HTMLTextAreaElement ? field.value : "";
 };
 
 export const setEditorText = (text: string): void => {
-  if (editorView !== undefined && editorMod !== undefined) {
-    editorMod.replaceReplEditorText(editorView, text);
+  if (editor !== undefined) {
+    editor.setText(text);
   } else {
     const field = document.getElementById("fr-fallback-input");
     if (field instanceof HTMLTextAreaElement) field.value = text;
   }
 };
 
+export const useGuestEditor = (guest: boolean, draft: string): void => {
+  if (editor) editor.useGuestInput(guest);
+  else setEditorText(draft);
+};
+
 const focusWhenVisible = (attempt = 0): void => {
+  const editorView = editor?.view;
   if (editorView === undefined) return;
   if (editorView.dom.offsetParent === null && attempt < 10) {
     requestAnimationFrame(() => focusWhenVisible(attempt + 1));
@@ -417,7 +421,7 @@ const focusWhenVisible = (attempt = 0): void => {
 };
 
 export const focusEditor = (): boolean => {
-  if (editorView !== undefined) {
+  if (editor !== undefined) {
     focusWhenVisible();
     return true;
   }
