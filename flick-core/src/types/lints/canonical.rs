@@ -309,7 +309,9 @@ impl Checker<'_> {
         };
         // a hole alone is no section: `fun x -> x` is `identity`
         let bare = f.uses.iter().flatten().any(|&r| r == body.range());
-        if !passed_on && !bare && f.uses.iter().all(|u| !u.is_empty()) {
+        // a section reads as one expression of at most two parameters
+        let short = !self.source_of(body).contains('\n') && f.uses.len() <= 2;
+        if short && !passed_on && !bare && f.uses.iter().all(|u| !u.is_empty()) {
             if f.uses.len() == 1 && once && f.family != Family::Anonymous && placeable(true) {
                 out.push((self.section_text(body, f, true), Family::Anonymous));
             }
