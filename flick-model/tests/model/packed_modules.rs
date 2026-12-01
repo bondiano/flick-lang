@@ -49,7 +49,7 @@ module ImplBox exposing (Key, key, render) =
   type alias Key = String
   let key = "ok"
   render : Key -> String
-  let render s = s ++ "!"
+  let render = (++ "!")
 
 packed_a : Module SigA
 let packed_a = pack ChildA as SigA
