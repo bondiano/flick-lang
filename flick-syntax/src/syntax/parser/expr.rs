@@ -3,7 +3,7 @@
 use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
 use super::handlers::{catch_expr, match_expr, try_expr};
-use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, types};
+use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, sections, types};
 use crate::diagnostics::codes;
 use crate::syntax::heads::OPEN;
 
@@ -50,7 +50,7 @@ fn is_comparison(kind: K) -> bool {
     matches!(kind, K::EqEq | K::NotEq | K::Lt | K::Le | K::Gt | K::Ge)
 }
 
-fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
+pub(super) fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
     if !p.enter() {
         return None;
     }
@@ -96,6 +96,10 @@ fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
             break;
         };
         if left < min_bp {
+            break;
+        }
+        if p.nth(1) == K::RParen {
+            sections::left(p, op);
             break;
         }
         let m = p.precede(done);
@@ -452,7 +456,8 @@ pub(super) fn head_without_braces(p: &mut Parser, head: fn(&mut Parser)) {
     p.no_brace = saved;
 }
 
-/// `()`, `(e)`, `(e : T)` or `(a, b, …)`; returns the node kind.
+/// `()`, `(e)`, `(e : T)`, `(a, b, …)` or an operator section; returns the
+/// node kind.
 fn paren(p: &mut Parser) -> K {
     let opener = p.raw();
     p.bump();
@@ -460,8 +465,20 @@ fn paren(p: &mut Parser) -> K {
         p.bump();
         return K::UnitExpr;
     }
+    let op = p.current();
+    if op.is_binary_op() && (p.nth(1) == K::RParen || op != K::Minus) {
+        return sections::right(p, opener);
+    }
     p.push(super::Ctx::Bracket);
+    let saved = p.section_top.replace(p.depth + 1);
     expr(p);
+    let section = p.section_top.is_none();
+    p.section_top = saved;
+    if section {
+        p.pop();
+        p.expect_closer(K::RParen, opener);
+        return K::OperatorSection;
+    }
     let kind = if p.eat(K::Colon) {
         types::type_(p);
         K::AnnotExpr

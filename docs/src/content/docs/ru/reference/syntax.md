@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 330abd690f3466b8
+source_hash: 63ebcb939885ae54
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -730,6 +730,8 @@ step        = "." name | ".?" name              // без пробелов вн�
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
+            | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
+                                            // у `-` нет правой секции: `(- x)` — отрицание; `FLICK-S023`
             | "(" expr "," expr { "," expr } ")" | "[" [expr { "," expr } [","]] "]"
             | "{" [record_entry { (";" | line break) record_entry } [";"]] "}"
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
@@ -739,6 +741,8 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | head { head_arg } ["{" { token } "}"]
                                             // голова, которую импорт открывает как `plugin head`, с
                                             // аргументом или телом; `cli` с телом
+section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
+operand     = expr                              // связывается сильнее section_op, который становится корнем выражения после подстановки операнда
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // на строке головы
 record_entry = field "=" block | "..." expr
 accessor    = step { step }                     // без пробелов внутри

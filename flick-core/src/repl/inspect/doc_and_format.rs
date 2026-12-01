@@ -11,6 +11,7 @@ use crate::repl::doc_render::render_doc_markdown;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::value::PrintOptions;
 use crate::source::{FileId, Span};
+use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 use crate::syntax::parse;
@@ -368,14 +369,21 @@ pub(super) fn desugar_operator_section(trimmed: &str, file: FileId) -> Option<St
         ));
     }
 
-    // Only treat as a left/right section if `trimmed` is NOT already a valid
-    // Flick expression (so `(-1)` or `(1 + 2)` stays untouched).
+    // Only an operator section, which the checker does not type yet, is
+    // rewritten: `(-1)` and `(1 + 2)` stay untouched.
     let probe = format!("let __probe = {trimmed}\n");
     let parsed_probe = parse(&probe, file);
-    if !parsed_probe
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error)
+    let section = parsed_probe
+        .tree
+        .nodes()
+        .flat_map(Node::nodes)
+        .flat_map(Node::nodes)
+        .any(|e| e.kind == K::OperatorSection);
+    if !section
+        && !parsed_probe
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
     {
         return None;
     }

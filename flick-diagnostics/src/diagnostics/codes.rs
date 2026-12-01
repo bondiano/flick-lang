@@ -57,6 +57,7 @@ codes! {
     S020 = Syntax 20, "a numbered placeholder index with a leading zero or out of range";
     S021 = Syntax 21, "a numbered placeholder where a name is expected";
     S022 = Syntax 22, "a numbered placeholder outside an expression section";
+    S023 = Syntax 23, "an operator section the operator table does not allow";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";

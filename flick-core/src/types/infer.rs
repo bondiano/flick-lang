@@ -406,6 +406,12 @@ impl<'c> Checker<'c> {
             K::BinExpr => self.binary(node, &children),
             K::PrefixExpr => self.prefix(node, &children),
             K::TodoExpr => self.todo(node),
+            // shortcut: operator sections parse but are not typed until #1387
+            K::OperatorSection => {
+                let message = "operator sections are not checked yet: write a `fun`";
+                self.error(codes::S002, self.span(node), message);
+                Type::Error
+            }
             K::RecordExpr => self.record(node, None),
             K::FunExpr => self.lambda(node, None),
             K::Block => self.block(node, None),
