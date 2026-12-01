@@ -38,7 +38,7 @@ impl CodeViewKind {
             ":js" => Some(Self::Js),
             ":go" => Some(Self::Go),
             ":ir" => Some(Self::Ir),
-            ":bc" => Some(Self::Bytecode),
+            ":bc" | ":bytecode" => Some(Self::Bytecode),
             _ => None,
         }
     }

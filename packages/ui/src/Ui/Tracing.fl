@@ -3,6 +3,8 @@
 @when "js && (effect || effect-adapter)"
 module Ui.Tracing exposing (with_action_spans)
 
+/// Runs a task with action tracing enabled or disabled for roots mounted
+/// during that task. Traces record the event and its concurrency policy.
 with_action_spans : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_action_spans from "flick:ui/tracing" "withActionSpans"
   arity 1

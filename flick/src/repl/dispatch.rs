@@ -5,14 +5,13 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use flick_core::repl::SearchLimit;
-
 use super::config;
+use super::dispatch_inspect::{display_page, inspect_command, page_inspection};
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
 use super::session_io::{self, TranscriptEntry};
-use super::view::{CodeViewKind, parse_view_args};
+use super::terminal;
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
 #[derive(Clone, Copy)]
@@ -21,10 +20,64 @@ enum FixMode {
     Force,
 }
 
+enum InputOrigin<'a> {
+    Terminal,
+    Stream(Option<&'a mut dyn BufRead>),
+}
+
 pub(crate) fn dispatch_input<E, WOut, WErr>(
     engine: &mut E,
     phrase: &str,
     confirm_reader: Option<&mut dyn BufRead>,
+    state: &mut DispatchState,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    dispatch(
+        engine,
+        phrase,
+        InputOrigin::Stream(confirm_reader),
+        state,
+        stdout,
+        stderr,
+        interrupt,
+    )
+}
+
+pub(super) fn dispatch_terminal_input<E, WOut, WErr>(
+    engine: &mut E,
+    phrase: &str,
+    state: &mut DispatchState,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    dispatch(
+        engine,
+        phrase,
+        InputOrigin::Terminal,
+        state,
+        stdout,
+        stderr,
+        interrupt,
+    )
+}
+
+fn dispatch<E, WOut, WErr>(
+    engine: &mut E,
+    phrase: &str,
+    origin: InputOrigin<'_>,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -44,16 +97,8 @@ where
     state.last_failed = false;
     if trimmed.starts_with(':') {
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
-        let outcome = dispatch_command(
-            engine,
-            trimmed,
-            confirm_reader,
-            state,
-            stdout,
-            stderr,
-            interrupt,
-        )?;
-        let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q")
+        let outcome = dispatch_command(engine, trimmed, origin, state, stdout, stderr, interrupt)?;
+        let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q" | ":tui" | ":debug")
             && (!matches!(cmd, ":load" | ":edit") || state.last_failed);
         if record_cmd {
             state.transcript.push(TranscriptEntry {
@@ -80,7 +125,7 @@ where
 fn dispatch_command<E, WOut, WErr>(
     engine: &mut E,
     line: &str,
-    confirm_reader: Option<&mut dyn BufRead>,
+    origin: InputOrigin<'_>,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -91,15 +136,45 @@ where
     WOut: Write,
     WErr: Write,
 {
+    let (screen, confirm_reader) = match origin {
+        InputOrigin::Terminal => (terminal::available(), None),
+        InputOrigin::Stream(reader) => (false, reader),
+    };
     let (cmd, rest) = match line.find(char::is_whitespace) {
         Some(idx) => (&line[..idx], line[idx..].trim()),
         None => (line, ""),
     };
     match cmd {
         ":quit" | ":q" => Ok(DispatchOutcome::Quit),
-        ":help" | ":h" => {
-            super::help::write_help(stdout)?;
+        ":help" | ":h" | ":?" => {
+            let help = super::help::HELP;
+            if !screen || !display_page("REPL guide", help, stdout, stderr, state.color, interrupt)?
+            {
+                writeln!(stdout, "Flick REPL\n\n{help}")?;
+                stdout.flush()?;
+            }
             Ok(DispatchOutcome::Continue)
+        }
+        ":tui" | ":debug" => {
+            if cmd == ":debug" && rest.is_empty() {
+                writeln!(stderr, "usage: :debug <expr>")?;
+                return Ok(record_error(state));
+            }
+            if !screen {
+                writeln!(stderr, "`{cmd}` requires a local interactive terminal")?;
+                return Ok(record_error(state));
+            }
+            stdout.flush()?;
+            interrupt.store(false, Ordering::Release);
+            let result = super::tui::run(
+                engine,
+                rest,
+                state.color,
+                interrupt,
+                state.last_bytecode.as_deref(),
+            );
+            interrupt.store(false, Ordering::Release);
+            finish_response(result, None, state, stdout, stderr)
         }
         ":save" | ":stash" | ":load" | ":edit" | ":image" => {
             session_io::dispatch_session_io_command(
@@ -118,10 +193,13 @@ where
             Ok(DispatchOutcome::Continue)
         }
         ":set" => dispatch_set_command(engine, rest, state, stdout, stderr),
-        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc"
-        | ":search" => dispatch_inspect_command(engine, cmd, rest, state, stdout, stderr),
-        ":js" | ":go" | ":ir" | ":bc" => {
-            dispatch_view_command(engine, cmd, rest, state, stdout, stderr)
+        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
+        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => {
+            let outcome = inspect_command(engine, cmd, rest);
+            if screen && page_inspection(&outcome, cmd, state, stdout, stderr, interrupt)? {
+                return Ok(DispatchOutcome::Continue);
+            }
+            finish_response(outcome, None, state, stdout, stderr)
         }
         ":fix" => dispatch_fix_command(
             engine,
@@ -371,105 +449,6 @@ where
             finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
     }
-}
-
-fn dispatch_inspect_command<E, WOut, WErr>(
-    engine: &mut E,
-    cmd: &str,
-    rest: &str,
-    state: &mut DispatchState,
-    stdout: &mut WOut,
-    stderr: &mut WErr,
-) -> io::Result<DispatchOutcome>
-where
-    E: ReplEngine,
-    WOut: Write,
-    WErr: Write,
-{
-    let outcome = match cmd {
-        ":t" | ":type" => {
-            if rest.is_empty() {
-                writeln!(stderr, "usage: :t <expr>")?;
-                return Ok(record_error(state));
-            }
-            engine.type_of(rest)
-        }
-        ":k" | ":kind" => {
-            if rest.is_empty() {
-                writeln!(stderr, "usage: :k <type>")?;
-                return Ok(record_error(state));
-            }
-            engine.kind_of(rest)
-        }
-        ":i" | ":info" => {
-            if rest.is_empty() {
-                writeln!(stderr, "usage: :i <name>")?;
-                return Ok(record_error(state));
-            }
-            engine.info_of(rest)
-        }
-        ":browse" | ":b" => engine.browse(rest),
-        ":doc" => {
-            if rest.is_empty() {
-                writeln!(stderr, "usage: :doc <name>")?;
-                return Ok(record_error(state));
-            }
-            engine.doc_of(rest)
-        }
-        ":search" => {
-            let (query, limit) = parse_search_args(rest);
-            if query.is_empty() {
-                writeln!(stderr, "usage: :search [--all] <type-or-name>")?;
-                return Ok(record_error(state));
-            }
-            engine.search(query, limit)
-        }
-        _ => return Ok(DispatchOutcome::Continue),
-    };
-    finish_response(outcome, None, state, stdout, stderr)
-}
-
-fn parse_search_args(rest: &str) -> (&str, SearchLimit) {
-    let trimmed = rest.trim();
-    if let Some(after) = trimmed.strip_prefix("--all")
-        && (after.is_empty() || after.starts_with(char::is_whitespace))
-    {
-        return (after.trim(), SearchLimit::All);
-    }
-    if let Some(before) = trimmed.strip_suffix("--all")
-        && (before.is_empty() || before.ends_with(char::is_whitespace))
-    {
-        return (before.trim(), SearchLimit::All);
-    }
-    (trimmed, SearchLimit::Default)
-}
-
-fn dispatch_view_command<E, WOut, WErr>(
-    engine: &mut E,
-    cmd: &str,
-    rest: &str,
-    state: &mut DispatchState,
-    stdout: &mut WOut,
-    stderr: &mut WErr,
-) -> io::Result<DispatchOutcome>
-where
-    E: ReplEngine,
-    WOut: Write,
-    WErr: Write,
-{
-    let Some(kind) = CodeViewKind::from_command(cmd) else {
-        return Ok(DispatchOutcome::Continue);
-    };
-    let (expr, options) = match parse_view_args(kind, rest) {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            writeln!(stderr, "{message}")?;
-            stderr.flush()?;
-            return Ok(record_error(state));
-        }
-    };
-    let outcome = engine.code_view(kind, expr, options);
-    finish_response(outcome, None, state, stdout, stderr)
 }
 
 pub(super) fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) -> io::Result<()> {

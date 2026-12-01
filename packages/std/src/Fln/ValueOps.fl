@@ -1,0 +1,116 @@
+/// Layout and indexed decoding shared by the public FLN value operations.
+private module Fln.ValueOps exposing (..)
+
+import Fln.Lex
+
+type RenderView a =
+  | Leaf (Result String String)
+  | Tuple (List a)
+  | List (List a)
+  | Record (List (String, a))
+  | Con String (List a)
+
+flat : (a -> RenderView a)^c -> (a -> Bool)^d -> a -> Result String String
+let rec flat view parens v =
+  match view v with
+  | Leaf rendered -> rendered
+  | Tuple [x] -> Result.map (fun s -> "(" ++ s ++ ",)") ((flat view parens) x)
+  | Tuple xs ->
+    Result.map
+      (fun ps -> "(" ++ String.join ", " ps ++ ")")
+      (Fln.Lex.map_result (flat view parens) xs)
+  | List xs ->
+    Result.map
+      (fun ps -> "[" ++ String.join ", " ps ++ "]")
+      (Fln.Lex.map_result (flat view parens) xs)
+  | Record [] -> Ok "{}"
+  | Record fields ->
+    Result.map
+      (fun ps -> "{ " ++ String.join "; " ps ++ " }")
+      (Fln.Lex.map_result
+        (fun (k, fv) -> Result.map (fun s -> k ++ " = " ++ s) ((flat view parens) fv))
+        fields)
+  | Con head [] -> Ok head
+  | Con head args ->
+    Result.map
+      (fun ps -> head ++ " " ++ String.join " " ps)
+      (Fln.Lex.map_result
+        (fun arg ->
+          Result.map (fun s -> if parens arg then "(" ++ s ++ ")" else s) ((flat view parens) arg)
+        )
+        args)
+
+pretty : (a -> RenderView a)^c -> (a -> Bool)^d -> Int -> Int -> a -> Result String String
+let rec pretty view parens width indent v =
+  match flat view parens v with
+  | Err e -> Err e
+  | Ok flat ->
+    if indent + String.length flat <= width then
+      Ok flat
+    else
+      let next_indent = indent + 2
+      let pad = Fln.Lex.spaces next_indent
+      let close_pad = Fln.Lex.spaces indent
+      match view v with
+      | List [] -> Ok "[]"
+      | List xs ->
+        Result.map
+          (fun ps -> "[\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ "]")
+          (Fln.Lex.map_result
+            (fun item ->
+              Result.map (fun s -> pad ++ s ++ ",") (pretty view parens width next_indent item)
+            )
+            xs)
+      | Tuple [] -> Ok "()"
+      | Tuple [x] ->
+        Result.map
+          (fun s -> "(\n" ++ pad ++ s ++ ",\n" ++ close_pad ++ ")")
+          (pretty view parens width next_indent x)
+      | Tuple xs ->
+        Result.map
+          (fun ps -> "(\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ ")")
+          (Fln.Lex.map_result
+            (fun item ->
+              Result.map (fun s -> pad ++ s ++ ",") (pretty view parens width next_indent item)
+            )
+            xs)
+      | Record [] -> Ok "{}"
+      | Record fields ->
+        Result.map
+          (fun ps -> "{\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ "}")
+          (Fln.Lex.map_result
+            (fun (k, fv) ->
+              Result.map (fun s -> pad ++ k ++ " = " ++ s) (pretty view parens width next_indent fv)
+            )
+            fields)
+      | Con head [single] ->
+        Result.map
+          (fun s -> if parens single then head ++ " (" ++ s ++ ")" else head ++ " " ++ s)
+          (pretty view parens width indent single)
+      | Con head args ->
+        Result.map
+          (fun ps -> head ++ "\n" ++ String.join "\n" ps)
+          (Fln.Lex.map_result
+            (fun arg ->
+              Result.map
+                (fun s -> pad ++ (if parens arg then "(" ++ s ++ ")" else s))
+                (pretty view parens width next_indent arg)
+            )
+            args)
+      | Leaf _ -> Ok flat
+
+map_result_indexed : (Int -> e -> e)^c -> (a -> Result e b)^d -> List a -> Result e (List b)
+let map_result_indexed at_index decode_item xs =
+  let n = List.length xs
+  go : Int -> Fln.Lex.RevList b -> Result e (List b)
+  let rec go i acc =
+    if i >= n then
+      Ok (Fln.Lex.rev_to_list n acc)
+    else
+      match List.get i xs with
+      | Some h ->
+        match decode_item h with
+        | Ok y -> go (i + 1) (Fln.Lex.RCons y acc)
+        | Err e -> Err (at_index i e)
+      | None -> Ok (Fln.Lex.rev_to_list i acc)
+  go 0 Fln.Lex.RNil

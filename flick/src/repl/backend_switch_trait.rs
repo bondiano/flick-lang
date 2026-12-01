@@ -58,6 +58,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().browse(module)
     }
 
+    fn list_scope(&mut self, query: &str) -> EngineResponse {
+        self.active_mut().list_scope(query)
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.active_mut().doc_of(name)
     }
@@ -332,6 +336,11 @@ impl ReplEngine for SwitchingReplEngine {
                 .map(|e| (e.id, e.source.clone()))
                 .collect()
         }
+    }
+
+    #[cfg(feature = "vm")]
+    fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
+        self.active_mut().debug_action(action)
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

@@ -61,9 +61,11 @@ fn make_project_session(host: &MemHost) -> (Session, PathBuf, PathBuf) {
         "\
 module App.Math exposing (scale)
 
+/// A helper used by this module's exported scaling function.
 secret_offset : Int
 let secret_offset = 7
 
+/// Doubles a number and adds the current offset.
 scale : Int -> Int
 let scale x = x * 2 + secret_offset
 ",
@@ -83,6 +85,45 @@ let label s = s
         .unwrap_or_else(|d| panic!("project load failed: {}", shown(&d)));
     assert_eq!(loaded.module_names, vec!["App.Math", "App.Util"]);
     (session, math_path, util_path)
+}
+
+#[test]
+fn inspection_lists_and_documents_open_project_symbols_and_focused_privates() {
+    let host = MemHost::default();
+    let (mut session, _, _) = make_project_session(&host);
+
+    let scale = session
+        .doc_sections("scale")
+        .expect("auto-open project symbol");
+    assert_eq!(scale[0].header, "scale : Int -> Int");
+    assert_eq!(
+        scale[0].markdown.as_deref(),
+        Some("Doubles a number and adds the current offset.")
+    );
+    assert!(session.doc_sections("secret_offset").is_err());
+
+    let scope = session.list_scope("");
+    assert!(scope.contains("  App."), "{scope}");
+    assert!(scope.contains("  List."), "{scope}");
+    assert!(scope.contains("  scale : Int -> Int"), "{scope}");
+    assert!(!scope.contains("secret_offset"), "{scope}");
+    let app = session.list_scope("App");
+    assert!(app.contains("  App.Math."), "{app}");
+    assert!(app.contains("  App.Util."), "{app}");
+
+    session
+        .set_active_module(Some("App.Math"))
+        .expect("focus project module");
+    let doc = session
+        .doc_sections("secret_offset")
+        .expect("focused private symbol");
+    assert_eq!(doc[0].header, "secret_offset : Int");
+    assert_eq!(
+        doc[0].markdown.as_deref(),
+        Some("A helper used by this module's exported scaling function.")
+    );
+    let math = session.list_scope("App.Math");
+    assert!(math.contains("  secret_offset : Int"), "{math}");
 }
 
 #[test]

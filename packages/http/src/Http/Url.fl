@@ -96,5 +96,6 @@ instance Eq Url =
 instance Show Url =
   let show x = show_url x
 
+/// Formats the URL with default secret query parameters masked.
 show_url : Url -> String
 foreign pure show_url from "flick:http/Url" "flickShow"

@@ -63,6 +63,7 @@ mod prepare_ops_handlers;
 pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod stepper;
+mod stepper_debug;
 mod stepper_pins;
 mod stepper_state;
 mod test_runner;
@@ -84,6 +85,7 @@ pub use machine_sandbox::{
 pub use opcode::{PrepareError, Prepared, PreparedStats};
 pub use prepare::{prepare, prepare_rooted};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
+pub use stepper_debug::{DebugFrame, DebugSnapshot};
 pub use test_runner::{
     discover_prepared_tests, discover_tests_program_with_host, execute_prepared_tests,
     execute_prepared_tests_with_options, execute_tests_program, execute_tests_program_with_host,

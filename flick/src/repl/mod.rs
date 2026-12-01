@@ -5,6 +5,7 @@ pub mod backend_catalog;
 pub mod backend_engine;
 mod backend_engine_open;
 mod backend_engine_trait;
+mod backend_history;
 mod backend_prepare;
 mod backend_replay;
 pub mod backend_session;
@@ -18,6 +19,7 @@ pub mod config;
 #[cfg(test)]
 mod conformance_tests;
 mod dispatch;
+mod dispatch_inspect;
 pub mod editor;
 pub mod engine;
 #[cfg(all(test, feature = "wasm-backends"))]
@@ -32,6 +34,7 @@ pub mod measure;
 #[cfg(test)]
 mod measure_tests;
 pub mod output;
+mod pager;
 mod project_cmds;
 pub mod recovery;
 #[cfg(test)]
@@ -41,6 +44,8 @@ mod recovery_tests;
 pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
+mod terminal;
+mod tui;
 pub mod validator;
 pub mod view;
 mod view_emit;
@@ -48,6 +53,8 @@ mod view_fold;
 mod view_highlight;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "vm")]
+mod vm_debug;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
 #[cfg(feature = "vm")]
@@ -130,6 +137,7 @@ pub(crate) struct DispatchState {
     pub had_error: bool,
     pub last_failed: bool,
     pub transcript: Vec<session_io::TranscriptEntry>,
+    pub last_bytecode: Option<String>,
 }
 
 impl DispatchState {
@@ -158,6 +166,7 @@ impl DispatchState {
             had_error: false,
             last_failed: false,
             transcript: Vec::new(),
+            last_bytecode: None,
         };
         (state, warn)
     }
