@@ -29,22 +29,12 @@ func (a *arena) close() {
 	a.mu.Unlock()
 }
 
-func (o *Owner) closeArenas() {
-	o.mu.Lock()
-	o.arenasClosed = true
-	arenas := o.arenas
-	o.arenas = nil
-	o.mu.Unlock()
-	for _, a := range arenas {
-		a.close()
-	}
-}
-
 // ArenaMake is Arena.make (): the compiler has selected fb.owner by region.
 func ArenaMake(fb *Fiber, _ Value) Value {
 	if fb.owner == nil {
 		panic(Defect{"arena requires a scope owner"})
 	}
+	armSignals()
 	o := fb.owner
 	o.mu.Lock()
 	if o.arenasClosed {
@@ -52,7 +42,7 @@ func ArenaMake(fb *Fiber, _ Value) Value {
 		panic(Defect{"arena owner is closed"})
 	}
 	a := &arena{}
-	o.arenas = append(o.arenas, a)
+	o.arenas = append(o.arenas, a.close)
 	o.mu.Unlock()
 	return a
 }

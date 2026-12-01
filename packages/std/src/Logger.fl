@@ -166,6 +166,7 @@ foreign effect with_log_to_stderr from "flick:Logger" "flickWithLogToStderr"
   arity 1
   retention call
 
+/// Writes a message with the given level through the runtime logger.
 write_effect : String -> String ->{} Unit
 foreign effect write_effect from "flick:Logger" "flickLogWrite"
   arity 2

@@ -13,11 +13,17 @@ type Prompt a
 /// The terminal prompts draw on and read key presses from; `node` is the
 /// terminal of the process, and a fake one is a `Layer.succeed Tty` record.
 service Tty =
+  /// Waits for a key or paste event. A quit action raises
+  /// `Terminal.QuitError`.
   read_key : Unit ->{Async; Terminal.QuitError} Terminal.UserInput
+  /// Writes prompt content to the terminal.
   display : String ->{} Unit
+  /// Reads the current terminal width in columns.
   columns : Unit ->{} Int
+  /// Reads the current terminal height in rows.
   rows : Unit ->{} Int
 
+/// Provides the Node.js TTY service under the supplied tag.
 node_of : ServiceTag {Tty} -> Layer none none {Tty}
 foreign pure node_of from "flick:cli" "promptNode"
 
@@ -25,6 +31,7 @@ foreign pure node_of from "flick:cli" "promptNode"
 node : Layer none none {Tty}
 let node = node_of Tty
 
+/// Runs a prompt on the supplied TTY, yielding its answer or a quit error.
 run_of : ServiceTag {Tty} -> Prompt a ->{Async, Tty; Terminal.QuitError} a
 foreign effect run_of from "flick:cli" "promptRun"
   arity 2
@@ -60,6 +67,7 @@ default_theme : Unit ->{} Theme
 foreign default_theme from "flick:cli" "promptDefaultTheme"
   arity 0
 
+/// Runs a prompt on the supplied TTY with a custom theme.
 run_themed_of : ServiceTag {Tty} -> Theme -> Prompt a ->{Async, Tty; Terminal.QuitError} a
 foreign effect run_themed_of from "flick:cli" "promptRunThemed"
   arity 3

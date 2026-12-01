@@ -1,7 +1,7 @@
 [package]
 name = "flick-vm"
 description = "Reference counted virtual machine for Flick's ownership IR"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,9 +12,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["native-host", "record-shapes", "native-regions"]
+default = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
 native-host = []
 record-shapes = []
+http = ["native-host"]
+ffi = ["native-host"]
 native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime"]
 
 [[example]]

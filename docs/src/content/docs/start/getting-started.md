@@ -9,7 +9,7 @@ A local application needs the Flick compiler, Node.js 24.18 or later and
 pnpm. On macOS or Linux, install the latest release into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://bondiano.github.io/flick-lang/install.sh | sh
+curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 

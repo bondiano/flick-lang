@@ -1,0 +1,4 @@
+module Birdwatch.Sightings exposing (total_sightings)
+
+total_sightings : Int -> Int -> Int
+let total_sightings morning afternoon = morning + afternoon

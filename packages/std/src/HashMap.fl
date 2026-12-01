@@ -439,6 +439,8 @@ json :
   Hash k => PureCodec Json k -> PureCodec Json v -> PureCodec Json (HashMap EqHash.Canonical k v)
 foreign pure json from "flick:Schema" "flickHashMapJson"
 
+/// Maps each value with access to its key, preserving the keys and their
+/// equality and hash witness.
 map_values_held : (v^u -> k -> b)^c -> (HashMap w k v)^d -> (HashMap w k b)^(c + d)
 let map_values_held f m =
   match m with
@@ -455,6 +457,7 @@ let map_values_held f m =
     arity 2
     retention call
 
+/// Opens a lazy sequence of key-value pairs in the map's traversal order.
 to_seq_held : (HashMap w k v)^d -> (Seq (k, v))^d
 let to_seq_held m =
   match m with

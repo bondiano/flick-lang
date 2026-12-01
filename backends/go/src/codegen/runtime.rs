@@ -1,6 +1,10 @@
 //! The Go runtime, written beside every program at `flickrt/`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::path::Path;
+
+use super::RUNTIME_PACKAGE;
+use crate::inline::lex::{self, Kind, Token};
 
 /// The runtime's files: name and contents, every `.go` file of
 /// `runtime-go/flickrt` but its tests (`build.rs`).
@@ -109,4 +113,249 @@ pub fn merge_go_sum(runtime_sum: Option<&str>, project_sum: Option<&str>) -> Opt
         out.push('\n');
     }
     Some(out)
+}
+
+struct ReachabilityTables {
+    always_reached: &'static [usize],
+    bigint_file: usize,
+    host_triggers: &'static [(&'static str, usize)],
+    sym_to_files: &'static [(&'static str, &'static [usize])],
+    file_deps: &'static [&'static [usize]],
+    file_selectors: &'static [&'static [&'static str]],
+    cross_methods: &'static [(usize, &'static str, usize)],
+}
+
+const TABLES: ReachabilityTables = include!(concat!(env!("OUT_DIR"), "/go_runtime_reach.rs"));
+
+/// Returns the sorted subset of [`RUNTIME`] (`flickrt/*.go`) transitively
+/// reachable from the program's emitted Go `code` and optional `packages`.
+pub fn reachable_runtime(
+    code: &[(String, String)],
+    packages: &[&Package],
+) -> Vec<(&'static str, &'static str)> {
+    let mut reached = vec![false; RUNTIME.len()];
+    let mut queue = VecDeque::new();
+    let mut selectors: HashSet<String> = HashSet::new();
+    let mark = |idx: usize, reached: &mut [bool], queue: &mut VecDeque<usize>| {
+        if !reached[idx] {
+            reached[idx] = true;
+            queue.push_back(idx);
+        }
+    };
+    for &idx in TABLES.always_reached {
+        mark(idx, &mut reached, &mut queue);
+    }
+    let ext_sources = code
+        .iter()
+        .filter(|(path, _)| {
+            Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("go"))
+        })
+        .map(|(_, src)| src.as_str())
+        .chain(
+            packages
+                .iter()
+                .flat_map(|p| p.files.iter().map(|(_, src)| *src)),
+        );
+    for src in ext_sources {
+        if !seed_from_go_source(src, &mut reached, &mut queue, &mut selectors) {
+            return RUNTIME.to_vec();
+        }
+    }
+    loop {
+        while let Some(idx) = queue.pop_front() {
+            for &dep in TABLES.file_deps[idx] {
+                mark(dep, &mut reached, &mut queue);
+            }
+            for &sel in TABLES.file_selectors[idx] {
+                selectors.insert(sel.to_owned());
+            }
+        }
+        let mut added = false;
+        for &(recv_file, method_name, method_file) in TABLES.cross_methods {
+            if reached[recv_file] && !reached[method_file] && selectors.contains(method_name) {
+                mark(method_file, &mut reached, &mut queue);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    RUNTIME
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &entry)| reached[idx].then_some(entry))
+        .collect()
+}
+
+/// Scans an emitted or optional-package Go file to seed `flickrt` reachability.
+/// Returns `false` if the file cannot be lexed or dot-imports `flickrt` (falling
+/// back to the full runtime).
+fn seed_from_go_source(
+    src: &str,
+    reached: &mut [bool],
+    queue: &mut VecDeque<usize>,
+    selectors: &mut HashSet<String>,
+) -> bool {
+    let Ok(tokens) = lex::lex(src) else {
+        return false;
+    };
+    let mut aliases: HashSet<&str> = HashSet::new();
+    let mut dot_import = false;
+    let mut imports_big = false;
+    let start = scan_source_imports(&tokens, &mut aliases, &mut dot_import, &mut imports_big);
+    if dot_import {
+        return false;
+    }
+    let mut mark = |idx: usize| {
+        if !reached[idx] {
+            reached[idx] = true;
+            queue.push_back(idx);
+        }
+    };
+    if imports_big {
+        mark(TABLES.bigint_file);
+    }
+    for i in start..tokens.len() {
+        let tok = &tokens[i];
+        if tok.kind == Kind::String {
+            let unquoted = unquote_lit(tok.text);
+            for &(key, target) in TABLES.host_triggers {
+                if unquoted == key {
+                    mark(target);
+                }
+            }
+            continue;
+        }
+        if tok.kind != Kind::Ident {
+            continue;
+        }
+        let prev_dot = i > start && tokens[i - 1].kind == Kind::Dot;
+        if !prev_dot
+            && aliases.contains(tok.text)
+            && tokens.get(i + 1).is_some_and(|t| t.kind == Kind::Dot)
+            && let Some(sym) = tokens.get(i + 2).filter(|t| t.kind == Kind::Ident)
+        {
+            if let Ok(pos) = TABLES
+                .sym_to_files
+                .binary_search_by_key(&sym.text, |&(k, _)| k)
+            {
+                for &idx in TABLES.sym_to_files[pos].1 {
+                    mark(idx);
+                }
+            }
+            continue;
+        }
+        if prev_dot {
+            let qual_is_rt = i >= start + 2
+                && tokens[i - 2].kind == Kind::Ident
+                && aliases.contains(tokens[i - 2].text);
+            if !qual_is_rt {
+                selectors.insert(tok.text.to_owned());
+            }
+        }
+    }
+    true
+}
+
+fn scan_source_imports<'a>(
+    tokens: &'a [Token<'a>],
+    aliases: &mut HashSet<&'a str>,
+    dot_import: &mut bool,
+    imports_big: &mut bool,
+) -> usize {
+    let mut pos = 0usize;
+    let skip_semi = |pos: &mut usize| {
+        while tokens.get(*pos).is_some_and(|t| t.kind == Kind::Semi) {
+            *pos += 1;
+        }
+    };
+    skip_semi(&mut pos);
+    if tokens
+        .get(pos)
+        .is_some_and(|t| t.kind == Kind::Ident && t.text == "package")
+    {
+        pos += 1;
+        if tokens.get(pos).is_some_and(|t| t.kind == Kind::Ident) {
+            pos += 1;
+        }
+    }
+    loop {
+        skip_semi(&mut pos);
+        if !tokens
+            .get(pos)
+            .is_some_and(|t| t.kind == Kind::Ident && t.text == "import")
+        {
+            break;
+        }
+        pos += 1;
+        if tokens.get(pos).is_some_and(|t| t.kind == Kind::LParen) {
+            pos += 1;
+            while let Some(tok) = tokens.get(pos) {
+                if matches!(tok.kind, Kind::RParen | Kind::Eof) {
+                    pos += 1;
+                    break;
+                }
+                if tok.kind == Kind::Semi {
+                    pos += 1;
+                    continue;
+                }
+                if !read_one_import(tokens, &mut pos, aliases, dot_import, imports_big) {
+                    break;
+                }
+            }
+        } else if !read_one_import(tokens, &mut pos, aliases, dot_import, imports_big) {
+            break;
+        }
+    }
+    pos
+}
+
+fn read_one_import<'a>(
+    tokens: &'a [Token<'a>],
+    pos: &mut usize,
+    aliases: &mut HashSet<&'a str>,
+    dot_import: &mut bool,
+    imports_big: &mut bool,
+) -> bool {
+    let mut alias: Option<&'a str> = None;
+    let mut is_dot = false;
+    if let Some(tok) = tokens.get(*pos) {
+        if tok.kind == Kind::Dot {
+            is_dot = true;
+            *pos += 1;
+        } else if tok.kind == Kind::Ident {
+            alias = Some(tok.text);
+            *pos += 1;
+        }
+    }
+    let Some(str_tok) = tokens.get(*pos).filter(|t| t.kind == Kind::String) else {
+        return false;
+    };
+    *pos += 1;
+    let path = unquote_lit(str_tok.text);
+    if path == "math/big" {
+        *imports_big = true;
+    } else if path == RUNTIME_PACKAGE {
+        if is_dot {
+            *dot_import = true;
+        } else if let Some(name) = alias {
+            if name != "_" {
+                aliases.insert(name);
+            }
+        } else {
+            aliases.insert("flickrt");
+        }
+    }
+    true
+}
+
+fn unquote_lit(lit: &str) -> &str {
+    if lit.len() >= 2 && (lit.starts_with('"') || lit.starts_with('`')) {
+        &lit[1..lit.len() - 1]
+    } else {
+        lit
+    }
 }

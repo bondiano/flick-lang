@@ -1,0 +1,9 @@
+module Birdwatch.SightingsTest exposing (tests)
+
+import Birdwatch.Sightings exposing (total_sightings)
+
+tests : List Test.Test
+let tests = [
+  Test.test "adds counts from both walks" (fun () -> Test.equal 5 (total_sightings 2 3)),
+  Test.test "counts a day without sightings as zero" (fun () -> Test.equal 0 (total_sightings 0 0)),
+]

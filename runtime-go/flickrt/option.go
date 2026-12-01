@@ -3,12 +3,6 @@ package flickrt
 // The `Option` and `Result` functions the standard library binds, in the
 // order Flick passes the arguments: data-last, `self` at the end.
 
-func opt(v Value) *Data { return v.(*Data) }
-
-func isSome(v Value) bool { return IsSome(v) }
-func isOk(v Value) bool   { return opt(v).Tag == "Success" }
-func value(v Value) Value { return opt(v).Fields()[0] }
-
 func OptionProductMany(xs, self Value) Value {
 	if !IsSome(self) {
 		return None
@@ -35,9 +29,9 @@ func ResultAll(xs Value) Value {
 }
 
 var (
-	ResultFailVoid    Value = Err(Unit)
-	ResultVoid        Value = Ok(Unit)
-	ResultSucceedNone Value = Ok(None)
+	ResultFailVoid    Value = &Data{Tag: "Failure", n: 1, in: [2]Value{Unit}}
+	ResultVoid        Value = &Data{Tag: "Success", n: 1, in: [2]Value{Unit}}
+	ResultSucceedNone Value = &Data{Tag: "Success", n: 1, in: [2]Value{None}}
 )
 
 func ResultFilterOrFail(fb *Fiber, p, orFail, r Value) Value {

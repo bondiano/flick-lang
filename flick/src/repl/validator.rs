@@ -1,11 +1,15 @@
 //! Syntax-driven multi-line REPL input validator and continuation indenter
 //! delegating to [`flick_core::repl::validate`].
 
+use flick_core::diagnostics::Severity;
 use flick_core::repl::validate::{
     PhraseCompleteness, classify_phrase, continuation_indent as core_continuation_indent,
     starts_declaration_tokens,
 };
-use flick_core::syntax::lexer::RawToken;
+use flick_core::source::FileId;
+use flick_core::syntax::kind::SyntaxKind;
+use flick_core::syntax::lexer::{RawToken, lex};
+use flick_core::syntax::parse_repl_phrase;
 use reedline::{ValidationResult, Validator};
 
 /// Reedline [`Validator`] backed by `flick-syntax` phrase and fragment parsers.
@@ -14,8 +18,55 @@ pub struct FlickValidator;
 
 impl Validator for FlickValidator {
     fn validate(&self, line: &str) -> ValidationResult {
-        validate_phrase(line)
+        validate_interactive_phrase(line)
     }
+}
+
+/// Keeps an interactive multi-line phrase open until Enter on a blank line.
+pub(super) fn validate_interactive_phrase(input: &str) -> ValidationResult {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return ValidationResult::Complete;
+    }
+    let needs_blank_line = input
+        .rsplit_once('\n')
+        .is_some_and(|(_, last_line)| !last_line.trim().is_empty());
+    if needs_blank_line
+        || matches!(validate_phrase(input), ValidationResult::Incomplete)
+        || (!trimmed.starts_with(':') && awaits_definition(input))
+    {
+        ValidationResult::Incomplete
+    } else {
+        ValidationResult::Complete
+    }
+}
+
+fn awaits_definition(input: &str) -> bool {
+    let file = FileId::new(0);
+    let (tokens, diagnostics) = lex(input, file);
+    if !diagnostics.is_empty() {
+        return false;
+    }
+    let comment_only = tokens.iter().all(|token| token.kind.is_trivia());
+    if comment_only {
+        return tokens
+            .iter()
+            .any(|token| token.kind == SyntaxKind::DocComment);
+    }
+    if !tokens.iter().any(|token| token.kind == SyntaxKind::Colon) {
+        return false;
+    }
+
+    let parsed = parse_repl_phrase(input, file);
+    !parsed
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity == Severity::Error)
+        && parsed
+            .tree
+            .nodes()
+            .last()
+            .is_some_and(|node| node.kind == SyntaxKind::Signature)
 }
 
 /// Decides whether `input` is syntactically complete or awaits more lines.
@@ -62,7 +113,7 @@ pub fn continuation_indent(buffer: &str, cursor: usize) -> String {
 mod tests {
     use reedline::ValidationResult;
 
-    use super::{continuation_indent, validate_phrase};
+    use super::{continuation_indent, validate_interactive_phrase, validate_phrase};
 
     fn is_incomplete(s: &str) -> bool {
         matches!(validate_phrase(s), ValidationResult::Incomplete)
@@ -70,6 +121,41 @@ mod tests {
 
     fn is_complete(s: &str) -> bool {
         matches!(validate_phrase(s), ValidationResult::Complete)
+    }
+
+    fn interactive_is_incomplete(s: &str) -> bool {
+        matches!(validate_interactive_phrase(s), ValidationResult::Incomplete)
+    }
+
+    #[test]
+    fn match_arms_remain_editable_until_a_blank_line() {
+        let input = "fac : Int -> Int\nlet rec fac x = match x with\n  | 0 -> 1";
+        assert!(interactive_is_incomplete(input));
+        assert!(is_complete(input));
+
+        let input = format!("{input}\n  | n -> n * fac (n - 1)");
+        assert!(interactive_is_incomplete(&input));
+        assert!(!interactive_is_incomplete(&format!("{input}\n  ")));
+        assert!(interactive_is_incomplete("(1 +\n  "));
+    }
+
+    #[test]
+    fn doc_comments_and_signatures_await_their_definition() {
+        assert!(interactive_is_incomplete(
+            "/// Factorial of a nonnegative integer."
+        ));
+        assert!(interactive_is_incomplete("fac : Int -> Int"));
+        assert!(interactive_is_incomplete(
+            "/// Factorial.\nfac : Int -> Int\n"
+        ));
+        assert!(interactive_is_incomplete("/// Factorial.\nlet fac n = n"));
+        assert!(!interactive_is_incomplete(
+            "/// Factorial.\nlet fac n = n\n"
+        ));
+        assert!(!interactive_is_incomplete(
+            "// an ordinary standalone comment"
+        ));
+        assert!(!interactive_is_incomplete("1 + 1"));
     }
 
     #[test]

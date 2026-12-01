@@ -1,0 +1,25 @@
+// Refined types carry a predicate in the type itself. `parse` checks unknown input
+// at runtime; `prove` lets the compiler verify the predicate statically.
+module Main exposing (main)
+
+refined type Percent = Int where fun n -> n >= 0 && n <= 100
+
+apply_discount : Int -> Percent -> Int
+let apply_discount price off = price * (100 - Percent.value off) / 100
+
+parse_discount : Int -> String
+let parse_discount raw =
+  match Percent.parse raw with
+  | Ok pct -> "discounted: \{show (apply_discount 200 pct)}"
+  | Err _ -> "rejected: \{show raw}%"
+
+clamp_percent : Int -> Percent
+let clamp_percent n =
+  if n < 0 then Percent.prove 0 else if n > 100 then Percent.prove 100 else Percent.prove n
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (parse_discount 25)
+  Platform.stdout_line (parse_discount 150)
+  let safe = clamp_percent 140
+  Platform.stdout_line "clamped: \{show (Percent.value safe)}%"

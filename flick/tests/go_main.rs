@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use common::{APP, flick_in, project};
+use common::{APP, flick, flick_in, project};
 use flick_core::build::go::executable;
 
 /// An app that prints `started`, waits for a signal and prints `cleanup`
@@ -350,4 +350,59 @@ fn a_module_that_drops_out_leaves_no_go_file_behind() {
     for file in mine {
         assert_eq!(fs::read_to_string(dir.join(file)).expect(file), "mine");
     }
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn startup_initializes_only_reached_runtime_parts() {
+    let dir = project("go_startup_inittrace", &[]);
+    let out_dir = dir.join("out");
+    let out_str = out_dir.to_str().expect("UTF-8 temp path");
+    let build = flick(&[
+        "build",
+        "tools/bench/startup.fl",
+        "--target",
+        "go",
+        "--allow-tool",
+        "go",
+        "--profile",
+        "release",
+        "--out-dir",
+        out_str,
+    ]);
+    assert!(build.status.success(), "{build:?}");
+
+    let binary = out_dir.join(executable("main"));
+    let run = Command::new(&binary)
+        .env("GODEBUG", "inittrace=1")
+        .output()
+        .expect("startup binary runs");
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n");
+
+    let stderr = String::from_utf8(run.stderr).expect("UTF-8 inittrace");
+    let init_lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("init "))
+        .collect();
+    assert!(
+        !init_lines.is_empty() && init_lines.len() <= 30,
+        "expected 1..=30 initialized Go packages for startup.fl, got {}:\n{stderr}",
+        init_lines.len()
+    );
+    let flickrt_line = init_lines
+        .iter()
+        .copied()
+        .find(|line| line.starts_with("init flick.app/flickrt "))
+        .unwrap_or_else(|| panic!("missing flick.app/flickrt inittrace line:\n{stderr}"));
+    let allocs_field = flickrt_line
+        .rsplit(", ")
+        .next()
+        .and_then(|part| part.strip_suffix(" allocs"))
+        .and_then(|num| num.parse::<usize>().ok())
+        .unwrap_or_else(|| panic!("malformed inittrace allocs in `{flickrt_line}`"));
+    assert!(
+        allocs_field <= 100,
+        "expected flickrt init to perform <= 100 allocations, got {allocs_field} in `{flickrt_line}`"
+    );
 }

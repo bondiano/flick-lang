@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T16:38:08.518Z",
+  "title": "Design System: Flick",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Fork Violet",
+        "tonalRamp": ["oklch(15% 0.052 283.6)", "oklch(26% 0.104 283.6)", "oklch(38% 0.148 283.6)", "oklch(49% 0.196 283.6)", "oklch(61% 0.196 283.6)", "oklch(72% 0.148 283.6)", "oklch(84% 0.091 283.6)", "oklch(95% 0.035 283.6)"]
+      },
+      "violet-night": {
+        "role": "primary",
+        "displayName": "Violet Night"
+      },
+      "link-day": {
+        "role": "primary",
+        "displayName": "Link Day"
+      },
+      "link-night": {
+        "role": "primary",
+        "displayName": "Link Night"
+      },
+      "violet-wash-day": {
+        "role": "primary",
+        "displayName": "Violet Wash Day"
+      },
+      "violet-wash-night": {
+        "role": "primary",
+        "displayName": "Violet Wash Night"
+      },
+      "action-amber": {
+        "role": "secondary",
+        "displayName": "Action Amber",
+        "tonalRamp": ["oklch(15% 0.041 85.3)", "oklch(26% 0.082 85.3)", "oklch(38% 0.117 85.3)", "oklch(49% 0.154 85.3)", "oklch(61% 0.154 85.3)", "oklch(72% 0.117 85.3)", "oklch(84% 0.072 85.3)", "oklch(95% 0.027 85.3)"]
+      },
+      "action-amber-hover": {
+        "role": "secondary",
+        "displayName": "Action Amber Hover"
+      },
+      "rail-amber-day": {
+        "role": "secondary",
+        "displayName": "Rail Amber Day"
+      },
+      "service-cobalt-day": {
+        "role": "tertiary",
+        "displayName": "Service Cobalt Day",
+        "tonalRamp": ["oklch(15% 0.046 259.9)", "oklch(26% 0.092 259.9)", "oklch(38% 0.131 259.9)", "oklch(49% 0.173 259.9)", "oklch(61% 0.173 259.9)", "oklch(72% 0.131 259.9)", "oklch(84% 0.081 259.9)", "oklch(95% 0.031 259.9)"]
+      },
+      "service-cobalt-night": {
+        "role": "tertiary",
+        "displayName": "Service Cobalt Night"
+      },
+      "service-green-day": {
+        "role": "tertiary",
+        "displayName": "Service Green Day",
+        "tonalRamp": ["oklch(15% 0.031 158.1)", "oklch(26% 0.063 158.1)", "oklch(38% 0.089 158.1)", "oklch(49% 0.118 158.1)", "oklch(61% 0.118 158.1)", "oklch(72% 0.089 158.1)", "oklch(84% 0.055 158.1)", "oklch(95% 0.021 158.1)"]
+      },
+      "service-green-night": {
+        "role": "tertiary",
+        "displayName": "Service Green Night"
+      },
+      "failure-coral-day": {
+        "role": "tertiary",
+        "displayName": "Failure Coral Day",
+        "tonalRamp": ["oklch(15% 0.048 17.1)", "oklch(26% 0.095 17.1)", "oklch(38% 0.135 17.1)", "oklch(49% 0.179 17.1)", "oklch(61% 0.179 17.1)", "oklch(72% 0.135 17.1)", "oklch(84% 0.083 17.1)", "oklch(95% 0.032 17.1)"]
+      },
+      "failure-coral-night": {
+        "role": "tertiary",
+        "displayName": "Failure Coral Night"
+      },
+      "error-text-day": {
+        "role": "tertiary",
+        "displayName": "Error Text Day"
+      },
+      "error-text-night": {
+        "role": "tertiary",
+        "displayName": "Error Text Night"
+      },
+      "success-day": {
+        "role": "tertiary",
+        "displayName": "Success Day"
+      },
+      "success-night": {
+        "role": "tertiary",
+        "displayName": "Success Night"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": ["oklch(15% 0.003 260.6)", "oklch(26% 0.005 260.6)", "oklch(38% 0.008 260.6)", "oklch(49% 0.010 260.6)", "oklch(61% 0.010 260.6)", "oklch(72% 0.008 260.6)", "oklch(84% 0.005 260.6)", "oklch(95% 0.002 260.6)"]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper"
+      },
+      "chalk": {
+        "role": "neutral",
+        "displayName": "Chalk"
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night",
+        "tonalRamp": ["oklch(15% 0.015 270.1)", "oklch(26% 0.029 270.1)", "oklch(38% 0.041 270.1)", "oklch(49% 0.054 270.1)", "oklch(61% 0.054 270.1)", "oklch(72% 0.041 270.1)", "oklch(84% 0.025 270.1)", "oklch(95% 0.010 270.1)"]
+      },
+      "panel-night": {
+        "role": "neutral",
+        "displayName": "Panel Night"
+      },
+      "heading-night": {
+        "role": "neutral",
+        "displayName": "Heading Night"
+      },
+      "text-day": {
+        "role": "neutral",
+        "displayName": "Text Day"
+      },
+      "text-night": {
+        "role": "neutral",
+        "displayName": "Text Night"
+      },
+      "muted-day": {
+        "role": "neutral",
+        "displayName": "Muted Day"
+      },
+      "muted-night": {
+        "role": "neutral",
+        "displayName": "Muted Night"
+      },
+      "rule-day": {
+        "role": "neutral",
+        "displayName": "Rule Day"
+      },
+      "rule-night": {
+        "role": "neutral",
+        "displayName": "Rule Night"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Page title",
+        "purpose": "Fluid size for documentation page titles."
+      },
+      "title": {
+        "displayName": "Section title",
+        "purpose": "Second-level headings in reading pages."
+      },
+      "body": {
+        "displayName": "Reading text",
+        "purpose": "Long-form documentation."
+      },
+      "code": {
+        "displayName": "Code and values",
+        "purpose": "Source, signatures, shortcuts, and aligned values."
+      },
+      "navigation": {
+        "displayName": "Navigation",
+        "purpose": "Top-level links in the shared header."
+      }
+    },
+    "shadows": [
+      {
+        "name": "action-stroke",
+        "value": "inset 0 0 0 3px var(--sl-color-white)",
+        "purpose": "Outline of the secondary landing action."
+      },
+      {
+        "name": "navigation-current",
+        "value": "inset 0 -3px 0 var(--sl-color-accent)",
+        "purpose": "Underline of the current header link."
+      }
+    ],
+    "motion": [
+      {
+        "name": "lesson-action",
+        "value": "160ms ease-out",
+        "purpose": "Lesson CTA background and arrow feedback."
+      },
+      {
+        "name": "playground-control",
+        "value": "180ms ease-out",
+        "purpose": "Playground toolbar feedback."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "landing-wide-map",
+        "value": "40rem"
+      },
+      {
+        "name": "documentation-sidebar",
+        "value": "50rem"
+      },
+      {
+        "name": "landing-two-column",
+        "value": "60rem"
+      },
+      {
+        "name": "documentation-desktop-toc",
+        "value": "72rem"
+      },
+      {
+        "name": "landing-route-turns",
+        "value": "75rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action link",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main navigation link borrows the colors of the signature sign.",
+      "html": "<a class=\"ds-primary\" href=\"/start/getting-started/\">Get started <svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14m-6-6 6 6-6 6\"/></svg></a>",
+      "css": ".ds-primary { display: inline-flex; align-items: center; gap: 0.6rem; box-sizing: border-box; min-height: 52px; padding: 0.55rem 1.35rem 0.35rem; border-radius: var(--flick-radius-action, 8px); font: 600 1.15rem / 1.1 var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); text-decoration: none; } .ds-primary { background: var(--flick-sign, #0e1116); color: var(--flick-sign-ink, #fff); } .ds-primary svg { flex-shrink: 0; margin-top: -0.2rem; } .ds-primary:hover { background: var(--sl-color-accent, #5b3fd6); } .ds-primary:focus-visible { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 3px; } @media (max-width: 39.99rem) { .ds-primary { min-height: 44px; padding-inline: 1rem; } }"
+    },
+    {
+      "name": "Outlined action link",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "A secondary landing action with an inset foreground stroke.",
+      "html": "<a class=\"ds-outline\" href=\"/play/\">Open playground</a>",
+      "css": ".ds-outline { display: inline-flex; align-items: center; gap: 0.6rem; box-sizing: border-box; min-height: 52px; padding: 0.55rem 1.35rem 0.35rem; border-radius: var(--flick-radius-action, 8px); font: 600 1.15rem / 1.1 var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); text-decoration: none; } .ds-outline { color: var(--sl-color-white, #0e1116); box-shadow: inset 0 0 0 3px var(--sl-color-white, #0e1116); } .ds-outline:hover { color: var(--sl-color-accent-high, #4a30c4); box-shadow: inset 0 0 0 3px var(--sl-color-accent, #5b3fd6); } .ds-outline:focus-visible { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 3px; } @media (max-width: 39.99rem) { .ds-outline { min-height: 44px; padding-inline: 1rem; } }"
+    },
+    {
+      "name": "Compiler demo button",
+      "kind": "button",
+      "refersTo": "button-demo",
+      "description": "Amber sets apart the action that runs the landing demo.",
+      "html": "<button class=\"ds-demo\" type=\"button\">Try to make it lie</button>",
+      "css": ".ds-demo { min-height: 44px; padding: 0.65rem 1rem 0.5rem; border: 0; border-radius: var(--flick-radius-action, 8px); background: var(--flick-line-amber, #ffc20e); color: #0e1116; font: 700 1rem / 1.1 var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); cursor: pointer; } .ds-demo:hover:not(:disabled) { background: var(--flick-amber-hover, #ffd34d); } .ds-demo:disabled { cursor: progress; } .ds-demo:focus-visible { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 3px; }"
+    },
+    {
+      "name": "Playground Run button",
+      "kind": "button",
+      "refersTo": "button-run",
+      "description": "The amber action uses the compact radius in the editor toolbar.",
+      "html": "<button class=\"ds-run\" type=\"button\">Run</button>",
+      "css": ".ds-run { min-width: 6.25rem; min-height: 2.125rem; padding: 0.5rem 0.75rem 0.25rem; border: 1px solid var(--flick-line-amber, #ffc20e); border-radius: var(--flick-radius-control, 4px); background: var(--flick-line-amber, #ffc20e); color: #0e1116; font: 600 0.875rem / 1.35 var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); cursor: pointer; transition: background-color 180ms ease-out, border-color 180ms ease-out, color 180ms ease-out; } .ds-run:active:not(:disabled) { background: var(--sl-color-gray-6, #e3e6ea); } .ds-run:hover:not(:disabled) { border-color: var(--flick-amber-hover, #ffd34d); background: var(--flick-amber-hover, #ffd34d); } .ds-run:disabled { opacity: 0.5; cursor: not-allowed; } .ds-run:focus-visible { outline: 2px solid var(--sl-color-accent-high, #4a30c4); outline-offset: 3px; } @media (max-width: 36rem) { .ds-run { min-width: 5rem; min-height: 2.75rem; padding-inline: 0.625rem; } } @media (prefers-reduced-motion: reduce) { .ds-run { transition: none; } }"
+    },
+    {
+      "name": "Documentation search",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "A foreground stroke contains the search icon and input.",
+      "html": "<label class=\"ds-search\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"m16 16 4.5 4.5\"/></svg><input type=\"search\" aria-label=\"Search query\" placeholder=\"Effects, types, services…\"></label>",
+      "css": ".ds-search { display: flex; align-items: center; gap: 0.75rem; border: 2px solid var(--sl-color-white, #0e1116); border-radius: var(--flick-radius-control, 4px); padding: 0.7rem 1rem; color: var(--sl-color-gray-3, #56606c); background: var(--sl-color-bg, #f0f2f4); } .ds-search svg { flex-shrink: 0; } .ds-search input { min-width: 0; width: 100%; padding: 0; border: 0; background: transparent; color: var(--sl-color-white, #0e1116); font: 400 1rem var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); caret-color: var(--sl-color-accent, #5b3fd6); } .ds-search input::placeholder { color: var(--sl-color-gray-3, #56606c); } .ds-search input:focus { outline: 0; } .ds-search:focus-within { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 2px; }"
+    },
+    {
+      "name": "Header navigation",
+      "kind": "nav",
+      "refersTo": "navigation-link",
+      "description": "The active link carries a violet line along the bottom of the header.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Site\"><a href=\"/start/\" aria-current=\"page\">Docs</a><a href=\"/play/\">Playground</a><a href=\"/repl/\">REPL</a></nav>",
+      "css": ".ds-nav { display: flex; min-height: 3.75rem; gap: 1.75rem; background: var(--sl-color-bg, #f0f2f4); border-bottom: 1px solid var(--sl-color-hairline, #d3d7dd); } .ds-nav a { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: -1px; color: var(--sl-color-white, #0e1116); font: 600 1rem var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); text-decoration: none; white-space: nowrap; } .ds-nav a:hover { color: var(--sl-color-accent-high, #4a30c4); } .ds-nav a[aria-current] { box-shadow: inset 0 -3px 0 var(--sl-color-accent, #5b3fd6); } .ds-nav a:focus-visible { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 3px; }"
+    },
+    {
+      "name": "Tour chapter card",
+      "kind": "card",
+      "refersTo": "chapter-card",
+      "description": "A flat panel groups lesson links, progress, and the next step.",
+      "html": "<article class=\"ds-chapter\"><header><span class=\"ds-chapter-number\">01</span><h2>Basics</h2><span class=\"ds-chapter-count\" aria-label=\"0 of 13 lessons complete\">0/13</span></header><div class=\"ds-chapter-progress\" aria-hidden=\"true\"></div><ul><li><a href=\"/tour/program/\"><span class=\"ds-chapter-dot\" aria-hidden=\"true\"></span><span class=\"ds-chapter-index\">1.</span>A program, top to bottom</a></li><li><a href=\"/tour/hello/\"><span class=\"ds-chapter-dot\" aria-hidden=\"true\"></span><span class=\"ds-chapter-index\">2.</span>Hello</a></li></ul></article>",
+      "css": ".ds-chapter { --ds-route: var(--flick-line-violet, #5b3fd6); display: flex; flex-direction: column; background: var(--flick-panel, #fff); border: 1px solid var(--sl-color-hairline, #d3d7dd); font-family: var(--sl-font, Overpass, 'Segoe UI', system-ui, sans-serif); } .ds-chapter header { display: flex; align-items: center; gap: 0.65rem; padding: 0.95rem 1.15rem 0.75rem; } .ds-chapter h2 { margin: 0; color: var(--sl-color-white, #0e1116); font-size: 1.12rem; font-weight: 800; line-height: 1.25; } .ds-chapter-number { padding: 0.16rem 0.42rem; color: var(--ds-route); background: color-mix(in srgb, var(--ds-route) 14%, transparent); font: 700 0.78rem var(--sl-font-mono, 'JetBrains Mono', ui-monospace, Menlo, monospace); font-variant-numeric: tabular-nums; } .ds-chapter-count { margin-left: auto; color: var(--sl-color-gray-3, #56606c); font: 600 0.78rem var(--sl-font-mono, 'JetBrains Mono', ui-monospace, Menlo, monospace); font-variant-numeric: tabular-nums; } .ds-chapter-progress { height: 3px; background: var(--sl-color-hairline-light, #dde0e5); } .ds-chapter ul { margin: 0; padding: 0.45rem 0 0.55rem; list-style: none; } .ds-chapter a { display: flex; align-items: center; gap: 0.55rem; box-sizing: border-box; min-height: 36px; padding: 0.35rem 1.15rem; color: var(--sl-color-text, #1f252d); font-size: 0.94rem; line-height: 1.35; text-decoration: none; } .ds-chapter a:hover { background: color-mix(in srgb, var(--ds-route) 10%, transparent); color: var(--sl-color-white, #0e1116); } .ds-chapter-index { flex: none; min-width: 1.5rem; color: var(--sl-color-gray-3, #56606c); font: 400 0.78rem var(--sl-font-mono, 'JetBrains Mono', ui-monospace, Menlo, monospace); font-variant-numeric: tabular-nums; } .ds-chapter-dot { flex: none; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--sl-color-gray-4, #8f98a3); background: var(--flick-panel, #fff); } .ds-chapter a:focus-visible { outline: 3px solid var(--sl-color-accent, #5b3fd6); outline-offset: 3px; }"
+    },
+    {
+      "name": "Diagnostic code",
+      "kind": "chip",
+      "refersTo": "error-code",
+      "description": "Coral distinguishes compiler diagnostics in the landing demo.",
+      "html": "<span class=\"ds-diagnostic\">T001</span>",
+      "css": ".ds-diagnostic { display: inline-block; padding: 0.1rem 0.4rem 0; background: var(--flick-line-coral-ink, #c8283f); color: var(--flick-sign-ink, #fff); font: 700 0.86em var(--sl-font-mono, 'JetBrains Mono', ui-monospace, Menlo, monospace); }"
+    },
+    {
+      "name": "Contract fork",
+      "kind": "custom",
+      "description": "A contract branches to its consumers at a circular interchange.",
+      "html": "<svg class=\"ds-route\" viewBox=\"0 0 460 170\" role=\"img\" aria-label=\"One contract for the server and client\"><path d=\"M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300\"/><path d=\"M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300\"/><circle cx=\"28\" cy=\"85\" r=\"20\"/><circle class=\"ds-route-change\" cx=\"94\" cy=\"85\" r=\"6\"/><circle cx=\"300\" cy=\"29\" r=\"17\"/><circle cx=\"300\" cy=\"141\" r=\"17\"/><text x=\"8\" y=\"130\">contract</text><text x=\"328\" y=\"27\">server</text><text x=\"328\" y=\"139\">client</text></svg>",
+      "css": ".ds-route { display: block; width: 100%; max-width: 32rem; background: var(--sl-color-bg, #f0f2f4); } .ds-route path { fill: none; stroke: var(--flick-line-violet, #5b3fd6); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; } .ds-route circle { fill: var(--flick-panel, #fff); stroke: var(--sl-color-white, #0e1116); stroke-width: 6; } .ds-route .ds-route-change { stroke: var(--flick-line-violet, #5b3fd6); stroke-width: 4; } .ds-route text { fill: var(--sl-color-white, #0e1116); font: 600 17px var(--sl-font-mono, JetBrains Mono, ui-monospace, monospace); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Railway wayfinding",
+    "overview": "Flick uses route diagrams and station signs to show how a program flows. Color gives each line a job, and labels carry the same meaning for readers who distinguish the colors differently. Documentation uses the same visual cues in a quieter reading column.\n\nRounded rails connect circular terminals and interchanges across the homepage and brand artwork. Standalone landing panels use generous corners. Dense toolbars and the editor retain a compact rhythm.",
+    "keyCharacteristics": [
+      "Color-coded routes with text labels",
+      "Pale gray and deep navy reading themes",
+      "Circular stations, rounded landing panels, and compact toolbars"
+    ],
+    "rules": [
+      {
+        "name": "The Route Color Rule",
+        "body": "Keep violet for results and brand accents, cobalt and green for distinct services, coral for failures, and amber for actions. Attach labels to the route colors.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do use the shared radius tokens for actions, compact controls, and standalone landing panels.",
+      "Do preserve clear channels and use the wordmark for the surrounding theme.",
+      "Do pair route colors, progress, and failure states with readable labels or messages.",
+      "Do use circular stations at terminals and interchanges and label the route meanings."
+    ],
+    "donts": []
+  }
+}

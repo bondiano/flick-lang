@@ -22,6 +22,8 @@ foreign effect snapshot from "flick:rt" "snapshotDefault"
 snapshot_with : Int -> Int -> JsValue ->{; SnapshotError} Unknown
 foreign effect snapshot_with from "flick:rt" "snapshot"
 
+/// Exposes a task function to JavaScript as a promise-returning callback
+/// bound to the current scope.
 promise_callback : (a ->{r; e} b)^c ->{r} (PromiseCallback a b)^c
 foreign effect promise_callback from "flick:rt" "promiseCallback"
   retention owner

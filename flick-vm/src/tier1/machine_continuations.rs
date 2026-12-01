@@ -134,7 +134,10 @@ impl Machine<'_, '_> {
                 .and_then(|slot| slot.perform_span);
             return Err(Error::ResumeTwice);
         };
-        if let Err(err) = self.transfer_fuel(captured.frames.frames.len()) {
+        if let Err(err) = self
+            .check_stack_depth(captured.frames.frames.len())
+            .and_then(|()| self.transfer_fuel(captured.frames.frames.len()))
+        {
             if let Some(slot) = self.continuations.get_mut(&id) {
                 slot.continuation = Some(captured);
             }

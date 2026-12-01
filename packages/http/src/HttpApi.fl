@@ -116,6 +116,8 @@ with_payload :
 foreign pure with_payload from "flick:http-api/HttpApi" "httpApiWithPayload"
   arity 2
 
+/// Configures the endpoint to decode a plain-text request body with the
+/// supplied codec.
 text_payload :
   PureCodec Json String ->
   Endpoint l (Request p q h b ->{r; e} s) ->
@@ -137,6 +139,8 @@ with_form_payload :
 foreign pure with_form_payload from "flick:http-api/HttpApi" "httpApiWithFormPayload"
   arity 2
 
+/// Configures the endpoint to encode a plain-text success body with the given
+/// status and codec.
 text_success :
   Int ->
   PureCodec Json String ->

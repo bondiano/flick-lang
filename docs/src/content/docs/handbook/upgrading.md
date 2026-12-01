@@ -77,6 +77,7 @@ change needs.
 | [VM Tier 2 compiles integer loops through Cranelift](#vm-tier-2-compiles-integer-loops-through-cranelift) | no | — |
 | [Plugin protocol `0.6.0`: extensible `@attributes`](#plugin-protocol-060-extensible-attributes) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044`, `FLICK-S014` |
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
+| [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1057,3 +1058,12 @@ depended on leaving astral leading characters unchanged.
 - Eligible pure 32-bit integer `while` loops over `let mut` variables and `Ref` cells compile once per prepared program through `wasmtime` and Cranelift as `wasmparser`-validated core WebAssembly with zero `unsafe`, preserving cell identity, writing updated cells back on exit, and peeling/unrolling periods for positive countdowns with literal divisors `2..=8`.
 - Overflow, division by zero (`0`), `Int.min_value / -1` (`Int.min_value`), and `Int.min_value % -1` (`0`) follow the backend numeric policy without host traps; any non-`i32` input, cell alias, invalid cell, active scheduler/deadline state, trap, or mid-loop fuel boundary bails out cleanly to tier 1 with the loop's original unmodified inputs.
 - `flick run --target vm` and `flick test --target vm` default to tier 2 (`--vm-tier 2` / `tier2`, or `[target.vm] tier = "2"`) on native builds with `native-regions` enabled and fall back to tier 1 when `native-regions` is disabled; `--vm-tier 1` and `--vm-tier 0` remain selectable (`flick repl` continues to default to tier 0). Existing Flick sources require no edits.
+
+## Standalone VM runtime (`flick-vm`) and `--exe` executables
+
+Releases distribute a standalone `flick-vm` binary beside `flick` containing the Tier 0/1/2 VM, shared stdlib, native HTTP/CLI/filesystem/process host primitives, and sandbox verifier without compiler, parser, checker, or backend components (`http`, `ffi`, and `native-regions` Cargo features are selectable at build time).
+
+- `flick-vm run [--vm-tier <tier>] [--entry <Module>] <app.fvm> [-- <args>…]` runs `.fvm` images without `flick`, matching `flick run --target vm` arguments, environment, stdio streaming, and exit codes.
+- `flick build --target vm --exe` appends the serialized sandbox policy, `.fvm` image, and `FLKQ` trailer onto the matching `flick-vm` runtime beside `flick` (or `FLICK_VM_BIN`), producing self-contained `flick-<entry>` executables that run with an empty `PATH` and enforce build-time `--capabilities`, `--allow-capability`, `--deny-capability`, `--fuel`, `--heap-bytes`, `--wall-time`, and `--max-stack-depth` settings (`[target.vm]` in `flick.toml`). Mismatched compiler or memory-IR hashes fail naming both digests (`FLICK-P012`); a missing runtime binary fails with `FLICK-P013` and never downloads another revision.
+
+Existing Flick sources require no edits.

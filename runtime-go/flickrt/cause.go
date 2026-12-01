@@ -1,10 +1,33 @@
 package flickrt
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 )
+
+// A stackFrame is `References.CurrentStackFrame`: the span a task runs in.
+// Its stack is the Flick line that opened the span, `at file.fl:line`.
+//
+// shortcut: a stack only when the options ask for it with `captureStackTrace = true`, where the JS target captures one unless they say `false`; capture by default if a program needs it
+type stackFrame struct {
+	name   string
+	stack  string
+	parent Value // an Option of a stackFrame
+}
+
+// Exit is how a computation ended: its value, or the cause it failed with.
+type Exit struct {
+	value Value
+	cause *Cause
+}
+
+// done is the end of a pull; Flick never sees one.
+type done struct{ value Value }
+
+func isDoneReason(r *Cause) bool {
+	_, ok := r.err.(*done)
+	return ok && r.kind == causeFail
+}
 
 // Cause is why a computation failed: typed failures, defects and
 // interruptions, sequential or parallel. A failing computation panics with
@@ -217,6 +240,26 @@ func finalized(cause, fin *Cause) *Cause {
 // so the defect is told and compared as that value.
 func dieOf(err Value) *Cause { return &Cause{kind: causeDie, defect: describe(err), err: err} }
 
+// defectMessage is a defect as the JS target describes it: the message of
+// an error, without its name and the Flick lines it unwound.
+func defectMessage(defect string) string {
+	text, _, _ := strings.Cut(defect, "\n    at ")
+	text = strings.TrimSuffix(text, "\n")
+	name, message, ok := strings.Cut(text, ": ")
+	if ok && isJSErrorName(name) {
+		return message
+	}
+	return text
+}
+
+func isJSErrorName(name string) bool {
+	switch name {
+	case "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError", "AggregateError":
+		return true
+	}
+	return false
+}
+
 // message is a defect as the JS target describes it (`describeDefect`):
 // the constructor of a value, else the message of its text.
 func (c *Cause) message() string {
@@ -261,8 +304,12 @@ func causeOf(r any) *Cause {
 		return &Cause{kind: causeDie, defect: x.Message + "\n" + flickFrames(), thrown: true}
 	case error:
 		return &Cause{kind: causeDie, defect: x.Error() + "\n" + flickFrames(), thrown: true}
+	case string:
+		return &Cause{kind: causeDie, defect: x + "\n" + flickFrames(), thrown: true}
+	case interface{ String() string }:
+		return &Cause{kind: causeDie, defect: x.String() + "\n" + flickFrames(), thrown: true}
 	}
-	return &Cause{kind: causeDie, defect: fmt.Sprint(r) + "\n" + flickFrames(), thrown: true}
+	return &Cause{kind: causeDie, defect: Show(r).(string) + "\n" + flickFrames(), thrown: true}
 }
 
 // skipHandler is the failure in a fiber asked to stop while it is
@@ -333,9 +380,11 @@ func Try(fb *Fiber, body Eff, handle func(*Fiber, Value) Value) Value {
 	panic(&Failure{caught})
 }
 
-var (
-	appErrorTag = Tag("Prelude.AppError.AppError")
-)
+var appErrorTag onFirstUse[string]
+
+func appErrorTagOf() string {
+	return appErrorTag.get(func() string { return Tag("Prelude.AppError.AppError") })
+}
 
 // FromResult is the value of an `Ok`; an `Err` fails with its error.
 func FromResult(r Value) Value {
@@ -347,7 +396,7 @@ func FromResult(r Value) Value {
 
 // AppFail fails with an `AppError` of the message.
 func AppFail(message Value) Value {
-	return Fail(NewData(appErrorTag, Rec("message", message, "details", None)))
+	return Fail(NewData(appErrorTagOf(), Rec("message", message, "details", None)))
 }
 
 // describe is the text of a reason, as the JS runner writes one: a
@@ -391,7 +440,7 @@ func report(c *Cause) string {
 	}
 	if !c.has(causeDie) {
 		for _, r := range c.reasons() {
-			if d, ok := r.err.(*Data); ok && r.kind == causeFail && d.Tag == appErrorTag {
+			if d, ok := r.err.(*Data); ok && r.kind == causeFail && d.Tag == appErrorTagOf() {
 				return "error: " + AsRecord(d.Fields()[0]).Get("message").(string)
 			}
 		}

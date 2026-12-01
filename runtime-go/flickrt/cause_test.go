@@ -34,7 +34,7 @@ func TestTryHandlesTypedFailuresOnly(t *testing.T) {
 	if c == nil || !c.has(causeDie) {
 		t.Error("a defect is no typed failure")
 	}
-	if report(&Cause{kind: causeFail, err: NewData(appErrorTag, Rec("message", "no port", "details", None))}) != "error: no port" {
+	if report(&Cause{kind: causeFail, err: NewData(appErrorTagOf(), Rec("message", "no port", "details", None))}) != "error: no port" {
 		t.Error("an AppError is reported by its message")
 	}
 }
