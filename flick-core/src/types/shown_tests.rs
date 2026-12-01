@@ -211,7 +211,10 @@ fn normal_row(row: &Type) -> Type {
 fn an_elided_stage_region_is_the_written_out_signature() {
     let interface = probe(&format!(
         "{}{}",
-        foreign("written", "forall s. String ->{Scope s} (Unit ->{} String)^{s}"),
+        foreign(
+            "written",
+            "forall s. String ->{Scope s} (Unit ->{} String)^{s}"
+        ),
         foreign("elided", "String ->{Scope s} (Unit ->{} String)^{s}"),
     ));
     let scheme = |name: &str| {
