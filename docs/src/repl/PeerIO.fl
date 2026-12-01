@@ -1,0 +1,70 @@
+module PeerIO exposing (
+  WireCell,
+  peer_status,
+  peer_submit,
+  take_input,
+  finish_input,
+  defer_input,
+  pending_input,
+  needs_seed,
+  send_seed,
+  publish,
+  clear_transcript,
+  take_updates,
+)
+
+import State exposing (Cell, PeerStatus)
+
+type alias WireCell = {
+  id : Int
+  input : String
+  backend : String
+  tag : String
+  text : String
+  stdout : String
+  stderr : String
+}
+
+peer_status : Unit ->{} PeerStatus
+foreign peer_status from "./peer-session.ts" "peerStatus"
+  arity 0
+
+peer_submit : String -> String ->{} String
+foreign peer_submit from "./peer-session.ts" "peerSubmit"
+  arity 2
+
+take_input : Unit ->{} { source : String; remote : Bool }
+foreign take_input from "./peer-session.ts" "peerTakeInput"
+  arity 0
+
+finish_input : Unit ->{} Unit
+foreign finish_input from "./peer-session.ts" "peerFinishInput"
+  arity 0
+
+defer_input : Unit ->{} Unit
+foreign defer_input from "./peer-session.ts" "peerDeferInput"
+  arity 0
+
+pending_input : Unit ->{} String
+foreign pending_input from "./peer-session.ts" "peerPending"
+  arity 0
+
+needs_seed : Unit ->{} Bool
+foreign needs_seed from "./peer-session.ts" "peerNeedsSeed"
+  arity 0
+
+send_seed : List Cell ->{} Unit
+foreign send_seed from "./peer-session.ts" "peerSeed"
+  arity 1
+
+publish : Cell ->{} Unit
+foreign publish from "./peer-session.ts" "peerPublish"
+  arity 1
+
+clear_transcript : Unit ->{} Unit
+foreign clear_transcript from "./peer-session.ts" "peerReset"
+  arity 0
+
+take_updates : Unit ->{} { replace : Bool; cells : List WireCell }
+foreign take_updates from "./peer-session.ts" "peerTakeUpdates"
+  arity 0

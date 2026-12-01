@@ -7,6 +7,7 @@ import Actions exposing (
   history_down,
   history_up,
   reset_session,
+  run_peer,
   resubmit_edited_cell,
   set_pending,
   start_edit_cell,
@@ -15,13 +16,15 @@ import Actions exposing (
   submit_pending,
   switch_backend,
   sync_from_editor,
+  sync_peer,
   update_edit_text,
 )
+import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output)
-import State exposing (Backend(..), Cell, Model, status_text, tr)
+import State exposing (Backend(..), Cell, Model, running_text, status_text, tr)
 
-hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
-let hidden_trigger id act =
+hidden_button : String -> Ui.Handler Ui.ClickSnapshot -> Ui
+let hidden_button id handler =
   Ui.with_host
     {
       ...Ui.host
@@ -30,11 +33,15 @@ let hidden_trigger id act =
       aria_hidden = Some true
       tab_index = Some (-1)
     }
-    (Ui.button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { act () }) } [])
+    (Ui.button { disabled = false; on_click = handler } [])
+
+hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+let hidden_trigger id act =
+  hidden_button id (Ui.Event.latest (fun _ -> task { act () }))
 
 backend_choice : Atom.Writable Model -> Model -> Backend -> String -> Ui
 let backend_choice model m target label =
-  let active = m.backend == target
+  let active = if m.peer.role == "guest" then target == Vm else m.backend == target
   Ui.with_host
     {
       ...Ui.host
@@ -43,7 +50,8 @@ let backend_choice model m target label =
     }
     (Ui.button
       {
-        disabled = m.running || m.loading || active
+        disabled =
+          m.running || m.loading || active || m.peer.role != "local" || m.peer.phase != "idle"
         on_click = Ui.Event.exhaust (fun _ -> task { switch_backend model target })
       }
       [Ui.text label])
@@ -56,7 +64,7 @@ let toolbar model m = ui {
         { ...Ui.host; id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
         (button
           {
-            disabled = not m.running
+            disabled = not m.running || m.peer.role == "guest"
             on_click = Ui.Event.latest (fun _ -> task { stop_running model })
           }
           (text (tr m.locale "Stop" "Стоп")))
@@ -64,8 +72,10 @@ let toolbar model m = ui {
         { ...Ui.host; class_name = Some "fr-btn" }
         (button
           {
-            disabled = m.loading
-            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model })
+            disabled = m.loading || m.peer.role == "guest" || m.peer.phase != "idle"
+            on_click = Ui.Event.exhaust (fun _ -> task {
+              if m.peer.role == "host" then submit_input model ":reset" else reset_session model
+            })
           }
           (text (tr m.locale "Reset" "Сброс")))
       Ui.with_host
@@ -76,6 +86,7 @@ let toolbar model m = ui {
             on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
           }
           (text ":help"))
+      peer_toggle model m
     Ui.with_host
       { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
       span {
@@ -190,12 +201,34 @@ let prompt_area model m = ui {
           }
           (text (tr m.locale "Run" "Выполнить")))
     div { class_name = "fr-prompt-hint" }
-      (text
-        (tr
-          m.locale
-          "Enter submits · Shift-Enter newline · Up/Down history · Tab complete · Ctrl-C stop"
-          "Enter — отправить · Shift-Enter — перенос · Up/Down — история · Tab — дополнение · Ctrl-C — стоп"))
+      if m.peer.role == "guest" then
+        text
+          (tr
+            m.locale
+            "Enter submits · Shift-Enter newline · :browse lists shared names · :t shows a type"
+            "Enter — отправить · Shift-Enter — перенос · :browse — имена общей сессии · :t — тип")
+      else
+        text
+          (tr
+            m.locale
+            "Enter submits · Shift-Enter newline · Up/Down history · Tab complete · Ctrl-C stop"
+            "Enter — отправить · Shift-Enter — перенос · Up/Down — история · Tab — дополнение · Ctrl-C — стоп")
 }
+
+pending_cell : Model -> Ui
+let pending_cell m =
+  let badge = if m.peer.role == "guest" then "[…]" else "[" ++ show m.next_id ++ "]"
+  ui {
+    div { class_name = "fr-pending" }
+      div { class_name = "fr-cell-input-row" }
+        span { class_name = "fr-prompt-badge" } (text badge)
+        pre { class_name = "fr-cell-pending-input" } (text m.in_flight)
+      div { class_name = "fr-cell-output" }
+        div { class_name = "fr-note" } (text (running_text m))
+  }
+
+visible_cells : Model -> List Cell
+let visible_cells m = if m.peer.role == "guest" then m.peer_cells else m.cells
 
 view : Atom.Writable Model -> Model -> Ui
 let view model m = ui {
@@ -206,7 +239,10 @@ let view model m = ui {
     hidden_trigger "fr-hist-down" (fun () -> history_down model)
     hidden_trigger "fr-stop" (fun () -> stop_running model)
     hidden_trigger "fr-stream" (fun () -> drain_streams model)
+    hidden_trigger "fr-peer" (fun () -> sync_peer model)
+    hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
     toolbar model m
+    peer_panel model m
     if m.load_error != "" then
       Ui.with_host
         { ...Ui.host; role = Some "alert" }
@@ -218,7 +254,7 @@ let view model m = ui {
     else
       empty
     div { class_name = "fr-transcript" }
-      if List.is_empty m.cells && m.in_flight == "" then
+      if List.is_empty (visible_cells m) && m.in_flight == "" then
         div { class_name = "fr-welcome" }
           paragraph
             text
@@ -235,14 +271,9 @@ let view model m = ui {
             span { class_name = "fr-code" } (text ":help")
             text "."
       else
-        Ui.fragment (List.map (cell_view model m) m.cells)
+        Ui.fragment (List.map (cell_view model m) (visible_cells m))
       if m.in_flight != "" then
-        div { class_name = "fr-pending" }
-          div { class_name = "fr-cell-input-row" }
-            span { class_name = "fr-prompt-badge" } (text ("[" ++ show m.next_id ++ "]"))
-            pre { class_name = "fr-cell-pending-input" } (text m.in_flight)
-          div { class_name = "fr-cell-output" }
-            div { class_name = "fr-note" } (text (tr m.locale "Running…" "Выполняется…"))
+        pending_cell m
       else
         empty
       if m.running && (m.live_stdout != "" || m.live_stderr != "") then

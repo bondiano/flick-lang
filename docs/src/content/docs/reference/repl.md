@@ -281,6 +281,28 @@ structured `Inspector` or CLI `Raw` text. `:doc <name>` renders `///`
 documentation comments as formatted Markdown with highlighted code blocks and
 clickable type signatures.
 
+#### Work together in a browser session
+
+Open the browser REPL on both devices and choose **Connect REPLs** in each
+tab. Keep both tabs open during the exchange.
+
+1. In the tab whose session you want to share, select **VM** and choose
+   **Create invitation**. Copy the invitation and send it to the guest.
+2. The guest pastes the invitation into their REPL and chooses **Create
+   reply**, then sends the reply back to the host.
+3. Paste the reply into the hosting REPL and choose **Connect guest**.
+
+The guest sees recent entries from the host's transcript. Everyone can
+submit Flick phrases and see their results. The host's VM runs each
+phrase, so a guest can use a function that was defined before they
+joined. The host controls interruption and reset. When the guest
+disconnects, their tab returns to its own session and the host keeps the
+shared definitions and values.
+
+The browsers use STUN to discover possible network addresses and establish
+a direct WebRTC connection. Networks that require a relay can prevent the
+connection from opening.
+
 ## Command reference
 
 The table below matches `flick repl --eval ':help'`:

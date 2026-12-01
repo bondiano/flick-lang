@@ -65,6 +65,12 @@ export interface ReplEditorCallbacks {
   readonly onInterrupt: () => void;
 }
 
+export interface ReplEditor {
+  view: EditorView;
+  setText(text: string): void;
+  useGuestInput(guest: boolean): void;
+}
+
 const external = Annotation.define<boolean>();
 const lexMarks = new Map<string, Decoration>();
 const semMarks = new Map<string, Decoration>();
@@ -206,12 +212,14 @@ export const createReplEditor = (
   label: string,
   host: ReplSessionHost,
   callbacks: ReplEditorCallbacks,
-): EditorView => {
+): ReplEditor => {
+  let privateInput: EditorState | undefined;
+  let session = 0;
   const replHover = hoverTooltip(async (view, at) => {
     const doc = view.state.doc.toString();
-    if (doc.trim().length === 0) return null;
+    if (doc.trim().length === 0 || privateInput) return null;
     const shown = (await host.hover(doc, at).catch(() => null)) as HoverPayload | null;
-    if (shown === null || view.state.doc.toString() !== doc) return null;
+    if (shown === null || view.state.doc.toString() !== doc || privateInput) return null;
     return {
       pos: clamp(shown.from, doc.length),
       end: clamp(shown.to, doc.length),
@@ -221,6 +229,7 @@ export const createReplEditor = (
   });
 
   const replCompletions = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    if (privateInput) return null;
     const word = context.matchBefore(WORD_OR_CMD);
     const from = word?.from ?? context.pos;
     const optional = context.state.sliceDoc(Math.max(0, from - 2), from) === ".?";
@@ -230,7 +239,7 @@ export const createReplEditor = (
     const items = (await host.complete(context.state.doc.toString(), at, dotted).catch(() => null)) as
       | ReadonlyArray<CompletionItem>
       | null;
-    if (items === null || items.length === 0) return null;
+    if (items === null || items.length === 0 || privateInput) return null;
     return {
       from,
       options: items.map((it) => ({
@@ -272,7 +281,7 @@ export const createReplEditor = (
 
     private async load(): Promise<void> {
       const source = this.view.state.doc.toString();
-      if (source.trim().length === 0) return;
+      if (source.trim().length === 0 || privateInput) return;
       const at = this.view.state.selection.main.head;
       const before = at > 0 ? source.slice(at - 1, at) : "";
       const gen = ++this.generation;
@@ -303,10 +312,12 @@ export const createReplEditor = (
       callbacks.onSubmit();
       return true;
     }
+    const submittedSession = session;
+    const stillCurrent = () => view.state.doc.toString() === text && submittedSession === session;
     void host
       .classify(text)
       .then((res) => {
-        if (view.state.doc.toString() !== text) return;
+        if (!stillCurrent()) return;
         if (res.status === "incomplete") {
           const pos = view.state.selection.main.head;
           const insert = `\n${res.indent}`;
@@ -318,7 +329,7 @@ export const createReplEditor = (
           callbacks.onSubmit();
         }
       })
-      .catch(() => callbacks.onSubmit());
+      .catch(() => { if (stillCurrent()) callbacks.onSubmit(); });
     return true;
   };
 
@@ -357,46 +368,60 @@ export const createReplEditor = (
     return true;
   };
 
-  return new EditorView({
-    parent,
-    state: EditorState.create({
-      doc: initialText,
-      extensions: [
-        history(),
-        lexColors,
-        semanticField,
-        signatureField,
-        replHover,
-        ViewPlugin.fromClass(ReplIdePlugin),
-        autocompletion({ override: [replCompletions] }),
-        keymap.of([
-          { key: "Enter", run: handleEnter },
-          { key: "Shift-Enter", run: handleShiftEnter },
-          { key: "Tab", run: handleTab },
-          { key: "ArrowUp", run: handleUp },
-          { key: "ArrowDown", run: handleDown },
-          { key: "Ctrl-c", run: handleCtrlC },
-          ...completionKeymap,
-          ...defaultKeymap,
-          ...historyKeymap,
-        ]),
-        EditorView.contentAttributes.of({
-          "aria-label": label,
-          autocapitalize: "off",
-          autocorrect: "off",
-          spellcheck: "false",
-        }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged && !update.transactions.some((t) => t.annotation(external) === true)) {
-            callbacks.onChange();
-          }
-        }),
-      ],
-    }),
+  const makeState = (doc: string) => EditorState.create({
+    doc,
+    extensions: [
+      history(),
+      lexColors,
+      semanticField,
+      signatureField,
+      replHover,
+      ViewPlugin.fromClass(ReplIdePlugin),
+      autocompletion({ override: [replCompletions] }),
+      keymap.of([
+        { key: "Enter", run: handleEnter },
+        { key: "Shift-Enter", run: handleShiftEnter },
+        { key: "Tab", run: handleTab },
+        { key: "ArrowUp", run: handleUp },
+        { key: "ArrowDown", run: handleDown },
+        { key: "Ctrl-c", run: handleCtrlC },
+        ...completionKeymap,
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      EditorView.contentAttributes.of({
+        "aria-label": label,
+        autocapitalize: "off",
+        autocorrect: "off",
+        spellcheck: "false",
+      }),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && !update.transactions.some((t) => t.annotation(external) === true)) {
+          callbacks.onChange();
+        }
+      }),
+    ],
   });
+  const view = new EditorView({ parent, state: makeState(initialText) });
+  return {
+    view,
+    setText: text => replaceReplEditorText(view, text),
+    useGuestInput(guest) {
+      if (guest && !privateInput) {
+        privateInput = view.state;
+        session++;
+        view.setState(makeState(""));
+      } else if (!guest && privateInput) {
+        const restored = privateInput;
+        privateInput = undefined;
+        session++;
+        view.setState(restored);
+      }
+    },
+  };
 };
 
-export const replaceReplEditorText = (view: EditorView, text: string): void => {
+const replaceReplEditorText = (view: EditorView, text: string): void => {
   if (view.state.doc.toString() === text) return;
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: text },
