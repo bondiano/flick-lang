@@ -218,6 +218,16 @@ pub(super) fn optimized_with_primitives(
     by_class: bool,
     primitives: &dyn PrimitiveEval,
 ) -> ir::Module {
+    optimized_with_cost(modules, module, by_class, primitives, &opt::NoInlineCost).0
+}
+
+pub(super) fn optimized_with_cost(
+    modules: &[Compiled],
+    module: &Compiled,
+    by_class: bool,
+    primitives: &dyn PrimitiveEval,
+    inline_cost: &dyn opt::InlineCost,
+) -> (ir::Module, opt::ModuleInlineStats) {
     let mut ir = (*module.ir).clone();
     let exported = |name: &str| {
         #[cfg(not(target_arch = "wasm32"))]
@@ -235,8 +245,15 @@ pub(super) fn optimized_with_primitives(
     };
     let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
-    opt::optimize_with_primitives(&mut ir, &exported, &generics, &arity, primitives);
-    ir
+    let report = opt::optimize_with_cost(
+        &mut ir,
+        &exported,
+        &generics,
+        &arity,
+        primitives,
+        inline_cost,
+    );
+    (ir, report.inline)
 }
 
 #[cfg(test)]

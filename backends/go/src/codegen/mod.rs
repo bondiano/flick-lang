@@ -18,6 +18,7 @@ mod adt_ops_emit;
 mod arith;
 mod call;
 mod closures;
+mod cost;
 mod decide;
 mod decide_place;
 mod direct;
@@ -63,6 +64,7 @@ mod shape;
 mod stmt;
 mod typed;
 
+pub use cost::{GO_MODULE_GROWTH_BUDGET_BYTES, GoInlineCost, ModuleSizeEntry, ModuleSizeReport};
 pub use foreign::{Bindings, is_relative};
 pub use input::Input;
 pub use inspect::go_module;
