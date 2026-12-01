@@ -92,6 +92,35 @@ fn scalar_instance_head<'d>(
     Some((class, scalar))
 }
 
+pub(super) fn resolve_scalar_method_head(
+    head: &Expr,
+    lang: &flick_backend_support::Known<'_>,
+) -> Option<ScalarMethod> {
+    let ExprKind::Method { dict, name, .. } = &head.kind else {
+        return None;
+    };
+    let (class, scalar) = scalar_instance_head(dict, lang)?;
+    if lang.get(Lang::Eq).is_some_and(|(_, c)| c == class) && name == "eq" {
+        Some(ScalarMethod::Eq(scalar))
+    } else if lang.get(Lang::Ord).is_some_and(|(_, c)| c == class) && name == "compare" {
+        Some(ScalarMethod::Compare(scalar))
+    } else if lang.get(Lang::Hash).is_some_and(|(_, c)| c == class) && name == "hash" {
+        Some(ScalarMethod::Hash(scalar))
+    } else if lang.get(Lang::Show).is_some_and(|(_, c)| c == class)
+        && lang.get(Lang::ShowMethod).is_some_and(|(_, m)| m == name)
+    {
+        Some(ScalarMethod::Show(scalar))
+    } else if class == "Display"
+        && lang
+            .get(Lang::DisplayMethod)
+            .is_some_and(|(_, m)| m == name)
+    {
+        Some(ScalarMethod::Display(scalar))
+    } else {
+        None
+    }
+}
+
 impl<'a> Gen<'a> {
     pub(super) fn opt_con(&self, c: &Constructor) -> Option<OptCon> {
         match js_names::native(self.input.lang, c) {
@@ -282,30 +311,7 @@ impl<'a> Gen<'a> {
 
     /// Recognizes a built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` method on `head`.
     pub(super) fn scalar_method_head(&self, head: &Expr) -> Option<ScalarMethod> {
-        let ExprKind::Method { dict, name, .. } = &head.kind else {
-            return None;
-        };
-        let lang = self.input.lang;
-        let (class, scalar) = scalar_instance_head(dict, lang)?;
-        if lang.get(Lang::Eq).is_some_and(|(_, c)| c == class) && name == "eq" {
-            Some(ScalarMethod::Eq(scalar))
-        } else if lang.get(Lang::Ord).is_some_and(|(_, c)| c == class) && name == "compare" {
-            Some(ScalarMethod::Compare(scalar))
-        } else if lang.get(Lang::Hash).is_some_and(|(_, c)| c == class) && name == "hash" {
-            Some(ScalarMethod::Hash(scalar))
-        } else if lang.get(Lang::Show).is_some_and(|(_, c)| c == class)
-            && lang.get(Lang::ShowMethod).is_some_and(|(_, m)| m == name)
-        {
-            Some(ScalarMethod::Show(scalar))
-        } else if class == "Display"
-            && lang
-                .get(Lang::DisplayMethod)
-                .is_some_and(|(_, m)| m == name)
-        {
-            Some(ScalarMethod::Display(scalar))
-        } else {
-            None
-        }
+        resolve_scalar_method_head(head, self.input.lang)
     }
 
     /// Emits a full application of a built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display`

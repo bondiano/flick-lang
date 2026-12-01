@@ -7,7 +7,7 @@ use std::env;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::{Artifact, Settings, builtin_modules, optimized_with_primitives, specifier};
+use super::{Artifact, Settings, builtin_modules, optimized_with_cost, specifier};
 use crate::codegen::Known;
 pub use crate::codegen::go::go_mod;
 use crate::codegen::go::{
@@ -82,18 +82,6 @@ pub fn emit(
             &|module, foreign, prim| go_bindings.allows_primitive(module, foreign, prim),
         )
     });
-    // the same optimization as the JS target's, so constant folding agrees
-    let optimized: Vec<ir::Module> = modules
-        .iter()
-        .map(|module| {
-            if let Some(prims) = primitives.as_ref() {
-                optimized_with_primitives(modules, module, false, prims)
-            } else {
-                (*module.ir).clone()
-            }
-        })
-        .collect();
-    let own: Vec<&ir::Module> = optimized.iter().collect();
     // shortcut: the built-in modules as the default environment selects their
     // `@native` clauses, which today bind the same on go; select them for the
     // environment (`BuiltinModules::module_for`) once one binds go alone
@@ -101,6 +89,21 @@ pub fn emit(
         .iter()
         .filter(|m| is_builtin(&m.name))
         .collect();
+    let raw_own: Vec<&ir::Module> = modules.iter().map(|m| &*m.ir).collect();
+    let inline_cost = settings
+        .release
+        .then(|| go::GoInlineCost::new(&known, &raw_own, &builtins, go_bindings));
+    let optimized: Vec<ir::Module> = modules
+        .iter()
+        .map(|module| {
+            if let (Some(prims), Some(cost)) = (primitives.as_ref(), inline_cost.as_ref()) {
+                optimized_with_cost(modules, module, false, prims, cost).0
+            } else {
+                (*module.ir).clone()
+            }
+        })
+        .collect();
+    let own: Vec<&ir::Module> = optimized.iter().collect();
     let foreign = foreign_files(compilation, settings, read);
     let lines: Vec<&[u32]> = sources.files().map(SourceFile::line_starts).collect();
     let source_texts: Vec<&str> = sources.files().map(|f| f.text.as_str()).collect();

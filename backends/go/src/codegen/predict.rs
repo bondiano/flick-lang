@@ -7,7 +7,7 @@ use super::arith::Native;
 use super::go_type::{GoType, OptCon, Want};
 use super::{Gen, own};
 
-fn lit_go_type(lit: &Lit) -> Option<GoType> {
+pub(super) fn lit_go_type(lit: &Lit) -> Option<GoType> {
     let native = match lit {
         Lit::Int(_) => Native::Int,
         Lit::Int8(_) => Native::Int8,
