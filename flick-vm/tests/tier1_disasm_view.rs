@@ -12,7 +12,7 @@ fn inspect_preserves_record_overlay_and_specialized_field_metadata() {
     let checked = session
         .check_view(
             "spread_probe : { x : Int } -> { y : Int } -> ({ x : Int; y : Int }, Int)\n\
-             let spread_probe left right = ({ ...left; ...right }, left.x)",
+             let spread_probe = ({ ..._1; ..._2 }, _1.x)",
             None,
         )
         .expect("check record spread declaration");

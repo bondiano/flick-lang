@@ -50,6 +50,6 @@ let copy_only_updates handle =
 log_updates : Unit ->{} (List String)^{}
 let log_updates () =
   let ref = Ref.make []
-  Ref.update ref (fun lines -> lines ++ ["first"])
+  Ref.update ref (++ ["first"])
   Ref.update_some ref (fun lines -> Some (lines ++ ["second"]))
   Ref.get ref

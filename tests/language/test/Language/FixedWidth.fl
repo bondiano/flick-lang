@@ -30,28 +30,28 @@ let is_err r =
   | Ok _ -> false
 
 add_num : Numeric a => a -> a -> a
-let add_num a b = a + b
+let add_num = (+)
 
 sub_num : Numeric a => a -> a -> a
-let sub_num a b = a - b
+let sub_num = (-)
 
 mul_num : Numeric a => a -> a -> a
-let mul_num a b = a * b
+let mul_num = (*)
 
 neg_num : Numeric a => a -> a
 let neg_num a = -a
 
 div_int : Integer a => a -> a -> a
-let div_int a b = a / b
+let div_int = (/)
 
 rem_int : Integer a => a -> a -> a
-let rem_int a b = a % b
+let rem_int = (%)
 
 pow_num : Numeric a => a -> a -> a
-let pow_num a b = a ** b
+let pow_num = (**)
 
 half_float : Floating a => a -> a
-let half_float x = x / 2.0
+let half_float = (/ 2.0)
 
 tests : List Test.Test
 let tests = [

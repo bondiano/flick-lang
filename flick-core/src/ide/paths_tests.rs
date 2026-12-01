@@ -316,8 +316,7 @@ type alias Box = { catch : Inner; orelse : String }
 type alias Outer = { outer : Option Box }
 
 read_all : List Box -> List Outer -> (List Int, List String, List (Option Int))
-let read_all boxes outers =
-  (List.map .catch.value boxes, List.map .orelse boxes, List.map .outer.?catch.value outers)
+let read_all = (List.map .catch.value _1, List.map .orelse _1, List.map .outer.?catch.value _2)
 ";
     let f = main(src);
     let ide = f.ide();

@@ -8,7 +8,7 @@ type alias Set = OrderedSet.OrderedSet Int
 
 /// The set of the elements, inserted in order.
 set_of : List Int -> Set
-let set_of xs = List.fold_left (fun s x -> OrderedSet.insert x s) OrderedSet.empty xs
+let set_of xs = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty xs
 
 /// The elements in traversal order.
 listed : OrderedSet.OrderedSet a -> List a
@@ -43,9 +43,9 @@ let run_model ops =
       (fun (xs, acc) (op, x) ->
         let next =
           if op <= 1 then
-            List.sort ([x] ++ List.filter (fun y -> y != x) xs)
+            List.sort ([x] ++ List.filter (!= x) xs)
           else if op == 2 then
-            List.filter (fun y -> y != x) xs
+            List.filter (!= x) xs
           else
             xs
         let shown = if op == 3 then [List.contains x xs] else []

@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: a53fb54cf2c60e80
+source_hash: bc8e9b76c2dfc039
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -194,7 +194,7 @@ foreign pure double_it from inline """
 
 ```flick
 compare_ints : Int -> Int -> Int
-let compare_ints a b = a - b
+let compare_ints = (-)
 
 sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
 foreign sort_with from "./sort.mjs" "sortWith"

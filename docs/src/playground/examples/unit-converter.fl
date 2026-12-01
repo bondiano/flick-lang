@@ -24,22 +24,22 @@ component converter () = ui {
     div { class_name = "controls" }
       button {
         disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (fun n -> n - 5) })
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (_ - 5) })
       }
         text "-5 °C"
       button {
         disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (fun n -> n - 1) })
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (_ - 1) })
       }
         text "-1 °C"
       button {
         disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (fun n -> n + 1) })
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (+ 1) })
       }
         text "+1 °C"
       button {
         disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (fun n -> n + 5) })
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (+ 5) })
       }
         text "+5 °C"
     div { class_name = "presets" }

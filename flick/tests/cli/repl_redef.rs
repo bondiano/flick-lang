@@ -89,7 +89,7 @@ type alias State = { count : Int }
 let! state = Ref.make { count = 1 }
 :redef type alias State = { count : Int; tag : String } with fun _ -> todo
 (Ref.get state).count
-:redef type alias State = { count : Int; tag : String } with fun old -> { count = old.count + 10; tag = \"v2\" }
+:redef type alias State = { count : Int; tag : String } with ({ count = _.count + 10; tag = \"v2\" })
 (Ref.get state).count
 (Ref.get state).tag
 let! counter = Ref.make 5

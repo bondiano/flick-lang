@@ -12,10 +12,7 @@ use super::accept;
 fn completes_earlier_phrases_shadowing_let_bang_and_docs() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "let counter = 1");
-    accept(
-        &mut session,
-        "/// Adds one to an integer.\nlet inc x = x + 1",
-    );
+    accept(&mut session, "/// Adds one to an integer.\nlet inc = (+ 1)");
     accept(&mut session, "let! answer = task { 42 }");
 
     let items = session.complete_pending("cou", 3, false);

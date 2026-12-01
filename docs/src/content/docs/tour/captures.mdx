@@ -20,7 +20,7 @@ A function given as an argument has a rule of its own. A parameter without a
 type that is applied, as `action` below, is taken for a pure function. So it
 cannot be given `say`, which prints:
 
-```flick fail FLICK-T003
+```flick fail FLICK-T003 FLICK-T097
 say : Unit ->{Host.Console} Unit
 let say () = Platform.stdout_line "hi"
 

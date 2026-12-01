@@ -50,7 +50,7 @@ let decorate =
     Greeter
     (task {
       let prefix = Greeter.greet "p"
-      { greet = fun name -> prefix ++ name }
+      { greet = (prefix ++) }
     })
 
 alias_basic : Unit ->{} String

@@ -93,7 +93,7 @@ let requests () =
     |> Http.ClientRequest.set_hash "top"
     |> Http.ClientRequest.prepend_url "http://fake"
     |> Http.ClientRequest.append_url "b"
-    |> Http.ClientRequest.update_url (fun u -> u ++ "/c")
+    |> Http.ClientRequest.update_url (++ "/c")
   Platform.stdout_line ("show: " ++ (show r))
   Platform.stdout_line
     ("url: "
@@ -253,8 +253,7 @@ let responses () =
     ("schema_body_url_params: " ++ (show (Http.ClientResponse.schema_body_url_params pairs form2)))
   Platform.stdout_line
     ("filter_status: "
-      ++ (show
-        (Http.ClientResponse.status (Http.ClientResponse.filter_status (fun s -> s < 300) echoed))))
+      ++ (show (Http.ClientResponse.status (Http.ClientResponse.filter_status (< 300) echoed))))
   let login = Http.Client.execute_with fake (Http.ClientRequest.get "http://fake/login")
   Platform.stdout_line ("cookies: " ++ (show (Http.ClientResponse.cookies login)))
   try
@@ -306,7 +305,7 @@ let combinators () =
       Http.Client.execute_with fake (Http.ClientRequest.get "http://fake/fallback")
     )
   Platform.stdout_line ("catch: " ++ (body_of (recovered, "http://fake/missing")))
-  let filtered = fake |> Http.Client.filter_status (fun s -> s == 200)
+  let filtered = fake |> Http.Client.filter_status (== 200)
   try Platform.stdout_line ("filter_status: " ++ (body_of (filtered, "http://fake/missing"))) with
   | e -> Platform.stdout_line ("filter_status: " ++ (describe e))
   let or_else =
@@ -328,7 +327,7 @@ let combinators () =
   let attempts = Ref.make 0
   let flaky =
     Http.Client.make (fun request url ->
-      Ref.update attempts (fun n -> n + 1)
+      Ref.update attempts (+ 1)
       if Ref.get attempts < 3 then
         Http.ServerResponse.to_client_response
           request
@@ -345,7 +344,7 @@ let combinators () =
   Ref.set attempts 0
   let transient =
     Http.Client.make (fun request url ->
-      Ref.update attempts (fun n -> n + 1)
+      Ref.update attempts (+ 1)
       let status = if Ref.get attempts < 2 then 503 else 200
       Http.ServerResponse.to_client_response
         request
@@ -371,7 +370,7 @@ let combinators () =
       await response
     )
   Platform.stdout_line ("transformed: " ++ (body_of (transformed, "http://fake/tr")))
-  let responded = fake |> Http.Client.transform_response (fun response -> await response)
+  let responded = fake |> Http.Client.transform_response (await _)
   Platform.stdout_line ("transform_response: " ++ (body_of (responded, "http://fake/trr")))
   let made_with =
     Http.Client.make_with (fun prepared -> Http.Client.execute_with fake (await prepared)) (fun r ->

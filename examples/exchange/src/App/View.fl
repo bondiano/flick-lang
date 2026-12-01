@@ -47,7 +47,7 @@ let ladder book =
 
 /// An ANSI control sequence.
 control : String -> String
-let control code = "\u{1b}[" ++ code
+let control = ("\u{1b}[" ++)
 
 /// The text in the graphic style `code`, which ends with it.
 paint : String -> String -> String
@@ -100,6 +100,4 @@ let frame settings done tally book =
       ++ Tally.lines tally
       ++ [""]
       ++ List.map (row_line widest) rows
-  control "H"
-    ++ String.join "" (List.map (fun line -> "  \{line}\{control "K"}\n") lines)
-    ++ control "J"
+  control "H" ++ String.join "" (List.map ("  \{_}\{control "K"}\n") lines) ++ control "J"

@@ -37,7 +37,7 @@ let bytes_of xs = Bytes.from_list xs |> Result.with_default Bytes.empty
 
 // Higher-rank generic consumer verifying local given propagation.
 with_to_seq_first : (forall c a. ToSeq c a => c -> Option a) -> (Option Int, Option Int)
-let with_to_seq_first pick = (pick [7, 8], pick (bytes_of [9, 10]))
+let with_to_seq_first = (_1 [7, 8], _1 (bytes_of [9, 10]))
 
 tests : List Test.Test
 let tests = [
@@ -176,8 +176,8 @@ let tests = [
         Collections.all_in allowed_set [2, 6, 4],
         Collections.all_in allowed_set [2, 5, 4],
         Collections.all_in allowed_bytes (NonEmpty.cons 2 [6]),
-        Collections.count (fun n -> n % 2 == 0) (Chunk.from_list [1, 2, 3, 4, 5, 6]),
-        Collections.count (fun b -> b >= 128) (bytes_of [10, 128, 255, 64]),
+        Collections.count (_ % 2 == 0) (Chunk.from_list [1, 2, 3, 4, 5, 6]),
+        Collections.count (>= 128) (bytes_of [10, 128, 255, 64]),
       )
       Test.equal ([2, 4, 6], [2, 4, 6], (true, false, true, 3, 2)) (
         kept_from_infinite,
@@ -190,9 +190,9 @@ let tests = [
     Test.test "ToSeq consumers terminate on infinite Seq" (fun () ->
       let nats = Seq.from 10
       let prefix = Seq.to_list (Collections.take 4 nats)
-      let found = Collections.find (fun n -> n % 7 == 0) nats
-      let has_even = Collections.any (fun n -> n > 15 && n % 2 == 0) nats
-      let all_small = Collections.all (fun n -> n < 13) nats
+      let found = Collections.find (_ % 7 == 0) nats
+      let has_even = Collections.any (_1 > 15 && _1 % 2 == 0) nats
+      let all_small = Collections.all (< 13) nats
       let head_nat = first nats
       let lookup_map = HashMap.from_list EqHash.canonical [(11, "eleven"), (13, "thirteen")]
       let lazy_hits = Seq.to_list (Seq.take 2 (Collections.lookup_all nats lookup_map))
@@ -249,7 +249,7 @@ let tests = [
             Collections.each_effect
               (fun n ->
                 if n == 3 then Fail.fail (Stop n)
-                Ref.modify visited_each (fun xs -> ((), xs ++ [n]))
+                Ref.modify visited_each ((), _ ++ [n])
               )
               (Seq.from 1)
             Ok ()
@@ -262,7 +262,7 @@ let tests = [
               (Collections.fold_effect
                 (fun acc n ->
                   if n == 3 then Fail.fail (Stop n)
-                  Ref.modify visited_fold (fun xs -> ((), xs ++ [n]))
+                  Ref.modify visited_fold ((), _ ++ [n])
                   acc + n
                 )
                 0
@@ -277,7 +277,7 @@ let tests = [
                 (traverse
                   (fun n ->
                     if n == 20 then Fail.fail (Stop n)
-                    Ref.modify visited_trav (fun xs -> ((), xs ++ [n]))
+                    Ref.modify visited_trav ((), _ ++ [n])
                     n + 1
                   )
                   (Trie.from_list [("a", 10), ("b", 20), ("c", 30)])))
@@ -304,12 +304,12 @@ let tests = [
             let m1 = HashMap.from_list w [("Ada", 1), ("Bob", 2)]
             let m2 = HashMap.from_list w [("BOB", 20), ("Cid", 3)]
             let merged = combine m1 m2
-            let mapped = map (fun n -> n + 100) merged
+            let mapped = map (+ 100) merged
             let set1 = HashSet.from_list w ["Ada", "Bob"]
             let set2 = HashSet.from_list w ["ADA", "Cid"]
             let union_set = combine set1 set2
             let matched = Seq.to_list (Collections.filter_members union_set ["ada", "DAN", "cid"])
-            let sum_values = fold (fun acc n -> acc + n) 0 mapped
+            let sum_values = fold (+) 0 mapped
             (
               size merged,
               lookup "ADA" mapped,
@@ -323,7 +323,7 @@ let tests = [
             )
           )
       let mod3_set =
-        EqHash.with (fun a b -> a % 3 == b % 3) (fun n -> n % 3) (fun w ->
+        EqHash.with (fun a b -> a % 3 == b % 3) (% 3) (fun w ->
           let s = HashSet.from_list w [1, 4, 7, 2]
           (size s, member 10 s, member 5 s, member 6 s)
         )
@@ -343,13 +343,13 @@ let tests = [
               let m = HashMap.from_list w [("Ada", 2), ("Bob", 3)]
               let empty_trav = traverse (fun (n : Int) -> n * 10) empty_w
               let rebuilt_empty = HashMap.insert "ADA" 99 empty_trav
-              let trav = traverse (fun n -> n * 10) m
+              let trav = traverse (* 10) m
               let seen = Ref.make ([] : List Int)
               let stopped =
                 try
                   ignore (traverse
                     (fun n ->
-                      Ref.modify seen (fun xs -> ((), xs ++ [n]))
+                      Ref.modify seen ((), _ ++ [n])
                       if n == 3 then Fail.fail (Stop n)
                       n + 1
                     )
@@ -420,7 +420,7 @@ let tests = [
           Collections.each_effect
             (fun n ->
               let prefix = Arena.get tag
-              Ref.modify walked (fun xs -> ((), xs ++ [prefix ++ show n]))
+              Ref.modify walked ((), _ ++ [prefix ++ show n])
             )
             (Chunk.from_list [1, 2])
           let traversed_ne = traverse (fun n -> Arena.get tag ++ show n) (NonEmpty.cons 3 [4])

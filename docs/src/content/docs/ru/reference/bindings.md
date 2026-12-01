@@ -1,6 +1,6 @@
 ---
 title: "Связывания и локальное исполнение"
-source_hash: c5ba5bdb35d6b872
+source_hash: bb9a23aa0c5aa056
 ---
 
 ## Блоки
@@ -49,7 +49,7 @@ let build_user input =
 ```flick
 # type alias User = { name : String }
 # render : String -> String
-# let render s = "Hello, " ++ s
+# let render = ("Hello, " ++)
 #
 greet : Option User -> String
 let greet maybe_user =

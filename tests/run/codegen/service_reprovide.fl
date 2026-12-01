@@ -10,7 +10,7 @@ effect Throw =
   abort throw : forall a. String ->{} a
 
 named : String -> Greeter.Impl
-let named who = { greet = fun name -> who ++ " greets " ++ name }
+let named who = { greet = (who ++ " greets " ++ _) }
 
 say : String ->{Host.Console} Unit
 let say line = Platform.stdout_line line

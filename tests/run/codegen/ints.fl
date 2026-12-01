@@ -7,7 +7,7 @@ big : Int
 let big = 2147483647
 
 half : Float -> Float
-let half x = x / 2
+let half = (/ 2)
 
 /// `value * scale / by`, rounded half up: a product of parameters first
 rounded : BigInt -> BigInt -> BigInt -> BigInt

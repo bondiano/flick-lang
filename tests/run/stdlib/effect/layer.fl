@@ -19,7 +19,7 @@ let greeter_live =
     Greeter
     (task {
       let p = Config.prefix ()
-      { greet = fun name -> p ++ ", " ++ name }
+      { greet = (p ++ ", " ++ _) }
     })
 
 greet : String ->{Host.Console, Greeter} Unit
@@ -29,7 +29,7 @@ failing : Layer none {BootError} {Greeter}
 let failing = Layer.effect Greeter (task { Fail.fail (BootError "no greeter") })
 
 fallback : Layer none none {Greeter}
-let fallback = Layer.succeed Greeter { greet = fun name -> "fallback " ++ name }
+let fallback = Layer.succeed Greeter { greet = ("fallback " ++) }
 
 recovered : Layer {Host.Console} none {Greeter}
 let recovered =
@@ -45,7 +45,7 @@ let counting count =
   Layer.effect
     Config
     (task {
-      Ref.update count (fun n -> n + 1)
+      Ref.update count (+ 1)
       { prefix = fun () -> "counted" }
     })
 
@@ -59,12 +59,12 @@ contexts : Unit ->{Host.Console} Unit
 let contexts () =
   let tag = Config
   let c : Context.Context {Config} = Context.make tag { prefix = fun () -> "ctx" }
-  let both = Context.add Greeter { greet = fun n -> "ctx " ++ n } c
+  let both = Context.add Greeter { greet = ("ctx " ++) } c
   let g = Context.get Greeter both
   Platform.stdout_line (g.greet "get")
   let none_yet = Context.get_option Greeter (Context.empty ())
   Platform.stdout_line ("get_option empty " ++ show (Option.is_some none_yet))
-  let other = Context.get_or_else Greeter (fun () -> { greet = fun n -> "else " ++ n }) c
+  let other = Context.get_or_else Greeter (fun () -> { greet = ("else " ++) }) c
   Platform.stdout_line (other.greet "x")
   let only = Context.pick Config both
   let without = Context.omit Config both
@@ -88,10 +88,10 @@ let layers () =
   }
   provide recovered { greet "catch" }
   provide (Layer.catch_cause (fun _ -> fallback) failing) { greet "catch_cause" }
-  provide Layer.sync Greeter (fun () -> { greet = fun n -> "sync " ++ n }) { greet "x" }
+  provide Layer.sync Greeter (fun () -> { greet = ("sync " ++) }) { greet "x" }
   provide Layer.suspend (fun () -> fallback) { greet "suspend" }
   provide Layer.unwrap (task { fallback }) { greet "unwrap" }
-  provide Layer.merge_all fallback [Layer.succeed Greeter { greet = fun n -> "second " ++ n }] {
+  provide Layer.merge_all fallback [Layer.succeed Greeter { greet = ("second " ++) }] {
     greet "merge_all"
   }
   provide Layer.merge
@@ -116,7 +116,7 @@ let layers () =
     Layer.flat_map
       (fun ctx ->
         Layer.succeed Greeter {
-          greet = fun n -> (Context.get Config ctx).prefix () ++ " flat_map " ++ n
+          greet = ((Context.get Config ctx).prefix () ++ " flat_map " ++ _)
         }
       )
       config_layer
@@ -184,7 +184,7 @@ let failed_build_cleanup () =
     Layer.from_build (fun _ ->
       Scope.add_finalizer
         (task {
-          Ref.update released (fun n -> n + 1)
+          Ref.update released (+ 1)
           ignore (Int.unsafe_div 1 (Ref.get zero))
         })
       Fail.fail (BootError "build failed")

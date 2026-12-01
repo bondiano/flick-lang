@@ -17,9 +17,9 @@ let levels = [
 recording : Ref (List String) -> Layer none none {Host.Console}
 let recording lines =
   Layer.succeed Host.Console {
-    stdout_line = fun text -> Ref.update lines (fun kept -> kept ++ ["out " ++ text])
-    stderr_line = fun text -> Ref.update lines (fun kept -> kept ++ ["err " ++ text])
-    stdout_write = fun text -> Ref.update lines (fun kept -> kept ++ ["write " ++ text])
+    stdout_line = fun text -> Ref.update lines (++ ["out " ++ text])
+    stderr_line = fun text -> Ref.update lines (++ ["err " ++ text])
+    stdout_write = fun text -> Ref.update lines (++ ["write " ++ text])
   }
 
 main : Unit ->{Host.Console, Async; AppError} Unit

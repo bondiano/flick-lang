@@ -31,3 +31,8 @@ let branchy n p q =
     | x when x > 9 -> 6
     | _ -> if p && n > 0 then 7 else 8
 //~ FLICK-T038 @21:5-21:12 `branchy` has a complexity of 13, more than 10
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @8:12-8:79
+//~ FLICK-T097 @8:36-8:69

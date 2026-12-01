@@ -26,7 +26,7 @@ let first_defect f =
   | Err _ -> ""
 
 outcome : Exit e String -> String
-let outcome ex = Exit.match_ (fun v -> "value " ++ v) (fun f -> show (view f) ++ first_defect f) ex
+let outcome ex = Exit.match_ ("value " ++) (fun f -> show (view f) ++ first_defect f) ex
 
 stopping : (Unit ->{Stop | r; e} String) ->{r; e} String
 let stopping body =

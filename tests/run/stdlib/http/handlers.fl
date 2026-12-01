@@ -43,8 +43,7 @@ status_and : ServerResponse -> List String -> String
 let status_and response names =
   show (Http.ServerResponse.status response)
     ++ " "
-    ++ show
-      (List.map (fun n -> (n, Http.Headers.get n (Http.ServerResponse.headers response))) names)
+    ++ show (List.map (_1, Http.Headers.get _1 (Http.ServerResponse.headers response)) names)
 
 requests : Unit ->{Host.Console, Async; HttpServerError, SchemaError} Unit
 let requests () =
@@ -423,7 +422,7 @@ let middlewares () =
   Http.Middleware.with_tracer_header_filter
     (fun _ _ -> true)
     (task { Platform.stdout_line ("with_tracer_header_filter: " ++ "ran") })
-  let simple = Logger.make (fun o -> String.join " " o.message)
+  let simple = Logger.make (String.join " " _.message)
   logged : Http.Middleware.Handler none none
   let logged = Http.Middleware.logger hello
   provide (Logger.layer { mergeWithExisting = false } [Logger.with_console_log simple]) {

@@ -2,9 +2,9 @@
 title: "FLICK-T097"
 ---
 
-With `[lint] short-functions = "require"` or `"warn"` in `flick.toml`, a
-`fun` or a section that a shorter form spells the same is reported, with a
-safe fix that writes that form. The forms, from the most preferred:
+A `fun` or a section that a shorter form spells the same is an error, with a
+safe fix that writes that form; `[lint] short-functions = "warn"` in
+`flick.toml` makes it a warning and `"off"` turns it off. The forms, from the most preferred:
 
 - an accessor: `fun p -> p.price` is `.price`;
 - an operator: `fun a b -> a + b` is `(+)`;
@@ -20,16 +20,16 @@ evaluation do not change. A `fun` whose parameter is a pattern, is bound
 again inside, sits under another owner of holes or a `task`, `lazy` or
 `fun`, or carries a comment is left alone.
 
-```flick
+```flick keep
 module App.Example exposing (prices)
 
 prices : List { price : Float } -> List Float
 let prices items = List.map (fun item -> item.price) items
 ```
 
-With the lint on, the fix writes:
+The fix writes:
 
-```flick
+```flick keep
 module App.Example exposing (prices)
 
 prices : List { price : Float } -> List Float

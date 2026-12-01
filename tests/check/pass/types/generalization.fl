@@ -49,8 +49,8 @@ let empty_pair =
 // the operand of an operator stays of one type, which the uses settle
 operators : Unit ->{} (Int, List String)
 let operators () =
-  let add = (fun x y -> x + y)
-  let prefixed = (fun mark lines -> List.map (fun line -> mark ++ line) lines)
+  let add = (+)
+  let prefixed = (fun mark lines -> List.map (mark ++) lines)
   (add 1 2, prefixed "> " ["c"])
 
 // a local function takes records with other fields at each use
@@ -63,6 +63,6 @@ let fields () =
 nested : Int ->{} (Int, Int)
 let nested n =
   let outer x =
-    let inner y = y + x
+    let inner = (+ x)
     (inner x, n)
   outer 2

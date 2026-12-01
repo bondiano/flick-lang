@@ -7,13 +7,12 @@ module Language.Json exposing (tests)
 again : String -> String
 let again text =
   match Json.parse text with
-  | Err (SchemaError issues) -> String.join "; " (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> String.join "; " (List.map .message issues)
   | Ok input ->
     match Codec.decode_result Json.json input with
     | Ok json -> Json.stringify json
     | Err (SchemaError issues) ->
-      "not a JSON value: "
-        ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+      "not a JSON value: " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 /// Decodes valid JSON test input for `JsonPatch` checks.
 parse_doc : String -> Option Json

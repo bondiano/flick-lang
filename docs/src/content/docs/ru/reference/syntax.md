@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: f6e45ae164b180e0
+source_hash: 9e155765d7807433
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -427,7 +427,7 @@ let classify n =
 total : List Float -> Float
 let total xs =
   xs
-  |> List.filter (fun x -> x > 0)
+  |> List.filter (> 0)
   |> List.sum
 ```
 

@@ -209,7 +209,7 @@ fn emission_is_the_same_after_the_cache_was_reused() {
 
 #[test]
 fn signature_help_reaches_the_call_under_the_parenthesis() {
-    let source = "module Main exposing (main)\n\ndouble : Int -> Int\nlet double x = x * 2\n\nmain : Unit -> Unit\nlet main () =\n  let doubled = double (21)\n  if doubled == 42 then ()\n";
+    let source = "module Main exposing (main)\n\ndouble : Int -> Int\nlet double = (* 2)\n\nmain : Unit -> Unit\nlet main () =\n  let doubled = double (21)\n  if doubled == 42 then ()\n";
     let mut session = Session::new();
     assert_eq!(json(&session.update(source)), Value::Array(Vec::new()));
     let at = source.find("double (21)").expect("the call") + "double (".len();

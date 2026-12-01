@@ -205,9 +205,7 @@ let main () =
         check "pure helper" (render url == private)
         check "closure" (later () == private)
         check "polymorphic helper" (render_any url == private)
-        check
-          "function container"
-          (List.map (fun renderer -> renderer url) renderers == [private, private, private])
+        check "function container" (List.map (_ url) renderers == [private, private, private])
         check "list callback" (List.map render [url] == [private])
         check "tuple Show" (show (url, url) == "(" ++ private ++ ", " ++ private ++ ")")
         check "record Show" (show { link = url } == "{ link = " ++ private ++ " }")

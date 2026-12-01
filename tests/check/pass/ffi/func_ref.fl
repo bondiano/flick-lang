@@ -4,7 +4,7 @@
 module App.FuncRefPass exposing (..)
 
 increment : Int -> Int
-let increment n = n + 1
+let increment = (+ 1)
 
 describe : Show a => a -> String
 let describe value = "<" ++ show value ++ ">"
@@ -43,7 +43,7 @@ let nested x =
   apply
     (fun n ->
       let m = n + 1
-      (fun k -> k * m) 2
+      (* m) 2
     )
     x
 

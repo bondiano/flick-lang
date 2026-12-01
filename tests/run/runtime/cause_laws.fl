@@ -42,7 +42,7 @@ empty : Failure {A}
 let empty = Cause.empty
 
 plus : Failure {A} -> Failure {A} -> Failure {A}
-let plus a b = Cause.combine b a
+let plus = (Cause.combine _2 _1)
 
 /// The cause of one atom, by the constructors of `Cause`.
 atom : Float -> Failure {A}
@@ -130,12 +130,12 @@ let recovered c =
 /// recover(c, A 0) of §2.3 on the atoms of a normal form.
 recover : List Float -> List String
 let recover xs =
-  let dies = has (fun k -> k >= 3 && k < 6) xs
-  let fails = has (fun k -> k < 3) xs
+  let dies = has (_1 >= 3 && _1 < 6) xs
+  let fails = has (< 3) xs
   if dies && fails then
     expected true xs
   else
-    match List.find (fun k -> k < 3) xs with
+    match List.find (< 3) xs with
     | Some 0 -> ["handled"]
     | _ -> expected false xs
 

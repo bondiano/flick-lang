@@ -16,3 +16,7 @@ let total = find + size
 
 local : Float -> Float
 let local find = find + 1
+
+// The function this project checks keeps its long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @18:1-18:26

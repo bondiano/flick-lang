@@ -33,3 +33,7 @@ let assumed_pure () =
   let run = (_ ())
   run (fun () -> Out.emit ())
 //               ^^^^^^^^^^^ FLICK-E001
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @7:17-7:24

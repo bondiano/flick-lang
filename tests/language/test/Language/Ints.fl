@@ -4,22 +4,22 @@
 module Language.Ints exposing (tests)
 
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 
 sub : Int -> Int -> Int
-let sub a b = a - b
+let sub = (-)
 
 mul : Int -> Int -> Int
-let mul a b = a * b
+let mul = (*)
 
 div : Int -> Int -> Int
-let div a b = a / b
+let div = (/)
 
 rem : Int -> Int -> Int
-let rem a b = a % b
+let rem = (%)
 
 pow : Int -> Int -> Int
-let pow a b = a ** b
+let pow = (**)
 
 neg : Int -> Int
 let neg a = -a
@@ -28,7 +28,7 @@ parse_text : String -> Option Int
 let parse_text s = Int.parse s
 
 concat_str : String -> String -> String
-let concat_str a b = a ++ b
+let concat_str = (++)
 
 describe_parsed : Option Int -> String
 let describe_parsed parsed =

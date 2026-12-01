@@ -133,7 +133,7 @@ type alias Account = { qty : Int; seen : Int }
 type alias Accounts = HashMap EqHash.Canonical Int Account
 
 credit : Int -> Int -> Accounts -> Accounts
-let credit id n accounts = HashMap.modify id (fun a -> { ...a; seen = a.seen + n }) accounts
+let credit id n accounts = HashMap.modify id ({ ..._1; seen = _1.seen + n }) accounts
 
 /// The accounts after the events of one step: what filled on either side,
 /// dropped or was cancelled.
@@ -176,7 +176,7 @@ let kept all =
       )
       (HashMap.empty, true)
       all
-  let last = Option.with_default Book.empty (Option.map (fun step -> step.book) (List.last all))
+  let last = Option.with_default Book.empty (Option.map .book (List.last all))
   let resting = Book.resting Buy last ++ Book.resting Sell last
   let left id =
     List.sum
@@ -191,12 +191,10 @@ let tests = [
   Test.property "the book does what the naive book does" commands (fun commands ->
     Test.equal
       (model_trace commands)
-      (List.map
-        (fun step -> (step.events, Book.resting Buy step.book, Book.resting Sell step.book))
-        (steps commands))
+      (List.map (_1.events, Book.resting Buy _1.book, Book.resting Sell _1.book) (steps commands))
   ),
   Test.property "the best bid stays below the best ask" commands (fun commands ->
-    Test.is_true "a crossed book" (List.all (fun step -> uncrossed step.book) (steps commands))
+    Test.is_true "a crossed book" (List.all (uncrossed _.book) (steps commands))
   ),
   Test.property "fills are at the resting price and within the limit" commands (fun commands ->
     Test.is_true "an unfair fill" (fair (steps commands))

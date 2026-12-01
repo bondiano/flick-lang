@@ -2,16 +2,16 @@
 module App.Collections exposing (..)
 
 first : List Float -> Option Float
-let first xs = xs |> List.filter (fun x -> x > 1) |> List.head
+let first xs = xs |> List.filter (> 1) |> List.head
 
 some : List Float -> Bool
-let some xs = List.length (List.filter (fun x -> x > 1) xs) > 0
+let some xs = List.length (List.filter (> 1) xs) > 0
 
 none : List Float -> Bool
 let none xs = List.length xs == 0
 
 pairs : List Float -> List Float
-let pairs xs = List.concat (List.map (fun x -> [x, x]) xs)
+let pairs xs = List.concat (List.map ([_1, _1]) xs)
 
 count : Option Float -> Float
 let count o =
@@ -21,8 +21,8 @@ let count o =
 
 kept : List Float -> Bool
 let kept xs = List.length xs == 2
-//~ FLICK-T047 @5:16-5:63 `List.head` of `List.filter`: `List.find` stops at the first match
-//~ FLICK-T048 @8:15-8:64 the length of a `List.filter` compared with zero: `List.any` stops at the first match
+//~ FLICK-T047 @5:16-5:52 `List.head` of `List.filter`: `List.find` stops at the first match
+//~ FLICK-T048 @8:15-8:53 the length of a `List.filter` compared with zero: `List.any` stops at the first match
 //~ FLICK-T049 @11:15-11:34 a length compared with zero: `List.is_empty` says it
-//~ FLICK-T050 @14:16-14:59 `List.concat` of `List.map`: `List.flat_map` does both
+//~ FLICK-T050 @14:16-14:52 `List.concat` of `List.map`: `List.flat_map` does both
 //~ FLICK-T051 @18:3-20:14 a `match` that unwraps an `Option` with a default: `Option.with_default` says it

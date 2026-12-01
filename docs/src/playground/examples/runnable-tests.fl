@@ -10,7 +10,7 @@ let slugify text =
   |> String.trim
   |> String.to_lower
   |> String.split " "
-  |> List.filter (fun word -> word != "")
+  |> List.filter (!= "")
   |> String.join "-"
 
 let cases = [("Course One", "course-one"), ("  Tour  ", "tour"), ("", "")]

@@ -1,7 +1,7 @@
 use crate::types::lint_tests::assert_fix;
 use crate::types::lint_tests::{HEAD, fixed};
 
-const MAP: &str = "inc : Float -> Float\nlet inc n = n + 1\n\nf : List Float -> List Float\n";
+const MAP: &str = "inc : Float -> Float\nlet inc = (+ 1)\n\nf : List Float -> List Float\n";
 
 #[test]
 fn a_fun_that_passes_its_parameter_is_the_function() {

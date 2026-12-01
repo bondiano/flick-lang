@@ -22,7 +22,7 @@ let view f =
   List.map label (Cause.reasons f)
 
 outcome : Exit e String -> String
-let outcome ex = Exit.match_ (fun v -> "ok:" ++ v) (fun f -> "fail:" ++ show (view f)) ex
+let outcome ex = Exit.match_ ("ok:" ++) (fun f -> "fail:" ++ show (view f)) ex
 
 stopping : (Unit ->{Stop | r; e} String) ->{r; e} String
 let stopping body =
@@ -85,9 +85,7 @@ let main () =
   let cd =
     Effect.exit
       (task {
-        stopping (fun () ->
-          Effect.catch_defect (fun d -> "caught:" ++ d) (task { abort_with_fin_die () })
-        )
+        stopping (fun () -> Effect.catch_defect ("caught:" ++) (task { abort_with_fin_die () }))
       })
   say ("catch_defect die+abort: " ++ outcome cd)
 

@@ -6,21 +6,21 @@ use super::{Labels, compile, compile_with};
 fn parentheses_stay_only_where_the_code_around_needs_them() {
     let js = compile(
         "module App.Parens exposing (..)\n\
-         plain : Float -> Float -> Float\nlet plain a b = a + b\n\
+         plain : Float -> Float -> Float\nlet plain = (+)\n\
          scaled : Float -> Float -> Float\nlet scaled a b = (a + b) * 2\n\
          apply : (Float -> Float) -> Float -> Float -> Float\nlet apply f a b = f (a + b)\n\
          choose : (Float -> Float) -> Float\nlet choose f = f 1\n\
-         pick : Bool -> Float\nlet pick c = choose (if c then (fun x -> x + 1) else (fun x -> x))\n",
+         pick : Bool -> Float\nlet pick c = choose (if c then (+ 1) else (fun x -> x))\n",
     );
     assert!(
-        js.contains("export const plain = (a) => (b) => a + b;"),
+        js.contains("export const plain = ($section) => ($section$1) => $section + $section$1;"),
         "{js}"
     );
     assert!(js.contains("(a + b) * 2"), "{js}");
     assert!(js.contains("f(a + b)"), "{js}");
     // an arrow before `:` keeps the parentheses of its body
     assert!(
-        js.contains("choose(c ? (x) => (x + 1) : (x$1) => x$1)"),
+        js.contains("choose(c ? ($section) => ($section + 1) : (x) => x)"),
         "{js}"
     );
 }
@@ -29,12 +29,12 @@ fn parentheses_stay_only_where_the_code_around_needs_them() {
 fn a_wide_list_breaks_one_element_per_line_and_a_lone_callback_hugs() {
     let source = "module App.Layout exposing (..)\n\
          wide : Float -> Float -> List Float\n\
-         let wide first second = [first * 1234567, second * 2345678, first * 3456789, second * 4567891, first]\n\
+         let wide = ([_1 * 1234567, _2 * 2345678, _1 * 3456789, _2 * 4567891, _1])\n\
          run : ((Option Float -> Float) -> Float) -> Float\n\
          let run f = f (fun x -> match x with\n  | Some y -> y\n  | None -> 0)\n";
     let js = compile(source);
     assert!(
-        js.contains("=> [\n  first * 1234567,\n  second * 2345678,\n"),
+        js.contains("=> [\n  $section * 1234567,\n  $section$1 * 2345678,\n"),
         "{js}"
     );
     assert!(
@@ -45,7 +45,7 @@ fn a_wide_list_breaks_one_element_per_line_and_a_lone_callback_hugs() {
     let release = compile_with(source, true, Labels::default()).code;
     assert!(
         release.contains(
-            "[first * 1234567, second * 2345678, first * 3456789, second * 4567891, first]"
+            "[$section * 1234567, $section$1 * 2345678, $section * 3456789, $section$1 * 4567891, $section]"
         ),
         "{release}"
     );

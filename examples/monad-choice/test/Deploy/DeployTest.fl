@@ -36,7 +36,7 @@ suite "matrix and sampling" {
     let outcome =
       Arbitrary.check
         checking
-        (fun plan -> Domain.valid_architecture plan && List.contains plan prod_all)
+        (Domain.valid_architecture _1 && List.contains _1 prod_all)
         (Interpreters.plan_arbitrary Production)
     match outcome with
     | Arbitrary.Passed report -> expect report.runs |> to.equal 100
@@ -54,7 +54,7 @@ suite "matrix and sampling" {
     expect (List.length first_run) |> to.equal 5
     expect repeat_run |> to.equal first_run
     expect (first_run != other_seed) |> to.be_true
-    expect (List.all (fun p -> Domain.valid_architecture p && List.contains p prod_all) first_run)
+    expect (List.all (Domain.valid_architecture _1 && List.contains _1 prod_all) first_run)
     |> to.be_true
   }
 }

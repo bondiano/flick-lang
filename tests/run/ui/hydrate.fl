@@ -34,7 +34,7 @@ greeting : Atom.Writable String
 let greeting = Atom.serializable (Codec.json Schema.string) (Atom.make "")
 
 increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 
 page : Ui.View Unit
 let page =

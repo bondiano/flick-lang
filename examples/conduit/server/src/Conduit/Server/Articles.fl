@@ -123,7 +123,7 @@ let total f = sql {
 page : Option BigInt -> Filter -> { limit : Int; offset : Int } ->{Async, Database} (List Row, Int)
 let page reader f at =
   let found = Db.rows (rows reader f at.limit at.offset)
-  let n = Option.map (fun row -> row.n) (Db.first (total f)) |> Option.with_default 0n
+  let n = Option.map .n (Db.first (total f)) |> Option.with_default 0n
   (found, Int.truncate (BigInt.to_number n))
 
 /// The article of `slug`, as `reader` sees it.
@@ -134,7 +134,7 @@ let find reader slug = Db.first (rows reader { ...everything; slug = Some slug }
 tags_of : BigInt ->{Async, Database} List String
 let tags_of id =
   List.map
-    (fun row -> row.name)
+    .name
     (Db.rows
       (sql {
         from at in ArticleTags
@@ -148,7 +148,7 @@ let tags_of id =
 all_tags : Unit ->{Async, Database} List String
 let all_tags () =
   List.map
-    (fun row -> row.name)
+    .name
     (Db.rows
       (sql {
         from t in Tags

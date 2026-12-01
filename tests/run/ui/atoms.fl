@@ -26,7 +26,7 @@ doubled : Atom.Atom Float
 let doubled = Atom.derived (fun () -> Atom.value count * 2)
 
 increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (fun c -> c + 1) })
+let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 
 counter_view : Ui.View Unit
 let counter_view =

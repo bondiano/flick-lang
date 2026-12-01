@@ -4,10 +4,10 @@
 module App.Main exposing (main)
 
 increment : Int -> Int
-let increment n = n + 1
+let increment = (+ 1)
 
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 
 square : FuncRef (Int -> Int)
 let square = fun n -> n * n

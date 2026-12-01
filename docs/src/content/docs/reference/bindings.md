@@ -48,7 +48,7 @@ continues with the fallback value:
 ```flick
 # type alias User = { name : String }
 # render : String -> String
-# let render s = "Hello, " ++ s
+# let render = ("Hello, " ++)
 #
 greet : Option User -> String
 let greet maybe_user =

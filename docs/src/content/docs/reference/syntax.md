@@ -405,7 +405,7 @@ let classify n =
 total : List Float -> Float
 let total xs =
   xs
-  |> List.filter (fun x -> x > 0)
+  |> List.filter (> 0)
   |> List.sum
 ```
 

@@ -44,53 +44,42 @@ let folds () =
   say (ended "take" (run (Sink.take 3)))
   say (ended "head" (run (Sink.head ())))
   say (ended "last" (run (Sink.last ())))
-  say (ended "find" (run (Sink.find (fun n -> n > 3))))
-  say (ended "find_effect" (run (Sink.find_effect (fun n -> n > 1))))
-  say (ended "every" (run (Sink.every (fun n -> n < 3))))
+  say (ended "find" (run (Sink.find (> 3))))
+  say (ended "find_effect" (run (Sink.find_effect (> 1))))
+  say (ended "every" (run (Sink.every (< 3))))
   say (ended "some" (run (Sink.some even)))
-  say (ended "fold" (run (Sink.fold (fun () -> 0) (fun s -> s < 5) (fun s n -> s + n))))
+  say (ended "fold" (run (Sink.fold (fun () -> 0) (< 5) (+))))
   say
     (ended
       "fold_array"
-      (run
-        (Sink.fold_array (fun () -> 0) (fun s -> s < 5) (fun s chunk ->
-          s + NonEmpty.length chunk
-        ))))
-  say (ended "fold_until" (run (Sink.fold_until (fun () -> 0) 2 (fun s n -> s + n))))
-  say (ended "reduce" (run (Sink.reduce (fun () -> 0) (fun s n -> s + n))))
+      (run (Sink.fold_array (fun () -> 0) (< 5) (fun s chunk -> s + NonEmpty.length chunk))))
+  say (ended "fold_until" (run (Sink.fold_until (fun () -> 0) 2 (+))))
+  say (ended "reduce" (run (Sink.reduce (fun () -> 0) (+))))
   say
     (ended
       "reduce_array"
       (run (Sink.reduce_array (fun () -> 0) (fun s chunk -> s + NonEmpty.length chunk))))
-  say (ended "reduce_effect" (run (Sink.reduce_effect (fun () -> 1) (fun s n -> s * n))))
-  say
-    (ended
-      "reduce_while"
-      (run (Sink.reduce_while (fun () -> 0) (fun s -> s < 4) (fun s n -> s + n))))
-  say
-    (ended
-      "reduce_while_effect"
-      (run (Sink.reduce_while_effect (fun () -> 0) (fun s -> s < 4) (fun s n -> s + n))))
+  say (ended "reduce_effect" (run (Sink.reduce_effect (fun () -> 1) (*))))
+  say (ended "reduce_while" (run (Sink.reduce_while (fun () -> 0) (< 4) (+))))
+  say (ended "reduce_while_effect" (run (Sink.reduce_while_effect (fun () -> 0) (< 4) (+))))
   say
     (ended
       "reduce_while_array"
       (run
-        (Sink.reduce_while_array (fun () -> 0) (fun s -> s < 3) (fun s chunk ->
-          s + NonEmpty.length chunk
-        ))))
+        (Sink.reduce_while_array (fun () -> 0) (< 3) (fun s chunk -> s + NonEmpty.length chunk))))
   say
     (ended
       "reduce_while_array_effect"
       (run
-        (Sink.reduce_while_array_effect (fun () -> 0) (fun s -> s < 3) (fun s chunk ->
+        (Sink.reduce_while_array_effect (fun () -> 0) (< 3) (fun s chunk ->
           s + NonEmpty.length chunk
         ))))
-  say (ended "take_while" (run (Sink.take_while (fun n -> n < 3))))
-  say (ended "take_while_effect" (run (Sink.take_while_effect (fun n -> n < 2))))
+  say (ended "take_while" (run (Sink.take_while (< 3))))
+  say (ended "take_while_effect" (run (Sink.take_while_effect (< 2))))
   say (ended "take_while_filter" (run (Sink.take_while_filter small)))
   say (ended "take_while_filter_effect" (run (Sink.take_while_filter_effect small_effect)))
   say (ended "take_until" (run (Sink.take_until even)))
-  say (ended "take_until_effect" (run (Sink.take_until_effect (fun n -> n == 3))))
+  say (ended "take_until_effect" (run (Sink.take_until_effect (== 3))))
   let seen = Ref.make []
   say
     (ended "for_each" (run (Sink.for_each (fun n -> Ref.set seen (Ref.get seen ++ [n]))))
@@ -103,7 +92,7 @@ let folds () =
       (run (Sink.for_each_array (fun c -> Ref.set chunks (Ref.get chunks ++ [NonEmpty.to_list c]))))
       ++ " "
       ++ show (Ref.get chunks))
-  say (ended "for_each_while" (run (Sink.for_each_while (fun n -> n < 3))))
+  say (ended "for_each_while" (run (Sink.for_each_while (< 3))))
   say
     (ended
       "for_each_while_array"
@@ -125,11 +114,11 @@ let shapes () =
   let given = ("given", NonEmpty.from_list [7])
   say (ended "from_effect_end" (run (Sink.from_effect_end (task { given }))))
   say (ended "unwrap" (run (Sink.unwrap (task { Sink.count }))))
-  say (ended "map" (run (Sink.map (fun n -> n * 100) Sink.count)))
+  say (ended "map" (run (Sink.map (* 100) Sink.count)))
   say (ended "as_" (run (Sink.as_ "same" Sink.count)))
-  say (ended "map_effect" (run (Sink.map_effect (fun n -> n + 1) Sink.sum)))
-  say (ended "map_input" (run (Sink.map_input (fun n -> n * 2) Sink.sum)))
-  say (ended "map_input_effect" (run (Sink.map_input_effect (fun n -> n * 3) Sink.sum)))
+  say (ended "map_effect" (run (Sink.map_effect (+ 1) Sink.sum)))
+  say (ended "map_input" (run (Sink.map_input (* 2) Sink.sum)))
+  say (ended "map_input_effect" (run (Sink.map_input_effect (* 3) Sink.sum)))
   say
     (ended
       "map_input_array"
@@ -146,15 +135,12 @@ let shapes () =
     (ended
       "map_effect_end"
       (run (Sink.map_effect_end (fun end -> (value_of end * 2, NonEmpty.from_list [0])) Sink.sum)))
-  say (ended "map_leftover" (run (Sink.map_leftover (fun n -> n * 10) (Sink.take 3))))
+  say (ended "map_leftover" (run (Sink.map_leftover (* 10) (Sink.take 3))))
   say (ended "ignore_leftover" (run (Sink.ignore_leftover (Sink.take 3))))
   say
     (ended
       "flat_map"
-      (run
-        (Sink.flat_map
-          (fun first -> Sink.map (fun rest -> (first, rest)) (Sink.take 2))
-          (Sink.take 1))))
+      (run (Sink.flat_map (fun first -> Sink.map (first, _) (Sink.take 2)) (Sink.take 1))))
   let with_time = run (Sink.with_duration Sink.count)
   let counted =
     match value_of with_time with
@@ -165,10 +151,10 @@ let shapes () =
   let summary =
     Sink.summarized
       (task { Ref.set calls (Ref.get calls + 1) |> fun _ -> Ref.get calls })
-      (fun start stop -> stop - start)
+      (_2 - _1)
       Sink.count
   say (ended "summarized" (run summary))
-  let scaled = Sink.map_effect (fun n -> n * Scale.factor ()) Sink.count
+  let scaled = Sink.map_effect (* Scale.factor ()) Sink.count
   say (ended "provide_service" (run (Sink.provide_service Scale { factor = fun () -> 10 } scaled)))
 
 failures : Unit ->{Host.Console; Boom} Unit

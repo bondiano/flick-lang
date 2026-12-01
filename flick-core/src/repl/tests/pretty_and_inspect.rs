@@ -234,10 +234,10 @@ fn type_of_expr_checks_polymorphic_constrained_effectful_sections_and_never_muta
         .unwrap_or_else(|d| panic!("List.map failed: {}", shown(&d)));
     assert_eq!(show_signature(&map_ty), "(a -> b)^c -> List a -> List b");
 
-    // Class-constrained lambda (`Eq` and `Show`).
+    // Class-constrained functions (`Eq` and `Show`).
     let eq_ty = session
-        .type_of_expr("fun x -> eq x x")
-        .unwrap_or_else(|d| panic!("eq lambda failed: {}", shown(&d)));
+        .type_of_expr("(eq _1 _1)")
+        .unwrap_or_else(|d| panic!("eq section failed: {}", shown(&d)));
     assert_eq!(show_signature(&eq_ty), "Eq a => a -> Bool");
 
     let show_ty = session
@@ -426,7 +426,7 @@ fn info_browse_and_doc_cover_instances_shadowing_modules_markdown_and_suggestion
 
     accept(
         &mut session,
-        "/// Adds one to an integer.\nlet inc_doc n = n + 1",
+        "/// Adds one to an integer.\nlet inc_doc = (+ 1)",
     );
     let inc_doc = session.doc_of("inc_doc", &plain40).expect(":doc inc_doc");
     assert!(inc_doc.contains("inc_doc : Int -> Int"), "{inc_doc}");

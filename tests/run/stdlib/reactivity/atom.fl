@@ -37,9 +37,9 @@ let main () = provide Atom.layer {
   Platform.stdout_line (show (read_doubled ()))
   Atom.set count 5
   Platform.stdout_line (Atom.get shown)
-  Atom.update count (fun n -> n + 1)
+  Atom.update count (+ 1)
   Platform.stdout_line (show (Atom.get doubled))
-  let previous = Atom.modify count (fun n -> (n, n * 10))
+  let previous = Atom.modify count (_1, _1 * 10)
   Platform.stdout_line (show (previous, Atom.get (Atom.readonly count)))
   Platform.stdout_line (Atom.get (greeting "ada"))
   let first = Atom.get answer

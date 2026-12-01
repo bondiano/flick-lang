@@ -49,7 +49,7 @@ let peer_toggle model m =
       "fr-peer-panel"
       (tr m.locale "Connect REPLs" "Связать REPL")
       m.peer_open
-      (fun () -> Atom.update model (fun cur -> { ...cur; peer_open = not cur.peer_open }))
+      (fun () -> Atom.update model ({ ..._1; peer_open = not _1.peer_open }))
   Ui.fragment [
     toggle,
     if not m.peer_open && has_connection m then leave_button model m else Ui.empty,
@@ -64,8 +64,7 @@ let action id label disabled act =
     ])
 
 clear_fields : Atom.Writable Model ->{Atom.Write} Unit
-let clear_fields model =
-  Atom.update model (fun cur -> { ...cur; peer_input = ""; peer_copy_note = "" })
+let clear_fields model = Atom.update model ({ ..._; peer_input = ""; peer_copy_note = "" })
 
 create_invite : Atom.Writable Model ->{Atom.Write, Async} Unit
 let create_invite model =
@@ -165,7 +164,7 @@ let code_input model m =
             placeholder = label
             on_input =
               Ui.Event.latest (fun ev -> task {
-                Atom.update model (fun cur -> { ...cur; peer_input = ev.value })
+                Atom.update model ({ ..._; peer_input = ev.value })
               })
           }
         if accepting then
@@ -309,7 +308,7 @@ let room_server_field model m = ui {
         placeholder = "https://rooms.example.org"
         on_input =
           Ui.Event.latest (fun ev -> task {
-            Atom.update model (fun cur -> { ...cur; room_server_input = ev.value })
+            Atom.update model ({ ..._; room_server_input = ev.value })
           })
       }
     setup_guide m
@@ -318,7 +317,7 @@ let room_server_field model m = ui {
 start_room : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let start_room model origin =
   clear_fields model
-  Atom.update model (fun cur -> { ...cur; peer_direct_open = false })
+  Atom.update model ({ ..._; peer_direct_open = false })
   peer_create_room origin
 
 primary : Ui -> Ui
@@ -372,9 +371,7 @@ let own_server model m = ui {
         m.locale
         "Use your own room server"
         "Свой сервер комнат") m.room_server_open
-      (fun () ->
-        Atom.update model (fun cur -> { ...cur; room_server_open = not cur.room_server_open })
-      )
+      (fun () -> Atom.update model ({ ..._1; room_server_open = not _1.room_server_open }))
     Ui.with_host {
       ...Ui.host
       id = Some "fr-room-server-panel"
@@ -481,9 +478,7 @@ let direct_section model m = ui {
         m.locale
         "Direct connection"
         "Прямое подключение") m.peer_direct_open
-      (fun () ->
-        Atom.update model (fun cur -> { ...cur; peer_direct_open = not cur.peer_direct_open })
-      )
+      (fun () -> Atom.update model ({ ..._1; peer_direct_open = not _1.peer_direct_open }))
     Ui.with_host {
       ...Ui.host
       id = Some "fr-peer-direct"

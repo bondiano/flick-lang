@@ -40,9 +40,7 @@ let read config describe =
 server : Config.Config Server
 let server =
   Config.string "HOST"
-  |> Config.flat_map (fun host ->
-    Config.port "PORT" |> Config.map (fun port -> { host = host; port = port })
-  )
+  |> Config.flat_map (fun host -> Config.port "PORT" |> Config.map ({ host = host; port = _ }))
 
 even : Int ->{; Config.ConfigError} Int
 let even n = if n % 2 == 0 then n else Fail.fail (Config.ConfigError "odd")
@@ -66,7 +64,7 @@ let own =
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
-  Platform.stdout_line (read server (fun s -> s.host ++ ":" ++ show s.port))
+  Platform.stdout_line (read server (_1.host ++ ":" ++ show _1.port))
   Platform.stdout_line (read (Config.boolean "DEBUG") show)
   Platform.stdout_line
     (read

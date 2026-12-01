@@ -183,7 +183,7 @@ is a `FuncRef` already passes on as it is, and `FuncRef.fun r` calls one:
 
 ```flick
 compare_ints : Int -> Int -> Int
-let compare_ints a b = a - b
+let compare_ints = (-)
 
 sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
 foreign sort_with from "./sort.mjs" "sortWith"

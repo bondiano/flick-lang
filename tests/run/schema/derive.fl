@@ -40,7 +40,7 @@ let decode text s =
   | Ok input ->
     match Codec.decode_result (Codec.json s) input with
     | Ok _ -> "ok"
-    | Err (SchemaError issues) -> show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+    | Err (SchemaError issues) -> show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

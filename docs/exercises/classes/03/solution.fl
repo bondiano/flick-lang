@@ -3,7 +3,7 @@ module Main exposing (main, sum_squares)
 import Numeric exposing (Numeric)
 
 squares : Numeric a => List a -> a
-let squares xs = List.sum (List.map (fun x -> x * x) xs)
+let squares xs = List.sum (List.map (_1 * _1) xs)
 
 sum_squares : Int -> Int
 let sum_squares n = squares (List.range 1 (n + 1))

@@ -20,3 +20,10 @@ let chained a b = Option.bind (fun x -> Option.bind (fun y -> Some (x + y)) <| b
 //~ FLICK-T032 @11:17-11:59 `Seq.to_list` of a `for`: `[for …]` builds the list without a generator
 //~ FLICK-T033 @14:16-14:80 `List.filter` then `List.map` walk the list twice
 //~ FLICK-T035 @17:19-17:87 a chain of `flat_map`: `do` binds each value in turn
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @5:41-5:57
+//~ FLICK-T097 @8:43-8:59
+//~ FLICK-T097 @14:25-14:42
+//~ FLICK-T097 @14:58-14:74

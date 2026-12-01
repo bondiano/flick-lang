@@ -30,7 +30,7 @@ let laws = [
         pure (first, second)
       }
       once : StateT Float Identity (Float, Float)
-      let once = map (fun value -> (value, value)) get
+      let once = map (_1, _1) get
       put_back : StateT Float Identity Unit
       let put_back = do {
         before <- get
@@ -53,7 +53,7 @@ let laws = [
         get
       }
       combined : StateT Float Identity Float
-      let combined = state (fun before -> (before * 2, before + next))
+      let combined = state (_1 * 2, _1 + next)
       expanded : StateT Float Identity Float
       let expanded = do {
         before <- get
@@ -73,11 +73,11 @@ let laws = [
     (Gen.map Int.to_float (Gen.int (0 - 20) 20))
     (fun environment ->
       action : ReaderT Float Identity Float
-      let action = reader (fun n -> n * 3 + 1)
-      let nested = local (fun n -> n + 10) (local (fun n -> n * 2) action)
+      let action = reader (_ * 3 + 1)
+      let nested = local (+ 10) (local (* 2) action)
       let composed = local (fun n -> (n + 10) * 2) action
       mapped : ReaderT Float Identity Float
-      let mapped = map (fun n -> n * 3 + 1) ask
+      let mapped = map (_ * 3 + 1) ask
       Test.all [
         Test.equal
           (run_reader environment action)

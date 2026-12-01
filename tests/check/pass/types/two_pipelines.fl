@@ -2,7 +2,7 @@
 module App.Pipelines exposing (a, b)
 
 inc : Float -> Float
-let inc x = x + 1
+let inc = (+ 1)
 
 a : Float
 let a = 1 |> inc |> inc

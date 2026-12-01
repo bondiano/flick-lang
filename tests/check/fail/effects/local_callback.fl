@@ -9,7 +9,7 @@ let save_int value = Store.save value
 
 missing_store : Unit ->{} Unit
 let missing_store () =
-  let write_all xs f = List.each_effect f xs
+  let write_all = (List.each_effect _2 _1)
   write_all [1] save_int
 
 missing_nested_store : Unit ->{} Unit

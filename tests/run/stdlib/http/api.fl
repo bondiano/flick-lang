@@ -129,7 +129,7 @@ let files =
   |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label "files") |> HttpApi.add upload)
 
 find : List User -> String -> Option User
-let find all id = List.find (fun u -> u.id == id) all
+let find all id = List.find (_.id == id) all
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
@@ -150,8 +150,8 @@ let main () =
         else
           Fail.fail (HttpApi.HttpError { status = 403; message = "not Ada" })
       health = fun _ -> ()
-      echo = fun request -> String.to_upper request.payload
-      login = fun request -> "welcome " ++ request.payload.name
+      echo = (String.to_upper _.payload)
+      login = ("welcome " ++ _.payload.name)
     }
   }
   match HttpApi.openapi files with

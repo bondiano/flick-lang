@@ -9,16 +9,16 @@ type Card = Card Suit Int
   deriving Eq, Ord
 
 lower : Card -> Card -> Bool
-let lower a b = a < b
+let lower = (<)
 
 flags : Bool
 let flags = true > false
 
 lists : List Int -> List Int -> Bool
-let lists xs ys = xs <= ys
+let lists = (<=)
 
 records : { rank : Int } -> { rank : Int } -> Bool
-let records a b = a >= b
+let records = (>=)
 
 within : Ord a => a -> a -> a -> Bool
 let within low high x = low <= x && x <= high
