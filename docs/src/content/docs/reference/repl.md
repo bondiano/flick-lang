@@ -30,6 +30,8 @@ printf '1 + 2\nit * 10\n' | flick repl
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
+| `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
+| `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
 
 When stdin is not a TTY or `--eval` is passed, `flick repl` runs
@@ -286,6 +288,20 @@ backends:
   session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
   `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
   `setBackend`, `history`, `shutdown`).
+- **Process attach (`--attach`)**: connects to a live VM process started with
+  `flick run --target vm --attach [addr]` (off by default in all profiles; uses
+  an owner-only `0600` Unix socket checking peer UID by default, or an explicit
+  `tcp://host:port` with a startup-generated `0600` token file read via
+  `--attach-token-file <path>`). The client compiles phrases locally against the
+  interfaces reported by the process and sends verified bytecode over
+  `Content-Length` framed `flick-attach/0.1` messages (`describe`,
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `interrupt`). Evaluations run
+  as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
+  cancels only the attach task, never the host process), `:t`, `:browse`, and
+  value printing inspect live globals, `:redef` and `:migrate` hot-swap
+  definitions and server callbacks without dropping open connections, and
+  process logs record connections, refusals, and swapped symbol names without
+  tokens or values.
 
 ## Backends and the browser REPL
 

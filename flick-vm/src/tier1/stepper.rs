@@ -8,9 +8,15 @@
 
 use std::collections::BTreeSet;
 use std::mem;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::stdlib::ConsoleSink;
 use crate::tier0::causes::StepFailure;
 use crate::tier0::{
     Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome, SessionPersistentState,
@@ -38,11 +44,13 @@ fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
 #[derive(Debug)]
 pub(crate) enum Tier1StepResult {
     Running { steps_taken: usize },
+    Idle,
     Finished(ExecutionReport),
 }
 
 pub(super) enum StepLoopExit {
     Paused(usize),
+    Idle,
     Finished(LanguageExit),
 }
 
@@ -93,12 +101,71 @@ impl SuspendedTier1 {
         })
     }
 
+    /// Starts a cooperative tier-1 `main` execution (honoring `image.entry`,
+    /// optional `image.root`, `program_args`, and `yield_on_idle`) for attach.
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    #[expect(clippy::too_many_arguments, reason = "cooperative main setup inputs")]
+    pub(crate) fn start_main(
+        heap: &mut Heap,
+        image: Prepared,
+        execution: usize,
+        persistent: &mut SessionPersistentState,
+        fuel: u64,
+        host_mode: HostMode,
+        program_args: Vec<String>,
+        external_interrupt: Option<Arc<AtomicBool>>,
+        console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    ) -> Result<Self, Error> {
+        let (state, initializing_globals) = {
+            let mut machine = Machine::new(
+                heap,
+                &image,
+                Vec::new(),
+                fuel,
+                host_mode,
+                program_args,
+                true,
+            );
+            machine.execution = execution;
+            machine.external_interrupt = external_interrupt;
+            machine.yield_on_idle = true;
+            machine.console_sink = console_sink;
+            load_persistent_into_machine(&mut machine, persistent);
+            if let Err(err) = machine.start_entry() {
+                save_persistent_from_machine(&mut machine, persistent);
+                let _ = machine.cleanup();
+                return Err(err);
+            }
+            let init_globals = take_initializing_globals(&machine);
+            save_persistent_from_machine(&mut machine, persistent);
+            (Tier1State::from_machine(&mut machine), init_globals)
+        };
+        Ok(Self {
+            image,
+            execution,
+            initializing_globals,
+            state,
+        })
+    }
+
     /// Advances this computation by up to `max_steps` bytecode steps.
     pub(crate) fn step_n(
         &mut self,
         heap: &mut Heap,
         persistent: &mut SessionPersistentState,
         max_steps: usize,
+    ) -> Tier1StepResult {
+        self.step_n_with_sink(heap, persistent, max_steps, None)
+    }
+
+    /// Advances this computation by up to `max_steps` bytecode steps with an
+    /// optional live [`ConsoleSink`].
+    pub(crate) fn step_n_with_sink(
+        &mut self,
+        heap: &mut Heap,
+        persistent: &mut SessionPersistentState,
+        max_steps: usize,
+        console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     ) -> Tier1StepResult {
         let image = &self.image;
         let state = &mut self.state;
@@ -113,6 +180,7 @@ impl SuspendedTier1 {
         );
         machine.execution = self.execution;
         state.restore(&mut machine);
+        machine.console_sink = console_sink;
         load_persistent_into_machine(&mut machine, persistent);
         for name in mem::take(&mut self.initializing_globals) {
             if let Some(idx) = image.global_names.iter().position(|n| n == &name)
@@ -128,6 +196,12 @@ impl SuspendedTier1 {
                 save_persistent_from_machine(&mut machine, persistent);
                 state.capture(&mut machine);
                 Tier1StepResult::Running { steps_taken }
+            }
+            Ok(StepLoopExit::Idle) => {
+                self.initializing_globals = take_initializing_globals(&machine);
+                save_persistent_from_machine(&mut machine, persistent);
+                state.capture(&mut machine);
+                Tier1StepResult::Idle
             }
             Ok(StepLoopExit::Finished(exit)) => {
                 let outcome = match machine.report_exit(exit) {
@@ -221,7 +295,23 @@ impl Machine<'_, '_> {
     pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
         let image = self.image;
         let mut steps_taken = 0usize;
+        if let Some(active_finished) = self.idle_yield.take() {
+            self.schedule_next(active_finished)?;
+            if self.idle_yield.is_some() {
+                return Ok(StepLoopExit::Idle);
+            }
+        }
         loop {
+            if self.idle_yield.is_some() {
+                return Ok(StepLoopExit::Idle);
+            }
+            if self
+                .external_interrupt
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                self.interrupt_active_fiber()?;
+            }
             if let Some(owner) = self.pending_resume_close.take() {
                 self.resume_owner_close(owner)?;
                 continue;

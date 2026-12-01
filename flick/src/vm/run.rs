@@ -11,12 +11,15 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::image::IMAGE_MAGIC;
+use flick_vm::stdlib::HostBridge;
 use flick_vm::tier0::{
-    Heap, HostMode, execute_main_program_outcome_with_sink,
+    Heap, HostMode, execute_main_program_outcome_with_bridge,
+    execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
     execute_rooted_main_program_outcome_with_sink,
 };
 use flick_vm::{tier1, tier2};
 
+use super::run_attach::{execute_with_attach, has_foreign_calls};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::{VmTier, lower, resolve_tier_with_options, target_override};
 use crate::args::{GlobalArguments, RunArguments};
@@ -141,6 +144,15 @@ fn resolve_source(
 }
 
 pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
+    if options.attach_token_file.is_some() && options.attach.is_none() {
+        let diag = Diagnostic::new(
+            codes::P007,
+            Severity::Error,
+            "`--attach-token-file` requires `--attach`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return ExitCode::from(2);
+    }
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let run_source = match resolve_source(&host, &mut sources, options, global) {
@@ -204,38 +216,18 @@ fn run_source_program(
             ..
         } => (roots.clone(), Some(entry_module.as_str())),
     };
-    let override_cfg = target_override(
-        target_overridden,
-        false,
-        Vec::new(),
-        options.no_native_overrides,
-    );
-    let (mut diagnostics, mut compilation) = package_cache::compile_for(
+    let compilation = match compile_vm_source(
         host,
         sources,
         project_ref,
         &roots,
-        Some(&override_cfg),
-        None,
-    );
-    if global.warnings_as_errors {
-        diagnostics = report::promote(&diagnostics);
-    }
-    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        report::render(global, sources, &diagnostics);
-        return report::exit_code(&diagnostics);
-    }
-    compilation.modules.retain(|c| !c.test);
-    build::hooks::ir(project_ref, &mut compilation, &mut diagnostics);
-    if global.warnings_as_errors {
-        diagnostics = report::promote(&diagnostics);
-    }
-    if !diagnostics.is_empty() {
-        report::render(global, sources, &diagnostics);
-        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-            return report::exit_code(&diagnostics);
-        }
-    }
+        target_overridden,
+        options.no_native_overrides,
+        global,
+    ) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
     let entry_module = match find_entry_module(&compilation.modules, &roots, explicit_entry) {
         Ok(name) => name,
         Err(diagnostic) => {
@@ -245,7 +237,12 @@ fn run_source_program(
     };
     let release = build::release(options.profile, project_ref.map(|p| &p.config.build));
     let entry = MemoryName::new(&entry_module, "main");
-    let lowered = match lower::lower(&compilation, slice::from_ref(&entry), release) {
+    let lowered = match lower::lower_for_run(
+        &compilation,
+        slice::from_ref(&entry),
+        release,
+        options.attach.is_some(),
+    ) {
         Ok(lowered) => lowered,
         Err(err) => {
             let diagnostic = Diagnostic::new(
@@ -257,14 +254,85 @@ fn run_source_program(
             return ExitCode::from(1);
         }
     };
-    execute_lowered(
+    dispatch_lowered_run(
+        options,
+        project_ref,
         tier,
+        &compilation.modules,
         &lowered,
         &entry,
-        options.args.clone(),
         sources,
         global,
     )
+}
+
+fn compile_vm_source(
+    host: &FsHost,
+    sources: &mut SourceMap,
+    project_ref: Option<&Project>,
+    roots: &[PathBuf],
+    target_overridden: bool,
+    no_native_overrides: bool,
+    global: &GlobalArguments,
+) -> Result<project::Compilation, ExitCode> {
+    let override_cfg = target_override(target_overridden, false, Vec::new(), no_native_overrides);
+    let (mut diagnostics, mut compilation) =
+        package_cache::compile_for(host, sources, project_ref, roots, Some(&override_cfg), None);
+    if global.warnings_as_errors {
+        diagnostics = report::promote(&diagnostics);
+    }
+    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        report::render(global, sources, &diagnostics);
+        return Err(report::exit_code(&diagnostics));
+    }
+    compilation.modules.retain(|c| !c.test);
+    build::hooks::ir(project_ref, &mut compilation, &mut diagnostics);
+    if global.warnings_as_errors {
+        diagnostics = report::promote(&diagnostics);
+    }
+    if !diagnostics.is_empty() {
+        report::render(global, sources, &diagnostics);
+        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            return Err(report::exit_code(&diagnostics));
+        }
+    }
+    Ok(compilation)
+}
+
+#[expect(clippy::too_many_arguments, reason = "compiled VM run dispatch inputs")]
+fn dispatch_lowered_run(
+    options: &RunArguments,
+    project_ref: Option<&Project>,
+    tier: VmTier,
+    compiled_modules: &[Compiled],
+    lowered: &lower::LoweredProgram,
+    entry: &MemoryName,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
+    if let Some(attach_raw) = options.attach.as_deref() {
+        return execute_with_attach(
+            attach_raw,
+            options.attach_token_file.clone(),
+            tier,
+            compiled_modules,
+            lowered,
+            entry,
+            options.args.clone(),
+            sources,
+            global,
+        );
+    }
+    let needs_bridge = has_foreign_calls(&lowered.program);
+    let explicit_bytecode_tier = matches!(tier, VmTier::Tier1 | VmTier::Tier2)
+        && (options.vm_tier.is_some()
+            || project_ref
+                .and_then(|p| p.config.targets.get("vm"))
+                .is_some_and(|t| t.contains_key("tier")));
+    if needs_bridge && (tier == VmTier::Tier0 || !explicit_bytecode_tier) {
+        return execute_tier0_with_bridge(lowered, entry, sources, global);
+    }
+    execute_lowered(tier, lowered, entry, options.args.clone(), sources, global)
 }
 
 fn execute_lowered(
@@ -353,6 +421,44 @@ fn execute_tier0(
             &mut console_sink,
         ),
     };
+    finish_report(&mut heap, report)
+}
+
+fn execute_tier0_with_bridge(
+    lowered: &lower::LoweredProgram,
+    entry: &MemoryName,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
+    let mut bridge = match HostBridge::new() {
+        Ok(b) => b,
+        Err(err) => {
+            let diagnostic = Diagnostic::new(codes::P015, Severity::Error, err.to_string());
+            report::render(global, sources, &[diagnostic]);
+            return ExitCode::from(1);
+        }
+    };
+    let mut heap = Heap::new();
+    let report = match &lowered.root {
+        Some(root) => execute_rooted_main_program_outcome_with_bridge(
+            &mut heap,
+            &lowered.program,
+            entry,
+            root,
+            u64::MAX,
+            HostMode::LiveOs,
+            &mut bridge,
+        ),
+        None => execute_main_program_outcome_with_bridge(
+            &mut heap,
+            &lowered.program,
+            entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            &mut bridge,
+        ),
+    };
+    drop(bridge);
     finish_report(&mut heap, report)
 }
 

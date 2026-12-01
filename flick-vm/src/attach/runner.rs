@@ -1,0 +1,383 @@
+//! Safe-point `main` driver integrating [`super::AttachServer`] with [`crate::session::VmSession`].
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use flick_core::ir::memory::{CodeId, Name, Program};
+
+use crate::sandbox::verify_bytecode;
+use crate::session::program_swap::StagedProgramSwap;
+use crate::session::{ExecutionTier, HotSwapError, SessionProgram, VmSession};
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+use crate::stdlib::HostBridge;
+use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
+use crate::tier0::{
+    Error, ExecutionReport, Heap, MainTier0SliceResult, ProgramOutcome, SessionRunSpec,
+    SuspendedMainTier0, Value, abort_main_tier0, execute_session_step, start_main_tier0,
+    step_main_tier0,
+};
+use crate::tier1::opcode::Prepared;
+use crate::tier1::session as tier1_session;
+use crate::tier1::stepper::{SuspendedTier1, Tier1StepResult};
+
+/// Optional Node FFI host bridge type passed to [`VmSession::run_main_with_attach`].
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+pub type AttachBridge = HostBridge;
+
+/// Placeholder uninhabited FFI host bridge type when the `ffi` feature is disabled.
+#[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
+#[derive(Debug)]
+pub enum AttachBridge {}
+
+use super::handler::dispatch_safe_point_work;
+use super::server::AttachServer;
+
+const MAIN_SAFE_POINT_SLICE_STEPS: usize = 2_048;
+const IDLE_WAIT_SLICE: Duration = Duration::from_millis(1);
+
+/// Outcome returned when `main` finishes while running with [`AttachServer`].
+#[derive(Debug)]
+pub struct AttachMainOutcome {
+    pub report: ExecutionReport,
+}
+
+pub(crate) enum ActiveMainTask {
+    Tier0(Box<SuspendedMainTier0>),
+    Tier1(Box<SuspendedTier1>),
+}
+
+impl ActiveMainTask {
+    pub(crate) fn pinned_codes(&self) -> BTreeSet<CodeId> {
+        match self {
+            Self::Tier0(t0) => t0.pinned_codes(),
+            Self::Tier1(t1) => t1.pinned_codes(),
+        }
+    }
+
+    pub(crate) fn abort(
+        self,
+        heap: &mut Heap,
+        program: &Program,
+        bridge: Option<&mut AttachBridge>,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Tier0(t0) => abort_main_tier0(*t0, heap, program, bridge),
+            Self::Tier1(t1) => t1.abort(heap),
+        }
+    }
+}
+
+impl VmSession {
+    /// Links `incoming` into this session's accumulated program without running `main`.
+    pub fn load_program(&mut self, incoming: &Program) {
+        self.program.load(incoming);
+    }
+
+    /// Releases an [`AttachMainOutcome`], shuts down the session cleanly, and returns
+    /// `(stdout, stderr, Result<(), String>)`.
+    pub fn finish_main_outcome(
+        &mut self,
+        outcome: AttachMainOutcome,
+    ) -> (String, String, Result<(), String>) {
+        let report = outcome.report;
+        let status = match report.outcome {
+            ProgramOutcome::Returned(value) => {
+                if let Err(err) = self.heap.drop_value(value) {
+                    let _ = self.shutdown();
+                    Err(format!("vm error: failed to drop return value: {err}"))
+                } else {
+                    self.shutdown()
+                        .map_err(|leak| format!("vm error: memory leak on exit: {leak}"))
+                }
+            }
+            ProgramOutcome::Raised(value) => {
+                let formatted = format_uncaught_raised(&self.heap, &value);
+                let _ = self.heap.drop_value(value);
+                let _ = self.shutdown();
+                Err(formatted)
+            }
+            ProgramOutcome::Failed(cause) => {
+                let formatted = format_uncaught_cause(&self.heap, &cause);
+                let _ = self.heap.drop_cause(cause);
+                let _ = self.shutdown();
+                Err(formatted)
+            }
+            ProgramOutcome::Fault(err) => {
+                let _ = self.shutdown();
+                Err(format!("vm error: {err}"))
+            }
+        };
+        (report.stdout, report.stderr, status)
+    }
+
+    pub(super) fn run_global_for_attach(
+        &mut self,
+        entry: &Name,
+        interrupt: Option<Arc<AtomicBool>>,
+    ) -> ExecutionReport {
+        let spec = SessionRunSpec {
+            entry,
+            await_task: false,
+            root_layer: self.root_layer.as_ref(),
+            provided_layers: &[],
+            handlers: &[],
+            fuel: self.fuel,
+            host_mode: self.host_mode,
+            program_args: &self.program_args,
+            external_interrupt: interrupt,
+            synthetic_codes: SessionProgram::synthetic_codes(),
+            sandbox: &self.sandbox,
+        };
+        execute_session_step(
+            &mut self.heap,
+            self.program.program(),
+            self.execution,
+            &mut self.persistent,
+            &spec,
+            self.host_callbacks.as_deref_mut(),
+        )
+    }
+
+    pub(crate) fn stage_active_main_extension(
+        &self,
+        staged: Option<&StagedProgramSwap>,
+        target_names: &[Name],
+    ) -> Result<Option<Prepared>, HotSwapError> {
+        let Some(ActiveMainTask::Tier1(t1)) = &self.active_main else {
+            return Ok(None);
+        };
+        let extra_codes = self.all_pinned_codes();
+        if staged.is_none() && !t1.needs_code_extension(&extra_codes) {
+            return Ok(None);
+        }
+        let mut candidate_program = self.program.program().clone();
+        if let Some(staged) = staged {
+            for global in &mut candidate_program.globals {
+                if let Some(&new_init) = staged.new_initializers.get(&global.name) {
+                    global.initializer = new_init;
+                }
+            }
+        }
+        let ext = t1
+            .stage_hot_swap(&candidate_program, target_names, &extra_codes)
+            .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+        Ok(Some(ext))
+    }
+
+    pub(crate) fn commit_active_main_swap(
+        &mut self,
+        target_names: &[Name],
+        staged_main_ext: Option<Prepared>,
+    ) -> Result<(), HotSwapError> {
+        match (&mut self.active_main, staged_main_ext) {
+            (Some(ActiveMainTask::Tier1(t1)), Some(ext)) => {
+                t1.commit_hot_swap(ext);
+                Ok(())
+            }
+            (Some(ActiveMainTask::Tier0(t0)), _) => {
+                let mut swapped_vals: Vec<(Name, Value)> = Vec::new();
+                for name in target_names {
+                    if let Some(val) = self.persistent.globals.get(name) {
+                        swapped_vals.push((name.clone(), val.representation()));
+                    }
+                }
+                t0.update_swapped_callbacks(&mut self.heap, &swapped_vals)
+                    .map_err(|e| HotSwapError::Vm(e.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Services all currently queued [`AttachServer`] requests at the current VM safe point.
+    pub fn service_attach_pending(
+        &mut self,
+        server: &AttachServer,
+        entry_module: Option<&str>,
+    ) -> usize {
+        let mut count = 0;
+        while let Some(work) = server.try_recv_work() {
+            dispatch_safe_point_work(
+                self,
+                &work,
+                entry_module,
+                server.config().sandbox(),
+                server.eval_interrupt(),
+                server.diagnostics(),
+            );
+            count += 1;
+        }
+        count
+    }
+
+    /// Executes `entry` using the `main` protocol on this session while servicing
+    /// authenticated [`AttachServer`] requests at cooperative safe points.
+    ///
+    /// - `process_interrupt` cancels `main` when the host process receives `SIGINT`/`SIGTERM`.
+    /// - Client `Ctrl-C` over `server` cancels only the active attach evaluation task,
+    ///   never `main`.
+    pub fn run_main_with_attach(
+        &mut self,
+        entry: &Name,
+        root: Option<&Name>,
+        server: &AttachServer,
+        mut bridge: Option<&mut AttachBridge>,
+        mut console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+        process_interrupt: Option<Arc<AtomicBool>>,
+    ) -> AttachMainOutcome {
+        self.root_layer_name = root.cloned();
+        let entry_module = entry.module.clone();
+        let started = match self.start_active_main_task(
+            entry,
+            root,
+            bridge.as_deref_mut(),
+            console_sink.as_deref_mut(),
+            process_interrupt,
+        ) {
+            Ok(task) => task,
+            Err(report) => return AttachMainOutcome { report: *report },
+        };
+
+        self.active_main = Some(started);
+        loop {
+            let _ = self.service_attach_pending(server, Some(&entry_module));
+
+            let Some(mut main_task) = self.active_main.take() else {
+                return AttachMainOutcome {
+                    report: ExecutionReport {
+                        outcome: ProgramOutcome::Fault(Error::UnsupportedOperation(
+                            "active main task missing",
+                        )),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                };
+            };
+
+            let step_outcome = self.step_active_main_slice(
+                &mut main_task,
+                bridge.as_deref_mut(),
+                console_sink.as_deref_mut(),
+            );
+
+            match step_outcome {
+                MainPoll::Running => {
+                    self.active_main = Some(main_task);
+                }
+                MainPoll::Idle => {
+                    self.active_main = Some(main_task);
+                    if let Some(work) = server.recv_work_timeout(IDLE_WAIT_SLICE) {
+                        dispatch_safe_point_work(
+                            self,
+                            &work,
+                            Some(&entry_module),
+                            server.config().sandbox(),
+                            server.eval_interrupt(),
+                            server.diagnostics(),
+                        );
+                    }
+                }
+                MainPoll::Finished(report) => {
+                    let _ = self.service_attach_pending(server, Some(&entry_module));
+                    return AttachMainOutcome { report };
+                }
+            }
+        }
+    }
+
+    fn start_active_main_task(
+        &mut self,
+        entry: &Name,
+        root: Option<&Name>,
+        bridge: Option<&mut AttachBridge>,
+        console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+        process_interrupt: Option<Arc<AtomicBool>>,
+    ) -> Result<ActiveMainTask, Box<ExecutionReport>> {
+        if self.tier == ExecutionTier::Tier1 && bridge.is_none() {
+            let extra_codes = self.all_pinned_codes();
+            tier1_session::prepare_session(self.program.program(), entry, root, &extra_codes)
+                .map_err(|_| Error::UnsupportedOperation("unsupported operation on tier 1"))
+                .and_then(|img| {
+                    verify_bytecode(&img).map_err(|e| Error::VerificationFailed(e.to_string()))?;
+                    SuspendedTier1::start_main(
+                        &mut self.heap,
+                        img,
+                        self.execution,
+                        &mut self.persistent,
+                        self.fuel,
+                        self.host_mode,
+                        self.program_args.clone(),
+                        process_interrupt,
+                        console_sink,
+                    )
+                })
+                .map(|t1| ActiveMainTask::Tier1(Box::new(t1)))
+                .map_err(|err| {
+                    Box::new(ExecutionReport {
+                        outcome: ProgramOutcome::Fault(err),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    })
+                })
+        } else {
+            start_main_tier0(
+                &mut self.heap,
+                self.program.program(),
+                self.execution,
+                &mut self.persistent,
+                entry,
+                root,
+                self.fuel,
+                self.host_mode,
+                self.program_args.clone(),
+                process_interrupt,
+                &self.sandbox,
+                bridge,
+                console_sink,
+                self.host_callbacks.as_deref_mut(),
+            )
+            .map(|t0| ActiveMainTask::Tier0(Box::new(t0)))
+        }
+    }
+
+    fn step_active_main_slice(
+        &mut self,
+        main_task: &mut ActiveMainTask,
+        bridge: Option<&mut AttachBridge>,
+        console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    ) -> MainPoll {
+        match main_task {
+            ActiveMainTask::Tier0(t0) => match step_main_tier0(
+                t0,
+                &mut self.heap,
+                self.program.program(),
+                &mut self.persistent,
+                MAIN_SAFE_POINT_SLICE_STEPS,
+                bridge,
+                console_sink,
+                self.host_callbacks.as_deref_mut(),
+            ) {
+                MainTier0SliceResult::Running => MainPoll::Running,
+                MainTier0SliceResult::Idle => MainPoll::Idle,
+                MainTier0SliceResult::Finished(report) => MainPoll::Finished(report),
+            },
+            ActiveMainTask::Tier1(t1) => match t1.step_n_with_sink(
+                &mut self.heap,
+                &mut self.persistent,
+                MAIN_SAFE_POINT_SLICE_STEPS,
+                console_sink,
+            ) {
+                Tier1StepResult::Running { .. } => MainPoll::Running,
+                Tier1StepResult::Idle => MainPoll::Idle,
+                Tier1StepResult::Finished(report) => MainPoll::Finished(report),
+            },
+        }
+    }
+}
+
+enum MainPoll {
+    Running,
+    Idle,
+    Finished(ExecutionReport),
+}

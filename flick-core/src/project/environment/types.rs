@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use crate::iface::Interface;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::config::BackendEnvironment;
 #[cfg(not(target_arch = "wasm32"))]
@@ -120,6 +121,11 @@ pub struct TargetOverride {
     /// for `:module <M>` exploration without loosening privacy for normal
     /// project modules or unfocused REPL phrases.
     pub repl_private_access: BTreeMap<String, String>,
+    /// Pre-checked external module interfaces (e.g. reported by a running VM
+    /// process during `flick repl --attach`) resolved without source files.
+    pub external_interfaces: BTreeMap<String, Interface>,
+    /// Merged public + private views for external modules focused via `:module <M>`.
+    pub external_privates: BTreeMap<String, Interface>,
 }
 
 /// Concrete environment resolved for checking, IDE analysis, or building.

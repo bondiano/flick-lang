@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::mem;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::MemorySpan;
 
@@ -97,6 +99,9 @@ pub(super) struct Tier1State {
     pub(super) seeded_random: Option<usize>,
     pub(super) root_defects: Vec<CauseToken>,
     pub(super) runtime_fibers_started: u64,
+    pub(super) external_interrupt: Option<Arc<AtomicBool>>,
+    pub(super) yield_on_idle: bool,
+    pub(super) idle_yield: Option<bool>,
 }
 
 impl Tier1State {
@@ -176,6 +181,9 @@ impl Tier1State {
             seeded_random: None,
             root_defects: Vec::new(),
             runtime_fibers_started: 0,
+            external_interrupt: None,
+            yield_on_idle: false,
+            idle_yield: None,
         };
         state.capture(m);
         state
@@ -256,6 +264,9 @@ impl Tier1State {
         m.seeded_random = self.seeded_random;
         m.root_defects = mem::take(&mut self.root_defects);
         m.runtime_fibers_started = self.runtime_fibers_started;
+        m.external_interrupt.clone_from(&self.external_interrupt);
+        m.yield_on_idle = self.yield_on_idle;
+        m.idle_yield = self.idle_yield;
     }
 
     pub(super) fn capture(&mut self, m: &mut Machine<'_, '_>) {
@@ -333,5 +344,8 @@ impl Tier1State {
         self.seeded_random = m.seeded_random;
         self.root_defects = mem::take(&mut m.root_defects);
         self.runtime_fibers_started = m.runtime_fibers_started;
+        self.external_interrupt = m.external_interrupt.take();
+        self.yield_on_idle = m.yield_on_idle;
+        self.idle_yield = m.idle_yield;
     }
 }

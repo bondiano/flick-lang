@@ -79,6 +79,7 @@ change needs.
 | [Plugin protocol `0.6.0`: extensible `@attributes`](#plugin-protocol-060-extensible-attributes) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044`, `FLICK-S014` |
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
+| [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1077,3 +1078,7 @@ Existing Flick sources require no edits.
 - Compiled pure entries use native WebAssembly locals, direct intra-region calls, a typed indirect closure table with compact length-headed captures, inter-procedural value facts that devirtualize curried applications and load closed-record slots directly, 1-word packing for single-field nominal wrappers, and external `Ref` cell handles that preserve `Ref.same` identity across marshaling.
 - Each prepared region module imports only from `"flick_vm"`, resets its globals and linear-memory bump arena on entry, compacts surviving values across loop iterations and self-tail calls, caps linear memory at 64 MiB (`1024` pages), and serializes concurrent calls to the same prepared entry; `VmSession` wires `NativeRegionCache` as a `RegionInvalidator` hook for live hot swap, rollback, and module unload.
 - Any runtime type/layout guard failure, WebAssembly trap, 64 MiB arena limit, unrepresentable value, or cell-identity failure bails out without leaking region state and replays the call on tier 1 with the original unmodified inputs. Existing Flick sources require no edits.
+
+## Attach an authenticated REPL to a running VM process
+
+`flick run --target vm --attach [addr]` (and the `flick_vm::attach` embedding API) optionally opens a single-session authenticated `flick-attach/0.1` REPL listener over shared `Content-Length` framing. Attach is off by default across all profiles (no release default opens a socket). The default transport is an owner-only `0600` Unix domain socket verifying peer UID; TCP requires an explicit `host:port` and a 256-bit token generated at startup into an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` inspects loaded modules and globals with their types, prints live values, compiles phrases locally against process-reported interfaces, sends verified bytecode executed as a safe-point task under sandbox capabilities and fuel limits (`Ctrl-C` cancels only the attach task, never the process), and hot-swaps definitions and server callbacks in place while logging connections, refusals, and swapped bindings without tokens or values. Existing Flick sources require no edits.

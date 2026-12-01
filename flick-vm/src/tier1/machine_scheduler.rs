@@ -71,6 +71,16 @@ impl Machine<'_, '_> {
                 }
                 return Ok(());
             }
+            if self.yield_on_idle && !self.test_clock_mode {
+                self.sync_live_clock();
+                if self.fire_due_timers()? {
+                    continue;
+                }
+                if !self.timers.is_empty() {
+                    self.idle_yield = Some(active_finished);
+                    return Ok(());
+                }
+            }
             if self.test_clock_mode {
                 if self.advance_test_clock_step()? {
                     continue;

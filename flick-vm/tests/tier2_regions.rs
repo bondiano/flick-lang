@@ -45,11 +45,11 @@ type Chain = Nil | Cons (String, Int) Chain
 
 curried_state_pipeline : Int -> Int -> Int
 let curried_state_pipeline init delta =
-  let pure_s = fun x -> fun s -> (x, s)
+  let pure_s = fun x -> (x, _)
   let bind_s = fun m k -> fun s ->
     let (a, s1) = m s
     k a s1
-  let get_s = fun s -> (s, s)
+  let get_s = (_1, _1)
   let put_s = fun s1 -> fun _ -> ((), s1)
   let comp = bind_s get_s (fun s ->
     bind_s (put_s (s + delta)) (fun _ ->

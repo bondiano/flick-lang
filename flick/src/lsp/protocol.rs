@@ -5,42 +5,17 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use flick_core::source::SourceFile;
 use serde_json::{Value, json};
 
 /// The next message, or `None` at the end of input.
 pub fn read(input: &mut impl BufRead) -> io::Result<Option<Value>> {
-    let mut length = None;
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(None);
-        }
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
-        }
-        if let Some(n) = line.strip_prefix("Content-Length:") {
-            length = n.trim().parse::<usize>().ok();
-        }
-    }
-    let Some(length) = length else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a message without Content-Length",
-        ));
-    };
-    let mut body = vec![0; length];
-    input.read_exact(&mut body)?;
-    serde_json::from_slice(&body)
-        .map(Some)
-        .map_err(io::Error::other)
+    read_json_frame(input)
 }
 
 pub fn write(output: &mut impl Write, message: &Value) -> io::Result<()> {
-    let body = message.to_string();
-    write!(output, "Content-Length: {}\r\n\r\n{body}", body.len())?;
-    output.flush()
+    write_json_frame(output, message)
 }
 
 pub fn response(id: &Value, result: &Value) -> Value {

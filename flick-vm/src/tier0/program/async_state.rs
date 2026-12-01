@@ -595,6 +595,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             external_interrupt: None,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
+            yield_on_idle: false,
+            idle_yield: None,
             sandbox: SandboxRuntime::default(),
             trace: None,
         }
