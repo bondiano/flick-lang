@@ -34,6 +34,14 @@ pub(super) const CORE: &[(&str, &str)] = &[
         builtin_source!("core", "String/CaseData.fl"),
     ),
     ("String.Case", builtin_source!("core", "String/Case.fl")),
+    (
+        "String.NormalizeData",
+        builtin_source!("core", "String/NormalizeData.fl"),
+    ),
+    (
+        "String.Normalize",
+        builtin_source!("core", "String/Normalize.fl"),
+    ),
     ("String", builtin_source!("core", "String.fl")),
     ("Float", builtin_source!("core", "Float.fl")),
     ("Int", builtin_source!("core", "Int.fl")),

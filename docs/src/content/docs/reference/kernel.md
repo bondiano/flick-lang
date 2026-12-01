@@ -115,7 +115,12 @@ carry.
 | `flick:rt bytesDecodeUtf8` | `Bytes.decode_utf8` | strict UTF-8: invalid, overlong and surrogate sequences give `None`; a byte order mark stays |
 
 With them, `++` joins strings, `==` and the comparisons go by code units,
-and `show` quotes a string.
+and `show` quotes a string. The rest of `String` (`to_upper`, `to_lower`,
+`normalize`, line splitting, `strip_margin`, and the identifier case
+conversions) runs as Flick bodies over these primitives and the tables of
+`String.CaseData` and `String.NormalizeData`; `to_locale_upper`,
+`to_locale_lower` and `locale_compare` are `host` bindings, refused on
+targets whose hosts carry no ICU or OS locale (such as embedded Lua).
 
 ### Arrays
 

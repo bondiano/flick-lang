@@ -1,0 +1,334 @@
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) as JS's `normalize`
+/// computes it over the kernel's UTF-16 code units: Hangul syllables
+/// (`U+AC00..U+D7A3`) algorithmically, other scalars by the packed tables of
+/// `String.NormalizeData`, and lone surrogates left untouched.
+private module String.Normalize exposing (nfc, nfd, nfkc, nfkd)
+
+import String.Case exposing (text_of)
+import String.NormalizeData as Data
+import String.Text exposing (
+  Builder,
+  b_empty,
+  b_is_empty,
+  b_add,
+  b_done,
+  length_of,
+  unit_at,
+  part,
+  item_at,
+  count_of,
+  build,
+  joined,
+  point_at,
+)
+
+digit : Int -> String -> Int
+let digit i s =
+  match unit_at i s with
+  | Some c -> if c >= 97 then c - 53 else c - 48
+  | None -> 0
+
+u24 : Int -> String -> Int
+let u24 i s = ((digit i s * 64 + digit (i + 1) s) * 64 + digit (i + 2) s) * 64 + digit (i + 3) s
+
+scalar_at : Int -> List Int -> Int
+let scalar_at i xs =
+  match item_at i xs with
+  | Some v -> v
+  | None -> 0
+
+push_from : Int -> Int -> List Int -> Builder Int -> Builder Int
+let rec push_from i stop xs acc =
+  if i >= stop then acc else push_from (i + 1) stop xs (b_add (scalar_at i xs) acc)
+
+/// Canonical combining-class rank (`0` for starters, `> 0` for nonstarters).
+ccc : Int -> Int
+let ccc cp =
+  if cp < 768 then
+    0
+  else
+    let count = length_of Data.class_runs / 8
+    search : Int -> Int -> Int
+    let rec search lo hi =
+      if hi - lo <= 1 then
+        lo
+      else
+        let mid = (lo + hi) / 2
+        if u24 (8 * mid) Data.class_runs <= cp then search mid hi else search lo mid
+    let k = 8 * search 0 count
+    let lo = u24 k Data.class_runs
+    let packed = u24 (k + 4) Data.class_runs
+    if lo <= cp && cp <= lo + packed / 256 then packed % 256 else 0
+
+/// Single-scalar mapping in a `[lo * 15 + span, target_lo]` run table.
+lookup_runs : String -> Int -> Option Int
+let lookup_runs runs cp =
+  let count = length_of runs / 8
+  if count == 0 then
+    None
+  else
+    search : Int -> Int -> Int
+    let rec search lo hi =
+      if hi - lo <= 1 then
+        lo
+      else
+        let mid = (lo + hi) / 2
+        if u24 (8 * mid) runs / 15 <= cp then search mid hi else search lo mid
+    let k = 8 * search 0 count
+    let packed = u24 k runs
+    let lo = packed / 15
+    let hi = lo + packed % 15
+    if lo <= cp && cp <= hi then Some (u24 (k + 4) runs + (cp - lo)) else None
+
+/// Multi-scalar slice (`offset * 64 + len` in `Data.targets`) in a specials table.
+lookup_special : String -> Int -> Option Int
+let lookup_special specials cp =
+  let count = length_of specials / 8
+  search : Int -> Int -> Option Int
+  let rec search lo hi =
+    if lo >= hi then
+      None
+    else
+      let mid = (lo + hi) / 2
+      let base = 8 * mid
+      let key = u24 base specials
+      if key == cp then
+        Some (u24 (base + 4) specials)
+      else if key < cp then
+        search (mid + 1) hi
+      else
+        search lo mid
+  search 0 count
+
+push_target : Int -> Builder Int -> Builder Int
+let push_target packed acc =
+  let offset = packed / 64
+  let len = packed % 64
+  step : Int -> Builder Int -> Builder Int
+  let rec step j cur =
+    if j >= len then cur else step (j + 1) (b_add (u24 (4 * (offset + j)) Data.targets) cur)
+  step 0 acc
+
+/// Pushes the compatibility decomposition of an already NFD-stable scalar `p`.
+push_compat : Int -> Builder Int -> Builder Int
+let push_compat p acc =
+  match lookup_runs Data.compat_runs p with
+  | Some single -> b_add single acc
+  | None ->
+    match lookup_special Data.compat_specials p with
+    | Some packed -> push_target packed acc
+    | None -> b_add p acc
+
+push_target_compat : Int -> Builder Int -> Builder Int
+let push_target_compat packed acc =
+  let offset = packed / 64
+  let len = packed % 64
+  step : Int -> Builder Int -> Builder Int
+  let rec step j cur =
+    if j >= len then cur else step (j + 1) (push_compat (u24 (4 * (offset + j)) Data.targets) cur)
+  step 0 acc
+
+/// Pushes the full canonical (`compat = false`) or compatibility (`compat = true`)
+/// decomposition of `cp`.
+push_decomposed : Bool -> Int -> Builder Int -> Builder Int
+let push_decomposed compat cp acc =
+  if cp >= 44032 && cp < 55204 then
+    let i = cp - 44032
+    let l = 4352 + i / 588
+    let v = 4449 + i % 588 / 28
+    let t = i % 28
+    let lv = b_add v (b_add l acc)
+    if t == 0 then lv else b_add (4519 + t) lv
+  else if compat then
+    match lookup_runs Data.nfd_runs cp with
+    | Some single -> push_compat single acc
+    | None ->
+      match lookup_special Data.nfd_specials cp with
+      | Some packed -> push_target_compat packed acc
+      | None -> push_compat cp acc
+  else
+    match lookup_runs Data.nfd_runs cp with
+    | Some single -> b_add single acc
+    | None ->
+      match lookup_special Data.nfd_specials cp with
+      | Some packed -> push_target packed acc
+      | None -> b_add cp acc
+
+merge_by_ccc : List Int -> List Int -> List Int
+let merge_by_ccc left right =
+  let nl = count_of left
+  let nr = count_of right
+  step : Int -> Int -> Builder Int -> List Int
+  let rec step i j acc =
+    if i >= nl then
+      b_done (push_from j nr right acc)
+    else if j >= nr then
+      b_done (push_from i nl left acc)
+    else
+      let a = scalar_at i left
+      let b = scalar_at j right
+      if ccc a <= ccc b then step (i + 1) j (b_add a acc) else step i (j + 1) (b_add b acc)
+  step 0 0 b_empty
+
+sort_range : List Int -> Int -> Int -> List Int
+let rec sort_range xs lo hi =
+  if hi - lo <= 1 then
+    if lo < hi then [scalar_at lo xs] else []
+  else
+    let mid = (lo + hi) / 2
+    merge_by_ccc (sort_range xs lo mid) (sort_range xs mid hi)
+
+/// Stably orders each run of nonstarters (`ccc > 0`) by ascending rank.
+sort_nonstarters : List Int -> List Int
+let sort_nonstarters xs =
+  let m = count_of xs
+  end_run : Int -> Int
+  let rec end_run j = if j < m && ccc (scalar_at j xs) != 0 then end_run (j + 1) else j
+  scan : Int -> Builder Int -> List Int
+  let rec scan i acc =
+    if i >= m then
+      b_done acc
+    else
+      let x = scalar_at i xs
+      if ccc x == 0 then
+        scan (i + 1) (b_add x acc)
+      else
+        let j = end_run (i + 1)
+        if j - i == 1 then
+          scan j (b_add x acc)
+        else
+          let sorted = sort_range xs i j
+          scan j (push_from 0 (count_of sorted) sorted acc)
+  scan 0 b_empty
+
+hangul_pair : Int -> Int -> Option Int
+let hangul_pair s r =
+  if s >= 4352 && s < 4371 && r >= 4449 && r < 4470 then
+    Some (44032 + ((s - 4352) * 21 + (r - 4449)) * 28)
+  else if s >= 44032 && s < 55204 && (s - 44032) % 28 == 0 && r > 4519 && r < 4547 then
+    Some (s + (r - 4519))
+  else
+    None
+
+composite_table : Int -> Int -> Option Int
+let composite_table first second =
+  let count = length_of Data.composites / 12
+  search : Int -> Int -> Option Int
+  let rec search lo hi =
+    if lo >= hi then
+      None
+    else
+      let mid = (lo + hi) / 2
+      let base = 12 * mid
+      let a = u24 base Data.composites
+      if a < first then
+        search (mid + 1) hi
+      else if a > first then
+        search lo mid
+      else
+        let b = u24 (base + 4) Data.composites
+        if b == second then
+          Some (u24 (base + 8) Data.composites)
+        else if b < second then
+          search (mid + 1) hi
+        else
+          search lo mid
+  search 0 count
+
+composite_pair : Int -> Int -> Option Int
+let composite_pair s r =
+  match hangul_pair s r with
+  | Some comp -> Some comp
+  | None -> composite_table s r
+
+/// Canonical composition of an already decomposed and canonically ordered sequence.
+compose : List Int -> List Int
+let compose xs =
+  let m = count_of xs
+  flush : Option Int -> Builder Int -> Builder Int -> Builder Int
+  let flush active marks done =
+    match active with
+    | Some s ->
+      let ms = b_done marks
+      push_from 0 (count_of ms) ms (b_add s done)
+    | None -> done
+  step : Int -> Builder Int -> Option Int -> Builder Int -> Int -> List Int
+  let rec step i done active marks last_ccc =
+    if i >= m then
+      b_done (flush active marks done)
+    else
+      let r = scalar_at i xs
+      let c = ccc r
+      match active with
+      | None ->
+        if c == 0 then
+          step (i + 1) done (Some r) b_empty 0
+        else
+          step (i + 1) (b_add r done) None b_empty 0
+      | Some s ->
+        let unblocked = last_ccc < c || (c == 0 && last_ccc == 0)
+        let joined_opt = if unblocked then composite_pair s r else None
+        match joined_opt with
+        | Some comp -> step (i + 1) done (Some comp) marks last_ccc
+        | None ->
+          if c == 0 then
+            step (i + 1) (flush active marks done) (Some r) b_empty 0
+          else
+            step (i + 1) done (Some s) (b_add r marks) c
+  step 0 b_empty None b_empty 0
+
+normalize_segment : Bool -> Builder Int -> String
+let normalize_segment do_compose seg =
+  if b_is_empty seg then
+    ""
+  else
+    let ordered = sort_nonstarters (b_done seg)
+    let out = if do_compose then compose ordered else ordered
+    joined (build (count_of out) (fun i -> text_of (scalar_at i out)))
+
+all_ascii : String -> Bool
+let all_ascii s =
+  let n = length_of s
+  check : Int -> Bool
+  let rec check i =
+    if i >= n then
+      true
+    else
+      match unit_at i s with
+      | Some c -> c < 128 && check (i + 1)
+      | None -> true
+  check 0
+
+normalize_by : Bool -> Bool -> String -> String
+let normalize_by compat do_compose s =
+  if all_ascii s then
+    s
+  else
+    let n = length_of s
+    scan : Int -> Builder Int -> Builder String -> String
+    let rec scan i seg pieces =
+      if i >= n then
+        let tail = normalize_segment do_compose seg
+        let all_pieces = if tail == "" then pieces else b_add tail pieces
+        joined (b_done all_pieces)
+      else
+        let (cp, size) = point_at s i
+        if cp >= 55296 && cp <= 57343 then
+          let before = normalize_segment do_compose seg
+          let with_before = if before == "" then pieces else b_add before pieces
+          scan (i + 1) b_empty (b_add (part i (i + 1) s) with_before)
+        else
+          scan (i + size) (push_decomposed compat cp seg) pieces
+    scan 0 b_empty b_empty
+
+nfc : String -> String
+let nfc s = normalize_by false true s
+
+nfd : String -> String
+let nfd s = normalize_by false false s
+
+nfkc : String -> String
+let nfkc s = normalize_by true true s
+
+nfkd : String -> String
+let nfkd s = normalize_by true false s

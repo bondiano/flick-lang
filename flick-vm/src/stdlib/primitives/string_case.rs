@@ -33,12 +33,10 @@ pub(super) fn camel_to_snake(s: &str) -> String {
     for c in s.chars() {
         if c.is_ascii_uppercase() {
             out.push('_');
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.extend(c.to_lowercase());
         }
+        out.push(c);
     }
-    out
+    out.to_lowercase()
 }
 
 pub(super) fn pascal_to_snake(s: &str) -> String {
@@ -47,16 +45,14 @@ pub(super) fn pascal_to_snake(s: &str) -> String {
         return String::new();
     };
     let mut out = String::with_capacity(s.len() + 4);
-    out.extend(first.to_lowercase());
+    out.push(first);
     for c in chars {
         if c.is_ascii_uppercase() {
             out.push('_');
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.extend(c.to_lowercase());
         }
+        out.push(c);
     }
-    out
+    out.to_lowercase()
 }
 
 fn split_words(input: &str, split_digits: bool) -> Vec<String> {
