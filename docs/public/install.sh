@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the flick binary from a GitHub release:
-#   curl -fsSL https://bondiano.github.io/flick-lang/install.sh | sh
+#   curl -fsSL https://flick-lang.dev/install.sh | sh
 # FLICK_VERSION picks a compiler release, `v0.1.0` or `0.1.0` (default: the
 # latest), FLICK_BIN_DIR the install directory (default: ~/.local/bin).
 set -eu

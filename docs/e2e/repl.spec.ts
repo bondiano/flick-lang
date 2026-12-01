@@ -17,7 +17,7 @@ for (const [prefix, readyWord] of [
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/flick-lang/${prefix}repl/`);
+    await page.goto(`/${prefix}repl/`);
     await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 60_000 });
     await expect(page.locator("#fr-cm .cm-content")).toBeVisible();
 
@@ -44,7 +44,7 @@ test("the REPL editor shows a visible caret, readable completions in dark and li
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => localStorage.setItem("starlight-theme", "dark"));
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   const content = page.locator("#fr-cm .cm-content");
@@ -119,7 +119,7 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   const content = page.locator("#fr-cm .cm-content");
@@ -165,7 +165,7 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
 });
 
 test("the WASM VM REPL evaluates List.map after a polymorphic result", async ({ page }) => {
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   const editor = page.locator("#fr-cm .cm-content");
@@ -185,7 +185,7 @@ test("the WASM VM REPL evaluates List.map after a polymorphic result", async ({ 
 });
 
 test("the WASM VM REPL merges dynamic record spreads without changing the base", async ({ page }) => {
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
   const vm = page.getByRole("button", { name: "VM", exact: true });
   if (await vm.getAttribute("aria-pressed") !== "true") await vm.click();
@@ -227,7 +227,7 @@ test("phrases bind it across declarations, and :t and :k inspect types and kinds
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "6 * 7");
@@ -267,7 +267,7 @@ test("phrases bind it across declarations, and :t and :k inspect types and kinds
 
 test("completion and hover resolve live session declarations and colon commands", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "/// Triples an integer.\ntriple : Int -> Int\nlet triple n = n * 3");
@@ -306,7 +306,7 @@ test("an error with a safe fix shows its diff and evaluates when applied, while 
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "if true then { a = 1 } else ({ a = 2 })");
@@ -335,7 +335,7 @@ test("an error with a safe fix shows its diff and evaluates when applied, while 
 
 test("Stop interrupts an endless phrase and preserves earlier session bindings", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "let survivor = 41");
@@ -359,7 +359,7 @@ test(":backend js and :backend vm transfer declarations and plain-data let! bind
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "let sq x = x * x");
@@ -411,7 +411,7 @@ test(":image save and :image load survive a page reload, and opening a share lin
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitRepl(page, "let inc x = x + 1");
@@ -467,7 +467,7 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   // 1. Transcript is a labelled polite ARIA log region that announces live cell additions.
@@ -587,7 +587,7 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(editor).toBeFocused();
 
   // Russian locale also passes the accessibility scan with zero violations.
-  await page.goto("/flick-lang/ru/repl/");
+  await page.goto("/ru/repl/");
   await expect(page.locator(".fr-status")).toContainText("Готов", { timeout: 60_000 });
   expect(await scanAccessibility(page), "ru a11y violations").toEqual([]);
 });

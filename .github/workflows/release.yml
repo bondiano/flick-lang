@@ -178,7 +178,7 @@ jobs:
           cat > tap/Formula/flick.rb <<EOF
           class Flick < Formula
             desc "Compiler and toolchain for the Flick language"
-            homepage "https://bondiano.github.io/flick-lang/"
+            homepage "https://flick-lang.dev/"
             version "$version"
             license "MIT"
 

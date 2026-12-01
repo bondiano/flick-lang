@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { FakePiping } from "../test/helpers/pipe-fixture.ts";
 
-const site = "https://flick-test.github.io";
+const site = "https://flick-lang.dev";
 const relay = "https://ppng.io";
 const size = 12;
 
@@ -53,7 +53,7 @@ test("a Pages invitation shares one browser VM with twelve guests over encrypted
 
   try {
     await prepare(host.context());
-    await host.goto(site + "/flick-lang/repl/");
+    await host.goto(site + "/repl/");
     await host.locator("#fr-peer-toggle").click();
     const create = host.locator("#fr-room-create");
     await expect(create).toBeEnabled({ timeout: 60_000 });

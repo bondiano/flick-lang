@@ -48,7 +48,7 @@ class LocalPeerServer {
 
 async function prepare(context: BrowserContext, broker: LocalPeerServer) {
   await broker.install(context);
-  await context.route("**/flick-lang/repl/", async route => {
+  await context.route("**/repl/", async route => {
     const response = await route.fetch();
     const html = await response.text();
     const body = html.replace(/<div\b[^>]*\bid="flick-repl"[^>]*>/, tag =>
@@ -98,7 +98,7 @@ test("a Pages classroom shares one VM with twelve guests over native WebRTC", as
     await prepare(host.context(), broker);
     // Chromium exposes a routable host candidate on VPN-equipped machines with this permission.
     await host.context().grantPermissions(["microphone"]);
-    await host.goto("/flick-lang/repl/");
+    await host.goto("/repl/");
     await host.locator("#fr-peer-toggle").click();
     await expect(host.locator("#fr-room-create")).toBeEnabled({ timeout: 60_000 });
     expect(broker.registrations).toHaveLength(0);
