@@ -1,6 +1,7 @@
 //! Arguments of the project, run, dependency and tooling commands.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
 
@@ -77,6 +78,19 @@ pub struct RunArguments {
     #[arg(long)]
     pub no_native_overrides: bool,
 
+    /// Open an authenticated REPL attach socket for `--target vm` (owner-only Unix socket by default, or `<socket-path>` / `tcp://host:port`).
+    #[arg(
+        long = "attach",
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "auto"
+    )]
+    pub attach: Option<String>,
+
+    /// Path where `--attach` writes its owner-only TCP authentication token.
+    #[arg(long = "attach-token-file", value_name = "PATH")]
+    pub attach_token_file: Option<PathBuf>,
+
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]
     pub backend_options: BTreeMap<String, Vec<String>>,
@@ -114,7 +128,7 @@ pub struct ReplArguments {
         value_name = "TARGET",
         num_args = 0..=1,
         default_missing_value = "auto",
-        conflicts_with = "connect"
+        conflicts_with_all = ["connect", "attach"]
     )]
     pub listen: Option<String>,
 
@@ -124,9 +138,23 @@ pub struct ReplArguments {
         value_name = "TARGET",
         num_args = 0..=1,
         default_missing_value = "auto",
-        conflicts_with = "listen"
+        conflicts_with_all = ["listen", "attach"]
     )]
     pub connect: Option<String>,
+
+    /// Attach to a running VM process started with `flick run --target vm --attach` (`<socket-path>`, `tcp://host:port`, or `auto`).
+    #[arg(
+        long = "attach",
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "auto",
+        conflicts_with_all = ["listen", "connect", "watch"]
+    )]
+    pub attach: Option<String>,
+
+    /// Path to the authentication token file for a TCP `--attach` endpoint.
+    #[arg(long = "attach-token-file", value_name = "PATH")]
+    pub attach_token_file: Option<PathBuf>,
 }
 
 #[derive(Args)]

@@ -28,6 +28,16 @@ const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Runs `flick repl`.
 pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
+    if options.attach_token_file.is_some() && options.attach.is_none() {
+        let diag = Diagnostic::new(
+            codes::P007,
+            Severity::Error,
+            "`--attach-token-file` requires `--attach`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return ExitCode::from(2);
+    }
+
     let project_root = repl::listen::resolve_project_root(global.project.as_deref().map(Path::new));
 
     if let Some(connect_raw) = options.connect.as_deref() {
@@ -46,20 +56,25 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         .with_width(current_terminal_width())
         .with_color(color);
 
+    if let Some(attach_raw) = options.attach.as_deref() {
+        return run_attach_mode(
+            attach_raw,
+            target,
+            options,
+            global,
+            print_options,
+            color,
+            interactive,
+        );
+    }
+
     let mut engine = match open_repl_engine(target, options, global, print_options) {
         Ok(engine) => engine,
         Err(code) => return code,
     };
 
     if let Some(listen_raw) = options.listen.as_deref() {
-        let listen_target = repl::listen::parse_listen_target(listen_raw);
-        return match repl::listen::serve_listen(engine, &listen_target, &project_root) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("repl server error: {err}");
-                ExitCode::from(1)
-            }
-        };
+        return run_listen_mode(engine, listen_raw, &project_root);
     }
 
     let interrupt = Arc::new(AtomicBool::new(false));
@@ -83,32 +98,15 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     if interactive {
-        let start_dir = global
-            .project
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(|| env::current_dir().ok());
-        let project_root = start_dir
-            .as_deref()
-            .and_then(repl::history::find_project_root);
-        let interactive_opts = repl::editor::InteractiveOptions {
-            project_root,
-            color,
-            watch: options.watch,
-        };
-        return match repl::editor::run_interactive_loop(
+        return run_interactive_mode(
             &mut engine,
+            options,
+            global,
+            color,
+            &interrupt,
             &mut stdout,
             &mut stderr,
-            &interrupt,
-            &interactive_opts,
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("repl I/O error: {err}");
-                ExitCode::from(1)
-            }
-        };
+        );
     }
 
     let loop_opts = LoopOptions {
@@ -125,6 +123,87 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         &loop_opts,
         &interrupt,
     ))
+}
+
+fn run_interactive_mode(
+    engine: &mut SwitchingReplEngine,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    color: bool,
+    interrupt: &Arc<AtomicBool>,
+    stdout: &mut io::Stdout,
+    stderr: &mut io::Stderr,
+) -> ExitCode {
+    let start_dir = global
+        .project
+        .as_deref()
+        .map(PathBuf::from)
+        .or_else(|| env::current_dir().ok());
+    let project_root = start_dir
+        .as_deref()
+        .and_then(repl::history::find_project_root);
+    let interactive_opts = repl::editor::InteractiveOptions {
+        project_root,
+        color,
+        watch: options.watch,
+    };
+    match repl::editor::run_interactive_loop(engine, stdout, stderr, interrupt, &interactive_opts) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("repl I/O error: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_attach_mode(
+    attach_raw: &str,
+    target: &str,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    print_options: PrintOptions,
+    color: bool,
+    interactive: bool,
+) -> ExitCode {
+    if target != "vm" {
+        let diag = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`flick repl --attach` requires `--target vm`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return ExitCode::from(2);
+    }
+    #[cfg(not(feature = "vm"))]
+    {
+        let _ = (attach_raw, options, print_options, color, interactive);
+        let diag = vm::disabled_diagnostic();
+        report::render(global, &SourceMap::default(), &[diag]);
+        ExitCode::from(2)
+    }
+    #[cfg(feature = "vm")]
+    {
+        repl::attach::run_attach_repl(
+            attach_raw,
+            options.attach_token_file.as_deref(),
+            options,
+            global,
+            print_options,
+            color,
+            interactive,
+        )
+    }
+}
+
+fn run_listen_mode(engine: SwitchingReplEngine, listen_raw: &str, project_root: &Path) -> ExitCode {
+    let listen_target = repl::listen::parse_listen_target(listen_raw);
+    match repl::listen::serve_listen(engine, &listen_target, project_root) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("repl server error: {err}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn run_connect_mode(connect_raw: &str, project_root: &Path, options: &ReplArguments) -> ExitCode {

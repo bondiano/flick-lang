@@ -523,6 +523,8 @@ struct Machine<'p, 'h> {
     external_interrupt: Option<Arc<AtomicBool>>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     test_wall_deadline: Option<Instant>,
+    yield_on_idle: bool,
+    idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
     trace: Option<TraceRecorder>,
 }
@@ -559,6 +561,7 @@ include!("program/cleanup.rs");
 include!("program/fibers.rs");
 include!("program/fibers_wake.rs");
 include!("program/scheduler.rs");
+include!("program/scheduler_cleanup.rs");
 include!("program/coords.rs");
 include!("program/coords_race.rs");
 include!("program/concurrency.rs");
@@ -578,6 +581,8 @@ pub(crate) mod test_helpers;
 include!("program/test_runner.rs");
 include!("program/session_hooks.rs");
 include!("program/hotswap_step.rs");
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+include!("program/attach_step.rs");
 include!("program/image_hooks.rs");
 include!("program/sandbox_hooks.rs");
 

@@ -13,6 +13,8 @@
     reason = "primitive and VM algorithms use concise mathematical names matching the formal specs"
 )]
 
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+pub mod attach;
 pub mod image;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod quickbin;

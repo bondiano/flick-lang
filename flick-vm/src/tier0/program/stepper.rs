@@ -114,7 +114,7 @@ pub(crate) fn step_session_eval<'h>(
     let fuel_used = fuel_before.saturating_sub(machine.fuel);
 
     let finished_result: Option<Result<LanguageExit, Error>> = match slice_res {
-        Ok(SliceExit::Yielded) => {
+        Ok(SliceExit::Yielded | SliceExit::Idle) => {
             *suspended = Some(Box::new(machine.into_suspended(
                 phase,
                 rollback_module,
@@ -155,7 +155,7 @@ pub(crate) fn step_session_eval<'h>(
                                 }
                                 let before2 = machine.fuel;
                                 match machine.run_slice(remaining) {
-                                    Ok(SliceExit::Yielded) => {
+                                    Ok(SliceExit::Yielded | SliceExit::Idle) => {
                                         let used2 = before2.saturating_sub(machine.fuel);
                                         *suspended = Some(Box::new(machine.into_suspended(
                                             phase,

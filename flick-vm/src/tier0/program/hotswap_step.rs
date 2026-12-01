@@ -204,7 +204,7 @@ pub(crate) fn step_tier0_n(
     let fuel_before = machine.fuel;
     let slice_budget = u64::try_from(max_steps).unwrap_or(u64::MAX);
     match machine.run_slice(slice_budget) {
-        Ok(SliceExit::Yielded) => {
+        Ok(SliceExit::Yielded | SliceExit::Idle) => {
             let steps_taken =
                 usize::try_from(fuel_before.saturating_sub(machine.fuel)).unwrap_or(usize::MAX);
             suspended.initializing_globals = take_initializing_globals(&machine);

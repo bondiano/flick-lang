@@ -13,9 +13,10 @@ mod reuse;
 mod reuse_shapes;
 mod source;
 pub use source::{
-    AggregatePolicy, FallbackTarget, LowerError, lower, lower_roots_with_aggregates,
-    lower_roots_with_declarations, lower_roots_with_declarations_without_reuse,
-    lower_roots_with_foreign_bridge, lower_with_aggregates, lower_with_declarations,
+    AggregatePolicy, FallbackTarget, LowerError, lower, lower_roots_for_attach_client,
+    lower_roots_with_aggregates, lower_roots_with_declarations,
+    lower_roots_with_declarations_without_reuse, lower_roots_with_foreign_bridge,
+    lower_roots_with_stdlib_bridge, lower_with_aggregates, lower_with_declarations,
     lower_without_reuse,
 };
 #[cfg(not(target_arch = "wasm32"))]

@@ -5,23 +5,22 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use flick_core::iface::{Interface, Namespace};
-use flick_core::ir::memory::{CodeId, Name, Program};
+use flick_core::ir::memory::{CodeId, Name};
 use flick_core::types::hot_swap::check_scheme_subsumes;
 use flick_core::types::{Type, builtins};
 
 use crate::sandbox::{SandboxError, check_program_capabilities, verify_bytecode};
-use crate::tier0::{ProgramOutcome, SessionRunSpec, Value, execute_session_step};
 use crate::tier1::opcode::{PrepareError, Prepared};
 use crate::tier1::session as tier1_session;
 
+use super::VmSession;
+pub(super) use super::hotswap_init::prepare_verified_tier1;
 use super::hotswap_types::{
     ExecutionTier, HotSwapError, MigrationBatchRequest, RegionInvalidator, SwapDefinitionsRequest,
     SwapReport,
 };
-use super::program::SessionProgram;
 use super::program_swap::StagedProgramSwap;
 use super::stepper::SuspendedTask;
-use super::{EvalOutcome, VmSession};
 
 impl VmSession {
     /// Returns the default execution tier for this session.
@@ -58,7 +57,15 @@ impl VmSession {
         if let Some(scheme) = self.binding_schemes.get(name) {
             return Some(scheme);
         }
-        self.modules
+        if let Some(scheme) = self
+            .modules
+            .get(&name.module)
+            .and_then(|iface| iface.find(Namespace::Value, &name.name))
+            .and_then(|export| export.scheme.as_ref())
+        {
+            return Some(scheme);
+        }
+        self.module_declarations
             .get(&name.module)
             .and_then(|iface| iface.find(Namespace::Value, &name.name))
             .and_then(|export| export.scheme.as_ref())
@@ -188,6 +195,19 @@ impl VmSession {
                     return Err(err);
                 }
             };
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let staged_main_ext =
+            match self.stage_active_main_extension(staged_swap.as_ref(), &target_names) {
+                Ok(ext) => ext,
+                Err(err) => {
+                    self.drop_staged_swap_values(staged_swap_values);
+                    self.drop_staged_migrations(staged_migrations);
+                    if let Some(staged) = &staged_swap {
+                        self.rollback_staged_swap_and_globals(staged);
+                    }
+                    return Err(err);
+                }
+            };
 
         // Phase 7: ATOMIC COMMIT.
         if let Some(staged) = &staged_swap {
@@ -228,6 +248,8 @@ impl VmSession {
                 t1.commit_hot_swap(extended);
             }
         }
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        self.commit_active_main_swap(&target_names, staged_main_ext)?;
 
         let mut root_changed = target_names.clone();
         for c in &mutated_cells {
@@ -265,28 +287,11 @@ impl VmSession {
         for task in self.step_tasks.values() {
             pinned.extend(task.pinned_codes());
         }
-        pinned
-    }
-
-    pub(super) fn describe_failed_outcome(&mut self, outcome: ProgramOutcome) -> String {
-        match self.classify_non_value_outcome(outcome, String::new()) {
-            EvalOutcome::TypedError { rendered, .. } => format!("raised error `{rendered}`"),
-            EvalOutcome::UnhandledEffect { effect, op, .. } => {
-                format!("unhandled effect `{effect}.{op}`")
-            }
-            EvalOutcome::Interrupted { .. } => "interrupted".to_owned(),
-            EvalOutcome::CapabilityDenied {
-                capability,
-                binding,
-                ..
-            } => format!("capability `{capability}` denied for `{binding}`"),
-            EvalOutcome::LimitExceeded { message, .. } | EvalOutcome::Fault { message, .. } => {
-                message
-            }
-            EvalOutcome::Value { .. } | EvalOutcome::Declaration { .. } => {
-                "unexpected outcome".to_owned()
-            }
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        if let Some(main_task) = &self.active_main {
+            pinned.extend(main_task.pinned_codes());
         }
+        pinned
     }
 
     fn all_interfaces(&self) -> Vec<Interface> {
@@ -414,77 +419,4 @@ impl VmSession {
         }
         Ok(extensions)
     }
-
-    fn rollback_staged_swap_and_globals(&mut self, staged: &StagedProgramSwap) {
-        for gname in &staged.added_globals {
-            if let Some(val) = self.persistent.globals.remove(gname) {
-                let _ = self.heap.drop_value(val);
-            }
-        }
-        self.program.rollback_staged_swap(staged);
-    }
-
-    fn initialize_staged_swaps(
-        &mut self,
-        staged: &StagedProgramSwap,
-        targets: &[Name],
-    ) -> Result<Vec<(Name, Value)>, HotSwapError> {
-        let mut results: Vec<(Name, Value)> = Vec::with_capacity(targets.len());
-        for (target, temp_name) in targets.iter().zip(&staged.temp_globals) {
-            let spec = SessionRunSpec {
-                entry: temp_name,
-                await_task: false,
-                root_layer: self.root_layer.as_ref(),
-                provided_layers: &[],
-                handlers: &[],
-                fuel: self.fuel,
-                host_mode: self.host_mode,
-                program_args: &self.program_args,
-                external_interrupt: None,
-                synthetic_codes: SessionProgram::synthetic_codes(),
-                sandbox: &self.sandbox,
-            };
-            let report = execute_session_step(
-                &mut self.heap,
-                self.program.program(),
-                self.execution,
-                &mut self.persistent,
-                &spec,
-                self.host_callbacks.as_deref_mut(),
-            );
-            if let Some(cached) = self.persistent.globals.remove(temp_name) {
-                let _ = self.heap.drop_value(cached);
-            }
-            match report.outcome {
-                ProgramOutcome::Returned(val) => results.push((target.clone(), val)),
-                other => {
-                    let reason = self.describe_failed_outcome(other);
-                    self.drop_staged_swap_values(results);
-                    return Err(HotSwapError::InitializationFailed {
-                        target: target.clone(),
-                        reason,
-                    });
-                }
-            }
-        }
-        Ok(results)
-    }
-
-    fn drop_staged_swap_values(&mut self, staged: Vec<(Name, Value)>) {
-        let vals: Vec<Value> = staged.into_iter().map(|(_, v)| v).collect();
-        let _ = self.heap.drop_values(vals);
-    }
-}
-
-/// Prepares and structurally verifies a tier-1 [`Prepared`] image (`#992`).
-pub(super) fn prepare_verified_tier1(
-    program: &Program,
-    entry: &Name,
-    root: Option<&Name>,
-    extra_codes: &BTreeSet<CodeId>,
-) -> Result<Prepared, HotSwapError> {
-    let prepared = tier1_session::prepare_session(program, entry, root, extra_codes)
-        .map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
-    verify_bytecode(&prepared).map_err(HotSwapError::BytecodeVerification)?;
-    Ok(prepared)
 }

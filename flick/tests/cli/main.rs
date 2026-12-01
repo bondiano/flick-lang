@@ -53,6 +53,8 @@ pub mod prove_contracts;
 pub mod prove_contracts_extra;
 pub mod prove_lints;
 pub mod repl;
+#[cfg(feature = "vm")]
+pub mod repl_attach;
 pub mod repl_compare;
 pub mod repl_completion;
 pub mod repl_editor;
