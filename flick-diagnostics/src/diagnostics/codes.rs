@@ -54,6 +54,8 @@ codes! {
     S017 = Syntax 17, "more than one `_` hole in an application";
     S018 = Syntax 18, "`_` outside an application argument";
     S019 = Syntax 19, "`let!` is only available in the REPL";
+    S030 = Syntax 30, "`use` without statements after it";
+    S031 = Syntax 31, "`use` in a `do` block or `for` clauses";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";

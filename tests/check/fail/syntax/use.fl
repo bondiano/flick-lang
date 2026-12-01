@@ -1,0 +1,29 @@
+// `use` needs statements after it in its block, and is not a statement of
+// `do`, where `<-` binds through `Monad`.
+module App.Use exposing (..)
+
+with_name : (String -> String) -> String
+let with_name f = f "Ada"
+
+alone : Unit -> String
+let alone () =
+  use name <- with_name
+//^^^^^^^^^^^^^^^^^^^^^ FLICK-S030 must be followed by statements
+
+in_do : Option Int -> Option Int
+let in_do m =
+  do {
+    use x <- m
+//  ^^^^^^^^^^ FLICK-S031 cannot appear in a `do` block
+    pure 1
+  }
+
+commas : Unit -> String
+let commas () =
+  use a, b <- with_name
+//     ^ FLICK-S007 separated by spaces
+  a
+
+// the declaration after a malformed `use` still parses
+after : Int
+let after = 1

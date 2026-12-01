@@ -6,7 +6,7 @@
 use flick_pretty::docvec;
 
 use super::block::Value;
-use super::printer::{Doc, INDENT, Printer, node_position, nodes};
+use super::printer::{Doc, INDENT, Printer, node_position, nodes, statements};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -38,7 +38,7 @@ impl<'a> Printer<'a> {
             // the entries as statements are, with the comments between them
             let items = self.items(&entries, contract.range().1, None, &mut |p, e| p.node(e));
             let entries = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
-            let statements = nodes(body);
+            let statements = statements(body);
             let items = self.items(&statements, body_end, Some(';'), &mut |p, s| p.statement(s));
             let body = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
             docvec![a, head, a.line(), "where", entries, a.line(), "=", body].force_break(a)

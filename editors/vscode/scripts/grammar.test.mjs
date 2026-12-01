@@ -65,6 +65,9 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("'outer: loop { continue 'outer }", "continue").includes("keyword.control.flick"));
   assert.ok(scopesFor("  defer { close () }", "defer").includes("keyword.control.flick"));
   assert.ok(scopesFor("  errdefer { rollback () }", "errdefer").includes("keyword.control.flick"));
+  assert.ok(scopesFor("  use c <- ScopedRef.use r", "use").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  use <- run", "use").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  use (a, b) _ <- pairs", "use").includes("keyword.other.flick"));
   assert.ok(scopesFor("let shared = lazy { load id }", "lazy").includes("keyword.control.flick"));
   assert.ok(scopesFor("let host = a orelse b", "orelse").includes("keyword.operator.word.flick"));
   assert.ok(scopesFor("let x = a orelse b == c", "orelse").includes("keyword.operator.word.flick"));
@@ -148,6 +151,10 @@ test("word boundaries prevent spurious keyword matches on partial identifiers an
     ["let x = obj.defer", "defer"],
     ["let x = obj.errdefer", "errdefer"],
     ["let x = defer_cleanup ()", "defer_cleanup"],
+    ["let use = 1", "use"],
+    ["  use x", "use"],
+    ["let r = Resource.use res ping", "use"],
+    ["let r = ScopedRef.use r (fun c -> c)", "use"],
     ["let x = r.orelse", "orelse"],
     ["let f = .orelse", "orelse"],
     ["let f = .?orelse", "orelse"],

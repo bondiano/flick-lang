@@ -145,6 +145,7 @@ impl<'a> Printer<'a> {
             K::ProofDecl => self.proof(n),
             K::LawDecl => self.law(n),
             K::BindStmt => self.bind(n),
+            K::UseStmt => self.use_(n),
             K::BindGroup => self.bind_group(n),
             K::Block => self.block(n),
             K::LoopExpr
@@ -375,6 +376,22 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
 /// The child nodes of `n`.
 pub(super) fn nodes(n: &Node) -> Vec<&Node> {
     n.nodes().collect()
+}
+
+/// The statements of the block `n`, and after a `use` the statements its
+/// block holds, which stand at its column.
+pub(super) fn statements(n: &Node) -> Vec<&Node> {
+    let mut out = Vec::new();
+    let mut block = Some(n);
+    while let Some(b) = block.take() {
+        for statement in b.nodes() {
+            out.push(statement);
+            if statement.kind == K::UseStmt {
+                block = statement.nodes().find(|c| c.kind == K::Block);
+            }
+        }
+    }
+    out
 }
 
 /// The first child token of kind `kind`.

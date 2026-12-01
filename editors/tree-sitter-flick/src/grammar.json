@@ -58,6 +58,10 @@
           "name": "_await_definition"
         },
         {
+          "type": "SYMBOL",
+          "name": "_use"
+        },
+        {
           "type": "ALIAS",
           "content": {
             "type": "SYMBOL",
@@ -1705,6 +1709,10 @@
         {
           "type": "STRING",
           "value": "parallel"
+        },
+        {
+          "type": "STRING",
+          "value": "use"
         }
       ]
     },
@@ -1919,6 +1927,73 @@
           }
         ]
       }
+    },
+    "_use": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "STRING",
+              "value": "use"
+            },
+            "named": true,
+            "value": "keyword"
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "parens"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "brackets"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "braces"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "constructor"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "number"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "string"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "boolean"
+                }
+              ]
+            }
+          },
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "STRING",
+              "value": "<-"
+            },
+            "named": true,
+            "value": "operator"
+          }
+        ]
+      }
     }
   },
   "extras": [
@@ -1984,6 +2059,10 @@
     [
       "_await_definition",
       "keyword"
+    ],
+    [
+      "_use",
+      "identifier"
     ]
   ],
   "precedences": [],

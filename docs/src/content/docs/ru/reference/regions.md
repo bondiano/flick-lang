@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: d7f3af3e441f3634
+source_hash: 55e1438072058923
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -573,6 +573,26 @@ from_acquire :
 значение типа, называющего свой регион, например `File t`, в них хранить
 нельзя. `RcRef`, `RcMap` и `Pool` одалживают значение области вызова
 (`Scope t`) до её закрытия, поэтому их `get` даёт `a^{t}`.
+
+С [`use`](../syntax/#выражения) функцией служит остаток блока:
+`use c <- ScopedRef.use r` держит аренду до конца блока, как
+`ScopedRef.use r (fun c -> …)`, и те же `FLICK-T007` и `FLICK-G002` не
+выпускают её значение наружу.
+
+```flick
+# type Conn
+#
+# ping : Conn^c ->{} String
+# let ping _ = ""
+#
+written_out : ScopedRef.ScopedRef s Conn ->{} String
+let written_out r = ScopedRef.use r (fun c -> ping c ++ ping c)
+
+with_use : ScopedRef.ScopedRef s Conn ->{} String
+let with_use r =
+  use c <- ScopedRef.use r
+  ping c ++ ping c
+```
 
 `RcRef.make` также приобретает каждый ресурс в новом регионе. Его поле
 `acquire` имеет тип `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: приобретение

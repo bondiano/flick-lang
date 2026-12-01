@@ -17,6 +17,7 @@ use crate::source::Span;
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::sugar::use_application;
 use flick_plugin::{CallSite, Enclosing, Lacking, Tagged};
 
 impl Checker<'_> {
@@ -180,8 +181,12 @@ impl Checker<'_> {
             }
             return;
         }
+        if node.kind == K::UseStmt {
+            let application = use_application(node);
+            return self.tagged_under(&application, heads, around, out);
+        }
         let entered = (node.kind == K::FunExpr)
-            .then(|| node.child_tokens().find(|t| t.kind == K::FunKw))
+            .then(|| (node.child_tokens()).find(|t| matches!(t.kind, K::FunKw | K::UseKw)))
             .flatten()
             .and_then(|keyword| heads.get(&(keyword.start, keyword.end)))
             .and_then(|ty| self.enclosing(ty));

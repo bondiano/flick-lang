@@ -1,0 +1,52 @@
+module Syntax.Use exposing (..)
+
+leased : ScopedRef.ScopedRef s Conn ->{} String
+let leased r =
+  use c <- ScopedRef.use r
+  ping c
+
+no_patterns : Unit -> Int
+let no_patterns () =
+  use <- twice
+  1
+
+several : Unit -> Int
+let several () =
+  use a (b, c) _ <- with_three
+  // the rest of the block is the function's body
+  let sum = a + b + c
+
+  sum
+
+nested : Unit -> Int
+let nested () =
+  use a <- times 1
+  use b <- times a
+  a + b
+
+braced : Unit -> Eff {} none Int
+let braced () = task {
+  use x <- times 2
+  x + 1
+}
+
+in_branch : Bool -> Int
+let in_branch flag =
+  if flag then
+    use x <- times 3
+    x
+  else
+    0
+
+long_value : Unit -> Int
+let long_value () =
+  use connection <-
+    Database.with_connection configuration.primary_database_url configuration.pool_options
+  connection.count
+
+// without `<-` after it, `use` is a name
+names : Int -> Int
+let names use =
+  let x = use + 1
+  ScopedRef.use r (fun c -> c)
+  x

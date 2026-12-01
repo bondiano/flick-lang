@@ -27,6 +27,7 @@ mod plugin;
 mod proofs;
 mod report;
 mod types;
+mod use_stmt;
 
 use std::mem;
 use std::num::NonZeroU32;
@@ -145,6 +146,18 @@ pub(super) enum EntryMode {
 
 const MAX_DEPTH: u32 = 200;
 
+/// The list of items the current one belongs to: a `use` statement takes
+/// the items after it as its body.
+#[derive(Clone, Copy)]
+struct Rest<'t> {
+    /// Where the current item starts.
+    start: usize,
+    item: fn(&mut Parser<'t>),
+    braces: bool,
+    glue: fn(&Parser<'t>) -> bool,
+    stop: fn(&Parser<'t>) -> bool,
+}
+
 pub(crate) struct Parser<'t> {
     text: &'t str,
     file: FileId,
@@ -172,6 +185,7 @@ pub(crate) struct Parser<'t> {
     /// Whether this parse is a module or a REPL phrase (which allows top-level `let!`).
     entry_mode: EntryMode,
     depth: u32,
+    rest: Option<Rest<'t>>,
 }
 
 /// Token kinds that continue the construct even at the column of the block.
@@ -212,6 +226,7 @@ impl<'t> Parser<'t> {
             line_children: false,
             entry_mode: EntryMode::Module,
             depth: 0,
+            rest: None,
         }
     }
 
@@ -511,7 +526,28 @@ impl<'t> Parser<'t> {
         glue: fn(&Self) -> bool,
         stop: fn(&Self) -> bool,
     ) {
-        let mut may_start = true;
+        let rest = Rest {
+            start: self.pos,
+            item,
+            braces,
+            glue,
+            stop,
+        };
+        self.items_from(rest, true);
+    }
+
+    /// The items of `rest` from here; `may_start` when the first needs no
+    /// separator before it. Whether there was one.
+    fn items_from(&mut self, mut rest: Rest<'t>, mut may_start: bool) -> bool {
+        let Rest {
+            item,
+            braces,
+            glue,
+            stop,
+            ..
+        } = rest;
+        let outer_rest = self.rest;
+        let mut any = false;
         let mut item_failed = false;
         loop {
             if braces && self.raw().kind == K::RBrace {
@@ -539,7 +575,10 @@ impl<'t> Parser<'t> {
             }
             let before = self.pos;
             let outer = mem::replace(&mut self.failed, false);
+            rest.start = before;
+            self.rest = Some(rest);
             item(self);
+            any = true;
             item_failed = self.failed;
             self.failed = outer || item_failed;
             may_start = false;
@@ -556,6 +595,8 @@ impl<'t> Parser<'t> {
                 self.complete(m, K::Error);
             }
         }
+        self.rest = outer_rest;
+        any
     }
 }
 
@@ -589,3 +630,5 @@ mod proof_tests;
 mod result_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod use_tests;

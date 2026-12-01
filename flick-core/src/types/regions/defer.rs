@@ -19,7 +19,7 @@ use crate::types::Elided;
 use crate::types::effects::Site;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
-use crate::types::mutation::Apart;
+use crate::types::mutation::{Apart, USE_NOTE};
 use crate::types::ty::{Row, Type};
 use crate::types::typing::Owner;
 #[cfg(feature = "ide")]
@@ -29,7 +29,8 @@ use crate::types::typing::{DeferInfo, range};
 /// owner resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeferBarrier {
-    Function,
+    /// With the `use` keyword when it is the rest of a block after `use`.
+    Function(Option<Span>),
     Task,
     Lazy,
     Sequence,
@@ -233,14 +234,14 @@ impl Checker<'_> {
                 "open an inner `scope { … }` inside the cleanup block if it needs scoped cleanup",
                 None,
             ),
-            Some(DeferOwner::Barrier(DeferBarrier::Function)) if has_scope_service => (
+            Some(DeferOwner::Barrier(DeferBarrier::Function(_))) if has_scope_service => (
                 format!(
                     "`{kw}` requires a lexically enclosing explicit `scope {{ … }}`, not a generic `Scope` service requirement"
                 ),
                 "use `Scope.defer (fun _ -> …)` to register cleanup on a caller's `Scope`, or open an explicit `scope { … }`",
                 None,
             ),
-            Some(DeferOwner::Barrier(DeferBarrier::Function)) if outer_scope.is_some() => (
+            Some(DeferOwner::Barrier(DeferBarrier::Function(_))) if outer_scope.is_some() => (
                 format!(
                     "`{kw}` cannot bind across a function or lambda boundary to an outer `scope`"
                 ),
@@ -305,6 +306,9 @@ impl Checker<'_> {
             .with_fix(|| (advice.to_owned(), Vec::new()));
         if let Some((span, label)) = related {
             diagnostic = diagnostic.with_related(span, label);
+        }
+        if let Some(DeferOwner::Barrier(DeferBarrier::Function(Some(keyword)))) = top {
+            diagnostic = diagnostic.with_related(keyword, USE_NOTE);
         }
         self.diagnostics.push(diagnostic);
     }

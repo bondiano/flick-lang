@@ -1,0 +1,46 @@
+// `use c <- ScopedRef.use r` holds the lease as `ScopedRef.use r (fun c -> …)`
+// does: the rest of the block cannot give it back or keep it in a closure.
+module App.UseLeases exposing (..)
+
+type Raw
+
+make_conn : String ->{} Raw
+foreign effect make_conn from "./conn.js" "make"
+
+close_conn : Raw^c ->{} Unit
+foreign effect close_conn from "./conn.js" "close"
+  retention call
+
+conn : String ->{Scope s} Raw^{s}
+let conn name = Resource.acquire_release (task { make_conn name }) close_conn
+
+returned : Unit ->{} Unit
+let returned () = scope {
+  let r = ScopedRef.from_acquire (task { conn "a" })
+  let leaked =
+    use c <- ScopedRef.use r
+    c
+  ()
+}
+
+kept : Unit ->{} Unit
+let kept () = scope {
+  let r = ScopedRef.from_acquire (task { conn "a" })
+  later : Unit ->{} Unit
+  let later =
+    use c <- ScopedRef.use r
+    fun () -> close_conn c
+  ()
+}
+
+resource : Unit ->{} Unit
+let resource () = scope s {
+  let res : Resource.Resource s none Raw = Resource.manual (task { conn "a" })
+  let leaked =
+    use c <- Resource.use res
+    c
+  ()
+}
+//~ FLICK-T007 @22:5-22:6 the type variable `t` would escape
+//~ FLICK-G002 @32:15-32:27 this uses `t`
+//~ FLICK-T007 @41:5-41:6 the type variable `t` would escape

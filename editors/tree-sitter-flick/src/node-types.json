@@ -822,6 +822,10 @@
     "named": false
   },
   {
+    "type": "use",
+    "named": false
+  },
+  {
     "type": "when",
     "named": false
   },

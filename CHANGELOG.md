@@ -6,6 +6,16 @@ break programs.
 
 ## Unreleased
 
+- **`use p … <- e`: the rest of a block as a callback.** A block statement
+  `use c <- ScopedRef.use r` passes the statements after it to `e` as a
+  function of its atom patterns: it means `e (fun c -> rest)`, and `use <- e`
+  means `e (fun () -> rest)`, with the same types, effects, captures and
+  regions as the written-out `fun`. `use` stays a name wherever no `<-`
+  follows it. A `use` with nothing after it in its block is `FLICK-S030`; one
+  in a `do` block or `for` clauses, where `<-` binds through `Monad`, is
+  `FLICK-S031`. `FLICK-G005`, `FLICK-T071` and `FLICK-G004` raised in the rest
+  of the block point at its `use`.
+
 - **Breaking: full record spread.** Replace `{ r with x = value }` with
   `{ ...r; x = value }`. Spreads compose structural records in source order;
   the rightmost field wins, including its type. Repeated explicit field names

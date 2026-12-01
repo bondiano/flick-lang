@@ -99,6 +99,8 @@ The last statement of a `do` or `result` block is an expression; `let p = e₁ e
 
 An expression hole `f a₁ … _ … aₙ` in direct argument position of an application desugars to the ordinary lambda `fun h -> f a₁ … h … aₙ` (with `h` at the hole span; nested applications desugar independently). Checker: `calls.rs` `apply_hole`; IR lowering: `ir/lower/expr.rs` `app_hole` emits `ExprKind::Lambda`. Because `flick-model` translates from the checked IR, it sees an ordinary core λ; no new core term, typing rule, evaluation rule, Prelude scheme or Lean proof obligation is introduced.
 
+A statement `use p₁ … pₙ <- e` of an ordinary block and the statements s̄ after it are `e (fun p₁ … pₙ -> s̄)`, and `use <- e; s̄` is `e (fun () -> s̄)`; the parser keeps s̄ in the `use` statement's own block. Checker and IR lowering read the statement as that application (`flick-syntax` `sugar.rs` `use_application`), so the model and Lean, which see the checked IR, meet an ordinary application of a λ and gain no obligation.
+
 ## 2. Dictionaries
 
 ### 2.1 Dictionary types

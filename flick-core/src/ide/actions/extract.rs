@@ -255,6 +255,8 @@ fn is_eager_effect_or_control(node: &Node) -> bool {
             | K::LoopExpr
             | K::WhileExpr
             | K::ForExpr
+            // a call that runs the rest of its block, any number of times
+            | K::UseStmt
     ) || (node.kind == K::PrefixExpr && (node.has_token(K::AwaitKw) || node.has_token(K::EchoKw)))
 }
 
@@ -325,7 +327,8 @@ fn preserves_immediate_eval(
             | K::ResultExpr
             | K::ScopeExpr
             | K::ProvideExpr
-            | K::DoExpr => return false,
+            | K::DoExpr
+            | K::UseStmt => return false,
             K::IfExpr => {
                 let cond = ancestor.nodes().next();
                 if !cond.is_some_and(|c| c.range().0 <= use_range.0 && use_range.1 <= c.range().1) {

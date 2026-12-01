@@ -336,6 +336,7 @@
         { "name": "keyword.operator.word.flick", "match": "(?<![.\\w])(?:not\\b|orelse\\b(?![ \\t]*(?:=(?!=|>)|:(?!:))))" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])private\\b(?=[ \\t]+module\\b)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])and\\b(?=[ \\t]+type\\b|[^;\\r\\n]*<-)" },
+        { "name": "keyword.other.flick", "match": "(?<![.\\w])use\\b(?=(?:[ \\t]+(?:[A-Za-z_][A-Za-z0-9_]*|\\([^()\\r\\n]*\\)|\\[[^\\[\\]\\r\\n]*\\]|\\{[^{}\\r\\n]*\\}|\"[^\"\\r\\n]*\"|-?[0-9][0-9A-Za-z_.]*))*[ \\t]*<-)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])effect\\b(?=[ \\t]+[A-Z][A-Za-z0-9_]*\\b)" },
         { "name": "keyword.other.flick", "match": "^[ \\t]*(?:tail|abort|control)\\b(?=[ \\t]+[a-z_][A-Za-z0-9_]*[ \\t]*:(?!:))" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])exists\\b(?=[ \\t]+[A-Z][A-Za-z0-9_]*[ \\t]*:(?!:))" },

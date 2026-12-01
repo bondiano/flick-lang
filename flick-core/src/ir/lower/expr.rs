@@ -10,6 +10,7 @@ use crate::numeric::Arith;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::sugar::use_application;
 use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
 use crate::types::lang::{self, Lang};
 use crate::types::{
@@ -20,6 +21,10 @@ use crate::types::{
 impl Lower<'_> {
     /// An expression with the lift and the dictionaries its position gives it.
     pub(super) fn expr(&mut self, node: &Node) -> Expr {
+        // as the checker read it: `e (fun p -> rest)`
+        if node.kind == K::UseStmt {
+            return self.expr(&use_application(node));
+        }
         let key = node.range();
         let first = self.consumed.insert((key, false));
         let lift = first

@@ -14,6 +14,7 @@ use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::sugar::use_parts;
 
 /// The locals in scope, innermost last.
 type Scope = Vec<String>;
@@ -60,6 +61,23 @@ impl Checker<'_> {
                         self.scope_walk(child, scope);
                     }
                 }
+            }
+            K::UseStmt => {
+                // `use p <- e; rest` is `e (fun p -> rest)`: `e` sees none
+                // of the patterns, which are the parameters of a `fun`
+                let parts = use_parts(node);
+                parts
+                    .value
+                    .into_iter()
+                    .for_each(|v| self.scope_walk(v, scope));
+                for pattern in parts.patterns {
+                    let names = self.pattern_variables(pattern).into_iter();
+                    scope.extend(names.map(|(n, _)| n));
+                }
+                parts
+                    .body
+                    .into_iter()
+                    .for_each(|b| self.scope_walk(b, scope));
             }
             K::MatchExpr => {
                 let mut parts = node.nodes();

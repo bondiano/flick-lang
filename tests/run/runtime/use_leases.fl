@@ -1,0 +1,59 @@
+// A lease of `ScopedRef`, `Resource` or `ScopedCache` taken with `use v <- …`
+// lasts to the end of its block, as the explicit callback of
+// `runtime/leases` does: a replacement, a refresh or an eviction during it
+// releases the previous value once the block ends, never under it.
+module App.Main exposing (main)
+
+/// Prints through the trusted host adapter: a finalizer that prints may
+/// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
+say : String ->{} Unit
+let say line = Host.raw_stdout_line line
+
+/// A resource named `name`, released with a log line by its owner.
+acquire : String ->{Scope s} String
+let acquire name =
+  Resource.acquire_release
+    (task {
+      say ("acquire " ++ name)
+      name
+    })
+    (fun n -> say ("release " ++ n))
+
+leases : Unit ->{Async} Unit
+let leases () =
+  scope s {
+    let ref = ScopedRef.from_acquire (task { acquire "ref 1" })
+    let () =
+      use v <- ScopedRef.use ref
+      ScopedRef.set (task { acquire "ref 2" }) ref
+      say ("still using " ++ v)
+    say ("now " ++ ScopedRef.use ref (fun v -> v))
+    let version = Ref.make 0
+    let res : Resource.Resource s none String =
+      Resource.manual
+        (task {
+          Ref.update version (fun n -> n + 1)
+          acquire ("res " ++ show (Ref.get version))
+        })
+    let () =
+      use v <- Resource.use res
+      Resource.refresh res
+      say ("still using " ++ v)
+    say ("now " ++ Resource.use res (fun v -> v))
+    let cache : ScopedCache.ScopedCache s String none String =
+      ScopedCache.make {
+        lookup = fun (key : String) -> acquire ("entry " ++ key)
+        capacity = 4
+        timeToLive = None
+      }
+    let () =
+      use v <- ScopedCache.use "a" cache
+      ScopedCache.invalidate "a" cache
+      say ("still using " ++ v)
+    say ("now " ++ ScopedCache.use "a" cache (fun v -> v))
+    say "closing"
+  }
+  say "closed"
+
+main : Unit ->{Async} Unit
+let main () = leases ()

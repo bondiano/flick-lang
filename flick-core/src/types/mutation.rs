@@ -20,6 +20,9 @@ use crate::types::convert::is_type;
 use crate::types::env::Found;
 use crate::types::lang::Lang;
 
+/// The note on a boundary that is the rest of a block after `use`.
+pub const USE_NOTE: &str = "the rest of the block after this `use` is a function";
+
 /// How a local name was bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Binding {
@@ -41,7 +44,8 @@ pub enum Binding {
 /// What runs apart from the function around it.
 #[derive(Debug, Clone, Copy)]
 pub enum Apart {
-    Function,
+    /// With the `use` keyword when it is the rest of a block after `use`.
+    Function(Option<Span>),
     Task,
     Sequence,
     HandlerArm,
@@ -144,11 +148,10 @@ impl Checker<'_> {
                 if frame.apart_depth != self.cx.mutation.apart.len()
                     || frame.settled_depth != self.cx.mutation.settled.len()
                 {
-                    self.error(
-                        codes::T071,
-                        self.span(node),
-                        "`break` and `continue` cannot cross function, task, or comprehension boundaries",
-                    );
+                    let message = "`break` and `continue` cannot cross function, task, or comprehension boundaries";
+                    let d = Diagnostic::error(codes::T071, message, self.span(node));
+                    let d = self.use_note(d, frame.apart_depth);
+                    self.diagnostics.push(d);
                     None
                 } else {
                     Some(frame.clone())
@@ -167,11 +170,13 @@ impl Checker<'_> {
                     && frame.settled_depth == self.cx.mutation.settled.len()
             });
             if target.is_none() {
-                self.error(
-                    codes::T071,
-                    self.span(node),
-                    "`break` and `continue` need an enclosing loop in the same function",
-                );
+                let message = "`break` and `continue` need an enclosing loop in the same function";
+                let d = Diagnostic::error(codes::T071, message, self.span(node));
+                let d = match self.cx.mutation.loops.last() {
+                    Some(frame) => self.use_note(d, frame.apart_depth),
+                    None => d,
+                };
+                self.diagnostics.push(d);
             }
             target
         };
@@ -193,6 +198,20 @@ impl Checker<'_> {
             }
         }
         self.fresh()
+    }
+
+    /// `diagnostic` about a boundary crossed from `depth` of the apart
+    /// entries, with a note when one is the rest of a block after `use`,
+    /// which reads as no function.
+    pub fn use_note(&self, diagnostic: Diagnostic, depth: usize) -> Diagnostic {
+        let entries = self.cx.mutation.apart.get(depth..).unwrap_or_default();
+        match entries.iter().find_map(|(_, a)| match a {
+            Apart::Function(keyword) => *keyword,
+            _ => None,
+        }) {
+            Some(keyword) => diagnostic.with_related(keyword, USE_NOTE),
+            None => diagnostic,
+        }
     }
 
     /// Code that runs apart from the function around it starts here; the
@@ -229,9 +248,11 @@ impl Checker<'_> {
         else {
             return true;
         };
+        // the entries above the variable are the boundaries crossed
+        let crossed = (self.cx.mutation.apart.iter()).position(|(below, _)| index < *below);
         let name = self.cx.locals[index].name.clone();
         let (inner, before) = match what {
-            Apart::Function => ("A function", "the function"),
+            Apart::Function(_) => ("A function", "the function"),
             Apart::Task => ("A `task`", "the `task`"),
             Apart::Sequence => ("A lazy `for`", "the `for`"),
             Apart::HandlerArm => ("An arm of a handler of operations", "the handler"),
@@ -271,6 +292,7 @@ impl Checker<'_> {
             }
             None => diagnostic,
         };
+        let diagnostic = self.use_note(diagnostic, crossed.unwrap_or_default());
         self.diagnostics.push(diagnostic);
         false
     }

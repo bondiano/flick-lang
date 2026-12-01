@@ -1,0 +1,11 @@
+// A pattern of `use` that the rest of the block never reads is unused.
+module App.UseUnused exposing (..)
+
+with_pair : (Int -> String -> a) -> a
+let with_pair f = f 1 "one"
+
+unused : Unit -> String
+let unused () =
+  use n name <- with_pair
+  name
+//~ FLICK-R013 @9:7-9:8 `n` is never used

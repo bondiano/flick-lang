@@ -1,0 +1,64 @@
+// `use p … <- e` passes the rest of its block to `e` as a function of its
+// patterns, `()` without one: each callback runs through `use` as it runs
+// written out, as often as `e` calls it.
+module App.Main exposing (main)
+
+say : String ->{Host.Console} Unit
+let say line = Platform.stdout_line line
+
+/// Runs `f` on `name` between two lines.
+bracket : String -> (String ->{Host.Console} a) ->{Host.Console} a
+let bracket name f =
+  say ("open " ++ name)
+  let result = f name
+  say ("close " ++ name)
+  result
+
+with_pair : (Int -> String ->{Host.Console} a) ->{Host.Console} a
+let with_pair f = f 1 "one"
+
+with_tuple : ((Int, Int) -> a) -> a
+let with_tuple f = f (3, 4)
+
+twice : (Unit ->{Host.Console} Unit) ->{Host.Console} Unit
+let twice f =
+  f ()
+  f ()
+
+sugared : Unit ->{Host.Console} Int
+let sugared () =
+  use a <- bracket "a"
+  use b <- bracket "b"
+  use n word <- with_pair
+  say (a ++ " " ++ b ++ " " ++ word ++ " " ++ show n)
+  n + 1
+
+explicit : Unit ->{Host.Console} Int
+let explicit () =
+  bracket "a" (fun a ->
+    bracket "b" (fun b ->
+      with_pair (fun n word ->
+        say (a ++ " " ++ b ++ " " ++ word ++ " " ++ show n)
+        n + 1
+      )
+    )
+  )
+
+repeated : Unit ->{Host.Console} Unit
+let repeated () =
+  use <- twice
+  say "again"
+
+product : Unit -> Int
+let product () =
+  use (x, y) <- with_tuple
+  x * y
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  say (show (sugared ()))
+  say (show (explicit ()))
+  repeated ()
+  twice (fun () -> say "again")
+  say (show (product ()))
+  say (show (with_tuple (fun (x, y) -> x * y)))

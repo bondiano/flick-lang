@@ -3,7 +3,7 @@
 use flick_pretty::{NextBreakFitsMode, docvec};
 
 use super::block::{Value, hugs, is_expression};
-use super::printer::{Doc, INDENT, Printer, nodes, position};
+use super::printer::{Doc, INDENT, Printer, position, statements};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -56,7 +56,7 @@ impl<'a> Printer<'a> {
         };
         let head = self.elements(n, &n.children[..=eq]);
         let outer = self.lines_again();
-        let init_stmts = nodes(init);
+        let init_stmts = statements(init);
         let init_first = init_stmts.first().map_or(else_kw.start, |s| s.range().0);
         let after_eq = self.comments.trailing(init_first, None);
         let init_single = match init_stmts.as_slice() {
@@ -112,7 +112,7 @@ impl<'a> Printer<'a> {
             let lines = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
             docvec![a, head, after_eq, lines, a.line(), before_else, else_tok].force_break(a)
         };
-        let fallback_stmts = nodes(fallback);
+        let fallback_stmts = statements(fallback);
         let fallback_first = fallback_stmts
             .first()
             .map_or(fallback.range().1, |s| s.range().0);

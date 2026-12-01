@@ -67,7 +67,7 @@ impl Validator<'_> {
                     self.group_one(pattern);
                 }
             }
-            K::FunExpr | K::Params => {
+            K::FunExpr | K::Params | K::UseStmt => {
                 self.group_children(node);
             }
             // `let name params`: the name is not a pattern binding next to its params
@@ -294,7 +294,7 @@ impl Validator<'_> {
         self.add_pattern_bindings(pattern);
     }
 
-    /// Patterns of a `FunExpr` or `Params` node sharing one scope.
+    /// Patterns of a `FunExpr`, `Params` or `UseStmt` node sharing one scope.
     fn group_children(&mut self, parent: &Node) {
         self.names.clear();
         for pattern in parent.nodes() {

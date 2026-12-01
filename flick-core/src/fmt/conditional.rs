@@ -5,7 +5,7 @@ use std::mem;
 
 use flick_pretty::docvec;
 
-use super::printer::{Doc, INDENT, Printer, nodes, position, token};
+use super::printer::{Doc, INDENT, Printer, nodes, position, statements, token};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -82,7 +82,7 @@ impl<'a> Printer<'a> {
     /// `inline` keeps it on the line of its `then` or `else`.
     pub(super) fn branch(&mut self, block: &'a Node, end: u32, inline: bool) -> (Doc<'a>, bool) {
         let a = self.a;
-        let statements = nodes(block);
+        let statements = statements(block);
         let first = statements.first().map_or(end, |s| s.range().0);
         let after = self.comments.trailing(first, None);
         // `else` and an `if` on the next line differ from `else if`

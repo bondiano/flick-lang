@@ -199,6 +199,7 @@ impl Walker<'_> {
                 return;
             }
             K::FunExpr | K::MatchArm => self.bind_patterns(node),
+            K::UseStmt => return self.use_stmt(node),
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
                 if let Some(token) = (node.nodes().next())
@@ -226,6 +227,19 @@ impl Walker<'_> {
         }
         for child in node.nodes() {
             self.walk(child);
+        }
+        self.release(mark);
+    }
+
+    /// `use p <- e; rest` is `e (fun p -> rest)`: `e` cannot see `p`.
+    fn use_stmt(&mut self, node: &Node) {
+        let mark = self.locals.len();
+        for part in node.nodes().filter(|n| n.kind != K::Block) {
+            self.walk(part);
+        }
+        self.bind_patterns(node);
+        for rest in node.nodes().filter(|n| n.kind == K::Block) {
+            self.walk(rest);
         }
         self.release(mark);
     }

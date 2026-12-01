@@ -30,6 +30,7 @@ module.exports = grammar({
     [$._loop, $.identifier], [$._defer, $.identifier], [$._result, $.identifier], [$._while, $.identifier], [$._case, $.identifier], [$._hook, $.identifier],
     [$._fixture, $.identifier], [$._case], [$._fixture], [$._foreign],
     [$._await_signature, $.keyword], [$._await_definition, $.keyword],
+    [$._use, $.identifier],
   ],
 
   rules: {
@@ -47,6 +48,7 @@ module.exports = grammar({
       $._each,
       $._await_signature,
       $._await_definition,
+      $._use,
       alias($._proof, $.keyword),
       $._native,
       $.attribute,
@@ -154,6 +156,7 @@ module.exports = grammar({
     identifier: $ => choice(
       $._identifier, 'loop', 'defer', 'errdefer', 'result', 'while', 'suite', 'test', 'timeout', 'before_all', 'before_each', 'after_each', 'after_all',
       'fixture', 'shared', 'concurrent', 'parallel',
+      'use',
     ),
     constructor: _ => /[A-Z][A-Za-z0-9_]*/,
 
@@ -182,5 +185,13 @@ module.exports = grammar({
     // already accept any word.
     _await_signature: $ => prec.dynamic(1, seq(alias('await', $.identifier), alias(':', $.operator))),
     _await_definition: $ => prec.dynamic(1, seq(alias('let', $.keyword), alias('await', $.identifier))),
+
+    // `use`, then the atom patterns and `<-` of a `use` statement; elsewhere
+    // the word is a name
+    _use: $ => prec.dynamic(1, seq(
+      alias('use', $.keyword),
+      repeat(choice($.parens, $.brackets, $.braces, $.identifier, $.constructor, $.number, $.string, $.boolean)),
+      alias('<-', $.operator),
+    )),
   },
 });

@@ -1,0 +1,6 @@
+let f r =
+  use c <- ScopedRef.use r
+//^ keyword
+  ping c
+let g use = use + 1
+//    ^ variable

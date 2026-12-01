@@ -431,6 +431,12 @@ syntax_kinds! {
         /// `todo`: a required type placeholder that keeps checking the draft.
         TodoType,
         CaptureType,
+
+        /// `use` at the head of a `use` statement, a keyword only there.
+        UseKw,
+        /// `use p … <- e` and, in its `Block`, the statements after it in
+        /// its block: `e (fun p … -> statements)`.
+        UseStmt,
     }
 }
 
