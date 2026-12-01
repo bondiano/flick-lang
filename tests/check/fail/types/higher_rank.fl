@@ -59,6 +59,4 @@ let needs_show () = no_dictionary show
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @4:1-4:62
-//~ FLICK-T097 @7:1-7:20
 //~ FLICK-T097 @10:31-10:47

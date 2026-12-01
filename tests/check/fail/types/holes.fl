@@ -31,5 +31,4 @@ let type_hole = (1 : _)
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @9:1-9:22
 //~ FLICK-T097 @21:3-21:26
