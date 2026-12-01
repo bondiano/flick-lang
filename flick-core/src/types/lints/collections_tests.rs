@@ -310,9 +310,9 @@ fn a_section_predicate_moves_without_more_parentheses() {
         &format!("{NUMS}let f xs = List.find (> 1) xs\n"),
     );
     assert_fix(
-        &format!("{ANY}let f xs = List.length (List.filter (_ > 1) xs) > 0\n"),
+        &format!("{ANY}let f xs = List.length (List.filter (_ * 2 > 1) xs) > 0\n"),
         "FLICK-T048",
-        &format!("{ANY}let f xs = List.any (_ > 1) xs\n"),
+        &format!("{ANY}let f xs = List.any (_ * 2 > 1) xs\n"),
     );
     assert_fix(
         "f : List Float -> List Float\nlet f xs = List.concat (List.map ([_1, _1]) xs)\n",
