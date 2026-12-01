@@ -19,7 +19,7 @@ let problems input =
 bio_of : Option (Option String) -> Result (List (String, List String)) (Option (Option String))
 let bio_of bio =
   Result.map
-    (fun c -> c.bio)
+    .bio
     (Validate.change { email = None; username = None; password = None; bio = bio; image = None })
 
 /// The checks of the pure core.

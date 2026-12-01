@@ -1,6 +1,11 @@
 //! Embeds the go target's runtime: the package `flickrt` and the optional
 //! packages of `runtime-go`, which a program's Go module gets beside it.
 
+mod build_reach;
+#[allow(dead_code)]
+#[path = "src/inline/lex.rs"]
+mod lex;
+
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -9,15 +14,18 @@ use std::path::{Path, PathBuf};
 
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build_reach/mod.rs");
+    println!("cargo:rerun-if-changed=build_reach/sig.rs");
+    println!("cargo:rerun-if-changed=build_reach/uses.rs");
+    println!("cargo:rerun-if-changed=src/inline/lex.rs");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies OUT_DIR"));
     go_runtime(&output)?;
     go_packages(&output)?;
     go_bindings(&output)
 }
 
-/// `go_runtime.rs`: the files of the go target's runtime, the package
-/// `flickrt`, by their name: every `.go` file of `runtime-go/flickrt` but
-/// its tests.
+/// `go_runtime.rs` and `go_runtime_reach.rs`: the files of the go target's
+/// runtime (`flickrt`) and their precomputed intra-package dependency tables.
 fn go_runtime(output: &Path) -> io::Result<()> {
     let dir = Path::new("../../runtime-go/flickrt");
     println!("cargo:rerun-if-changed={}", dir.display());
@@ -36,17 +44,22 @@ fn go_runtime(output: &Path) -> io::Result<()> {
     }
     files.sort();
     let mut out = String::from("&[\n");
+    let mut sources = Vec::with_capacity(files.len());
     for name in files {
         let path = fs::canonicalize(dir.join(&name))?;
+        let src = fs::read_to_string(&path)?;
         writeln!(
             out,
             "    ({name:?}, include_str!({:?})),",
             path.display().to_string()
         )
         .expect("writing to a String");
+        sources.push((name, src));
     }
     out.push_str("]\n");
-    fs::write(output.join("go_runtime.rs"), out)
+    fs::write(output.join("go_runtime.rs"), out)?;
+    let reach = build_reach::generate_reachability(&sources);
+    fs::write(output.join("go_runtime_reach.rs"), reach)
 }
 
 /// `go_packages.rs`: the go target's optional packages, every directory

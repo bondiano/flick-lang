@@ -17,6 +17,10 @@ pub const QUANTUM_VIRTUAL_NS: u64 = 1_000_000;
 pub(crate) const MEMO_REF_KEY: &str = "effect/Layer/CurrentMemoMap";
 
 /// Context map key holding bridged JS host context handles.
+#[cfg_attr(
+    not(all(feature = "ffi", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
 pub(crate) const HOST_CTX_KEY: &str = "flick/bridge/HostContext";
 
 /// Duplicates every element of a flat `$list` or `ListSlice` into a new `Vec`.

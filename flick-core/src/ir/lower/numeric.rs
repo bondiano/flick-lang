@@ -21,6 +21,7 @@ impl Lower<'_> {
         op: K,
         lhs: &Expr,
         rhs: &Expr,
+        result: Option<flick_ir::TypeRef>,
         span: Span,
     ) -> Option<Expr> {
         let args = [Box::new(lhs.clone()), Box::new(rhs.clone())];
@@ -50,7 +51,7 @@ impl Lower<'_> {
                 "the checker resolved the `Eq` dictionary"
             );
             let dict = dicts.remove(0);
-            let bool_ty = self.ir_type(key).or_else(|| {
+            let bool_ty = result.or_else(|| {
                 lang::table().find(Lang::Bool).map(|item| {
                     flick_ir::TypeRef::new(flick_ir::IrType::Named {
                         module: item.module.clone(),

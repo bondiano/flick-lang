@@ -47,6 +47,6 @@ let main () =
     say (Fiber.join through)
   }
   let count = Ref.make 0
-  let bump = task { Ref.modify count (fun n -> ((), n + 1)) }
+  let bump = task { Ref.modify count ((), _ + 1) }
   let _ = parallel_all 50 (List.repeat 200 bump)
   say ("count: " ++ show (Ref.get count))

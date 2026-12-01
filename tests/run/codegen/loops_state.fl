@@ -12,7 +12,7 @@ deferred_log : Unit -> (Int ->{Log} Unit)
 let deferred_log () = loop { break Log.log }
 
 render_twice : (forall a. Show a => a -> String) -> (String, String)
-let render_twice render = (render 1, render true)
+let render_twice = (_1 1, _1 true)
 
 rendered : Unit -> (String, String)
 let rendered () = loop { break (render_twice show) }

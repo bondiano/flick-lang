@@ -257,7 +257,7 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
 
     // 2) Succeeding migration converts the live Ref cell exactly once.
     match engine.redef(
-        "type alias State = { count : Int; tag : String } with fun old -> { count = old.count + 10; tag = \"v2\" }",
+        "type alias State = { count : Int; tag : String } with ({ count = _.count + 10; tag = \"v2\" })",
     ) {
         EngineResponse::Output {
             result: Some(summary),

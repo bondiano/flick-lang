@@ -45,8 +45,7 @@ let relaxed edges count source target =
 /// Both costs for every pair of nodes `0 .. count - 1`.
 all_costs : Int -> List (Int, Int, Float) -> (List (Option Float), List (Option Float))
 let all_costs count edges =
-  let pairs =
-    List.flat_map (fun s -> List.map (fun t -> (s, t)) (List.range 0 count)) (List.range 0 count)
+  let pairs = List.flat_map (fun s -> List.map (s, _) (List.range 0 count)) (List.range 0 count)
   (
     List.map (fun (s, t) -> relaxed edges count s t) pairs,
     List.map (fun (s, t) -> shortest edges s t) pairs,

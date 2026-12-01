@@ -10,7 +10,7 @@ effect Throw =
   abort throw : forall a. String ->{} a
 
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hello " ++ name }
+let greeter = { greet = ("hello " ++) }
 
 children : Unit ->{} (String, String)
 let children () = provide Greeter greeter {
@@ -18,7 +18,7 @@ let children () = provide Greeter greeter {
 }
 
 named : String -> Greeter.Impl
-let named who = { greet = fun name -> who ++ " " ++ name }
+let named who = { greet = (who ++ " " ++ _) }
 
 reprovided : Unit ->{} (String, String, String)
 let reprovided () = provide Greeter greeter {

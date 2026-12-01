@@ -430,7 +430,7 @@ list:
 ```flick
 @export "addNumbers"
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 ```
 
 The attribute itself is target-neutral. The active target backend validates each
@@ -508,7 +508,17 @@ cancellation points, explicit yields and finalizers of the program do not.
 Node. The official backend component `flick/go` writes, for each entry, a Go
 module under `go/<entry>/` of the output, `package main` with one file per
 Flick module and the runtime package `flickrt` beside it, and declares a
-host step that compiles it with `go build` into `flick-<entry>`. The step
+host step that compiles it with `go build` into `flick-<entry>`. A program
+carries only the parts of the runtime it reaches: `flickrt/` holds the core
+fiber, owner, service, cause and scalar value files together with the `flickrt`
+files transitively referenced by the generated Go code, the `Host.*` services
+it names, `"math/big"` imports and any reached optional runtime packages
+(`flickpg` when `Database` is reached, `flickcompress` when
+`Http.Middleware.compression` is reached), plus Go's `time/tzdata` only when
+named IANA time zones are looked up; runtime tables and buffers inside reached
+files are built on first use so unreached subsystems (`net/http`, TLS/crypto,
+`regexp`, `math/big`, codecs, dates/Intl, SQL and the test runner) are neither
+linked nor initialized at startup. The step
 runs on a copy that holds only what this build wrote, so a file an earlier
 build left in `go/<entry>/` never reaches the compiler. Only what `main` reaches is compiled, and a construct the
 target does not compile yet is `FLICK-P012` with what it names, never a

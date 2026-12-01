@@ -1,0 +1,255 @@
+//! `[lint] short-functions` (FLICK-T097): a `fun` or a section with a
+//! shorter equivalent form, fixed to that form, which checks again with no
+//! report left.
+
+use std::path::PathBuf;
+
+use super::{check, host, library};
+use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::source::SourceMap;
+use crate::types::{ShortFunctions, Thresholds};
+
+const HEAD: &str =
+    "module App.Main exposing (..)\n\ntype alias Item = { price : Float; name : String }\n\n";
+
+fn run(body: &str, level: ShortFunctions) -> Vec<Diagnostic> {
+    let source = format!("{HEAD}{body}");
+    let mut sources = SourceMap::default();
+    let mut project = library(&mut sources);
+    project.config.thresholds = Thresholds {
+        short_functions: level,
+        ..Thresholds::default()
+    };
+    check(
+        &host(&source),
+        &mut sources,
+        Some(&project),
+        &[PathBuf::from("/p/src/App/Main.fl")],
+    )
+}
+
+/// `body` after the fixes of its T097 reports.
+fn fixed(body: &str) -> String {
+    let diagnostics = run(body, ShortFunctions::Require);
+    let mut edits: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.code == codes::T097)
+        .inspect(|d| assert_eq!(d.severity, Severity::Error))
+        .flat_map(|d| d.fixes.iter().filter(|f| f.safe).flat_map(|f| &f.edits))
+        .collect();
+    edits.sort_by_key(|e| e.span.start);
+    let mut out = format!("{HEAD}{body}");
+    for edit in edits.iter().rev() {
+        out.replace_range(
+            edit.span.start as usize..edit.span.end as usize,
+            &edit.replacement,
+        );
+    }
+    out[HEAD.len()..].to_owned()
+}
+
+#[test]
+fn each_family_is_fixed_to_its_shortest_form() {
+    for (written, want) in [
+        (
+            "f : Item -> Float\nlet f = fun item -> item.price\n",
+            "f : Item -> Float\nlet f = .price\n",
+        ),
+        (
+            "f : Item -> String\nlet f = (_.name)\n",
+            "f : Item -> String\nlet f = .name\n",
+        ),
+        (
+            "f : Int -> Int -> Int\nlet f = fun a b -> a + b\n",
+            "f : Int -> Int -> Int\nlet f = (+)\n",
+        ),
+        (
+            "f : Int -> Int -> Int\nlet f = (_1 + _2)\n",
+            "f : Int -> Int -> Int\nlet f = (+)\n",
+        ),
+        (
+            "f : Int -> Int\nlet f = fun x -> x * 2\n",
+            "f : Int -> Int\nlet f = (* 2)\n",
+        ),
+        (
+            "f : Float -> Float\nlet f = fun x -> 10.0 / x\n",
+            "f : Float -> Float\nlet f = (10.0 /)\n",
+        ),
+        (
+            "f : Int -> Int\nlet f = (_1 + 10)\n",
+            "f : Int -> Int\nlet f = (+ 10)\n",
+        ),
+        (
+            "f : Int -> Int\nlet f = fun x -> x - 10\n",
+            "f : Int -> Int\nlet f = (_ - 10)\n",
+        ),
+        (
+            "f : Item -> Float\nlet f = fun p -> p.price * 0.9\n",
+            "f : Item -> Float\nlet f = (_.price * 0.9)\n",
+        ),
+        (
+            "f : Item -> Float\nlet f = (_1.price * 0.9)\n",
+            "f : Item -> Float\nlet f = (_.price * 0.9)\n",
+        ),
+        (
+            "f : Int -> Int -> Int\nlet f = fun a b -> b - a\n",
+            "f : Int -> Int -> Int\nlet f = (_2 - _1)\n",
+        ),
+        (
+            "f : Int -> Int\nlet f = fun x -> x * x\n",
+            "f : Int -> Int\nlet f = (_1 * _1)\n",
+        ),
+        (
+            "f : Int -> (Int, Int)\nlet f = fun x -> (x, 0)\n",
+            "f : Int -> (Int, Int)\nlet f = (_, 0)\n",
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> x * 2) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map (* 2) xs\n",
+        ),
+    ] {
+        let out = fixed(written);
+        assert_eq!(out, want, "{written}");
+        // the fixed source checks clean, with nothing shorter left
+        let again = run(&out, ShortFunctions::Require);
+        assert!(
+            again.iter().all(|d| d.severity != Severity::Error),
+            "{out}: {again:?}"
+        );
+    }
+}
+
+#[test]
+fn what_would_change_a_binding_an_owner_or_a_comment_is_kept() {
+    for kept in [
+        "f : Int -> Int -> Int\nlet f = (_2 - _1)\n",
+        "f : Int -> Int\nlet f = (_ - 10)\n",
+        "f : Int -> Int\nlet f = fun x -> Int.abs (x + 1)\n",
+        "f : (Int, Int) -> Int\nlet f = fun (a, b) -> a + b\n",
+        "f : Int -> Int\nlet f = fun x -> (fun x -> x) x + 1\n",
+        "f : Int -> Int\nlet f = fun x -> x /* why */ + 1\n",
+        "f : Int -> Int\nlet f = fun x -> 1\n",
+        "f : Int -> Int\nlet f = fun x -> x\n",
+        "f : Int -> Lazy Int\nlet f = fun x -> lazy (x + 1)\n",
+    ] {
+        let reports = run(kept, ShortFunctions::Require);
+        assert!(
+            reports.iter().all(|d| d.code != codes::T097),
+            "{kept}: {reports:?}"
+        );
+    }
+}
+
+#[test]
+fn the_level_sets_the_severity() {
+    let body = "f : Int -> Int\nlet f = fun x -> x * 2\n";
+    let count = |level| {
+        run(body, level)
+            .iter()
+            .filter(|d| d.code == codes::T097)
+            .map(|d| d.severity)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(count(ShortFunctions::Require), [Severity::Error]);
+    assert_eq!(count(ShortFunctions::Warn), [Severity::Warning]);
+    assert!(count(ShortFunctions::Off).is_empty());
+}
+
+#[test]
+fn a_private_or_local_declaration_takes_its_shorter_form() {
+    let module = |body: &str| {
+        format!("module App.Main exposing (main)\n\n{body}main : Unit -> Int\nlet main () = 0\n")
+    };
+    let fix = |body: &str| {
+        let source = module(body);
+        let mut sources = SourceMap::default();
+        let mut project = library(&mut sources);
+        project.config.thresholds = Thresholds {
+            short_functions: ShortFunctions::Require,
+            ..Thresholds::default()
+        };
+        let diagnostics = check(
+            &host(&source),
+            &mut sources,
+            Some(&project),
+            &[PathBuf::from("/p/src/App/Main.fl")],
+        );
+        let mut edits: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == codes::T097)
+            .flat_map(|d| d.fixes.iter().flat_map(|f| &f.edits))
+            .collect();
+        edits.sort_by_key(|e| e.span.start);
+        let mut out = source.clone();
+        for edit in edits.iter().rev() {
+            out.replace_range(
+                edit.span.start as usize..edit.span.end as usize,
+                &edit.replacement,
+            );
+        }
+        (source, out)
+    };
+    for (written, want) in [
+        (
+            "/// One more.\ninc : Int -> Int\nlet inc x = x + 1\n\n",
+            "/// One more.\ninc : Int -> Int\nlet inc = (+ 1)\n\n",
+        ),
+        (
+            "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
+            "sub : Int -> Int -> Int\nlet sub = (_2 - _1)\n\n",
+        ),
+        (
+            "outer : Int -> Int\nlet outer n =\n  let twice x = x * 2\n  twice n\n\n",
+            "outer : Int -> Int\nlet outer n =\n  let twice = (* 2)\n  twice n\n\n",
+        ),
+    ] {
+        let (source, out) = fix(written);
+        assert_eq!(out, module(want), "{source}");
+    }
+    for kept in [
+        "rec_inc : Int -> Int\nlet rec rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
+        "typed : Int -> Int\nlet typed x : Int = x + 1\n\n",
+        "pair : (Int, Int) -> Int\nlet pair (a, b) = a + b\n\n",
+        "reset : Int -> Bool -> Unit\nlet reset id yes = if yes then { id = 0 }\n\n",
+    ] {
+        let (source, out) = fix(kept);
+        assert_eq!(out, source);
+    }
+    // an exposed declaration keeps its parameters, also under `exposing (..)`
+    for public in [
+        "module App.Main exposing (inc)\n\ninc : Int -> Int\nlet inc x = x + 1\n",
+        "module App.Main exposing (..)\n\ninc : Int -> Int\nlet inc x = x + 1\n",
+    ] {
+        let reports = {
+            let mut sources = SourceMap::default();
+            let mut project = library(&mut sources);
+            project.config.thresholds = Thresholds {
+                short_functions: ShortFunctions::Require,
+                ..Thresholds::default()
+            };
+            check(
+                &host(public),
+                &mut sources,
+                Some(&project),
+                &[PathBuf::from("/p/src/App/Main.fl")],
+            )
+        };
+        assert!(reports.iter().all(|d| d.code != codes::T097), "{reports:?}");
+    }
+}
+
+#[test]
+fn a_long_or_wide_function_keeps_its_names() {
+    for kept in [
+        "f : Int -> Int -> Int -> Int\nlet f = fun a b c -> c - b - a\n",
+        "f : Int -> List Int -> List Int\nlet f = fun n xs -> List.take n xs\n",
+        "f : Int -> String -> Int\nlet f = fun acc s -> acc + String.length s\n",
+        "f : Int -> Int\nlet f = fun x ->\n  x\n    * 2\n    - 1\n",
+    ] {
+        let reports = run(kept, ShortFunctions::Require);
+        assert!(
+            reports.iter().all(|d| d.code != codes::T097),
+            "{kept}: {reports:?}"
+        );
+    }
+}

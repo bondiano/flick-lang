@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: 8810cd3050775c64
+source_hash: 99177cb7a4e5e179
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
@@ -117,7 +117,7 @@ State lives in atoms: `Atom.make value` is a state, `Atom.derived` an atom compu
 ```flick
 component counter (start : Float) =
   let count = Atom.local start
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
   ui {
     let n = Atom.value count
     button { on_click = bump; disabled = false } (text (show n))

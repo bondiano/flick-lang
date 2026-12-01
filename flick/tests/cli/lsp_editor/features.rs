@@ -116,7 +116,7 @@ let area shape =
 scaled : List Float -> List Float
 let scaled xs =
   xs
-    |> List.map (fun x -> x * 2)
+    |> List.map (* 2)
 
 counted : List Float -> Int
 let counted xs =

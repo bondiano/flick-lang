@@ -25,8 +25,7 @@ let main () =
   Platform.stdout_line ("original kept: " ++ show (Trie.get "she" words))
   Platform.stdout_line
     ("removed: " ++ show (Trie.keys (Trie.remove_many ["sun", "sea"] (Trie.remove "shore" more))))
-  Platform.stdout_line
-    ("modify: " ++ show (Trie.get "sea" (Trie.modify "sea" (fun n -> n * 100) words)))
+  Platform.stdout_line ("modify: " ++ show (Trie.get "sea" (Trie.modify "sea" (* 100) words)))
   Platform.stdout_line
     ("reduce: " ++ Trie.reduce "" (fun acc n key -> acc ++ key ++ "=" ++ show n ++ ";") words)
   Platform.stdout_line

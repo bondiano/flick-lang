@@ -5,19 +5,19 @@ module App.Main exposing (main)
 type alias Person = { name : String; age : Float }
 
 by_age : Order.Order Person
-let by_age = Order.map_input (fun p -> p.age) compare
+let by_age = Order.map_input .age compare
 
 by_name : Order.Order Person
 let by_name = Order.make (fun a b -> compare a.name b.name)
 
 names : List Person -> String
-let names people = String.join "," (List.map (fun p -> p.name) people)
+let names people = String.join "," (List.map .name people)
 
 people : List Person
 let people = [{ name = "bo"; age = 30 }, { name = "al"; age = 30 }, { name = "cy"; age = 20 }]
 
 same_length : Equivalence.Equivalence String
-let same_length = Equivalence.map_input String.length (Equivalence.make (fun a b -> a == b))
+let same_length = Equivalence.map_input String.length (Equivalence.make (==))
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -75,7 +75,7 @@ let main () =
   eq_reduced : Equivalence.Equivalence String
   let eq_reduced = Reducer.combine_all (Equivalence.make_reducer ()) [same_length, both]
   Platform.stdout_line ("make_reducer: " ++ show (eq_reduced "ab" "cd"))
-  let longer = Combiner.make (fun a b -> if String.length b > String.length a then b else a)
+  let longer = Combiner.make (if String.length _2 > String.length _1 then _2 else _1)
   Platform.stdout_line
     ("combiner: "
       ++ Combiner.combine longer "abc" "de"
@@ -91,14 +91,14 @@ let main () =
       ++ Combiner.combine (Combiner.last ()) "x" "y"
       ++ " "
       ++ Combiner.combine (Combiner.constant "k") "x" "y")
-  let dashed = Combiner.intercalate "-" (Combiner.make (fun a b -> a ++ b))
+  let dashed = Combiner.intercalate "-" (Combiner.make (++))
   Platform.stdout_line ("intercalate: " ++ Combiner.combine dashed "a" "b")
   Platform.stdout_line
     ("bigint: "
       ++ show (Combiner.combine Combiner.bigint_max 3n 9n)
       ++ " "
       ++ show (Combiner.combine Combiner.bigint_min 3n 9n))
-  let words = Reducer.make (fun a b -> a ++ b) ">"
+  let words = Reducer.make (++) ">"
   Platform.stdout_line
     ("reducer: "
       ++ Reducer.combine_all words ["a", "b"]

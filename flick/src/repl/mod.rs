@@ -5,12 +5,17 @@ pub mod backend_catalog;
 pub mod backend_engine;
 mod backend_engine_open;
 mod backend_engine_trait;
+mod backend_history;
 mod backend_prepare;
 mod backend_replay;
 pub mod backend_session;
 pub mod backend_switch;
 mod backend_switch_trait;
 mod backend_types;
+#[cfg(feature = "vm")]
+mod bytecode;
+#[cfg(feature = "vm")]
+mod bytecode_ui;
 pub mod compare;
 pub mod completer;
 mod completer_paths;
@@ -18,6 +23,7 @@ pub mod config;
 #[cfg(test)]
 mod conformance_tests;
 mod dispatch;
+mod dispatch_inspect;
 pub mod editor;
 pub mod engine;
 #[cfg(all(test, feature = "wasm-backends"))]
@@ -32,6 +38,7 @@ pub mod measure;
 #[cfg(test)]
 mod measure_tests;
 pub mod output;
+mod pager;
 mod project_cmds;
 pub mod recovery;
 #[cfg(test)]
@@ -41,6 +48,8 @@ mod recovery_tests;
 pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
+mod terminal;
+mod tui;
 pub mod validator;
 pub mod view;
 mod view_emit;
@@ -48,6 +57,8 @@ mod view_fold;
 mod view_highlight;
 #[cfg(test)]
 mod view_tests;
+#[cfg(feature = "vm")]
+mod vm_debug;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
 #[cfg(feature = "vm")]
@@ -106,11 +117,12 @@ pub struct RunSummary {
 }
 
 /// Action returned by [`dispatch_input`] to the driving loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DispatchOutcome {
     Continue,
     Quit,
     SwitchEditMode(EditModeKind),
+    EditInput(String),
 }
 
 /// Interactive vs non-interactive error-handling mode for [`DispatchState`].
@@ -130,6 +142,8 @@ pub(crate) struct DispatchState {
     pub had_error: bool,
     pub last_failed: bool,
     pub transcript: Vec<session_io::TranscriptEntry>,
+    #[cfg(feature = "vm")]
+    pub last_bytecode: Option<bytecode::BytecodeView>,
 }
 
 impl DispatchState {
@@ -158,6 +172,8 @@ impl DispatchState {
             had_error: false,
             last_failed: false,
             transcript: Vec::new(),
+            #[cfg(feature = "vm")]
+            last_bytecode: None,
         };
         (state, warn)
     }
@@ -208,7 +224,9 @@ where
     for phrase in phrases {
         match dispatch_input(engine, phrase, None, &mut state, stdout, stderr, interrupt)? {
             DispatchOutcome::Quit => break,
-            DispatchOutcome::Continue | DispatchOutcome::SwitchEditMode(_) => {}
+            DispatchOutcome::Continue
+            | DispatchOutcome::SwitchEditMode(_)
+            | DispatchOutcome::EditInput(_) => {}
         }
     }
 

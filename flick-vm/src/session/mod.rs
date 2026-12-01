@@ -5,6 +5,7 @@
 //! root services (`Σ₀`), session-wide `:handle` handlers, `:provide` layers,
 //! and background jobs (`:bg`, `:jobs`, `:kill`).
 
+mod debug;
 mod eval;
 pub mod format;
 mod hotswap;
@@ -34,6 +35,7 @@ use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
 pub use crate::tier1::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
+pub use crate::tier1::{DebugFrame, DebugSnapshot};
 pub use format::{extract_value, render_value};
 pub use hotswap_types::{
     ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest, RegionInvalidator,

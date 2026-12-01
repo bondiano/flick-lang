@@ -281,9 +281,7 @@ let tests = [
         let _ =
           parallel_all
             50
-            (List.map
-              (fun _ -> task { Ref.modify total (fun n -> ((), n + 1)) })
-              (List.range 0 200))
+            (List.map (fun _ -> task { Ref.modify total ((), _ + 1) }) (List.range 0 200))
         Test.check (Test.equal 200 (Ref.get total))
       }),
     Test.effect_test

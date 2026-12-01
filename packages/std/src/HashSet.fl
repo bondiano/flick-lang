@@ -264,6 +264,7 @@ let reduce zero f set =
 json : Hash a => PureCodec Json a -> PureCodec Json (HashSet EqHash.Canonical a)
 foreign pure json from "flick:Schema" "flickHashSetJson"
 
+/// Opens a lazy sequence of values in the set's traversal order.
 to_seq_held : (HashSet w a)^d -> (Seq a)^d
 let to_seq_held set =
   match set with

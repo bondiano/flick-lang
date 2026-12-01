@@ -5,17 +5,7 @@
 
 #[path = "codes/code.rs"]
 mod code;
-pub use code::{Area, Code, CodeInfo};
-
-/// Interns a plugin code, keeping its package namespace.
-pub fn plugin(package: &str, code: &str) -> Option<Code> {
-    self::code::plugin(package, code)
-}
-
-/// Finds a registered code by its public spelling or numeric key.
-pub fn lookup(code: &str) -> Option<&'static CodeInfo> {
-    self::code::lookup(code)
-}
+pub use code::{Area, Code, CodeInfo, lookup, plugin};
 
 macro_rules! codes {
     ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
@@ -52,8 +42,13 @@ codes! {
     S015 = Syntax 15, "a constructor result where none can be written";
     S016 = Syntax 16, "`mut` where only a local variable of one name can be";
     S017 = Syntax 17, "more than one `_` hole in an application";
-    S018 = Syntax 18, "`_` outside an application argument";
+    S018 = Syntax 18, "`_` outside an application argument or an expression section";
     S019 = Syntax 19, "`let!` is only available in the REPL";
+    S020 = Syntax 20, "a numbered placeholder index with a leading zero or out of range";
+    S021 = Syntax 21, "a numbered placeholder where a name is expected";
+    S022 = Syntax 22, "a numbered placeholder outside an expression section";
+    S023 = Syntax 23, "an operator section the operator table does not allow";
+    S024 = Syntax 24, "an expression section whose holes name no function";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";
@@ -170,6 +165,7 @@ codes! {
     T094 = Types 94, "a type-level binding without the kind signature it needs";
     T095 = Types 95, "a term in a type-level expression";
     T096 = Types 96, "a type-level computation that does not reduce";
+    T097 = Types 97, "a function with a shorter equivalent form";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

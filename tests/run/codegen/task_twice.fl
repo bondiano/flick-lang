@@ -7,7 +7,7 @@ let main () =
   let cell = Ref.make 0
   let request = task {
     Platform.stdout_line "body"
-    Ref.modify cell (fun n -> (n + 1, n + 1))
+    Ref.modify cell (_1 + 1, _1 + 1)
   }
   Platform.stdout_line "built"
   let same = identity request

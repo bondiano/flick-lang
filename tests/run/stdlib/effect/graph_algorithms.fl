@@ -24,10 +24,7 @@ build :
   Graph.Graph String Float k ->
   Graph.Graph String Float k
 let build names edges g =
-  List.fold_left
-    (fun acc (s, t, w) -> edge s t w acc)
-    (List.fold_left (fun acc n -> node n acc) g names)
-    edges
+  List.fold_left (fun acc (s, t, w) -> edge s t w acc) (List.fold_left (node _2 _1) g names) edges
 
 /// A -1-> B -2-> C -1-> D, and A -5-> C.
 roads : Graph.DirectedGraph String Float
@@ -58,8 +55,7 @@ let main () =
   let cheap : Graph.DijkstraConfig Float = { source = 0; target = 3; cost = fun w -> w }
   Platform.stdout_line ("dijkstra: " ++ path (Graph.dijkstra cheap roads))
   Platform.stdout_line
-    ("dijkstra, negative: "
-      ++ path (Graph.dijkstra { source = 0; target = 3; cost = fun w -> 0 - w } roads))
+    ("dijkstra, negative: " ++ path (Graph.dijkstra { source = 0; target = 3; cost = (0 -) } roads))
   Platform.stdout_line
     ("dijkstra, missing: "
       ++ path (Graph.dijkstra { source = 0; target = 9; cost = fun w -> w } roads))
@@ -88,7 +84,7 @@ let main () =
         reopen)
   Platform.stdout_line
     ("astar, reopen: " ++ reopen_astar ++ " match=" ++ show (reopen_astar == reopen_dijkstra))
-  let signed : Graph.BellmanFordConfig Float = { source = 0; target = 3; cost = fun w -> w - 2 }
+  let signed : Graph.BellmanFordConfig Float = { source = 0; target = 3; cost = (_ - 2) }
   Platform.stdout_line ("bellman_ford: " ++ path (Graph.bellman_ford signed roads))
   let looped = edge 3 0 1 roads
   Platform.stdout_line
@@ -187,8 +183,7 @@ let main () =
       ++ res (Graph.maximum_bipartite_matching triangle))
   let forest = Graph.minimum_spanning_forest (fun w -> w) square
   Platform.stdout_line
-    ("minimum_spanning_forest: "
-      ++ res (Result.map (fun g -> (Graph.edge_count g, Graph.is_tree g)) forest))
+    ("minimum_spanning_forest: " ++ res (Result.map (Graph.edge_count _1, Graph.is_tree _1) forest))
   Platform.stdout_line
     ("  NaN weight: "
       ++ res (Result.map Graph.edge_count (Graph.minimum_spanning_forest (fun _ -> 0 / 0) square)))

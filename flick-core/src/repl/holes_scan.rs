@@ -13,7 +13,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::{self, is_pattern};
 use crate::syntax::{parse, parse_repl_phrase};
-use crate::types::{Binder, Type};
+use crate::types::{Binder, Type, section_holes};
 
 /// One expression-position `_` hole found in a REPL phrase.
 #[derive(Debug, Clone)]
@@ -38,6 +38,10 @@ pub(super) fn find_expression_holes(input: &str, file: FileId, expression: bool)
 
     let mut raw_ranges: Vec<(u32, u32)> = Vec::new();
     collect_hole_expr_ranges(&tree, &mut raw_ranges);
+    // a `_` a section owns is its parameter, not a hole to fill
+    let mut owned = HashSet::new();
+    collect_section_holes(&tree, text, &mut owned);
+    raw_ranges.retain(|range| !owned.contains(range));
     for diag in &diags {
         if matches!(diag.code, codes::S017 | codes::S018)
             && let Some(span) = diag.span
@@ -93,6 +97,19 @@ fn collect_hole_expr_ranges(node: &Node, out: &mut Vec<(u32, u32)>) {
     }
     for child in node.nodes() {
         collect_hole_expr_ranges(child, out);
+    }
+}
+
+fn collect_section_holes(node: &Node, text: &str, out: &mut HashSet<(u32, u32)>) {
+    if node.kind == K::SectionExpr {
+        out.extend(
+            section_holes(node, text)
+                .into_iter()
+                .map(|(range, _)| range),
+        );
+    }
+    for child in node.nodes() {
+        collect_section_holes(child, text, out);
     }
 }
 
@@ -298,4 +315,19 @@ pub(super) fn apply_replacements_tracked(
 pub(super) fn extract_t024_type(message: &str) -> Option<&str> {
     let rest = message.strip_prefix("`_` is `")?;
     rest.strip_suffix('`')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_expression_holes;
+    use crate::source::FileId;
+
+    #[test]
+    fn a_section_owns_its_holes_and_a_bare_hole_is_typed() {
+        let file = FileId::default();
+        assert!(find_expression_holes("(_ + 1)", file, true).is_empty());
+        assert!(find_expression_holes("(_2 - _1)", file, true).is_empty());
+        assert_eq!(find_expression_holes("_ + 1", file, true).len(), 1);
+        assert_eq!(find_expression_holes("f (_ + 1) _", file, true).len(), 1);
+    }
 }

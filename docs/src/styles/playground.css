@@ -36,9 +36,10 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 
 .fp button {
   min-height: 2.125rem;
-  padding: 0.375rem 0.75rem;
+  /* Overpass capitals sit high in the line box. */
+  padding: 0.5rem 0.75rem 0.25rem;
   border: 1px solid transparent;
-  border-radius: 0;
+  border-radius: var(--flick-radius-control);
   background: transparent;
   color: var(--sl-color-gray-2);
   cursor: pointer;
@@ -236,8 +237,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 
 .fp .fp-primary:hover:not(:disabled) {
-  border-color: #ffd34d;
-  background: #ffd34d;
+  border-color: var(--flick-amber-hover);
+  background: var(--flick-amber-hover);
   color: #0e1116;
 }
 
@@ -292,7 +293,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 
 .fp-pane-note { margin-left: auto; color: var(--sl-color-gray-3); font-size: 0.75rem; }
-.fp-result .fp-pane-header .fp-choice { min-height: 2rem; padding-block: 0.25rem; }
+.fp-result .fp-pane-header .fp-choice { min-height: 2rem; padding-block: 0.375rem 0.125rem; }
 
 .fp textarea {
   display: block;

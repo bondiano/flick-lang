@@ -28,3 +28,7 @@ let top_hole = add_one _
 type_hole : Int
 let type_hole = (1 : _)
 //                   ^ FLICK-T024
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @21:3-21:26

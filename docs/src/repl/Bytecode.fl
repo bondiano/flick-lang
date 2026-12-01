@@ -425,8 +425,7 @@ let render_bytecode_body model m cell =
   let bc = cell.output.bytecode
   let all_mode = bc.bc_scope == "all"
   let raw_text = if all_mode then bc.text_all else bc.text_phrase
-  let visible_fns =
-    if all_mode then bc.functions else List.filter (fun f -> f.in_phrase) bc.functions
+  let visible_fns = if all_mode then bc.functions else List.filter .in_phrase bc.functions
   ui {
     div { class_name = "fr-bc" }
       render_bc_header model m cell.id bc raw_text

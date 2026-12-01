@@ -1,14 +1,19 @@
 use super::super::tests::fixture_of;
 use super::tests::{action, applied, main};
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 
 fn assert_no_errors(f: &super::super::tests::Fixture) {
+    assert_no_errors_but(f, &[]);
+}
+
+/// [`assert_no_errors`], allowing the errors coded `allowed`.
+fn assert_no_errors_but(f: &super::super::tests::Fixture, allowed: &[Code]) {
     let errors: Vec<_> = f
         .ide()
         .analysis
         .diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Error)
+        .filter(|d| d.severity == Severity::Error && !allowed.contains(&d.code))
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
 }
@@ -27,7 +32,8 @@ let answer () =
   f 20
 ";
     let (f, _) = main(param_shadow);
-    assert_no_errors(&f);
+    // the parameters that shadow `x` are the subject: T097 would drop them
+    assert_no_errors_but(&f, &[codes::T097]);
     let at = f.at("App.Main", "saved =", 0);
     assert!(
         action(&f, at, at, "inline `saved`").is_none(),
@@ -70,7 +76,7 @@ let via_do_group () =
   }
 ";
     let (f, _) = main(others);
-    assert_no_errors(&f);
+    assert_no_errors_but(&f, &[codes::T097]);
     for (idx, label) in [
         (0, "lambda parameter"),
         (1, "match arm pattern"),
@@ -182,14 +188,15 @@ let answer () =
   f 20
 ";
     let (f, text) = main(src);
-    assert_no_errors(&f);
+    // the parameter `y` mirrors the shadowing `x` above: T097 would drop it
+    assert_no_errors_but(&f, &[codes::T097]);
     let at = f.at("App.Main", "saved =", 0);
     let a = action(&f, at, at, "inline `saved`").expect("unshadowed inline allowed");
     let out = applied(&text, &a);
     assert!(out.contains("let f y = x + y"), "{out}");
     assert!(!out.contains("let saved"), "{out}");
     let checked = main(&out).0;
-    assert_no_errors(&checked);
+    assert_no_errors_but(&checked, &[codes::T097]);
 }
 
 #[test]
@@ -413,7 +420,7 @@ module App.Main exposing (answer)
 import List
 
 answer : Unit -> (Option Int, List Int)
-let answer () = (map (fun n -> n + 1) (Some 1), List.map (fun n -> n + 1) [1])
+let answer () = (map (+ 1) (Some 1), List.map (+ 1) [1])
 ";
     let (f, _) = main(prelude_conflict);
     assert_no_errors(&f);

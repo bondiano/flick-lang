@@ -28,6 +28,11 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
         "list exports of a module (or the current session)",
     ),
     (":b", "list exports of a module (or the current session)"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":ls",
+        "list visible names or narrow by module or name prefix",
+    ),
     (":doc", "render documentation for a name or module"),
     (":search", "search functions by type signature or name"),
     (
@@ -74,6 +79,15 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (":go", "show emitted Go for a phrase"),
     (":ir", "show portable IR for a phrase"),
     (":bc", "show prepared VM bytecode for a phrase"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (":bytecode", "show prepared VM bytecode for a phrase"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (":tui", "open the native terminal inspector"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":debug",
+        "step through a VM expression in the terminal inspector",
+    ),
     (":fix", "preview safe fixes for the last failed phrase"),
     (
         ":fix!",
@@ -125,6 +139,8 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (":drop", "drop the last committed phrase"),
     (":help", "show available REPL commands"),
     (":h", "show available REPL commands"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (":?", "show available REPL commands"),
     (":quit", "exit the REPL"),
     (":q", "exit the REPL"),
 ];

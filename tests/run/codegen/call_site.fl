@@ -11,7 +11,7 @@ let here = CallSite.place ++ " in " ++ CallSite.definition
 
 /// The place of the caller of `traced`, not of `traced` itself.
 traced : CallSite => String -> String
-let traced label = label ++ " at " ++ here
+let traced = (++ " at " ++ here)
 
 /// A use in a definition without the constraint: its own place.
 fixed : String

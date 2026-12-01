@@ -133,7 +133,8 @@ impl Checker<'_> {
             .collect();
         let (param, result) = accessor_keys(node);
         let at = Span::new(self.file, result.0, result.1);
-        let mut body = |c: &mut Self, x: Option<&Type>, rest: Option<Type>| {
+        let mut body = |c: &mut Self, stages: &super::infer::Stages, rest: Option<Type>| {
+            let x = stages.first().map(|(ty, _)| ty);
             let value = x.cloned().unwrap_or(Type::Error);
             c.note_value(param, &value);
             let value = c.read_steps(value, &steps);

@@ -311,7 +311,7 @@ fn go_replay_unchanged_prefix_reuses_cache_and_rebuilds_at_least_5x_faster_than_
 fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
     let phrases = [
         "let x = 10",
-        "add_x : Int -> Int\nlet add_x y = x + y",
+        "add_x : Int -> Int\nlet add_x = (x +)",
         "let x = 100",
         "add_x x",
         "type error Boom = Boom String",
@@ -351,7 +351,7 @@ fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
     ));
     assert!(matches!(
         go.handle(
-            "fun body -> try body () with | Ask.ask () -> 41",
+            "(try _ () with | Ask.ask () -> 41)",
             Arc::new(AtomicBool::new(false)),
         ),
         EngineResponse::Output {

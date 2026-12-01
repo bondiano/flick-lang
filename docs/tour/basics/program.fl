@@ -3,7 +3,7 @@ module Main exposing (main)
 type alias Bird = { name : String; seen : Int }
 
 total : List Bird -> Int
-let total birds = List.sum (List.map (fun bird -> bird.seen) birds)
+let total birds = List.sum (List.map .seen birds)
 
 describe : Bird -> String
 let describe bird = "\{bird.name}: \{bird.seen}"

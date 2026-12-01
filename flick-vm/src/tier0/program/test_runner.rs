@@ -98,7 +98,7 @@ pub fn discover_tests_program_with_host(
         root,
         fuel_per_test,
         host_mode,
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         None,
         |machine, tests_val| {
             test_helpers::discover_test_list(
@@ -139,14 +139,14 @@ pub fn execute_tests_program_with_options(
         fuel_per_test,
         options,
         host_mode,
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         None,
     )
 }
 
 /// Evaluates and runs a `List Test.Test` suite with an explicit [`HostMode`]
 /// and [`HostBridge`], releasing all Rust heap slots and host handles on return.
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[expect(clippy::too_many_arguments, reason = "explicit host-bridged test runner")]
 pub fn execute_tests_program_with_bridge(
     heap: &mut Heap,
@@ -180,7 +180,7 @@ pub fn execute_tests_program_with_bridge(
 }
 
 #[cfg_attr(
-    all(feature = "native-host", not(target_arch = "wasm32")),
+    all(feature = "ffi", not(target_arch = "wasm32")),
     expect(clippy::too_many_arguments, reason = "shared test-suite machine setup")
 )]
 fn with_initialized_suite<T>(
@@ -190,7 +190,7 @@ fn with_initialized_suite<T>(
     root: Option<&Name>,
     fuel_per_test: u64,
     host_mode: HostMode,
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
     run: impl FnOnce(&mut Machine<'_, '_>, &Value) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if let Err(err) = memory::validate_program(program) {
@@ -212,7 +212,7 @@ fn with_initialized_suite<T>(
         .expect("fewer than usize::MAX model executions");
     let mut machine = Machine::new(heap, program, execution, vec![], fuel_per_test, main_stage);
     machine.host_mode = host_mode;
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
     {
         machine.bridge = bridge;
     }
@@ -267,7 +267,7 @@ fn execute_tests_program_inner(
     fuel_per_test: u64,
     options: TestRunOptions<'_>,
     host_mode: HostMode,
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<&mut HostBridge>,
 ) -> Result<TestRunOutcome, Error> {
     with_initialized_suite(
         heap,
@@ -276,7 +276,7 @@ fn execute_tests_program_inner(
         root,
         fuel_per_test,
         host_mode,
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
         bridge,
         |machine, tests_val| {
             let nodes = test_helpers::discover_test_list(

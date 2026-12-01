@@ -1,0 +1,20 @@
+// An operator section gives one operand of a binary operator; the given
+// operand binds tighter than the operator (`FLICK-S023`). `&&`, `||`,
+// `orelse`, pipes and composition have no section.
+module App.OperatorSections exposing (..)
+
+looser_right : Int -> Int
+let looser_right = (* 10 + 2)
+//                       ^ FLICK-S023
+
+looser_left : Int -> Int
+let looser_left = (10 + 2 *)
+//                        ^ FLICK-S023
+
+no_and : Bool -> Bool -> Bool
+let no_and = (&&)
+//            ^^ FLICK-S023
+
+no_pipe : Int -> Int
+let no_pipe = (x |>)
+//               ^^ FLICK-S023

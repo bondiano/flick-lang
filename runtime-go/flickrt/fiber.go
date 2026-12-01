@@ -22,10 +22,17 @@ type env struct {
 	v       Value
 	next    *env
 	partial bool // a handler's arms, not a complete service implementation
+	root    bool // the live Host.* services, built on first lookup
 }
 
 func (e *env) get(key string) (Value, bool) {
 	for ; e != nil; e = e.next {
+		if e.root {
+			if r := hostRecord(key); r != nil {
+				return r, true
+			}
+			continue
+		}
 		if e.key == key {
 			return e.v, true
 		}
@@ -39,6 +46,32 @@ func (e *env) withHandler(key string, arms *Record) *env {
 	return &env{key: key, v: arms, next: e, partial: true}
 }
 
+const clockKey = "$clock"
+
+// fiberClock is implemented by a test clock so fiber and concurrency operations
+// count running and parked fibers without linking the test clock into every program.
+type fiberClock interface {
+	park(ready func() bool) func()
+	addRunning(delta int64)
+}
+
+// testClocks counts the test clocks in use: with none, a blocking wait only
+// flushes stdout.
+var testClocks atomic.Int64
+
+// counted is the test clock a fiber forked by `fb` runs under, which counts
+// it as running until it ends.
+func counted(fb *Fiber) fiberClock {
+	if testClocks.Load() == 0 {
+		return nil
+	}
+	if v, ok := fb.env.get(clockKey); ok {
+		c, _ := v.(fiberClock)
+		return c
+	}
+	return nil
+}
+
 type fiberState struct {
 	id        int64
 	requested atomic.Bool
@@ -46,7 +79,8 @@ type fiberState struct {
 	signal    chan struct{} // closed when interruption is asked for
 	once      sync.Once
 	mask      int                    // depth of uninterruptible regions; only the fiber's goroutine touches it
-	clock     *testClock             // the test clock that counts the fiber as running, if any
+	checks    uint32                 // checkpoints run on this fiber's goroutine
+	clock     fiberClock             // the test clock that counts the fiber as running, if any
 	cohort    *cohort                // a forked fiber's until it first suspends (startup.go)
 	forks     atomic.Pointer[cohort] // the cohort its forks join until it suspends (startup.go)
 	coro      *coroutine             // the body of a `control` handler the fiber runs now, if any (handle.go)
@@ -84,7 +118,14 @@ func Check(fb *Fiber) {
 	if stressing {
 		stress()
 	}
-	if s := fb.state; s.requested.Load() && s.mask == 0 {
+	s := fb.state
+	if s.checks < 1024 {
+		s.checks++
+		if s.checks == 1024 {
+			armSignals()
+		}
+	}
+	if s.requested.Load() && s.mask == 0 {
 		panic(s.stopped())
 	}
 }
@@ -132,7 +173,8 @@ func isClosed(ch <-chan struct{}) bool {
 // test clock that counts the fiber, nil without one. Under one, the
 // blocking wait is bracketed by `defer c.park(ready)()`, `ready` telling
 // whether what it waits for has come; the closure is only made then.
-func parking(fb *Fiber) *testClock {
+func parking(fb *Fiber) fiberClock {
+	armSignals()
 	idle()
 	suspended(fb.state)
 	if testClocks.Load() == 0 {

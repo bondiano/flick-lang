@@ -75,11 +75,11 @@ let sources () =
 
 transforms : Unit ->{Host.Console, Async; Boom} Unit
 let transforms () =
-  say ("map: " ++ show (Channel.run_collect (Channel.map (fun n -> n * 10) nums)))
+  say ("map: " ++ show (Channel.run_collect (Channel.map (* 10) nums)))
   let log = Ref.make []
   let effected = Channel.map_effect (seen log) nums
   say ("map_effect: " ++ show (Channel.run_collect effected) ++ " " ++ show (Ref.get log))
-  let sums = Channel.map_accum (fun () -> 0) (fun total n -> (total + n, [total, n])) nums
+  let sums = Channel.map_accum (fun () -> 0) (_1 + _2, [_1, _2]) nums
   say ("map_accum: " ++ show (Channel.run_collect sums))
   say
     ("flatten_array: "
@@ -88,7 +88,7 @@ let transforms () =
     ("flat_map: "
       ++ show
         (Channel.run_collect
-          (Channel.flat_map (fun n -> Channel.from_list [n, n]) (Channel.from_list [1, 2]))))
+          (Channel.flat_map (Channel.from_list [_1, _1]) (Channel.from_list [1, 2]))))
   let scoped = Ref.make []
   let inner = Channel.run_collect (Channel.flat_map (resource scoped) (Channel.from_list [1, 2]))
   say ("flat_map scopes: " ++ show inner ++ " " ++ show (Ref.get scoped))
@@ -99,7 +99,7 @@ let transforms () =
     ("concat_with done: "
       ++ show (Channel.run_collect (Channel.concat_with Channel.succeed (Channel.end 7))))
   say ("pipe_to_or_fail: " ++ outcome (broken |> Channel.pipe_to_or_fail (Channel.identity ())))
-  let offset = Channel.map (fun n -> n + 100) (Channel.identity ())
+  let offset = Channel.map (+ 100) (Channel.identity ())
   say
     ("pipe_to_or_fail ok: " ++ show (Channel.run_collect (nums |> Channel.pipe_to_or_fail offset)))
 
@@ -163,7 +163,7 @@ let merges () =
 
 runs : Unit ->{Host.Console; Boom} Unit
 let runs () =
-  say ("run_fold: " ++ show (Channel.run_fold (fun () -> 0) (fun total n -> total + n) nums))
+  say ("run_fold: " ++ show (Channel.run_fold (fun () -> 0) (+) nums))
   let log = Ref.make []
   let ended =
     Channel.run_for_each

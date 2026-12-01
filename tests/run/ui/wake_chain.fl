@@ -24,7 +24,7 @@ count : Atom.Writable Int
 let count = Atom.make 0
 
 increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 
 /// `n` derived atoms after `last`, each one more than the one before and
 /// read once it is made, so that no read goes deep.

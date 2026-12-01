@@ -103,7 +103,7 @@ let resources () =
   let used =
     Channel.acquire_use_release
       (task { 10 })
-      (fun n -> Channel.from_list [n, n + 1] |> Channel.map_done (fun _ -> "ok"))
+      (Channel.from_list [_1, _1 + 1] |> Channel.map_done (fun _ -> "ok"))
       (fun n exit ->
         Ref.set log (Ref.get log ++ ["used " ++ show n ++ " " ++ show (Exit.value exit)])
       )

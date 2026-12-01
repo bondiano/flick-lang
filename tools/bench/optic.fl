@@ -10,17 +10,16 @@ size : Int
 let size = 200000
 
 corner : Optic.Lens Shape Point
-let corner =
-  Optic.make_lens (fun s -> s.corner) (fun p s -> { id = s.id; corner = p; tags = s.tags })
+let corner = Optic.make_lens .corner ({ id = _2.id; corner = _1; tags = _2.tags })
 
 x_of : Optic.Lens Point Int
-let x_of = Optic.make_lens (fun p -> p.x) (fun x p -> { x = x; y = p.y })
+let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
 
 corner_x : Optic.Lens Shape Int
 let corner_x = corner |> Optic.compose_lens x_of
 
 even : Optic.Prism Int Int
-let even = Optic.make_prism (fun n -> if n % 2 == 0 then Ok n else Err "odd") (fun n -> n)
+let even = Optic.make_prism (if _1 % 2 == 0 then Ok _1 else Err "odd") (fun n -> n)
 
 even_x : Optic.Optional Shape Int
 let even_x = Optic.lens_optional corner_x |> Optic.compose (Optic.prism_optional even)
@@ -28,8 +27,7 @@ let even_x = Optic.lens_optional corner_x |> Optic.compose (Optic.prism_optional
 tags : Optic.Traversal Shape Int
 let tags =
   Optic.traversal
-    (Optic.lens_optional
-      (Optic.make_lens (fun s -> s.tags) (fun ts s -> { id = s.id; corner = s.corner; tags = ts })))
+    (Optic.lens_optional (Optic.make_lens .tags ({ id = _2.id; corner = _2.corner; tags = _1 })))
 
 shapes : Int -> List Shape
 let shapes seed =
@@ -44,15 +42,13 @@ let shapes seed =
 one : Shape -> Int
 let one shape =
   let moved = shape |> Optic.replace (Optic.lens_optional corner_x) (Optic.get corner_x shape + 1)
-  let halved = moved |> Optic.modify even_x (fun x -> x / 2)
-  let tagged = halved |> Optic.modify_all tags (fun t -> t + 1)
+  let halved = moved |> Optic.modify even_x (/ 2)
+  let tagged = halved |> Optic.modify_all tags (+ 1)
   let read =
     match Optic.get_result even_x tagged with
     | Ok x -> x
     | Err _ -> 1
-  read
-    + Optic.get corner_x tagged
-    + List.fold_left (fun acc t -> acc + t) 0 (Optic.get_all tags tagged)
+  read + Optic.get corner_x tagged + List.fold_left (+) 0 (Optic.get_all tags tagged)
 
 rounds : Int -> Int -> Int
 let rec rounds left acc =

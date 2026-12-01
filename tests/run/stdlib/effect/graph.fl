@@ -76,8 +76,8 @@ let main () =
   Platform.stdout_line
     ("find: "
       ++ show (
-        Graph.find_node (fun n -> n == "C") sample,
-        Graph.find_nodes (fun n -> n != "B") sample,
+        Graph.find_node (== "C") sample,
+        Graph.find_nodes (!= "B") sample,
       ))
   Platform.stdout_line
     ("find edges: "
@@ -107,12 +107,11 @@ let main () =
         Graph.neighbors_directed 2 Graph.incoming sample,
         Graph.neighbors_directed 2 Graph.outgoing sample,
       ))
-  let changed =
-    sample |> Graph.update_node 0 (fun n -> n ++ "!") |> Graph.update_edge 2 (fun w -> w * 10)
+  let changed = sample |> Graph.update_node 0 (++ "!") |> Graph.update_edge 2 (* 10)
   Platform.stdout_line
     ("update: "
       ++ show (Graph.get_node 0 changed, Graph.get_edge 2 changed, Graph.get_node 0 sample))
-  let mapped = sample |> Graph.map_nodes String.to_lower |> Graph.map_edges (fun w -> w + 100)
+  let mapped = sample |> Graph.map_nodes String.to_lower |> Graph.map_edges (+ 100)
   Platform.stdout_line
     ("map: "
       ++ show (
@@ -129,8 +128,8 @@ let main () =
   Platform.stdout_line
     ("filter: "
       ++ show (
-        Graph.node_count (Graph.filter_nodes (fun n -> n != "A") sample),
-        Graph.edge_count (Graph.filter_edges (fun w -> w == 1) sample),
+        Graph.node_count (Graph.filter_nodes (!= "A") sample),
+        Graph.edge_count (Graph.filter_edges (== 1) sample),
       ))
   Platform.stdout_line ("reverse: " ++ show (Graph.successors 2 (Graph.reverse sample)))
   Platform.stdout_line

@@ -38,15 +38,15 @@ let main () =
         (Layer.succeed Host.Random { next = fun () -> 0.25 })
         (Layer.merge
           (Layer.succeed Host.Environment {
-            env = fun name -> if name == "MODE" then Some "test" else None
+            env = (if _ == "MODE" then Some "test" else None)
             vars = fun () -> [("MODE", "test")]
           })
           (Layer.merge
             (Layer.succeed Host.Arguments { args = fun () -> ["fixture"] })
             (Layer.succeed Host.Console {
-              stdout_line = fun text -> Ref.update output (fun lines -> lines ++ [text])
-              stderr_line = fun text -> Ref.update output (fun lines -> lines ++ [text])
-              stdout_write = fun text -> Ref.update output (fun lines -> lines ++ [text])
+              stdout_line = fun text -> Ref.update output (++ [text])
+              stderr_line = fun text -> Ref.update output (++ [text])
+              stdout_write = fun text -> Ref.update output (++ [text])
             }))))
   // A task constructed outside the boundary reads its services when run.
   let later = task { inspect () }
@@ -80,9 +80,9 @@ let main () =
   let log_out = Ref.make []
   let custom_console =
     Layer.succeed Host.Console {
-      stdout_line = fun text -> Ref.update log_out (fun lines -> lines ++ [text])
-      stderr_line = fun text -> Ref.update log_out (fun lines -> lines ++ [text])
-      stdout_write = fun text -> Ref.update log_out (fun lines -> lines ++ [text])
+      stdout_line = fun text -> Ref.update log_out (++ [text])
+      stderr_line = fun text -> Ref.update log_out (++ [text])
+      stdout_write = fun text -> Ref.update log_out (++ [text])
     }
   provide (Log.from_console custom_console) {
     Log.info "hello info"

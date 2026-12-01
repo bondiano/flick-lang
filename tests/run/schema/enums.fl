@@ -27,7 +27,7 @@ encoded : Schema a -> a -> String
 let encoded s value =
   match Codec.encode_result (Codec.json s) value with
   | Ok json -> Json.stringify json
-  | Err (SchemaError issues) -> "encode: " ++ show (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> "encode: " ++ show (List.map .message issues)
 
 decoded : Show a => Schema a -> String -> String
 let decoded s text =

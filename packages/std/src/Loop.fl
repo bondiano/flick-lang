@@ -12,12 +12,16 @@ foreign pure loop from "flick:rt" "loop"
 /// A computation run step by step: mutual recursion without stack growth.
 type Trampoline a
 
+/// Marks a trampoline computation complete and supplies its result.
 done : a -> Trampoline a
 foreign pure done from "flick:rt" "trampolineDone"
 
+/// Defers the next trampoline step until the runner requests it.
 suspend : (Unit -> Trampoline a)^c -> (Trampoline a)^c
 foreign pure suspend from "flick:rt" "trampolineSuspend"
   retention call
 
+/// Evaluates deferred trampoline steps iteratively until a result is
+/// available.
 run : Trampoline a -> a
 foreign pure run from "flick:rt" "trampolineRun"

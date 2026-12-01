@@ -5,7 +5,7 @@ for (const locale of ["en", "ru"]) {
   test(`documentation centers a readable column within the main pane (${locale})`, async ({ page }) => {
     for (const width of [390, 800, 1024, 1152, 1440, 1920, 2560]) {
       await page.setViewportSize({ width, height: 1000 });
-      await page.goto(`/flick-lang/${locale === "ru" ? "ru/" : ""}start/why/`);
+      await page.goto(`/${locale === "ru" ? "ru/" : ""}start/why/`);
       const heading = await page.locator("h1#_top").boundingBox();
       const article = await page.locator(".sl-markdown-content").boundingBox();
       const pane = await page.locator(".main-pane").boundingBox();
@@ -40,7 +40,7 @@ for (const locale of ["en", "ru"]) {
 for (const width of [1440, 1920, 2560]) {
   test(`the tour uses the available width at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1200 });
-    await page.goto("/flick-lang/tour/program/");
+    await page.goto("/tour/program/");
     const lesson = await page.locator(".tour-lesson").boundingBox();
     const prose = await page.locator(".tour-prose").boundingBox();
     const editor = await page.locator(".tour-editor").boundingBox();
@@ -60,7 +60,7 @@ for (const [locale, name] of [["", "Hello"], ["ru/", "Приветствие"]] 
   for (const width of [390, 1440]) {
     test(`the example picker opens below its button (${locale || "en/"}, ${width}px)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/flick-lang/${locale}play/`);
+      await page.goto(`/${locale}play/`);
       const button = page.locator(".fp-gallery-button");
       await button.click();
       const gallery = page.locator(".fp-gallery");
@@ -90,7 +90,7 @@ for (const [locale, name] of [["", "Hello"], ["ru/", "Приветствие"]] 
 
 test("a narrow tour stacks its text and editor without horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/flick-lang/ru/tour/program/");
+  await page.goto("/ru/tour/program/");
   const prose = await page.locator(".tour-prose").boundingBox();
   const editor = await page.locator(".tour-editor").boundingBox();
   if (prose === null || editor === null) throw new Error("missing tour layout");
@@ -98,9 +98,33 @@ test("a narrow tour stacks its text and editor without horizontal overflow", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test("playground button labels are vertically centered", async ({ page }) => {
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/play/");
+    await page.evaluate(() => document.fonts.ready);
+    for (const selector of [".fp-gallery-button", ".fp-primary", ".fp-result .fp-choice"]) {
+      const offset = await page.locator(selector).first().evaluate((button) => {
+        const context = document.createElement("canvas").getContext("2d");
+        const label = button.firstChild;
+        if (context === null || label?.nodeType !== Node.TEXT_NODE) throw new Error("missing button label");
+        const style = getComputedStyle(button);
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const capitals = context.measureText("H");
+        const range = document.createRange();
+        range.selectNode(label);
+        const baseline = range.getBoundingClientRect().top + capitals.fontBoundingBoxAscent;
+        const box = button.getBoundingClientRect();
+        return baseline - capitals.actualBoundingBoxAscent / 2 - (box.top + box.height / 2);
+      });
+      expect(Math.abs(offset), `${selector} at ${width}px`).toBeLessThan(1);
+    }
+  }
+});
+
 test("table of contents highlights the section being read across scroll, clicks, and mobile viewports", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/ru/reference/gadts/");
+  await page.goto("/ru/reference/gadts/");
   const currentDesktop = page.locator(".flick-toc a[aria-current='true']");
   await expect(currentDesktop).toHaveCount(1);
   await expect(currentDesktop).toHaveAttribute("href", "#_top");
@@ -128,7 +152,7 @@ test("table of contents highlights the section being read across scroll, clicks,
 
   // Mobile TOC highlights the parent H2 even when reading a nested H3 subsection.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/flick-lang/ru/api/action/");
+  await page.goto("/ru/api/action/");
   const currentMobile = page.locator(".flick-mobile-toc a[aria-current='true']");
   await expect(currentMobile).toHaveAttribute("href", "#_top");
   const nested = await page.evaluate(() => {
@@ -151,7 +175,7 @@ for (const [locale, readyWord] of [
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 640 });
-    await page.goto(`/flick-lang/${locale}repl/`);
+    await page.goto(`/${locale}repl/`);
     await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 60_000 });
     await expect(page.locator("#fr-cm .cm-content")).toBeVisible();
 

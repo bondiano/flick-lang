@@ -41,13 +41,13 @@ fn repl_save_writes_checked_module_and_runs_effects_once() {
             "--eval",
             "import File",
             "--eval",
-            "let f x = x + 1",
+            "let f = (+ 1)",
             "--eval",
             "type Tag = Tag Int",
             "--eval",
             "instance Show Tag =\n  let show t = match t with | Tag n -> \"Tag(\" ++ show n ++ \")\"",
             "--eval",
-            "let f x = x * 10",
+            "let f = (* 10)",
             "--eval",
             ":provide File.node",
             "--eval",
@@ -76,14 +76,14 @@ fn repl_save_writes_checked_module_and_runs_effects_once() {
         "{saved}"
     );
     assert!(
-        !saved.contains("x + 1"),
+        !saved.contains("(+ 1)"),
         "shadowed f should be dropped:\n{saved}"
     );
     assert!(
         !saved.contains(":t f") && !saved.contains(":save"),
         "commands must be omitted:\n{saved}"
     );
-    assert!(saved.contains("let f x = x * 10"), "{saved}");
+    assert!(saved.contains("let f = (* 10)"), "{saved}");
     assert!(saved.contains("session : "), "{saved}");
     assert!(saved.contains("main : "), "{saved}");
 
@@ -216,7 +216,7 @@ fn repl_image_save_and_load_restores_across_restarts_and_rejects_bad_hash() {
 import File
 :provide File.node
 let! secret = File.read_text \"{}\"
-let greet s = \"hi \" ++ s
+let greet = (\"hi \" ++)
 :image save {}
 :quit
 ",

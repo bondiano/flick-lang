@@ -59,7 +59,7 @@ var metricRegistry = struct {
 	sync.Mutex
 	keys    []string
 	entries map[string]*metricEntry
-}{entries: map[string]*metricEntry{}}
+}{}
 
 func metricOf(v Value) *metric { return v.(*metric) }
 
@@ -145,6 +145,9 @@ func (m *metric) hook(c metricContext) *metricHooks {
 	defer metricRegistry.Unlock()
 	e, ok := metricRegistry.entries[key]
 	if !ok {
+		if metricRegistry.entries == nil {
+			metricRegistry.entries = map[string]*metricEntry{}
+		}
 		attributes := m.attributes
 		if len(c.extra.keys) > 0 {
 			attributes = merged

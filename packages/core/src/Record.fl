@@ -43,15 +43,19 @@ class Map (f : Type -> Type) r out | f r -> out
 class Labels r
 
 @lang record_label
+/// A value for the field label selected by the surrounding type.
 label : Label l
 foreign pure label from "flick:rt" "recordLabel"
 
+/// Reads the field selected by the label. The field must exist on the record.
 get : HasField l r a => Label l -> r -> a
 foreign pure get from "flick:rt" "recordGet"
 
+/// Copies the record with one additional field. The label must be absent.
 extend : (Lacks l r, UnionDisjoint r (Field l a) out) => Label l -> a -> r -> out
 foreign pure extend from "flick:rt" "recordExtend"
 
+/// Copies the record without the selected field. The label must exist.
 remove : Remove l r out => Label l -> r -> out
 foreign pure remove from "flick:rt" "recordRemove"
 
@@ -59,6 +63,7 @@ foreign pure remove from "flick:rt" "recordRemove"
 project : Project r out => r -> out
 foreign pure project from "flick:rt" "recordProject"
 
+/// Combines the fields of two records with no labels in common.
 merge_disjoint : UnionDisjoint a b out => a -> b -> out
 foreign pure merge_disjoint from "flick:rt" "recordMergeDisjoint"
 

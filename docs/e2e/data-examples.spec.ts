@@ -38,7 +38,7 @@ const replies = JSON.parse(readFileSync(new URL("pokeapi.fetch.json", examples),
 const output = (id: string): string => readFileSync(new URL(`${id}.stdout`, examples), "utf8").trim();
 
 const choose = async (page: Page, name: string): Promise<void> => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".fp-gallery-button").click();
   await page.locator(".fp-gallery").getByRole("button", { name, exact: true }).click();
@@ -55,7 +55,7 @@ base("unmocked PokéAPI asset URLs cannot reach the network", async ({ context, 
   const { network, unexpected } = mockPokeApi(context);
   await network.enable();
   try {
-    await page.goto("/flick-lang/");
+    await page.goto("/");
     const blocked = await page.evaluate(async (url) => {
       try {
         await fetch(url);

@@ -4,7 +4,7 @@ label : String -> String
 let label name = "[\{name}]"
 
 note : Ref (List String) -> String ->{} Unit
-let note log line = Ref.update log (fun lines -> lines ++ [line])
+let note log line = Ref.update log (++ [line])
 
 open_res : Ref (List String) -> String ->{Scope s} String
 let open_res log name =

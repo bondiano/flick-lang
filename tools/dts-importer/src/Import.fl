@@ -68,11 +68,11 @@ let surface request resolved file =
             ])
         )
         shapes
-    let named = List.dedupe (List.flat_map (fun e -> e.named) shapes)
+    let named = List.dedupe (List.flat_map .named shapes)
     let clashes = ambiguous named
     let types =
       List.filter_map
-        (named_type (exported_sites checker module_) (List.flat_map (fun e -> e.globals) shapes))
+        (named_type (exported_sites checker module_) (List.flat_map .globals shapes))
         (List.filter (fun (n, _) -> not (List.contains n clashes)) named)
     let package_id = Ts.resolved_package resolved
     let declarations =
@@ -86,7 +86,7 @@ let surface request resolved file =
             ("package", JString request.name),
             (
               "version",
-              Option.with_default JNull (Option.map (fun p -> JString p.version) package_id),
+              Option.with_default JNull (Option.map (JString _.version) package_id),
             ),
             ("declarations", JString declarations),
             ("exports", JArray exports),

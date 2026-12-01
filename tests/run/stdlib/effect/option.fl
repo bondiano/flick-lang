@@ -17,7 +17,7 @@ let main () =
   line
     "basics"
     (show (
-      Option.map (fun n -> n + 1) some,
+      Option.map (+ 1) some,
       Option.bind positive some,
       Option.with_default 0 nothing,
       Option.is_some some,
@@ -45,12 +45,12 @@ let main () =
       Option.contains 4 some,
       Option.contains 5 some,
       Option.contains_with (fun a b -> a == b * 2) 8 some,
-      Option.exists (fun n -> n > 3) some,
+      Option.exists (> 3) some,
     ))
   line
     "filter"
     (show (
-      Option.filter (fun n -> n > 5) some,
+      Option.filter (> 5) some,
       Option.filter_map half some,
       Option.filter_map half (Some 3),
       Option.flatten (Some some),
@@ -58,9 +58,9 @@ let main () =
   line
     "lift"
     (show (
-      Option.lift2 (fun a b -> a - b) (Some 1) some,
-      Option.lift2 (fun a b -> a - b) nothing some,
-      Option.lift_predicate (fun n -> n > 3) 2,
+      Option.lift2 (-) (Some 1) some,
+      Option.lift2 (-) nothing some,
+      Option.lift_predicate (> 3) 2,
     ))
   described : Option Float -> String
   let described = Option.match_ { onNone = fun () -> "none"; onSome = fun n -> "some " ++ show n }
@@ -83,7 +83,7 @@ let main () =
   line
     "reduce"
     (show (
-      Option.reduce_compact 0 (fun s n -> s + n) [Some 1, None, Some 2],
+      Option.reduce_compact 0 (+) [Some 1, None, Some 2],
       Option.tap positive some,
       Option.tap (fun _ -> nothing) some,
     ))
@@ -92,7 +92,7 @@ let main () =
     (show (
       Option.zip_left (Some "x") some,
       Option.zip_right (Some "x") some,
-      Option.zip_with (Some 10) (fun a b -> a * b) some,
+      Option.zip_with (Some 10) (*) some,
       Option.zip_left nothing some,
     ))
   line "from list" (show (List.head [1, 2], List.head ([] : List Float)))
@@ -101,7 +101,7 @@ let main () =
   line
     "result basics"
     (show (
-      Result.map (fun n -> n + 1) ok,
+      Result.map (+ 1) ok,
       Result.map_err String.length err,
       Result.bind half ok,
       Result.with_default 0 err,
@@ -121,8 +121,8 @@ let main () =
   line
     "filter_or_fail"
     (show (
-      Result.filter_or_fail (fun n -> n > 5) (fun n -> "small " ++ show n) ok,
-      Result.filter_or_fail (fun n -> n > 1) (fun _ -> "x") ok,
+      Result.filter_or_fail (> 5) (fun n -> "small " ++ show n) ok,
+      Result.filter_or_fail (> 1) (fun _ -> "x") ok,
     ))
   line
     "flip"
@@ -135,18 +135,17 @@ let main () =
   line
     "lift_predicate"
     (show (
-      Result.lift_predicate (fun n -> n > 1) (fun n -> "small " ++ show n) 0,
-      Result.lift_predicate (fun n -> n > 1) (fun n -> "small " ++ show n) 2,
+      Result.lift_predicate (> 1) (fun n -> "small " ++ show n) 0,
+      Result.lift_predicate (> 1) (fun n -> "small " ++ show n) 2,
     ))
   line
     "map_both"
     (show (
-      Result.map_both { onFailure = String.length; onSuccess = fun n -> n * 2 } ok,
-      Result.map_both { onFailure = String.length; onSuccess = fun n -> n * 2 } err,
+      Result.map_both { onFailure = String.length; onSuccess = (* 2) } ok,
+      Result.map_both { onFailure = String.length; onSuccess = (* 2) } err,
     ))
   told : Result String Float -> String
-  let told =
-    Result.match_ { onFailure = fun e -> "failed " ++ e; onSuccess = fun n -> "got " ++ show n }
+  let told = Result.match_ { onFailure = ("failed " ++); onSuccess = fun n -> "got " ++ show n }
   line "result match" (told ok ++ ", " ++ told err)
   line
     "result or_else"
@@ -175,4 +174,4 @@ let main () =
       (Err "e" : Result String Float),
       (Some 1, (None : Option Float)),
     ))
-  line "undefined_or" (show (Option.map (fun n -> n * 3) some))
+  line "undefined_or" (show (Option.map (* 3) some))

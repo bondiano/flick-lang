@@ -59,10 +59,10 @@ double : Numeric a => a -> a
 let double x = x + x
 
 div_rem : Integer a => a -> a -> (a, a)
-let div_rem a b = (a / b, a % b)
+let div_rem = (_1 / _2, _1 % _2)
 
 half : Floating a => a -> a
-let half x = x / 2.0
+let half = (/ 2.0)
 
 widen_chain : UInt8 -> BigInt
 let widen_chain b =

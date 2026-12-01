@@ -1,16 +1,5 @@
 package flickrt
 
-import (
-	"slices"
-	"strings"
-)
-
-// Exit is how a computation ended: its value, or the cause it failed with.
-type Exit struct {
-	value Value
-	cause *Cause
-}
-
 // exitOf runs `task` to its exit, which itself never fails but where it
 // unwinds to a handler of effects.
 func exitOf(fb *Fiber, task Value) *Exit {
@@ -144,20 +133,6 @@ func ExitFindDefect(e Value) Value {
 	return Err(e)
 }
 
-// defectMessage is a defect as the JS target describes it: the message of
-// an error, without its name and the Flick lines it unwound.
-func defectMessage(defect string) string {
-	text, _, _ := strings.Cut(defect, "\n    at ")
-	text = strings.TrimSuffix(text, "\n")
-	name, message, ok := strings.Cut(text, ": ")
-	if ok && slices.Contains(jsErrorNames, name) {
-		return message
-	}
-	return text
-}
-
-var jsErrorNames = []string{"Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError", "AggregateError"}
-
 func ExitMatch(fb *Fiber, onSuccess, onFailure, e Value) Value {
 	if x := ex(e); x.cause != nil {
 		return Apply(fb, onFailure, failureOf(x.cause))
@@ -274,12 +249,10 @@ func CauseInterruptors(f Value) Value {
 
 // Awaiting fibers.
 
-func (c *child) exit() *Exit { return &Exit{c.value, c.cause} }
-
 func FiberAwait(fb *Fiber, f Value) Value {
 	c := f.(*child)
 	wait(fb, c.done)
-	return c.exit()
+	return &Exit{c.value, c.cause}
 }
 
 func FiberAwaitAll(fb *Fiber, fibers Value) Value {

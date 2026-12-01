@@ -157,3 +157,8 @@ late_lambda_mapped : List User -> List String
 let late_lambda_mapped users = List.map (fun u -> u.address.town) users
 //                                                                ^^^^^ FLICK-T003 field `town` is missing
 //~ FLICK-T004 @30:1-30:21 function `get_name` needs a signature right above its `let`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @141:24-141:42
+//~ FLICK-T097 @157:41-157:66

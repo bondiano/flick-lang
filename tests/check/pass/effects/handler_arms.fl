@@ -72,7 +72,7 @@ welcome : Unit ->{Greeter} String
 let welcome () = Greeter.greet "ada"
 
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hello, " ++ name }
+let greeter = { greet = ("hello, " ++) }
 
 /// A record of the operations handles a service.
 greeted : Unit ->{} String

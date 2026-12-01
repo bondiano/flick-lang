@@ -102,7 +102,5 @@ let with_workdays workdays =
     ("Schedule.cron: "
       ++ show (
         List.length delays,
-        List.all
-          (fun d -> Duration.is_positive d && Duration.is_less_than_or_equal_to second d)
-          delays,
+        List.all (Duration.is_positive _1 && Duration.is_less_than_or_equal_to second _1) delays,
       ))

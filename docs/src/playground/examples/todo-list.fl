@@ -29,8 +29,8 @@ let add_task raw =
   let title = String.trim raw
   if title != "" then
     let id = Atom.current next_id
-    Atom.update next_id (fun n -> n + 1)
-    Atom.update tasks (fun items -> items ++ [{ id = id; title = title; done = false }])
+    Atom.update next_id (+ 1)
+    Atom.update tasks (++ [{ id = id; title = title; done = false }])
     Atom.set draft ""
 
 toggle_task : Int ->{Atom.Write} Unit
@@ -72,7 +72,7 @@ component todo_app () = ui {
   let current_draft = Atom.value draft
   let active_filter = Atom.value filter
   let visible = List.filter (matches active_filter) all
-  let remaining = List.length (List.filter (fun t -> not t.done) all)
+  let remaining = List.length (List.filter (not _.done) all)
   div { class_name = "todo-app" }
     div { class_name = "todo-add" }
       input {

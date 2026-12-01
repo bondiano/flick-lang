@@ -17,7 +17,7 @@ let rec join items =
   | [x, ...rest] -> x ++ "," ++ join rest
 
 shout : String -> String
-let shout s = s ++ "!"
+let shout = (++ "!")
 
 identity : a -> a
 let identity x = x
@@ -258,8 +258,8 @@ let case_pipes () =
 
 case_labels : Unit -> (Int, Int, Int, Int)
 let case_labels () =
-  let r1 = { catch = fun n -> n + 1 }
-  let r2 = { ...r1; catch = fun n -> n * 10 }
+  let r1 = { catch = (+ 1) }
+  let r2 = { ...r1; catch = (* 10) }
   let { catch = f } = r2
   (r1.catch 3, (identity r2).catch 4, { catch = 50 }.catch, f 6)
 

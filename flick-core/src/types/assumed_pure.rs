@@ -26,12 +26,16 @@ pub(super) struct Assumption {
 impl Checker<'_> {
     /// Notes that `head`, applied with no type known, was taken for `arrow`.
     pub(super) fn assume_pure(&mut self, head: &Node, arrow: &Type) {
-        if head.kind != K::NameExpr {
-            return;
-        }
         let (start, end) = head.range();
         let name = &self.text[start as usize..end as usize];
-        let found = self.cx.locals.iter().rposition(|l| l.name == name);
+        let found = match head.kind {
+            K::NameExpr => self.cx.locals.iter().rposition(|l| l.name == name),
+            // a section's parameter, applied, is taken for pure as a `fun`'s is
+            K::HoleExpr | K::PlaceholderExpr => (self.cx.hole_locals.iter().rev())
+                .find(|(at, _)| *at == (start, end))
+                .map(|&(_, index)| index),
+            _ => return,
+        };
         if let Some(at) = found.and_then(|i| self.cx.locals[i].at) {
             self.cx.assumed_pure.push(Assumption {
                 arrow: arrow.clone(),

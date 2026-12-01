@@ -10,7 +10,7 @@ such as `pure`, is not reported: it finds its instance at the call.
 
 ```flick
 # double : Float -> Float
-# let double x = x * 2
+# let double = (* 2)
 doubled : List Float -> List Float
 let doubled xs = List.map double xs
 ```

@@ -587,7 +587,7 @@ An effect is handled by the arms of a `try` (`FLICK-E016`).
 #   greet : String ->{} String
 #
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hello, \{name}" }
+let greeter = { greet = ("hello, \{_}") }
 
 greeted : Unit ->{} String
 let greeted () = provide Greeter greeter { Greeter.greet "ada" }

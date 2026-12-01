@@ -27,8 +27,8 @@ let main () =
   Platform.stdout_line (show (value { value = 3 }))
   Platform.stdout_line (value { value = "four" })
   let getters = [.name, .address.city, get_city]
-  Platform.stdout_line (show (List.map (fun get -> get alan) getters))
-  let handler = { run = fun n -> n * 10 }
+  Platform.stdout_line (show (List.map (_ alan) getters))
+  let handler = { run = (* 10) }
   Platform.stdout_line (show ((.run handler) 5))
   let boxes = [{ catch = { value = 7 }; orelse = 10 }, { catch = { value = 8 }; orelse = 20 }]
   Platform.stdout_line (show (List.map .catch.value boxes))

@@ -73,16 +73,13 @@ let add_tag =
   Action.exhaust (fun _ -> task {
     let entered = String.trim (Atom.current tag)
     if entered != "" then
-      Atom.update tags (fun ts ->
-        if List.any (fun t -> t == entered) ts then ts else ts ++ [entered]
-      )
+      Atom.update tags (if List.any (== entered) _1 then _1 else _1 ++ [entered])
     Atom.set tag ""
   })
 
 /// Removes a tag of the article.
 remove_tag : Action.Action (String, Ui.ClickSnapshot)
-let remove_tag =
-  Action.exhaust (fun (gone, _) -> task { Atom.update tags (List.filter (fun t -> t != gone)) })
+let remove_tag = Action.exhaust (fun (gone, _) -> task { Atom.update tags (List.filter (!= gone)) })
 
 /// The fields of the editor, as an article's.
 written :

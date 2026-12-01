@@ -63,8 +63,15 @@ impl Lower<'_> {
                 }
             })
             .collect();
-        let mut body = body(self);
+        let body = body(self);
         self.scope.truncate(mark);
+        self.lambda_of(params, body, span)
+    }
+
+    /// The lambda of `params` and `body`, the function at `span`, with the
+    /// owner entries its stages registered.
+    pub(super) fn lambda_of(&mut self, params: Vec<Param>, mut body: Expr, span: Span) -> Expr {
+        let key = (span.start, span.end);
         let entries = (0..params.len()).any(|index| {
             self.entry_owners
                 .contains_key(&StageKey::Arrow { node: key, index })

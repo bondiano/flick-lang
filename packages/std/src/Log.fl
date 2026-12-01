@@ -6,17 +6,22 @@ import Host
 import Layer
 
 service Log =
+  /// Writes a message with the supplied log level.
   write : String -> String ->{} Unit
 
+/// Sends a message to the current log service at info level.
 info : String ->{Log} Unit
 let info message = Log.write "info" message
 
+/// Sends a message to the current log service at warning level.
 warn : String ->{Log} Unit
 let warn message = Log.write "warn" message
 
+/// Sends a message to the current log service at error level.
 error : String ->{Log} Unit
 let error message = Log.write "error" message
 
+/// Sends a message to the current log service at debug level.
 debug : String ->{Log} Unit
 let debug message = Log.write "debug" message
 

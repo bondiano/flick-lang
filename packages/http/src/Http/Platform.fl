@@ -30,6 +30,7 @@ let file_options = {
 
 /// The operations of `HttpPlatform`.
 service HttpPlatform =
+  /// Builds a file response using the platform’s metadata and filesystem.
   file_response :
     FileOptions -> String ->{Async; PlatformError.PlatformError} Http.ServerResponse.ServerResponse
 
@@ -41,6 +42,7 @@ file :
   Http.ServerResponse.ServerResponse
 let file options path = HttpPlatform.file_response options path
 
+/// Provides the Node.js HTTP platform under the supplied service tag.
 node_of : ServiceTag {HttpPlatform} -> Layer none none {HttpPlatform}
 foreign pure node_of from "flick:http/HttpPlatform" "flickNode"
 

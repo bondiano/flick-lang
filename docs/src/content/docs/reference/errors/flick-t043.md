@@ -8,5 +8,5 @@ so the comparison means the same.
 
 ```flick
 empty : Float -> Bool
-let empty n = n == 0
+let empty = (== 0)
 ```

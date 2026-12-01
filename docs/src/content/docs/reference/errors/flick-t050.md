@@ -7,5 +7,5 @@ title: "FLICK-T050"
 
 ```flick
 doubled : List Float -> List Float
-let doubled xs = List.flat_map (fun x -> [x, x]) xs
+let doubled xs = List.flat_map ([_1, _1]) xs
 ```

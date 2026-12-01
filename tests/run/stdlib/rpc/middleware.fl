@@ -17,7 +17,7 @@ let me =
   Rpc.make (Record.label : Record.Label "me")
   |> Rpc.with_success (Codec.json Schema.string)
   |> Rpc.with_errors (Rpc.errors |> Rpc.error_case (Codec.json Unauthorized.schema))
-  |> Rpc.with_middleware (fun call -> ignore call.payload)
+  |> Rpc.with_middleware (ignore _.payload)
   |> Rpc.with_middleware authorized
 
 type alias Handlers r = { me : Unit ->{r; Unauthorized} String }

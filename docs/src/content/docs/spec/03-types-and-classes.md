@@ -1,6 +1,6 @@
 ---
 title: "Types and classes"
-source_hash: 3153cc569663c22e
+source_hash: 581668079c078370
 ---
 
 ## Computations and kinds
@@ -123,7 +123,7 @@ A nested `forall` in a full signature means that the called function may apply o
 
 A simple example: one callback is called at `Float` and at `String` in the same body.
 
-```flick
+```flick keep
 apply_twice :
   (forall a. a -> a) -> (Float, String)
 let apply_twice transform =

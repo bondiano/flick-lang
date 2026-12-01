@@ -24,17 +24,13 @@ let body = codec Body.schema {
 
 conflict : PureCodec Json Conflict
 let conflict =
-  Codec.transform_as
-    Conflict.schema
-    (fun b -> Conflict b.errors)
-    (fun (Conflict p) -> { errors = p })
-    body
+  Codec.transform_as Conflict.schema (Conflict _.errors) (fun (Conflict p) -> { errors = p }) body
 
 unprocessable : PureCodec Json Unprocessable
 let unprocessable =
   Codec.transform_as
     Unprocessable.schema
-    (fun b -> Unprocessable b.errors)
+    (Unprocessable _.errors)
     (fun (Unprocessable p) -> { errors = p })
     body
 

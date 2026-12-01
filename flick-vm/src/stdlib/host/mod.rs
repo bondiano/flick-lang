@@ -18,6 +18,12 @@ mod fs_handle;
 mod fs_ops;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod fs_stat;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_parse;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_route;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod process;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -45,6 +51,8 @@ use super::primitives::IsaacRng;
 pub use error_format::{format_uncaught_cause, format_uncaught_raised};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use fs_handle::FsFileEntry;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+use http::{HttpConnEntry, HttpServerEntry};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use process::ProcessEntry;
 
@@ -88,6 +96,10 @@ pub struct HostServices {
     pub(crate) scoped_temps: BTreeSet<PathBuf>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(crate) processes: BTreeMap<i64, ProcessEntry>,
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub(crate) http_servers: BTreeMap<i64, HttpServerEntry>,
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub(crate) http_conns: BTreeMap<i64, HttpConnEntry>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(crate) monotonic_start: Instant,
     pub(crate) os_rng: Option<IsaacRng>,
@@ -112,6 +124,10 @@ impl HostServices {
             scoped_temps: BTreeSet::new(),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             processes: BTreeMap::new(),
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+            http_servers: BTreeMap::new(),
+            #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+            http_conns: BTreeMap::new(),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             monotonic_start: Instant::now(),
             os_rng: None,
@@ -126,12 +142,23 @@ impl HostServices {
     }
 
     /// Returns the number of currently live native OS handles (open files,
-    /// filesystem file handles, scoped temp paths, and child processes).
+    /// filesystem file handles, scoped temp paths, child processes, and HTTP sockets).
     #[must_use]
     pub fn live_handle_count(&self) -> usize {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         {
-            self.files.len() + self.fs_files.len() + self.scoped_temps.len() + self.processes.len()
+            let base = self.files.len()
+                + self.fs_files.len()
+                + self.scoped_temps.len()
+                + self.processes.len();
+            #[cfg(feature = "http")]
+            {
+                base + self.http_servers.len() + self.http_conns.len()
+            }
+            #[cfg(not(feature = "http"))]
+            {
+                base
+            }
         }
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
         {
@@ -145,6 +172,14 @@ impl Drop for HostServices {
     fn drop(&mut self) {
         self.files.clear();
         self.fs_files.clear();
+        #[cfg(feature = "http")]
+        {
+            for conn in self.http_conns.values() {
+                conn.shutdown();
+            }
+            self.http_conns.clear();
+            self.http_servers.clear();
+        }
         for proc in self.processes.values_mut() {
             proc.force_terminate();
         }
@@ -279,6 +314,19 @@ pub(crate) fn run_service_with_hooks(
         | H::FsUtimes
         | H::FsWriteFile
         | H::FsWriteFileString => fs::run(heap, op, args, hooks),
+
+        H::HttpBind | H::HttpClose | H::HttpAccept | H::HttpRespond | H::HttpRouteMatch => {
+            #[cfg(feature = "http")]
+            {
+                http::run(heap, op, args, hooks)
+            }
+            #[cfg(not(feature = "http"))]
+            {
+                Err(Error::UnsupportedOperation(
+                    "HTTP server support requires building flick-vm with the `http` feature",
+                ))
+            }
+        }
     }
 }
 

@@ -33,7 +33,7 @@ let main () =
   let grace = user "Grace" "Arlington" 3
   Platform.stdout_line (fetch "piped" ada |> .address.city)
   Platform.stdout_line (.address.city (fetch "applied" alan))
-  Platform.stdout_line ((fun u -> u.name) (fetch "explicit" grace))
+  Platform.stdout_line (.name (fetch "explicit" grace))
   Platform.stdout_line (city (fetch "named" ada))
   let zip = .address.zip
   Platform.stdout_line (show (zip (fetch "local" alan) + zip grace))
@@ -42,11 +42,11 @@ let main () =
   Platform.stdout_line (show (List.map city [grace, alan, ada]))
   Platform.stdout_line (show (List.map zip users))
   Platform.stdout_line (show (everyone users |> List.map .name))
-  Platform.stdout_line (show (List.map (fun u -> u.address.zip) (everyone [grace, ada])))
+  Platform.stdout_line (show (List.map .address.zip (everyone [grace, ada])))
   Platform.stdout_line (show (List.map .name [for u <- users if zip u > 1 yield u]))
   let names = fun () -> List.map .name users
   let read = fun u -> zip u * 10
-  let with_suffix = fun suffix -> List.map (fun u -> u.name ++ suffix) users
+  let with_suffix = fun suffix -> List.map (_.name ++ suffix) users
   Platform.stdout_line (show (names ()))
   Platform.stdout_line (show (List.map read users))
   Platform.stdout_line (show (with_suffix "!"))
