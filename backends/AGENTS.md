@@ -5,14 +5,6 @@ the [`flick:backend`](../flick-backend/AGENTS.md) world: `js` (JavaScript
 and TypeScript, see its [README](js/README.md)) and `go` (one Go module per
 entry, with `runtime-go` embedded). They read portable `flick_ir` and the
 host's projections, never `flick-core`.
-`lua` is a preview component of the same world, not official: it pins the
-host profiles of `lua/profiles/` and checks programs against them. Its
-emitter, `lua/src/emit/`, lowers the pure core of the IR to structured Lua
-and checks the dialect's VM limits; `generate` writes a chunk per reached
-module after the Lua kernel's chunks (`lua/kernel/*.lua`), `chunks.txt` in
-the order they load, and on LÖVE a `main.lua` that loads them.
-`lua/kernel.txt` says which `flick:` bindings the kernel implements. See
-[Lua host profiles](../docs/backends/lua-profiles.md).
 
 ## Layout
 
@@ -45,13 +37,5 @@ the order they load, and on LÖVE a `main.lua` that loads them.
 - `cargo test -p flick-core --lib codegen::` and the JS README's
   standalone checks.
 - `just check-component js` or `go`, then `just wasm-backends`.
-- Lua: `cargo test -p flick-backend-lua`, `just lua-probes` and
-  `just lua-run` (both in `nix develop`: the probes, then the fixtures of
-  `lua/fixtures/` built through the committed component and run on the
-  pinned hosts), `just kernel-lua` (`tests/kernel` with `flick test
-  --target lua`, each report the same as JS's), `just check-component lua`,
-  and the `lua_profiles` tests of `just wasm-backends`. A change to the
-  emitter or the kernel needs `just update-component lua` before those see
-  it.
 - The "IR, lowering or optimization" row of the
   [validation matrix](../docs/agents/validation.md).

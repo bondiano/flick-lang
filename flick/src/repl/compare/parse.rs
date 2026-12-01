@@ -11,7 +11,7 @@ pub struct CompareArgs {
     pub expr: String,
 }
 
-const USAGE: &str = "usage: :compare [--backends vm,js,go,lua] [--pure] <expr>";
+const USAGE: &str = "usage: :compare [--backends vm,js,go] [--pure] <expr>";
 
 /// Parses arguments following `:compare`.
 pub fn parse_compare_args(input: &str) -> Result<CompareArgs, String> {

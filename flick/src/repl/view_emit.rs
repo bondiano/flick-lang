@@ -1,4 +1,4 @@
-//! Code-view emission for `:ir`, `:bc`, `:js`, `:go`, and `:lua`.
+//! Code-view emission for `:ir`, `:bc`, `:js`, and `:go`.
 
 use flick_core::build;
 use flick_core::ir;
@@ -19,7 +19,9 @@ use flick_core::build::Extras;
 #[cfg(feature = "wasm-backends")]
 use flick_core::diagnostics::Severity;
 #[cfg(feature = "wasm-backends")]
-use flick_core::project::Compilation;
+use flick_core::project::{self, Compilation};
+#[cfg(feature = "wasm-backends")]
+use flick_core::source::SourceMap;
 
 #[cfg(feature = "vm")]
 use flick_core::ir::memory::Name as MemoryName;
@@ -56,7 +58,6 @@ pub(super) fn emit(
         CodeViewKind::Bytecode => emit_bytecode(session, expr, options, release, color),
         CodeViewKind::Js => emit_backend(session, "js", expr, release, color),
         CodeViewKind::Go => emit_backend(session, "go", expr, release, color),
-        CodeViewKind::Lua => emit_backend(session, "lua", expr, release, color),
     }
 }
 
@@ -175,7 +176,11 @@ fn emit_backend(
     color: bool,
 ) -> Result<String, String> {
     let host = FsHost::new();
-    let (backend, choice) = Selected::load_view_target(&host, None, short)
+    let mut disc_sources = SourceMap::default();
+    let found = project::discover(&host, &mut disc_sources, &host.cwd, None)
+        .ok()
+        .flatten();
+    let (backend, choice) = Selected::load_view_target(&host, found.as_ref(), short)
         .map_err(|d| render_diagnostics(session.sources(), &[d], color))?;
     let descriptor = backend.descriptor();
     let resolved = match &descriptor {

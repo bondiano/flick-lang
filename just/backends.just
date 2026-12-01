@@ -11,52 +11,6 @@ js-component: (backend-component "js")
 
 go-component: (backend-component "go")
 
-lua-component: (backend-component "lua")
-
-# The Lua profile probes on the pinned hosts `nix develop` puts on PATH (or
-# LUA51, LUAC, LUAJIT, LOVE): Lua 5.1.5, LuaJIT 2.1 with the JIT on and
-# off, and LÖVE 11.5 headless; then the API snapshots of those hosts and
-# the generated WoW addons, which no host here runs.
-lua-probes:
-    node backends/lua/probes/run.mjs
-
-# The Lua fixtures, built through the committed component with the e2e
-# compiler and run on the same pinned hosts; an error is checked at the
-# Flick line its chunk's source map gives.
-lua-run: e2e-compiler
-    node backends/lua/fixtures/run.mjs {{flick}}
-
-# LÖVE 11.5 host package, deterministic .love export, playable acceptance game
-# (directory + .love, JIT-on and JIT-off), source-mapped init/update/draw errors,
-# and compile-time Contact non-escape checks.
-lua-love: e2e-compiler
-    node backends/lua/fixtures/love_acceptance.mjs {{flick}}
-
-# The kernel's conformance suite on Lua: the modules tests/kernel/lua.txt
-# lists, with `flick test --target lua` on Lua 5.1.5 and LuaJIT with the JIT
-# on and off, each report the same as on JS; and the globals the kernel
-# chunks read, which every profile must define.
-kernel-lua: e2e-compiler
-    pnpm -C runtime build
-    node backends/lua/fixtures/kernel.mjs {{flick}}
-
-# Live Lua REPL conformance tests on both Lua 5.1.5 and LuaJIT 2.1.
-lua-repl:
-    cargo clippy -p flick --features lua-repl-tests --all-targets -- -D warnings
-    cargo test -p flick --profile e2e --features lua-repl-tests --bin flick lua_conformance_tests -- --ignored
-
-# Independent Lua semantic conformance suite (debug & release, dynamic inputs,
-# negative/declined cases) on Lua 5.1.5, LuaJIT (JIT on/off), LÖVE 11.5, and WoW luac/sim.
-lua-conformance: e2e-compiler
-    node --test backends/lua/conformance/lib.test.mjs
-    node backends/lua/conformance/run.mjs {{flick}}
-
-# Reproducible WoW/LÖVE Lua performance benchmark harness (Flick debug, Flick release,
-# handwritten Lua; JIT on/off, cold/warm, allocation counters, LÖVE stats, ratcheted budgets).
-lua-bench *args="": e2e-compiler
-    node --test tools/perf/lua/stats.test.mjs
-    node tools/perf/lua/run.mjs {{flick}} {{args}}
-
 # Update the component `name` distributed with every compiler binary;
 # CI only checks that a rebuild reproduces it.
 update-component name: (backend-component name)
@@ -78,7 +32,6 @@ wasm-backends: backend-fixtures
     cargo clippy -p flick-test-backend --features guest --target wasm32-wasip2 -- -D warnings
     just check-component js
     just check-component go
-    just check-component lua
     cargo clippy -p flick-backend --features host --all-targets -- -D warnings
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings

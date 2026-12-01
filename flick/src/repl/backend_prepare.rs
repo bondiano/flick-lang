@@ -15,9 +15,8 @@ use crate::backends::options;
 use crate::toolchain;
 
 /// Builds a typechecking [`Session`] configured with the backend descriptor's
-/// tags, axes, and session environment (e.g. `lua/repl` with `lua` + dialect
-/// tags active while keeping host tags like `wow-retail` / `love` in vocabulary
-/// so `#663` `@when` checks reject host-only uses cleanly).
+/// tags, axes, and session environment so `@when` checks reject inactive
+/// host-only uses cleanly.
 pub(super) fn session_for_backend(
     descriptor: &Descriptor,
     environment: Environment,

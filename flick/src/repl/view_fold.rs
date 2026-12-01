@@ -1,5 +1,5 @@
 //! Folds session/runtime prelude imports behind `… N lines of session code`
-//! for REPL code views (`:js`, `:go`, `:lua`).
+//! for REPL code views (`:js`, `:go`).
 
 use super::view::{CodeViewKind, ViewScope};
 
@@ -13,7 +13,6 @@ pub(super) fn fold(kind: CodeViewKind, raw: &str, scope: ViewScope) -> String {
     match kind {
         CodeViewKind::Js => fold_js(trimmed),
         CodeViewKind::Go => fold_go(trimmed),
-        CodeViewKind::Lua => fold_lua(trimmed),
         // `:ir` and `:bc` fold session modules/functions at emission time.
         CodeViewKind::Ir | CodeViewKind::Bytecode => trimmed.to_owned(),
     }
@@ -76,36 +75,6 @@ fn fold_go(text: &str) -> String {
         }
     }
     assemble_folded(&lines, start, lines.len())
-}
-
-fn fold_lua(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut start = 0;
-    while start < lines.len() {
-        let t = lines[start].trim();
-        if t.is_empty()
-            || t.starts_with("--")
-            || t == "local _, ns = ..."
-            || t.starts_with("local K = ")
-            || t == "local M = {}"
-            || (t.starts_with("ns[") && t.ends_with("= M"))
-            || (t.starts_with("local ") && t.contains(" = ns["))
-        {
-            start += 1;
-        } else {
-            break;
-        }
-    }
-    let mut end = lines.len();
-    while end > start {
-        let t = lines[end - 1].trim();
-        if t.is_empty() || t == "return M" {
-            end -= 1;
-        } else {
-            break;
-        }
-    }
-    assemble_folded(&lines, start, end)
 }
 
 fn assemble_folded(lines: &[&str], start: usize, end: usize) -> String {

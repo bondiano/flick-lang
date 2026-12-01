@@ -120,7 +120,7 @@ where
         ":set" => dispatch_set_command(engine, rest, state, stdout, stderr),
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc"
         | ":search" => dispatch_inspect_command(engine, cmd, rest, state, stdout, stderr),
-        ":js" | ":go" | ":lua" | ":ir" | ":bc" => {
+        ":js" | ":go" | ":ir" | ":bc" => {
             dispatch_view_command(engine, cmd, rest, state, stdout, stderr)
         }
         ":fix" => dispatch_fix_command(

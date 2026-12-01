@@ -89,7 +89,7 @@ constructor identity; empty-binding leaves are merged by arm identity.
 Mixed tests and wildcard columns retain the general algorithm. The JS
 emitter's existing 16-arm cutoff is unchanged.
 
-The JS, Go and Lua `backends/*/package/` components and their content pins are
+The JS and Go `backends/*/package/` components and their content pins are
 rebuilt so the CLI uses the same algorithm as the native compiler tests.
 
 These changes preserve first-match priority, guard evaluation, pattern

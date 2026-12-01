@@ -179,18 +179,28 @@ impl Selected {
         }
     }
 
-    /// Loads a code-view target (`"js"`, `"go"`, or `"lua"`) without requiring a
-    /// project manifest (`flick.toml`).
+    /// Loads a code-view target (`"js"` or `"go"`), preferring a
+    /// matching `[build.backend]` pin in `project` when present.
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn load_view_target(
         host: &FsHost,
         project: Option<&Project>,
         short: &str,
     ) -> Result<(Self, options::TargetChoice), Diagnostic> {
+        if let Some(proj) = project
+            && let Some(pkg) = &proj.config.build.backend
+            && options::short_name(&pkg.id) == short
+        {
+            let loaded = component::Package::load(proj, pkg)?;
+            let choice = options::TargetChoice::Pinned {
+                short: short.to_owned(),
+                package: pkg.clone(),
+            };
+            return Ok((Self::Component(Arc::new(loaded)), choice));
+        }
         let (id, short_static) = match short {
             "js" => (official::JS, "js"),
             "go" => (official::GO, "go"),
-            "lua" => (official::CHECKOUT_LUA, "lua"),
             other => {
                 return Err(failure(format!("unknown code-view target `{other}`")));
             }
@@ -230,14 +240,6 @@ impl Selected {
             }
         };
         Ok((Arc::new(package), choice))
-    }
-
-    /// Loads the checkout's `flick/lua` component directly for REPL sessions
-    /// started outside a project.
-    #[cfg(feature = "wasm-backends")]
-    pub(crate) fn load_checkout_lua(host: &FsHost) -> Result<Self, Diagnostic> {
-        official::load_local(official::CHECKOUT_LUA, &host.cwd, None, None)
-            .map(|p| Self::Component(Arc::new(p)))
     }
 
     #[cfg(feature = "wasm-backends")]

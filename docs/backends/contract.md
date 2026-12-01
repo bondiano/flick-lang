@@ -20,8 +20,7 @@ list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
 component by default. The official
 JS and Go emitters live in `backends/js` and `backends/go`, independently of
-`flick-core`, and `backends/lua` implements the same world as a preview
-component. The contract probes exercise both `PerModule` and `WholeProgram`
+`flick-core`, and external backends implement the same world out of tree. The contract probes exercise both `PerModule` and `WholeProgram`
 modes with IR and plain data without `Compilation` or `Settings`. The
 distributed components are checked against their Rust/WIT sources; real
 release-binary tests require component selection for build/run/test. The native
@@ -246,8 +245,7 @@ modules (without built-in bodies) and its entries. They do so for a project
 with foreign items, and for every project when the descriptor declares the
 capability `flick.check-target` at version `0.1.0` (`CHECK_TARGET_CAPABILITY`
 of `flick-backend`), read from the store's descriptor cache by digest. The
-official components check in-process instead. `flick/lua` declares it: see
-[Lua host profiles](lua-profiles.md).
+official components check in-process instead.
 
 ## Output boundary
 
@@ -577,10 +575,7 @@ runner on `@flick-lang/runtime/rt/repl_session` that dynamically imports
 incremental ES module phrase chunks (`Repl/P<n>_c<seq>.js` with V3 source maps
 pointing to `<repl:N>`), runs `let!` bindings once into live ESM bindings,
 handles `:handle` and `:provide`, and relays `interrupt` to the active `rt`
-fiber so `Scope` finalizers execute cleanly. The preview `flick/lua` component
-implements `SessionCapability::Live` in a persistent Lua 5.1 (`lua51`) or LuaJIT
-2.1 (`luajit`) process with incremental chunks, persistent session tables,
-`<repl:N>` source maps, and host-environment refusals for WoW/LÖVE bindings.
+fiber so `Scope` finalizers execute cleanly.
 The official `flick/go` component implements `SessionCapability::Replay`,
 rebuilding the session Go program incrementally with `GOCACHE` and per-phrase
 generation caching, embedding serializable `let!` values as Go literals so

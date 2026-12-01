@@ -216,7 +216,7 @@ fn completes_repl_commands_and_typed_arguments() {
     let cmds = session.complete_pending(":", 1, false);
     for expected in [
         ":t", ":k", ":i", ":browse", ":doc", ":search", ":load", ":set", ":backend", ":compare",
-        ":js", ":go", ":lua", ":ir", ":bc", ":fix", ":fix!", ":handle", ":provide", ":bg", ":jobs",
+        ":js", ":go", ":ir", ":bc", ":fix", ":fix!", ":handle", ":provide", ":bg", ":jobs",
         ":kill", ":output", ":paste", ":help", ":quit",
     ] {
         assert!(
@@ -262,7 +262,7 @@ fn completes_repl_commands_and_typed_arguments() {
 
     // `:backend` completes backend names.
     let backends = session.complete_pending(":backend ", 9, false);
-    for b in ["vm", "js", "go", "lua"] {
+    for b in ["vm", "js", "go"] {
         assert!(
             backends.iter().any(|c| c.label == b),
             "missing backend `{b}`: {backends:?}"

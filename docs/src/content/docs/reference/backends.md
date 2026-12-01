@@ -15,7 +15,7 @@ Without an explicit component pin, Flick selects an official backend from `[buil
 | `flick/js` | `js` (default) | `js/node` | Official JavaScript and TypeScript backend; also supports `js/browser`, `js/bun` and `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Official Go backend; emits a Go module per entry/test suite and runs `go build` under `[tools] "flick/go" = ["go"]`. |
 | `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust VM (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
-| `flick/lua` | `lua` | — | Preview component (not in the official release index); select with `[build.backend]` and an explicit environment (`lua/love`, `lua/wow-retail` or `lua/wow-forever`). |
+| `flick/lua` | `lua` | — | Dedicated repository [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); select with `[build.backend]` (or `FLICK_BACKENDS_PATH`) and an explicit environment (`lua/love`, `lua/wow-retail`, `lua/wow-forever`, or a custom `[host]` package). |
 
 `[build] environment` selects a `<backend>/<host>` pair such as `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"`, or a host contributed by a `[host]` library package:
 
@@ -151,7 +151,7 @@ world backend {
 
   An ungranted tool fails with `FLICK-P051` before any step executes. The host hashes the tool executable on `PATH`, rechecks its digest before every step, runs each step in a fresh isolated directory beside the output with a cleared environment, and reads back only declared regular-file outputs (`FLICK-P050`).
 - **Launch pins:** `BuildResult.launches` names runnable and test artifacts by artifact ID, optionally paired with a pinned `launch.runtime` (such as `node`) or `none` for a directly executable native binary. Launch runtimes declared in `descriptor.launch-runtimes` do not need a `[tools]` entry, but their executable version, SHA-256 digest and runtime dependency pins are rechecked before every launch.
-- **Optional REPL sessions (`flick:backend/session@0.1.0`):** a component may additionally export `world repl-session` (`capability`, `open`, `emit-phrase`) while keeping package version `0.1.0`. The host probes this export dynamically, verifies `emit-phrase` determinism, and drives the returned launcher over a versioned length-prefixed CBOR stdio protocol (`hello`/`ready`, `load`/`loaded`, `eval`/`result`, `interrupt`/`interrupted`, `ping`/`pong`, `shutdown`). The official `flick/js` component implements `session-capability.live` in a persistent Node.js (`--enable-source-maps`) process on Flick's `rt` runtime (`@flick-lang/runtime/rt/repl_session`), the preview `flick/lua` component implements `session-capability.live` in a persistent Lua 5.1 (`lua51`) or LuaJIT 2.1 (`luajit`) process with incremental chunks, persistent session tables, `<repl:N>` source maps, and host-environment refusals for WoW/LÖVE bindings, and the official `flick/go` component implements `session-capability.replay`, rebuilding the session Go program incrementally with `GOCACHE` and per-phrase generation caching, embedding serializable `let!` values as Go literals so earlier effects do not re-run silently, noticing or refusing non-data `let!` replays under `:set replay-effects <warn|refuse>`, reporting separate build and run timings, and wrapping Go toolchain failures in a single `FLICK-P012` diagnostic. In `flick repl`, `:compare [--backends vm,js,go,lua] [--pure] <expr>` evaluates an expression across `vm` and every selected or available `live`/`replay` backend (literalizing plain-data `let!` bindings, refusing non-data `let!` dependencies, highlighting numeric-policy differences, and exiting non-zero in `--eval` mode on disagreement). Components without this export report `session-capability.none` and are rejected cleanly by `:backend <name>` in `flick repl` while `flick build` continues unchanged.
+- **Optional REPL sessions (`flick:backend/session@0.1.0`):** a component may additionally export `world repl-session` (`capability`, `open`, `emit-phrase`) while keeping package version `0.1.0`. The host probes this export dynamically, verifies `emit-phrase` determinism, and drives the returned launcher over a versioned length-prefixed CBOR stdio protocol (`hello`/`ready`, `load`/`loaded`, `eval`/`result`, `interrupt`/`interrupted`, `ping`/`pong`, `shutdown`). The official `flick/js` component implements `session-capability.live` in a persistent Node.js (`--enable-source-maps`) process on Flick's `rt` runtime (`@flick-lang/runtime/rt/repl_session`), the `flick/lua` component implements `session-capability.live` in a persistent Lua 5.1 (`lua51`) or LuaJIT 2.1 (`luajit`) process with incremental chunks, persistent session tables, `<repl:N>` source maps, and host-environment refusals for WoW/LÖVE bindings, and the official `flick/go` component implements `session-capability.replay`, rebuilding the session Go program incrementally with `GOCACHE` and per-phrase generation caching, embedding serializable `let!` values as Go literals so earlier effects do not re-run silently, noticing or refusing non-data `let!` replays under `:set replay-effects <warn|refuse>`, reporting separate build and run timings, and wrapping Go toolchain failures in a single `FLICK-P012` diagnostic. In `flick repl`, `:compare [--backends vm,js,go,lua] [--pure] <expr>` evaluates an expression across `vm` and every selected or available `live`/`replay` backend (literalizing plain-data `let!` bindings, refusing non-data `let!` dependencies, highlighting numeric-policy differences, and exiting non-zero in `--eval` mode on disagreement). Components without this export report `session-capability.none` and are rejected cleanly by `:backend <name>` in `flick repl` while `flick build` continues unchanged.
 
 ## Support and version matrix
 
@@ -168,22 +168,216 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | - | - | - | - | - |
 | `flick/js@0.2.0` | Official JS/TS component | CLI Wasmtime host (default) & isolated browser worker (`backend.worker.ts`) | `whole-program` (`per-module` for `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
 | `flick/go@0.2.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
-| `flick/lua@0.1.0` | Preview component | Explicit `[build.backend]` pin | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever` |
+| `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
 | Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
 | `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features`) | Executes verified `.fvm` images | Browser & Node.js hosts with JS callbacks |
 
-## Lua preview backend (`flick/lua@0.1.0`)
+## Lua backend repository (`bondiano/flick-lua`)
 
-`flick/lua@0.1.0` targets portable Lua 5.1 (`lua51`) and LuaJIT 2.1 (`luajit`) across `lua/love`, `lua/wow-retail`, and `lua/wow-forever` using a portable Lua 5.1 primitive and runtime kernel (`_flick/lua-kernel/*.lua`):
+Because Lua targets are tightly coupled to specific host runtimes, sandboxes, C/FFI APIs, and packaging conventions — such as **World of Warcraft**, **LÖVE 2D**, **OpenResty / Nginx (`ngx_lua`)**, **Roblox / Luau**, and embedded game engines — the `flick/lua` WebAssembly backend component and its reviewed host packages are developed in the open repository [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua):
 
 - **Value ABI (`flick.lua-ffi@0.1.0`):** `Unit` is `true` (never `nil`), `Option`/`Result` are nil-safe tagged values, multi-return tuples and `returns <multi|nil_err|ok_err>` preserve arity and trailing `nil`/`false` via `select("#", ...)`, `this` and `variadic` model Lua colon methods and varargs, nominal handles preserve foreign table/userdata identity and metatables without copying, callbacks use weak-cached adapters (`K.wrap_cb`), `@export "name"` registers host-callable uncurried wrappers on `ns.exports.<name>`, and structural records/ADTs are refused at foreign boundaries (`FLICK-F013`/`FLICK-P012`) unless converted through explicit codecs.
 - **Runtime and proved-synchronous optimization:** Cold tasks (`task`/`await`), services and `Layer` memoization, LIFO lexical `scope` finalizers, `Ref`, `Cause`/`Exit`/`Effect` primitives, R9 shared `lazy` cells, `foreign` sync calls with `catch`, and `tail`/`abort`/`control` effect handlers run on portable Lua 5.1. Transitive `SyncAnalysis` lowers proved-synchronous handlers to `K.rt_handle_sync` with pooled context frames and zero coroutine allocations, while `control` handlers use one-shot coroutines with discontinue unwinding and `K.sched.step(dt, budget)` drives cooperative fibers from host frame/timer callbacks without yielding across forbidden C/host boundaries. Unsupported suspending bindings and `ForeignMode::Async` are diagnosed explicitly with `FLICK-P012`.
-- **Standard library coverage (`Seq`, `List`, `HashMap`, `HashSet`):** The portable Lua kernel implements all 33 `Seq` bindings (`backends/lua/kernel/lists.lua`) and the full `List`/`flick:Array`/`flick:Iterable` kernel (`backends/lua/kernel/arrays.lua`), while `Instances` and lazy `HashMap`/`HashSet` `from_seq`/`to_seq`/`to_seq_held` functions execute portable Flick bodies on Lua with byte-identical `@native ... when js || go || vm` behavior on JS, Go, and VM. Differential suites (`Language.Lists`, `Language.Seqs`, and the expanded `tests/language/lua.txt` corpus) are verified in `just kernel-lua` across `debug` and `release` on Lua 5.1.5 and LuaJIT 2.1 (JIT on and `-joff`).
-- **Release optimization, escape scalarization, and Lua VM cost model:** In `--profile release`, `flick/lua` wires Flick's shared portable optimizer with Lua-audited `ReviewedPrimitives`, direct uncurried workers (`__w`), static direct instance methods (`__dm_*`), `@lang` `List.map`/`List.filter` strict loop projections with metamethod-barrier-preserving fusion, and flat self-tail loops. Explicit 12-reason span-carrying escape analysis (`EscapeReason`) scalarizes proved non-escaping records, tuples, single-constructor ADTs, and nil-safe `Option` values (preserving `Some None` and trailing `nil`) into plain Lua locals and private multi-return workers (`__mr`) and hoists pure loop-invariant closures while keeping canonical ABI representations across generic, foreign, secret, opaque-metatable, GADT, callback, reentrant, and local-pressure boundaries. The Lua VM cost model (`ProfileBudget`, `CostEngine`) gates scalarization/inlining via per-function local/register headroom (`local-pressure-cap` backoff), rescues deep expressions and >200 sequential locals via expression flattening, lexical-liveness local-slot reuse (preserving distinct closure upvalues), guarded outlining (respecting caller-sensitive, finalizer, and captured-mutable guards), and multi-chunk module partitioning, records structured optimization explanations, and caches per-module IR/emission passes under a SHA-256 key invalidating on host API snapshot, resolved dictionary/instance evidence, reached imported bodies, and numeric policy.
-- **WoW host package (`packages/wow`), performance patterns, and addon packaging:** On `lua/wow-retail` (interface `120105`, build `12.1.5.70961`) and `lua/wow-forever` (interface `16001`, build `1.60.1.71037`), `flick/lua` emits `<AddonName>.toc` (exact interface version, `SavedVariables`, `.xml` assets, and deterministic load order), addon namespace (`local addonName, ns = ...`), synchronous `@export` wrappers, and `_flick/sourcemap.lua` for source-mapped error reporting without `require`, `loadfile`, `io`, or `debug.getinfo`. The versioned `packages/wow` library (`0.1.0`, provenance in `packages/wow/api-snapshot.json`) provides flavor-gated bindings (`@when`), scoped reentrancy-safe `Wow.Events` (including explicit unit-filtered `subscribe_unit_scoped`), `Wow.Timer` (including bounded and coalescing timers), `Wow.Batch` (frame-scheduled dirty-bit and latest-per-frame coalescing), `Wow.Pool` (opt-in reentrancy-safe UI and scratch pools), `Wow.Perf` (accessible-only change guards that forward `@lua "secret"` values untouched without ever tuning global WoW GC), `Wow.Slash`, combat-lockdown and Midnight secret-value guards (`Wow.Security`), plain-data versioned `Wow.SavedVars` migrations (rejecting private `_tag` layouts, closures, userdata, and secret values), and refuses Blizzard restricted-environment snippet APIs (`SecureHandlerExecute`, `RegisterStateDriver`, etc.) with `FLICK-P012`. Verification on Linux CI uses `luac -p` and stripped PUC-Rio Lua 5.1.5 simulators (`examples/wow-status-addon/verify.mjs`, `wow_sim.lua`, and `wow_perf_sim.lua`); no live Blizzard WoW client executes in CI, so simulator runs are not advertised as live-client compatibility.
-- **LÖVE 11.5 host package & deterministic `.love` export:** `packages/love` binds LÖVE 11.5 graphics, image, input, audio, filesystem, timer, window, event, and physics (`Contact (s : Region)` scoped callback borrows that cannot escape into storage or closures) with `Owned`/`Shared` resource pools, synchronous `love.draw`, `love.quit` boolean veto preserving root scope and resources until exit is accepted, explicit missing-graphics/capability diagnostics, and VLQ `.lua.map` runtime error mapping. Setting `[target.lua] format = "love"` (with `assets`, optional `conf`, `title`/`identity`/`width`/`height`/`resizable`/`headless`, and `archive`) emits `main.lua`, early-initialization `conf.lua`, case-correct assets, source maps, and a byte-identical deterministic `.love` ZIP archive (`main.lua` at root, sorted entries, fixed timestamps). Setting `format = "love"` or LÖVE bundle options on non-LÖVE profiles fails with `FLICK-P012`.
-- **Semantic conformance and reproducible performance gates:** `just lua-conformance` runs independent expected-value/trace fixtures (dynamic-input controls, negative runtime errors/defects, and compile-time `FLICK-P012`/`FLICK-F013` declined cases) across `debug` and `release` on Lua 5.1.5, LuaJIT 2.1 (JIT on and `-joff`), headless LÖVE 11.5, and WoW `luac -p`/simulator, rejecting equally wrong outputs. `just lua-bench` benchmarks Flick `debug`, Flick `release`, and equivalent handwritten Lua with verified equal-work checksums, separated GC-stopped allocation traffic vs retained heap, normal-GC latency percentiles/IQR, separate profiler overhead, zero-temporary-allocation kernel counters, zero-churn `love.graphics.getStats(reused)` (CPU submission only, never mislabeled as GPU duration), capability-guarded `C_AddOnProfiler.MeasureCall`, and ratcheted budgets in `tools/perf/lua/budgets.json` enforced by `node tools/perf/ratchet.mjs`. Missing live WoW client and windowed GPU LÖVE runs remain visibly flagged as production-claim blockers.
+- **Standard library coverage (`List`, `Seq`, `HashMap`, `HashSet`):** All `List.{Core,Slice,Search,Transform}` functions, `Instances`, and lazy `HashMap`/`HashSet` `from_seq`/`to_seq`/`to_seq_held` functions execute portable Flick bodies on Lua while preserving `@native ... when js || go || vm` fast paths on JS, Go, and VM, backed by the 12-chunk portable Lua 5.1 primitive kernel (`_flick/lua-kernel/*.lua`) across `debug` and `release` on Lua 5.1.5 and LuaJIT 2.1 (JIT on and `-joff`).
+- **Release optimization, escape scalarization, and Lua VM cost model:** In `--profile release`, `flick/lua` wires Flick's shared portable optimizer with Lua-audited `ReviewedPrimitives`, direct uncurried workers (`__w`), static direct instance methods (`__dm_*`), `@lang` `List.map`/`List.filter` strict loop projections with metamethod-barrier-preserving fusion, flat self-tail loops, 12-reason span-carrying escape scalarization (`__mr`), and Lua VM register/local budget protection (`ProfileBudget`, `CostEngine`) with expression flattening, lexical-liveness slot reuse, guarded outlining, and multi-chunk partitioning.
+- **World of Warcraft host package (`packages/wow`):** On `lua/wow-retail` (interface `120105`) and `lua/wow-forever` (interface `16001`), `flick/lua` emits `<AddonName>.toc`, `SavedVariables`, `.xml` assets, addon namespace chunks (`local addonName, ns = ...`), synchronous `@export` wrappers, and `_flick/sourcemap.lua`. `packages/wow` provides flavor-gated bindings (`Wow.Events`, `Wow.Timer`, `Wow.Batch`, `Wow.Pool`, `Wow.Perf`, `Wow.Slash`, `Wow.Security`, `Wow.SavedVars`) and compile-time Blizzard Midnight `@lua "secret"` taint checks.
+- **LÖVE 11.5 host package (`packages/love`) & `.love` export:** Binds graphics, image, input, audio, filesystem, timer, window, event, and Box2D physics (`Contact (s : Region)` non-escaping borrows), `Owned`/`Shared` LIFO `Pool`s, `Love.Cache` (`ResourceCache` with alias-safe invalidation + opt-in `FrameGuard` hot-callback diagnostics), `Love.Buffer` (`DenseBuffer` AoS and zero-per-entity-allocation `Soa2D` SoA), opt-in `@when "lua && love && ffi"` `Love.FfiBuffer` (`PackedSoa2D` over `love.data.newByteData` + `:getFFIPointer()`), `Love.Batch` (`QuadAtlas`, persistent `SpriteBatchBuffer`/`MeshBuffer` dirty invalidation, default order-preserving passes, and opt-in layer/atlas coalescing), and deterministic `.love` archive generation (`format = "love"`).
+
+### Installing and pinning `flick/lua`
+
+Download `component.wasm` and `backend.json` from [`bondiano/flick-lua` releases](https://github.com/bondiano/flick-lua/releases) and pin `[build.backend]` in `flick.toml`:
+
+```sh
+mkdir -p backends
+curl -fsSL https://github.com/bondiano/flick-lua/releases/download/v0.1.0/component.wasm \
+  -o backends/lua-component.wasm
+curl -fsSL https://github.com/bondiano/flick-lua/releases/download/v0.1.0/backend.json
+```
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+
+[tools]
+"flick/lua" = ["luajit", "lua"]
+
+[build]
+environment = "lua/love"
+
+[build.backend]
+id = "flick/lua"
+version = "0.1.0"
+sha256 = "df5f328a67f0a5198f6f6ae007c0aaeeda218cfc7b5d60e6990f9228d5ec8087"
+component = "backends/lua-component.wasm"
+
+[target.lua]
+dialect = "luajit"
+```
+
+When developing against a local clone of `bondiano/flick-lua`, set `FLICK_BACKENDS_PATH=/path/to/flick-lua/backends` to let `--target lua` and `flick repl --target lua` resolve `backends/lua/package/component.wasm` directly.
+
+### Example: LÖVE 2D game (`packages/love`)
+
+Pull `love` from `bondiano/flick-lua` via `git` + `subdir` and enable deterministic `.love` packaging:
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "Game.Main"
+
+[dependencies]
+love = { git = "https://github.com/bondiano/flick-lua", tag = "v0.1.0", subdir = "packages/love" }
+
+[tools]
+"flick/lua" = ["luajit"]
+
+[build]
+environment = "lua/love"
+
+[build.backend]
+id = "flick/lua"
+version = "0.1.0"
+sha256 = "df5f328a67f0a5198f6f6ae007c0aaeeda218cfc7b5d60e6990f9228d5ec8087"
+component = "backends/lua-component.wasm"
+
+[target.lua]
+dialect = "luajit"
+format = "love"
+archive = "space-swarm.love"
+identity = "space_swarm"
+title = "Space Swarm"
+width = "800"
+height = "600"
+assets = ["assets"]
+```
+
+```flick
+module Game.Sim exposing (ArenaBounds, arena, init_swarm, tick_swarm)
+
+import Love.Buffer as Buffer exposing (BufferError, Soa2D)
+
+type alias ArenaBounds = { min_x : Float; max_x : Float; min_y : Float; max_y : Float }
+
+arena : ArenaBounds
+let arena = { min_x = 0.0; max_x = 800.0; min_y = 0.0; max_y = 600.0 }
+
+init_swarm : Unit ->{} Result BufferError Soa2D
+let init_swarm () =
+  match Buffer.new_soa2d 512 with
+  | Err e -> Err e
+  | Ok soa ->
+    let _ = Buffer.soa_push soa { id = 1; x = 120.0; y = 200.0; vx = 90.0; vy = 60.0; flags = 1 }
+    Ok soa
+
+tick_swarm : Soa2D -> Float ->{} Result BufferError (Int, Float)
+let tick_swarm soa dt = Buffer.soa_step_bounded soa dt arena
+```
+
+Build the `.love` archive with `flick build --profile release` (`dist/space-swarm.love`) and run unit tests on LuaJIT with `flick test`.
+
+### Example: World of Warcraft addon (`packages/wow`)
+
+Pull `wow` via `git` + `subdir` and configure `.toc` metadata under `[target.lua]`:
+
+```toml
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "RaidPulse.Main"
+
+[dependencies]
+wow = { git = "https://github.com/bondiano/flick-lua", tag = "v0.1.0", subdir = "packages/wow" }
+
+[build]
+environment = "lua/wow-retail"
+
+[build.backend]
+id = "flick/lua"
+version = "0.1.0"
+sha256 = "df5f328a67f0a5198f6f6ae007c0aaeeda218cfc7b5d60e6990f9228d5ec8087"
+component = "backends/lua-component.wasm"
+
+[target.lua]
+addon-name = "RaidPulse"
+addon-title = "RaidPulse"
+addon-version = "0.1.0"
+saved-variables = ["RaidPulseDB"]
+```
+
+```flick
+module RaidPulse.Main exposing (install_player_watch)
+
+import Ref
+import Wow.Events as Events exposing (Bus)
+
+install_player_watch : s -> Bus -> Ref Int ->{} Unit
+let install_player_watch addon_scope bus aura_updates =
+  Events.subscribe_unit_scoped addon_scope bus "UNIT_AURA" "player" (fun _unit ->
+    Ref.update aura_updates (fun n -> n + 1)
+  )
+```
+
+`flick build --profile release` writes `dist/RaidPulse.toc` and ordered Lua chunks ready to copy into `World of Warcraft/_retail_/Interface/AddOns/RaidPulse/`.
+
+### Example: Custom embedded hosts (OpenResty / Nginx, Roblox / Luau)
+
+For hosts outside LÖVE and WoW — such as **OpenResty / Nginx (`ngx_lua`)** on LuaJIT 2.1 or **Roblox / Luau** and embedded C/C++ game servers — define a small `[host]` package (or bind host globals directly) with `flick.lua-ffi` and `@export`:
+
+```toml
+# packages/openresty/flick.toml
+schema-version = 1
+
+[package]
+name = "openresty"
+version = "0.1.0"
+flick = ">=0.2, <0.3"
+when = "lua && luajit"
+
+[package.abi]
+"flick.lua-ffi" = "^0.1.0"
+
+[project]
+kind = "lib"
+
+[host]
+name = "openresty"
+backend = "flick/lua"
+tags = ["nginx"]
+```
+
+In OpenResty (`nginx.conf`), load the chunks listed in `dist/chunks.txt` into one shared module table `ns` during `init_by_lua_block` and call `@export` handlers per request:
+
+```lua
+-- nginx.conf: init_by_lua_block / content_by_lua_block
+local ns = {}
+for chunk in io.lines("/srv/app/dist/chunks.txt") do
+  assert(loadfile("/srv/app/dist/" .. chunk))(nil, ns)
+end
+
+-- Inside content_by_lua_block:
+ns.exports.handle_request()
+```
+
+For sandboxes without `io`/`loadfile` (such as Roblox `ModuleScript` hierarchies or embedded game sandboxes), bundle or `require` each module chunk in the deterministic topological order recorded in `dist/chunks.txt`, passing the shared `ns` table (`chunk(nil, ns)`). See [`docs/custom-hosts.md`](https://github.com/bondiano/flick-lua/blob/main/docs/custom-hosts.md) and [`docs/backends/lua-profiles.md`](https://github.com/bondiano/flick-lua/blob/main/docs/backends/lua-profiles.md) in `bondiano/flick-lua` for `nullable`, `returns multi`, `returns nil_err`, and custom global API snapshot setup.
+
+### Interactive Lua REPL (`flick repl`)
+
+Inside a project pinning `flick/lua` in `[build.backend]` (or with `FLICK_BACKENDS_PATH` set):
+
+```sh
+flick repl --target lua
+```
+
+- `flick inspect --emit output App.Main` — inspect emitted Lua chunks (`--profile release` for optimized output).
+- `:backend lua` — switch an active REPL session to Lua 5.1 / LuaJIT while replaying session bindings.
+- `:compare --backends vm,lua <expr>` — evaluate `<expr>` across `vm` and `lua` side-by-side.
 
 ## WebAssembly VM runtime (`flick-vm-wasm`)
 
@@ -264,9 +458,9 @@ To opt into the Effect adapter for a project that uses Effect-backed modules suc
 runtime = "effect"
 ```
 
-### 3. Pinning an external or preview backend
+### 3. Pinning an external backend (`[build.backend]`)
 
-To pin a local or third-party backend component (for example the preview `flick/lua` component or a custom backend that runs a host tool):
+To pin an external backend component (such as `flick/lua` from [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua) or a custom backend that runs a host tool):
 
 ```toml
 schema-version = 1
@@ -281,8 +475,8 @@ environment = "lua/love"
 [build.backend]
 id = "flick/lua"
 version = "0.1.0"
-sha256 = "<sha256 of backends/lua/package/component.wasm>"
-component = "../backends/lua/package/component.wasm"
+sha256 = "df5f328a67f0a5198f6f6ae007c0aaeeda218cfc7b5d60e6990f9228d5ec8087"
+component = "backends/lua-component.wasm"
 
 [target.lua]
 dialect = "luajit"

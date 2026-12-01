@@ -22,7 +22,7 @@ printf '1 + 2\nit * 10\n' | flick repl
 
 | Option | Behavior |
 | - | - |
-| `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or `lua` when available). |
+| `--target <name>` | Selects the execution backend (`vm` by default; `js`, `go`, or an external pinned `[build.backend]`). |
 | `--vm-tier <tier>` | Selects the VM execution tier for `--target vm` (`0` or `tier0`; defaults to tier 0 for REPL). |
 | `--eval <phrase>` | Evaluates a phrase non-interactively (repeatable). Uses a 60-second default per-phrase timeout unless changed with `:set timeout`. |
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
@@ -182,7 +182,7 @@ List.map : (a -> b)^c -> List a -> List b
     and session by type signature (with instantiation, argument permutation, and
     constraint/effect subsumption) or by fuzzy name fallback.
 - **Code views**:
-  - `:js`, `:go`, `:lua` (`[--all] [--debug|--release]`): shows the code emitted
+  - `:js`, `:go` (`[--all] [--debug|--release]`): shows the code emitted
     by that backend for a phrase, folding session boilerplate by default.
   - `:ir [--opt] [--all] <phrase>`: shows lowered portable IR (or optimized IR
     with `--opt`).
@@ -245,7 +245,6 @@ between `vm` and any installed backend implementing
 | - | - | - |
 | `vm` | in-process (`live`) | Dedicated `flick-vm` worker thread with persistent heap, scope-safe `SIGINT` interruption, and panic recovery. |
 | `js` | `live` | Persistent Node.js (`--enable-source-maps`) session running Flick's `rt` runtime (`@flick-lang/runtime/rt/repl_session`). |
-| `lua` | `live` (preview) | Persistent Lua 5.1 or LuaJIT 2.1 session with incremental chunks and `<repl:N>` source maps. |
 | `go` | `replay` | Incremental Go rebuilds using `GOCACHE` and per-phrase generation caching, reporting build and run timings separately. |
 
 ### State transfer and `:set replay-effects`
@@ -296,7 +295,6 @@ The table below matches `flick repl --eval ':help'`:
 | `:search [--all] <query>` | — | Search functions by type signature or name. |
 | `:js [flags] <phrase>` | — | Show emitted JavaScript (`--all`, `--debug`, `--release`). |
 | `:go [flags] <phrase>` | — | Show emitted Go (`--all`, `--debug`, `--release`). |
-| `:lua [flags] <phrase>` | — | Show emitted Lua (`--all`, `--debug`, `--release`). |
 | `:ir [flags] <phrase>` | — | Show portable IR (`--opt`, `--all`). |
 | `:bc [flags] <phrase>` | — | Show prepared VM bytecode (`--all`, `--debug`, `--release`). |
 | `:fix` | — | Preview safe fixes for the last failed phrase and prompt to apply. |

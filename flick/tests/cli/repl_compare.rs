@@ -135,14 +135,7 @@ fn repl_compare_pure_refuses_effectful_expression_before_execution() {
 }
 
 #[cfg(unix)]
-#[test]
-fn repl_compare_highlights_mismatch_and_exits_nonzero_in_eval_mode() {
-    let shim_dir = unique_temp_dir("mismatch-shim");
-    let lua_shim = shim_dir.join("lua");
-    // Minimal framed-CBOR #1012 session runner fixture that returns `999` for
-    // every eval so `:compare --backends vm,lua 40 + 2` hits a real mismatch
-    // through the real `flick` CLI and pinned `flick/lua` component.
-    let script = r#"#!/usr/bin/env node
+const CBOR_MISMATCH_SHIM: &str = r#"
 const encUint = (major, n) => {
   if (n < 24) return Buffer.from([(major << 5) | n]);
   if (n < 256) return Buffer.from([(major << 5) | 24, n]);
@@ -198,12 +191,30 @@ process.stdin.on("data", (chunk) => {
   }
 });
 "#;
-    fs::write(&lua_shim, script).expect("write lua mismatch shim");
-    let mut perms = fs::metadata(&lua_shim).expect("stat shim").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&lua_shim, perms).expect("chmod shim");
 
-    let out = run_repl_eval(&[":compare --backends vm,lua 40 + 2"], Some(&shim_dir));
+#[cfg(unix)]
+#[test]
+fn repl_compare_highlights_mismatch_and_exits_nonzero_in_eval_mode() {
+    let real_node = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("node"))
+        .find(|p| p.is_file())
+        .expect("node on PATH");
+    let shim_dir = unique_temp_dir("mismatch-shim");
+    let cbor_js = shim_dir.join("cbor_shim.mjs");
+    let node_shim = shim_dir.join("node");
+    fs::write(&cbor_js, CBOR_MISMATCH_SHIM).expect("write cbor mismatch shim");
+    let wrapper = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exec \"{}\" --version; fi\nexec \"{}\" \"{}\"\n",
+        real_node.display(),
+        real_node.display(),
+        cbor_js.display()
+    );
+    fs::write(&node_shim, wrapper).expect("write node mismatch shim");
+    let mut perms = fs::metadata(&node_shim).expect("stat shim").permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&node_shim, perms).expect("chmod shim");
+
+    let out = run_repl_eval(&[":compare --backends vm,js 40 + 2"], Some(&shim_dir));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let _ = fs::remove_dir_all(&shim_dir);
@@ -219,7 +230,7 @@ process.stdin.on("data", (chunk) => {
     );
     assert!(
         stdout.contains("999 : Int"),
-        "expected lua value 999 : Int:\n{stdout}"
+        "expected js shim value 999 : Int:\n{stdout}"
     );
     assert!(
         stdout.contains("DIFF"),

@@ -269,28 +269,45 @@ fn unknown_target_fails_with_p059_and_suggests_closest() {
     assert_eq!(err.code, codes::P059);
 }
 
-/// A compiler built from this checkout knows its pinned Lua component by
-/// name, for a project, without its being official.
+/// External backends resolve via `[build.backend]` or `FLICK_BACKENDS_PATH`
+/// and fail with `P059` when unpinned in a default checkout.
 #[cfg(feature = "wasm-backends")]
 #[test]
-fn lua_resolves_to_the_checkouts_component_for_a_project() {
-    let project = project_from("schema-version = 1\n[project]\nkind = \"lib\"\n");
-    for name in ["lua", "flick/lua"] {
-        let (choice, overridden) = resolve_target(Some(name), Some(&project)).expect("lua");
+fn external_backend_resolves_via_pinned_build_backend_or_explicit_backends_path() {
+    use crate::backends::official::checkout_root_in;
+    use std::path::Path;
+
+    let unpinned = project_from("schema-version = 1\n[project]\nkind = \"lib\"\n");
+    let err = resolve_target(Some("ext"), Some(&unpinned)).expect_err("unpinned external");
+    assert_eq!(err.code, codes::P059);
+
+    let pinned = project_from(&format!(
+        "schema-version = 1\n[project]\nkind = \"lib\"\n\
+         [build.backend]\nid = \"flick/ext\"\nversion = \"0.1.0\"\n\
+         sha256 = \"{}\"\ncomponent = \"backends/ext.wasm\"\n",
+        "a".repeat(64)
+    ));
+    for name in ["ext", "flick/ext"] {
+        let (choice, overridden) =
+            resolve_target(Some(name), Some(&pinned)).expect("pinned external");
         let TargetChoice::Pinned { package, short } = &choice else {
             panic!("{name}: {choice:?}");
         };
-        assert_eq!((package.id.as_str(), short.as_str()), ("flick/lua", "lua"));
-        assert!(
-            package
-                .component
-                .ends_with("backends/lua/package/component.wasm")
-        );
-        assert!(overridden);
+        assert_eq!((package.id.as_str(), short.as_str()), ("flick/ext", "ext"));
+        assert!(!overridden);
     }
-    // a pin of the checkout serves a project alone
-    let err = resolve_target(Some("lua"), None).expect_err("no project");
-    assert_eq!(err.code, codes::P059);
+
+    let resolved_dir = checkout_root_in(
+        "flick/ext",
+        Some(Path::new("/opt/flick-ext/backends")),
+        None,
+        None,
+    )
+    .expect("explicit FLICK_BACKENDS_PATH");
+    assert_eq!(
+        resolved_dir,
+        Path::new("/opt/flick-ext/backends/ext/package")
+    );
 }
 
 #[test]

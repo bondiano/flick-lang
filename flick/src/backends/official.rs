@@ -248,11 +248,6 @@ fn checkout(id: &str) -> Option<(BackendPin, Vec<u8>)> {
     Some((pin, bytes))
 }
 
-/// The pinned component a compiler built from a checkout of this repository
-/// also knows by its short name, from the checkout's `backends/lua`: not an
-/// official backend, and in no release index.
-pub(crate) const CHECKOUT_LUA: &str = "flick/lua";
-
 /// The checkout's own component `id`, as a project would pin it in
 /// `[build.backend]`, with the absolute path of its `component.wasm`.
 pub(crate) fn checkout_package(id: &str) -> Option<BackendPackage> {
@@ -279,7 +274,6 @@ fn checkout_root(id: &str) -> Option<PathBuf> {
     if env::var_os("FLICK_BACKENDS_INDEX").is_some_and(|i| !i.is_empty()) {
         return None;
     }
-    let name = id.strip_prefix("flick/")?;
     let explicit = env::var_os("FLICK_BACKENDS_PATH")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from);
@@ -287,9 +281,24 @@ fn checkout_root(id: &str) -> Option<PathBuf> {
     let built_from = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(Path::to_path_buf);
+    checkout_root_in(
+        id,
+        explicit.as_deref(),
+        cwd.as_deref(),
+        built_from.as_deref(),
+    )
+}
+
+pub(crate) fn checkout_root_in(
+    id: &str,
+    explicit: Option<&Path>,
+    cwd: Option<&Path>,
+    built_from: Option<&Path>,
+) -> Option<PathBuf> {
+    let name = id.strip_prefix("flick/")?;
     let dir = explicit.map(|d| d.join(name)).or_else(|| {
-        (cwd.iter().chain(&built_from))
-            .flat_map(|d| d.ancestors())
+        (cwd.into_iter().chain(built_from))
+            .flat_map(Path::ancestors)
             .find(|root| {
                 root.join("flick-core/Cargo.toml").is_file()
                     && root.join(".cargo/config.toml").is_file()

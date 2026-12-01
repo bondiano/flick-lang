@@ -91,7 +91,7 @@ projections or target artifacts emitted from that analysis.
   <text class="arch-title" x="550" y="338">Component Targets</text>
   <text class="arch-mono" x="550" y="357">flick/js: ESM/CJS · rt | effect</text>
   <text class="arch-mono" x="550" y="374">flick/go: unboxed Go + flickrt</text>
-  <text class="arch-mono" x="550" y="392">flick/lua: preview dialects</text>
+  <text class="arch-mono" x="550" y="392">[build.backend]: external WASM</text>
   <rect class="arch-box" x="72" y="420" width="286" height="88"/>
   <rect class="arch-bar-coral" x="72" y="420" width="4" height="88"/>
   <text class="arch-title" x="84" y="440">Ownership IR (Phase M)</text>
@@ -125,7 +125,7 @@ projections or target artifacts emitted from that analysis.
 | Portable IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | lowered module with explicit application stages, dictionaries, `Lift`, deduplicated `IrType` pool, ownership `memory` IR (`dup`, `drop`, `DropReuse`, `Reuse`), CBOR/JSON wire codecs and `flick_ir::validate` |
 | Backend support & optimizer | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | JS-exact constant folding; portable release passes (specialization, inlining, stream/list fusion, scalar replacement, closed-expression evaluation, lazy-cell rewrites O1–O4, workers, direct dictionary calls); pattern decision trees; `LayoutEngine` niche/field packing; `flick.kernel@0.1.0` primitive inventory (see [Release profile](../../reference/codegen/#release-profile)) |
 | Perceus ownership lowering | `flick-core/src/opt/perceus` | backward liveness over lowered IR, layout-aware `dup`/`drop` insertion, frame-limited FBIP constructor reuse (`DropReuse`/`Reuse`/`ReuseRecord`) and inline `ValueRep` aggregate projections |
-| Component host & backends | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go,lua}` | `flick:backend@0.1.0` Wasmtime host (`inputs.read`-only capability, two-run `generate` determinism gate, `[tools]` staging runner, `SIGINT` cancellation) and standalone WASM backends: `flick/js` (`runtime/` RT default, optional `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` with unboxed records/ADTs/options) and preview `flick/lua` (see [Backends](../../reference/backends/)) |
+| Component host & backends | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | `flick:backend@0.1.0` Wasmtime host (`inputs.read`-only capability, two-run `generate` determinism gate, `[tools]` staging runner, `SIGINT` cancellation) and standalone WASM backends: `flick/js` (`runtime/` RT default, optional `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` with unboxed records/ADTs/options) and external `[build.backend]` components (see [Backends](../../reference/backends/)) |
 | Virtual machine & REPL | `flick-vm/`, `flick-vm-wasm/`, `flick-core/src/repl`, `flick/src/{vm,repl}/` | `.fvm` (`FLKM`) self-framing images; `tier1` register bytecode VM (default for `run`/`test --target vm`) and `tier0` reference-counted oracle (default for `flick repl`) over shared `stdlib`; `CapabilitySet` + fuel/heap/time/stack caps; safe-point live hot swap with atomic two-version `Ref` migrations; `wasm32` `VmSession` |
 | TypeScript & interfaces | `flick-core/src/codegen/ts`, `flick-core/src/iface.rs`, `flick-core/src/build` | versioned `.iface` JSON (`IFACE_VERSION = 35`) with module `template`s, data/dictionary ABI and transitive fingerprints (see [Interfaces](../../reference/iface/)); strict `.d.ts`, `--typescript` and `--promise-facade` without `any` |
 | FFI & foreign inspection | `flick-ffi/`, `tools/dts-importer`, `backends/js/src/component/ffi.rs`, `backends/go/src/component/ffi/` | `js:ffi import` / `js:ffi check` over `.d.ts` via TypeScript and `go:ffi import` / `go:ffi check` via an embedded Go `go/types` inspector; backend-declared `foreign-adapters`, `value-abi` tables (`FLICK-F013`/`FLICK-F014`), `@native` overrides and `@ts` / `@go` attributes (see [FFI](../../reference/ffi/)) |
@@ -195,7 +195,7 @@ that prevent non-TypeScript `codegen` adapters from touching `types`, `iface`,
   <rect class="arch-box" x="546" y="16" width="260" height="116"/>
   <rect class="arch-bar-green" x="546" y="16" width="4" height="116"/>
   <text class="arch-title" x="558" y="36">Standalone Emitters</text>
-  <text class="arch-mono" x="558" y="56">backends/{js, go, lua}</text>
+  <text class="arch-mono" x="558" y="56">backends/{js, go}</text>
   <text class="arch-sub" x="558" y="75">WASM guests without flick-core</text>
   <text class="arch-sub" x="558" y="93">Link flick-backend (0.1.0),</text>
   <text class="arch-sub" x="558" y="111">backend-support &amp; flick-ir</text>
@@ -311,7 +311,7 @@ once in the frontend rather than re-implementing them inside every backend.
   <rect class="arch-box" x="14" y="292" width="792" height="50"/>
   <rect class="arch-bar-cobalt" x="14" y="292" width="4" height="50"/>
   <text class="arch-title" x="28" y="312">Shared Pure-Flick Standard Library</text>
-  <text class="arch-sub" x="28" y="331">HAMT HashMap/HashSet, EqHash, Unicode String.CaseData, numeric codecs and Fln parser compile once across JS, Go, Lua and VM</text>
+  <text class="arch-sub" x="28" y="331">HAMT HashMap/HashSet, EqHash, Unicode String.CaseData, numeric codecs and Fln parser compile once across JS, Go and VM</text>
   <circle class="arch-station" cx="410" cy="120" r="4.5"/>
 </svg>
 </div>
@@ -430,7 +430,7 @@ tools before anything is published.
   in `emit` (`hooks = ["emit"]`), serve editor `complete`/`hover`/`highlight`/`format`
   requests and contribute `flick:command@0.1.0` subcommands.
 - **Backend sandbox (`flick:backend@0.1.0`):** Official targets (`flick/js`,
-  `flick/go`) and preview or third-party targets (`flick/lua`, custom registries)
+  `flick/go`) and external third-party targets (`[build.backend]`, custom registries)
   ship as pinned `component.wasm` packages verified by SHA-256 against
   `flick.lock`. A backend guest imports only `inputs.read` over content-addressed
   build blobs. During emission (`flick-backend/src/driver.rs`), the host checks
@@ -564,7 +564,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
 | pnpm | Pinned in JS project templates via `packageManager` (`pnpm@12.16.1`) inside `backends/js` and checked by `flick js:doctor`. Dependency commands disable Corepack auto-bootstrapping and manager-field rewrites before invoking pnpm so a refused `--frozen-lockfile` install never dirties `package.json` or `pnpm-lock.yaml` |
 | Effect | Pinned to exact release `4.1.2`, commit `506eef143bcc1750ce58920aac1e45da7265d103`, owned by `packages/effect-ts/package.json` (see [A complex Cause](../../spec/05-errors-and-concurrency/#a-complex-cause-what-the-error-row-promises), [Compiler architecture](#compiler-architecture) and [Effect release](../../reference/runtime/#effect-release)) |
 | Effect API coverage | Every export of `effect`, `effect/cli`, `effect/http` and `effect/http-api` is classified in `flick-effect-surface`; a `cargo test` coverage linter fails on any unclassified, stale or signature-changed export (see [Effect coverage](../../reference/runtime/#effect-coverage)) |
-| Backends & targets | Flick's execution rules are the contract. `flick/js` defaults to Flick's own `rt` runtime (`[target.js] runtime = "effect"` or `--runtime effect` selects the Effect adapter); `flick/go` targets `runtime-go/flickrt` with unboxed closed-record structs, value ADTs and niche options (`OptBool`, `OptRef`, `Opt[T]`); `flick/lua` is a preview component emitter; `flick/vm` (`--target vm`) compiles `.fvm` images for `flick-vm` without external toolchains (see [Backends](../../reference/backends/) and [Portable IR](../../reference/codegen/#portable-ir-0200)) |
+| Backends & targets | Flick's execution rules are the contract. `flick/js` defaults to Flick's own `rt` runtime (`[target.js] runtime = "effect"` or `--runtime effect` selects the Effect adapter); `flick/go` targets `runtime-go/flickrt` with unboxed closed-record structs, value ADTs and niche options (`OptBool`, `OptRef`, `Opt[T]`); external targets plug in via `[build.backend]`; `flick/vm` (`--target vm`) compiles `.fvm` images for `flick-vm` without external toolchains (see [Backends](../../reference/backends/) and [Portable IR](../../reference/codegen/#portable-ir-0200)) |
 | Fixed-width & arbitrary numbers | Portable IR preserves exact literal values (`Int`, `Float`, `BigInt` and fixed-width `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) and dispatches arithmetic/conversions through the shared `flick.kernel@0.1.0` specification across JS, Go and VM (see [Primitive kernel](../../reference/kernel/)) |
 | Effect Node platform | Server HTTP and `Terminal`/`FileSystem`/`Path` on the Effect runtime come from `@effect/platform-node`, pinned to `4.1.2` alongside Effect in `@flick-lang/effect-ts`; the default `rt`, Go and VM targets implement their own native host services |
 | PostgreSQL driver | `pg` (`node-postgres`) on JS (optional peer of `@flick-lang/effect-ts`, bound in `Database.pg`) and native `database/sql` + PostgreSQL wire support on Go, sharing the same checked `sql { … }` queries |

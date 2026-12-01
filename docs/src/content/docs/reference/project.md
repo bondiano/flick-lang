@@ -145,47 +145,7 @@ Each backend component declares its base environment tags, selectable tag axes, 
 - `flick/js` publishes tag `js`, exclusive axis `runtime` (`rt` default, `effect`), additive axis `adapter` (`effect-adapter`, active when `@flick-lang/effect-ts` is in project dependencies), and built-in hosts `node`, `browser`, `bun`, and `cloudflare`.
 - `flick/go` publishes tag `go`, additive axis `cgo` (`cgo`, active with `[target.go] cgo = true`), and built-in host `native`.
 - `flick/vm` publishes tag `vm` and built-in host `native` (`vm/native`, also packaged in `packages/vm-host`), providing native Rust `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, and `Process` host services and allowing packages and modules to gate code with `when = "vm"` / `@when "vm"`. Embedded VM sessions also support capability sandboxing (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), bounded resource budgets (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`), and pre-load image/bytecode verification shared across native and `wasm32` hosts.
-- Third-party backends can publish their own tags, axes, and hosts through the same descriptor schema.
-
-`flick/lua` is a preview backend for World of Warcraft addons and LÖVE games.
-It lives in the repository at `backends/lua` and is not distributed with the
-compiler: pin its `package/component.wasm` in `[build.backend]`, or, with a
-compiler built from the repository, select it with `--target lua`. It
-publishes tag `lua`, exclusive axis `dialect` (`lua51` default, `luajit`),
-additive axis `capabilities` (`jit` and `ffi`, each needing
-`dialect = "luajit"`), and hosts `wow-retail`, `wow-forever` and `love`, each
-pinned to one client or release. `flick check` and the editor check the
-project's modules against the selected host and report what they reach but
-the host cannot run, such as suspension on WoW, a global outside the host's
-API or a binding the Lua kernel does not implement yet, with `FLICK-P012` at
-the use.
-
-`flick build` writes the Lua kernel's chunks, `_flick/lua-kernel/*.lua`, and
-a Lua chunk for each module the program reaches: `App/Util.lua` for a
-project module and `_flick/List.lua` for a built-in one, each with a version
-3 `.map` from its lines to the Flick source, and `chunks.txt`, the chunks in
-the order they load. Each chunk starts with `local _, ns = ...` and puts its
-module's values into the namespace it is given second, as WoW gives each
-file of an addon; on LÖVE, `main.lua` loads the chunks in that order. A
-top-level value is computed as its chunk loads. The kernel computes the
-arithmetic of every numeric type exactly, `BigInt`, `Int64` and `UInt64` on
-every dialect included, `==` of any value, the order and `++` of strings, whose
-lengths and positions count UTF-16 code units as on the other targets, and
-`Bytes`; the built-in modules run their Flick bodies where no `@native`
-clause names Lua. A `foreign pure f from global "string.gsub"` is called
-directly when what it is given is a string, a boolean, a number or a
-function of one pure stage over those, and what it gives back a string, a
-boolean, a float or `Unit`; a string the host gives keeps its UTF-8, and
-each ill-formed part of it becomes U+FFFD.
-Effects, other foreign functions, generators, a kernel binding the Lua
-kernel does not implement yet and a function over the VM's limits stop the build with
-`FLICK-P012` at the project's code. A refused build keeps the previous
-output. The host runs the program, so `flick run` and `flick dev` stop with
-`FLICK-P012`. On `lua/love`, `flick test` runs the pure tests on Lua 5.1.5
-or LuaJIT 2.1, whichever `[tools]` allows (`"flick/lua" = ["lua", "luajit"]`;
-LuaJIT when both are), and reports as on the other targets; it reports each
-effect test skipped, as `an effect test needs the Lua runtime`, without
-generating its task. No WoW client runs tests.
+- Third-party backends can publish their own tags, axes, and hosts through the same descriptor schema (see [Backends](../backends/)).
 
 A library (`kind = "lib"`) may also declare `[host]` to define a named host environment `<backend>/<name>` and contribute extra tags when selected:
 

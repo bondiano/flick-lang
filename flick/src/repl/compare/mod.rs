@@ -23,7 +23,7 @@ use super::engine::{EngineResponse, ReplEngine};
 use super::vm_engine::VmReplEngine;
 
 /// Candidate component backend names probed during default `:compare` discovery.
-const DEFAULT_COMPONENT_BACKENDS: &[&str] = &["js", "go", "lua"];
+const DEFAULT_COMPONENT_BACKENDS: &[&str] = &["js", "go"];
 
 /// One ordered preamble phrase replayed onto each comparison backend.
 #[derive(Debug, Clone, PartialEq, Eq)]

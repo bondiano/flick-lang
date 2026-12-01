@@ -69,7 +69,7 @@ let rec any_rev p xs =
   | RNil -> false
   | RCons h t -> if p h then true else any_rev p t
 
-// Pure O(N) list helpers using kernel primitives so `Fln` runs fast on every target including Lua.
+// Pure O(N) list helpers using kernel primitives so `Fln` runs fast on every target.
 map_list : (a -> b) -> List a -> List b
 let map_list f xs = List.map f xs
 

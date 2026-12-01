@@ -97,11 +97,6 @@ impl BackendReplEngine {
         self.session.lock().expect("REPL session lock poisoned")
     }
 
-    #[cfg(all(test, feature = "lua-repl-tests"))]
-    pub fn add_session_file(&mut self, rel_path: &str, text: impl Into<String>) {
-        self.session_lock().add_file(rel_path, text);
-    }
-
     #[cfg(test)]
     pub fn ping(&mut self, seq: u64) -> Result<(), String> {
         let Some(runner) = self.runner.as_mut() else {

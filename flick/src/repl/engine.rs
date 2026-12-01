@@ -1,7 +1,7 @@
 //! Backend-neutral REPL engine interface.
 //!
 //! Keeps the line loop and session commands independent of any execution
-//! backend so VM and future JS/Lua/Go engines plug in behind one trait.
+//! backend so VM and component engines plug in behind one trait.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -171,7 +171,7 @@ pub trait ReplEngine {
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse;
 
     /// Renders generated code or IR/bytecode for a phrase without committing it
-    /// (`:js`, `:go`, `:lua`, `:ir`, `:bc`).
+    /// (`:js`, `:go`, `:ir`, `:bc`).
     fn code_view(
         &mut self,
         kind: CodeViewKind,
