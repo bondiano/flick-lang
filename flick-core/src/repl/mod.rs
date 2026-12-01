@@ -13,6 +13,7 @@ mod commands;
 mod doc_render;
 mod errors;
 mod fix;
+pub mod framing;
 mod holes;
 mod holes_scan;
 mod holes_unify;
@@ -24,6 +25,7 @@ pub mod links;
 pub mod memory_lower;
 mod phrase_log;
 mod pretty;
+mod project_attach;
 mod project_load;
 mod project_scope;
 mod redef;
@@ -57,10 +59,14 @@ pub use inspect::{DocSection, format_doc_sections};
 pub use let_bang::LetBang;
 use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};
-pub use memory_lower::{LoweredProgram, lower_compilation};
+pub use memory_lower::{
+    LoweredProgram, lower_compilation, lower_compilation_against_externals,
+    lower_compilation_for_vm_run,
+};
 use phrase_log::classify_declaration_kind;
 pub use phrase_log::{LetBangSnapshot, LoggedPhrase, LostBinding, SessionPhraseKind};
 pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
+pub use project_attach::AttachedModuleSpec;
 use project_load::LoadedModuleState;
 pub use project_load::{LoadedFile, LoadedProject};
 pub use redef::{

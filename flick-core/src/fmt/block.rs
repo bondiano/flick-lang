@@ -32,11 +32,13 @@ pub(super) fn hugs(n: &Node) -> bool {
             | K::ResultExpr
             | K::DoExpr
             | K::FunExpr
+            | K::FunType
+            | K::ListType
     ) || matches!(n.kind, K::ForExpr | K::PluginExpr | K::LazyExpr) && n.has_token(K::LBrace)
 }
 
 pub(super) fn is_expression(n: &Node) -> bool {
-    !matches!(n.kind, K::LetDecl | K::Signature)
+    !matches!(n.kind, K::LetDecl | K::TypeLet | K::Signature)
 }
 
 impl<'a> Printer<'a> {
@@ -137,7 +139,7 @@ impl<'a> Printer<'a> {
     /// `<|`, lines its steps up under its first operand.
     pub fn statement(&mut self, n: &'a Node) -> Doc<'a> {
         let pipe = |kind| token(n, kind).is_some();
-        if n.kind == K::BinExpr && (pipe(K::PipeGt) || pipe(K::LtPipe)) {
+        if matches!(n.kind, K::BinExpr | K::BinaryType) && (pipe(K::PipeGt) || pipe(K::LtPipe)) {
             self.binary(n, true, &[])
         } else {
             self.node(n)
@@ -164,7 +166,8 @@ impl<'a> Printer<'a> {
             return self.let_else(n);
         }
         let a = self.a;
-        let (Some(eq), Some(block)) = (position(n, K::Eq), node_position(n, K::Block)) else {
+        let block = node_position(n, K::Block).or_else(|| node_position(n, K::TypeBlock));
+        let (Some(eq), Some(block)) = (position(n, K::Eq), block) else {
             return self.generic(n);
         };
         let head = self.elements(n, &n.children[..=eq]);

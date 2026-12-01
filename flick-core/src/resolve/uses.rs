@@ -199,6 +199,7 @@ impl Walker<'_> {
                 return;
             }
             K::FunExpr | K::MatchArm => self.bind_patterns(node),
+            K::TypeLetDecl | K::FunType | K::TypeArm | K::TypeLet => return self.type_level(node),
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
                 if let Some(token) = (node.nodes().next())
@@ -376,6 +377,27 @@ impl Walker<'_> {
                 local.mutable = Some((kw, false));
                 local.mut_fix = !node.has_token(K::Colon);
             }
+        }
+    }
+
+    /// A type-level binder: the constructors of its patterns are
+    /// type-level names.
+    fn type_level(&mut self, node: &Node) {
+        for child in node.nodes() {
+            if is_pattern(child.kind) || child.kind == K::Params {
+                self.type_pattern(child);
+            } else {
+                self.walk(child);
+            }
+        }
+    }
+
+    fn type_pattern(&mut self, pattern: &Node) {
+        if pattern.kind == K::ConPat {
+            self.reference(pattern, Namespace::Type);
+        }
+        for child in pattern.nodes() {
+            self.type_pattern(child);
         }
     }
 

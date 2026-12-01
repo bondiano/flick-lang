@@ -72,6 +72,177 @@ pub fn lower_compilation(
     Ok(LoweredProgram { program, root })
 }
 
+/// Lowers `entries` for `flick run --target vm`, falling back to bridged `flick:*`
+/// stdlib modules (such as `Http.Server`) when closed-world lowering rejects a
+/// `flick:*` foreign binding while still rejecting unknown user foreign modules.
+///
+/// When `include_all_module_globals` is `true` (used when `--attach` is active),
+/// all lowerable top-level globals of `compilation.modules` are included as
+/// roots so an attached REPL can inspect and call bindings not yet referenced
+/// by `main`.
+///
+/// # Errors
+///
+/// Returns an error message when declaration contexts conflict or Perceus
+/// lowering rejects an unsupported construct.
+pub fn lower_compilation_for_vm_run(
+    compilation: &Compilation,
+    entries: &[MemoryName],
+    release: bool,
+    include_all_module_globals: bool,
+) -> Result<LoweredProgram, String> {
+    let modules = &compilation.modules;
+    let explicit_ir: Vec<Module> = modules
+        .iter()
+        .map(|module| {
+            if release {
+                build::optimized(modules, module, false)
+            } else {
+                (*module.ir).clone()
+            }
+        })
+        .collect();
+    let declarations = declarations(modules)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let ir = combined_modules(&explicit_ir, compilation.native_overrides.as_ref());
+    #[cfg(target_arch = "wasm32")]
+    let ir = {
+        let vm_env = vm_native_env();
+        combined_modules(&explicit_ir, Some(&vm_env))
+    };
+    let root_layer = MemoryName::new("Host", "live");
+    let has_root = ir.iter().any(|m| {
+        m.name == root_layer.module
+            && m.items.iter().any(
+                |i| matches!(&i.kind, ItemKind::Value { name, .. } if *name == root_layer.name),
+            )
+    });
+    let root = has_root.then_some(root_layer);
+    let mut extra_globals: Vec<MemoryName> = Vec::new();
+    if include_all_module_globals {
+        let mut seen: BTreeSet<MemoryName> = entries.iter().chain(&root).cloned().collect();
+        for module in &explicit_ir {
+            for item in &module.items {
+                for g in globals(module, item) {
+                    if seen.insert(g.clone()) {
+                        extra_globals.push(g);
+                    }
+                }
+            }
+        }
+    }
+    let policy = perceus::AggregatePolicy {
+        specialize_record_reads: release,
+        ..Default::default()
+    };
+    let module_dirs: BTreeMap<String, String> = modules
+        .iter()
+        .filter_map(|m| {
+            m.path
+                .parent()
+                .map(|p| (m.name.clone(), p.display().to_string()))
+        })
+        .collect();
+
+    let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, String> {
+        match perceus::lower_roots_with_aggregates(
+            ir.iter().map(AsRef::as_ref),
+            declarations.iter().map(AsRef::as_ref),
+            target_roots,
+            policy.clone(),
+        ) {
+            Ok(program) => Ok(program),
+            Err(closed_err) => perceus::lower_roots_with_stdlib_bridge(
+                ir.iter().map(AsRef::as_ref),
+                declarations.iter().map(AsRef::as_ref),
+                target_roots,
+                module_dirs.clone(),
+                policy.clone(),
+            )
+            .map_err(|_| closed_err.to_string()),
+        }
+    };
+
+    let base_roots: Vec<&MemoryName> = entries.iter().chain(&root).collect();
+    if extra_globals.is_empty() {
+        let program = try_lower_set(&base_roots)?;
+        return Ok(LoweredProgram { program, root });
+    }
+
+    let mut full_roots = base_roots.clone();
+    full_roots.extend(extra_globals.iter());
+    if let Ok(program) = try_lower_set(&full_roots) {
+        return Ok(LoweredProgram { program, root });
+    }
+    // Ensure base entry errors surface directly, then add each lowerable extra global.
+    let mut working_roots = base_roots;
+    let mut last_program = try_lower_set(&working_roots)?;
+    for extra in &extra_globals {
+        working_roots.push(extra);
+        if let Ok(program) = try_lower_set(&working_roots) {
+            last_program = program;
+        } else {
+            working_roots.pop();
+        }
+    }
+    Ok(LoweredProgram {
+        program: last_program,
+        root,
+    })
+}
+
+/// Lowers `entries` from a client-side `flick repl --attach` compilation against
+/// `external_globals` and `extra_declarations` reported by the remote VM process.
+///
+/// # Errors
+///
+/// Returns an error message when declaration contexts conflict or Perceus
+/// lowering rejects an unsupported construct.
+pub fn lower_compilation_against_externals(
+    compilation: &Compilation,
+    extra_declarations: &[Interface],
+    entries: &[MemoryName],
+    external_globals: &BTreeSet<MemoryName>,
+    allow_stdlib_bridge: bool,
+) -> Result<LoweredProgram, String> {
+    let modules = &compilation.modules;
+    let explicit_ir: Vec<Module> = modules.iter().map(|m| (*m.ir).clone()).collect();
+    let mut resolved = declarations(modules)?;
+    let mut seen_mods: BTreeMap<String, usize> = resolved
+        .iter()
+        .enumerate()
+        .map(|(idx, d)| (d.module.clone(), idx))
+        .collect();
+    for extra in extra_declarations {
+        if let Some(&idx) = seen_mods.get(&extra.module) {
+            fill_builtin(resolved[idx].to_mut(), extra);
+        } else {
+            seen_mods.insert(extra.module.clone(), resolved.len());
+            resolved.push(Cow::Borrowed(extra));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let ir = combined_modules(&explicit_ir, compilation.native_overrides.as_ref());
+    #[cfg(target_arch = "wasm32")]
+    let ir = {
+        let vm_env = vm_native_env();
+        combined_modules(&explicit_ir, Some(&vm_env))
+    };
+    let roots: Vec<&MemoryName> = entries.iter().collect();
+    let program = perceus::lower_roots_for_attach_client(
+        ir.iter().map(AsRef::as_ref),
+        resolved.iter().map(AsRef::as_ref),
+        &roots,
+        external_globals.clone(),
+        allow_stdlib_bridge,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(LoweredProgram {
+        program,
+        root: None,
+    })
+}
+
 fn declarations(modules: &[Compiled]) -> Result<Vec<Cow<'_, Interface>>, String> {
     let mut roots = BTreeMap::new();
     let mut resolved = Vec::new();

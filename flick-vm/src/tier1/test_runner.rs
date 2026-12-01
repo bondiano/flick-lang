@@ -15,8 +15,9 @@ use crate::tier0::program::test_helpers::{
     self, DiscoveredTest, PlannedCase, SelectionPlan, TestRunOptions, TestRunOutcome, skipped_case,
 };
 use crate::tier0::{Error, Heap, HostMode, LanguageExit, ProgramOutcome, TestCaseResult, Value};
-use crate::tier2::BailoutHook;
 use crate::tier2::native::CompiledLoopTable;
+use crate::tier2::region::CompiledRegionModule;
+use crate::tier2::{BailoutHook, RegionBailoutHook};
 
 use super::machine::{Machine, MainStage};
 use super::machine_tier2::Tier2Runtime;
@@ -235,10 +236,15 @@ pub fn execute_prepared_tests_with_options(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches tier-2 execution hook signature"
+)]
 pub(crate) fn execute_prepared_tests_tier2(
     heap: &mut Heap,
     image: &Prepared,
     loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
     seed: i32,
     fuel_per_test: u64,
     skip_groups: &[&str],
@@ -252,6 +258,7 @@ pub(crate) fn execute_prepared_tests_tier2(
         heap,
         image,
         loops,
+        regions,
         seed,
         fuel_per_test,
         options,
@@ -262,10 +269,15 @@ pub(crate) fn execute_prepared_tests_tier2(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches tier-2 options execution hook signature"
+)]
 pub(crate) fn execute_prepared_tests_with_options_tier2(
     heap: &mut Heap,
     image: &Prepared,
     loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
     seed: i32,
     fuel_per_test: u64,
     options: TestRunOptions<'_>,
@@ -274,7 +286,12 @@ pub(crate) fn execute_prepared_tests_with_options_tier2(
     execute_prepared_tests_with_options_inner(
         heap,
         image,
-        Some(Tier2Runtime::new(loops, BailoutHook::None)),
+        Some(Tier2Runtime::new(
+            loops,
+            regions,
+            BailoutHook::None,
+            RegionBailoutHook::None,
+        )),
         seed,
         fuel_per_test,
         options,

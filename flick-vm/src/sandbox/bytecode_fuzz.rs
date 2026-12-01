@@ -60,6 +60,7 @@ pub fn malformed_bytecode_corpus() -> Vec<(&'static str, Prepared)> {
     push_structural_corpus(&mut cases);
     push_table_corpus(&mut cases);
     push_handler_and_record_corpus(&mut cases);
+    push_duplicate_loop_arg_case(&mut cases);
     cases
 }
 
@@ -296,6 +297,46 @@ fn push_handler_and_record_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
     let mut p = minimal_valid_prepared();
     p.code_indices.insert(999, 0);
     cases.push(("corrupt_code_indices", p));
+}
+
+fn push_duplicate_loop_arg_case(cases: &mut Vec<(&'static str, Prepared)>) {
+    let mut p = minimal_valid_prepared();
+    p.functions[0].slots = 3;
+    p.functions[0].instructions = vec![
+        Instr::Literal {
+            dst: 0,
+            value: Immediate::Int(1),
+        },
+        Instr::VarMake { dst: 1, src: 0 },
+        Instr::Loop {
+            dst: 2,
+            id: 0,
+            code: 1,
+            args: vec![1, 1],
+        },
+        Instr::Return { value: 1 },
+    ];
+    p.functions[0].spans = vec![None, None, None, None];
+    p.functions.push(CompiledFunction {
+        params: vec![0, 1],
+        slots: 3,
+        instructions: vec![
+            Instr::Literal {
+                dst: 2,
+                value: Immediate::Int(99),
+            },
+            Instr::VarSet {
+                dst: 2,
+                var: 0,
+                value: 2,
+            },
+            Instr::ReturnUnit,
+        ],
+        spans: vec![None, None, None],
+    });
+    p.ir_codes.push(1);
+    p.code_indices.insert(1, 1);
+    cases.push(("duplicate_loop_arg_slot", p));
 }
 
 /// Applies deterministic pseudo-random structural mutations derived from `seed`

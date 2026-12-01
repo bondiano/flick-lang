@@ -1,0 +1,112 @@
+---
+title: Try one idea in the REPL
+description: Run phrases, check types, bind effectful values with let!, switch backends, and save VM images.
+tableOfContents: false
+---
+
+import TourLesson from "../../../components/TourLesson.astro";
+
+<TourLesson locale="en" id="repl">
+
+A whole file starts at `main`. When you want to test one expression or ask the
+compiler for a type, open the [browser REPL](../../repl/) — or click **Open in
+REPL** on any lesson or playground example. It loads the example's declarations
+into a fresh session, leaves `main` out, and offers `main`'s body as a pending
+phrase that waits for **Run**.
+
+**Phrases and `it`.** Enter an expression to evaluate it right away. The REPL
+prints `value : Type` and binds the result to `it` for the next phrase. Enter a
+`let`, `type`, or `import` declaration to add it to the session without a
+`module` header or a top-level signature:
+
+```text
+flick> 1 + 2
+3 : Int
+flick> it * 10
+30 : Int
+flick> let double x = x * 2
+flick> double it
+60 : Int
+```
+
+**`:t` and `:k`.** `:t` infers the type of an expression without running it.
+`:k` prints the kind of a type: `Int` is a `Type`, while `Option` takes a
+`Type` and builds one:
+
+```text
+flick> :t List.map
+(a -> b)^c -> List a -> List b
+flick> :t 1 + 2
+Int
+flick> :k Option
+Type -> Type
+```
+
+**Shadowing.** Defining a name again gives later phrases the new binding, while
+functions checked earlier keep the binding they saw:
+
+```text
+flick> let rate = 2
+flick> let price n = n * rate
+flick> let rate = 10
+flick> (price 3, rate)
+(6, 10) : (Int, Int)
+```
+
+**`let!` and effects.** Expressions run with live host services. `let!` runs an
+effectful phrase once and binds its pure result, so later phrases read the
+value without repeating the effect:
+
+```text
+flick> let! roll =
+..   Platform.stdout_line "rolling once"
+..   6
+rolling once
+flick> roll + roll
+12 : Int
+```
+
+`let!` belongs only to the REPL; in a `.fl` source file the compiler rejects it
+with `FLICK-S019`. In a shared link, `let!` phrases wait for **Run** so effects
+never fire on their own.
+
+**`:backend`.** The browser REPL runs on a sandboxed WebAssembly VM by default
+and switches to the JavaScript runtime with `:backend js` (and back with
+`:backend vm`). Declarations replay and plain-data `let!` values (`Int`,
+`String`, lists, records, variants) transfer as literals; `Ref` cells,
+functions, and host handles cannot be serialized and are marked lost on switch:
+
+```text
+flick> let triple x = x * 3
+flick> let! base = 10 + 4
+flick> :backend js
+flick> triple base
+42 : Int
+```
+
+**Images.** On the `vm` backend, `:image save <name>` snapshots the live heap —
+including `Ref` cells and closures — into browser `IndexedDB`, and
+`:image load <name>` restores it. Host handles are skipped, and an image from
+another compiler build is refused naming both builds rather than deleted:
+
+```text
+flick> let! counter = Ref.make 0
+flick> Ref.update counter (+ 1)
+() : Unit
+flick> :image save step1
+flick> Ref.update counter (+ 10)
+() : Unit
+flick> Ref.get counter
+11 : Int
+flick> :image load step1
+flick> Ref.get counter
+1 : Int
+```
+
+For local projects, `:load`, hot-swap, `:search`, and every command flag, see
+the [REPL reference](../../reference/repl/).
+
+**Try:** click **Open in REPL** in the toolbar. Type `:t line_total`, then
+`line_total { name = "coffee"; cents = 320; count = 3 }`.
+
+</TourLesson>

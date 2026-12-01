@@ -9,6 +9,7 @@ mod debug;
 mod eval;
 pub mod format;
 mod hotswap;
+mod hotswap_init;
 mod hotswap_types;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod jobs;
@@ -19,7 +20,7 @@ mod let_bang;
 mod measure;
 mod migrate;
 pub(crate) mod program;
-mod program_swap;
+pub(crate) mod program_swap;
 mod repl_step;
 mod step;
 mod stepper;
@@ -51,6 +52,10 @@ use jobs::JobTable;
 use migrate::StateCellRecord;
 pub(crate) use program::SessionProgram;
 use stepper::{CachedPrepared, SuspendedTask};
+
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use crate::attach::ActiveMainTask;
+use crate::tier2::{ExecutionCounters, NativeRegionCache};
 
 use crate::image::{
     self, HeapInventory, ImageError, LoadReport, SaveSelection, UnloadReport, VmImage,
@@ -150,6 +155,8 @@ pub struct VmSession {
     pub(crate) program: SessionProgram,
     pub(crate) persistent: SessionPersistentState,
     pub(crate) modules: BTreeMap<String, Interface>,
+    pub(crate) module_declarations: BTreeMap<String, Interface>,
+    pub(crate) module_packages: BTreeMap<String, Option<String>>,
     pub(crate) retired_cells: Vec<(String, Value)>,
     pub(crate) retired_lazies: Vec<(String, Value)>,
     pub(crate) root_layer: Option<Value>,
@@ -160,16 +167,20 @@ pub struct VmSession {
     pub(crate) binding_schemes: BTreeMap<Name, Type>,
     pub(crate) state_cells: BTreeMap<Name, StateCellRecord>,
     pub(crate) tier1_cache: BTreeMap<(Name, Option<Name>), CachedPrepared>,
+    pub(crate) tier2_cache: NativeRegionCache,
+    pub(crate) last_tier2_counters: Option<ExecutionCounters>,
     pub(crate) region_invalidators: Vec<Box<dyn RegionInvalidator>>,
     pub(crate) step_tasks: BTreeMap<StepTaskId, SuspendedTask>,
     pub(crate) next_step_task: StepTaskId,
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    pub(crate) active_main: Option<ActiveMainTask>,
     jobs: JobTable,
-    host_mode: HostMode,
-    program_args: Vec<String>,
-    host_callbacks: Option<Box<dyn HostCallbacks>>,
+    pub(crate) host_mode: HostMode,
+    pub(crate) program_args: Vec<String>,
+    pub(crate) host_callbacks: Option<Box<dyn HostCallbacks>>,
     active_eval: Option<Box<SuspendedSessionEval>>,
-    fuel: u64,
-    sandbox: SandboxConfig,
+    pub(crate) fuel: u64,
+    pub(crate) sandbox: SandboxConfig,
     shutdown_done: bool,
 }
 
@@ -198,12 +209,17 @@ impl VmSession {
     /// Creates a live VM session with an explicit [`HostMode`] and [`SandboxConfig`].
     pub fn with_sandbox(host_mode: HostMode, sandbox: SandboxConfig) -> Self {
         let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+        let tier2_cache = NativeRegionCache::new();
+        let region_invalidators: Vec<Box<dyn RegionInvalidator>> =
+            vec![Box::new(tier2_cache.clone())];
         Self {
             heap: Heap::new(),
             execution: allocate_execution_id(),
             program: SessionProgram::new(),
             persistent: SessionPersistentState::default(),
             modules: BTreeMap::new(),
+            module_declarations: BTreeMap::new(),
+            module_packages: BTreeMap::new(),
             retired_cells: Vec::new(),
             retired_lazies: Vec::new(),
             root_layer: None,
@@ -214,9 +230,13 @@ impl VmSession {
             binding_schemes: BTreeMap::new(),
             state_cells: BTreeMap::new(),
             tier1_cache: BTreeMap::new(),
-            region_invalidators: Vec::new(),
+            tier2_cache,
+            last_tier2_counters: None,
+            region_invalidators,
             step_tasks: BTreeMap::new(),
             next_step_task: 1,
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            active_main: None,
             jobs: JobTable::new(),
             host_mode,
             program_args: Vec::new(),
@@ -311,6 +331,20 @@ impl VmSession {
     /// Registers the closed type [`Interface`] for a loaded module.
     pub fn register_module_interface(&mut self, interface: Interface) {
         self.modules.insert(interface.module.clone(), interface);
+    }
+
+    /// Registers a module's public [`Interface`], full top-level `declarations`
+    /// (including private bindings), and optional owning `package` for REPL attach.
+    pub fn register_compiled_module(
+        &mut self,
+        interface: Interface,
+        declarations: Interface,
+        package: Option<String>,
+    ) {
+        let name = interface.module.clone();
+        self.modules.insert(name.clone(), interface);
+        self.module_declarations.insert(name.clone(), declarations);
+        self.module_packages.insert(name, package);
     }
 
     /// Returns the registered [`Interface`] for `module`, if loaded.
@@ -416,6 +450,12 @@ impl VmSession {
         let bg_res = self.jobs.kill_all();
         let mut heap_err: Option<Error> = None;
         if let Err(err) = self.abort_all_step_tasks() {
+            heap_err.get_or_insert(err);
+        }
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        if let Some(active_main) = self.active_main.take()
+            && let Err(err) = active_main.abort(&mut self.heap, self.program.program(), None)
+        {
             heap_err.get_or_insert(err);
         }
         for handler in mem::take(&mut self.handlers) {

@@ -27,6 +27,7 @@ mod plugin;
 mod proofs;
 mod report;
 mod sections;
+mod type_let;
 mod types;
 
 use std::mem;
@@ -613,3 +614,5 @@ mod section_owner_tests;
 mod section_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod type_let_tests;

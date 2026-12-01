@@ -18,7 +18,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 35;
+pub const IFACE_VERSION: u32 = 36;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -61,6 +61,8 @@ pub enum Decl {
     Kind,
     /// `A` of `kind K = A | B`
     KindMember,
+    /// `type let F params = body`: a type-level function
+    TypeLet,
     Service,
     Class,
     Constructor,

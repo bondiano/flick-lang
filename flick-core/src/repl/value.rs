@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::iface::{Decl, Interface, Namespace};
 use crate::project::Compilation;
 use crate::types::lang::{self, Lang};
@@ -9,7 +11,7 @@ use crate::types::{Form, Row, Type, builtins};
 
 /// Extraction limits that keep REPL printing responsive on large or deeply
 /// nested values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrintLimits {
     /// Maximum nesting depth before substituting `…`.
     pub max_depth: usize,
@@ -84,7 +86,7 @@ impl PrintOptions {
 /// Any execution backend (`flick-vm`, JS, Go, or an external component) produces this tree so the
 /// REPL pretty-printer, width wrapping, truncation, cycle markers, and ANSI
 /// color palette stay identical across backends.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrintableValue {
     Unit,
     Bool(bool),
@@ -155,6 +157,26 @@ impl TypePrintContext {
         ctx
     }
 
+    /// Collects opaque types, transparent aliases, and constructor schemes from
+    /// built-in interfaces and an explicit set of module [`Interface`]s.
+    #[must_use]
+    pub fn from_interfaces<'a>(
+        interfaces: impl IntoIterator<Item = &'a Interface>,
+        current_module: &str,
+    ) -> Self {
+        let mut ctx = Self {
+            current_module: current_module.to_owned(),
+            ..Self::default()
+        };
+        for builtin in builtins() {
+            ctx.learn_interface(builtin);
+        }
+        for iface in interfaces {
+            ctx.learn_interface(iface);
+        }
+        ctx
+    }
+
     fn learn_interface(&mut self, iface: &Interface) {
         for export in &iface.exports {
             match export.entity.namespace {
@@ -184,7 +206,8 @@ impl TypePrintContext {
                             | Form::Service { .. }
                             | Form::Class { .. }
                             | Form::ModuleContract { .. }
-                            | Form::ModuleSignature { .. } => {}
+                            | Form::ModuleSignature { .. }
+                            | Form::TypeLet { .. } => {}
                         }
                     }
                     if matches!(export.decl, Decl::Opaque | Decl::Abstract) {

@@ -29,6 +29,10 @@
           "named": true
         },
         {
+          "type": "char",
+          "named": true
+        },
+        {
           "type": "constructor",
           "named": true
         },
@@ -97,6 +101,10 @@
         },
         {
           "type": "brackets",
+          "named": true
+        },
+        {
+          "type": "char",
           "named": true
         },
         {
@@ -173,6 +181,10 @@
         },
         {
           "type": "brackets",
+          "named": true
+        },
+        {
+          "type": "char",
           "named": true
         },
         {
@@ -257,6 +269,10 @@
           "named": true
         },
         {
+          "type": "char",
+          "named": true
+        },
+        {
           "type": "constructor",
           "named": true
         },
@@ -326,6 +342,10 @@
         },
         {
           "type": "brackets",
+          "named": true
+        },
+        {
+          "type": "char",
           "named": true
         },
         {
@@ -586,6 +606,10 @@
   {
     "type": "catch",
     "named": false
+  },
+  {
+    "type": "char",
+    "named": true
   },
   {
     "type": "class",

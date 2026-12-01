@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use crate::common::{APP, project};
+use crate::common::{APP, example, project};
 
 const LOOP_MAIN_SRC: &str = "\
 module App.Main exposing (main)
@@ -316,4 +316,56 @@ let tests = [
     assert_eq!(parsed["failed"], 1);
     assert_eq!(parsed["tests"][0]["status"], "failed");
     assert_eq!(parsed["tests"][0]["kind"], "timeout");
+}
+
+#[test]
+fn examples_mtl_planner_and_capabilities_run_on_vm_tier_2() {
+    let mtl = example("mtl", "vm_tier2_mtl");
+    let test_out = flick_no_path(
+        &mtl,
+        &[
+            "test",
+            "test/App/PlanTest.fl",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "2",
+            "--reporter",
+            "json",
+        ],
+    );
+    assert!(
+        test_out.status.success(),
+        "examples/mtl PlanTest --vm-tier 2 failed:\n{}",
+        stderr(&test_out)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_str(&stdout(&test_out)).expect("valid JSON PlanTest report");
+    assert_eq!(parsed["passed"], 8);
+    assert_eq!(parsed["failed"], 0);
+
+    let cap_out = flick_no_path(
+        &mtl,
+        &[
+            "run",
+            "--target",
+            "vm",
+            "--vm-tier",
+            "2",
+            "--entry",
+            "App.Capabilities",
+        ],
+    );
+    assert!(
+        cap_out.status.success(),
+        "examples/mtl App.Capabilities --vm-tier 2 failed:\n{}",
+        stderr(&cap_out)
+    );
+    assert_eq!(
+        stdout(&cap_out),
+        "identity ok=5 state=15 log=begin,done\n\
+         identity error=negative state=10 log=begin\n\
+         eff ok=5 state=15 log=begin,done\n\
+         eff error=negative state=10 log=begin\n"
+    );
 }

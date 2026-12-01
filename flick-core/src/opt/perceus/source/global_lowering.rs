@@ -60,13 +60,15 @@ impl Lower<'_> {
         if name.module == "$rt" {
             return self.synth_rt_global(name, span);
         }
-        let item = *self
-            .sources
-            .get(name)
-            .ok_or_else(|| LowerError::UnknownGlobal {
+        let Some(&item) = self.sources.get(name) else {
+            if self.external_globals.contains(name) {
+                return Ok(());
+            }
+            return Err(LowerError::UnknownGlobal {
                 name: name.clone(),
                 span,
-            })?;
+            });
+        };
         let code = self.reserve(item.span)?;
         // Register before visiting the body: recursive functions refer to
         // a global symbol, never capture their own global root.
@@ -192,10 +194,14 @@ impl Lower<'_> {
             }
             return self.intrinsic(Intrinsic::FromResult, false, vec![], block, span);
         }
+        let can_bridge_foreign = self.allow_foreign_bridge
+            && (!self.stdlib_foreign_only
+                || value
+                    .binding
+                    .module_export()
+                    .is_some_and(|(from, _)| from.starts_with("flick:")));
         let kind = match foreign_intrinsic(value) {
-            Some(Intrinsic::Host(HostPrimitive::ProcessSpawn)) | None
-                if self.allow_foreign_bridge =>
-            {
+            Some(Intrinsic::Host(HostPrimitive::ProcessSpawn)) | None if can_bridge_foreign => {
                 return self.foreign_bridge(value, name, span, block);
             }
             Some(kind) => kind,
@@ -207,7 +213,7 @@ impl Lower<'_> {
             }
         };
         if !foreign_intrinsic_adapter_valid(value, kind) {
-            if self.allow_foreign_bridge {
+            if can_bridge_foreign {
                 return self.foreign_bridge(value, name, span, block);
             }
             return Err(unsupported("foreign ownership adapter", span));

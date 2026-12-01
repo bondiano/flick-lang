@@ -248,7 +248,7 @@ fn the_mtl_planner_matches_js_on_vm_tier0_and_tier1() {
         let mut js_args = vec!["run", "--target", "js", "--"];
         js_args.extend_from_slice(args);
         let js = flick_in(&dir, &js_args);
-        for tier in ["0", "1"] {
+        for tier in ["0", "1", "2"] {
             let mut vm_args = vec![
                 "run",
                 "--target",
@@ -280,6 +280,78 @@ fn the_mtl_planner_matches_js_on_vm_tier0_and_tier1() {
                 "stderr mismatch for {args:?} (tier {tier})"
             );
         }
+    }
+
+    assert_mtl_tests_and_capabilities_match_js(&dir);
+}
+
+fn assert_mtl_tests_and_capabilities_match_js(dir: &Path) {
+    let js_plan_tests = flick_in(
+        dir,
+        &[
+            "test",
+            "test/App/PlanTest.fl",
+            "--target",
+            "js",
+            "--seed",
+            "7",
+            "--reporter",
+            "json",
+        ],
+    );
+    assert!(js_plan_tests.status.success(), "{js_plan_tests:?}");
+    let js_plan_json: serde_json::Value =
+        serde_json::from_slice(&js_plan_tests.stdout).expect("valid js PlanTest json");
+    assert_eq!(js_plan_json["passed"], 8);
+    assert_eq!(js_plan_json["failed"], 0);
+
+    let js_capabilities = flick_in(
+        dir,
+        &["run", "--target", "js", "--entry", "App.Capabilities"],
+    );
+    assert!(js_capabilities.status.success(), "{js_capabilities:?}");
+
+    for tier in ["0", "1", "2"] {
+        let vm_plan_tests = flick_in(
+            dir,
+            &[
+                "test",
+                "test/App/PlanTest.fl",
+                "--target",
+                "vm",
+                "--vm-tier",
+                tier,
+                "--seed",
+                "7",
+                "--reporter",
+                "json",
+            ],
+        );
+        assert!(vm_plan_tests.status.success(), "{vm_plan_tests:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&vm_plan_tests.stdout),
+            String::from_utf8_lossy(&js_plan_tests.stdout),
+            "PlanTest JSON mismatch vs js on tier {tier}"
+        );
+
+        let vm_capabilities = flick_in(
+            dir,
+            &[
+                "run",
+                "--target",
+                "vm",
+                "--vm-tier",
+                tier,
+                "--entry",
+                "App.Capabilities",
+            ],
+        );
+        assert!(vm_capabilities.status.success(), "{vm_capabilities:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&vm_capabilities.stdout),
+            String::from_utf8_lossy(&js_capabilities.stdout),
+            "App.Capabilities stdout mismatch vs js on tier {tier}"
+        );
     }
 }
 

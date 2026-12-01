@@ -253,3 +253,11 @@ test("record spreads share ellipsis tokens without changing with handlers", () =
   for (const token of spreads) assert.ok(token.scopes.includes("keyword.operator.flick"));
   assert.ok(scopesFor("try work () with | _ -> ()", "with").includes("keyword.control.flick"));
 });
+
+test("a char index is one character, and a loop label stays a label", () => {
+  for (const char of ["'a'", "'🦌'", "'\\n'", "'\\u{1F98C}'"]) {
+    const scopes = scopesFor(`type let C = [${char}]`, char);
+    assert.ok(scopes.includes("constant.character.flick"), `${char}: ${JSON.stringify(scopes)}`);
+  }
+  assert.ok(scopesFor("'outer: loop { break 'outer }", "'outer").includes("entity.name.label.flick"));
+});

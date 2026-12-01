@@ -1,5 +1,5 @@
 // The real compiler modules expose APIs this build-time lexer does not use.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 use std::env;
 #[cfg(feature = "embedded-std")]

@@ -50,6 +50,7 @@ module.exports = grammar({
       alias($._proof, $.keyword),
       $._native,
       $.attribute,
+      $.char,
       $.label,
       $._foreign,
       $._from,
@@ -110,7 +111,7 @@ module.exports = grammar({
       alias('=', $.operator),
     )),
     _condition_token: $ => choice(
-      $.parens, $.brackets, $.braces, $.label, $.identifier, $.constructor, $.boolean,
+      $.parens, $.brackets, $.braces, $.char, $.label, $.identifier, $.constructor, $.boolean,
       $.number, $.string, $.raw_string, $.multiline_string, $.member, $._optional_member,
       alias(choice(...KEYWORDS.filter(k => !['do', 'let', 'module', 'import', 'type', 'service', 'class', 'instance'].includes(k))), $.keyword),
       alias(choice(...OPERATORS.filter(k => ![',', ';', '='].includes(k))), $.operator),
@@ -140,6 +141,9 @@ module.exports = grammar({
     // `@lang int` or `@pkg.rename "x"`: plain or namespaced attribute name
     attribute: _ => token(seq('@', /[a-z_][A-Za-z0-9_]*/, optional(seq('.', /[a-z_][A-Za-z0-9_]*/)))),
     label: _ => token(seq("'", /[a-z_][A-Za-z0-9_]*/)),
+    // a type-level Char: one scalar or one escape between single quotes,
+    // which no label closes with
+    char: _ => token(seq("'", choice(/[^'\\\n]/, /\\(u\{[0-9a-fA-F]*\}|[^{\n])/), "'")),
     operator: _ => choice(...OPERATORS),
 
     // `.name` is a field or module member even when it spells a keyword

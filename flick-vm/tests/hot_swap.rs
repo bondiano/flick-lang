@@ -7,6 +7,8 @@
 //!   binding across multi-module chains;
 //! - bytecode verification before committing any swap.
 
+#[path = "hot_swap_support/regions.rs"]
+mod regions;
 #[path = "hot_swap_support/mod.rs"]
 mod support;
 
@@ -61,7 +63,7 @@ fn run_two_version_render_scenario(tier: ExecutionTier) {
         .expect("start driver task");
     let pause_steps = match tier {
         ExecutionTier::Tier0 => 7,
-        ExecutionTier::Tier1 => 6,
+        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 6,
     };
     assert!(matches!(
         session
@@ -97,6 +99,7 @@ fn run_two_version_render_scenario(tier: ExecutionTier) {
 fn suspended_frame_and_captured_closure_preserve_two_version_semantics_on_tier0_and_tier1() {
     run_two_version_render_scenario(ExecutionTier::Tier0);
     run_two_version_render_scenario(ExecutionTier::Tier1);
+    run_two_version_render_scenario(ExecutionTier::Tier2);
 }
 
 #[test]

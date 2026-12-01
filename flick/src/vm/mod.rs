@@ -8,6 +8,8 @@ pub(crate) mod lower;
 #[cfg(feature = "vm")]
 mod run;
 #[cfg(feature = "vm")]
+mod run_attach;
+#[cfg(feature = "vm")]
 mod run_image;
 #[cfg(feature = "vm")]
 mod test;
@@ -167,6 +169,8 @@ pub(super) fn target_override(
         skip_backend_check_target: true,
         disable_native_overrides: no_native_overrides,
         repl_private_access: BTreeMap::new(),
+        external_interfaces: BTreeMap::new(),
+        external_privates: BTreeMap::new(),
     }
 }
 

@@ -37,6 +37,7 @@ pub(super) fn at_atom_start(p: &Parser) -> bool {
         | K::Number
         | K::BigInt
         | K::String
+        | K::Char
         | K::TrueKw
         | K::FalseKw
         | K::LParen
@@ -65,7 +66,7 @@ pub(super) fn atom_pattern(p: &mut Parser) -> Option<Done> {
             expr::con_path(p);
             K::ConPat
         }
-        K::Number | K::BigInt | K::String | K::TrueKw | K::FalseKw => {
+        K::Number | K::BigInt | K::String | K::Char | K::TrueKw | K::FalseKw => {
             p.bump();
             K::LitPat
         }

@@ -27,7 +27,7 @@ let load_view id =
   view
 
 live_users : Layer none none {Users}
-let live_users = Layer.succeed Users { get = fun id -> { id = id; name = "from the database" } }
+let live_users = Layer.succeed Users { get = ({ id = _; name = "from the database" }) }
 
 live_log : Layer none none {Log}
 let live_log =
@@ -39,7 +39,7 @@ first : UserId
 let first = "u1"
 
 find_user : UserId -> Option User
-let find_user id = List.find (fun user -> user.id == id) [{ id = first; name = "Ada" }]
+let find_user id = List.find (_.id == id) [{ id = first; name = "Ada" }]
 
 test_log : Layer none none {Log}
 let test_log = Layer.succeed Log { info = fun _ -> () }

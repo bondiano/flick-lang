@@ -300,7 +300,7 @@ impl<'a> Printer<'a> {
             let closing = self.suffix(closing);
             return docvec![self.a, doc, closing];
         };
-        if body.kind != K::Block {
+        if !matches!(body.kind, K::Block | K::TypeBlock) {
             let doc = self.generic(n);
             let closing = self.suffix(closing);
             return docvec![self.a, doc, closing];

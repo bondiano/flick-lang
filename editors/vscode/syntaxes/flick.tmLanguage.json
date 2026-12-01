@@ -352,6 +352,7 @@
     },
     "names": {
       "patterns": [
+        { "name": "constant.character.flick", "match": "'(?:[^'\\\\\\n]{1,2}|\\\\(?:u\\{[0-9a-fA-F]*\\}|[^{\\n]))'" },
         { "name": "entity.name.label.flick", "match": "'[a-z_][A-Za-z0-9_]*\\b" },
         { "name": "entity.name.type.flick", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
         {

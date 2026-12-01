@@ -209,6 +209,7 @@ impl Session {
             Decl::Abstract => format!("type {display_name} : {}  -- abstract", kind_str()),
             Decl::Adt => format!("type {display_name} : {}", kind_str()),
             Decl::Kind => format!("kind {display_name}"),
+            Decl::TypeLet => format!("type let {display_name} : {}", kind_str()),
             Decl::KindMember => {
                 let k = export
                     .definition
@@ -322,6 +323,7 @@ impl Session {
                 | Decl::Error
                 | Decl::Kind
                 | Decl::KindMember
+                | Decl::TypeLet
                 | Decl::ModuleType => types.push(exp),
                 Decl::Constructor => constructors.push(exp),
                 Decl::Class => classes.push(exp),

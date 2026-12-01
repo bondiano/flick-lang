@@ -54,6 +54,10 @@ pub use program::{
     execute_sandboxed_program_outcome, execute_tests_program, execute_tests_program_with_host,
     execute_tests_program_with_options, format_forbid_only,
 };
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+pub(crate) use program::{
+    MainTier0SliceResult, SuspendedMainTier0, abort_main_tier0, start_main_tier0, step_main_tier0,
+};
 pub(crate) use program::{
     SessionHandlerKind, SessionPersistentState, SessionRunSpec, SessionStepStatus,
     SessionSyntheticCodes, SuspendedSessionEval, SuspendedTier0, Tier0StepResult,

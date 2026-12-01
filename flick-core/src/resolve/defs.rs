@@ -66,6 +66,9 @@ fn declaration(decl: &Node, text: &str, file: FileId, defs: &mut Vec<Def>) {
                     .map(|t| def(Namespace::Value, t, None, Decl::Let)),
             );
         }
+        K::TypeLetDecl => {
+            defs.extend(first(K::Con).map(|t| def(Namespace::Type, t, None, Decl::TypeLet)));
+        }
         K::RecGroup => {
             for members in decl.nodes().filter(|n| n.kind == K::Members) {
                 for member in members.nodes() {

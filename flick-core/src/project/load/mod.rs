@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use flick_ir::{Exports, Initialization};
 use flick_plugin::PluginMetadata;
 
 mod checking;
@@ -320,7 +321,7 @@ fn run_in(
         packages,
         modules: Vec::new(),
         by_name: BTreeMap::new(),
-        from_packages: BTreeMap::new(),
+        from_packages: target_override.map_or_default(|o| o.external_interfaces.clone()),
         diagnostics,
         lowered: (!check_only || lower_packages_only || environment_preflight).then(Vec::new),
         lower_packages_only,
@@ -333,7 +334,7 @@ fn run_in(
         preloaded_plugins: HashMap::new(),
         plugin_metadata: HashMap::new(),
         plugin_attributes: Arc::from([]),
-        privates: BTreeMap::new(),
+        privates: target_override.map_or_default(|o| o.external_privates.clone()),
         repl_private_access: target_override.map_or_default(|o| o.repl_private_access.clone()),
         prove_contracts: mode == Mode::Prove,
         selected_roots: HashSet::new(),
@@ -413,11 +414,11 @@ fn run_in(
                             items: Vec::new(),
                             preambles: Vec::new(),
                             labels: BTreeMap::new(),
-                            initialization: flick_ir::Initialization::default(),
+                            initialization: Initialization::default(),
                             types: Vec::new(),
                             records: BTreeMap::new(),
                             package: None,
-                            exports: flick_ir::Exports::default(),
+                            exports: Exports::default(),
                         }),
                         Arc::new(interface.clone()),
                         Vec::new(),

@@ -132,6 +132,7 @@ impl Session {
                         | Decl::Error
                         | Decl::Kind
                         | Decl::KindMember
+                        | Decl::TypeLet
                         | Decl::ModuleType => DocLinkKind::Type,
                     }
                 }

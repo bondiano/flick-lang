@@ -274,8 +274,16 @@ fn verify_loop_and_branch_instr(
                 ));
             }
             check_call_target(prepared, func_idx, pc, *code, args.len(), "loop")?;
+            let mut seen_args = BTreeSet::new();
             for &arg in args {
                 check_slot(func_idx, pc, slots, arg, "loop arg")?;
+                if !seen_args.insert(arg) {
+                    return Err(BytecodeVerifyError::at(
+                        func_idx,
+                        pc,
+                        format!("duplicate loop arg slot {arg}"),
+                    ));
+                }
             }
             Ok(())
         }

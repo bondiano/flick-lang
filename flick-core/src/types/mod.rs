@@ -120,6 +120,7 @@ mod suspended;
 mod toplevel;
 mod ts_forms;
 mod ty;
+mod type_let;
 mod typing;
 mod ui;
 mod unify;

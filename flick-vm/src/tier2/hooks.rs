@@ -34,6 +34,32 @@ impl BailoutKind {
     ];
 }
 
+/// Reason a tier-2 compiled pure region bailed out and replayed on tier 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RegionBailoutKind {
+    /// A runtime type/layout/closure/scheduler/fuel guard failed.
+    Guard,
+    /// The compiled Cranelift region trapped at runtime.
+    Trap,
+    /// The 64 MiB linear-memory bump arena reached its hard limit.
+    ArenaLimit,
+    /// An input or output value could not be represented in the region ABI.
+    UnrepresentableValue,
+    /// An external `CellHandle` identity check failed or was invalid/foreign.
+    CellIdentity,
+}
+
+impl RegionBailoutKind {
+    /// Returns every distinct region bailout kind in deterministic order.
+    pub const ALL: [Self; 5] = [
+        Self::Guard,
+        Self::Trap,
+        Self::ArenaLimit,
+        Self::UnrepresentableValue,
+        Self::CellIdentity,
+    ];
+}
+
 /// Deterministic execution counters collected during a tier-2 run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionCounters {
@@ -45,6 +71,12 @@ pub struct ExecutionCounters {
     pub instructions_dispatched: u64,
     /// Per-reason breakdown of `loop_bailouts`.
     pub bailouts_by_kind: BTreeMap<BailoutKind, u64>,
+    /// Number of invocations of Cranelift-compiled pure regions.
+    pub region_calls: u64,
+    /// Total number of pure region bailouts that replayed cleanly on tier 1.
+    pub region_bailouts: u64,
+    /// Per-reason breakdown of `region_bailouts`.
+    pub region_bailouts_by_kind: BTreeMap<RegionBailoutKind, u64>,
 }
 
 impl ExecutionCounters {
@@ -59,6 +91,22 @@ impl ExecutionCounters {
     #[must_use]
     pub fn bailouts_of(&self, kind: BailoutKind) -> u64 {
         self.bailouts_by_kind.get(&kind).copied().unwrap_or(0)
+    }
+
+    /// Records one pure region bailout of `kind`.
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(crate) fn record_region_bailout(&mut self, kind: RegionBailoutKind) {
+        self.region_bailouts += 1;
+        *self.region_bailouts_by_kind.entry(kind).or_insert(0) += 1;
+    }
+
+    /// Returns how many region bailouts of `kind` occurred during execution.
+    #[must_use]
+    pub fn region_bailouts_of(&self, kind: RegionBailoutKind) -> u64 {
+        self.region_bailouts_by_kind
+            .get(&kind)
+            .copied()
+            .unwrap_or(0)
     }
 }
 
@@ -75,4 +123,18 @@ pub enum BailoutHook {
     /// Cap the native loop iteration budget to `max_iters`, forcing a mid-loop
     /// [`BailoutKind::FuelBudget`] bailout from compiled native code while leaving all cells untouched.
     ForceFuelBailoutAfter(u64),
+}
+
+/// Test hook controlling forced bailouts during tier-2 pure region execution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RegionBailoutHook {
+    /// Normal execution with no forced bailouts.
+    #[default]
+    None,
+    /// Force a pre-call bailout with the given [`RegionBailoutKind`] before entering Wasm.
+    ForceBeforeCall(RegionBailoutKind),
+    /// Trigger an actual WebAssembly `unreachable` trap inside the compiled pure region.
+    ForceWasmTrap,
+    /// Force the 64 MiB linear-memory arena allocator to hit [`RegionBailoutKind::ArenaLimit`].
+    ForceArenaLimit,
 }

@@ -75,9 +75,11 @@ change needs.
 | [Live VM hot swap and atomic typed state migrations](#live-vm-hot-swap-and-atomic-typed-state-migrations) | no | — |
 | [VM Tier 1 is the default for `--target vm`](#vm-tier-1-is-the-default-for---target-vm) | no | — |
 | [VM Tier 2 compiles integer loops through Cranelift](#vm-tier-2-compiles-integer-loops-through-cranelift) | no | — |
+| [VM Tier 2 compiles pure regions through Cranelift](#vm-tier-2-compiles-pure-regions-through-cranelift) | no | — |
 | [Plugin protocol `0.6.0`: extensible `@attributes`](#plugin-protocol-060-extensible-attributes) | no | `FLICK-P035`, `FLICK-P036`, `FLICK-P044`, `FLICK-S014` |
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
+| [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -996,8 +998,9 @@ migrations on `VmSession` across both tier 0 and tier 1:
   commit, cached fused tier-1 bytecode, dictionary pools, newly introduced
   helper globals, and per-task effect-handler caches are invalidated or
   extended monotonically for all affected bindings, and pluggable
-  `RegionInvalidator` hooks receive the same invalidation set (native-region
-  invalidation awaits native-region compilation in `#982`/`#983`).
+  `RegionInvalidator` hooks including `NativeRegionCache` receive the same
+  invalidation set so compiled tier-2 pure regions are evicted whenever any
+  transitively referenced binding changes.
 - **Atomic state migrations**: `declare_state_cell`, `migrate_state_cells`, and
   `swap_with_migration` run pure `Old -> New` migration functions over declared
   `Ref` or direct-value state cells under pure capabilities, transitive purity
@@ -1067,3 +1070,15 @@ Releases distribute a standalone `flick-vm` binary beside `flick` containing the
 - `flick build --target vm --exe` appends the serialized sandbox policy, `.fvm` image, and `FLKQ` trailer onto the matching `flick-vm` runtime beside `flick` (or `FLICK_VM_BIN`), producing self-contained `flick-<entry>` executables that run with an empty `PATH` and enforce build-time `--capabilities`, `--allow-capability`, `--deny-capability`, `--fuel`, `--heap-bytes`, `--wall-time`, and `--max-stack-depth` settings (`[target.vm]` in `flick.toml`). Mismatched compiler or memory-IR hashes fail naming both digests (`FLICK-P012`); a missing runtime binary fails with `FLICK-P013` and never downloads another revision.
 
 Existing Flick sources require no edits.
+
+## VM Tier 2 compiles pure regions through Cranelift
+
+`flick_vm::tier2` extends `native-regions` beyond integer loops to compile eligible higher-order pure regions into one standalone core WebAssembly module per prepared program, validated with `wasmparser` and compiled through `wasmtime` and Cranelift:
+
+- Compiled pure entries use native WebAssembly locals, direct intra-region calls, a typed indirect closure table with compact length-headed captures, inter-procedural value facts that devirtualize curried applications and load closed-record slots directly, 1-word packing for single-field nominal wrappers, and external `Ref` cell handles that preserve `Ref.same` identity across marshaling.
+- Each prepared region module imports only from `"flick_vm"`, resets its globals and linear-memory bump arena on entry, compacts surviving values across loop iterations and self-tail calls, caps linear memory at 64 MiB (`1024` pages), and serializes concurrent calls to the same prepared entry; `VmSession` wires `NativeRegionCache` as a `RegionInvalidator` hook for live hot swap, rollback, and module unload.
+- Any runtime type/layout guard failure, WebAssembly trap, 64 MiB arena limit, unrepresentable value, or cell-identity failure bails out without leaking region state and replays the call on tier 1 with the original unmodified inputs. Existing Flick sources require no edits.
+
+## Attach an authenticated REPL to a running VM process
+
+`flick run --target vm --attach [addr]` (and the `flick_vm::attach` embedding API) optionally opens a single-session authenticated `flick-attach/0.1` REPL listener over shared `Content-Length` framing. Attach is off by default across all profiles (no release default opens a socket). The default transport is an owner-only `0600` Unix domain socket verifying peer UID; TCP requires an explicit `host:port` and a 256-bit token generated at startup into an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` inspects loaded modules and globals with their types, prints live values, compiles phrases locally against process-reported interfaces, sends verified bytecode executed as a safe-point task under sandbox capabilities and fuel limits (`Ctrl-C` cancels only the attach task, never the process), and hot-swaps definitions and server callbacks in place while logging connections, refusals, and swapped bindings without tokens or values. Existing Flick sources require no edits.

@@ -96,7 +96,7 @@ let main () =
         concurrency = None
         targetUtilization = None
       }
-    let _ = Pool.use (fun x -> x) pool
+    let _ = Pool.use (fun x -> String.length x) pool
     ()
   }
 "#;

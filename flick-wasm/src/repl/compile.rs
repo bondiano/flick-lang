@@ -104,6 +104,7 @@ pub(super) fn export_summary_json(export: &Export) -> Value {
         Decl::Kind => "kind",
         Decl::KindMember => "kind_member",
         Decl::ModuleType => "module_type",
+        Decl::TypeLet => "type_let",
     };
     json!({
         "name": export.entity.name,

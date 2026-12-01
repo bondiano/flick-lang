@@ -1,6 +1,8 @@
 //! Backend-neutral REPL loop (`BufRead` + `Write` + interrupt flag),
 //! `--eval` runner, and shared command dispatch.
 
+#[cfg(feature = "vm")]
+pub mod attach;
 pub mod backend_catalog;
 pub mod backend_engine;
 mod backend_engine_open;

@@ -84,6 +84,18 @@ pub(super) fn run_image(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     };
+    if let Some(attach_raw) = options.attach.as_deref() {
+        return super::run_attach::execute_image_with_attach(
+            attach_raw,
+            options.attach_token_file.clone(),
+            tier,
+            &image,
+            &entry,
+            options.args.clone(),
+            sources,
+            global,
+        );
+    }
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
     match tier {

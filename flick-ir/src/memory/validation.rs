@@ -13,11 +13,24 @@ pub fn validate(function: &Function) -> Result<(), Error> {
 /// Checks every code body and symbol/arity edge, including unselected
 /// branches, before the counted interpreter mutates its heap.
 pub fn validate_program(program: &Program) -> Result<(), Error> {
-    let mut globals = BTreeSet::new();
+    let empty = BTreeSet::new();
+    validate_program_with_externals(program, &empty)
+}
+
+/// Checks every code body and symbol/arity edge of `program`, permitting
+/// `Operation::Global` references to `external_globals` already resident in a
+/// live VM session.
+pub fn validate_program_with_externals(
+    program: &Program,
+    external_globals: &BTreeSet<Name>,
+) -> Result<(), Error> {
+    let mut own_globals = BTreeSet::new();
+    let mut globals: BTreeSet<&Name> = external_globals.iter().collect();
     for global in &program.globals {
-        if !globals.insert(&global.name) {
+        if !own_globals.insert(&global.name) {
             return Err(Error::DuplicateGlobal(global.name.clone()));
         }
+        globals.insert(&global.name);
         code_arity(program, global.initializer, 0)?;
     }
     for (&code, function) in &program.functions {
