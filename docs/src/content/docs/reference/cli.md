@@ -258,8 +258,9 @@ A build through a backend component names its work by phase. While it
 resolves the project and checks the build cache: `project resolved`,
 `backend component read`, `backend component digest`, `backend component
 init`, `backend descriptor cache`, `backend component tools discovery`,
-`backend packages report` (once for each time the build asks the component
-for its packages) and `build cache key`. While it emits: `backend prepare
+`backend packages report` (once for each report of the project's packages,
+all the rounds of files it asks the component for together) and `build cache
+key`. While it emits: `backend prepare
 request`, with its parts `backend prepare: …` (preflight and pruning, the
 program, its CBOR encoding, foreign bindings and exports, source inputs,
 interface inputs, Go facts, JavaScript facts, resources and environment);
