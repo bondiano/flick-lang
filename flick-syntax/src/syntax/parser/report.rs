@@ -4,8 +4,8 @@ use std::iter;
 
 use super::{Ctx, K, Parser};
 use crate::diagnostics::{Code, Diagnostic, codes};
-use crate::syntax::lexer::placeholder_index;
 use crate::source::Span;
+use crate::syntax::lexer::placeholder_index;
 
 impl Parser<'_> {
     pub(super) fn found(&self) -> String {
@@ -56,7 +56,8 @@ impl Parser<'_> {
             self.last_error_at = Some(self.pos);
             return true;
         }
-        let message = format!("`{text}` cannot be a name: `_` plus digits is a numbered placeholder");
+        let message =
+            format!("`{text}` cannot be a name: `_` plus digits is a numbered placeholder");
         self.error_at(codes::S021, self.here_span(), message);
         true
     }

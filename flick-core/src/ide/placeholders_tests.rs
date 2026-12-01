@@ -64,6 +64,28 @@ fn a_free_placeholder_stays_and_a_mixed_owner_is_ambiguous() {
 }
 
 #[test]
+fn a_mixed_owner_is_ambiguous_whichever_comes_first() {
+    let decided =
+        decide("module App.A exposing (f)\n\nlet _1 = 10\n\nf : Int -> Int\nlet f = (_2 - _1)\n");
+    assert_eq!(
+        decided,
+        [
+            ("_1".to_owned(), Decision::Rename),
+            ("_2".to_owned(), Decision::Ambiguous),
+            ("_1".to_owned(), Decision::Ambiguous),
+        ]
+    );
+}
+
+#[test]
+fn exposed_constructors_expose_no_other_name() {
+    let decided = decide(
+        "module App.A exposing (main, Shape(..))\n\ntype Shape = Dot\n\n_1 : Int -> Int\nlet _1 x = x\n\nmain : Unit -> Int\nlet main () = _1 1\n",
+    );
+    assert_eq!(decided, all("_1", 3, Decision::Rename));
+}
+
+#[test]
 fn an_exposed_name_is_reported_with_its_uses() {
     let decided = decide(
         "module App.A exposing (_1, g)\n\n_1 : Int\nlet _1 = 1\n\ng : Int\nlet g = _1 + 1\n",

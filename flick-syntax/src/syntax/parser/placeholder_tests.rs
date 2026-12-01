@@ -22,7 +22,10 @@ fn numbered_placeholders_outside_a_section_are_reported() {
     assert_eq!(errors("let a = _1"), ["FLICK-S022 _1"]);
     assert_eq!(errors("let a = f _1 x"), ["FLICK-S022 _1"]);
     assert_eq!(errors("let a = _2 - _1"), ["FLICK-S022 _2"]);
-    assert_eq!(errors("let a = _02 + f _300"), ["FLICK-S020 _02", "FLICK-S020 _300"]);
+    assert_eq!(
+        errors("let a = _02 + f _300"),
+        ["FLICK-S020 _02", "FLICK-S020 _300"]
+    );
 }
 
 #[test]

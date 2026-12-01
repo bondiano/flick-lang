@@ -163,16 +163,16 @@ impl Ide<'_> {
                 _ => Decision::Rename,
             })
             .collect();
-        // an owner mixing a legacy name and a placeholder is ambiguous
+        // an owner mixing a legacy name and a placeholder is ambiguous, judged
+        // on the resolved decisions, not the ones already marked
+        let resolved = decisions.clone();
         for (i, spot) in spots.iter().enumerate() {
             let Some(owner) = spot.owner else { continue };
-            let mixed = |d: Decision| {
-                spots.iter().zip(&decisions).any(|(s, &other)| {
-                    s.owner == Some(owner)
-                        && (other == Decision::Placeholder) != (d == Decision::Placeholder)
-                })
-            };
-            if mixed(decisions[i]) {
+            let placeholder = resolved[i] == Decision::Placeholder;
+            let mixed = spots.iter().zip(&resolved).any(|(s, &other)| {
+                s.owner == Some(owner) && (other == Decision::Placeholder) != placeholder
+            });
+            if mixed {
                 decisions[i] = Decision::Ambiguous;
             }
         }
@@ -191,12 +191,19 @@ impl Ide<'_> {
             return false;
         };
         let text = &self.sources.get(m.file).text;
+        // `exposing (..)` exposes everything; `Shape(..)` only that type's constructors
         m.tree
             .nodes()
             .filter(|n| n.kind == K::ModuleHeader)
             .flat_map(|h| h.nodes().filter(|n| n.kind == K::Exposing))
-            .flat_map(Node::tokens)
-            .any(|t| t.kind == K::DotDot || (!t.kind.is_trivia() && t.text(text) == name))
+            .any(|exposing| {
+                exposing.has_token(K::DotDot)
+                    || exposing.nodes().any(|item| {
+                        item.child_tokens()
+                            .find(|t| matches!(t.kind, K::Ident | K::Con))
+                            .is_some_and(|t| t.text(text) == name)
+                    })
+            })
     }
 }
 
@@ -221,6 +228,11 @@ mod tests {
         let (from, to) = s.spots[2].owner.expect("parenthesized");
         assert_eq!(&s.text[from as usize..to as usize], "(legacy_2 - x)");
         assert_eq!(s.spots[1].owner, None);
+        assert!(
+            substitute("let _1_value = value_1 _ _x1", "legacy")
+                .spots
+                .is_empty()
+        );
         for spot in &s.spots {
             assert_eq!(
                 &s.text[spot.renamed.0 as usize..spot.renamed.1 as usize],

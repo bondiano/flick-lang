@@ -4,8 +4,8 @@
 use super::expr::postfix;
 use super::{Done, Parser};
 use crate::diagnostics::codes;
-use crate::syntax::lexer::placeholder_index;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::lexer::placeholder_index;
 
 /// Parses `_` in application argument position, enforcing at most one hole per
 /// application (`FLICK-S017`) and rejecting postfix forms such as `_.field` or

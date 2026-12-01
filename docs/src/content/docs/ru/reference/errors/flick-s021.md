@@ -1,6 +1,6 @@
 ---
 title: "FLICK-S021"
-source_hash: "ddb305087af343bc"
+source_hash: "58cdb4f1959fc110"
 ---
 
 `_1`, `_2`, … — нумерованные плейсхолдеры, а не имена. Ими нельзя назвать
@@ -9,7 +9,9 @@ source_hash: "ddb305087af343bc"
 
 Проект, написанный до появления плейсхолдеров, может переименовать свои
 связывания `_1` и их использования командой
-`flick migrate numbered-placeholders`.
+`flick migrate numbered-placeholders`: она печатает правки, записывает их с
+`--write`, а экспортируемые имена и неоднозначные скобки сообщает, не
+переписывая.
 
 ```flick fail S021
 module App.Example exposing (sum)
