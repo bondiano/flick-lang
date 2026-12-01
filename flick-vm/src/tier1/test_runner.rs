@@ -5,29 +5,23 @@
 //! on the tier-1 register machine without leaking heap slots or native host
 //! handles.
 
+mod execution;
 mod property;
-
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use std::mem;
 
 use flick_core::ir::memory::{Name, Program};
 
 use crate::sandbox::verify_bytecode;
-use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM};
 use crate::tier0::program::test_helpers::{
-    self, DiscoveredNode, DiscoveredTest, LeafKind, PlannedCase, RunWithTimeout, SelectionPlan,
-    TEST_TIMEOUT_SLICE_STEPS, TEST_TIMEOUT_UNWIND_GRACE_STEPS, TestDeadline, TestRunOptions,
-    TestRunOutcome, skipped_case, timeout_case,
+    self, DiscoveredTest, PlannedCase, SelectionPlan, TestRunOptions, TestRunOutcome, skipped_case,
 };
-use crate::tier0::{
-    CauseToken, Error, Heap, HostMode, LanguageExit, ProgramOutcome, TestCaseResult, Value,
-};
+use crate::tier0::{Error, Heap, HostMode, LanguageExit, ProgramOutcome, TestCaseResult, Value};
+use crate::tier2::BailoutHook;
+use crate::tier2::native::CompiledLoopTable;
 
-use super::machine::{End, Machine, MainStage, OwnerEvidence, RegVal};
-use super::machine_scopes::OwnerState;
+use super::machine::{Machine, MainStage};
+use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared};
 use super::prepare::{prepare, prepare_rooted};
-use super::stepper::StepLoopExit;
 
 /// Prepares `program` for test suite `entry` (with optional `Host.live` `root`)
 /// and executes selected test cases under [`HostMode::Deterministic`].
@@ -176,6 +170,7 @@ pub fn discover_prepared_tests(
     with_prepared_suite(
         heap,
         image,
+        None,
         fuel_per_test,
         host_mode,
         |machine, suite_module, tests_val| {
@@ -229,9 +224,77 @@ pub fn execute_prepared_tests_with_options(
     options: TestRunOptions<'_>,
     host_mode: HostMode,
 ) -> Result<TestRunOutcome, Error> {
+    execute_prepared_tests_with_options_inner(
+        heap,
+        image,
+        None,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+    )
+}
+
+pub(crate) fn execute_prepared_tests_tier2(
+    heap: &mut Heap,
+    image: &Prepared,
+    loops: &CompiledLoopTable,
+    seed: i32,
+    fuel_per_test: u64,
+    skip_groups: &[&str],
+    host_mode: HostMode,
+) -> Result<Vec<TestCaseResult>, Error> {
+    let options = TestRunOptions {
+        skip_groups,
+        ..TestRunOptions::default()
+    };
+    match execute_prepared_tests_with_options_tier2(
+        heap,
+        image,
+        loops,
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+    )? {
+        TestRunOutcome::Completed(results) => Ok(results),
+        TestRunOutcome::ForbiddenOnly(_) => unreachable!("OnlyMode::Auto never forbids only"),
+    }
+}
+
+pub(crate) fn execute_prepared_tests_with_options_tier2(
+    heap: &mut Heap,
+    image: &Prepared,
+    loops: &CompiledLoopTable,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+) -> Result<TestRunOutcome, Error> {
+    execute_prepared_tests_with_options_inner(
+        heap,
+        image,
+        Some(Tier2Runtime::new(loops, BailoutHook::None)),
+        seed,
+        fuel_per_test,
+        options,
+        host_mode,
+    )
+}
+
+fn execute_prepared_tests_with_options_inner<'p>(
+    heap: &mut Heap,
+    image: &'p Prepared,
+    tier2: Option<Tier2Runtime<'p>>,
+    seed: i32,
+    fuel_per_test: u64,
+    options: TestRunOptions<'_>,
+    host_mode: HostMode,
+) -> Result<TestRunOutcome, Error> {
     with_prepared_suite(
         heap,
         image,
+        tier2,
         fuel_per_test,
         host_mode,
         |machine, suite_module, tests_val| {
@@ -265,12 +328,13 @@ pub fn execute_prepared_tests_with_options(
     )
 }
 
-fn with_prepared_suite<T>(
+fn with_prepared_suite<'p, T>(
     heap: &mut Heap,
-    image: &Prepared,
+    image: &'p Prepared,
+    tier2: Option<Tier2Runtime<'p>>,
     fuel_per_test: u64,
     host_mode: HostMode,
-    run: impl FnOnce(&mut Machine<'_, '_>, &str, &Value) -> Result<T, Error>,
+    run: impl FnOnce(&mut Machine<'p, '_>, &str, &Value) -> Result<T, Error>,
 ) -> Result<T, Error> {
     if let Err(err) = verify_bytecode(image) {
         return Err(Error::VerificationFailed(err.to_string()));
@@ -285,6 +349,7 @@ fn with_prepared_suite<T>(
         Vec::new(),
         false,
     );
+    machine.tier2 = tier2;
     if image.root.is_some() {
         machine.main_stage = MainStage::RootValue { main: image.entry };
     }
@@ -339,218 +404,5 @@ fn with_prepared_suite<T>(
             }
             Ok(result_val.expect("suite result present when no fault occurred"))
         }
-    }
-}
-
-impl Machine<'_, '_> {
-    fn run_discovered_node(
-        &mut self,
-        discovered: DiscoveredNode,
-        seed: i32,
-        fuel_per_test: u64,
-    ) -> Result<TestCaseResult, Error> {
-        let name = discovered.meta.name;
-        let timeout_ms = discovered.meta.timeout_ms;
-        let node = &discovered.node;
-        match discovered.kind {
-            LeafKind::Pure => {
-                let body = self.heap.project(node, 1)?;
-                self.exec_pure_test(name, body, fuel_per_test, timeout_ms)
-            }
-            LeafKind::Effect => {
-                let task = self.heap.project(node, 1)?;
-                self.exec_effect_test(name, task, fuel_per_test, false, timeout_ms)
-            }
-            LeafKind::Clock => {
-                let task = self.heap.project(node, 1)?;
-                self.exec_effect_test(name, task, fuel_per_test, true, timeout_ms)
-            }
-            LeafKind::Property => {
-                let gen_fn = self.heap.project(node, 1)?;
-                let check_fn = self.heap.project(node, 2)?;
-                self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test, timeout_ms)
-            }
-        }
-    }
-
-    pub(super) fn interrupt_active_fiber(&mut self) -> Result<(), Error> {
-        if self.interrupt_requested.is_none() {
-            let target = self.active_fiber;
-            self.request_interrupt(target, 0)?;
-            if target != 1 {
-                self.request_interrupt(1, 0)?;
-            }
-        }
-        self.check_active_interrupt()?;
-        Ok(())
-    }
-
-    pub(self) fn run_with_timeout(
-        &mut self,
-        deadline: Option<TestDeadline>,
-    ) -> Result<RunWithTimeout, Error> {
-        let Some(deadline) = deadline else {
-            return self.run().map(RunWithTimeout::Finished);
-        };
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        let prev_wall = mem::replace(&mut self.test_wall_deadline, deadline.wall_deadline());
-        let mut timed_out = false;
-        let mut unwind_steps = 0_u64;
-        let result = loop {
-            if !timed_out && deadline.is_expired(self.virtual_now_ns) {
-                timed_out = true;
-                if let Err(err) = self.interrupt_active_fiber() {
-                    break Err(err);
-                }
-            }
-            let step_res = self.run_steps(TEST_TIMEOUT_SLICE_STEPS);
-            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-            if self.test_wall_deadline.is_none() && deadline.wall_deadline().is_some() {
-                timed_out = true;
-            }
-            match step_res {
-                Ok(StepLoopExit::Finished(exit)) => match exit {
-                    LanguageExit::Success(val)
-                        if timed_out || deadline.is_expired(self.virtual_now_ns) =>
-                    {
-                        if let Err(err) = self.heap.drop_value(val) {
-                            break Err(err);
-                        }
-                        break Ok(RunWithTimeout::TimedOut(deadline.timeout_ms()));
-                    }
-                    LanguageExit::Failure(cause) if timed_out => {
-                        if let Err(err) = self.heap.drop_cause(cause) {
-                            break Err(err);
-                        }
-                        break Ok(RunWithTimeout::TimedOut(deadline.timeout_ms()));
-                    }
-                    other => break Ok(RunWithTimeout::Finished(other)),
-                },
-                Ok(StepLoopExit::Paused(steps)) => {
-                    if timed_out {
-                        unwind_steps = unwind_steps.saturating_add(steps as u64);
-                        if unwind_steps >= TEST_TIMEOUT_UNWIND_GRACE_STEPS {
-                            self.mask_depth = 0;
-                            self.interrupt_requested = Some(0);
-                        }
-                        if let Err(err) = self.interrupt_active_fiber() {
-                            break Err(err);
-                        }
-                    }
-                }
-                Err(err) => break Err(err),
-            }
-        };
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        {
-            self.test_wall_deadline = prev_wall;
-        }
-        result
-    }
-
-    fn exec_pure_test(
-        &mut self,
-        name: String,
-        body: Value,
-        fuel: u64,
-        timeout_ms: Option<f64>,
-    ) -> Result<TestCaseResult, Error> {
-        self.reset_test_state(fuel);
-        let deadline = TestDeadline::start(timeout_ms, None);
-        self.apply_reg(
-            RegVal::Value(body),
-            RegVal::Value(Value::Unit),
-            End::Top,
-            false,
-        )?;
-        match self.run_with_timeout(deadline)? {
-            RunWithTimeout::Finished(exit) => self.collect_assertion_outcome(name, exit),
-            RunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
-        }
-    }
-
-    fn exec_effect_test(
-        &mut self,
-        name: String,
-        task: Value,
-        fuel: u64,
-        clock_mode: bool,
-        timeout_ms: Option<f64>,
-    ) -> Result<TestCaseResult, Error> {
-        self.reset_test_state(fuel);
-        self.test_clock_mode = clock_mode;
-        self.virtual_now_ns = if clock_mode {
-            0
-        } else {
-            DEFAULT_VIRTUAL_NOW_NS
-        };
-        let virtual_start = (!clock_mode).then_some(self.virtual_now_ns);
-        let deadline = TestDeadline::start(timeout_ms, virtual_start);
-        let previous = self.current_owner;
-        let owner = self.owners.len();
-        self.owners.push(OwnerState::default());
-        self.current_owner = owner;
-        let saved_evidence = self.current_evidence;
-        self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(owner)));
-        self.await_task_reg(
-            RegVal::Value(task),
-            End::CloseScope {
-                owner,
-                previous,
-                dst: None,
-            },
-        )?;
-        let run_res = self.run_with_timeout(deadline);
-        self.current_evidence = saved_evidence;
-        self.test_clock_mode = false;
-        match run_res? {
-            RunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
-            RunWithTimeout::Finished(LanguageExit::Success(val)) => {
-                self.heap.drop_value(val)?;
-                Ok(TestCaseResult {
-                    name,
-                    passed: true,
-                    skipped: false,
-                    message: None,
-                })
-            }
-            RunWithTimeout::Finished(LanguageExit::Failure(cause)) => {
-                let msg = self.describe_test_failure(&cause)?;
-                self.heap.drop_cause(cause)?;
-                Ok(TestCaseResult {
-                    name,
-                    passed: false,
-                    skipped: false,
-                    message: Some(msg),
-                })
-            }
-        }
-    }
-
-    pub(self) fn reset_test_state(&mut self, fuel: u64) {
-        self.fuel = fuel;
-        self.main_stage = MainStage::Done;
-        self.failure_elected = false;
-        self.active_fiber = 1;
-        self.quantum = FIBER_QUANTUM;
-        self.test_clock_mode = false;
-        self.virtual_now_ns = DEFAULT_VIRTUAL_NOW_NS;
-        self.test_clock_waiter = None;
-        self.timers.clear();
-        self.mask_depth = 0;
-        self.interrupt_requested = None;
-        self.pending_resume_close = None;
-    }
-
-    pub(self) fn collect_assertion_outcome(
-        &mut self,
-        name: String,
-        exit: LanguageExit,
-    ) -> Result<TestCaseResult, Error> {
-        test_helpers::collect_assertion_outcome(self.heap, name, exit)
-    }
-
-    pub(self) fn describe_test_failure(&self, cause: &CauseToken) -> Result<String, Error> {
-        test_helpers::describe_test_failure(self.heap, cause)
     }
 }

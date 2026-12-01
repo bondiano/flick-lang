@@ -253,10 +253,10 @@ fn run_mtl_example_cli_on_tier0_and_tier1() {
 }
 
 #[test]
-fn test_mtl_example_all_suites_on_default_tier1_and_tier0_oracle() {
+fn test_mtl_example_all_suites_on_default_tier_and_tier0_oracle() {
     let dir = example("mtl", "examples/mtl-vm-tests");
 
-    // Default `--target vm` runs on Tier 1 bytecode with empty PATH (no Node/Go).
+    // Default `--target vm` runs on the default VM tier (Tier 2 when `native-regions` is enabled) with empty PATH (no Node/Go).
     let t1 = flick_no_path(
         &dir,
         &[
@@ -271,7 +271,7 @@ fn test_mtl_example_all_suites_on_default_tier1_and_tier0_oracle() {
     );
     assert!(
         t1.status.success(),
-        "examples/mtl `flick test --target vm` (default tier 1) failed:\nstdout={}\nstderr={}",
+        "examples/mtl `flick test --target vm` (default VM tier) failed:\nstdout={}\nstderr={}",
         stdout(&t1),
         stderr(&t1)
     );
@@ -318,7 +318,7 @@ fn test_mtl_example_all_suites_on_default_tier1_and_tier0_oracle() {
     assert_eq!(
         stdout(&t1),
         stdout(&t0),
-        "examples/mtl Tier 1 vs Tier 0 JSON report mismatch"
+        "examples/mtl default VM tier vs Tier 0 JSON report mismatch"
     );
 }
 

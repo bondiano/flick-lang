@@ -1,7 +1,6 @@
-//! In-process `flick run --target vm` execution on `flick_vm::{tier0, tier1}`.
+//! In-process `flick run --target vm` execution on `flick_vm::{tier0, tier1, tier2}`.
 
 use std::fs;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::slice;
@@ -10,33 +9,14 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_vm::image::{IMAGE_MAGIC, VmImage, execute_image_main_with_sink};
-use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
+use flick_vm::image::IMAGE_MAGIC;
 use flick_vm::tier0::{
-    ExecutionReport, Heap, HostMode, ProgramOutcome, execute_main_program_outcome_with_sink,
+    Heap, HostMode, execute_main_program_outcome_with_sink,
     execute_rooted_main_program_outcome_with_sink,
 };
-use flick_vm::tier1;
+use flick_vm::{tier1, tier2};
 
-/// Streams VM console events directly to the process stdout/stderr in execution
-/// order, flushing each write so piped and merged streams stay ordered and live.
-#[derive(Debug, Default)]
-struct StdioConsoleSink;
-
-impl ConsoleSink for StdioConsoleSink {
-    fn write_stdout(&mut self, text: &str) {
-        let mut stdout = io::stdout().lock();
-        let _ = stdout.write_all(text.as_bytes());
-        let _ = stdout.flush();
-    }
-
-    fn write_stderr(&mut self, text: &str) {
-        let mut stderr = io::stderr().lock();
-        let _ = stderr.write_all(text.as_bytes());
-        let _ = stderr.flush();
-    }
-}
-
+use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::{VmTier, lower, resolve_tier, target_override};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::backends::options;
@@ -251,142 +231,35 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
             return ExitCode::from(1);
         }
     };
-    match tier {
-        VmTier::Tier0 => execute_tier0(&lowered, &entry, options.args.clone()),
-        VmTier::Tier1 => execute_tier1(&lowered, &entry, options.args.clone(), &sources, global),
-    }
+    execute_lowered(
+        tier,
+        &lowered,
+        &entry,
+        options.args.clone(),
+        &sources,
+        global,
+    )
 }
 
-fn run_image(
-    path: &Path,
+fn execute_lowered(
     tier: VmTier,
-    options: &RunArguments,
-    sources: &SourceMap,
-    global: &GlobalArguments,
-) -> ExitCode {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(
-                codes::P013,
-                Severity::Error,
-                format!("cannot read VM image `{}`: {err}", path.display()),
-            );
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
-    };
-    let image = match VmImage::decode(&bytes) {
-        Ok(image) => image,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                format!("invalid VM image `{}`: {err}", path.display()),
-            );
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
-    };
-    let Some(entry) = options
-        .entry
-        .as_deref()
-        .map(|module| MemoryName::new(module, "main"))
-        .or_else(|| image.entry().cloned())
-    else {
-        let diagnostic = Diagnostic::new(
-            codes::P011,
-            Severity::Error,
-            format!(
-                "VM image `{}` has no `main` entry; pass `--entry Module`",
-                path.display()
-            ),
-        );
-        report::render(global, sources, &[diagnostic]);
-        return ExitCode::from(1);
-    };
-    let mut heap = Heap::new();
-    let mut console_sink = StdioConsoleSink;
-    match tier {
-        VmTier::Tier0 => {
-            let report = match execute_image_main_with_sink(
-                &mut heap,
-                &image,
-                &entry,
-                u64::MAX,
-                HostMode::LiveOs,
-                options.args.clone(),
-                &mut console_sink,
-            ) {
-                Ok(report) => report,
-                Err(err) => {
-                    let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
-                    report::render(global, sources, &[diagnostic]);
-                    return ExitCode::from(1);
-                }
-            };
-            finish_report(&mut heap, report)
-        }
-        VmTier::Tier1 => execute_image_tier1(
-            &mut heap,
-            &image,
-            &entry,
-            options.args.clone(),
-            sources,
-            global,
-        ),
-    }
-}
-
-fn execute_image_tier1(
-    heap: &mut Heap,
-    image: &VmImage,
+    lowered: &lower::LoweredProgram,
     entry: &MemoryName,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    if image.has_initialized_globals() {
-        let diagnostic = Diagnostic::new(
-            codes::P012,
-            Severity::Error,
-            "tier 1 does not support warm VM images with pre-initialized globals; \
-             run with `--vm-tier 0`",
-        );
-        report::render(global, sources, &[diagnostic]);
-        return ExitCode::from(1);
+    match tier {
+        VmTier::Tier0 => execute_tier0(lowered, entry, program_args),
+        VmTier::Tier1 | VmTier::Tier2 => execute_bytecode_tier(
+            lowered,
+            entry,
+            tier == VmTier::Tier2,
+            program_args,
+            sources,
+            global,
+        ),
     }
-    let mut console_sink = StdioConsoleSink;
-    let result = match image.root_layer() {
-        Some(root) => tier1::execute_rooted_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            root,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
-        None => tier1::execute_main_program_outcome_with_sink(
-            heap,
-            image.program(),
-            entry,
-            u64::MAX,
-            HostMode::LiveOs,
-            program_args,
-            &mut console_sink,
-        ),
-    };
-    let report = match result {
-        Ok(report) => report,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
-    };
-    finish_report(heap, report)
 }
 
 fn find_entry_module(
@@ -457,17 +330,18 @@ fn execute_tier0(
     finish_report(&mut heap, report)
 }
 
-fn execute_tier1(
+fn execute_bytecode_tier(
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
+    use_tier2: bool,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
-    let result = match &lowered.root {
-        Some(root) => tier1::execute_rooted_main_program_outcome_with_sink(
+    let result = match (use_tier2, &lowered.root) {
+        (true, Some(root)) => tier2::execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -477,7 +351,26 @@ fn execute_tier1(
             program_args,
             &mut console_sink,
         ),
-        None => tier1::execute_main_program_outcome_with_sink(
+        (true, None) => tier2::execute_main_program_outcome_with_sink(
+            &mut heap,
+            &lowered.program,
+            entry,
+            u64::MAX,
+            HostMode::LiveOs,
+            program_args,
+            &mut console_sink,
+        ),
+        (false, Some(root)) => tier1::execute_rooted_main_program_outcome_with_sink(
+            &mut heap,
+            &lowered.program,
+            entry,
+            root,
+            u64::MAX,
+            HostMode::LiveOs,
+            program_args,
+            &mut console_sink,
+        ),
+        (false, None) => tier1::execute_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
             entry,
@@ -505,49 +398,4 @@ fn execute_tier1(
         }
     };
     finish_report(&mut heap, report)
-}
-
-fn finish_report(heap: &mut Heap, report: ExecutionReport) -> ExitCode {
-    if !report.stdout.is_empty() {
-        let mut stdout = io::stdout().lock();
-        let _ = stdout.write_all(report.stdout.as_bytes());
-        let _ = stdout.flush();
-    }
-    if !report.stderr.is_empty() {
-        let mut stderr = io::stderr().lock();
-        let _ = stderr.write_all(report.stderr.as_bytes());
-        let _ = stderr.flush();
-    }
-    match report.outcome {
-        ProgramOutcome::Returned(value) => {
-            if let Err(err) = heap.drop_value(value) {
-                eprintln!("vm error: failed to drop return value: {err}");
-                return ExitCode::from(1);
-            }
-            if let Err(leak) = heap.finish() {
-                eprintln!("vm error: memory leak on exit: {leak}");
-                return ExitCode::from(1);
-            }
-            ExitCode::SUCCESS
-        }
-        ProgramOutcome::Raised(value) => {
-            let formatted = format_uncaught_raised(heap, &value);
-            let _ = heap.drop_value(value);
-            let _ = heap.finish();
-            eprintln!("{formatted}");
-            ExitCode::from(1)
-        }
-        ProgramOutcome::Failed(cause) => {
-            let formatted = format_uncaught_cause(heap, &cause);
-            let _ = heap.drop_cause(cause);
-            let _ = heap.finish();
-            eprintln!("{formatted}");
-            ExitCode::from(1)
-        }
-        ProgramOutcome::Fault(err) => {
-            let _ = heap.finish();
-            eprintln!("vm error: {err}");
-            ExitCode::from(1)
-        }
-    }
 }

@@ -7,8 +7,8 @@ reference-counted tier-0 executor (`tier0`) specified in
 
 ## Layout
 
-- `src/lib.rs` — crate entry exporting `pub mod stdlib`, `pub mod tier0`, and
-  `pub mod tier1`.
+- `src/lib.rs` — crate entry exporting `pub mod stdlib`, `pub mod tier0`,
+  `pub mod tier1`, and `pub mod tier2`.
 - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
@@ -21,15 +21,24 @@ reference-counted tier-0 executor (`tier0`) specified in
   deterministic host constants from `stdlib` for API compatibility.
 - `src/tier1/` — register bytecode compiler (`prepare.rs`, `prepare_ops.rs`,
   `prepare_ops_data.rs`, `prepare_fuse.rs`), opcode/error types (`opcode.rs`),
-  register machine (`machine.rs`, `machine_ops.rs`, `machine_cli.rs`,
-  `machine_dict.rs`, `machine_call.rs`, `machine_recovery.rs`, etc.), and
-  bytecode test runner (`test_runner.rs`) running over `tier0::Heap` and
-  `crate::stdlib`.
+  register machine (`machine.rs`, `machine_entry.rs`, `machine_ops.rs`,
+  `machine_cli.rs`, `machine_dict.rs`, `machine_call.rs`, `machine_recovery.rs`,
+  `machine_tier2.rs`, etc.), and bytecode test runner (`test_runner.rs`,
+  `test_runner/`) running over `tier0::Heap` and `crate::stdlib`.
+- `src/tier2/` — Cranelift-compiled integer loop executor (`mod.rs`, `plan.rs`,
+  `period.rs`, `ref_globals.rs`, `wasm.rs`, `native.rs`, `hooks.rs`) gated
+  behind the `native-regions` feature (disabled on `wasm32`), emitting
+  `wasmparser`-validated core Wasm with period unrolling (`2..=8`),
+  deterministic counters, and clean tier-1 bailout replay.
 - `tests/kernel_primitives.rs` — direct primitive-kernel boundary tests against
   `flick_vm::stdlib` and its accounting/host hooks.
 - `tests/tier1_numeric.rs` — numeric-policy boundary tests, unsupported-operation
   `PrepareError` span tests, intra-block fusion, tail-call frame reuse, and
   zero-leak checks for `tier1`.
+- `tests/tier2_loops.rs`, `tests/tier2_loops_support/` — differential tests
+  against `tier0`, period unrolling, cell identity/aliasing, forced and natural
+  bailout hooks, shared fixtures/synthetic IR builders, and 1,000,000-iteration
+  numeric workload tests for `tier2`.
 
 ## Rules
 

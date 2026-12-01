@@ -185,11 +185,16 @@ fn start_vm_engine(
     {
         match vm::resolve_tier(options.vm_tier.as_deref().or(Some("0")), None) {
             Ok(vm::VmTier::Tier0) => {}
-            Ok(vm::VmTier::Tier1) => {
+            Ok(tier @ (vm::VmTier::Tier1 | vm::VmTier::Tier2)) => {
+                let num = match tier {
+                    vm::VmTier::Tier1 => 1,
+                    vm::VmTier::Tier2 => 2,
+                    vm::VmTier::Tier0 => unreachable!(),
+                };
                 let diag = Diagnostic::new(
                     codes::P012,
                     Severity::Error,
-                    "`flick repl --vm-tier 1` is not supported yet; use `--vm-tier 0`",
+                    format!("`flick repl --vm-tier {num}` is not supported yet; use `--vm-tier 0`"),
                 );
                 report::render(global, &SourceMap::default(), &[diag]);
                 return Err(ExitCode::from(2));

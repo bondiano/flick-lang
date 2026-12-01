@@ -1051,6 +1051,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "unicode-normalization",
+ "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
+ "wasmtime",
 ]
 
 [[package]]

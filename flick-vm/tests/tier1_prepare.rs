@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::Severity;
 use flick_core::ir::memory::{
-    Block, Exit, ForeignCallSpec, Function, Global, HostPrimitive, HostServiceIntrinsic,
-    Instruction, Intrinsic, MemorySpan, Name, Operation, Program, ValueRep, WireHint,
+    Block, Exit, ForeignCallSpec, Function, Global, Instruction, MemorySpan, Name, Operation,
+    Program, ValueRep, WireHint,
 };
 use flick_core::ir::{Adapter, ForeignMode, Lit, Pat};
 use flick_core::opt::perceus;
@@ -322,8 +322,11 @@ fn flag_only_match_allocates_zero_heap_cells() {
     heap.finish().expect("zero leaks");
 }
 
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[test]
 fn tier1_executes_host_service_stderr_and_args_with_zero_leaks() {
+    use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic, Intrinsic};
+
     let manifest_dir = env!("CARGO_MANIFEST_DIR").to_owned();
     let program = single_op_program(
         vec![
