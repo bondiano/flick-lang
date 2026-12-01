@@ -195,7 +195,7 @@ let pools () =
         timeToLive = hour
         timeToLiveStrategy = Some Pool.Creation
       }
-    say ("ttl pool: " ++ Pool.use (fun i -> i) pool)
+    say (Pool.use (fun i -> "ttl pool: " ++ i) pool)
     let usage =
       Pool.make_with_ttl {
         acquire = task { acquire "usage" }
@@ -206,7 +206,7 @@ let pools () =
         timeToLive = hour
         timeToLiveStrategy = Some Pool.Usage
       }
-    say ("usage pool: " ++ Pool.use (fun i -> i) usage)
+    say (Pool.use (fun i -> "usage pool: " ++ i) usage)
   }
 
 resources : Unit ->{Async; Missing} Unit

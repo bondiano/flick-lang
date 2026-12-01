@@ -1,0 +1,32 @@
+// `Pool.use` lends its item under a lease region, as `Resource.use` and
+// `ScopedRef.use` do: the callback cannot return the item, which would leave
+// its `scope` and be used after the pool released it.
+module App.PoolUseLease exposing (..)
+
+type Raw
+
+make_conn : String ->{} Raw
+foreign effect make_conn from "./conn.js" "make"
+
+close_conn : Raw^c ->{} Unit
+foreign effect close_conn from "./conn.js" "close"
+  retention call
+
+ping : Raw^c ->{} String
+foreign effect ping from "./conn.js" "ping"
+  retention call
+
+leaked_by_use : Unit ->{} Raw
+let leaked_by_use () = scope {
+  let pool = Pool.make {
+    acquire = task { Resource.acquire_release (task { make_conn "a" }) close_conn }
+    size = 1
+    concurrency = None
+    targetUtilization = None
+  }
+  Pool.use (fun c -> c) pool
+//                   ^ FLICK-T007 the type variable `t` would escape
+}
+
+after_release : Unit ->{} String
+let after_release () = ping (leaked_by_use ())
