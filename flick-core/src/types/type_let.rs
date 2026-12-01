@@ -239,6 +239,12 @@ impl Checker<'_> {
             .map(|d| d.name)
             .collect();
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
+            // an interface holds no open kind: what stays open becomes `Type`
+            if let Some(name) = self.con_token(decl)
+                && let Some(def) = self.env.type_def_mut(&name)
+            {
+                def.kind = self.kinds.zonk(&def.kind, true);
+            }
             let mut scope = Vec::new();
             for child in decl.nodes() {
                 if child.kind == K::Params {
@@ -425,3 +431,7 @@ fn arity(kind: &Kind) -> usize {
         _ => 0,
     }
 }
+
+#[cfg(test)]
+#[path = "type_let_tests.rs"]
+mod tests;
