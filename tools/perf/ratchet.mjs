@@ -1,11 +1,12 @@
 // Budgets go down: compares the budgets of the checkout, those of
-// tools/perf/budgets.json and of tools/bundle-size/programs.mjs, with
-// those of a base ref and prints each change. Tightening a budget needs
-// nothing. Loosening one, that is raising it (lowering it for a throughput),
-// widening its tolerance or setting it back to null, needs a `reason`
-// beside it that the base did not have; without one the ratchet fails.
-// A budget added or removed is only printed, except a runner's own budget,
-// which is held to the budget of its metric the base had.
+// tools/perf/budgets.json, tools/bench/budgets.json and
+// tools/bundle-size/programs.mjs, with those of a base ref and prints each
+// change. Tightening a budget needs nothing. Loosening one, that is raising
+// it (lowering it for a throughput), widening its tolerance or setting it
+// back to null, needs a `reason` beside it that the base did not have;
+// without one the ratchet fails. A budget added or removed is only printed,
+// except a runner's own budget, which is held to the budget of its metric
+// the base had.
 //
 //   node tools/perf/ratchet.mjs <base ref>
 import { execFileSync } from "node:child_process";
@@ -18,9 +19,28 @@ import { METRICS } from "./index.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PERF = "tools/perf/budgets.json";
+const BENCH = "tools/bench/budgets.json";
 const BUNDLE = "tools/bundle-size/programs.mjs";
 
 const size = (p) => ({ better: "lower", unit: "KB gzip", budget: p.budget, tolerance: 0, reason: p.reason });
+
+/** The Go / native CPU-time ratio budgets in `tools/bench/budgets.json`. */
+export const benchBudgets = (bench = {}) =>
+  Object.fromEntries(
+    Object.entries(bench).map(([name, entry]) => {
+      const b = typeof entry === "number" || entry === null ? { budget: entry } : entry;
+      return [
+        `bench.${name}`,
+        {
+          better: "lower",
+          unit: "x",
+          tolerance: 0,
+          budget: b.budget,
+          ...(b.reason ? { reason: b.reason } : {}),
+        },
+      ];
+    }),
+  );
 
 /** The compiler WASM byte budget in `justfile`, and an optional `# reason:` beside it. */
 export const wasmBudget = (text) => {
@@ -29,7 +49,7 @@ export const wasmBudget = (text) => {
   return { budget: Number(match[1]), reason: match[2]?.trim() };
 };
 
-const budgets = (perf, programs, chunks = [], wasm) => ({
+const budgets = (perf, programs, chunks = [], wasm, bench = {}) => ({
   ...(wasm === undefined
     ? {}
     : {
@@ -48,6 +68,7 @@ const budgets = (perf, programs, chunks = [], wasm) => ({
       return [[metric, entry], ...own];
     }),
   ),
+  ...benchBudgets(bench),
   ...Object.fromEntries(programs.map((p) => [`bundle.${p.name}`, size(p)])),
   ...Object.fromEntries(chunks.map((c) => [`chunk.${c.name}`, size(c)])),
 });
@@ -100,6 +121,7 @@ const main = async () => {
     process.exit(2);
   }
   const perf = at(ref, PERF);
+  const bench = at(ref, BENCH);
   const programs = at(ref, BUNDLE);
   // the module only defines the programs and the chunks
   const bundle = programs === null ? {} : await import(`data:text/javascript;base64,${Buffer.from(programs).toString("base64")}`);
@@ -108,12 +130,14 @@ const main = async () => {
     bundle.PROGRAMS ?? [],
     bundle.CHUNKS,
     wasmBudget(at(ref, "justfile") ?? ""),
+    bench === null ? {} : JSON.parse(bench),
   );
   const head = budgets(
     JSON.parse(readFileSync(path.join(root, PERF), "utf8")),
     PROGRAMS,
     CHUNKS,
     wasmBudget(readFileSync(path.join(root, "justfile"), "utf8")),
+    JSON.parse(readFileSync(path.join(root, BENCH), "utf8")),
   );
   const changes = compare(base, head);
   if (changes.length === 0) console.log(`no budget changed since ${ref}`);

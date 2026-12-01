@@ -14,6 +14,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just check` | `just lint`, `cargo test --workspace` |
 | `just e2e` | `pnpm install --frozen-lockfile`, runtime tests, `tests/run/**` on Node, `flick test` on sample projects, `just language` |
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
+| `just bench` | release builds of `tools/bench/*.fl` on Node, as Go executables and against hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
 | `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
 
 Snapshot tests use [`insta`](https://insta.rs); review changes with
@@ -186,13 +187,32 @@ own budget with a `reason`: those models measure the same code slower or faster,
 by a different factor for each metric. Any other CPU is held to the metric's
 budget, and a failure names the model whose budget it missed.
 
+`just bench` builds each `tools/bench/<name>.fl` in release for JS and Go and
+compares the Go executable against `tools/bench/native/<name>/main.go`. Every
+native program uses Go 1.23 and the standard library only, built with `go build`,
+with no `unsafe`, pools, manual loop unrolling or precomputation that the Flick
+program does not perform. Data structures defined by the `.fl` program keep the
+same algorithm (a persistent tree stays persistent); standard-library calls use
+Go slices, maps, `slices`, `strings`, `strconv` and `math/big`, and a header
+comment in `main.go` names every place where the algorithm differs, such as a
+mutated `map` or trie in place of a persistent collection. Node, Flick Go and
+native Go must write identical stdout. `tools/bench/rusage` alternates the Flick
+Go and native Go binaries at the same `GOGC` (`400` unless `GOGC` is set in the
+environment) and reports least `user + sys` CPU time, least wall time, host CPU,
+Go version, `GOGC` and load average. Rows whose native program mutates in place
+what Flick keeps persistent (`hashmap*`, `trie*`) are reported in a separate
+table. Each `Go / native` CPU-time ratio must stay within its single-line budget
+in `tools/bench/budgets.json`.
+
 `just bundle-size` compares the same arithmetic-and-output source on Effect
 (`pure`) and the native runtime (`pure-rt`), and checks a separate pure library
 (`none`) with no host I/O or foreign declarations. It also reports minified source
 bytes attributed to the runtime, adapter, Effect and UI/React. Those categories
 describe retained code; gzip sizes cannot be added per category. Action spans
 are opt-in through `Ui.Tracing`; a bundle regression checks that unused span
-construction is removed. `just ratchet` prevents silently loosening budgets.
+construction is removed. `just ratchet` prevents silently loosening budgets in
+`tools/perf/budgets.json`, `tools/bench/budgets.json` and
+`tools/bundle-size/programs.mjs`.
 
 ## What the test suites cover
 

@@ -1,0 +1,215 @@
+// Times one executable or an alternated pair of executables, reporting least
+// user+sys CPU time from os.ProcessState and least/median wall time after one
+// warm-up per executable.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type stats struct {
+	Stdout       string  `json:"stdout"`
+	CPUMinMs     float64 `json:"cpuMinMs"`
+	WallMinMs    float64 `json:"wallMinMs"`
+	WallMedianMs float64 `json:"wallMedianMs"`
+}
+
+type pairReport struct {
+	Go     stats `json:"go"`
+	Native stats `json:"native"`
+}
+
+func withEnv(gogc string) []string {
+	base := os.Environ()
+	if gogc == "" {
+		return base
+	}
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
+		if !strings.HasPrefix(kv, "GOGC=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "GOGC="+gogc)
+}
+
+func runOnce(bin string, args []string, env []string) ([]byte, float64, float64, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(bin, args...)
+	cmd.Env = env
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	started := time.Now()
+	err := cmd.Run()
+	wall := time.Since(started)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("%s %s failed (%v):\n%s", bin, strings.Join(args, " "), err, stderr.String())
+	}
+	cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	return stdout.Bytes(), float64(cpu.Nanoseconds()) / 1e6, float64(wall.Nanoseconds()) / 1e6, nil
+}
+
+func summarize(stdout []byte, cpu, wall []float64) stats {
+	slices.Sort(cpu)
+	slices.Sort(wall)
+	return stats{
+		Stdout:       string(stdout),
+		CPUMinMs:     cpu[0],
+		WallMinMs:    wall[0],
+		WallMedianMs: wall[len(wall)/2],
+	}
+}
+
+func measureSingle(bin string, args []string, runs int, env []string) (stats, error) {
+	want, _, _, err := runOnce(bin, args, env)
+	if err != nil {
+		return stats{}, err
+	}
+	cpu := make([]float64, 0, runs)
+	wall := make([]float64, 0, runs)
+	for i := 0; i < runs; i++ {
+		got, c, w, err := runOnce(bin, args, env)
+		if err != nil {
+			return stats{}, err
+		}
+		if !bytes.Equal(got, want) {
+			return stats{}, fmt.Errorf("%s stdout changed across runs", bin)
+		}
+		cpu = append(cpu, c)
+		wall = append(wall, w)
+	}
+	return summarize(want, cpu, wall), nil
+}
+
+func measurePair(goBin, nativeBin string, args []string, runs int, env []string) (pairReport, error) {
+	goWant, _, _, err := runOnce(goBin, args, env)
+	if err != nil {
+		return pairReport{}, err
+	}
+	nativeWant, _, _, err := runOnce(nativeBin, args, env)
+	if err != nil {
+		return pairReport{}, err
+	}
+	goCPU := make([]float64, 0, runs)
+	goWall := make([]float64, 0, runs)
+	nativeCPU := make([]float64, 0, runs)
+	nativeWall := make([]float64, 0, runs)
+
+	step := func(bin string, want []byte, cpu, wall *[]float64) error {
+		got, c, w, err := runOnce(bin, args, env)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, want) {
+			return fmt.Errorf("%s stdout changed across runs", bin)
+		}
+		*cpu = append(*cpu, c)
+		*wall = append(*wall, w)
+		return nil
+	}
+
+	for i := 0; i < runs; i++ {
+		if i%2 == 0 {
+			if err := step(goBin, goWant, &goCPU, &goWall); err != nil {
+				return pairReport{}, err
+			}
+			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall); err != nil {
+				return pairReport{}, err
+			}
+		} else {
+			if err := step(nativeBin, nativeWant, &nativeCPU, &nativeWall); err != nil {
+				return pairReport{}, err
+			}
+			if err := step(goBin, goWant, &goCPU, &goWall); err != nil {
+				return pairReport{}, err
+			}
+		}
+	}
+	return pairReport{
+		Go:     summarize(goWant, goCPU, goWall),
+		Native: summarize(nativeWant, nativeCPU, nativeWall),
+	}, nil
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: rusage --runs <n> [--gogc <val>] (--pair <go> <native> [-- args...] | -- <cmd> [args...])")
+	os.Exit(2)
+}
+
+func main() {
+	runs := 7
+	gogc := ""
+	pair := false
+	var goBin, nativeBin string
+	var rest []string
+
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--runs":
+			i++
+			if i >= len(args) {
+				usage()
+			}
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 1 {
+				usage()
+			}
+			runs = n
+		case "--gogc":
+			i++
+			if i >= len(args) {
+				usage()
+			}
+			gogc = args[i]
+		case "--pair":
+			if i+2 >= len(args) {
+				usage()
+			}
+			pair = true
+			goBin = args[i+1]
+			nativeBin = args[i+2]
+			i += 2
+		case "--":
+			rest = args[i+1:]
+			i = len(args)
+		default:
+			usage()
+		}
+	}
+
+	env := withEnv(gogc)
+	enc := json.NewEncoder(os.Stdout)
+	if pair {
+		rep, err := measurePair(goBin, nativeBin, rest, runs, env)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(rest) == 0 {
+		usage()
+	}
+	rep, err := measureSingle(rest[0], rest[1:], runs, env)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := enc.Encode(rep); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
