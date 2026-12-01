@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { checkNativeCoverage, evaluateRow, formatReport } from "../bench/index.mjs";
 import { peakRss } from "./index.mjs";
-import { compare, wasmBudget } from "./ratchet.mjs";
+import { benchBudgets, compare, wasmBudget } from "./ratchet.mjs";
 
 const time = (budget, extra = {}) => ({ x: { better: "lower", unit: "ms", budget, tolerance: 0.25, ...extra } });
 const rate = (budget, extra = {}) => ({ x: { better: "higher", unit: "req/s", budget, tolerance: 0.25, ...extra } });
@@ -81,4 +82,99 @@ test("a runner's own budget is held to its metric's budget in the base", () => {
   ]);
   assert.deepEqual(errors(base, flat(runners({ Slow: { budget: 3300, reason: "a slower CPU" } }))), []);
   assert.deepEqual(errors(base, flat(runners({ Fast: { budget: 6000 } }))), []);
+});
+
+test("Go / native bench budgets only go down without a reason", () => {
+  const base = benchBudgets({ calls: 1.25, option: 26 });
+  assert.deepEqual(compare(base, benchBudgets({ calls: 1.1, option: 26 })), [
+    { line: "bench.calls: 1.25 x -> 1.1 x, tighter" },
+  ]);
+  assert.deepEqual(errors(base, benchBudgets({ calls: 1.4, option: 26 })), [
+    "bench.calls has a looser budget without a new `reason` beside it",
+  ]);
+  assert.deepEqual(errors(base, benchBudgets({ calls: null, option: 26 })), [
+    "bench.calls has a looser budget without a new `reason` beside it",
+  ]);
+  assert.deepEqual(
+    errors(base, benchBudgets({ calls: { budget: 1.4, reason: "extra runtime check" }, option: 26 })),
+    [],
+  );
+});
+
+test("bench evaluation enforces stdout parity, budgets and separate mutated-in-place reporting", () => {
+  assert.deepEqual(checkNativeCoverage(["calls", "hashmap"], ["calls"], { calls: 1.25 }), [
+    "hashmap: missing native Go program tools/bench/native/hashmap/main.go",
+    "hashmap: missing positive budget in tools/bench/budgets.json",
+  ]);
+
+  assert.throws(
+    () =>
+      evaluateRow(
+        {
+          name: "calls",
+          jsMs: 200,
+          jsOutput: "1\n",
+          goStdout: "1\n",
+          goWallMs: 20,
+          goCpuMs: 20,
+          hasNative: true,
+          nativeStdout: "2\n",
+          nativeWallMs: 18,
+          nativeCpuMs: 18,
+        },
+        { calls: 1.25 },
+      ),
+    /calls: go printed "1\\n", native printed "2\\n"/,
+  );
+
+  const ok = evaluateRow(
+    {
+      name: "calls",
+      jsMs: 200,
+      jsOutput: "ok\n",
+      goStdout: "ok\n",
+      goWallMs: 20,
+      goCpuMs: 19.5,
+      hasNative: true,
+      nativeStdout: "ok\n",
+      nativeWallMs: 18,
+      nativeCpuMs: 18,
+    },
+    { calls: 1.25 },
+  );
+  assert.equal(ok.error, null);
+  assert.equal(ok.ratio, 1.08);
+
+  const over = evaluateRow(
+    {
+      name: "hashmap",
+      jsMs: 230,
+      jsOutput: "ok\n",
+      goStdout: "ok\n",
+      goWallMs: 20,
+      goCpuMs: 20,
+      hasNative: true,
+      nativeStdout: "ok\n",
+      nativeWallMs: 1,
+      nativeCpuMs: 1,
+    },
+    { hashmap: 15 },
+  );
+  assert.equal(over.mutated, true);
+  assert.equal(over.failed, true);
+  assert.match(over.error, /hashmap Go \/ native is 20\.00x, past its budget of 15x/);
+
+  const table = formatReport([ok, over], {
+    cpu: "Test CPU",
+    node: "v24.22.3",
+    go: "go1.27.3 linux/amd64",
+    gogc: "400",
+    jsRuns: 5,
+    goRuns: 11,
+    loadBefore: "0.10 0.10 0.10",
+    loadAfter: "0.20 0.15 0.10",
+  });
+  assert.match(table, /Test CPU, Node v24\.22\.3, go1\.27\.3 linux\/amd64, GOGC=400/);
+  assert.match(table, /\| calls \|/);
+  assert.match(table, /Mutated in place in native Go[\s\S]*\| hashmap\* \|.*15 \(failed\) \|/);
 });

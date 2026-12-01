@@ -13,9 +13,9 @@ rest of the repository. Most run through a recipe of the
 - `backend-package/`, `component-build/` — reproducible official backend
   components (`just check-component <js|go>`,
   `just update-component <js|go>`); see `backend-package/README.md`.
-- `perf/`, `bundle-size/` — budgets in `perf/budgets.json` and
-  `bundle-size/programs.mjs`, held by `just perf`, `just bundle-size` and
-  `just ratchet`.
+- `perf/`, `bench/`, `bundle-size/` — budgets in `perf/budgets.json`,
+  `bench/budgets.json` and `bundle-size/programs.mjs`, held by `just perf`,
+  `just bench`, `just bundle-size` and `just ratchet`.
 - `dts-importer/` — `.d.ts` reader for `flick ffi import` and
   `just effect-bump`; a Flick project built with this checkout's compiler.
 - `astro-flick/` (published as `@flick-lang/astro`), `content-mapper/` —

@@ -684,7 +684,10 @@ supervisors, the foreign calls they left running end, then finalizers run
 last first and their failures join the body's once. Layer finalizers report
 only cleanup failures and still observe the original exit. `Ref`, `Deferred`, `Latch`,
 the semaphores and the synchronized refs are safe across goroutines.
-SIGINT and SIGTERM interrupt `main` and close its scopes, and the exit code
+At startup the runtime sets the Go garbage collector target to `GOGC=400`
+(`debug.SetGCPercent(400)`) unless `GOGC` is set in the environment, trading
+heap headroom for lower collector CPU on short-lived allocations. SIGINT and
+SIGTERM interrupt `main` and close its scopes, and the exit code
 is the JS runner's: 130 or 143 when only the signal stopped it. What a
 program printed is written out before a fiber blocks, and line by line once
 fibers run beside `main`.
