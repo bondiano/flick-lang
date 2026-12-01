@@ -40,9 +40,19 @@ let fold_left f init xs =
 
 /// Folds from the last element: `fold_right f init [a, b]` is `f a (f b init)`.
 fold_right : (a -> b -> b)^c -> b -> (List a -> b)^c
-foreign pure fold_right from "flick:rt" "listFoldRight"
-  arity 3
-  retention call
+let fold_right f init xs =
+  step : Int -> b -> b
+  let rec step i acc =
+    if i < 0 then
+      acc
+    else
+      match get i xs with
+      | Some x -> step (i - 1) (f x acc)
+      | None -> acc
+  step (length xs - 1) init
+  @native "flick:rt" "listFoldRight" when js || go || vm
+    arity 3
+    retention call
 
 /// `fold_left` with a runtime step, run in order.
 fold_effect : (b -> a ->{r; e} b)^c -> b -> (List a ->{r; e} b)^c
@@ -52,21 +62,47 @@ foreign effect fold_effect from "flick:rt" "listFoldEffect"
 @lang list_filter
 /// The elements that satisfy `p`, in order.
 filter : (a -> Bool)^c -> List a -> List a
-foreign pure filter from "flick:rt" "listFilter"
-  arity 2
-  retention call
+let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
+  @native "flick:rt" "listFilter" when js || go || vm
+    arity 2
+    retention call
 
 /// The values of the `Some` results of `f`, in order.
 filter_map : (a -> Option b)^c -> List a -> List b
-foreign pure filter_map from "flick:rt" "listFilterMap"
-  arity 2
-  retention call
+let filter_map f xs =
+  let b =
+    fold_left
+      (fun acc x ->
+        match f x with
+        | Some y -> b_add y acc
+        | None -> acc
+      )
+      BEmpty
+      xs
+  b_done b
+  @native "flick:rt" "listFilterMap" when js || go || vm
+    arity 2
+    retention call
 
 /// The lists `f` gives each element, joined.
 flat_map : (a -> List b)^c -> List a -> List b
-foreign pure flat_map from "flick:rt" "listFlatMap"
-  arity 2
-  retention call
+let flat_map f xs =
+  join_range : Int -> Int -> List b
+  let rec join_range lo hi =
+    if lo >= hi then
+      []
+    else if hi - lo == 1 then
+      match get lo xs with
+      | Some x -> f x
+      | None -> []
+    else
+      let mid = (lo + hi) / 2
+      let left = join_range lo mid
+      left ++ join_range mid hi
+  join_range 0 (length xs)
+  @native "flick:rt" "listFlatMap" when js || go || vm
+    arity 2
+    retention call
 
 /// The first element that satisfies `p`.
 find : (a -> Bool)^c -> List a -> Option a
@@ -117,9 +153,16 @@ let all p xs =
 
 /// The elements that satisfy `p`, and the others.
 partition : (a -> Bool)^c -> List a -> (List a, List a)
-foreign pure partition from "flick:rt" "listPartition"
-  arity 2
-  retention call
+let partition p xs =
+  let (yes, no) =
+    fold_left
+      (fun (ys, ns) x -> if p x then (b_add x ys, ns) else (ys, b_add x ns))
+      (BEmpty, BEmpty)
+      xs
+  (b_done yes, b_done no)
+  @native "flick:rt" "listPartition" when js || go || vm
+    arity 2
+    retention call
 
 /// Sorts by `compare`, keeping equal elements in their order.
 sort_by : (a -> a -> Ordering)^c -> List a -> List a
@@ -234,7 +277,8 @@ let singleton x = [x]
 
 /// `n` copies of `x`.
 repeat : Int -> a -> List a
-foreign pure repeat from "flick:rt" "listRepeat"
+let repeat n x = if n <= 0 then [] else initialize n (fun _ -> x)
+  @native "flick:rt" "listRepeat" when js || go || vm
 
 /// `[from, from + 1, …]` below `until`.
 range : Int -> Int -> List Int
@@ -260,7 +304,8 @@ let append xs ys = xs ++ ys
 
 /// The lists joined.
 concat : List (List a) -> List a
-foreign pure concat from "flick:rt" "listConcat"
+let concat xss = flat_map (fun xs -> xs) xss
+  @native "flick:rt" "listConcat" when js || go || vm
 
 /// The first `n` elements.
 take : Int -> List a -> List a
@@ -307,11 +352,67 @@ let slice start end xs =
 
 /// The pairs of the elements at each index of both, as long as the shorter.
 zip : List a -> List b -> List (a, b)
-foreign pure zip from "flick:rt" "listZip"
+let zip xs ys =
+  let n = length xs
+  let m = length ys
+  let count = if n < m then n else m
+  match (xs, ys) with
+  | ([fx, ..._], [fy, ..._]) -> initialize count (fun i -> (at_or fx i xs, at_or fy i ys))
+  | _ -> []
+  @native "flick:rt" "listZip" when js || go || vm
 
 /// The firsts and the seconds of the pairs.
 unzip : List (a, b) -> (List a, List b)
-foreign pure unzip from "flick:rt" "listUnzip"
+let unzip pairs =
+  match pairs with
+  | [] -> ([], [])
+  | [first, ..._] ->
+    let n = length pairs
+    (
+      initialize n (fun i ->
+        let (a, _) = at_or first i pairs
+        a
+      ),
+      initialize n (fun i ->
+        let (_, b) = at_or first i pairs
+        b
+      ),
+    )
+  @native "flick:rt" "listUnzip" when js || go || vm
+
+/// Element at `i`, or `fallback` when out of bounds.
+at_or : a -> Int -> List a -> a
+let at_or fallback i xs =
+  match get i xs with
+  | Some x -> x
+  | None -> fallback
+
+/// Power-of-two chunk accumulator for single-pass `O(n log n)` list construction.
+type Builder a = BEmpty | BNode (Builder a) Int (List a)
+
+b_push : Int -> List a -> Builder a -> Builder a
+let rec b_push sz xs b =
+  match b with
+  | BEmpty -> BNode BEmpty sz xs
+  | BNode rest rsz rxs -> if rsz == sz then b_push (sz * 2) (rxs ++ xs) rest else BNode b sz xs
+
+b_add : a -> Builder a -> Builder a
+let b_add x b = b_push 1 [x] b
+
+b_any : (a -> Bool)^c -> Builder a -> Bool
+let rec b_any p b =
+  match b with
+  | BEmpty -> false
+  | BNode rest _ rxs -> if b_any p rest then true else any p rxs
+
+b_done : Builder a -> List a
+let b_done b =
+  finish : List a -> Builder a -> List a
+  let rec finish acc cur =
+    match cur with
+    | BEmpty -> acc
+    | BNode rest _ rxs -> finish (rxs ++ acc) rest
+  finish [] b
 
 /// The sum of the numbers.
 sum : Numeric.Numeric a => List a -> a
