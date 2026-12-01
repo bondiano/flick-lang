@@ -8,13 +8,14 @@ import (
 )
 
 func TestStringsCountUTF16CodeUnits(t *testing.T) {
+	fb := rootFiber()
 	s := "a\U0001F30Db"
-	if Length(s) != int32(4) {
-		t.Errorf("length %v", Length(s))
+	if Length(fb, s) != int32(4) {
+		t.Errorf("length %v", Length(fb, s))
 	}
-	high := Slice(int32(1), int32(2), s)
-	low := Slice(int32(2), int32(3), s)
-	if Length(high) != int32(1) || Length(low) != int32(1) {
+	high := Slice(fb, int32(1), int32(2), s)
+	low := Slice(fb, int32(2), int32(3), s)
+	if Length(fb, high) != int32(1) || Length(fb, low) != int32(1) {
 		t.Error("a half of a pair is one code unit")
 	}
 	if Concat(high, low) != "\U0001F30D" {
@@ -29,22 +30,22 @@ func TestStringsCountUTF16CodeUnits(t *testing.T) {
 	if wellFormed(high+"x") != "�x" {
 		t.Error("output replaces a lone surrogate")
 	}
-	if CodePointAt(int32(1), s) != SomeOpt(int32(0x1F30D)) {
+	if CodePointAt(fb, int32(1), s) != SomeOpt(int32(0x1F30D)) {
 		t.Error("code point at a pair")
 	}
-	if CharCodeAt(int32(2), s) != SomeOpt(int32(0xDF0D)) {
+	if CharCodeAt(fb, int32(2), s) != SomeOpt(int32(0xDF0D)) {
 		t.Error("code unit inside a pair")
 	}
-	if IndexOf("b", s) != SomeOpt(int32(3)) {
+	if IndexOf(fb, "b", s) != SomeOpt(int32(3)) {
 		t.Error("index counts code units")
 	}
-	if IndexOf(low, s) != SomeOpt(int32(2)) || IndexOf(high, s) != SomeOpt(int32(1)) {
+	if IndexOf(fb, low, s) != SomeOpt(int32(2)) || IndexOf(fb, high, s) != SomeOpt(int32(1)) {
 		t.Error("a lone surrogate is found as half of a pair")
 	}
-	if LastIndexOf(low, ConcatString(s, s)) != SomeOpt(int32(6)) || IndexOf(low, "ab").Ok {
+	if LastIndexOf(fb, low, ConcatString(s, s)) != SomeOpt(int32(6)) || IndexOf(fb, low, "ab").Ok {
 		t.Error("the last half of a pair, and none")
 	}
-	if Substring(int32(3), int32(-1), s) != "a\U0001F30D" {
+	if Substring(fb, int32(3), int32(-1), s) != "a\U0001F30D" {
 		t.Error("substring swaps its bounds and reads negative as 0")
 	}
 	if len(Chars(s).([]Value)) != 3 {
@@ -55,10 +56,11 @@ func TestStringsCountUTF16CodeUnits(t *testing.T) {
 // String searches, splits, replacements, checks, and codecs must match UTF-16
 // code units, including lone surrogate halves inside surrogate pairs (#1202).
 func TestStringSearchesFindLoneSurrogates(t *testing.T) {
+	fb := rootFiber()
 	emoji := "\U0001F600"
 	s := "a" + emoji + "b"
-	high := Slice(int32(1), int32(2), s)
-	low := Slice(int32(2), int32(3), s)
+	high := Slice(fb, int32(1), int32(2), s)
+	low := Slice(fb, int32(2), int32(3), s)
 	lowHigh := ConcatString(low, high)
 	twoEmoji := ConcatString(emoji, emoji)
 
@@ -83,14 +85,14 @@ func TestStringSearchesFindLoneSurrogates(t *testing.T) {
 	if EndsWith(ConcatString(low, "b"), s) != true || EndsWith(ConcatString("a", low), "a"+emoji) != false {
 		t.Error("EndsWith multi-unit with lone half")
 	}
-	if IndexOf(high, s) != SomeOpt(int32(1)) || IndexOf(low, s) != SomeOpt(int32(2)) {
+	if IndexOf(fb, high, s) != SomeOpt(int32(1)) || IndexOf(fb, low, s) != SomeOpt(int32(2)) {
 		t.Error("IndexOf lone half")
 	}
-	if IndexOf(lowHigh, twoEmoji) != SomeOpt(int32(1)) {
+	if IndexOf(fb, lowHigh, twoEmoji) != SomeOpt(int32(1)) {
 		t.Error("IndexOf low+high across two pairs")
 	}
-	if LastIndexOf(high, ConcatString(s, s)) != SomeOpt(int32(5)) ||
-		LastIndexOf(low, ConcatString(s, s)) != SomeOpt(int32(6)) {
+	if LastIndexOf(fb, high, ConcatString(s, s)) != SomeOpt(int32(5)) ||
+		LastIndexOf(fb, low, ConcatString(s, s)) != SomeOpt(int32(6)) {
 		t.Error("LastIndexOf lone half")
 	}
 	if got, want := Split(high, s), []Value{"a", ConcatString(low, "b")}; !reflect.DeepEqual(got, want) {

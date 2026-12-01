@@ -59,8 +59,8 @@ type jsonParser struct {
 func (p *jsonParser) at() string {
 	before := p.s[:min(p.i, len(p.s))]
 	line := strings.Count(before, "\n") + 1
-	column := Length(before[strings.LastIndexByte(before, '\n')+1:]) + 1
-	return fmt.Sprintf("at position %d (line %d column %d)", Length(before), line, column)
+	column := stringLength(before[strings.LastIndexByte(before, '\n')+1:]) + 1
+	return fmt.Sprintf("at position %d (line %d column %d)", stringLength(before), line, column)
 }
 
 func (p *jsonParser) expect(what string) (Value, bool) {
@@ -83,7 +83,7 @@ func (p *jsonParser) reason() string {
 	// is, cut to 10 units around that place when it is 21 units or more
 	const context = 10
 	units := utf16Units(p.s)
-	pos := int(Length(p.s[:p.i]))
+	pos := int(stringLength(p.s[:p.i]))
 	around := func(from, to int) string { return fromUnits(units[from:to]) }
 	var source string
 	switch {

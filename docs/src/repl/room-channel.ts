@@ -10,6 +10,7 @@ const encoder = new TextEncoder();
 export class RoomChannel {
   private direct?: Direct;
   private ready = false;
+  private relayAvailable = true;
   private closed = false;
   private sent = 0;
   private received = 0;
@@ -47,6 +48,16 @@ export class RoomChannel {
   }
 
   receive(frame: string) { this.read(frame, false); }
+
+  relayUnavailable() {
+    this.relayAvailable = false;
+    if (!this.closed && !this.ready) this.failWithoutRelay();
+  }
+
+  private failWithoutRelay() {
+    this.close();
+    this.failure();
+  }
 
   private read(frame: string, direct: boolean) {
     if (this.closed || (direct && !this.direct)) return;
@@ -93,6 +104,7 @@ export class RoomChannel {
     this.sent = seq;
     if (this.pending.size >= 32 || this.pendingSize + frame.length > MAX_FRAME) this.fallback();
     if (!this.ready || !this.direct) {
+      if (!this.relayAvailable) throw new Error("room-unreachable");
       this.relay(frame);
       return;
     }
@@ -104,6 +116,7 @@ export class RoomChannel {
 
   private fallback() {
     if (!this.direct || this.closed) return;
+    if (!this.relayAvailable) return this.failWithoutRelay();
     const direct = this.direct;
     this.direct = undefined;
     this.ready = false;

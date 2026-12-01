@@ -303,7 +303,7 @@ stringJoin StringJoin(string, flickrt.Value) string
 stringReplaceAll StringReplaceAll(string, string, string) string
 stringChars Chars(string) flickrt.Value
 stringToNumber StringToNumber(string) flickrt.Opt[float64]
-stringLength Length(string) int32
+stringLength *Length(string) int32
 stringTrim Trim(string) string
 nonEmptyFromList NonEmptyFromList
 nonEmptyCons NonEmptyCons

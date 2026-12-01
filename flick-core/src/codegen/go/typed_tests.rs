@@ -143,12 +143,12 @@ fn scan_by_places_compiles_with_no_flickrt_value() {
             .find_map(|(name, go)| name.ends_with("m_String.go").then_some(go.as_str()))
             .expect("m_String.go");
         assert!(
-            string_go.contains("func F_String__length(fb *flickrt.Fiber, a0 string) int32"),
+            string_go.contains("func F_String__length(fb *flickrt.Fiber, a0 string) int32 {\n\treturn flickrt.Length(fb, a0)\n}"),
             "release={release}: String.length signature mismatch:\n{string_go}"
         );
         assert!(
             string_go.contains(
-                "func F_String__char_code_at(fb *flickrt.Fiber, a0 int32, a1 string) flickrt.Opt[int32]"
+                "func F_String__char_code_at(fb *flickrt.Fiber, a0 int32, a1 string) flickrt.Opt[int32] {\n\treturn flickrt.CharCodeAt(fb, a0, a1)\n}"
             ),
             "release={release}: String.char_code_at signature mismatch:\n{string_go}"
         );

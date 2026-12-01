@@ -131,22 +131,30 @@ func EndsWith(part, s string) bool   { return stringEndsWith(s, part) }
 
 func count(n int32) int { return max(0, int(n)) }
 
-// In a string of ASCII a code unit is a byte, so its ends are taken and it
-// is padded as it is, without its copy in UTF-16.
-func TakeLeft(n int32, text string) string {
-	if ascii(text) {
-		return text[:min(count(n), len(text))]
+func TakeLeft(fb *Fiber, n int32, text string) string {
+	if n <= 0 || len(text) == 0 {
+		return ""
 	}
-	units := utf16Units(text)
-	return fromUnits(units[:min(count(n), len(units))])
+	var scratch stringCursor
+	return bindString(fb, text, &scratch).sliceRange(0, int(n))
 }
 
-func TakeRight(n int32, text string) string {
-	if ascii(text) {
-		return text[len(text)-min(count(n), len(text)):]
+func TakeRight(fb *Fiber, n int32, text string) string {
+	if n <= 0 || len(text) == 0 {
+		return ""
 	}
-	units := utf16Units(text)
-	return fromUnits(units[len(units)-min(count(n), len(units)):])
+	var scratch stringCursor
+	cur := bindString(fb, text, &scratch)
+	if cur.isASCII {
+		k := min(int(n), len(text))
+		return text[len(text)-k:]
+	}
+	total := cur.length()
+	k := min(int(n), total)
+	if k == total {
+		return text
+	}
+	return cur.sliceRange(total-k, total)
 }
 
 // Repeat repeats a string; a negative count is 0, and surrogate halves at
@@ -159,36 +167,36 @@ func Repeat(n int32, text string) string {
 	return strings.Repeat(text, c)
 }
 
-func pad(n int32, with, text string, start bool) string {
-	if ascii(text) && ascii(with) {
-		missing := int(n) - len(text)
-		if missing <= 0 || with == "" {
-			return text
-		}
-		padding := strings.Repeat(with, (missing+len(with)-1)/len(with))[:missing]
-		if start {
-			return padding + text
-		}
-		return text + padding
-	}
-	units, filler := utf16Units(text), utf16Units(with)
-	missing := int(n) - len(units)
-	if missing <= 0 || len(filler) == 0 {
+func pad(fb *Fiber, n int32, with, text string, start bool) string {
+	if n <= 0 || with == "" {
 		return text
 	}
-	padding := make([]uint16, 0, missing)
-	for len(padding) < missing {
-		padding = append(padding, filler[:min(len(filler), missing-len(padding))]...)
+	textLen := int(Length(fb, text))
+	missing := int(n) - textLen
+	if missing <= 0 {
+		return text
 	}
+	fillLen := int(Length(fb, with))
+	if fillLen == 0 {
+		return text
+	}
+	reps := (missing + fillLen - 1) / fillLen
+	padding := TakeLeft(fb, int32(missing), Repeat(int32(reps), with))
 	if start {
-		return fromUnits(append(padding, units...))
+		if len(padding) >= 3 && len(text) >= 3 && padding[len(padding)-3] == 0xED && text[0] == 0xED {
+			return ConcatString(padding, text)
+		}
+		return padding + text
 	}
-	return fromUnits(append(units, padding...))
+	if len(text) >= 3 && len(padding) >= 3 && text[len(text)-3] == 0xED && padding[0] == 0xED {
+		return ConcatString(text, padding)
+	}
+	return text + padding
 }
 
 // PadStart and PadEnd are JS `padStart` and `padEnd` to `n` code units.
-func PadStart(n int32, fill, s string) string { return pad(n, fill, s, true) }
-func PadEnd(n int32, fill, s string) string   { return pad(n, fill, s, false) }
+func PadStart(fb *Fiber, n int32, fill, s string) string { return pad(fb, n, fill, s, true) }
+func PadEnd(fb *Fiber, n int32, fill, s string) string   { return pad(fb, n, fill, s, false) }
 
 // StringReplaceAll replaces every `pattern` with `replacement` literally;
 // the empty pattern goes between code units.

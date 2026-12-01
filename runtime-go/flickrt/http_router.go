@@ -164,7 +164,7 @@ func (rt *route) match(c routerConfig, method string, path []string, params []ro
 		switch s.kind {
 		case segParam:
 			v := decoded(p)
-			if p == "" || Length(v) > c.maxParam {
+			if p == "" || stringLength(v) > c.maxParam {
 				return nil, false
 			}
 			params = append(params, routeParam{s.text, v})

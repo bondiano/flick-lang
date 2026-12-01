@@ -142,28 +142,28 @@ replace RegExpReplace
 trim Trim(string) string
 trimStart TrimStart(string) string
 trimEnd TrimEnd(string) string
-length Length(string) int32
+length *Length(string) int32
 isNonEmpty IsNonEmpty(string) bool
 split Split(string, string) flickrt.Value
 includes Includes(string, string) bool
 startsWith StartsWith(string, string) bool
 endsWith EndsWith(string, string) bool
-indexOf IndexOf(string, string) flickrt.Opt[int32]
-lastIndexOf LastIndexOf(string, string) flickrt.Opt[int32]
+indexOf *IndexOf(string, string) flickrt.Opt[int32]
+lastIndexOf *LastIndexOf(string, string) flickrt.Opt[int32]
 toUpperCase ToUpperCase(string) string
 toLowerCase ToLowerCase(string) string
 capitalize Capitalize(string) string
 uncapitalize Uncapitalize(string) string
-slice Slice(int32, int32, string) string
-substring Substring(int32, int32, string) string
-takeLeft TakeLeft(int32, string) string
-takeRight TakeRight(int32, string) string
-at StringAt(int32, string) flickrt.Opt[string]
-charAt CharAt(int32, string) flickrt.Opt[string]
-charCodeAt CharCodeAt(int32, string) flickrt.Opt[int32]
-codePointAt CodePointAt(int32, string) flickrt.Opt[int32]
-padStart PadStart(int32, string, string) string
-padEnd PadEnd(int32, string, string) string
+slice *Slice(int32, int32, string) string
+substring *Substring(int32, int32, string) string
+takeLeft *TakeLeft(int32, string) string
+takeRight *TakeRight(int32, string) string
+at *StringAt(int32, string) flickrt.Opt[string]
+charAt *CharAt(int32, string) flickrt.Opt[string]
+charCodeAt *CharCodeAt(int32, string) flickrt.Opt[int32]
+codePointAt *CodePointAt(int32, string) flickrt.Opt[int32]
+padStart *PadStart(int32, string, string) string
+padEnd *PadEnd(int32, string, string) string
 repeat Repeat(int32, string) string
 
 [flick:Array]

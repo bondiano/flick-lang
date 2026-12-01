@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 
 import { RoomChannel } from "../src/repl/room-channel.ts";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, failure: (side: number) => void = () => assert.fail("room link closed")) {
   type Factory = NonNullable<ConstructorParameters<typeof RoomChannel>[4]>;
   const received = [[], []] as [string[], string[]];
   const relay = [[], []] as [string[], string[]];
@@ -11,7 +11,7 @@ function fixture(t: TestContext) {
   const callbacks: Parameters<Factory>[0][] = [];
   const signals: string[] = [];
   const channels = [0, 1].map(side => new RoomChannel(side === 0, text => relay[side]!.push(text),
-    text => received[side]!.push(text), () => assert.fail("room link closed"), handlers => {
+    text => received[side]!.push(text), () => failure(side), handlers => {
       callbacks[side] = handlers;
       return {
         async offer() { return "offer"; },
@@ -70,4 +70,30 @@ test("an early direct frame overtaking the seed is retried in order when its ack
   t.mock.timers.tick(2500);
   channels[1]!.receive(relay[0].shift()!);
   assert.deepEqual(received[1], ["initial seed", "next cell"]);
+});
+
+test("established WebRTC carries both directions when its encrypted relay goes offline", async t => {
+  const failed: number[] = [];
+  const { channels, received, relay, direct, callbacks, connect } = fixture(t, side => failed.push(side));
+  await connect();
+  for (const channel of channels) channel.relayUnavailable();
+  for (const side of [0, 1]) {
+    const other = 1 - side;
+    channels[side]!.send("cell " + side);
+    callbacks[other]!.message(direct[side]!.shift()!);
+    callbacks[side]!.message(direct[other]!.shift()!);
+  }
+  assert.deepEqual(received, [["cell 1"], ["cell 0"]]);
+  assert.deepEqual(failed, []);
+  callbacks[0]!.close("disconnected");
+  callbacks[1]!.close("disconnected");
+  assert.deepEqual(failed, [0, 1]);
+  assert.deepEqual(relay, [[], []]);
+});
+
+test("losing the only usable path releases the peer before WebRTC opens", t => {
+  const failed: number[] = [];
+  const { channels } = fixture(t, side => failed.push(side));
+  channels[0]!.relayUnavailable();
+  assert.deepEqual(failed, [0]);
 });
