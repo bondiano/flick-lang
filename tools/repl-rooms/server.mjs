@@ -66,7 +66,7 @@ export function createRoomServer({
   siteDir,
 } = {}) {
   const serveSite = siteDir && staticSite(siteDir);
-  const allowedOrigins = new Set(['https://bondiano.github.io']);
+  const allowedOrigins = new Set(['https://flick-lang.dev', 'https://bondiano.github.io']);
   for (const value of origins) {
     const origin = value.trim();
     if (!origin) continue;

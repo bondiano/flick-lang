@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { hoverWord, ready, replaceSource } from "./helpers.ts";
 
 test("interpolated strings keep code colours through themes, sizes and edits", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   const source = String.raw`module Main exposing (main)
 
@@ -60,7 +60,7 @@ let main () =
 });
 
 test("Run prints what the program writes", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".fp-output")).toContainText("Hello from Flick", { timeout: 60_000 });
@@ -68,7 +68,7 @@ test("Run prints what the program writes", async ({ page }) => {
 
 for (const profile of ["Debug", "Release"]) {
   test(`the bracket-balancing exercise emits a plain loop in ${profile}`, async ({ page }) => {
-    await page.goto("/flick-lang/play/?tab=js");
+    await page.goto("/play/?tab=js");
     await ready(page);
     await page.getByRole("button", { name: profile, exact: true }).click();
     const source = readFileSync(new URL("../exercises/capstone/03/solution.fl", import.meta.url), "utf8");
@@ -88,7 +88,7 @@ for (const profile of ["Debug", "Release"]) {
 }
 
 test("an inline module compiles and runs in the browser", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+A");
@@ -99,7 +99,7 @@ test("an inline module compiles and runs in the browser", async ({ page }) => {
 });
 
 test("higher-order signatures retain dependent type names in browser hover", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+A");
@@ -113,7 +113,7 @@ test("higher-order signatures retain dependent type names in browser hover", asy
 });
 
 test("a higher-order module captures one prefix and updates after an edit", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   const source = "module Main exposing (main)\n\ntype module Input =\n  identity : forall a. a -> a\n\ntype module Output =\n  answer : Int\n\noffset : Int\nlet offset = 1\n\nmodule Make(K : Input) : Output =\n  answer : Int\n  let answer = K.identity (41 + offset)\n\nmodule Chosen = Make(Prelude)\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Chosen.answer)\n";
   for (const [text, expected] of [[source, "42"], [source.replace("offset = 1", "offset = 2"), "43"]] as const) {
@@ -127,7 +127,7 @@ test("a higher-order module captures one prefix and updates after an edit", asyn
 });
 
 test("a shared program opens without running and a draft survives reload", async ({ page, context }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -144,13 +144,13 @@ test("a shared program opens without running and a draft survives reload", async
   await ready(page);
   await expect(page.locator(".cm-content")).toContainText("shared draft");
   await page.getByRole("button", { name: "Clear draft" }).click();
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await expect(page.locator(".cm-content")).not.toContainText("shared draft");
 });
 
 test("source downloads as a Flick file", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download .fl" }).click();
@@ -161,7 +161,7 @@ test("editing works when browser storage is blocked", async ({ page, context }) 
   await context.addInitScript(() => {
     Object.defineProperty(window, "localStorage", { configurable: true, get: () => { throw new Error("blocked"); } });
   });
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -170,7 +170,7 @@ test("editing works when browser storage is blocked", async ({ page, context }) 
 });
 
 test("a signature lesson checks a correction and remembers completion", async ({ page }) => {
-  await page.goto("/flick-lang/tour/signatures/");
+  await page.goto("/tour/signatures/");
   await expect(page.locator(".fp-cm .cm-content")).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Check answer" }).click();
   // the first check starts the compiler, which a busy runner takes seconds over
@@ -186,7 +186,7 @@ test("a signature lesson checks a correction and remembers completion", async ({
 });
 
 test("an interface runs in a sandbox and Run starts it again", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".fp-gallery-button").click();
   await page.locator(".fp-gallery").getByRole("button", { name: "A counter" }).click();
@@ -197,13 +197,14 @@ test("an interface runs in a sandbox and Run starts it again", async ({ page }) 
   await expect(frame.getByText("clicked 1 times")).toBeVisible();
   await frame.locator("body").evaluate(() => parent.postMessage({ stream: "stdout", text: "later output" }, "*"));
   await expect(page.locator(".fp-output")).toContainText("later output");
-  const isolated = await frame.locator("body").evaluate(async () => {
+  const homepage = new URL("/", page.url()).href;
+  const isolated = await frame.locator("body").evaluate(async (_, homepage) => {
     let parentBlocked = false;
     try { void parent.document.title; } catch { parentBlocked = true; }
     let networkBlocked = false;
-    try { await fetch("http://127.0.0.1:4322/flick-lang/"); } catch { networkBlocked = true; }
+    try { await fetch(homepage); } catch { networkBlocked = true; }
     return parentBlocked && networkBlocked;
-  });
+  }, homepage);
   expect(isolated).toBe(true);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Run", exact: true }).click();
@@ -220,7 +221,7 @@ test("an interface runs in a sandbox and Run starts it again", async ({ page }) 
 });
 
 test("the Russian playground previews the counter", async ({ page }) => {
-  await page.goto("/flick-lang/ru/play/");
+  await page.goto("/ru/play/");
   await ready(page);
   await page.locator(".fp-gallery-button").click();
   await page.locator(".fp-gallery").getByRole("button", { name: "Счётчик" }).click();
@@ -230,7 +231,7 @@ test("the Russian playground previews the counter", async ({ page }) => {
 });
 
 test("the old Transpile page opens the JavaScript tab", async ({ page }) => {
-  await page.goto("/flick-lang/transpile/");
+  await page.goto("/transpile/");
   await expect(page).toHaveURL(/\/play\/\?tab=js$/);
   await ready(page);
   await expect(page.locator(".fp-tabs .fp-on")).toHaveText("JavaScript");
@@ -238,7 +239,7 @@ test("the old Transpile page opens the JavaScript tab", async ({ page }) => {
 });
 
 test("an example from the gallery fails with its code", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".fp-gallery-button").click();
   await page.locator(".fp-gallery").getByRole("button", { name: "A type error" }).click();
@@ -250,7 +251,7 @@ test("an example from the gallery fails with its code", async ({ page }) => {
 });
 
 test("the splitter moves with the keys and stays where it was put", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   const split = page.getByRole("separator");
   await split.focus();
@@ -261,14 +262,14 @@ test("the splitter moves with the keys and stays where it was put", async ({ pag
 });
 
 test("hovering a name shows its type", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await hoverWord(page, "let main", "main");
   await expect(page.locator(".fp-hover")).toContainText("Unit", { timeout: 30_000 });
 });
 
 test("an edit is checked, underlined and explained", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -280,7 +281,7 @@ test("an edit is checked, underlined and explained", async ({ page }) => {
 });
 
 test("completion offers what a module exposes", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -289,7 +290,7 @@ test("completion offers what a module exposes", async ({ page }) => {
 });
 
 test("Format rewrites the source as flick fmt does", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
@@ -299,7 +300,7 @@ test("Format rewrites the source as flick fmt does", async ({ page }) => {
 });
 
 test("a quick fix adds the forgotten case", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.locator(".fp-gallery-button").click();
   await page.locator(".fp-gallery").getByRole("button", { name: "A forgotten case" }).click();
@@ -313,7 +314,7 @@ test("a quick fix adds the forgotten case", async ({ page }) => {
 for (const locale of ["en", "ru"]) {
   test(`second signature lesson isolates progress and rejects a wrong answer (${locale})`, async ({ page }) => {
     const ru = locale === "ru";
-    await page.goto(`/flick-lang/${ru ? "ru/" : ""}tour/arguments/`);
+    await page.goto(`/${ru ? "ru/" : ""}tour/arguments/`);
     await expect(page.locator(".fp-cm .cm-content")).toBeVisible({ timeout: 60_000 });
     const lesson = page.locator(".fp-lesson");
     const check = page.getByRole("button", { name: ru ? "Проверить" : "Check answer", exact: true });
@@ -337,7 +338,7 @@ for (const locale of ["en", "ru"]) {
 }
 
 test("exercise checks resolve a re-export through the worker declaration graph", async ({ page }) => {
-  await page.goto("/flick-lang/tour/signatures/");
+  await page.goto("/tour/signatures/");
   await expect(page.locator(".fp-cm .cm-content")).toBeVisible({ timeout: 60_000 });
   await page.evaluate(() => {
     const element = document.getElementById("flick-lesson");
@@ -353,7 +354,7 @@ test("exercise checks resolve a re-export through the worker declaration graph",
 });
 
 test("local mutation, loops and typed errors run in the browser", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await replaceSource(page, `module Main exposing (main)
 
@@ -387,7 +388,7 @@ let main () =
 });
 
 test("gallery programs that reach the Effect adapter run on Flick's own runtime", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   const examples = [
     { name: "Concurrency", output: "slow fast\nearly" },
@@ -404,7 +405,7 @@ test("gallery programs that reach the Effect adapter run on Flick's own runtime"
 
 for (const lang of ["en", "ru"]) {
   test(`loop challenges run from the gallery (${lang})`, async ({ page }) => {
-    await page.goto(lang === "ru" ? "/flick-lang/ru/play/" : "/flick-lang/play/");
+    await page.goto(lang === "ru" ? "/ru/play/" : "/play/");
     await ready(page);
     const examples = [
       { name: lang === "ru" ? "Бинарный поиск" : "Binary search", output: "Some 4\nNone\nNone" },
@@ -417,5 +418,17 @@ for (const lang of ["en", "ru"]) {
       await page.getByRole("button", { name: lang === "ru" ? "Запустить" : "Run", exact: true }).click();
       await expect(page.locator(".fp-output")).toContainText(example.output, { timeout: 60_000 });
     }
+  });
+}
+
+for (const prefix of ["", "ru/"]) {
+  test(`the standalone playground fills the viewport without bottom prose or pagination (${prefix || "en"})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/${prefix}play/`);
+    await ready(page);
+    await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+    await expect(page.locator(".sl-markdown-content > p")).toHaveCount(0);
+    await expect(page.locator("main footer")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   });
 }

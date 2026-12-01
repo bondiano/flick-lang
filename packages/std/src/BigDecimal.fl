@@ -403,6 +403,7 @@ floor : Float -> BigDecimal -> Result DecimalError BigDecimal
 let floor target value = round target Floor value
   @native "flick:BigDecimal" "flickFloor" when js || go || vm
 
+/// Compares numerical values, ignoring different scales for equal decimals.
 compare_decimal : BigDecimal -> BigDecimal -> Ordering
 let compare_decimal a b =
   match (a, b) with
@@ -421,6 +422,8 @@ instance Hash BigDecimal =
 instance Show BigDecimal =
   let show x = to_string x
 
+/// Formats the normalized decimal without redundant trailing fractional
+/// zeros.
 to_string_normal : BigDecimal -> String
 let to_string_normal x = to_string (normalize x)
   @native "flick:rt" "decimalNormalString" when js || go || vm

@@ -23,6 +23,7 @@ type RetryOn = ErrorsOnly | ResponseOnly | ErrorsAndResponses
 
 /// The program's client.
 service HttpClient =
+  /// Reads the client provided by the active HTTP service.
   client : Unit ->{} Client none {HttpClientError}
 
 /// The client the service holds.
@@ -224,6 +225,8 @@ foreign effect with_span_name_generator from "flick:http/HttpClient" "flickWithS
   arity 2
   retention call
 
+/// Builds the client on layer acquisition and provides it under the supplied
+/// tag.
 layer_of :
   ServiceTag {HttpClient} -> Eff r e (Client none {HttpClientError}) -> Layer r e {HttpClient}
 foreign pure layer_of from "flick:http/HttpClient" "flickLayer"

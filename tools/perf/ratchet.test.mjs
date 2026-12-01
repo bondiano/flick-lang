@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { checkNativeCoverage, evaluateRow, formatReport } from "../bench/index.mjs";
 import { peakRss } from "./index.mjs";
-import { benchBudgets, compare, wasmBudget } from "./ratchet.mjs";
+import { benchBudgets, compare, wasmBudget, wasmBudgets } from "./ratchet.mjs";
 
 const time = (budget, extra = {}) => ({ x: { better: "lower", unit: "ms", budget, tolerance: 0.25, ...extra } });
 const rate = (budget, extra = {}) => ({ x: { better: "higher", unit: "req/s", budget, tolerance: 0.25, ...extra } });
@@ -44,27 +44,78 @@ test("the peak is read from what both tools print", () => {
   assert.equal(peakRss("RSS, MiB: before soak 26.6, peak 371.4, after 0 s idle 26.6"), 371.4);
 });
 
-test("the WASM compiler budget is ratcheted and cannot disappear", () => {
+test("all four compiler and VM WASM budgets are ratcheted and cannot disappear", () => {
   const gate = (n, reason) =>
     `test $(wc -c < $wasm) -le ${n}${reason === undefined ? "" : ` # reason: ${reason}`}`;
   assert.deepEqual(wasmBudget(gate(4850000)), { budget: 4850000, reason: undefined });
   assert.equal(wasmBudget(gate(4300000, "Meta growth")).reason, "Meta growth");
   assert.throws(() => wasmBudget(""), /missing compiler WASM budget/);
-  const size = (n, reason) => {
-    const { budget, reason: noted } = wasmBudget(gate(n, reason));
-    return {
-      "wasm.compiler.raw": {
-        better: "lower",
-        unit: "bytes",
-        budget,
-        tolerance: 0,
-        ...(noted ? { reason: noted } : {}),
-      },
-    };
-  };
-  assert.deepEqual(errors(size(5303140), size(4850000)), []);
-  assert.equal(errors(size(4850000), size(5303140)).length, 1);
-  assert.deepEqual(errors(size(4850000), size(5303140, "Meta/Phase M checker growth")), []);
+
+  const justfileText = ({
+    cRaw = 10000000,
+    cGz = 2850000,
+    vmRaw = 6800000,
+    vmGz = 2065000,
+    reasons = {},
+  } = {}) =>
+    [
+      cRaw === null ? "" : `test $(wc -c < $wasm) -le ${cRaw}${reasons.cRaw ? ` # reason: ${reasons.cRaw}` : ""}`,
+      cGz === null
+        ? ""
+        : `test $(gzip -6c "$wasm" | wc -c) -le ${cGz}${reasons.cGz ? ` # reason: ${reasons.cGz}` : ""}`,
+      vmRaw === null
+        ? ""
+        : `test $(wc -c < "$vm_wasm") -le ${vmRaw}${reasons.vmRaw ? ` # reason: ${reasons.vmRaw}` : ""}`,
+      vmGz === null ? "" : `test "$vm_gz" -le ${vmGz}${reasons.vmGz ? ` # reason: ${reasons.vmGz}` : ""}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const full = wasmBudgets(justfileText());
+  assert.deepEqual(Object.keys(full), [
+    "wasm.compiler.raw",
+    "wasm.compiler.gzip",
+    "wasm.vm.raw",
+    "wasm.vm.gzip",
+  ]);
+
+  // Removing any of the four gates in HEAD throws immediately.
+  assert.throws(() => wasmBudgets(justfileText({ cRaw: null })), /missing compiler WASM budget/);
+  assert.throws(() => wasmBudgets(justfileText({ cGz: null })), /missing compiler gzipped WASM budget/);
+  assert.throws(() => wasmBudgets(justfileText({ vmRaw: null })), /missing VM raw WASM budget/);
+  assert.throws(() => wasmBudgets(justfileText({ vmGz: null })), /missing VM gzipped WASM budget/);
+
+  // Historical base refs without the newer gates still parse in non-strict mode and report `new`.
+  const legacyBase = wasmBudgets(justfileText({ cGz: null, vmRaw: null }), { strict: false });
+  assert.deepEqual(compare(legacyBase, full), [
+    { line: "wasm.compiler.gzip: new, 2850000 bytes" },
+    { line: "wasm.vm.raw: new, 6800000 bytes" },
+  ]);
+
+  // Tightening passes; loosening any of the four without a new reason fails; with a new reason passes.
+  assert.deepEqual(errors(full, wasmBudgets(justfileText({ vmRaw: 6750000, cGz: 2810000 }))), []);
+  assert.deepEqual(errors(full, wasmBudgets(justfileText({ vmRaw: 6900000 }))), [
+    "wasm.vm.raw has a looser budget without a new `reason` beside it",
+  ]);
+  assert.deepEqual(errors(full, wasmBudgets(justfileText({ cGz: 2900000 }))), [
+    "wasm.compiler.gzip has a looser budget without a new `reason` beside it",
+  ]);
+  assert.deepEqual(errors(full, wasmBudgets(justfileText({ vmGz: 2100000 }))), [
+    "wasm.vm.gzip has a looser budget without a new `reason` beside it",
+  ]);
+  assert.deepEqual(
+    errors(
+      full,
+      wasmBudgets(
+        justfileText({
+          vmRaw: 6900000,
+          cGz: 2900000,
+          reasons: { vmRaw: "new VM opcodes", cGz: "new stdlib module" },
+        }),
+      ),
+    ),
+    [],
+  );
 });
 
 test("a runner's own budget is held to its metric's budget in the base", () => {

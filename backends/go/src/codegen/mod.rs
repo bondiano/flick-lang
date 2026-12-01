@@ -71,7 +71,7 @@ pub use inspect::go_module;
 pub use main_file::OPTIONAL;
 pub use runtime::{
     GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
-    merge_go_sum,
+    merge_go_sum, reachable_runtime,
 };
 pub use shape::Types;
 

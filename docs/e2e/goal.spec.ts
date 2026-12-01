@@ -18,7 +18,7 @@ for (const [locale, words] of [
       await expect(goal.locator(".fp-goal-row").nth(0)).toHaveText(`${words.export}${signature}`);
       await expect(goal.locator(".fp-goal-row").nth(1)).toHaveText(`${words.output}${output}`);
     };
-    await page.goto(`/flick-lang/${locale}course/values-01/`);
+    await page.goto(`/${locale}course/values-01/`);
     await ready(page);
     await shows("half: (number) => number", "3.5");
     await page.locator(".cm-content").click();
@@ -42,19 +42,19 @@ for (const [locale, words] of [
 }
 
 test("a running export's goal is an Effect, and a page without an exercise has no goal", async ({ page }) => {
-  await page.goto("/flick-lang/tour/failures/");
+  await page.goto("/tour/failures/");
   await ready(page);
   await expect(page.locator(".fp-goal .fp-goal-row").nth(0)).toHaveText("Export (.d.ts)total_age: (string) => Effect<number, never, never>");
-  await page.goto("/flick-lang/tour/program/");
+  await page.goto("/tour/program/");
   await ready(page);
   await expect(page.locator(".fp-goal")).toHaveCount(0);
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await expect(page.locator(".fp-goal")).toHaveCount(0);
 });
 
 test("a todo in a signature is T024, and neither its error nor the solution completes the exercise", async ({ page }) => {
-  await page.goto("/flick-lang/ru/course/values-03/");
+  await page.goto("/ru/course/values-03/");
   await ready(page);
   const goal = page.locator(".fp-goal");
   await expect(goal).toContainText("todo в сигнатуре — ошибка T024", { timeout: 30_000 });
@@ -68,7 +68,7 @@ test("a todo in a signature is T024, and neither its error nor the solution comp
 });
 
 test("a todo in an expression type-checks with T022 but fails the check when it runs", async ({ page }) => {
-  await page.goto("/flick-lang/course/values-01/");
+  await page.goto("/course/values-01/");
   await ready(page);
   const goal = page.locator(".fp-goal");
   await expect(goal).not.toContainText("T022");
@@ -103,7 +103,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
       await page.setViewportSize({ width, height: 900 });
       // a signature todo adds its note to the goal once the compiler checks the starter
-      await page.goto("/flick-lang/course/values-03/");
+      await page.goto("/course/values-03/");
       await ready(page);
       const goal = page.locator(".fp-goal");
       await expect(goal.locator("p")).toBeVisible({ timeout: 30_000 });

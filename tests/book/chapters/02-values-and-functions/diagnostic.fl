@@ -1,0 +1,6 @@
+module Diagnostic exposing (total)
+
+import Birdwatch.Sightings exposing (total_sightings)
+
+total : Int
+let total = total_sightings "two" 3

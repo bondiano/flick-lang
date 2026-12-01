@@ -74,6 +74,7 @@ type MaybeAuthed endpoint
 
 /// How an error of an endpoint is answered: its status and its JSON body.
 class Problem e =
+  /// Supplies the response status and JSON codec for this error type.
   problem : { status : Int; body : PureCodec Json e }
 
 /// The cases and the error `t`, as its `Problem` instance says.

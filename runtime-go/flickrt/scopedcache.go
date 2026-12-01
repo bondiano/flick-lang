@@ -283,7 +283,7 @@ func ScopedCacheUseSuccess(fb *Fiber, key, self, f Value) Value {
 func ScopedCacheSet(fb *Fiber, key, value, self Value) Value {
 	c := scopedOf(self)
 	h := plain(value)
-	e := &scopedEntry{scope: newOwner(), done: closedChan, holder: h}
+	e := &scopedEntry{scope: newOwner(), done: closedChannel(), holder: h}
 	e.expiresAt = c.expiry(fb, clockOf(fb), h, nil, key)
 	c.mu.Lock()
 	if c.closed {

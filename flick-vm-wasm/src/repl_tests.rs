@@ -1,7 +1,6 @@
 //! End-to-end native unit tests for [`crate::repl::ReplVmSession`] driving real
 //! Flick REPL phrases compiled via `flick_core::repl::Session` and CBOR memory IR.
 
-use std::mem;
 use std::slice;
 use std::sync::{Arc, Mutex};
 
@@ -67,20 +66,20 @@ fn name_json(n: &Name) -> Value {
     json!({ "module": n.module, "name": n.name })
 }
 
-struct TestDriver {
-    core: CoreSession,
-    vm: ReplVmSession,
+pub(crate) struct TestDriver {
+    pub(crate) core: CoreSession,
+    pub(crate) vm: ReplVmSession,
 }
 
 impl TestDriver {
-    fn new(config_json: Option<&str>) -> Self {
+    pub(crate) fn new(config_json: Option<&str>) -> Self {
         Self {
             core: CoreSession::with_target("vm"),
             vm: ReplVmSession::new_native(config_json).expect("create ReplVmSession"),
         }
     }
 
-    fn eval(&mut self, input: &str) -> Value {
+    pub(crate) fn eval(&mut self, input: &str) -> Value {
         self.eval_with_limits(input, None)
     }
 
@@ -491,31 +490,5 @@ fn cooperative_abandon_interrupts_loop_cleanly_and_preserves_session() {
         after["wireValue"],
         json!({ "kind": "number", "text": "123" })
     );
-    d.vm.shutdown_native().expect("zero leaked heap slots");
-}
-
-#[test]
-fn image_save_and_load_round_trip_preserves_live_heap() {
-    let mut d = TestDriver::new(None);
-    assert_eq!(d.eval("let! c = Ref.make 10")["kind"], "letBang");
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 32)")["kind"], "value");
-    let bytes = d.vm.save_image_native().expect("save_image");
-    assert!(!bytes.is_empty());
-
-    // Restore snapshot into a brand-new ReplVmSession and read the live Ref.
-    let mut restored = ReplVmSession::new_native(None).expect("new ReplVmSession");
-    let report = restored.load_image_native(&bytes).expect("load_image");
-    assert!(
-        report["restoredValues"].as_u64().unwrap_or(0) > 0,
-        "snapshot should restore live persistent values"
-    );
-
-    // Swap restored VM into driver and evaluate a new phrase reading `c`.
-    let old_vm = mem::replace(&mut d.vm, restored);
-    drop(old_vm);
-    let read = d.eval("Ref.get c");
-    assert_eq!(read["kind"], "value");
-    assert_eq!(read["wireValue"], json!({ "kind": "number", "text": "42" }));
-
     d.vm.shutdown_native().expect("zero leaked heap slots");
 }

@@ -54,16 +54,19 @@ same_value : Float -> Float -> Bool
 let same_value a b = if a == b then a != 0.0 || 1.0 / a == 1.0 / b else false
   @native "flick:rt" "numberSameValue" when js || go
 
+/// The nearest representable value to π.
 pi : Float
 let pi = 3.141592653589793
   @native "Math.PI" when js || go
 
 @lang float_infinity
+/// Positive infinity.
 infinity : Float
 let infinity = 1.0 / 0.0
   @native "Infinity" when js || go
 
 @lang float_nan
+/// The not-a-number value.
 nan : Float
 let nan = 0.0 / 0.0
   @native "NaN" when js || go
@@ -81,33 +84,42 @@ foreign pure whole_of from "flick:rt" "bigintFromNumber"
 to_int : Float -> Int
 foreign pure to_int from "flick:rt" "intTruncate"
 
+/// Whether the value is NaN.
 is_nan : Float -> Bool
 let is_nan x = not (x <= x)
   @native "Number.isNaN" when js || go
 
+/// Whether the value is finite. NaN and both infinities are excluded.
 is_finite : Float -> Bool
 let is_finite x = x - x == 0.0
   @native "Number.isFinite" when js || go
 
+/// Whether the value is finite with no fractional part.
 is_integer : Float -> Bool
 let is_integer x = is_finite x && floor x == x
   @native "Number.isInteger" when js || go
 
+/// Whether the value is a whole number between `-9007199254740991.0` and
+/// `9007199254740991.0`, inclusive.
 is_safe_integer : Float -> Bool
 let is_safe_integer x = is_integer x && abs x <= 9007199254740991.0
   @native "Number.isSafeInteger" when js || go
 
+/// Returns the magnitude, converting negative zero to positive zero.
 abs : Float -> Float
 let abs x = if x < 0.0 then -x else if x == 0.0 then 0.0 else x
   @native "Math.abs" when js || go
 
+/// Rounds down to a whole number, toward negative infinity.
 floor : Float -> Float
 foreign pure floor from global "Math.floor"
 
+/// Rounds up to a whole number, toward positive infinity.
 ceil : Float -> Float
 let ceil x = -(floor (-x))
   @native "Math.ceil" when js || go
 
+/// Rounds to the nearest whole number, with ties toward positive infinity.
 round : Float -> Float
 let round x =
   let f = floor x
@@ -115,10 +127,12 @@ let round x =
   if f == x then x else if x - f < 0.5 then f else if f + 1.0 == 0.0 then x * 0.0 else f + 1.0
   @native "Math.round" when js || go
 
+/// Drops the fractional part, rounding toward zero.
 trunc : Float -> Float
 let trunc x = if x < 0.0 then ceil x else floor x
   @native "Math.trunc" when js || go
 
+/// Returns the square root, yielding NaN for values strictly below zero.
 sqrt : Float -> Float
 foreign pure sqrt from global "Math.sqrt"
 
@@ -156,6 +170,8 @@ let max that self =
   @native "flick:Number" "max" when js || go
     arity 1
 
+/// Formats the value as decimal or scientific notation, preserving negative
+/// zero as `"-0"`.
 to_string : Float -> String
 foreign pure to_string from "flick:rt" "stringFromNumber"
 

@@ -57,23 +57,29 @@ foreign pure append from "flick:rt" "seqAppend"
   retention call
 
 @lang seq_map
+/// Lazily applies the function to each element, preserving order.
 map : (a^v -> b)^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure map from "flick:rt" "seqMap"
   arity 2
   retention call
 
 @lang seq_filter
+/// Lazily yields the elements that satisfy the predicate, in their original
+/// order.
 filter : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure filter from "flick:rt" "seqFilter"
   arity 2
   retention call
 
+/// Lazily applies the function, yielding the payload of each `Some` in order.
 filter_map : (a -> Option b)^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure filter_map from "flick:rt" "seqFilterMap"
   arity 2
   retention call
 
 @lang seq_flat_map
+/// Lazily concatenates the sequences produced by the function, in input
+/// order.
 flat_map : (a^v -> (Seq b)^(c + v))^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure flat_map from "flick:rt" "seqFlatMap"
   arity 2
@@ -87,6 +93,8 @@ foreign pure take from "flick:rt" "seqTake"
   arity 2
   retention call
 
+/// Yields the initial elements that satisfy the predicate and stops at the
+/// first failure.
 take_while : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure take_while from "flick:rt" "seqTakeWhile"
   arity 2
@@ -98,6 +106,8 @@ foreign pure drop from "flick:rt" "seqDrop"
   arity 2
   retention call
 
+/// Skips the initial elements that satisfy the predicate, then yields the
+/// rest.
 drop_while : (a -> Bool)^c -> (Seq a)^d -> (Seq a)^(c + d)
 foreign pure drop_while from "flick:rt" "seqDropWhile"
   arity 2
@@ -109,6 +119,8 @@ foreign pure zip from "flick:rt" "seqZip"
   arity 2
   retention call
 
+/// Combines corresponding elements of two sequences, stopping at the shorter
+/// input.
 zip_with : (a -> b -> x)^c -> (Seq a)^d -> (Seq b)^d -> (Seq x)^(c + d)
 foreign pure zip_with from "flick:rt" "seqZipWith"
   arity 3
@@ -167,6 +179,7 @@ foreign pure find from "flick:rt" "seqFind"
   arity 2
   retention call
 
+/// Pulls the first element, or returns `None` if the sequence is empty.
 first : (Seq a)^d -> Option a
 foreign pure first from "flick:rt" "seqFirst"
   retention call
@@ -181,8 +194,10 @@ fold_effect : (b -> a ->{r; e} b)^c -> b -> ((Seq a)^d ->{r; e} b)^c
 foreign effect fold_effect from "flick:rt" "seqFoldEffect"
   retention call
 
+/// A sequence with no elements.
 empty : Seq a
 let empty = of_list []
 
+/// A sequence that yields the given value once.
 singleton : a -> Seq a
 let singleton x = of_list [x]

@@ -27,7 +27,7 @@ type Owner struct {
 	calls      []int64  // the trace ids of `pending`, when traced
 
 	// Arena storage is not on the ordinary LIFO finalizer stack.
-	arenas       []*arena
+	arenas       []func()
 	arenasClosed bool
 }
 
@@ -68,6 +68,7 @@ func (o *Owner) report(c *Cause) {
 // track makes the owner wait, before it releases resources, for a foreign
 // call that ends when `done` is closed.
 func (o *Owner) track(done <-chan struct{}) {
+	armSignals()
 	o.mu.Lock()
 	o.pending = append(o.pending, done)
 	if tracing && o.trace != 0 {
@@ -105,7 +106,18 @@ type finalizer struct {
 	place int64
 }
 
-func newOwner() *Owner { return &Owner{open: true, children: map[*child]struct{}{}} }
+func newOwner() *Owner { return &Owner{open: true} }
+
+func (o *Owner) closeArenas() {
+	o.mu.Lock()
+	o.arenasClosed = true
+	arenas := o.arenas
+	o.arenas = nil
+	o.mu.Unlock()
+	for _, close := range arenas {
+		close()
+	}
+}
 
 // catch is the result of `f`, or the cause it failed with.
 func catch(f func() Value) (out Value, cause *Cause) {
@@ -127,6 +139,7 @@ func (o *Owner) add(fb *Fiber, run func(fb *Fiber, exit *Cause) Value) {
 // addTraced is [Owner.add] that writes the finalizer to the trace when
 // `traced`: one Flick adds, as the JS runtime sees them.
 func (o *Owner) addTraced(fb *Fiber, run func(fb *Fiber, exit *Cause) Value, traced bool) {
+	armSignals()
 	f := finalizer{added: fb, run: run}
 	o.mu.Lock()
 	if traced && tracing && o.trace != 0 {
@@ -153,6 +166,7 @@ func (o *Owner) addTraced(fb *Fiber, run func(fb *Fiber, exit *Cause) Value, tra
 // addIfOpen is [Owner.add] only while the owner admits finalizers, `then`
 // running with it still admitting them; whether it did.
 func (o *Owner) addIfOpen(fb *Fiber, run func(fb *Fiber, exit *Cause) Value, then func()) bool {
+	armSignals()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.finalizing {
@@ -183,6 +197,7 @@ func (o *Owner) close(fb *Fiber, exit *Cause) *Cause {
 // onClose adds a hook the owner runs when it begins to close, before it
 // interrupts its children; at once when its finalizers have started.
 func (o *Owner) onClose(fb *Fiber, hook func(fb *Fiber)) {
+	armSignals()
 	o.mu.Lock()
 	if !o.finalizing {
 		o.hooks = append(o.hooks, hook)

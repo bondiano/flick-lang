@@ -1,0 +1,16 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "Birdwatch.Main"
+source-dir = "src"
+test-dir = "test"
+
+[build]
+target = "js"
+
+[dependencies]
+birdwatch-text = { path = "vendor/birdwatch-text-1.0.0" }
+
+[tools]
+"flick/go" = ["go"]

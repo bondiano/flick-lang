@@ -18,15 +18,28 @@ type Clock interface {
 	timer(d time.Duration) (<-chan struct{}, func())
 }
 
-const clockKey = "$clock"
-
 // liveClock is the system's clock.
 type liveClock struct{}
 
 var (
 	systemClock Clock = liveClock{}
 	clockStart        = time.Now() // eager: the monotonic clock counts from the start
+	_                 = registerHost("Host.Clock", makeHostClock)
 )
+
+func makeHostClock() *Record {
+	return record(Rec(
+		"current_time_millis", Fn(func(_ *Fiber, _ Value) Value {
+			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeMillis(fb) })
+		}),
+		"current_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
+			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeNanos(fb) })
+		}),
+		"monotonic_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
+			return Eff(func(fb *Fiber) Value { return ClockMonotonicTimeNanos(fb) })
+		}),
+	))
+}
 
 func (liveClock) millis() float64     { return float64(time.Now().UnixMilli()) }
 func (liveClock) nanos() *big.Int     { return big.NewInt(time.Now().UnixNano()) }

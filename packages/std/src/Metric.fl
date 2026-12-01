@@ -96,10 +96,12 @@ type alias Snapshot = {
   state : State
 }
 
+/// Names a counter with the given configuration for recording increments.
 counter : String -> CounterOptions -> Counter
 foreign pure counter from "flick:Metric" "flickCounter"
   arity 2
 
+/// Names a gauge with the given configuration for tracking a current value.
 gauge : String -> GaugeOptions -> Gauge
 foreign pure gauge from "flick:Metric" "flickGauge"
   arity 2
@@ -109,10 +111,12 @@ frequency : String -> FrequencyOptions -> Frequency
 foreign pure frequency from "flick:Metric" "flickFrequency"
   arity 2
 
+/// Names a histogram for counting observations in configured buckets.
 histogram : String -> HistogramOptions -> Histogram Float
 foreign pure histogram from "flick:Metric" "flickHistogram"
   arity 2
 
+/// Names a summary for tracking the configured quantiles of observations.
 summary : String -> SummaryOptions -> Summary Float
 foreign pure summary from "flick:Metric" "flickSummary"
   arity 2

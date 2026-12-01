@@ -34,6 +34,16 @@ var startup = struct {
 
 var firstCohort = &cohort{}
 
+var closedChan onFirstUse[chan struct{}]
+
+func closedChannel() chan struct{} {
+	return closedChan.get(func() chan struct{} {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	})
+}
+
 // forked counts a new fiber of `parent` until it first suspends, in the
 // cohort the parent holds or else in the tail one.
 func forked(parent, s *fiberState) {
@@ -92,7 +102,7 @@ func advance() {
 func queueTurn() *cohort {
 	if stressing {
 		// turns are off under stress: each is granted at once
-		return &cohort{turn: closedChan, granted: true}
+		return &cohort{turn: closedChannel(), granted: true}
 	}
 	t := &cohort{n: 1, turn: make(chan struct{})}
 	t.next = &cohort{}

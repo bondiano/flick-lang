@@ -1,11 +1,9 @@
 name: Docs
 
 # Builds, checks and deploys the documentation site directly from `main` (and
-# on manual `workflow_dispatch`), independent of unrelated CI jobs. Nothing is
-# published with a translation behind (`parity.mjs`), a broken documentation
-# or stdlib example (`docs_examples_check`, `flick doc --check-examples`), a
-# type error (`pnpm -C docs typecheck`), a dead link (`links.mjs`) or a blown
-# bundle budget (`just docs-wasm`, `chunks.mjs`).
+# on manual `workflow_dispatch`), independent of unrelated CI jobs. Publication
+# requires translation parity, passing examples and chapter projects, a clean
+# typecheck, working links and bundles within budget.
 on:
   push:
     branches: [main]
@@ -49,6 +47,10 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
       - run: node docs/scripts/parity.mjs
       # the wasm-bindgen CLI `just docs-wasm` installs
       - uses: actions/cache@v6
@@ -78,6 +80,7 @@ jobs:
           PUBLIC_FLICK_REPL_ROOM_SERVER: ${{ vars.FLICK_REPL_ROOM_SERVER }}
         run: |
           cargo test --profile e2e -p flick-core --test corpus docs_examples_check
+          node --test docs/test/book-chapters.test.ts
           pnpm -C docs typecheck
           pnpm -C docs build
           node docs/scripts/links.mjs

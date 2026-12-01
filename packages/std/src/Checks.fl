@@ -7,8 +7,10 @@ module Checks exposing (..)
 email : String -> Bool
 foreign pure email from "flick:rt" "checkEmail"
 
+/// Tests whether the string contains at least one character.
 non_empty : String -> Bool
 foreign pure non_empty from "flick:rt" "checkNonEmpty"
 
+/// Tests whether the number is strictly greater than zero.
 positive : Float -> Bool
 foreign pure positive from "flick:rt" "checkPositive"

@@ -361,3 +361,13 @@ func ChildProcessKillWith(fb *Fiber, options, p Value) Value {
 func ChildProcessStdout(p Value) Value { return processOf(p).out.stream() }
 
 func ChildProcessStderr(p Value) Value { return processOf(p).err.stream() }
+
+var _ = registerHost("Host.Process", makeHostProcess)
+
+func makeHostProcess() *Record {
+	return record(Rec(
+		"spawn", Fn(func(_ *Fiber, command Value) Value {
+			return Eff(func(fb *Fiber) Value { return ChildProcessSpawn(fb, command) })
+		}),
+	))
+}

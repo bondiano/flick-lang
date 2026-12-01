@@ -35,6 +35,14 @@ pub(super) enum NativeRegion {
 }
 
 impl Prepared {
+    pub(super) fn entry_code(&self) -> usize {
+        self.globals[self.entry]
+    }
+
+    pub(super) fn root_code(&self) -> Option<usize> {
+        self.root.map(|global| self.globals[global])
+    }
+
     /// Disassembles this prepared tier-1 bytecode image for `phrase_module`.
     #[must_use]
     pub fn disassemble(&self, phrase_module: &str, scope: DisasmScope) -> String {
@@ -144,9 +152,10 @@ pub(super) fn collect_phrase_codes(
         }
     }
 
-    if phrase_codes.is_empty() && prepared.entry < prepared.functions.len() {
-        phrase_codes.insert(prepared.entry);
-        queue.push_back(prepared.entry);
+    if phrase_codes.is_empty() {
+        let entry_code = prepared.entry_code();
+        phrase_codes.insert(entry_code);
+        queue.push_back(entry_code);
     }
 
     while let Some(code_idx) = queue.pop_front() {
