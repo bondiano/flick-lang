@@ -1,6 +1,6 @@
 import { PeerTransport } from "./peer-transport.ts";
 import { encodeCell, isSharedSource, isWireCell, recentCells, type LocalCell, type WireCell } from "./peer-cells.ts";
-import { parseRoomInvite, roomInviteUrl, roomServerOrigin } from "./room-invite.ts";
+import { parseRoomInvite, PIPE_ORIGIN, roomInviteUrl, roomServerOrigin } from "./room-invite.ts";
 import type { RoomClient } from "./room-transport.ts";
 
 // The hosting tab executes queued inputs. A guest receives display records and
@@ -61,7 +61,15 @@ function defaultRoomServer(): string {
   if (typeof window === "undefined") return "";
   const config = document.getElementById("flick-repl")?.dataset.roomServer;
   if (config) return roomServerOrigin(config, location.href) ?? "";
-  return location.hostname.endsWith(".github.io") ? publicSignaling : location.origin;
+  return location.hostname.endsWith(".github.io") ? PIPE_ORIGIN : location.origin;
+}
+
+async function roomConnector(origin: string) {
+  switch (origin) {
+    case PIPE_ORIGIN: return (await import("./pipe-room.ts")).openPipeRoom;
+    case publicSignaling: return (await import("./p2p-room.ts")).openP2pRoom;
+    default: return (await import("./room-transport.ts")).openClassroom;
+  }
 }
 
 export function peerStatus() {
@@ -288,9 +296,7 @@ async function enterClassroom(hosting: boolean, server = ""): Promise<void> {
   message = "";
   refresh();
   try {
-    const connect = origin === publicSignaling
-      ? (await import("./p2p-room.ts")).openP2pRoom
-      : (await import("./room-transport.ts")).openClassroom;
+    const connect = await roomConnector(origin);
     const client = await connect(origin, hosting ? undefined : target!, room.life.signal);
     if (classroom !== room) { client.close(); return; }
     room.client = client;

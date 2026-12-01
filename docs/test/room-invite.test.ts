@@ -34,3 +34,15 @@ test("malformed, incomplete and ambiguous room fragments can be distinguished fr
     assert.equal(parseRoomInvite(candidate), null);
   }
 });
+
+test("a relay invitation pins the host public key and keeps legacy room identifiers separate", () => {
+  const relay = "https://ppng.io";
+  const id = Buffer.concat([Buffer.of(4), Buffer.alloc(64, 7)]).toString("base64url");
+  const room = { ...keys, id };
+  assert.deepEqual(parseRoomInvite(roomInviteUrl(page, relay, room)), { ...room, origin: relay });
+  assert.equal(parseRoomInvite(roomInviteUrl(page, relay, keys)), null);
+  assert.equal(parseRoomInvite(roomInviteUrl(page, relay, { ...room, id: "A" + id.slice(1) })), null);
+  assert.equal(parseRoomInvite(roomInviteUrl(page, server, room)), null);
+  assert.deepEqual(parseRoomInvite(roomInviteUrl(page, "https://0.peerjs.com", keys)),
+    { ...keys, origin: "https://0.peerjs.com" });
+});

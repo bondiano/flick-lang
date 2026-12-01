@@ -4,7 +4,10 @@ export interface RoomInvite {
   origin: string;
 }
 
+export const PIPE_ORIGIN = "https://ppng.io";
 const capability = /^[A-Za-z0-9_-]{32}$/;
+// Uncompressed P-256 point (0x04 and two 32-byte coordinates), base64url.
+const hostPublicKey = /^B[A-P][A-Za-z0-9_-]{84}[AEIMQUYcgkosw048]$/;
 const loopback = (hostname: string) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
 
 export function roomServerOrigin(value: string, page: string): string | undefined {
@@ -30,7 +33,8 @@ export function parseRoomInvite(page: string): RoomInvite | null | undefined {
   const id = fields.get("flick-room") ?? "";
   const invite = fields.get("invite") ?? "";
   const origin = roomServerOrigin(fields.get("server") ?? "", page);
-  return origin && capability.test(id) && capability.test(invite) ? { id, invite, origin } : null;
+  const identifier = origin === PIPE_ORIGIN ? hostPublicKey : capability;
+  return origin && identifier.test(id) && capability.test(invite) ? { id, invite, origin } : null;
 }
 
 export function roomInviteUrl(page: string, origin: string, room: { id: string; invite: string }): string {
