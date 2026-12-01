@@ -28,6 +28,8 @@ module NonEmpty exposing (
   min,
 )
 
+import NonEmpty.Support as Support
+
 /// A list with at least one element, represented as the list.
 type NonEmpty a
 
@@ -57,9 +59,17 @@ foreign pure length from "flick:rt" "listLength"
 
 /// Applies a pure function to each element.
 map : (a -> b)^c -> NonEmpty a -> NonEmpty b
-foreign pure map from "flick:rt" "listMap"
-  arity 2
-  retention call
+let map f xs =
+  let first = head xs
+  let raw = to_list xs
+  let n = length xs
+  let mapped_first = f first
+  let rest =
+    if n <= 1 then [] else Support.init_list (n - 1) (fun i -> f (Support.at_or first (i + 1) raw))
+  cons mapped_first rest
+  @native "flick:rt" "listMap" when js || go || vm
+    arity 2
+    retention call
 
 instance Eq a => Eq (NonEmpty a) =
   let eq x y = eq (to_list x) (to_list y)
@@ -103,89 +113,172 @@ instance Semigroup (NonEmpty a) =
 
 /// The list with `x` added at the end.
 append : a -> List a -> NonEmpty a
-foreign pure append from "flick:Array" "append"
-  arity 1
+let append x xs =
+  match from_list (xs ++ [x]) with
+  | Some ne -> ne
+  | None -> singleton x
+  @native "flick:Array" "append" when js || go || vm
+    arity 1
 
 /// `f 0`, …, `f (n - 1)`, with at least `f 0`: `n` is taken as at least 1.
 make_by : Int -> (Int -> a)^c -> NonEmpty a
-foreign pure make_by from "flick:Array" "makeBy"
-  retention call
+let make_by n f =
+  let first = f 0
+  let count = if n > 1 then n else 1
+  let rest = if count <= 1 then [] else Support.init_list (count - 1) (fun i -> f (i + 1))
+  cons first rest
+  @native "flick:Array" "makeBy" when js || go || vm
+    retention call
 
 /// `[start, start + 1, …, end]`, end included; `[start]` when `end < start`.
 range : Int -> Int -> NonEmpty Int
-foreign pure range from "flick:Array" "range"
+let range start end =
+  if end <= start then
+    singleton start
+  else
+    cons start (Support.init_list (end - start) (fun i -> start + 1 + i))
+  @native "flick:Array" "range" when js || go || vm
 
 /// `n` copies of `x`, at least one.
 replicate : Int -> a -> NonEmpty a
-foreign pure replicate from "flick:Array" "replicate"
-  arity 1
+let replicate n x = if n <= 1 then singleton x else cons x (Support.init_list (n - 1) (fun _ -> x))
+  @native "flick:Array" "replicate" when js || go || vm
+    arity 1
 
 /// The last element.
 last : NonEmpty a -> a
-foreign pure last from "flick:Array" "lastNonEmpty"
+let last xs = Support.at_or (head xs) (length xs - 1) (to_list xs)
+  @native "flick:Array" "lastNonEmpty" when js || go || vm
 
 /// Every element after the first.
 tail : NonEmpty a -> List a
-foreign pure tail from "flick:Array" "tailNonEmpty"
+let tail xs = Support.picked (head xs) (length xs - 1) (fun i -> i + 1) (to_list xs)
+  @native "flick:Array" "tailNonEmpty" when js || go || vm
 
 /// Every element before the last.
 init : NonEmpty a -> List a
-foreign pure init from "flick:Array" "initNonEmpty"
+let init xs = Support.picked (head xs) (length xs - 1) (fun i -> i) (to_list xs)
+  @native "flick:Array" "initNonEmpty" when js || go || vm
 
 /// The first element replaced by `f` of it.
 modify_head : (a -> a)^c -> NonEmpty a -> NonEmpty a
-foreign pure modify_head from "flick:Array" "modifyHeadNonEmpty"
-  arity 1
-  retention call
+let modify_head f xs = cons (f (head xs)) (tail xs)
+  @native "flick:Array" "modifyHeadNonEmpty" when js || go || vm
+    arity 1
+    retention call
 
 /// The first element replaced by `x`.
 set_head : a -> NonEmpty a -> NonEmpty a
-foreign pure set_head from "flick:Array" "setHeadNonEmpty"
-  arity 1
+let set_head x xs = cons x (tail xs)
+  @native "flick:Array" "setHeadNonEmpty" when js || go || vm
+    arity 1
 
 /// The last element replaced by `f` of it.
 modify_last : (a -> a)^c -> NonEmpty a -> NonEmpty a
-foreign pure modify_last from "flick:Array" "modifyLastNonEmpty"
-  arity 1
-  retention call
+let modify_last f xs = set_last (f (last xs)) xs
+  @native "flick:Array" "modifyLastNonEmpty" when js || go || vm
+    arity 1
+    retention call
 
 /// The last element replaced by `x`.
 set_last : a -> NonEmpty a -> NonEmpty a
-foreign pure set_last from "flick:Array" "setLastNonEmpty"
-  arity 1
+let set_last x xs = append x (init xs)
+  @native "flick:Array" "setLastNonEmpty" when js || go || vm
+    arity 1
 
 /// The first `n` elements, at least one, and the rest.
 split_at : Int -> NonEmpty a -> (NonEmpty a, List a)
-foreign pure split_at from "flick:Array" "splitAtNonEmpty"
-  arity 1
+let split_at n xs =
+  let first = head xs
+  let raw = to_list xs
+  let total = length xs
+  let k = if n <= 1 then 1 else if n > total then total else n
+  let left_tail = Support.picked first (k - 1) (fun i -> i + 1) raw
+  let right = Support.picked first (total - k) (fun i -> k + i) raw
+  (cons first left_tail, right)
+  @native "flick:Array" "splitAtNonEmpty" when js || go || vm
+    arity 1
 
 /// The elements before the last, and the last.
 unappend : NonEmpty a -> (List a, a)
-foreign pure unappend from "flick:Array" "unappend"
+let unappend xs = (init xs, last xs)
+  @native "flick:Array" "unappend" when js || go || vm
 
 /// The first element, and the rest.
 unprepend : NonEmpty a -> (a, List a)
-foreign pure unprepend from "flick:Array" "unprepend"
+let unprepend xs = (head xs, tail xs)
+  @native "flick:Array" "unprepend" when js || go || vm
 
 /// Runs of adjacent elements that `same` relates to the first of their run.
 group_with : (a -> a -> Bool)^c -> NonEmpty a -> NonEmpty (NonEmpty a)
-foreign pure group_with from "flick:Array" "groupWith"
-  arity 1
-  retention call
+let group_with same xs =
+  let first = head xs
+  let raw = to_list xs
+  let n = length xs
+  step :
+    Int ->
+    a ->
+    Support.Builder a ->
+    Option (NonEmpty a) ->
+    Support.Builder (NonEmpty a) ->
+    NonEmpty (NonEmpty a)
+  let rec step i cur_h cur_rest first_group groups =
+    if i >= n then
+      let final_group = cons cur_h (Support.b_done cur_rest)
+      match first_group with
+      | None -> singleton final_group
+      | Some fg -> cons fg (Support.b_done (Support.b_add final_group groups))
+    else
+      let x = Support.at_or first i raw
+      if same cur_h x then
+        step (i + 1) cur_h (Support.b_add x cur_rest) first_group groups
+      else
+        let finished = cons cur_h (Support.b_done cur_rest)
+        match first_group with
+        | None -> step (i + 1) x Support.BEmpty (Some finished) groups
+        | Some _ -> step (i + 1) x Support.BEmpty first_group (Support.b_add finished groups)
+  step 1 first Support.BEmpty None Support.BEmpty
+  @native "flick:Array" "groupWith" when js || go || vm
+    arity 1
+    retention call
 
 /// Runs of adjacent equal elements.
 group : Eq a => NonEmpty a -> NonEmpty (NonEmpty a)
 let group xs = group_with eq xs
 
 max_by : (a -> a -> Ordering)^c -> NonEmpty a -> a
-foreign pure max_by from "flick:Array" "flickMax"
-  arity 1
-  retention call
+let max_by ord xs =
+  let first = head xs
+  let raw = to_list xs
+  let n = length xs
+  step : Int -> a -> a
+  let rec step i best =
+    if i >= n then
+      best
+    else
+      let x = Support.at_or first i raw
+      step (i + 1) (if ord x best == GT then x else best)
+  step 1 first
+  @native "flick:Array" "flickMax" when js || go || vm
+    arity 1
+    retention call
 
 min_by : (a -> a -> Ordering)^c -> NonEmpty a -> a
-foreign pure min_by from "flick:Array" "flickMin"
-  arity 1
-  retention call
+let min_by ord xs =
+  let first = head xs
+  let raw = to_list xs
+  let n = length xs
+  step : Int -> a -> a
+  let rec step i best =
+    if i >= n then
+      best
+    else
+      let x = Support.at_or first i raw
+      step (i + 1) (if ord x best == LT then x else best)
+  step 1 first
+  @native "flick:Array" "flickMin" when js || go || vm
+    arity 1
+    retention call
 
 /// The greatest element by `Ord`.
 max : Ord a => NonEmpty a -> a

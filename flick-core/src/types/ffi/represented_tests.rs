@@ -259,3 +259,23 @@ let forged = EqHash.Witness (fun _ _ -> true) (fun _ -> 0)
         .collect();
     assert_eq!(refused.len(), 1, "{diags:#?}");
 }
+
+#[test]
+fn chunk_constructors_are_private_to_std() {
+    let source = "\
+module Probe exposing (forged)
+
+import Chunk.Core
+
+forged : Chunk.Core.Chunk Int
+let forged =
+  match Chunk.Core.empty with
+  | Chunk.Core.ChunkTree t -> Chunk.Core.ChunkTree t
+  @native \"./forge.mjs\" \"forged\" when js || go || vm
+";
+    let (diags, _) = check(source, &env(&["lua"]));
+    let refused: Vec<_> = (diags.iter())
+        .filter(|d| d.code == codes::F017 && d.message.contains("another package"))
+        .collect();
+    assert_eq!(refused.len(), 2, "{diags:#?}");
+}

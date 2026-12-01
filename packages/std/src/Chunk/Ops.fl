@@ -4,8 +4,8 @@
 module Chunk.Ops exposing (..)
 
 import Chunk.Core exposing (
-  Chunk,
-  NonEmptyChunk,
+  Chunk(..),
+  NonEmptyChunk(..),
   concat,
   empty,
   from_list,
@@ -18,38 +18,58 @@ import Chunk.Core exposing (
   to_chunk,
   to_list,
 )
+import Chunk.Tree as Tree
 
 /// The elements that satisfy `p`.
 filter : (a -> Bool)^c -> Chunk a -> Chunk a
-foreign pure filter from "flick:Chunk" "filter"
-  arity 1
-  retention call
+let filter p chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.filter p (Tree.to_list t)))
+  @native "flick:Chunk" "filter" when js || go || vm
+    arity 1
+    retention call
 
 /// The `Ok` values of `f` over the elements.
 filter_map : (a -> Result e b)^c -> Chunk a -> Chunk b
-foreign pure filter_map from "flick:Chunk" "filterMap"
-  arity 1
-  retention call
+let filter_map f chunk =
+  match chunk with
+  | ChunkTree t ->
+    ChunkTree (Tree.Leaf (List.filter_map (fun x -> Result.to_option (f x)) (Tree.to_list t)))
+  @native "flick:Chunk" "filterMap" when js || go || vm
+    arity 1
+    retention call
 
 /// The `Ok` values of `f` over the elements, up to the first `Err`.
 filter_map_while : (a -> Result e b)^c -> Chunk a -> Chunk b
-foreign pure filter_map_while from "flick:Chunk" "filterMapWhile"
-  arity 1
-  retention call
+let filter_map_while f chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (Tree.filter_map_while f t))
+  @native "flick:Chunk" "filterMapWhile" when js || go || vm
+    arity 1
+    retention call
 
 /// The values of the `Some` elements.
 compact : Chunk (Option a) -> Chunk a
-foreign pure compact from "flick:Chunk" "compact"
+let compact chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.get_somes (Tree.to_list t)))
+  @native "flick:Chunk" "compact" when js || go || vm
 
 /// The chunks `f` gives each element, joined.
 flat_map : (a -> Chunk b)^c -> Chunk a -> Chunk b
-foreign pure flat_map from "flick:Chunk" "flatMap"
-  arity 1
-  retention call
+let flat_map f chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.flat_map (fun x -> to_list (f x)) (Tree.to_list t)))
+  @native "flick:Chunk" "flatMap" when js || go || vm
+    arity 1
+    retention call
 
 /// The chunks joined.
 flatten : Chunk (Chunk a) -> Chunk a
-foreign pure flatten from "flick:Chunk" "flatten"
+let flatten chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.flat_map to_list (Tree.to_list t)))
+  @native "flick:Chunk" "flatten" when js || go || vm
 
 /// Runs a runtime function on each element in order, for what it does.
 each_effect : (a ->{r; e} Unit)^c -> Chunk a ->{r; e} Unit
@@ -57,9 +77,15 @@ let each_effect f chunk = List.each_effect f (to_list chunk)
 
 /// Whether an element is `same` as `x`.
 contains_with : (a -> a -> Bool)^c -> a -> Chunk a -> Bool
-foreign pure contains_with from "flick:Chunk" "containsWith"
-  arity 1
-  retention call
+let contains_with same x chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed (fun candidate -> same x candidate) t with
+    | Some _ -> true
+    | None -> false
+  @native "flick:Chunk" "containsWith" when js || go || vm
+    arity 1
+    retention call
 
 /// Whether an element equals `x`.
 contains : Eq a => a -> Chunk a -> Bool
@@ -67,17 +93,28 @@ let contains x chunk = contains_with eq x chunk
 
 /// The first of each set of `==` elements, in order.
 dedupe : Chunk a -> Chunk a
-foreign pure dedupe from "flick:Chunk" "dedupe"
+let dedupe chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.dedupe_with (fun a b -> a == b) (Tree.to_list t)))
+  @native "flick:Chunk" "dedupe" when js || go || vm
 
 /// The chunk without an element `==` to the one before it.
 dedupe_adjacent : Chunk a -> Chunk a
-foreign pure dedupe_adjacent from "flick:Chunk" "dedupeAdjacent"
+let dedupe_adjacent chunk =
+  match chunk with
+  | ChunkTree t ->
+    ChunkTree (Tree.Leaf (List.dedupe_adjacent_with (fun a b -> a == b) (Tree.to_list t)))
+  @native "flick:Chunk" "dedupeAdjacent" when js || go || vm
 
 /// `c |> difference_with same d`: the elements of `c` with none `same` in `d`.
 difference_with : (a -> a -> Bool)^c -> Chunk a -> Chunk a -> Chunk a
-foreign pure difference_with from "flick:Chunk" "differenceWith"
-  arity 1
-  retention call
+let difference_with same that self =
+  match (that, self) with
+  | (ChunkTree tr, ChunkTree tl) ->
+    ChunkTree (Tree.Leaf (List.difference_with same (Tree.to_list tr) (Tree.to_list tl)))
+  @native "flick:Chunk" "differenceWith" when js || go || vm
+    arity 1
+    retention call
 
 /// `c |> difference d`: the elements of `c` not in `d`, by `Eq`.
 difference : Eq a => Chunk a -> Chunk a -> Chunk a
@@ -85,89 +122,155 @@ let difference that chunk = difference_with eq that chunk
 
 /// `c |> intersection d`: the elements of `c` also in `d`, by `==`.
 intersection : Chunk a -> Chunk a -> Chunk a
-foreign pure intersection from "flick:Chunk" "intersection"
-  arity 1
+let intersection that self =
+  match (that, self) with
+  | (ChunkTree tr, ChunkTree tl) ->
+    ChunkTree
+      (Tree.Leaf (List.intersection_with (fun a b -> a == b) (Tree.to_list tr) (Tree.to_list tl)))
+  @native "flick:Chunk" "intersection" when js || go || vm
+    arity 1
 
 /// `c |> union d`: the elements of both, each once, by `==`.
 union : Chunk a -> Chunk a -> Chunk a
-foreign pure union from "flick:Chunk" "union"
-  arity 1
+let union that self = dedupe (concat self that)
+  @native "flick:Chunk" "union" when js || go || vm
+    arity 1
 
 /// Whether every element satisfies `p`.
 every : (a -> Bool)^c -> Chunk a -> Bool
-foreign pure every from "flick:Chunk" "every"
-  arity 1
-  retention call
+let every p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed (fun x -> not (p x)) t with
+    | Some _ -> false
+    | None -> true
+  @native "flick:Chunk" "every" when js || go || vm
+    arity 1
+    retention call
 
 /// Whether some element satisfies `p`.
 some : (a -> Bool)^c -> Chunk a -> Bool
-foreign pure some from "flick:Chunk" "some"
-  arity 1
-  retention call
+let some p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed p t with
+    | Some _ -> true
+    | None -> false
+  @native "flick:Chunk" "some" when js || go || vm
+    arity 1
+    retention call
 
 /// The first element that satisfies `p`.
 find_first : (a -> Bool)^c -> Chunk a -> Option a
-foreign pure find_first from "flick:Chunk" "findFirst"
-  arity 1
-  retention call
+let find_first p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed p t with
+    | Some (value, _) -> Some value
+    | None -> None
+  @native "flick:Chunk" "findFirst" when js || go || vm
+    arity 1
+    retention call
 
 /// The index of the first element that satisfies `p`.
 find_first_index : (a -> Bool)^c -> Chunk a -> Option Int
-foreign pure find_first_index from "flick:Chunk" "findFirstIndex"
-  arity 1
-  retention call
+let find_first_index p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed p t with
+    | Some (_, idx) -> Some idx
+    | None -> None
+  @native "flick:Chunk" "findFirstIndex" when js || go || vm
+    arity 1
+    retention call
 
 /// The last element that satisfies `p`.
 find_last : (a -> Bool)^c -> Chunk a -> Option a
-foreign pure find_last from "flick:Chunk" "findLast"
-  arity 1
-  retention call
+let find_last p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.last_index p t with
+    | Some idx -> Tree.get idx t
+    | None -> None
+  @native "flick:Chunk" "findLast" when js || go || vm
+    arity 1
+    retention call
 
 /// The index of the last element that satisfies `p`.
 find_last_index : (a -> Bool)^c -> Chunk a -> Option Int
-foreign pure find_last_index from "flick:Chunk" "findLastIndex"
-  arity 1
-  retention call
+let find_last_index p chunk =
+  match chunk with
+  | ChunkTree t -> Tree.last_index p t
+  @native "flick:Chunk" "findLastIndex" when js || go || vm
+    arity 1
+    retention call
 
 /// The strings joined with `separator` between them.
 join : String -> Chunk String -> String
-foreign pure join from "flick:Chunk" "join"
-  arity 1
+let join separator chunk =
+  match chunk with
+  | ChunkTree t -> List.join separator (Tree.to_list t)
+  @native "flick:Chunk" "join" when js || go || vm
+    arity 1
 
 /// Maps each element while threading a state from the first: the final
 /// state and the mapped chunk.
 map_accum : s -> (s -> a -> (s, b))^c -> (Chunk a -> (s, Chunk b))^c
-foreign pure map_accum from "flick:Chunk" "mapAccum"
-  arity 2
-  retention call
+let map_accum init f chunk =
+  match chunk with
+  | ChunkTree t ->
+    let (state, mapped) = List.map_accum init f (Tree.to_list t)
+    (state, ChunkTree (Tree.Leaf mapped))
+  @native "flick:Chunk" "mapAccum" when js || go || vm
+    arity 2
+    retention call
 
 /// The `Ok` values and the `Err` errors of `f` over the elements.
 partition : (a -> Result f p)^c -> Chunk a -> (Chunk p, Chunk f)
-foreign pure partition from "flick:Chunk" "partition"
-  arity 1
-  retention call
+let partition f chunk =
+  match chunk with
+  | ChunkTree t ->
+    let (oks, errs) = List.partition_map f (Tree.to_list t)
+    (ChunkTree (Tree.Leaf oks), ChunkTree (Tree.Leaf errs))
+  @native "flick:Chunk" "partition" when js || go || vm
+    arity 1
+    retention call
 
 /// The `Ok` values and the `Err` errors.
 separate : Chunk (Result e a) -> (Chunk a, Chunk e)
-foreign pure separate from "flick:Chunk" "separate"
+let separate chunk =
+  match chunk with
+  | ChunkTree t ->
+    let (oks, errs) = List.separate (Tree.to_list t)
+    (ChunkTree (Tree.Leaf oks), ChunkTree (Tree.Leaf errs))
+  @native "flick:Chunk" "separate" when js || go || vm
 
 /// Folds from the first element.
 reduce : b -> (b -> a -> b)^c -> (Chunk a -> b)^c
-foreign pure reduce from "flick:Chunk" "reduce"
-  arity 2
-  retention call
+let reduce init f chunk =
+  match chunk with
+  | ChunkTree t -> Tree.fold_left f init t
+  @native "flick:Chunk" "reduce" when js || go || vm
+    arity 2
+    retention call
 
 /// Folds from the last element.
 reduce_right : b -> (b -> a -> b)^c -> (Chunk a -> b)^c
-foreign pure reduce_right from "flick:Chunk" "reduceRight"
-  arity 2
-  retention call
+let reduce_right init f chunk =
+  match chunk with
+  | ChunkTree t -> Tree.fold_right f init t
+  @native "flick:Chunk" "reduceRight" when js || go || vm
+    arity 2
+    retention call
 
 /// Sorts by `compare`, keeping equal elements in their order.
 sort_by : (a -> a -> Ordering)^c -> Chunk a -> Chunk a
-foreign pure sort_by from "flick:Chunk" "flickSortBy"
-  arity 1
-  retention call
+let sort_by cmp chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.sort_by cmp (Tree.to_list t)))
+  @native "flick:Chunk" "flickSortBy" when js || go || vm
+    arity 1
+    retention call
 
 /// Sorts by `Ord`, keeping equal elements in their order.
 sort : Ord a => Chunk a -> Chunk a
@@ -179,27 +282,46 @@ let sort_with f chunk = sort_by (fun x y -> compare (f x) (f y)) chunk
 
 /// The firsts and the seconds of the pairs.
 unzip : Chunk (a, b) -> (Chunk a, Chunk b)
-foreign pure unzip from "flick:Chunk" "unzip"
+let unzip chunk =
+  match chunk with
+  | ChunkTree t ->
+    let (xs, ys) = List.unzip (Tree.to_list t)
+    (ChunkTree (Tree.Leaf xs), ChunkTree (Tree.Leaf ys))
+  @native "flick:Chunk" "unzip" when js || go || vm
 
 /// `c |> zip d`: the pairs of the elements at each index of both.
 zip : Chunk b -> Chunk a -> Chunk (a, b)
-foreign pure zip from "flick:Chunk" "zip"
-  arity 1
+let zip that self =
+  match (that, self) with
+  | (ChunkTree tr, ChunkTree tl) ->
+    ChunkTree (Tree.Leaf (List.zip (Tree.to_list tl) (Tree.to_list tr)))
+  @native "flick:Chunk" "zip" when js || go || vm
+    arity 1
 
 /// `c |> zip_with d f`: `f` of the elements at each index of both.
 zip_with : Chunk b -> (a -> b -> d)^c -> (Chunk a -> Chunk d)^c
-foreign pure zip_with from "flick:Chunk" "zipWith"
-  arity 2
-  retention call
+let zip_with that f self =
+  match (that, self) with
+  | (ChunkTree tr, ChunkTree tl) ->
+    ChunkTree (Tree.Leaf (List.zip_with (Tree.to_list tr) f (Tree.to_list tl)))
+  @native "flick:Chunk" "zipWith" when js || go || vm
+    arity 2
+    retention call
 
 map_chunk : (a^v -> b)^c -> (Chunk a)^d -> (Chunk b)^c
-foreign pure map_chunk from "flick:rt" "chunkMap"
-  arity 2
-  retention call
+let map_chunk f chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (Prelude.map f (Tree.to_list_held t)))
+  @native "flick:rt" "chunkMap" when js || go || vm
+    arity 2
+    retention call
 
 get_chunk_held : Int -> (Chunk a)^d -> Option a
-foreign pure get_chunk_held from "flick:rt" "chunkGet"
-  retention call
+let get_chunk_held index chunk =
+  match chunk with
+  | ChunkTree t -> Tree.get_held index t
+  @native "flick:rt" "chunkGet" when js || go || vm
+    retention call
 
 head_chunk_held : (Chunk a)^d -> Option a
 let head_chunk_held chunk = get_chunk_held 0 chunk
@@ -211,21 +333,31 @@ let chunk_to_seq_held chunk =
     0
 
 map_non_empty_chunk : (a^v -> b)^c -> (NonEmptyChunk a)^d -> (NonEmptyChunk b)^c
-foreign pure map_non_empty_chunk from "flick:rt" "chunkMap"
-  arity 2
-  retention call
+let map_non_empty_chunk f chunk =
+  match chunk with
+  | NonEmptyTree t -> NonEmptyTree (Tree.Leaf (Prelude.map f (Tree.to_list_held t)))
+  @native "flick:rt" "chunkMap" when js || go || vm
+    arity 2
+    retention call
 
 to_chunk_held : (NonEmptyChunk a)^d -> (Chunk a)^d
-foreign pure to_chunk_held from "flick:rt" "identity"
-  retention call
+let to_chunk_held chunk =
+  match chunk with
+  | NonEmptyTree t -> ChunkTree t
+  @native "flick:rt" "identity" when js || go || vm
+    retention call
 
 to_list_held : (Chunk a)^d -> (List a)^d
-foreign pure to_list_held from "flick:rt" "chunkToList"
-  retention call
+let to_list_held chunk =
+  match chunk with
+  | ChunkTree t -> Tree.to_list_held t
+  @native "flick:rt" "chunkToList" when js || go || vm
+    retention call
 
 from_list_held : (List a)^d -> (Chunk a)^d
-foreign pure from_list_held from "flick:rt" "chunkFromList"
-  retention call
+let from_list_held xs = ChunkTree (Tree.Leaf xs)
+  @native "flick:rt" "chunkFromList" when js || go || vm
+    retention call
 
 pure_chunk_held : a^c -> (Chunk a)^c
 let pure_chunk_held x = from_list_held [x]

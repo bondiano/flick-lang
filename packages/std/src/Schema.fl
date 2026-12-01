@@ -4,7 +4,7 @@
 module Schema exposing (..)
 
 import BigDecimal
-import Chunk
+import Chunk.Core as Chunk
 import Duration
 import Enum
 import Gen

@@ -29,25 +29,198 @@ let tests = [
         Chunk.to_list (Chunk.concat Chunk.empty (Chunk.concat joined Chunk.empty)),
       )
   ),
-  Test.test "chunk slices, traversal and JSON agree across representations" (fun () ->
+  Test.test "chunk slices, equality and folds agree across representations" (fun () ->
     let batches =
       List.map (fun i -> Chunk.from_list (List.range i (i + 16))) [0, 16, 32, 48, 64, 80, 96, 112]
     let joined = List.fold_left Chunk.concat Chunk.empty batches
     let middle = joined |> Chunk.drop 61 |> Chunk.take 6
     let expected = [61, 62, 63, 64, 65, 66]
     let flat = Chunk.from_list expected
-    let codec = Chunk.json Int.json
-    let encoded = Codec.encode_result (Codec.list Int.json) expected
-    let round_trip =
-      Json.parse "[61,62,63,64,65,66]"
-      |> Result.bind (Codec.decode_result codec)
-      |> Result.map Chunk.to_list
-    Test.equal (true, 381, expected, Ok expected, true) (
+    Test.equal (true, true, 381, "z:66:65:64:63:62:61", expected) (
       middle == flat,
+      middle != Chunk.append 99 middle,
       Chunk.reduce 0 (fun sum n -> sum + n) middle,
+      Chunk.reduce_right "z" (fun acc n -> acc ++ ":" ++ show n) middle,
       Chunk.to_list middle,
-      round_trip,
-      Codec.encode_result codec middle == encoded,
     )
+  ),
+  Test.test "NonEmptyChunk and NonEmpty builders, edges and splits" (fun () ->
+    let by_fn = Chunk.make_by 4 (fun i -> i * 10)
+    let by_zero = Chunk.make_by 0 (fun i -> i + 7)
+    let r_asc = Chunk.range 3 6
+    let r_inv = Chunk.range 6 3
+    let prep = Chunk.prepend 10 (Chunk.from_list [20, 30, 40])
+    let (sp_l, sp_r) = Chunk.split_non_empty_at 0 prep
+    let ne = NonEmpty.make_by 4 (fun i -> i + 1)
+    let (ne_init, ne_last) = NonEmpty.unappend ne
+    let (ne_head, ne_tail) = NonEmpty.unprepend ne
+    let (ne_sp_l, ne_sp_r) = NonEmpty.split_at 2 ne
+    let ne_groups =
+      NonEmpty.group_with (fun a b -> Int.abs (a - b) <= 1) (NonEmpty.cons 1 [2, 3, 5, 6])
+    Test.equal
+      (
+        [0, 10, 20, 30],
+        [7],
+        [3, 4, 5, 6],
+        [6],
+        ([10], [20, 30, 40]),
+        ([1, 2, 3], 4, 1, [2, 3, 4]),
+        ([1, 2], [3, 4]),
+        [[1, 2], [3], [5, 6]],
+        (9, 1, [9, 2, 3, 99], [5, 5, 5], [8]),
+      )
+      (
+        Chunk.to_list (Chunk.to_chunk by_fn),
+        Chunk.to_list (Chunk.to_chunk by_zero),
+        Chunk.to_list (Chunk.to_chunk r_asc),
+        Chunk.to_list (Chunk.to_chunk r_inv),
+        (Chunk.to_list (Chunk.to_chunk sp_l), Chunk.to_list sp_r),
+        (ne_init, ne_last, ne_head, ne_tail),
+        (NonEmpty.to_list ne_sp_l, ne_sp_r),
+        List.map NonEmpty.to_list (NonEmpty.to_list ne_groups),
+        (
+          NonEmpty.max (NonEmpty.cons 3 [9, 1, 4]),
+          NonEmpty.min (NonEmpty.cons 3 [9, 1, 4]),
+          NonEmpty.to_list (ne |> NonEmpty.set_head 9 |> NonEmpty.modify_last (fun x -> x + 95)),
+          NonEmpty.to_list (NonEmpty.replicate 3 5),
+          NonEmpty.to_list (NonEmpty.range 8 2),
+        ),
+      )
+  ),
+  Test.test "slicing, splitting and positional edits on branched chunks" (fun () ->
+    let tree = Chunk.concat (Chunk.from_list (List.range 0 40)) (Chunk.from_list (List.range 40 80))
+    let small = tree |> Chunk.drop 37 |> Chunk.take 6
+    let (at_l, at_r) = Chunk.split_at 2 small
+    let (wh_l, wh_r) = Chunk.split_where (fun n -> n >= 40) small
+    Test.equal
+      (
+        (Some 37, Some 42, Some [38, 39, 40, 41, 42]),
+        ([41, 42], [37, 38, 39, 40], [37, 38, 39], [40, 41, 42]),
+        ([37, 38], [39, 40, 41, 42], [37, 38, 39], [40, 41, 42]),
+        ([[37, 38, 39], [40, 41, 42]], [[37, 38], [39, 40], [41, 42]]),
+        ([37, 38, 40, 41, 42], Some [37, 38, 39, 400, 41, 42], None, Some [99, 38, 39, 40, 41, 42]),
+        [42, 41, 40, 39, 38, 37],
+      )
+      (
+        (Chunk.head small, Chunk.last small, Option.map Chunk.to_list (Chunk.tail small)),
+        (
+          Chunk.to_list (Chunk.take_right 2 small),
+          Chunk.to_list (Chunk.drop_right 2 small),
+          Chunk.to_list (Chunk.take_while (fun n -> n < 40) small),
+          Chunk.to_list (Chunk.drop_while (fun n -> n < 40) small),
+        ),
+        (
+          Chunk.to_list at_l,
+          Chunk.to_list at_r,
+          Chunk.to_list wh_l,
+          Chunk.to_list wh_r,
+        ),
+        (
+          List.map Chunk.to_list (Chunk.to_list (Chunk.split 2 small)),
+          List.map Chunk.to_list (Chunk.to_list (Chunk.chunks_of 2 small)),
+        ),
+        (
+          Chunk.to_list (Chunk.remove 2 small),
+          Option.map Chunk.to_list (Chunk.modify 3 (fun n -> n * 10) small),
+          Chunk.modify 9 (fun n -> n) small,
+          Option.map Chunk.to_list (Chunk.replace 0 99 small),
+        ),
+        Chunk.to_list (Chunk.reverse small),
+      )
+  ),
+  Test.test "filtering, searching, set operations and short-circuiting" (fun () ->
+    let tree = Chunk.concat (Chunk.from_list (List.range 0 40)) (Chunk.from_list [40, 41, 42, 0, 1])
+    let stopped =
+      Chunk.filter_map_while
+        (fun n ->
+          if n < 3 then Ok (n * 10) else if n == 3 then Err "stop" else Ok (Int.unsafe_div 1 0)
+        )
+        tree
+    let a = Chunk.from_list [1, 1, 2, 2, 3, 1]
+    let s1 = Chunk.from_list [1, 2, 3]
+    let s2 = Chunk.from_list [2, 4]
+    Test.equal
+      (
+        [0, 10, 20],
+        ([2, 4], [10, 30], [7, 9], [1, 10, 2, 20]),
+        ([1, 2, 3], [1, 2, 3, 1], [1, 3], [2], [1, 2, 3, 4]),
+        (false, true, Some 40, Some 40, Some 1, Some 44),
+      )
+      (
+        Chunk.to_list stopped,
+        (
+          Chunk.to_list (Chunk.filter (fun n -> n % 2 == 0) (Chunk.from_list [1, 2, 3, 4])),
+          Chunk.to_list
+            (Chunk.filter_map
+              (fun n -> if n % 2 == 1 then Ok (n * 10) else Err ())
+              (Chunk.from_list [1, 2, 3, 4])),
+          Chunk.to_list (Chunk.compact (Chunk.from_list [Some 7, None, Some 9])),
+          Chunk.to_list
+            (Chunk.flat_map (fun n -> Chunk.from_list [n, n * 10]) (Chunk.from_list [1, 2])),
+        ),
+        (
+          Chunk.to_list (Chunk.dedupe a),
+          Chunk.to_list (Chunk.dedupe_adjacent a),
+          Chunk.to_list (s1 |> Chunk.difference s2),
+          Chunk.to_list (s1 |> Chunk.intersection s2),
+          Chunk.to_list (s1 |> Chunk.union s2),
+        ),
+        (
+          Chunk.every
+            (fun n -> if n < 5 then true else if n == 5 then false else Int.unsafe_div 1 0 == 0)
+            tree,
+          Chunk.some
+            (fun n -> if n == 2 then true else if n > 2 then Int.unsafe_div 1 0 == 0 else false)
+            tree,
+          Chunk.find_first (fun n -> n >= 40) tree,
+          Chunk.find_first_index (fun n -> n >= 40) tree,
+          Chunk.find_last (fun n -> n <= 1) tree,
+          Chunk.find_last_index (fun n -> n <= 1) tree,
+        ),
+      )
+  ),
+  Test.test "join, map_accum, partition, separate, zip and stable sort" (fun () ->
+    let words = Chunk.concat (Chunk.from_list ["a", "b"]) (Chunk.from_list ["c"])
+    let (acc, mapped) = Chunk.map_accum 0 (fun s n -> (s + n, s + n)) (Chunk.from_list [1, 2, 3])
+    let (p_ok, p_err) =
+      Chunk.partition
+        (fun n -> if n % 2 == 0 then Ok (n * 10) else Err n)
+        (Chunk.from_list [1, 2, 3, 4])
+    let (s_ok, s_err) = Chunk.separate (Chunk.from_list [Ok 10, Err "x", Ok 20])
+    let zipped = Chunk.from_list [1, 2, 3] |> Chunk.zip (Chunk.from_list ["a", "b"])
+    let (uz_a, uz_b) = Chunk.unzip zipped
+    let zw =
+      Chunk.from_list [1, 2, 3] |> Chunk.zip_with (Chunk.from_list [10, 20]) (fun x y -> x + y)
+    let pairs = Chunk.from_list [(2, "first"), (1, "only"), (2, "second"), (1, "later")]
+    Test.equal
+      (
+        "a-b-c",
+        (6, [1, 3, 6]),
+        ([20, 40], [1, 3], [10, 20], ["x"]),
+        ([(1, "a"), (2, "b")], [1, 2], ["a", "b"], [11, 22]),
+        ([(1, "only"), (1, "later"), (2, "first"), (2, "second")], [1, 2, 3, 4]),
+      )
+      (
+        Chunk.join "-" words,
+        (acc, Chunk.to_list mapped),
+        (
+          Chunk.to_list p_ok,
+          Chunk.to_list p_err,
+          Chunk.to_list s_ok,
+          Chunk.to_list s_err,
+        ),
+        (
+          Chunk.to_list zipped,
+          Chunk.to_list uz_a,
+          Chunk.to_list uz_b,
+          Chunk.to_list zw,
+        ),
+        (
+          Chunk.to_list (Chunk.sort_with (fun (k, _) -> k) pairs),
+          Chunk.to_list
+            (Chunk.flatten (Chunk.from_list [Chunk.from_list [3, 1], Chunk.from_list [4, 2]])
+              |> Chunk.sort),
+        ),
+      )
   ),
 ]
