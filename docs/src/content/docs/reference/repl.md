@@ -289,9 +289,11 @@ clickable type signatures.
 2. Copy the link into the class chat. Up to 32 guests can use the same link. Each guest chooses **Join room**.
 3. Keep the host tab open. Guests see recent entries and can use existing definitions and live values. The host's VM runs everyone's phrases in order and shares the results. Only the host can interrupt or reset it. Leaving restores the guest's own session and draft.
 
-On GitHub Pages, the browsers use PeerJS Cloud to exchange connection information. Each guest opens a WebRTC data channel to the host. A classroom does not require opening a port on the host's router. Some combinations of NAT, VPN and school firewall still block a direct route. [PeerServer Cloud](https://peerjs.com/server/cloud)
+On GitHub Pages, the host and each guest start communicating through the public HTTPS relay ppng.io. The room works behind NAT and on networks that block WebRTC, provided both browsers can reach the relay. Each pair switches to direct WebRTC when available. The browsers encrypt commands and results end to end. The relay can see IP addresses, message sizes and timing. Keep the invitation within the class. [Piping Server](https://github.com/nwtgck/piping-server)
 
-**When WebRTC is blocked.** A teacher can run the included room service with Node.js 24.18 or later. It sends commands and results over HTTP(S) while a direct route is unavailable, so use a server you trust. It keeps rooms in memory. Closing the host room invalidates its link.
+If an invitation shows `0.peerjs.com`, it still requires direct WebRTC. The host can reload the REPL, create a room and share the new link to use the HTTPS relay.
+
+**Using your own room server.** A teacher can run the included service with Node.js 24.18 or later. This server can read commands and results sent through it, so use a server you trust. It keeps rooms in memory. Closing the host room invalidates its link.
 
 - **On the same school network**, build the site from the repository root and start the service. Open the printed LAN address on the teacher's computer before creating the room. Students use the link from that page. Devices must be able to reach each other on that network.
 

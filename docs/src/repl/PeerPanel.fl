@@ -254,18 +254,22 @@ connection_error : Model -> String
 let connection_error m =
   let say = tr m.locale
   match m.peer.message with
-  | "no-direct-route" | "room-no-route" ->
+  | "room-no-route" ->
     say
-      "The browsers could not connect through WebRTC. The host can run a room server on the class network or use a server reachable over HTTPS."
-      "Браузерам не удалось установить связь по WebRTC. Ведущий может запустить сервер комнат в общей локальной сети или указать адрес доступного HTTPS-сервера."
+      "This older invitation needs a direct WebRTC connection. Ask the host to reload the REPL, create a room and share the new link."
+      "Для этого старого приглашения нужен прямой канал WebRTC. Попросите ведущего обновить страницу REPL, создать комнату и прислать новую ссылку."
+  | "no-direct-route" ->
+    say
+      "WebRTC could not connect. Create a room and share its link to connect over HTTPS."
+      "Не удалось подключиться по WebRTC. Создайте комнату и отправьте ссылку, чтобы подключиться по HTTPS."
   | "room-full" ->
     say
       "The room is full. Try joining again after a guest leaves."
       "В комнате нет свободных мест. Попробуйте войти, когда кто-нибудь выйдет."
   | "room-gone" ->
     say
-      "This room has closed. Ask the host for a new link."
-      "Комната закрыта. Попросите ведущего прислать новую ссылку."
+      "The host did not answer or the room has closed. Check that the host tab is open and ask for the current link."
+      "Ведущий не ответил или комната уже закрыта. Проверьте, что у ведущего открыта вкладка REPL, и попросите действующую ссылку."
   | "room-denied" ->
     say
       "The server refused access. Check the room link and server address."
@@ -320,12 +324,20 @@ let start_room model origin =
 primary : Ui -> Ui
 let primary node = Ui.with_host { ...Ui.host; class_name = Some "fr-btn fr-primary" } node
 
-uses_cloud : Model -> Bool
-let uses_cloud m = m.peer.room_server == "https://0.peerjs.com" || m.peer.room_server == ""
+uses_pipe : Model -> Bool
+let uses_pipe m = m.peer.room_server == "https://ppng.io" || m.peer.room_server == ""
+
+uses_peerjs : Model -> Bool
+let uses_peerjs m = m.peer.room_server == "https://0.peerjs.com"
 
 server_disclosure : Model -> String
 let server_disclosure m =
-  if uses_cloud m then
+  if uses_pipe m then
+    tr
+      m.locale
+      "Browsers connect through ppng.io and switch to direct WebRTC when available. Commands and results are encrypted between each guest and the host."
+      "Браузеры соединяются через ppng.io и переходят на прямой канал WebRTC, когда он доступен. Команды и результаты шифруются между ведущим и каждым гостем."
+  else if uses_peerjs m then
     tr
       m.locale
       "The browsers use the public PeerJS Cloud service to find one another. Code and results travel directly over WebRTC."
@@ -393,7 +405,7 @@ let create_controls model m = ui {
         text
           tr m.locale "Switch to VM to host a room." "Чтобы создать комнату, переключитесь на ВМ."
   paragraph (text (server_disclosure m))
-  if uses_cloud m then own_server model m else empty
+  if uses_pipe m || uses_peerjs m then own_server model m else empty
 }
 
 join_controls : Model -> Ui
@@ -401,7 +413,9 @@ let join_controls m = ui {
   div { class_name = "fr-room-row" }
     paragraph
       text (
-          if uses_cloud m then
+          if uses_pipe m then
+            tr m.locale "Encrypted relay " "Сервис зашифрованной связи "
+          else if uses_peerjs m then
             tr m.locale "Signaling service " "Служба соединения "
           else
             tr m.locale "Room server " "Сервер комнаты "

@@ -57,7 +57,7 @@ jobs:
           key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
       - run: pnpm install --frozen-lockfile
       - name: Test browser REPL room protocols
-        run: node --test tools/repl-rooms/*.test.mjs docs/test/{peer-*,p2p-room,room-*}.test.ts
+        run: node --test tools/repl-rooms/*.test.mjs docs/test/{peer-*,p2p-room,pipe-*,room-*}.test.ts
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
         with:
           extra_nix_config: |
