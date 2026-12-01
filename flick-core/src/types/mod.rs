@@ -107,6 +107,7 @@ mod report;
 mod route_template;
 mod rows;
 mod schemas;
+mod sections;
 mod server;
 mod services;
 mod settle;
@@ -177,6 +178,7 @@ pub use question::Question;
 pub use ranges::range_list;
 pub use records::accessor_keys;
 pub use schemas::companion_name;
+pub use sections::{section_arity, section_holes};
 pub(crate) use services::impl_def;
 pub use services::{OpClass, Operation};
 #[cfg(feature = "ide")]

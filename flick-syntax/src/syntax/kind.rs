@@ -334,6 +334,12 @@ syntax_kinds! {
         HoleExpr,
         /// `_1`: a numbered placeholder, a parameter of its expression section.
         PlaceholderExpr,
+        /// `(+)`, `(+ 10)` or `(10 +)`: an operator as a function, or with one
+        /// operand given.
+        OperatorSection,
+        /// `(_.price * 0.9)`, `(_2 - _1)` or `(_, 0)`: parentheses or a tuple
+        /// owning the holes of their expression, a function of them.
+        SectionExpr,
         ParenExpr,
         TupleExpr,
         UnitExpr,
@@ -470,6 +476,28 @@ impl SyntaxKind {
     /// `.orelse`, and the same for `catch`).
     pub fn is_record_label(self) -> bool {
         matches!(self, Self::OrElse | Self::CatchKw)
+    }
+
+    /// The operators with a function form `(+)` and sections `(+ 1)`,
+    /// `(1 +)`; `-` has no right section, `(- 1)` is a negation.
+    pub fn is_section_op(self) -> bool {
+        use SyntaxKind as K;
+        matches!(
+            self,
+            K::Plus
+                | K::Minus
+                | K::Star
+                | K::Slash
+                | K::Percent
+                | K::StarStar
+                | K::PlusPlus
+                | K::EqEq
+                | K::NotEq
+                | K::Lt
+                | K::Le
+                | K::Gt
+                | K::Ge
+        )
     }
 
     /// Binary operator tokens of the fixed operator table.

@@ -17,7 +17,7 @@ mod doc_and_format;
 mod info;
 mod list;
 
-use doc_and_format::{desugar_operator_section, format_doc_body, phrase_number_of};
+use doc_and_format::{format_doc_body, phrase_number_of};
 
 const TYPE_QUERY_BINDING: &str = "__repl_type";
 
@@ -82,8 +82,7 @@ impl Session {
             ]);
         }
 
-        let desugared = desugar_operator_section(trimmed, file);
-        let body = desugared.as_deref().unwrap_or(trimmed);
+        let body = trimmed;
 
         let mut own = BTreeSet::new();
         own.insert((Space::Value, TYPE_QUERY_BINDING.to_owned()));

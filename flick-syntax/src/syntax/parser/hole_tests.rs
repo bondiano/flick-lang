@@ -32,8 +32,6 @@ fn expression_holes_parse_in_application_arguments_only() {
         "let a = f { field = _ }",
         "let a = _ x",
         "let a = _",
-        "let a = f (_)",
-        "let a = (_ + 1)",
         "let a = _.name",
         "let a = f _.name",
         "let a = f _?",
@@ -44,6 +42,9 @@ fn expression_holes_parse_in_application_arguments_only() {
     ] {
         assert_eq!(errors(bad), ["FLICK-S018 _"], "{bad}");
     }
+    // in parentheses `_` is a hole of their section
+    assert_eq!(errors("let a = f (_)"), ["FLICK-S024 (_)"]);
+    assert!(errors("let a = (_ + 1)").is_empty());
     // Cross-feature precedence: `|>` binds tighter than `orelse` and `catch`.
     assert_eq!(
         sexp("let g = x |> f a _ orelse 0"),

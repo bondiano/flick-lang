@@ -26,6 +26,7 @@ mod pattern;
 mod plugin;
 mod proofs;
 mod report;
+mod sections;
 mod types;
 
 use std::mem;
@@ -172,6 +173,13 @@ pub(crate) struct Parser<'t> {
     /// Whether this parse is a module or a REPL phrase (which allows top-level `let!`).
     entry_mode: EntryMode,
     depth: u32,
+    /// The nesting depth of the expression a `(` can end as a left operator
+    /// section `(e op)`: only its top-level operator may. A left section
+    /// clears it, which tells the `(` it ended as one.
+    section_top: Option<u32>,
+    /// The holes each open `(` owns, innermost last, and the barriers no
+    /// hole crosses.
+    owners: Vec<sections::Owner>,
 }
 
 /// Token kinds that continue the construct even at the column of the block.
@@ -212,6 +220,8 @@ impl<'t> Parser<'t> {
             line_children: false,
             entry_mode: EntryMode::Module,
             depth: 0,
+            section_top: None,
+            owners: Vec::new(),
         }
     }
 
@@ -421,6 +431,14 @@ impl<'t> Parser<'t> {
     }
 
     /// Starts a node that will wrap the already completed `done`.
+    /// The kind a completed node was given.
+    fn kind_of(&self, done: Done) -> Option<SyntaxKind> {
+        match self.events.get(done.0) {
+            Some(Event::Start { kind, .. }) => *kind,
+            _ => None,
+        }
+    }
+
     fn precede(&mut self, done: Done) -> Marker {
         let m = self.start();
         let target = NonZeroU32::new(u32::try_from(m.0).expect("event count fits in u32"))
@@ -589,5 +607,9 @@ mod plugin_tests;
 mod proof_tests;
 #[cfg(test)]
 mod result_tests;
+#[cfg(test)]
+mod section_owner_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod tests;

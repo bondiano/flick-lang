@@ -1,0 +1,43 @@
+// Sections take their types from their bodies and from the callback type
+// they meet, as the equivalent `fun` does; repeated placeholders are one
+// parameter and distinct ones are independent.
+module App.Sections exposing (..)
+
+type alias Item = { price : Float; name : String }
+
+prices : List Item -> List Float
+let prices items = List.map (_.price * 0.9) items
+
+reversed : Int -> Int -> Int
+let reversed = (_2 - _1)
+
+pairs : List String -> List (String, Int)
+let pairs names = List.map (_, 0) names
+
+squared : Int -> Int
+let squared = (_1 * _1)
+
+labelled : String -> Int -> String
+let labelled = (_1 ++ ": " ++ show _2)
+
+halves : List Float -> List Float
+let halves xs = List.map (/ 2.0) xs
+
+big_sums : List BigInt -> BigInt
+let big_sums xs = List.fold_left (+) 0n xs
+
+above : Int -> List Int -> List Int
+let above limit xs = List.filter (> limit) xs
+
+renamed : Item -> Item
+let renamed = ({ ..._1; name = _1.name ++ "!" })
+
+equal : String -> String -> Bool
+let equal = (==)
+
+/// Generalized as `fun a b -> a == b` is: one binding at two types.
+same : Eq a => a -> a -> Bool
+let same = (==)
+
+both : Bool
+let both = same 1 1 && same "a" "a"

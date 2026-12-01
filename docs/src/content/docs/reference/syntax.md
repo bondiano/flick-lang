@@ -700,7 +700,10 @@ step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
+            | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
+                                            // `-` has no right section: `(- x)` negates; `FLICK-S023`
             | "(" expr "," expr { "," expr } ")" | "[" [expr { "," expr } [","]] "]"
+            | "_" | placeholder                // a `_` or `_1` inside makes it a section
             | "{" [record_entry { (";" | line break) record_entry } [";"]] "}"
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
@@ -709,6 +712,8 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | head { head_arg } ["{" { token } "}"]
                                             // a head an import exposes as `plugin head`, with an
                                             // argument or a body; `cli` with its body
+section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
+operand     = expr                              // binds tighter than its section_op, which is the root of the expression the missing operand completes
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
 record_entry = field "=" block | "..." expr
 accessor    = step { step }                     // no space inside
@@ -761,11 +766,22 @@ Because application binds tighter than `|>` and `<|`, `x |> f a _ c` and
 desugared `fun`: `x |> f y _` evaluates `x` before the closure runs `f`, `y` and
 the parameter, and regions and captures follow ordinary `fun` rules. A nested
 application is separate (`f (g _) _` is `fun h -> f (fun k -> g k) h`). At most
-one `_` is allowed per application (`FLICK-S017`), and `_` in any other
-expression position—standalone, as a callee, `x |> _`, in a list or record
-literal, in parentheses `(_)`, or as a field or operator section `_.name`,
-`(_ + 1)`—is `FLICK-S018`. Hover on `_` shows its inferred parameter type, and
-rename refuses `_`.
+one `_` is allowed per application (`FLICK-S017`).
+
+Any other `_`, and every numbered placeholder `_1`, `_2`, …, belongs to the
+innermost parentheses or tuple around it, which are then an expression
+section: `(_.price * 0.9)`, `(_2 - _1)`, `(_, 0)`. A section has one `_` or
+placeholders numbered from `_1` without gaps; it has no hole alone, `(_)`,
+and holes never cross into an enclosing section, so `(_1 + (_2 * 2))` is two
+sections (`FLICK-S024`). A `fun`, a `let`, `task`, `lazy`, `scope`, `provide`
+and a plugin block are barriers: a hole inside them needs its own
+parentheses. Parenthesizing a direct application hole keeps its owner:
+`(f _)` is `f _`. A `_` outside both is `FLICK-S018`, a placeholder outside a
+section `FLICK-S022`. A section is checked, evaluated and lowered as the
+`fun` it stands for: `(_2 - _1)` is `fun a b -> b - a`, `(+ 10)` is
+`fun x -> x + 10`, a repeated placeholder is one parameter, and making a
+section runs nothing. Hover on `_` shows its inferred parameter type, and rename refuses
+`_`.
 
 ```flick
 label : String -> String -> String -> String
