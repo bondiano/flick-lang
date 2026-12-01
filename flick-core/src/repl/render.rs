@@ -166,6 +166,13 @@ pub(super) fn starts_declaration(input: &str, file: FileId) -> bool {
     }
 }
 
+fn mentions_it(input: &str) -> bool {
+    let (tokens, _) = lex(input, FileId::new(0));
+    tokens.iter().any(|token| {
+        token.kind == K::Ident && &input[token.start as usize..token.end as usize] == "it"
+    })
+}
+
 /// A phrase module's text, with the runs of it copied from the input.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Layout {
@@ -199,15 +206,16 @@ impl Layout {
         layout
     }
 
-    /// The expression `input` as the value `it`, its lines a block under the
-    /// `let`. The block first binds `it` to `previous`, the module of the
-    /// earlier `it`, so `it * 2` reads that one and not itself.
+    /// The expression `input` as the value `it`, with the previous result in
+    /// scope when the input mentions it.
     pub(super) fn expression(head: &str, input: &str, previous: Option<&str>) -> Self {
-        Self::named_expression(head, "it", input, previous)
+        // A local alias eagerly instantiates the old scheme, including any class
+        // constraints. A phrase without `it` has no way to solve them.
+        Self::named_expression(head, "it", input, previous.filter(|_| mentions_it(input)))
     }
 
-    /// Like [`Layout::expression`], but keeps a zero-length input run when
-    /// `input` is empty so pending IDE queries map offset 0 into the body.
+    /// Keeps the previous result available for completion and maps offset 0
+    /// into the body even when the editor is empty.
     #[cfg(feature = "ide")]
     pub(super) fn pending_expression(head: &str, input: &str, previous: Option<&str>) -> Self {
         if input.is_empty() {
@@ -222,7 +230,7 @@ impl Layout {
             layout.generated("\n");
             return layout;
         }
-        Self::expression(head, input, previous)
+        Self::named_expression(head, "it", input, previous)
     }
 
     /// The expression `input` bound to `name`, optionally exposing `previous.it`.
@@ -252,7 +260,7 @@ impl Layout {
     /// An effectful expression `input` wrapped in `task { … }` as `it`, so
     /// top-level runtime calls typecheck and can be auto-awaited by the evaluator.
     pub(super) fn task_expression(head: &str, input: &str, previous: Option<&str>) -> Self {
-        Self::named_task_expression_with(head, "it", input, previous)
+        Self::named_task_expression_with(head, "it", input, previous.filter(|_| mentions_it(input)))
     }
 
     /// An effectful expression `input` wrapped in `task { … }` bound to `name`.

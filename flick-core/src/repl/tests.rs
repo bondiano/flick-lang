@@ -101,6 +101,22 @@ fn an_expression_binds_it() {
 }
 
 #[test]
+fn expressions_ignore_an_unreferenced_constrained_it() {
+    let mut session = Session::with_target("vm");
+    accept(&mut session, "map");
+    accept(&mut session, "List.map (fun x -> x * 10) [1,2,3,4,5,6]");
+    assert_eq!(type_of(&session, "it"), "List Int");
+
+    accept(&mut session, "map");
+    let task = accept(&mut session, r#"Platform.stdout_line "it""#);
+    assert!(task.is_task);
+
+    accept(&mut session, "map");
+    accept(&mut session, "it (fun x -> x * 10) [1, 2]");
+    assert!(type_of(&session, "it").contains("List Int"));
+}
+
+#[test]
 fn an_error_points_into_the_phrase_and_leaves_the_session_as_it_was() {
     let mut session = Session::new();
     accept(&mut session, "let x = 1");
@@ -199,10 +215,13 @@ fn a_layout_places_spans_of_the_input_and_moves_them_past_insertions() {
         "an end past the run is cut"
     );
     // each line of an expression is a run of its own, indented
-    let layout = Layout::expression("", "f\n  x", Some("Repl.P1"));
-    assert_eq!(layout.text, "let it =\n  let it = Repl.P1.it\n  f\n    x\n");
-    let x = u32::try_from(layout.text.rfind('x').expect("x")).expect("small");
-    assert_eq!(at(&layout, x, x + 1), Some(Span::new(input, 4, 5)));
+    let layout = Layout::expression("", "f\n  it", Some("Repl.P1"));
+    assert_eq!(
+        layout.text,
+        "let it =\n  let it = Repl.P1.it\n  f\n    it\n"
+    );
+    let it = u32::try_from(layout.text.rfind("it").expect("it")).expect("small");
+    assert_eq!(at(&layout, it, it + 2), Some(Span::new(input, 4, 6)));
     // a line inserted inside a run splits it and moves what follows
     let layout = Layout::declarations("", "let a = 1\nlet f x = x\n");
     let signed = layout.inserted(&[(10, "f : a -> a\n".to_owned())]);

@@ -155,6 +155,26 @@ test("the REPL :bc inspector and :doc Markdown view render rich interactive outp
   await expect(bcCell.locator(".fr-bc-fn").first()).toBeVisible();
 });
 
+test("the WASM VM REPL evaluates List.map after a polymorphic result", async ({ page }) => {
+  await page.goto("/flick-lang/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  const editor = page.locator("#fr-cm .cm-content");
+  await editor.click();
+  await page.keyboard.insertText("map");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell").first().locator(".fr-value-code")).toContainText("Functor", {
+    timeout: 20_000,
+  });
+
+  await page.keyboard.insertText("List.map (fun x -> x * 10) [1,2,3,4,5,6]");
+  await page.keyboard.press("Enter");
+  const result = page.locator(".fr-cell").nth(1);
+  await expect(result.locator(".fr-cell-engine")).toHaveText("vm");
+  await result.locator(".fr-fold-btn").click({ timeout: 20_000 });
+  await expect(result.locator(".fr-value-code")).toHaveText("[10, 20, 30, 40, 50, 60] : List Int");
+});
+
 test("the WASM VM REPL merges dynamic record spreads without changing the base", async ({ page }) => {
   await page.goto("/flick-lang/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
