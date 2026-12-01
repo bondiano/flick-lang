@@ -1,11 +1,11 @@
 ---
 title: "FLICK-T097"
-source_hash: "65f7f4c983bd4986"
+source_hash: "d1cce02cc2a3ec6d"
 ---
 
-Если в `flick.toml` задано `[lint] short-functions = "require"` или
-`"warn"`, то `fun` или секция, которую более короткая форма записывает так
-же, сообщается вместе с безопасным исправлением на эту форму. Формы, от
+`fun` или секция, которую более короткая форма записывает так же, — ошибка
+с безопасным исправлением на эту форму; `[lint] short-functions = "warn"`
+в `flick.toml` делает её предупреждением, а `"off"` отключает. Формы, от
 самой предпочтительной:
 
 - аксессор: `fun p -> p.price` — это `.price`;
@@ -22,16 +22,16 @@ source_hash: "65f7f4c983bd4986"
 образец, переопределён внутри, стоит под другим владельцем дырок или под
 `task`, `lazy` или `fun` либо содержит комментарий, не трогается.
 
-```flick
+```flick keep
 module App.Example exposing (prices)
 
 prices : List { price : Float } -> List Float
 let prices items = List.map (fun item -> item.price) items
 ```
 
-С включённой проверкой исправление записывает:
+Исправление записывает:
 
-```flick
+```flick keep
 module App.Example exposing (prices)
 
 prices : List { price : Float } -> List Float

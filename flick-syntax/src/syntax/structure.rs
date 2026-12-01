@@ -171,9 +171,9 @@ pub struct Thresholds {
 /// section spells the same is an error, a warning, or not reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShortFunctions {
+    #[default]
     Require,
     Warn,
-    #[default]
     Off,
 }
 
