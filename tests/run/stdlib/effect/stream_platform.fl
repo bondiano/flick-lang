@@ -55,7 +55,7 @@ let files dir =
   let backed = Stream.run_collect (Stream.watch_with fixed_backend flat dir)
   line (
     "watch_with",
-    (show (List.length backed, List.map (fun e -> e == Stream.Create (dir ++ "/new")) backed)),
+    (show (List.length backed, List.map (== Stream.Create (dir ++ "/new")) backed)),
   )
   let created =
     Stream.watch flat dir
@@ -87,7 +87,7 @@ let files dir =
         Effect.sleep ms50
         FileSystem.remove { recursive = false; force = false } (dir ++ "/b.txt")
       })
-    |> Stream.filter (fun e -> e == Stream.Remove "b.txt")
+    |> Stream.filter (== Stream.Remove "b.txt")
     |> Stream.take 1
     |> Stream.run_count
   line ("watch remove", (show removed))
@@ -98,7 +98,7 @@ let subscribed hub = scope {
   let sub = PubSub.subscribe hub
   let _ = PubSub.publish_all [1, 2, 3] hub
   Stream.from_subscription sub
-  |> Stream.map (fun n -> n * 10)
+  |> Stream.map (* 10)
   |> Stream.take 3
   |> Stream.run_collect
 }

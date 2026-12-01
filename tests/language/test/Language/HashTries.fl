@@ -10,7 +10,7 @@ import HashSet
 
 /// The keys `0 .. n - 1`, each bound to its square.
 squares : Int -> HashMap.HashMap EqHash.Canonical Int Int
-let squares n = HashMap.from_list EqHash.canonical (List.initialize n (fun i -> (i, i * i)))
+let squares n = HashMap.from_list EqHash.canonical (List.initialize n (_1, _1 * _1))
 
 /// Whether every key below `n` the predicate keeps is bound to its square,
 /// and none of the others is bound.
@@ -39,11 +39,11 @@ let tests = [
         List.fold_left (fun acc i -> HashMap.remove (2 * i) acc) (squares 700) (List.range 0 350)
       Test.all [
         Test.equal 350 (HashMap.size m),
-        Test.is_true "odd" (bound (fun i -> i % 2 == 1) 700 m),
+        Test.is_true "odd" (bound (_ % 2 == 1) 700 m),
       ]
     ),
     Test.test "removing every key empties the map" (fun () ->
-      let m = List.fold_left (fun acc i -> HashMap.remove i acc) (squares 300) (List.range 0 300)
+      let m = List.fold_left (HashMap.remove _2 _1) (squares 300) (List.range 0 300)
       Test.all [
         Test.equal 0 (HashMap.size m),
         Test.is_true "empty" (HashMap.is_empty m),
@@ -86,7 +86,7 @@ let tests = [
         ]
       ),
     Test.test "HashMap == and != agree across hash collision insertion orders" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+      EqHash.with (==) (fun _ -> 7) (fun w ->
         let a = HashMap.from_list w [(1, "a"), (2, "b"), (3, "c")]
         let b = HashMap.from_list w [(3, "c"), (1, "a"), (2, "b")]
         let c = HashMap.from_list w [(3, "c"), (1, "x"), (2, "b")]
@@ -104,7 +104,7 @@ let tests = [
       let rev = HashSet.from_list EqHash.canonical [3, 2, 1]
       let diff = HashSet.from_list EqHash.canonical [1, 2, 4]
       let small = HashSet.from_list EqHash.canonical [1, 2]
-      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+      EqHash.with (==) (fun _ -> 7) (fun w ->
         let ca = HashSet.from_list w [1, 2, 3]
         let cb = HashSet.from_list w [3, 1, 2]
         let cc = HashSet.from_list w [3, 1, 4]
@@ -124,8 +124,8 @@ let tests = [
     Test.test "HashMap and HashSet == work inside containers and with Eq constraints" (fun () ->
       let mk_map = fun () -> HashMap.from_list EqHash.canonical [(1, "a"), (2, "b")]
       let mk_set = fun () -> HashSet.from_list EqHash.canonical [10, 20]
-      let same_eq : Eq a => a -> a -> Bool = fun x y -> x == y
-      let diff_eq : Eq a => a -> a -> Bool = fun x y -> x != y
+      let same_eq : Eq a => a -> a -> Bool = (==)
+      let diff_eq : Eq a => a -> a -> Bool = (!=)
       Test.all [
         Test.is_true "list" ([mk_map ()] == [mk_map ()]),
         Test.is_true "option" (Some (mk_map ()) == Some (mk_map ())),
@@ -140,19 +140,19 @@ let tests = [
   ],
   Test.group "shared fragments" [
     Test.test "hashes that differ only in their high bits" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun k -> Int.shift_left k 25) (fun w ->
-        let m = HashMap.from_list w (List.map (fun k -> (k, Int.to_string k)) (List.range 0 100))
-        let gone = List.fold_left (fun acc k -> HashMap.remove k acc) m (List.range 0 60)
+      EqHash.with (==) (fun k -> Int.shift_left k 25) (fun w ->
+        let m = HashMap.from_list w (List.map (_1, Int.to_string _1) (List.range 0 100))
+        let gone = List.fold_left (HashMap.remove _2 _1) m (List.range 0 60)
         Test.all [
           Test.equal 100 (HashMap.size m),
           Test.equal (Some "77") (HashMap.get 77 gone),
           Test.equal None (HashMap.get 12 gone),
-          Test.equal (List.map (fun k -> (k, Int.to_string k)) (List.range 60 100)) (sorted gone),
+          Test.equal (List.map (_1, Int.to_string _1) (List.range 60 100)) (sorted gone),
         ]
       )
     ),
     Test.test "a negative hash" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun k -> -k - 1) (fun w ->
+      EqHash.with (==) (-_ - 1) (fun w ->
         let m = HashMap.from_list w [(1, "a"), (2, "b"), (3, "c")]
         Test.equal [(1, "a"), (2, "b"), (3, "c")] (sorted m)
       )
@@ -160,19 +160,19 @@ let tests = [
   ],
   Test.group "one hash" [
     Test.test "entries keep the order they came in" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+      EqHash.with (==) (fun _ -> 7) (fun w ->
         let m = HashMap.from_list w [(3, "c"), (1, "a"), (2, "b")]
         Test.equal [(3, "c"), (1, "a"), (2, "b")] (HashMap.to_list m)
       )
     ),
     Test.test "a new value keeps the place of its key" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+      EqHash.with (==) (fun _ -> 7) (fun w ->
         let m = HashMap.from_list w [(3, "c"), (1, "a"), (2, "b")] |> HashMap.insert 1 "A"
         Test.equal [(3, "c"), (1, "A"), (2, "b")] (HashMap.to_list m)
       )
     ),
     Test.test "removing one leaves the others in order" (fun () ->
-      EqHash.with (fun a b -> a == b) (fun _ -> 7) (fun w ->
+      EqHash.with (==) (fun _ -> 7) (fun w ->
         let m = HashMap.from_list w [(3, "c"), (1, "a"), (2, "b")] |> HashMap.remove 1
         Test.all [
           Test.equal [(3, "c"), (2, "b")] (HashMap.to_list m),
@@ -181,13 +181,13 @@ let tests = [
       )
     ),
     Test.test "a set keeps the element it has" (fun () ->
-      EqHash.with (fun a b -> a % 10 == b % 10) (fun a -> a % 10) (fun w ->
+      EqHash.with (fun a b -> a % 10 == b % 10) (% 10) (fun w ->
         let set = HashSet.from_list w [12, 3, 22, 13]
         Test.equal [3, 12] (List.sort (HashSet.to_list set))
       )
     ),
     Test.test "a map takes the key it is given" (fun () ->
-      EqHash.with (fun a b -> a % 10 == b % 10) (fun a -> a % 10) (fun w ->
+      EqHash.with (fun a b -> a % 10 == b % 10) (% 10) (fun w ->
         let m = HashMap.from_list w [(12, "x"), (22, "y")]
         Test.equal [(22, "y")] (HashMap.to_list m)
       )
@@ -199,7 +199,7 @@ let tests = [
       let lengths = HashMap.map (fun v _ -> String.length v) m
       let odd = HashMap.filter (fun _ k -> k % 2 == 1) m
       let short = HashMap.filter_map (fun v _ -> if String.length v < 3 then Ok v else Err ()) m
-      let present = HashMap.compact (HashMap.map (fun v k -> if k == 2 then None else Some v) m)
+      let present = HashMap.compact (HashMap.map (if _2 == 2 then None else Some _1) m)
       Test.all [
         Test.equal (Some 3) (HashMap.get 3 lengths),
         Test.equal [(1, "a"), (3, "ccc")] (sorted odd),
@@ -224,7 +224,7 @@ let tests = [
       let m = HashMap.from_list EqHash.canonical [(1, "a"), (2, "b")]
       let added = HashMap.modify_at 3 (fun _ -> Some "c") m
       let dropped = HashMap.modify_at 1 (fun _ -> None) m
-      let upper = HashMap.modify 2 (fun v -> v ++ "!") m
+      let upper = HashMap.modify 2 (++ "!") m
       let hashed = HashMap.modify_hash 4 (hash 4) (fun _ -> Some "d") m
       Test.all [
         Test.equal [(1, "a"), (2, "b"), (3, "c")] (sorted added),
@@ -239,7 +239,7 @@ let tests = [
       Test.all [
         Test.equal 285 (HashMap.reduce 0 (fun acc v _ -> acc + v) m),
         Test.is_true "some" (HashMap.some (fun v _ -> v == 81) m),
-        Test.is_true "every" (HashMap.every (fun v k -> v == k * k) m),
+        Test.is_true "every" (HashMap.every (_1 == _2 * _2) m),
         Test.equal (Some (9, 81)) (HashMap.find_first (fun v _ -> v == 81) m),
       ]
     ),
@@ -251,9 +251,7 @@ let tests = [
         Test.equal (List.range 0 25) (List.sort (HashSet.to_list (HashSet.difference b a))),
         Test.equal 75 (HashSet.size (HashSet.union a b)),
         Test.is_true "subset" (HashSet.is_subset a (HashSet.intersection b a)),
-        Test.equal
-          [0, 1]
-          (List.sort (HashSet.to_list (HashSet.map EqHash.canonical (fun x -> x % 2) a))),
+        Test.equal [0, 1] (List.sort (HashSet.to_list (HashSet.map EqHash.canonical (% 2) a))),
       ]
     ),
   ],

@@ -10,21 +10,40 @@ type alias Parsed = { root : String; dir : String; base : String; ext : String; 
 
 /// The operations of `Path`; the functions below call them.
 service Path =
+  /// The platform's path separator between segments.
   sep : Unit ->{} String
+  /// Returns the last segment of the path.
   basename : String ->{} String
+  /// Takes the suffix first and removes it from the last segment when it matches.
   basename_without : String -> String ->{} String
+  /// Returns the directory portion of the path.
   dirname : String ->{} String
+  /// Returns the extension of the last segment, including the leading dot.
   extname : String ->{} String
+  /// Reassembles the path. A nonempty `dir` takes precedence over `root`,
+  /// and `base` takes precedence over `name` and `ext`.
   format : Parsed ->{} String
+  /// Converts a `file:` URL to a path. Other URL schemes return `BadArgument`.
   from_file_url : String ->{; PlatformError.PlatformError} String
+  /// Whether the path is absolute under the service's platform rules.
   is_absolute : String ->{} Bool
+  /// Joins the segments and normalizes the resulting path.
   join : List String ->{} String
+  /// Collapses repeated separators and resolves `.` and `..` in the path.
   normalize : String ->{} String
+  /// Splits the path into root, directory, basename, extension, and name.
   parse : String ->{} Parsed
+  /// Returns a path from the first location to the second.
   relative : String -> String ->{} String
+  /// Resolves segments from right to left, using the working directory when
+  /// needed, and returns an absolute path.
   resolve : List String ->{} String
+  /// Resolves the second path under the first. Returns `None` when the resolved
+  /// path leaves that root.
   resolve_within : String -> String ->{} Option String
+  /// Converts a path to a `file:` URL.
   to_file_url : String ->{; PlatformError.PlatformError} String
+  /// Returns the Windows namespaced form on Windows and the input elsewhere.
   to_namespaced_path : String ->{} String
 
 /// The separator of the segments.
@@ -93,9 +112,12 @@ let to_file_url path = Path.to_file_url path
 to_namespaced_path : String ->{Path} String
 let to_namespaced_path path = Path.to_namespaced_path path
 
+/// Provides platform-independent POSIX path operations under the supplied
+/// tag.
 layer_of : ServiceTag {Path} -> Layer none none {Path}
 foreign pure layer_of from "flick:Path" "flickLayer"
 
+/// Provides Node.js path operations using the host platform's path rules.
 node_of : ServiceTag {Path} -> Layer none none {Path}
 foreign pure node_of from "flick:Path" "flickNode"
 

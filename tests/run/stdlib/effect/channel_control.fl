@@ -10,7 +10,7 @@ service Greeter =
   greet : String ->{} String
 
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hi " ++ name }
+let greeter = { greet = ("hi " ++) }
 
 say : String ->{Host.Console} Unit
 let say line = Platform.stdout_line line
@@ -178,8 +178,7 @@ let services () =
     ("provide_service_effect: "
       ++ show
         (Channel.run_collect (Channel.provide_service_effect Greeter (task { greeter }) greeted)))
-  let louder =
-    Channel.update_service Greeter (fun impl -> { greet = fun name -> "HEY " ++ name }) greeted
+  let louder = Channel.update_service Greeter (fun impl -> { greet = ("HEY " ++) }) greeted
   say
     ("update_service: "
       ++ show (Channel.run_collect (Channel.provide_service Greeter greeter louder)))
@@ -191,7 +190,7 @@ let running () =
   say
     ("run_count, run_head, run_last: "
       ++ show (Channel.run_count nums, Channel.run_head nums, Channel.run_last nums))
-  say ("run_fold: " ++ show (Channel.run_fold (fun () -> 0) (fun total n -> total + n) nums))
+  say ("run_fold: " ++ show (Channel.run_fold (fun () -> 0) (+) nums))
   say
     ("run_fold_effect: "
       ++ show (Channel.run_fold_effect (fun () -> 1) (fun total n -> total * (n + 1)) nums))

@@ -22,10 +22,12 @@ UInt32
 UInt64
 Float32
 Bytes
+Fln.Lex.Text
 Fln.Lex
 Fln.Number
 Fln.Parse
 Fln.Path
+Fln.ValueOps
 Fln
 Redacted
 BigDecimal.Decimal

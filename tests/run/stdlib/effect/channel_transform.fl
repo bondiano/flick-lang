@@ -26,14 +26,14 @@ let halves_effect = Filter.make_effect (fun n -> if even n then Ok (n / 2) else 
 
 elements : Unit ->{Host.Console, Async; Boom} Unit
 let elements () =
-  say ("map: " ++ show (Channel.run_collect (Channel.map (fun n -> n * 10) nums)))
-  say ("map_effect: " ++ show (Channel.run_collect (Channel.map_effect (fun n -> n + 1) nums)))
+  say ("map: " ++ show (Channel.run_collect (Channel.map (* 10) nums)))
+  say ("map_effect: " ++ show (Channel.run_collect (Channel.map_effect (+ 1) nums)))
   let seen = Ref.make []
   let tapped = Channel.run_collect (Channel.tap (fun n -> Ref.set seen (Ref.get seen ++ [n])) nums)
   say ("tap: " ++ show (tapped, Ref.get seen))
   say ("map_done: " ++ Channel.run_drain (Channel.map_done (fun _ -> "mapped") nums))
   say ("map_done_effect: " ++ Channel.run_drain (Channel.map_done_effect (fun _ -> "effect") nums))
-  let doubled = nums |> Channel.pipe_to (Channel.map_input (fun n -> n * 2) (Channel.identity ()))
+  let doubled = nums |> Channel.pipe_to (Channel.map_input (* 2) (Channel.identity ()))
   say ("map_input: " ++ show (Channel.run_collect doubled))
   let failing : Channel.Channel none {Boom} i Float Unit ie id = Channel.fail (Boom "up")
   let renamed =
@@ -47,7 +47,7 @@ let elements () =
     ("flat_map: "
       ++ show
         (Channel.run_collect
-          (Channel.flat_map (fun n -> Channel.from_list [n, n]) (Channel.from_list [1, 2]))))
+          (Channel.flat_map (Channel.from_list [_1, _1]) (Channel.from_list [1, 2]))))
   say
     ("switch_map: "
       ++ show
@@ -81,24 +81,20 @@ filters : Unit ->{Host.Console, Async; Boom} Unit
 let filters () =
   say ("filter: " ++ show (Channel.run_collect (Channel.filter even nums)))
   say ("filter_map: " ++ show (Channel.run_collect (Channel.filter_map halves nums)))
-  say
-    ("filter_effect: " ++ show (Channel.run_collect (Channel.filter_effect (fun n -> n > 2) nums)))
+  say ("filter_effect: " ++ show (Channel.run_collect (Channel.filter_effect (> 2) nums)))
   say
     ("filter_map_effect: "
       ++ show (Channel.run_collect (Channel.filter_map_effect halves_effect nums)))
   say ("filter_array: " ++ show (lists (Channel.filter_array even chunks)))
   say ("filter_map_array: " ++ show (lists (Channel.filter_map_array halves chunks)))
-  say
-    ("filter_array_effect: " ++ show (lists (Channel.filter_array_effect (fun n -> n > 2) chunks)))
+  say ("filter_array_effect: " ++ show (lists (Channel.filter_array_effect (> 2) chunks)))
   say
     ("filter_map_array_effect: "
       ++ show (lists (Channel.filter_map_array_effect halves_effect chunks)))
-  let pairs = Channel.map_accum (fun () -> 0) (fun total n -> (total + n, [total + n])) nums
+  let pairs = Channel.map_accum (fun () -> 0) (_1 + _2, [_1 + _2]) nums
   say ("map_accum: " ++ show (Channel.run_collect pairs))
-  say ("scan: " ++ show (Channel.run_collect (Channel.scan 0 (fun total n -> total + n) nums)))
-  say
-    ("scan_effect: "
-      ++ show (Channel.run_collect (Channel.scan_effect 1 (fun total n -> total * n) nums)))
+  say ("scan: " ++ show (Channel.run_collect (Channel.scan 0 (+) nums)))
+  say ("scan_effect: " ++ show (Channel.run_collect (Channel.scan_effect 1 (*) nums)))
   say
     ("buffer: "
       ++ show (Channel.run_collect (Channel.buffer { capacity = Some 2; strategy = None } nums)))
@@ -117,8 +113,7 @@ let text () =
   let decoded = bytes |> Channel.pipe_to (Channel.decode_text "utf-8")
   say ("decode_text: " ++ show (lists decoded))
   say ("mk_uint8_array: " ++ show (Channel.mk_uint8_array bytes))
-  let strict =
-    nums |> Channel.pipe_to_or_fail (Channel.map_input (fun n -> n + 100) (Channel.identity ()))
+  let strict = nums |> Channel.pipe_to_or_fail (Channel.map_input (+ 100) (Channel.identity ()))
   say ("pipe_to_or_fail: " ++ show (Channel.run_collect strict))
 
 main : Unit ->{Host.Console, Async; AppError} Unit

@@ -301,7 +301,7 @@ let tests = [
     Test.test "reports line and column on malformed FLN" (fun () ->
       match Codec.decode_fln Shape.schema "{\n  bad = 1\n" with
       | Err (SchemaError issues) ->
-        let msg = String.join "; " (List.map (fun i -> i.message) issues)
+        let msg = String.join "; " (List.map .message issues)
         Test.is_true ("contains line:col: " ++ msg) (String.contains "not FLN at " msg)
       | Ok _ -> Test.is_true "should fail" false
     ),

@@ -10,7 +10,7 @@ shown : Show a => Result SchemaError a -> String
 let shown result =
   match result with
   | Ok v -> "ok " ++ show v
-  | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map .message issues)
 
 /// Decodes JSON text with the codec.
 dec : Show a => String -> PureCodec Json a -> String
@@ -69,7 +69,7 @@ let size text check =
   | Ok input ->
     match Codec.decode_result (Check.apply check (HashSet.json String.json)) input with
     | Ok s -> "ok " ++ show (List.sort (HashSet.to_list s))
-    | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map (fun i -> i.message) issues)
+    | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map .message issues)
   | Err _ -> "not JSON"
 
 main : Unit ->{Host.Console; AppError} Unit
@@ -186,7 +186,7 @@ let main () =
   let encoded =
     match Codec.encode_result (str (Check.max_length 1)) "ab" with
     | Ok json -> Json.stringify json
-    | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map (fun i -> i.message) issues)
+    | Err (SchemaError issues) -> "err " ++ String.join "; " (List.map .message issues)
   Platform.stdout_line ("encode checks too: " ++ encoded)
   Platform.stdout_line ("export min_length 1: " ++ exported (str (Check.min_length 1)))
   Platform.stdout_line ("export min_length 2: " ++ exported (str (Check.min_length 2)))

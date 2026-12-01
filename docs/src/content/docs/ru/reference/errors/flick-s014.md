@@ -1,6 +1,6 @@
 ---
 title: "FLICK-S014"
-source_hash: "b17e68a11a86c13c"
+source_hash: "b5adaeefdaddba78"
 ---
 
 Атрибут неизвестен, имеет неверные аргументы или расположен не на своём месте.
@@ -27,7 +27,7 @@ TypeScript, как в `@ts "ReadonlyArray<{0}>"`, слово `none` или `impo
 ```flick fail S014
 @inline
 double : Float -> Float
-let double x = x * 2
+let double = (* 2)
 ```
 
 Сообщается о неправильно написанном элементе, таком как `@lang integer`, о

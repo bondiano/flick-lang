@@ -34,10 +34,10 @@ let indexed_lines plans =
 matrix_report : Tier -> Choices ReleasePlan -> List String
 let matrix_report tier plans =
   let list = Choices.to_list plans
-  let costs = map (fun plan -> plan.monthlyCostUsd) plans
+  let costs = map .monthlyCostUsd plans
   let min_cost = Choices.min_int costs
   let max_cost = Choices.max_int costs
-  let zero_dt = List.length (List.filter (fun plan -> plan.zeroDowntime) list)
+  let zero_dt = List.length (List.filter .zeroDowntime list)
   [
     "Tier: \{Domain.tier_name tier} (\{Choices.length plans} valid release plans)",
     "Cost range: $\{min_cost}..$\{max_cost}/mo; zero-downtime plans: \{zero_dt}",

@@ -1,11 +1,13 @@
 //! `///` documentation comment extraction with source byte ranges for span
 //! remapping back into `.fl` files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr;
 
+use crate::source::FileId;
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::parse;
 
 /// One `///` line of a doc comment, with its byte range in the original source
 /// text (after `///` and optional single space, excluding line ending) and its
@@ -84,36 +86,31 @@ fn build_doc_comment(pending: &[(u32, u32, &str)]) -> DocComment {
     DocComment { text, lines }
 }
 
-/// The `///` comment right above each top-level declaration, and above
-/// each constructor on a line of its own (`| Circle Float`), by name,
-/// with source line offsets for span remapping. A `let` takes the lines
-/// only right above it, as generated code writes it.
+/// The `///` comment right above each top-level declaration or recursive
+/// group member, and above each constructor on its own line, by name.
+/// Includes source line offsets for span remapping.
 #[cfg(feature = "native-project")]
 pub fn located_comments(text: &str) -> HashMap<String, DocComment> {
     let mut out = HashMap::new();
     let mut pending: Vec<(u32, u32, &str)> = Vec::new();
     let mut adjacent = false;
-    let mut offset = 0usize;
-    for raw in text.split_inclusive('\n') {
-        let line = raw
-            .strip_suffix('\n')
-            .map_or(raw, |l| l.strip_suffix('\r').unwrap_or(l));
+    let rec_members = rec_member_offsets(text);
+    for (offset, line) in source_lines(text) {
         let trimmed = line.trim_start();
-        let leading = line.len() - trimmed.len();
         if let Some(doc) = trimmed.strip_prefix("///") {
+            let leading = line.len() - trimmed.len();
             let space = usize::from(doc.starts_with(' '));
             let content = &doc[space..];
             let start = u32::try_from(offset + leading + 3 + space).unwrap_or(u32::MAX);
             let end = start.saturating_add(u32::try_from(content.len()).unwrap_or(u32::MAX));
             pending.push((start, end, content));
             adjacent = true;
-            offset += raw.len();
             continue;
         }
         if trimmed.starts_with('@') {
-            offset += raw.len();
             continue;
         }
+        let line = declaration_line(line, offset, &rec_members);
         let name = declared(line).or_else(|| variant(line));
         if !pending.is_empty()
             && let Some(name) = name.or_else(|| adjacent.then(|| defined(line)).flatten())
@@ -125,19 +122,18 @@ pub fn located_comments(text: &str) -> HashMap<String, DocComment> {
         if !line.trim().is_empty() {
             pending.clear();
         }
-        offset += raw.len();
     }
     out
 }
 
-/// The `///` comment right above each top-level declaration, and above
-/// each constructor on a line of its own (`| Circle Float`), by name. A
-/// `let` takes the lines only right above it, as generated code writes it.
+/// The `///` comment right above each top-level declaration or recursive
+/// group member, and above each constructor on its own line, by name.
 pub fn comments(text: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut pending: Vec<&str> = Vec::new();
     let mut adjacent = false;
-    for line in text.lines() {
+    let rec_members = rec_member_offsets(text);
+    for (offset, line) in source_lines(text) {
         if let Some(doc) = line.trim_start().strip_prefix("///") {
             pending.push(doc.strip_prefix(' ').unwrap_or(doc));
             adjacent = true;
@@ -146,6 +142,7 @@ pub fn comments(text: &str) -> HashMap<String, String> {
         if line.trim_start().starts_with('@') {
             continue;
         }
+        let line = declaration_line(line, offset, &rec_members);
         let name = declared(line).or_else(|| variant(line));
         if !pending.is_empty()
             && let Some(name) = name.or_else(|| adjacent.then(|| defined(line)).flatten())
@@ -158,6 +155,51 @@ pub fn comments(text: &str) -> HashMap<String, String> {
         }
     }
     out
+}
+
+fn source_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut offset = 0;
+    text.split_inclusive('\n').map(move |raw| {
+        let start = offset;
+        offset += raw.len();
+        let line = raw
+            .strip_suffix('\n')
+            .map_or(raw, |line| line.strip_suffix('\r').unwrap_or(line));
+        (start, line)
+    })
+}
+
+fn rec_member_offsets(text: &str) -> HashSet<usize> {
+    if !text.lines().any(|line| {
+        line.trim_start().strip_prefix("rec").is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_')
+        })
+    }) {
+        return HashSet::new();
+    }
+
+    // The parser distinguishes a group's direct members from declarations inside their bodies.
+    let parsed = parse(text, FileId::new(0));
+    parsed
+        .tree
+        .nodes()
+        .filter(|node| node.kind == K::RecGroup)
+        .flat_map(Node::nodes)
+        .filter(|node| node.kind == K::Members)
+        .flat_map(Node::nodes)
+        .map(|member| member.range().0 as usize)
+        .collect()
+}
+
+fn declaration_line<'a>(line: &'a str, offset: usize, rec_members: &HashSet<usize>) -> &'a str {
+    let trimmed = line.trim_start();
+    if rec_members.contains(&(offset + line.len() - trimmed.len())) {
+        trimmed
+    } else {
+        line
+    }
 }
 
 /// The value a top-level `let [rec] name …` defines.
@@ -284,6 +326,45 @@ mod tests {
     use super::*;
     #[cfg(feature = "native-project")]
     use crate::markdown;
+
+    const REC_GROUP_DOCS: &str = r"module Example exposing (..)
+
+let wrapper =
+  /// A local binding.
+  even : Int -> Bool
+  let even _ = false
+  even
+
+rec/* recursive pair */{
+  /// True for an even input.
+  even : Int -> Bool
+  let even n = if n == 0 then true else odd (n - 1)
+
+  /// True for an odd input.
+  odd : Int -> Bool
+  let odd n = if n == 0 then false else even (n - 1)
+}
+";
+
+    #[test]
+    fn comments_include_top_level_rec_members_and_exclude_locals() {
+        let docs = comments(REC_GROUP_DOCS);
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs["even"], "True for an even input.");
+        assert_eq!(docs["odd"], "True for an odd input.");
+    }
+
+    #[cfg(feature = "native-project")]
+    #[test]
+    fn located_rec_member_comments_point_to_the_original_text() {
+        let docs = located_comments(REC_GROUP_DOCS);
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs["even"].text, "True for an even input.");
+        let odd = &docs["odd"];
+        assert_eq!(odd.text, "True for an odd input.");
+        let (start, end) = odd.source_span(0, 4).expect("mapped source span");
+        assert_eq!(&REC_GROUP_DOCS[start as usize..end as usize], "True");
+    }
 
     #[test]
     fn comments_belong_to_the_declaration_below() {

@@ -86,7 +86,7 @@ unit_block : Unit ->{} Result Never Unit
 let unit_block () = result { () }
 
 contextual_ident : Int -> Int
-let contextual_ident result = result + 1
+let contextual_ident = (+ 1)
 
 parenthesized_record_call : ({ field : Int } -> Int) -> Int
 let parenthesized_record_call result = (result) { field = 1 }

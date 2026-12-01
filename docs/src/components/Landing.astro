@@ -1,6 +1,7 @@
 ---
 import "../styles/custom.css";
 import "../styles/landing.css";
+import "../styles/hero.css";
 import "../styles/stations.css";
 import "../styles/hover.css";
 import Header from "./Header.astro";
@@ -102,13 +103,13 @@ const names: Record<Stop, string> = {
     <meta property="og:url" content={`${origin}${prefix}/`} />
     <meta property="og:site_name" content="Flick" />
     <meta property="og:locale" content={locale} />
-    <meta property="og:image" content={`${origin}${base}/social.png?v=3`} />
+    <meta property="og:image" content={`${origin}${base}/social.png?v=4`} />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Flick: functions that do what they say." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content={`${origin}${base}/social.png?v=3`} />
+    <meta name="twitter:image" content={`${origin}${base}/social.png?v=4`} />
     <meta name="twitter:image:alt" content="Flick: functions that do what they say." />
     <link rel="icon" type="image/x-icon" href={`${base}/favicon.ico`} sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
@@ -121,7 +122,6 @@ const names: Record<Stop, string> = {
     <header class="home-header"><Header locale={locale} /></header>
     <main id="main-content" data-pagefind-body>
       <section class="hero" aria-labelledby="hero-title">
-        <HeroMap />
         <div class="hero-copy">
           <h1 id="hero-title">{text("Functions that", "Функции делают")}<br />{text("do what they say.", "то, что говорят.")}</h1>
           <p class="hero-support">{text("A language for whole apps: browser, server and CLI. The signature says what a function needs and how it can fail, the compiler holds the body to it, and the code still reads like plain code.", "Один язык для всего приложения: браузера, сервера и командной строки. Сигнатура называет зависимости и возможные ошибки, компилятор проверяет соответствие ей, а код — обычные вызовы функций.")}</p>
@@ -131,7 +131,15 @@ const names: Record<Stop, string> = {
           </div>
           <p class="hero-limit"><a href={`${prefix}/start/why/#${ru ? "ограничения" : "where-the-promise-stops"}`}>{text("Alpha: foreign bindings are taken on trust", "Альфа: внешним привязкам компилятор верит на слово")} <Icon name="arrow" size={15} /></a></p>
         </div>
-        <div id="flick-hero" data-flick-ssr set:html={heroHtml}></div>
+        <div class="hero-demo">
+          <div id="flick-hero" data-flick-ssr set:html={heroHtml}></div>
+          <HeroMap />
+        </div>
+        <div class="hero-bridge" aria-hidden="true">
+          <svg viewBox="0 0 100 48" preserveAspectRatio="none" focusable="false">
+            <path d="M100 0V6Q100 24 96 24H4Q0 24 0 42V48" />
+          </svg>
+        </div>
       </section>
 
       <div class="route">

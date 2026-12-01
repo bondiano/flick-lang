@@ -1,7 +1,7 @@
 module Main exposing (main)
 
 add : Int -> Int -> Int
-let add a b = a + b
+let add = (+)
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -9,7 +9,7 @@ let main () =
   Platform.stdout_line <| show <| add_ten 5
   let total =
     [1, 2, 3, 4]
-    |> List.map (fun n -> n * 3)
-    |> List.filter (fun n -> n > 5)
+    |> List.map (* 3)
+    |> List.filter (> 5)
     |> List.sum
   Platform.stdout_line <| show total

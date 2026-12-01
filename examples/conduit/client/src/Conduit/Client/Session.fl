@@ -14,7 +14,7 @@ let token = Atom.on_server None (Atom.stored "jwtToken")
 
 /// The `Authorization` header of a token.
 credentials : Option String -> Credentials
-let credentials jwt = { authorization = Option.map (fun t -> "Token \{t}") jwt }
+let credentials jwt = { authorization = Option.map ("Token \{_}") jwt }
 
 /// A request with only the headers of `jwt`.
 asking : Option String -> HttpApi.Request Unit Unit Credentials Unit
@@ -29,7 +29,7 @@ call :
   HttpApi.Request p q h b ->
   HttpApi.Endpoint l (HttpApi.Request p q h b ->{r; e} s) ->{Async; HttpApi.ClientError | e}
   s
-let call request endpoint = HttpApi.call "/api" endpoint request
+let call = (HttpApi.call "/api" _2 _1)
 
 /// The user a token signs in, if it still does.
 user : Atom.Family (Option String) (Atom.Atom (Atom.Async (Option User) {HttpApi.ClientError}))

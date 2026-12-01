@@ -3,13 +3,18 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use reedline::{
-    EditCommand, EditMode, KeyCode, KeyModifiers, Prompt, PromptEditMode, PromptViMode,
-    ReedlineEvent, default_emacs_keybindings, default_vi_insert_keybindings,
-    default_vi_normal_keybindings,
+    EditCommand, EditMode, HistoryItem, KeyCode, KeyModifiers, Prompt, PromptEditMode,
+    PromptViMode, Reedline, ReedlineEvent, default_emacs_keybindings,
+    default_vi_insert_keybindings, default_vi_normal_keybindings,
 };
 
-use super::{FlickPrompt, build_edit_mode, configure_submit_bindings, read_paste_lines};
+use super::{
+    FlickPrompt, apply_dispatch_outcome, build_edit_mode, configure_submit_bindings,
+    read_paste_lines,
+};
+use crate::repl::DispatchOutcome;
 use crate::repl::config::EditModeKind;
+use crate::repl::history::ReplHistory;
 
 #[test]
 fn prompt_renders_emacs_vi_and_focused_module_markers() {
@@ -81,4 +86,26 @@ fn edit_mode_reports_emacs_and_vi_and_handles_paste_lines() {
         .expect("not cancelled");
     assert_eq!(pasted, "type T = A | B\nlet x = 1\n");
     assert!(stderr.is_empty());
+}
+
+#[test]
+fn explorer_source_prefills_an_editable_buffer_without_saving_it() {
+    let source = ":bc --all --debug let answer =\n  40 + 2";
+    let snap = Arc::new(Mutex::new((String::new(), 0)));
+    let mut editor = Reedline::create().with_history(Box::new(ReplHistory::in_memory(8)));
+    editor
+        .history_mut()
+        .save(HistoryItem::from_command_line(":bc"))
+        .expect("record the submitted command");
+
+    assert!(apply_dispatch_outcome(
+        &mut editor,
+        &snap,
+        DispatchOutcome::EditInput(source.to_owned()),
+    ));
+    assert_eq!(editor.current_buffer_contents(), source);
+    assert_eq!(editor.current_insertion_point(), source.len());
+    editor.run_edit_commands(&[EditCommand::InsertString(" + 1".to_owned())]);
+    assert_eq!(editor.current_buffer_contents(), format!("{source} + 1"));
+    assert_eq!(editor.history().count_all().expect("count history"), 1);
 }

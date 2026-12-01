@@ -138,7 +138,7 @@ fn an_atom_write_names_its_place() {
     let text = "module App.Counter exposing (..)\n\
          count : Atom.Writable Float\nlet count = Atom.make 0\n\
          reset : Action.Action Ui.ClickSnapshot\n\
-         let reset = Action.exhaust (fun _ -> task {\n  Atom.set count 0\n  Atom.update count (fun n -> n + 1)\n})\n";
+         let reset = Action.exhaust (fun _ -> task {\n  Atom.set count 0\n  Atom.update count (+ 1)\n})\n";
     let code = compile(text);
     // each write's `CallSite` is the record of its own place
     assert!(code.contains("place: \"App.Counter:6\""), "{code}");

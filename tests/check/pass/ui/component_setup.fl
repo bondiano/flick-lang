@@ -8,7 +8,7 @@ let counted start = Atom.local (start + 1)
 
 component counter (start : Float) =
   let count = counted start
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
   ui { button { on_click = bump; disabled = false } (text (show (Atom.value count))) }
 
 type alias Labelled = { label : String; start : Float }
@@ -40,7 +40,7 @@ component clock () =
         Effect.forever
           (task {
             Effect.sleep second
-            Atom.update seconds (fun n -> n + 1)
+            Atom.update seconds (+ 1)
           })
       })
   ui { text (show (Atom.value seconds)) }

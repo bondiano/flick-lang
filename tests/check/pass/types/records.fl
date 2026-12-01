@@ -19,7 +19,7 @@ origin : Point
 let origin = { y = 0; x = 0 }
 
 uses : User -> (String, String, { name : String })
-let uses user = (name user, name { name = "x"; extra = 1 }, project_name user)
+let uses = (name _1, name { name = "x"; extra = 1 }, project_name _1)
 
 pick : { first : a; second : a } -> a
 let pick { first; second = _ } = first

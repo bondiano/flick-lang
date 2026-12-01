@@ -388,7 +388,9 @@ inside : forall s. Handle s -> Float
 let inside handle = accept_union {arguments}
 "
                 );
-                let (_, diagnostics) = check(&source, &[]);
+                let (_, mut diagnostics) = check(&source, &[]);
+                // the callbacks whose captures are the subject: T097 would shorten them
+                diagnostics.retain(|d| d.code != codes::T097);
                 let case = format!("{union}, union_first={union_first}, close_d={close_d}");
                 // a pure callback over a handle uses nothing of it, whichever
                 // tail of the union takes it

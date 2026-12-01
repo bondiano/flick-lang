@@ -42,7 +42,7 @@ const width = (lines.length - 1) * PITCH;
   </div>
   <svg class="depot-map" style={`--width: ${width}`} viewBox={`-24 -24 ${width + 48} ${HEIGHT + 24}`} aria-hidden="true" focusable="false">
     {lines.map((_, k) => <path style={lineOf(k)} d={k === 0 ? `M0 -24V${HEIGHT}` : branch(k)} />)}
-    <rect class="map-station" x="-22" y="-22" width="44" height={(lines.length - 2) * GAP + 44} rx="22" />
+    {lines.map((_, k) => <circle class="depot-junction" style={lineOf(k)} cx="0" cy={(lines.length - 1 - k) * GAP} r="7" />)}
   </svg>
   <ul class="depot-cards">
     {lines.map(({ name, href, body }, k) => <li style={lineOf(k)}>

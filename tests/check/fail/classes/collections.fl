@@ -34,10 +34,10 @@ seq_traverse : Unit ->{} Seq Int
 let seq_traverse () = traverse (fun x -> x) (Seq.range 0 3)
 
 hash_set_functor : HashSet.HashSet EqHash.Canonical Int
-let hash_set_functor = map (fun n -> n + 1) (HashSet.from_list EqHash.canonical [1, 2])
+let hash_set_functor = map (+ 1) (HashSet.from_list EqHash.canonical [1, 2])
 
 hash_set_traverse : Unit ->{} HashSet.HashSet EqHash.Canonical Int
-let hash_set_traverse () = traverse (fun n -> n + 1) (HashSet.from_list EqHash.canonical [1, 2])
+let hash_set_traverse () = traverse (+ 1) (HashSet.from_list EqHash.canonical [1, 2])
 
 hash_map_indexed : Option (String, Int)
 let hash_map_indexed = at 0 (HashMap.empty : HashMap.HashMap EqHash.Canonical String Int)
@@ -54,7 +54,7 @@ let non_empty_chunk_monoid = empty
 custom_hash_map_monoid : Int
 let custom_hash_map_monoid =
   EqHash.with
-    (fun a b -> a == b)
+    (==)
     (fun n -> n)
     (fun w ->
       let m = HashMap.insert 1 2 (HashMap.with w)
@@ -65,7 +65,7 @@ let custom_hash_map_monoid =
 custom_hash_set_monoid : Int
 let custom_hash_set_monoid =
   EqHash.with
-    (fun a b -> a == b)
+    (==)
     (fun n -> n)
     (fun w ->
       let s = HashSet.insert 1 (HashSet.with w)

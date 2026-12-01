@@ -12,16 +12,16 @@ offset : Numeric a => a -> a
 let offset x = -x + 10
 
 half : Floating a => a -> a
-let half x = x * 0.5
+let half = (* 0.5)
 
 average : Floating a => List a -> a
 let average xs = List.sum xs / Numeric.from_int (List.length xs)
 
 max_of : Numeric a => a -> a -> a
-let max_of a b = if a > b then a else b
+let max_of = (if _1 > _2 then _1 else _2)
 
 before : Ord a => a -> a -> Bool
-let before a b = a < b
+let before = (<)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

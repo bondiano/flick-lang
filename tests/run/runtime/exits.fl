@@ -37,7 +37,7 @@ let main () =
   say (show (List.map ended made))
   say (show (List.map Exit.is_success made, List.map Exit.has_dies made))
   say (show (List.map Exit.find_error_option made))
-  say (show (List.map (fun e -> Exit.value (Exit.map (fun n -> n * 10) e)) made))
+  say (show (List.map (fun e -> Exit.value (Exit.map (* 10) e)) made))
   match Exit.find_defect (Exit.die "broken" : Exit {Boom} Float) with
   | Ok text -> say ("defect " ++ text)
   | Err _ -> say "no defect"
@@ -59,7 +59,7 @@ let main () =
   say (show awaited)
   let noted = Ref.make []
   note : String ->{} Unit
-  let note text = Ref.modify noted (fun xs -> ((), xs ++ [text]))
+  let note text = Ref.modify noted ((), _ ++ [text])
   let watched : Eff none {Boom} Float = task { 8 }
   let _ =
     try Effect.on_exit (fun e -> note ("exit " ++ ended e)) watched with

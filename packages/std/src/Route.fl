@@ -31,6 +31,8 @@ foreign pure parse from "flick:rt" "routeParse"
 /// whether its last segment may be missing.
 type Path
 
+/// Describes one route constructor, with its path segments, query fields, and
+/// optional trailing segment.
 path : c -> String -> List Segment -> Option (List Query) -> Bool -> Path
 foreign pure path from "flick:rt" "routePath"
 
@@ -53,6 +55,8 @@ foreign pure nested from "flick:rt" "routeNestedOf"
 /// A query parameter: its label, its schema, and whether it may be missing.
 type Query
 
+/// Describes a query parameter with its field label, value schema, and
+/// optionality.
 query : String -> Schema a -> Bool -> Query
 foreign pure query from "flick:rt" "routeQuery"
 

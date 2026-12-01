@@ -3,6 +3,8 @@ module Fln.Path exposing (..)
 
 import Fln.Lex
 
+/// Formats a finite float with a decimal point or exponent and appends the supplied suffix.
+/// Non-finite values produce an error.
 format_float_with : Float -> String -> Result String String
 let format_float_with x suf_str =
   if not (Float.is_finite x) then
@@ -12,6 +14,8 @@ let format_float_with x suf_str =
     let with_dot = if Fln.Lex.has_dot_or_exp base then base else base ++ ".0"
     Ok (with_dot ++ suf_str)
 
+/// Compares lists in order with the supplied equality predicate. Lists of different lengths compare
+/// unequal.
 eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
 let rec eq_list f xs ys =
   match (xs, ys) with
@@ -19,6 +23,8 @@ let rec eq_list f xs ys =
   | ([x, ...xt], [y, ...yt]) -> f x y && eq_list f xt yt
   | _ -> false
 
+/// Compares strings lexicographically by unsigned UTF-16 code unit. A prefix sorts before a longer
+/// string that starts with it.
 str_cmp : String -> String -> Ordering
 let str_cmp a b =
   let la = String.length a
@@ -34,11 +40,14 @@ let str_cmp a b =
       if ca == cb then go (i + 1) else if ca < cb then LT else GT
   go 0
 
+/// Sorts string-keyed pairs by UTF-16 lexicographic order, preserving their associated values.
 sort_pairs : List (String, a) -> List (String, a)
 let sort_pairs xs = List.sort_by (fun (lk, _) (rk, _) -> str_cmp lk rk) xs
 
 type PathStep = FieldStep String | IndexStep Int
 
+/// Reads a nonempty string of ASCII decimal digits as an Int. Returns `None` for empty input or any
+/// other character.
 parse_nonneg_int : String -> Option Int
 let parse_nonneg_int s =
   let n = String.length s
@@ -54,6 +63,7 @@ let parse_nonneg_int s =
         if ch >= 48 && ch <= 57 then go (i + 1) (acc * 10 + (ch - 48)) else None
     go 0 0
 
+/// Reads a constructor argument index written as an underscore followed by decimal digits.
 parse_arg_index : String -> Option Int
 let parse_arg_index seg =
   let n = String.length seg
@@ -62,6 +72,8 @@ let parse_arg_index seg =
   else
     None
 
+/// Decodes dotted fields and bracketed indices from a schema error path. Empty input and `(root)`
+/// produce no steps.
 parse_path_steps : String -> List PathStep
 let parse_path_steps path =
   if path == "" || path == "(root)" then

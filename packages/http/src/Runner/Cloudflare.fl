@@ -12,7 +12,9 @@ import Http.ServerResponse exposing (ServerResponse)
 /// The Worker's bindings: variables, secrets, KV namespaces and the like.
 /// The runner provides it to each request, so `main` may need it.
 service Env =
+  /// Reads a text variable or secret from the Worker’s bindings.
   var : String ->{} Option String
+  /// Reads a Worker binding as an opaque value for foreign code.
   binding : String ->{} Option Unknown
 
 /// The Worker's execution context.

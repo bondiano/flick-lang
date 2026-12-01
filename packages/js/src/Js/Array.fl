@@ -5,23 +5,32 @@ module Js.Array exposing (Array, make, from_list, to_list, push, get, set, lengt
 
 type Array a
 
+/// Allocates an empty mutable JavaScript array.
 make : Unit ->{} Array a
 foreign make from "flick:rt" "jsArrayMake"
 
+/// Copies a Flick list into a new mutable JavaScript array.
 from_list : List a ->{} Array a
 foreign from_list from "flick:rt" "jsArrayFromList"
 
+/// Copies the current elements into a Flick list.
 to_list : Array a ->{} List a
 foreign to_list from "flick:rt" "jsArrayFromList"
 
+/// Appends an element to the array in place.
 push : Array a -> a ->{} Unit
 foreign push from "flick:rt" "jsArrayPush"
 
+/// Reads the zero-based slot, returning `None` when the index is out of
+/// bounds.
 get : Int -> Array a ->{} Option a
 foreign get from "flick:rt" "listGet"
 
+/// Sets the given index in place. The current length appends a value. Other
+/// out-of-range indices leave the array unchanged.
 set : Int -> a -> Array a ->{} Unit
 foreign set from "flick:rt" "jsArraySet"
 
+/// Reads the current array length.
 length : Array a ->{} Int
 foreign length from "flick:rt" "listLength"

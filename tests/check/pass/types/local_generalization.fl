@@ -9,28 +9,28 @@ let pairs () =
 
 values : Unit ->{} (Int, String)
 let values () =
-  let get = fun r -> r.value
+  let get = .value
   (get { value = 1 }, get { value = "a" })
 
 both : Unit ->{} (Int, String)
 let both () =
-  let paren = (fun r -> r.value)
+  let paren = .value
   (paren { value = 1 }, paren { value = "a" })
 
 // the operand of an operator stays of one type, which the uses settle
 operators : Unit ->{} (Int, String, List String)
 let operators () =
-  let add x y = x + y
-  let join a b = a ++ b
-  let prefixed = fun mark lines -> List.map (fun line -> mark ++ line) lines
+  let add = (+)
+  let join = (++)
+  let prefixed = fun mark lines -> List.map (mark ++) lines
   (add 1 2, join "a" "b", prefixed "> " ["c"])
 
 // A known list operand selects the operation independently of its elements.
 list_operators : Unit ->{} (List Int, List String, Bool, Bool)
 let list_operators () =
-  let append_empty = (fun xs -> xs ++ [])
-  let is_empty = (fun xs -> xs == [])
-  let nonempty xs = xs != []
+  let append_empty = (++ [])
+  let is_empty = (== [])
+  let nonempty = (!= [])
   (
     append_empty [1],
     append_empty ["a"],

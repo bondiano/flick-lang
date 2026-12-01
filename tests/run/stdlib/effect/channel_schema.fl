@@ -16,7 +16,7 @@ let say line = Platform.stdout_line line
 
 issues : SchemaError -> String
 let issues (SchemaError found) =
-  "err " ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) found)
+  "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) found)
 
 points : Channel.Channel none none i (NonEmpty.NonEmpty Point) Unit ie id
 let points = Channel.from_list_chunked 2 [{ x = 1; y = 2 }, { x = 3; y = 4 }, { x = 5; y = 6 }]

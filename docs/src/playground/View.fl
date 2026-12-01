@@ -15,7 +15,7 @@ let result_pane model m =
   // a tab of the compiler's output asks for an emit, which edits alone no longer make
   let tab name label =
     choice label (m.tab == name) false (fun () ->
-      update model (fun m -> { ...m; tab = name })
+      update model ({ ..._; tab = name })
       // a lesson that did not run while the compiler's output was shown runs now
       if name == Js || name == Dts then notify "fp-compile" else rerun model
     )

@@ -1,6 +1,6 @@
 ---
 title: "GADT"
-source_hash: 9093488444fc885b
+source_hash: 6613905c6a131fbc
 ---
 
 В обобщённом алгебраическом типе данных каждый конструктор сам говорит, какой
@@ -336,13 +336,13 @@ let flexible_find pred on_missing xs =
     | None -> Err err
 
 as_option : Option Int
-let as_option = [1, 2, 3] |> flexible_find (fun n -> n > 10) ReturnNone
+let as_option = [1, 2, 3] |> flexible_find (> 10) ReturnNone
 
 with_default : Int
-let with_default = [1, 2, 3] |> flexible_find (fun n -> n > 10) (DefaultTo 0)
+let with_default = [1, 2, 3] |> flexible_find (> 10) (DefaultTo 0)
 
 as_result : Result String Int
-let as_result = [1, 2, 3] |> flexible_find (fun n -> n > 10) (FailWith "missing")
+let as_result = [1, 2, 3] |> flexible_find (> 10) (FailWith "missing")
 ```
 
 С `DefaultTo 0` функция сразу возвращает `Int`, с `ReturnNone` — `Option Int`, а
@@ -376,9 +376,9 @@ sum_batch : AnyNumList -> AnyNum
 let sum_batch batch =
   match batch with
   | AnyNumList IntTy xs ->
-    AnyNum IntTy (List.fold_left (fun acc x -> acc + x) 0 xs)
+    AnyNum IntTy (List.fold_left (+) 0 xs)
   | AnyNumList FloatTy xs ->
-    AnyNum FloatTy (List.fold_left (fun acc x -> acc + x) 0.0 xs)
+    AnyNum FloatTy (List.fold_left (+) 0.0 xs)
 
 format_num : AnyNum -> String
 let format_num num =
@@ -419,13 +419,13 @@ foreign on_raw from "./stream.mjs" "on"
   this
 
 on_pipe : (Stream Readable ->{} Unit) -> Stream Writable ->{} Unit
-let on_pipe handler stream = on_raw stream "pipe" handler
+let on_pipe = (on_raw _2 "pipe" _1)
 
 on_end : (Unit ->{} Unit) -> Stream Readable ->{} Unit
-let on_end handler stream = on_raw stream "end" handler
+let on_end = (on_raw _2 "end" _1)
 
 on_data : (Chunk ->{} Unit) -> Stream Readable ->{} Unit
-let on_data handler stream = on_raw stream "data" handler
+let on_data = (on_raw _2 "data" _1)
 ```
 
 Двухпараметрический GADT `Event mode callback` связывает каждое событие сразу и
@@ -470,7 +470,7 @@ let chunk_text chunk =
 
 connect : (String ->{} Unit) -> Stream Readable -> Stream Writable ->{} Unit
 let connect log reader writer =
-  writer |> on Pipe (fun src -> src |> on End (fun () -> log "ended"))
+  writer |> on Pipe (_ |> on End (fun () -> log "ended"))
   reader |> on Data (fun chunk -> log (chunk_text chunk))
   reader |> pipe_to writer
 ```

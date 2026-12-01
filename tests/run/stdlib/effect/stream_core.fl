@@ -43,7 +43,7 @@ let main () =
   say ("rechunk 0: " ++ show (chunked (Stream.rechunk 0 (Stream.from_list [1, 2]))))
   let to_lists = Channel.map NonEmpty.to_list (Stream.to_channel pairs)
   say ("to_channel: " ++ show (Channel.run_collect to_lists))
-  say ("run_fold: " ++ show (Stream.run_fold 0 (fun total n -> total + n) five))
+  say ("run_fold: " ++ show (Stream.run_fold 0 (+) five))
   let log = Ref.make []
   say ("run: " ++ Stream.run (recording log) pairs ++ " " ++ show (Ref.get log))
   say ("sink channel: " ++ show (ended (recording log) five))

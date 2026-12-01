@@ -34,8 +34,7 @@ let decode wire text =
   | Ok input ->
     match Codec.decode_result wire input with
     | Ok row -> "ok " ++ show row
-    | Err (SchemaError issues) ->
-      "error " ++ show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+    | Err (SchemaError issues) -> "error " ++ show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 encode : PureCodec Json Row -> Row -> String
 let encode wire row =

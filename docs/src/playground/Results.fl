@@ -85,10 +85,7 @@ component problems_pane (props : Problems) =
   ui {
     let only = Atom.value errors_only
     let shown =
-      if only then
-        List.filter (fun d -> d.severity == "error") props.diagnostics
-      else
-        props.diagnostics
+      if only then List.filter (_.severity == "error") props.diagnostics else props.diagnostics
     div { class_name = "fp-diagnostics" }
       Ui.with_host
         { ...Ui.host; class_name = Some "fp-filter" }

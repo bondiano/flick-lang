@@ -5,6 +5,15 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{Session, format_fix_report, render_diagnostics as render_repl_diagnostics};
 
 use super::engine::FixPreview;
+#[cfg(feature = "vm")]
+use super::vm_engine::VmReplEngine;
+
+#[cfg(feature = "vm")]
+impl VmReplEngine {
+    pub(super) fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
+        render_diagnostics(&self.session, diagnostics, self.print_options.color)
+    }
+}
 
 /// Renders REPL diagnostics against `session.sources()`, honoring `color` and
 /// collapsing repeated identical notes without truncation.

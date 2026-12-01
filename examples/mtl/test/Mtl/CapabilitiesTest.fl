@@ -21,7 +21,7 @@ let state_probe = do {
   put 7
   put 9
   nine <- get
-  old <- state (fun before -> (before, before + 2))
+  old <- state (_1, _1 + 2)
   final <- get
   pure [first, same, restored, seven, nine, old, final]
 }
@@ -29,12 +29,12 @@ let state_probe = do {
 reader_probe : MonadReader m Float => m (List Float)
 let reader_probe = do {
   before <- ask
-  inside <- local (fun n -> n + 10) ask
+  inside <- local (+ 10) ask
   after <- ask
-  projected <- reader (fun n -> n * 2)
-  mapped <- map (fun n -> n * 2) ask
+  projected <- reader (* 2)
+  mapped <- map (* 2) ask
   unchanged <- local (fun n -> n) ask
-  nested <- local (fun n -> n + 10) (local (fun n -> n * 2) ask)
+  nested <- local (+ 10) (local (* 2) ask)
   composed <- local (fun n -> (n + 10) * 2) ask
   pure [before, inside, after, projected, mapped, unchanged, nested, composed]
 }

@@ -14,18 +14,23 @@ type Tracer
 /// The role of a span, as OpenTelemetry names it.
 opaque unboxed type SpanKind = SpanKind String
 
+/// The span kind for work internal to one service.
 internal : SpanKind
 let internal = SpanKind "internal"
 
+/// The span kind for handling an inbound request.
 server : SpanKind
 let server = SpanKind "server"
 
+/// The span kind for making an outbound request.
 client : SpanKind
 let client = SpanKind "client"
 
+/// The span kind for sending a message for asynchronous handling.
 producer : SpanKind
 let producer = SpanKind "producer"
 
+/// The span kind for processing a received message.
 consumer : SpanKind
 let consumer = SpanKind "consumer"
 
@@ -78,12 +83,15 @@ foreign effect parent_span from "flick:Tracer" "flickParentSpan"
 external_span : { spanId : String; traceId : String; sampled : Bool } -> Span
 foreign pure external_span from "flick:Tracer" "flickExternalSpan"
 
+/// Reads the identifier of this span within its trace.
 span_id : Span -> String
 foreign pure span_id from "flick:Tracer" "flickSpanId"
 
+/// Reads the identifier shared by spans in this trace.
 trace_id : Span -> String
 foreign pure trace_id from "flick:Tracer" "flickTraceId"
 
+/// Reports whether the span's trace context is flagged as sampled.
 sampled : Span -> Bool
 foreign pure sampled from "flick:Tracer" "flickSampled"
 

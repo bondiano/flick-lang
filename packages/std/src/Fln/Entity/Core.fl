@@ -266,6 +266,8 @@ let find_entity target_id scene =
 empty_registry : Registry
 let empty_registry = Registry OrderedMap.empty
 
+/// Decodes and removes an inline `_version` field from a payload record. The original node is
+/// returned if no field is present.
 extract_inline_version : Fln.SpannedValue -> Result Fln.DecodeError (Option Int, Fln.SpannedValue)
 let extract_inline_version node =
   match node with
@@ -296,6 +298,8 @@ let extract_inline_version node =
           })
   | _ -> Ok (None, node)
 
+/// Prepends an entity or component path segment to a decode error while preserving its source span
+/// and message.
 prefix_decode_error : String -> Fln.DecodeError -> Fln.DecodeError
 let prefix_decode_error seg (Fln.DecodeError e) =
   let next_path = if e.path == "" || e.path == "(root)" then seg else seg ++ "." ++ e.path

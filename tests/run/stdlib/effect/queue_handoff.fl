@@ -14,7 +14,7 @@ let rec produce batched i n q =
   if i > n then
     ()
   else if batched then
-    let _ = Queue.offer_all (List.filter (fun k -> k <= n) [i, i + 1, i + 2]) q
+    let _ = Queue.offer_all (List.filter (<= n) [i, i + 1, i + 2]) q
     produce batched (i + 3) n q
   else
     let _ = Queue.offer i q

@@ -63,7 +63,7 @@ let leaving () =
   | Throw.throw m -> "aborted: " ++ m
 
 greeter : Greeter.Impl
-let greeter = { greet = fun name -> "hello, " ++ name }
+let greeter = { greet = ("hello, " ++) }
 
 render_impl : Render.Impl
 let render_impl = {

@@ -32,8 +32,8 @@ define answer { 40.0 + 2.0 }
 table Point { x : Float = 1.0; label : String = \"p\" }
 
 double : Float -> Float
-traced let double x =
-  x * 2.0
+traced let double =
+  (* 2.0)
 
 variants Color { Red; Green }
 

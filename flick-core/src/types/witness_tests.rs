@@ -4,7 +4,7 @@ use crate::iface::{Interface, Namespace, support, write};
 use crate::ir::tests::check_text;
 use crate::source::SourceMap;
 use crate::types::ForeignBackendSpec;
-use crate::types::{Form, Kind, ModuleRequirement, Type};
+use crate::types::{Form, Kind, ModuleRequirement, ShortFunctions, Thresholds, Type};
 use std::slice;
 
 #[test]
@@ -132,6 +132,16 @@ fn witness_meta_scopes_allow_closed_manifest_solutions_and_inner_inference() {
 }
 
 fn checked_interface(name: &str, text: &str, dependencies: &[Interface]) -> Interface {
+    checked_interface_with(name, text, dependencies, Thresholds::default())
+}
+
+/// [`checked_interface`] under the `[lint]` thresholds `thresholds`.
+fn checked_interface_with(
+    name: &str,
+    text: &str,
+    dependencies: &[Interface],
+    thresholds: Thresholds,
+) -> Interface {
     use crate::{resolve, syntax, types};
     let mut sources = SourceMap::default();
     let file = sources.add(format!("{name}.fl"), text);
@@ -156,7 +166,7 @@ fn checked_interface(name: &str, text: &str, dependencies: &[Interface]) -> Inte
             local: &|_| true,
             limits: types::Limits::default(),
             no_let_assert: false,
-            thresholds: types::Thresholds::default(),
+            thresholds,
             watched: types::Watched::none(),
             stages_by_class: false,
             foreign_backend: ForeignBackendSpec::default_js(),
@@ -329,7 +339,12 @@ fn unpack_cannot_capture_a_hidden_type_in_an_outer_record_row() {
 #[test]
 fn unpack_keeps_local_record_row_inference_polymorphic() {
     let source = "module Probe exposing (S, okay)\ntype module S =\n  type Token\n  value : Token\nokay : Module S -> Unit\nlet okay packed = unpack packed as K in\n  let get : forall a r. { field : a | r } -> a = fun x -> x.field\n  let _token = get { field = K.value; extra = 1 }\n  let _number = get { field = 1 }\n  ()\n";
-    checked_interface("Probe", source, &[]);
+    // the `fun` whose record row is inferred is the subject: T097 would shorten it
+    let thresholds = Thresholds {
+        short_functions: ShortFunctions::Off,
+        ..Thresholds::default()
+    };
+    checked_interface_with("Probe", source, &[], thresholds);
 }
 
 #[test]

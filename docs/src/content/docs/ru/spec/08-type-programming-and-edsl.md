@@ -120,7 +120,7 @@ let save_button props = ui {
 ```flick
 component counter (start : Float) =
   let count = Atom.local start
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
   ui {
     let n = Atom.value count
     button { on_click = bump; disabled = false } (text (show n))

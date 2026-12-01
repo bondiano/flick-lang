@@ -62,7 +62,7 @@ let describe result =
   | Arbitrary.ReplayMismatch reason -> "replay mismatch " ++ reason
 
 below_five : Float ->{} Bool
-let below_five n = n < 5
+let below_five = (< 5)
 
 small : Float ->{; TooBig} Bool
 let small n = if n > 3 then Fail.fail (TooBig n) else true
@@ -72,7 +72,7 @@ let run () =
   let all_digits = Arbitrary.sample (seeded 20) digits
   Platform.stdout_line
     ("digits in range: "
-      ++ show (List.all (fun n -> n >= 0 && n <= 9) all_digits)
+      ++ show (List.all (_1 >= 0 && _1 <= 9) all_digits)
       ++ ", count "
       ++ show (List.length all_digits))
   Platform.stdout_line ("constant: " ++ show (Arbitrary.sample (seeded 2) (Arbitrary.constant "x")))
@@ -80,7 +80,7 @@ let run () =
   let lists = Arbitrary.sample (seeded 10) (Arbitrary.list bounds digits)
   Platform.stdout_line
     ("list lengths in bounds: "
-      ++ show (List.all (fun xs -> List.length xs >= 1 && List.length xs <= 3) lists))
+      ++ show (List.all (List.length _1 >= 1 && List.length _1 <= 3) lists))
   let evens =
     Arbitrary.sample (seeded 10) (Arbitrary.filter (fun n -> n == 2 * Float.floor (n / 2)) digits)
   Platform.stdout_line
@@ -89,7 +89,7 @@ let run () =
     Arbitrary.sample
       (seeded 10)
       (Arbitrary.filter_map (fun n -> if n > 4 then Ok (n * 10) else Err n) digits)
-  Platform.stdout_line ("filter_map: " ++ show (List.all (fun n -> n >= 50) tens))
+  Platform.stdout_line ("filter_map: " ++ show (List.all (>= 50) tens))
   let pairs =
     Arbitrary.sample
       (seeded 5)
@@ -152,7 +152,7 @@ let run () =
       ++ show
         (List.length
           (Arbitrary.sample (seeded 3) (Arbitrary.from_schema_with shrinking Schema.number))))
-  let passed = Arbitrary.check checking (fun n -> n < 10) digits
+  let passed = Arbitrary.check checking (< 10) digits
   Platform.stdout_line
     ("check: " ++ describe passed ++ ", report " ++ show (Arbitrary.format_check_failure passed))
   let falsified = Arbitrary.check checking below_five digits
@@ -226,7 +226,7 @@ let report result =
 /// Reports of falsified checks, with their values.
 reports : Unit ->{Host.Console} Unit
 let reports () =
-  report (Arbitrary.check checking (fun p -> p.x < 5) (Arbitrary.from_schema Point.schema))
+  report (Arbitrary.check checking (_.x < 5) (Arbitrary.from_schema Point.schema))
   report
     (Arbitrary.check
       checking

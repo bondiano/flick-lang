@@ -26,14 +26,14 @@ let outcome t =
 /// A task that counts its runs in `runs` and gives the count.
 counting : Ref Float -> Eff none none Float
 let counting runs = task {
-  Ref.update runs (fun n -> n + 1)
+  Ref.update runs (+ 1)
   Ref.get runs
 }
 
 /// Fails with `Boom n` for the first `failures` runs.
 flaky : Ref Float -> Float -> Eff none {Boom} Float
 let flaky runs failures = task {
-  Ref.update runs (fun n -> n + 1)
+  Ref.update runs (+ 1)
   let n = Ref.get runs
   if n <= failures then Fail.fail (Boom n) else n
 }
@@ -68,8 +68,7 @@ let single () =
   Effect.yield_now_with 1
   let pair = Effect.zip (task { "b" }) (task { "a" })
   Platform.stdout_line ("zip: " ++ show pair)
-  Platform.stdout_line
-    ("zip_with: " ++ show (task { 2 } |> Effect.zip_with (task { 3 }) (fun a b -> a * b)))
+  Platform.stdout_line ("zip_with: " ++ show (task { 2 } |> Effect.zip_with (task { 3 }) (*)))
   Platform.stdout_line ("delay: " ++ show (Effect.delay ms1 (task { "late" })))
   let (took, value) =
     Effect.timed
@@ -129,8 +128,7 @@ let single () =
 collections : Unit ->{Host.Console} Unit
 let collections () =
   let xs = [1, 2, 3, 4]
-  Platform.stdout_line
-    ("for_each: " ++ show (Effect.for_each (Effect.Bounded 2) (fun n -> n * 2) xs))
+  Platform.stdout_line ("for_each: " ++ show (Effect.for_each (Effect.Bounded 2) (* 2) xs))
   Platform.stdout_line ("all: " ++ show (Effect.all Effect.Unbounded [task { 1 }, task { 2 }]))
   let (passes, fails) = Effect.partition Effect.Sequential even xs
   Platform.stdout_line
@@ -160,14 +158,13 @@ let collections () =
     ("validate: "
       ++ try show (Effect.validate Effect.Sequential even [2, 4]) with
       | Effect.ValidationError _ -> "invalid")
-  Platform.stdout_line ("filter: " ++ show (Effect.filter Effect.Sequential (fun n -> n > 2) xs))
+  Platform.stdout_line ("filter: " ++ show (Effect.filter Effect.Sequential (> 2) xs))
   Platform.stdout_line ("filter_map: " ++ show (Effect.filter_map parity xs))
   Platform.stdout_line
     ("filter_map_effect: "
       ++ show (Effect.filter_map_effect Effect.Sequential (fun n -> parity n) xs))
   Platform.stdout_line
-    ("find_first: "
-      ++ show (Effect.find_first (fun n -> n > 1) xs, Effect.find_first (fun n -> n > 9) xs))
+    ("find_first: " ++ show (Effect.find_first (> 1) xs, Effect.find_first (> 9) xs))
   Platform.stdout_line
     ("find_first_filter: " ++ show (Effect.find_first_filter (fun n -> parity n) xs))
   let attempts : List (Eff none {Boom} String) = [
@@ -176,17 +173,16 @@ let collections () =
   ]
   Platform.stdout_line ("first_success_of: " ++ outcome (task { Effect.first_success_of attempts }))
   Platform.stdout_line ("head: " ++ head_of (task { [7, 8] }) ++ " " ++ head_of (task { [] }))
-  Platform.stdout_line ("reduce: " ++ show (Effect.reduce 0 (fun acc n -> acc + n) xs))
+  Platform.stdout_line ("reduce: " ++ show (Effect.reduce 0 (+) xs))
   Platform.stdout_line
-    ("filter_or_else: "
-      ++ show (task { 3 } |> Effect.filter_or_else (fun n -> n > 5) (fun n -> n * 100)))
+    ("filter_or_else: " ++ show (task { 3 } |> Effect.filter_or_else (> 5) (* 100)))
   Platform.stdout_line
     ("filter_map_or_else: "
       ++ show
         (task { 3 } |> Effect.filter_map_or_else parity (fun s -> Int.to_float (String.length s))))
   Platform.stdout_line
     ("filter_or_fail: "
-      ++ checked (task { Effect.filter_or_fail (fun n -> n > 5) (fun n -> Odd n) (task { 3 }) }))
+      ++ checked (task { Effect.filter_or_fail (> 5) (fun n -> Odd n) (task { 3 }) }))
   Platform.stdout_line
     ("filter_map_or_fail: "
       ++ checked (task { Effect.filter_map_or_fail parity (fun _ -> Odd 0) (task { 4 }) }))
@@ -195,8 +191,8 @@ resources : Unit ->{Host.Console, Async} Unit
 let resources () =
   let log = Ref.make []
   let used =
-    Resource.bracket (task { "file" }) (fun r -> r ++ " used") (fun r ->
-      Ref.update log (fun xs -> xs ++ ["released " ++ r])
+    Resource.bracket (task { "file" }) (++ " used") (fun r ->
+      Ref.update log (++ ["released " ++ r])
     )
   Platform.stdout_line ("bracket: " ++ used ++ ", " ++ show (Ref.get log))
   let acquired = Ref.make 0

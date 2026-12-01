@@ -113,7 +113,7 @@ let escape_call () = scope {
 
 escape_partial : Unit ->{} (Unit ->{} Unit)
 let escape_partial () = scope {
-  with_rank2 (fun f -> f 1)
+  with_rank2 (_ 1)
 }
 
 // A value bound on a cell still admits no use for curried closures
@@ -384,7 +384,7 @@ let swap_class_ref r = r
 //~ FLICK-G003 @89:22-89:33
 //~ FLICK-G003 @100:37-100:48
 //~ FLICK-G002 @111:34-111:40 this uses region `s`, which the type of this function does not keep live
-//~ FLICK-G002 @116:3-116:28 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
+//~ FLICK-G002 @116:3-116:19 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
 //~ FLICK-G002 @121:54-121:66 this uses `s`, which the expected type `Int -> Unit ->{} Unit` does not keep live
 //~ FLICK-G003 @127:34-127:45
 //~ FLICK-G003 @132:32-132:43

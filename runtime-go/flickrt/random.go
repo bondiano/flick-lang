@@ -13,6 +13,16 @@ type Random interface {
 
 const randomKey = "$random"
 
+var _ = registerHost("Host.Random", makeHostRandom)
+
+func makeHostRandom() *Record {
+	return record(Rec(
+		"next", Fn(func(_ *Fiber, _ Value) Value {
+			return Eff(func(fb *Fiber) Value { return RandomNext(fb) })
+		}),
+	))
+}
+
 // liveRandom is the default: math/rand.
 type liveRandom struct{}
 

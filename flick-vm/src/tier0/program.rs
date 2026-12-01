@@ -14,7 +14,7 @@ use flick_core::ir::memory::{
     Intrinsic, Local, Name, Operation, Program,
 };
 
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::HostBridge;
 use super::{
     ArenaHandle, ArenaView, CellHandle, Data, Error, ExitData, Heap, HostMode, HostServices,
@@ -22,7 +22,7 @@ use super::{
     OwnerHandle, SeqData, Value, VarHandle, patterns, peek, tagged_boundary, take,
 };
 use crate::stdlib::cli::{CliRunState, CliStep};
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use crate::stdlib::runtime::coop::HOST_CTX_KEY;
 use crate::stdlib::runtime::coop::MEMO_REF_KEY;
 use crate::stdlib::{
@@ -240,7 +240,7 @@ enum Destination {
         target: LayerBuildTarget,
     },
     #[cfg_attr(
-        not(all(feature = "native-host", not(target_arch = "wasm32"))),
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     RaiseFromCatch,
@@ -249,7 +249,7 @@ enum Destination {
         binding: Local,
     },
     #[cfg_attr(
-        not(all(feature = "native-host", not(target_arch = "wasm32"))),
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     HostSyncCallback {
@@ -257,14 +257,14 @@ enum Destination {
         remaining_args: VecDeque<Value>,
     },
     #[cfg_attr(
-        not(all(feature = "native-host", not(target_arch = "wasm32"))),
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     HostApplyChain {
         remaining_args: VecDeque<Value>,
     },
     #[cfg_attr(
-        not(all(feature = "native-host", not(target_arch = "wasm32"))),
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     ForeignLayerBuildFinish {
@@ -515,7 +515,7 @@ struct Machine<'p, 'h> {
     root_defects: Vec<CauseToken>,
     runtime_fibers_started: u64,
     host_mode: HostMode,
-    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
     bridge: Option<&'h mut HostBridge>,
     host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
     console_sink: Option<&'h mut (dyn ConsoleSink + 'static)>,
@@ -529,17 +529,17 @@ struct Machine<'p, 'h> {
 
 include!("program/async_state.rs");
 include!("program/tracing.rs");
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign.rs");
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign_calls.rs");
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign_cb.rs");
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign_poll.rs");
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 include!("program/foreign_layers.rs");
-#[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+#[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
 include!("program/foreign_stub.rs");
 include!("program/block_loc.rs");
 include!("program/stepper.rs");

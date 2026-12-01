@@ -12,7 +12,7 @@ net : Float -> Float
 let net price = helper price 0.8
 
 helper : Float -> Float -> Float
-let helper p rate = p * rate
+let helper = (*)
 
 // private values that only use each other are still unused
 gross : Float -> Float

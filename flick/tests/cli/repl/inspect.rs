@@ -4,7 +4,7 @@ use super::{run_repl_piped, run_repl_piped_args, stderr, stdout};
 fn repl_type_and_kind_commands_never_evaluate() {
     let script = "\
 :t List.map
-:t fun x -> eq x x
+:t (eq _1 _1)
 :t Platform.stdout_line
 :t (+)
 :t (+ 1)
@@ -12,7 +12,7 @@ fn repl_type_and_kind_commands_never_evaluate() {
 effect Ping =
   ping : Unit ->{} Int
 
-:handle fun body -> try body () with | Ping.ping () -> await (task { Platform.stdout_line \"SHOULD_NOT_RUN\"; 7 })
+:handle (try _ () with | Ping.ping () -> await (task { Platform.stdout_line \"SHOULD_NOT_RUN\"; 7 }))
 :t Ping.ping ()
 :k Option
 :k Eff
@@ -47,7 +47,7 @@ type CapBox (c : CaptureRow) a = CapBox a
     );
     assert!(
         out_text.contains("Eq a => a -> Bool"),
-        "missing :t fun x -> eq x x:\n{out_text}"
+        "missing :t (eq _1 _1):\n{out_text}"
     );
     assert!(
         out_text.contains("String ->{Console} Unit"),
@@ -152,4 +152,52 @@ let my_value = 99
         err_text.contains("FLICK-T001") && err_text.contains("my_value"),
         "expected did-you-mean suggestion `my_value` in stderr:\n{err_text}"
     );
+}
+
+#[test]
+fn repl_ls_and_doc_follow_session_shadowing_and_module_aliases() {
+    let out = run_repl_piped(
+        "\
+import List as L
+:paste
+/// Adds one.
+catalog_inc : Int -> Int
+let catalog_inc n = n + 1
+:end
+:doc catalog_inc
+:paste
+/// Prefixes the supplied text.
+catalog_inc : String -> String
+let catalog_inc text = \"new\" ++ text
+:end
+:doc catalog_inc
+:ls catalog_
+:ls L.map
+:doc L.map
+:quit
+",
+    );
+    let output = stdout(&out);
+    assert!(out.status.success(), "{output}\n{}", stderr(&out));
+    assert!(
+        output.contains("catalog_inc : Int -> Int\n\nAdds one."),
+        "{output}"
+    );
+    assert!(
+        output.contains("catalog_inc : String -> String\n\nPrefixes the supplied text."),
+        "{output}"
+    );
+    assert!(
+        output.contains("catalog_inc : String -> String  [session <repl:3>]"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("catalog_inc : Int -> Int  [session"),
+        "{output}"
+    );
+    assert!(
+        output.contains("  map : (a -> b)^c -> List a -> List b"),
+        "{output}"
+    );
+    assert!(output.contains("Applies a pure function"), "{output}");
 }

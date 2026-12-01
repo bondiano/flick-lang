@@ -99,15 +99,18 @@ func selectTests(suites []Suite, o testOptions) (selected []named, skipped []tes
 		onlyMarked = onlyMarked || t.only && !t.skip
 	}
 	if o.forbidOnly && len(marked) > 0 {
+		outMu.Lock()
+		out := outWriter()
 		are := "s are"
 		if len(marked) == 1 {
 			are = " is"
 		}
-		fmt.Fprintf(stdout, "--forbid-only: %d test%s marked only\n", len(marked), are)
+		fmt.Fprintf(out, "--forbid-only: %d test%s marked only\n", len(marked), are)
 		for _, t := range marked {
-			fmt.Fprintf(stdout, "  %s\n", t.name)
+			fmt.Fprintf(out, "  %s\n", t.name)
 		}
-		stdout.Flush()
+		out.Flush()
+		outMu.Unlock()
 		os.Exit(1)
 	}
 	for _, t := range all {
@@ -120,10 +123,13 @@ func selectTests(suites []Suite, o testOptions) (selected []named, skipped []tes
 		}
 	}
 	if o.list {
+		outMu.Lock()
+		out := outWriter()
 		for _, t := range selected {
-			fmt.Fprintln(stdout, t.name)
+			fmt.Fprintln(out, t.name)
 		}
-		stdout.Flush()
+		out.Flush()
+		outMu.Unlock()
 		os.Exit(0)
 	}
 	return selected, skipped

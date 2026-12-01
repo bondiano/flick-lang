@@ -30,13 +30,13 @@ main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   line ("concat", (Stream.run_collect (nums |> Stream.concat tens)))
   line ("prepend", (Stream.run_collect (Stream.prepend [0] nums)))
-  line ("flat_map", (Stream.run_collect (Stream.flat_map (fun n -> Stream.make [n, n]) nums)))
+  line ("flat_map", (Stream.run_collect (Stream.flat_map (Stream.make [_1, _1]) nums)))
   line (
     "flat_map_par",
     (sorted
       (Stream.flat_map_par
         { concurrency = Some 2; bufferSize = None }
-        (fun n -> Stream.make [n, n * 10])
+        (Stream.make [_1, _1 * 10])
         nums)),
   )
   line (
@@ -128,11 +128,10 @@ let main () =
   pairs ("cross", (Stream.run_collect (Stream.cross (Stream.make [1, 2]) (Stream.make [5, 6]))))
   line (
     "cross_with",
-    (Stream.run_collect
-      (Stream.cross_with (Stream.make [1, 2]) (fun a b -> a * b) (Stream.make [5, 6]))),
+    (Stream.run_collect (Stream.cross_with (Stream.make [1, 2]) (*) (Stream.make [5, 6]))),
   )
   pairs ("zip", (Stream.run_collect (Stream.zip tens nums)))
-  line ("zip_with", (Stream.run_collect (Stream.zip_with tens (fun a b -> a + b) nums)))
+  line ("zip_with", (Stream.run_collect (Stream.zip_with tens (+) nums)))
   let zipped =
     Stream.zip_with_chunks
       tens
@@ -160,8 +159,7 @@ let main () =
   )
   line (
     "zip_latest_with",
-    (Stream.run_collect
-      (Stream.zip_latest_with (Stream.succeed 9) (fun a b -> a + b) (Stream.succeed 1))),
+    (Stream.run_collect (Stream.zip_latest_with (Stream.succeed 9) (+) (Stream.succeed 1))),
   )
   let latest = Stream.run_collect (Stream.zip_latest_all [Stream.succeed 1, Stream.succeed 2])
   Platform.stdout_line ("zip_latest_all: " ++ show latest)
@@ -177,7 +175,7 @@ let main () =
   let all_read = Latch.make false
   let interrupted =
     Stream.interrupt_when (task { Latch.await_ all_read }) (Stream.concat Stream.never nums)
-  let read_all = Stream.tap (fun n -> if n == 3 then Latch.open all_read else false) interrupted
+  let read_all = Stream.tap (if _ == 3 then Latch.open all_read else false) interrupted
   line ("interrupt_when", (Stream.run_collect read_all))
   let ticked = Latch.make false
   let ticking =
@@ -190,15 +188,15 @@ let main () =
     Stream.run_collect
       (Stream.flat_map_par
         { concurrency = None; bufferSize = None }
-        (fun (k, g) -> Stream.map (fun v -> (k, v)) (Stream.collect g))
-        (Stream.group_by_key (fun n -> n % 2) (Stream.range 1 5)))
+        (fun (k, g) -> Stream.map (k, _) (Stream.collect g))
+        (Stream.group_by_key (% 2) (Stream.range 1 5)))
   Platform.stdout_line ("group_by_key: " ++ show (List.sort groups))
-  let keyed = Stream.group_by (fun n -> (n > 2, n * 10)) (Stream.range 1 4)
+  let keyed = Stream.group_by (_1 > 2, _1 * 10) (Stream.range 1 4)
   let grouped =
     Stream.run_collect
       (Stream.flat_map_par
         { concurrency = None; bufferSize = None }
-        (fun (k, g) -> Stream.map (fun v -> (k, v)) (Stream.collect g))
+        (fun (k, g) -> Stream.map (k, _) (Stream.collect g))
         keyed)
   Platform.stdout_line ("group_by: " ++ show (List.sort grouped))
   let split = { capacity = Some 8; strategy = None; replay = Some 3 }
@@ -220,19 +218,19 @@ let main () =
   line ("share", [reused])
   let halves = scope {
     let (passed, refused) =
-      Stream.partition (fun n -> if n % 2 == 0 then Ok n else Err n) (Stream.range 1 6)
+      Stream.partition (if _1 % 2 == 0 then Ok _1 else Err _1) (Stream.range 1 6)
     (Stream.run_collect passed, Stream.run_collect refused)
   }
   Platform.stdout_line ("partition: " ++ show halves)
   let checked = scope {
     let (passed, refused) =
-      Stream.partition_effect (fun n -> if n > 2 then Ok n else Err n) (Stream.range 1 4)
+      Stream.partition_effect (if _1 > 2 then Ok _1 else Err _1) (Stream.range 1 4)
     (Stream.run_collect passed, Stream.run_collect refused)
   }
   Platform.stdout_line ("partition_effect: " ++ show checked)
   let queues = scope {
     let (passed, refused) =
-      Stream.partition_queue (fun n -> if n < 3 then Ok n else Err n) (Stream.range 1 4)
+      Stream.partition_queue (if _1 < 3 then Ok _1 else Err _1) (Stream.range 1 4)
     (Queue.collect passed, Queue.collect refused)
   }
   Platform.stdout_line ("partition_queue: " ++ show queues)

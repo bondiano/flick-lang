@@ -21,6 +21,6 @@ let broadcast source = scope {
 leaked : PubSub.PubSub Int ->{} Stream.Stream none none Int
 let leaked hub = scope {
   let sub = PubSub.subscribe hub
-  Stream.map_effect (fun n -> PubSub.take sub + n) (Stream.range 1 2)
-  //~ FLICK-G001 @24:3-24:70 holds region `s`
+  Stream.map_effect (PubSub.take sub +) (Stream.range 1 2)
+  //~ FLICK-G001 @24:3-24:59 holds region `s`
 }

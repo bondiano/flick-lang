@@ -54,7 +54,7 @@ let lambdas id =
   let built = builder (fun x -> task { Users.get x }) id
   let direct = apply_runtime (fun x -> Users.get x) id
   // a pure callback is lifted where a runtime one is expected
-  let lifted = apply_runtime (fun x -> { id = x; name = pure }) id
+  let lifted = apply_runtime ({ id = _; name = pure }) id
   let awaited = await built
   direct.name ++ lifted.name ++ awaited.name
 

@@ -25,8 +25,10 @@ impl Machine<'_, '_> {
         };
         if let Err(error) = self.cleanup() {
             let _ = outcome.release(self.heap);
+            self.restore_heap_limit();
             return ProgramOutcome::Fault(error);
         }
+        self.restore_heap_limit();
         outcome
     }
 

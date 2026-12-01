@@ -48,7 +48,7 @@ let with_store value body =
   | Store.get () -> value
 
 both_ways : (forall a. Unit ->{Store a} a) ->{} (Int, Bool)
-let both_ways work = (with_store 3 work, with_store true work)
+let both_ways = (with_store 3 _1, with_store true _1)
 
 ints_only : Unit ->{Store Int} Int
 let ints_only () = Store.get ()

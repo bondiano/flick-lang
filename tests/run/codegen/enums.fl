@@ -32,7 +32,7 @@ let main () =
   Platform.stdout_line (show (List.map name [Delete, Get, Post]))
   Platform.stdout_line (show [Get, Post, Delete])
   Platform.stdout_line
-    (show (List.map (fun m -> m == Post) [Get, Post], compare Post Delete, compare Delete Get))
+    (show (List.map (== Post) [Get, Post], compare Post Delete, compare Delete Get))
   Platform.stdout_line (show (List.map (compare Low) [Lowest, High, Low]))
   Platform.stdout_line (show (hash Get == hash Get, hash Get == hash Post))
   Platform.stdout_line (show (Method.value Delete, Priority.value Lowest))

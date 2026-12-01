@@ -73,7 +73,7 @@ let option_laws = [
   Test.property "interchange (Option)" (Gen.pair option_functions ints) (fun (fs, x) ->
     Test.equal
       (map2 (fun f value -> f value) fs (pure x))
-      (map2 (fun f value -> f value) (pure (fun f -> f x)) fs)
+      (map2 (fun f value -> f value) (pure (_ x)) fs)
   ),
   Test.property "map coherence (Option)" (Gen.pair functions options) (fun (f, value) ->
     Test.equal (map f value) (map2 (fun f x -> f x) (pure f) value)
@@ -105,7 +105,7 @@ let list_laws = [
   Test.property "interchange (List)" (Gen.pair list_functions ints) (fun (fs, x) ->
     Test.equal
       (map2 (fun f value -> f value) fs (pure x))
-      (map2 (fun f value -> f value) (pure (fun f -> f x)) fs)
+      (map2 (fun f value -> f value) (pure (_ x)) fs)
   ),
   Test.property "map coherence (List)" (Gen.pair functions lists) (fun (f, values) ->
     Test.equal (map f values) (map2 (fun f x -> f x) (pure f) values)
@@ -137,7 +137,7 @@ let result_laws = [
   Test.property "interchange (Result)" (Gen.pair result_functions ints) (fun (fs, x) ->
     Test.equal
       (map2 (fun f value -> f value) fs (pure x))
-      (map2 (fun f value -> f value) (pure (fun f -> f x)) fs)
+      (map2 (fun f value -> f value) (pure (_ x)) fs)
   ),
   Test.property "map coherence (Result)" (Gen.pair functions results) (fun (f, value) ->
     Test.equal (map f value) (map2 (fun f x -> f x) (pure f) value)
@@ -175,7 +175,7 @@ let seq_laws = [
     let functions = Seq.of_list fs
     Test.equal
       (Seq.to_list (map2 (fun f value -> f value) functions (pure x)))
-      (Seq.to_list (map2 (fun f value -> f value) (pure (fun f -> f x)) functions))
+      (Seq.to_list (map2 (fun f value -> f value) (pure (_ x)) functions))
   ),
   Test.property "map coherence (Seq)" (Gen.pair functions lists) (fun (f, values) ->
     let sequence = Seq.of_list values
@@ -214,7 +214,7 @@ let validation_laws = [
   Test.property "interchange (Validation)" (Gen.pair validation_functions ints) (fun (fs, x) ->
     Test.equal
       (Validation.to_result (map2 (fun f value -> f value) fs (pure x)))
-      (Validation.to_result (map2 (fun f value -> f value) (pure (fun f -> f x)) fs))
+      (Validation.to_result (map2 (fun f value -> f value) (pure (_ x)) fs))
   ),
   Test.property "map coherence (Validation)" (Gen.pair functions validations) (fun (f, value) ->
     Test.equal

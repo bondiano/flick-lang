@@ -141,7 +141,7 @@ fn open_literal_engine(
 fn run_five_phrase_conformance(engine: &mut dyn ReplEngine) -> (Vec<String>, Vec<String>) {
     let phrases = [
         "let x = 10",
-        "add_x : Int -> Int\nlet add_x y = x + y",
+        "add_x : Int -> Int\nlet add_x = (x +)",
         "let x = 100",
         "add_x x",
         "type error Boom = Boom String",

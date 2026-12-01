@@ -1,16 +1,21 @@
-use crate::diagnostics::codes;
+use crate::diagnostics::{Code, codes};
 use crate::types::lint_tests::fixed;
-use crate::types::lint_tests::{HEAD, assert_fix, check};
+use crate::types::lint_tests::{HEAD, assert_fix, assert_fix_allowing, check};
 
 const CMP: &str = "f : Float -> Float -> Bool\n";
 const FLAG: &str = "f : Bool -> String\n";
 
+/// T097 left on a function whose fixed body is the subject: T097 would
+/// rewrite it again.
+const KEPT_FUNCTION: &[Code] = &[codes::T097];
+
 #[test]
 fn an_if_of_true_and_false_is_its_condition() {
-    assert_fix(
+    assert_fix_allowing(
         &format!("{CMP}let f a b = if a == b then true else false\n"),
         "FLICK-T040",
         &format!("{CMP}let f a b = a == b\n"),
+        KEPT_FUNCTION,
     );
     assert_fix(
         &format!("{CMP}let f a b = if a < b then false else true\n"),
@@ -18,14 +23,14 @@ fn an_if_of_true_and_false_is_its_condition() {
         &format!("{CMP}let f a b = not (a < b)\n"),
     );
     assert_fix(
-        "is_ok : Int -> Bool\nlet is_ok n = n > 0\nf : Int -> Bool\nlet f n = if is_ok n then true else false\n",
+        "is_ok : Int -> Bool\nlet is_ok = (> 0)\nf : Int -> Bool\nlet f n = if is_ok n then true else false\n",
         "FLICK-T040",
-        "is_ok : Int -> Bool\nlet is_ok n = n > 0\nf : Int -> Bool\nlet f n = is_ok n\n",
+        "is_ok : Int -> Bool\nlet is_ok = (> 0)\nf : Int -> Bool\nlet f n = is_ok n\n",
     );
     assert_fix(
-        "is_ok : Int -> Bool\nlet is_ok n = n > 0\nf : Int -> Bool\nlet f n = if is_ok n then false else true\n",
+        "is_ok : Int -> Bool\nlet is_ok = (> 0)\nf : Int -> Bool\nlet f n = if is_ok n then false else true\n",
         "FLICK-T040",
-        "is_ok : Int -> Bool\nlet is_ok n = n > 0\nf : Int -> Bool\nlet f n = not (is_ok n)\n",
+        "is_ok : Int -> Bool\nlet is_ok = (> 0)\nf : Int -> Bool\nlet f n = not (is_ok n)\n",
     );
     assert_fix(
         "f : Bool -> Bool\nlet f flag = if (not flag) then true else false\n",
@@ -62,10 +67,11 @@ fn an_if_alone_in_an_else_joins_the_chain() {
 
 #[test]
 fn a_literal_moves_to_the_right_of_a_comparison() {
-    assert_fix(
+    assert_fix_allowing(
         "f : Float -> Bool\nlet f n = 10 >= n\n",
         "FLICK-T043",
         "f : Float -> Bool\nlet f n = n <= 10\n",
+        KEPT_FUNCTION,
     );
     let both = format!("{HEAD}f : Bool\nlet f = 1 == 2\n");
     assert_eq!(fixed(&both, "FLICK-T043"), None);
@@ -91,8 +97,8 @@ fn a_known_condition_keeps_its_branch_only_on_request() {
             "f : { a : Int } -> { a : Int }\nlet f r = { ...r; a = 1 }\n",
         ),
         (
-            "inc : Int -> Int\nlet inc n = n + 1\nf : Int -> Int\nlet f n = if true then inc n else n\n",
-            "inc : Int -> Int\nlet inc n = n + 1\nf : Int -> Int\nlet f n = (inc n)\n",
+            "inc : Int -> Int\nlet inc = (+ 1)\nf : Int -> Int\nlet f n = if true then inc n else n\n",
+            "inc : Int -> Int\nlet inc = (+ 1)\nf : Int -> Int\nlet f n = (inc n)\n",
         ),
     ] {
         assert_fix(body, "FLICK-T045", want);

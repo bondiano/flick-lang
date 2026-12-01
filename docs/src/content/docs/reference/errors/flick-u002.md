@@ -13,7 +13,7 @@ what differs between elements as data with `Action.with`.
 # items : Atom.Writable (List Item)
 # let items = Atom.make []
 remove : Action.Action (Item, Ui.ClickSnapshot)
-let remove = Action.exhaust (fun (item, _) -> task { Atom.update items (List.filter (fun i -> i != item)) })
+let remove = Action.exhaust (fun (item, _) -> task { Atom.update items (List.filter (!= item)) })
 
 item_view : Ui.View Item
 let item_view = Ui.view (fun item -> ui { button { disabled = false; on_click = Action.with remove item } (text item.name) })

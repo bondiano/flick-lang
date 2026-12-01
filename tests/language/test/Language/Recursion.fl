@@ -64,6 +64,6 @@ let tests = [
   Test.test "tree recursion" (fun () -> Test.equal 6765 (fib 20)),
   Test.test "a long list" (fun () -> Test.equal (Some 99999) (last_of (List.range 0 100000))),
   Test.test "folds over a million" (fun () ->
-    Test.equal 1783293664 (List.fold_left (fun acc x -> acc + x) 0 (List.range 0 1000000))
+    Test.equal 1783293664 (List.fold_left (+) 0 (List.range 0 1000000))
   ),
 ]

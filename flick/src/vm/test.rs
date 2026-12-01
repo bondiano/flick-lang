@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project;
@@ -16,7 +17,7 @@ use flick_vm::tier0::{
 use flick_vm::{tier1, tier2};
 
 use super::test_report::{ReportItem, emit_report, push_suite_results};
-use super::{VmTier, lower, resolve_tier, target_override};
+use super::{VmTier, lower, resolve_tier_with_options, target_override};
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -58,7 +59,12 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
     let Some(project) = project else {
         return ExitCode::from(1);
     };
-    let tier = match resolve_tier(options.vm_tier.as_deref(), Some(&project)) {
+    let tier = match resolve_tier_with_options(
+        Verb::Test,
+        options.vm_tier.as_deref(),
+        &options.backend_options,
+        Some(&project),
+    ) {
         Ok(tier) => tier,
         Err(diagnostics) => {
             drop(progress);

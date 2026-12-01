@@ -10,7 +10,7 @@ nan : Unit -> Float
 let nan () = 0.0 / 0.0
 
 above : String -> String -> Bool
-let above a b = a > b
+let above = (>)
 
 negative_zero : Unit -> Float
 let negative_zero () = -1.0 * 0.0

@@ -5,6 +5,7 @@
 use super::ty::Type;
 use super::{Checker, Domain, EqualityOp, Operator};
 use crate::diagnostics::codes;
+use crate::source::Span;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::Lang;
@@ -161,18 +162,24 @@ impl Checker<'_> {
         rhs: &Node,
         ty: Type,
     ) -> Type {
-        let span = self.span(node);
+        if op.kind == K::PipeGt {
+            // at the `|>`, the type after the stage: hover and inlay hints show it
+            let ty = self.pipe_from(ty, lhs, rhs);
+            self.note_type(self.token_span(op), &ty);
+            return ty;
+        }
+        self.check(rhs, &ty);
+        self.operator_result(op.kind, ty, self.span(node))
+    }
+
+    /// The result of the arithmetic, concatenation, comparison or equality
+    /// operator `op` on two operands of type `ty`, with the obligation it
+    /// leaves at `span`.
+    pub(super) fn operator_result(&mut self, op: K, ty: Type, span: Span) -> Type {
         let bool_ = Type::lang(Lang::Bool);
-        match op.kind {
-            K::PipeGt => {
-                // at the `|>`, the type after the stage: hover and inlay hints show it
-                let ty = self.pipe_from(ty, lhs, rhs);
-                self.note_type(self.token_span(op), &ty);
-                ty
-            }
+        match op {
             K::EqEq | K::NotEq => {
-                self.check(rhs, &ty);
-                let name = if op.kind == K::EqEq { "==" } else { "!=" };
+                let name = if op == K::EqEq { "==" } else { "!=" };
                 let givens = self
                     .classes
                     .givens
@@ -189,7 +196,6 @@ impl Checker<'_> {
                 bool_
             }
             kind => {
-                self.check(rhs, &ty);
                 let (name, domain) = match kind {
                     K::Lt => ("<", Domain::Ordered),
                     K::Le => ("<=", Domain::Ordered),

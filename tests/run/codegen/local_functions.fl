@@ -9,13 +9,13 @@ let say line = Host.raw_stdout_line line
 
 main : Unit ->{; AppError} Unit
 let main () =
-  let double x = x * 2
+  let double = (* 2)
   let greet name = say ("hello " ++ name)
-  let add x y = x + y
+  let add = (+)
   let inc = add 1
   let apply = fun f x -> f (f x)
   let prefix = "held: "
-  let holding x = prefix ++ x
+  let holding = (prefix ++)
   greet "ada"
   say (show (double 21))
   say (show (inc 41))

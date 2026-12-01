@@ -93,7 +93,7 @@ enum ParkReason {
     TestClock,
     Lazy { lazy_id: ObjectId },
     #[cfg_attr(
-        not(all(feature = "native-host", not(target_arch = "wasm32"))),
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
         allow(dead_code)
     )]
     ForeignAsync { call_id: u64 },

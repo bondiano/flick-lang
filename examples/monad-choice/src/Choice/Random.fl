@@ -68,7 +68,7 @@ instance Functor RollChoice =
     )
 
 instance Applicative RollChoice =
-  let pure value = RollChoice (fun rolls -> (value, rolls))
+  let pure value = RollChoice (value, _)
   let map2 f (RollChoice left) (RollChoice right) =
     RollChoice (fun rolls ->
       let (a, middle) = left rolls

@@ -16,7 +16,7 @@ use crate::tier0::{Error, Heap, Value};
 pub(crate) mod cli;
 mod hooks;
 mod host;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub(crate) mod host_bridge;
 mod host_callbacks;
 pub(crate) mod primitives;
@@ -28,7 +28,7 @@ pub use host::{
     DRAW, HostMode, HostServices, MILLIS, MONOTONIC_NANOS, NANOS, format_uncaught_cause,
     format_uncaught_raised,
 };
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use host_bridge::HostBridge;
 pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 pub use primitives::{is_metered_primitive, parse_float, parse_number, show_value};

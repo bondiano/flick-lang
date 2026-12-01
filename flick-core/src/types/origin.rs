@@ -221,7 +221,7 @@ mod tests {
     fn the_note_of_a_kept_operand_is_at_the_operator() {
         let text = "module Probe exposing (..)\n\
              one_type : Unit ->{} Unit\n\
-             let one_type () =\n  let join a b = a ++ b\n  let _ = join \"a\" \"b\"\n  \
+             let one_type () =\n  let join = (++)\n  let _ = join \"a\" \"b\"\n  \
              let _ = join [1] \"c\"\n  ()\n";
         let mut sources = SourceMap::default();
         let file = sources.add("Probe.fl", text.to_owned());
@@ -231,6 +231,6 @@ mod tests {
         };
         let at = |r: &Related| &text[r.span.start as usize..r.span.end as usize];
         let spans: Vec<_> = t003.related.iter().map(at).collect();
-        assert_eq!(spans, ["join", "a ++ b"], "{t003:?}");
+        assert_eq!(spans, ["join", "(++)"], "{t003:?}");
     }
 }

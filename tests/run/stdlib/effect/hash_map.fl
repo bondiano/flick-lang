@@ -50,9 +50,7 @@ let main () =
       ++ show (sorted (HashMap.modify_hash "plum" (hash "plum") (fun _ -> None) stock)))
   Platform.stdout_line
     ("modify: "
-      ++ show
-        (sorted
-          (HashMap.modify "plum" (fun n -> n * 2) (HashMap.modify "nope" (fun n -> n) stock))))
+      ++ show (sorted (HashMap.modify "plum" (* 2) (HashMap.modify "nope" (fun n -> n) stock))))
   Platform.stdout_line
     ("insert, remove: "
       ++ show (sorted (HashMap.remove "apple" (HashMap.insert "fig" 1 stock)), HashMap.size stock))

@@ -14,7 +14,7 @@ use super::workspace::RawWorkspace;
 use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script};
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 use crate::source::{FileId, Span};
-use crate::types::Thresholds;
+use crate::types::{ShortFunctions, Thresholds};
 
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -68,6 +68,7 @@ struct RawLint {
     max_nesting: Option<Spanned<i64>>,
     max_complexity: Option<Spanned<i64>>,
     max_params: Option<Spanned<i64>>,
+    short_functions: Option<Spanned<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -316,6 +317,20 @@ fn config(
         nesting: threshold(&lint.max_nesting, "max-nesting", defaults.nesting)?,
         complexity: threshold(&lint.max_complexity, "max-complexity", defaults.complexity)?,
         params: threshold(&lint.max_params, "max-params", defaults.params)?,
+        short_functions: match &lint.short_functions {
+            None => defaults.short_functions,
+            Some(level) => match level.get_ref().as_str() {
+                "require" => ShortFunctions::Require,
+                "warn" => ShortFunctions::Warn,
+                "off" => ShortFunctions::Off,
+                other => {
+                    let message = format!(
+                        "`[lint] short-functions` is \"require\", \"warn\" or \"off\", not \"{other}\""
+                    );
+                    return Err(Diagnostic::error(codes::P005, message, span(level.span())));
+                }
+            },
+        },
     };
     let dependencies = dependencies(raw.dependencies.map_or_default(Spanned::into_inner), span)?;
     let package = match raw.package {

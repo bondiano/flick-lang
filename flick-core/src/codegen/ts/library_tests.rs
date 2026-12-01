@@ -59,7 +59,7 @@ let add a b = a + b
 /// Private helper exported to host.
 @export \"doubleVal\"
 double_val : Int -> Int
-let double_val x = x * 2
+let double_val = (* 2)
 ";
     let (typing, iface) = check_module("App.Math", source);
     let decls = (*typing.declarations).clone();

@@ -39,7 +39,7 @@ let main () =
   line ("empty", nothing)
   line ("range", (Stream.run_collect (Stream.range 1 5)))
   line ("countdown", (Stream.run_collect (countdown 3)))
-  line ("iterate", (Stream.run_collect (Stream.take 4 (Stream.iterate 1 (fun n -> n * 2)))))
+  line ("iterate", (Stream.run_collect (Stream.take 4 (Stream.iterate 1 (* 2)))))
   line (
     "unfold",
     (Stream.run_collect (Stream.unfold 1 (fun n -> if n > 3 then None else Some (n * 10, n + 1)))),
@@ -104,7 +104,7 @@ let main () =
   line ("run_head", (Option.to_list (Stream.run_head (Stream.range 7 9))))
   line ("run_last", (Option.to_list (Stream.run_last (Stream.range 7 9))))
   line ("run_fold", [Stream.run_fold 0 (fun acc n -> acc * 10 + n) (Stream.range 1 3)])
-  line ("run_fold_effect", [Stream.run_fold_effect 1 (fun acc n -> acc * n) (Stream.range 1 4)])
+  line ("run_fold_effect", [Stream.run_fold_effect 1 (*) (Stream.range 1 4)])
   let seen = Ref.make []
   Stream.run_for_each (fun n -> Ref.set seen (Ref.get seen ++ [n])) (Stream.range 1 3)
   line ("run_for_each", (Ref.get seen))

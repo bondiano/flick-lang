@@ -73,11 +73,15 @@ else
   (cd "$tmp" && shasum -a 256 -c --quiet "$archive.sha256") || fail "checksum mismatch for $archive"
 fi
 
-# only the binary is unpacked: nothing else the archive names is written
+# only the toolchain binaries are unpacked: nothing else the archive names is written
 tar -xzf "$tmp/$archive" -C "$tmp" flick || fail "$archive holds no flick"
+tar -xzf "$tmp/$archive" -C "$tmp" flick-vm 2>/dev/null || true
 [ -f "$tmp/flick" ] || fail "$archive holds no flick"
 mkdir -p "$bin_dir"
 install -m 755 "$tmp/flick" "$bin_dir/flick"
+if [ -f "$tmp/flick-vm" ]; then
+  install -m 755 "$tmp/flick-vm" "$bin_dir/flick-vm"
+fi
 echo "Installed $("$bin_dir/flick" --version) to $bin_dir/flick"
 
 case :$PATH: in

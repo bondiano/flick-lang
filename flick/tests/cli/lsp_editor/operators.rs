@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn an_operand_missing_while_typing_is_reported_not_fatal() {
     let saved = "module App.Main exposing (twice, applied)\n\n\
-                 inc : Int -> Int\nlet inc n = n + 1\n\n\
+                 inc : Int -> Int\nlet inc = (+ 1)\n\n\
                  twice : Int -> Int\nlet twice = inc >> inc\n\n\
                  applied : Int\nlet applied = inc <| 1\n";
     let dir = project(

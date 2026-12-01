@@ -28,14 +28,6 @@ standalone : Int
 let standalone = _
 //               ^ FLICK-S018
 
-parenthesized : Int -> Int
-let parenthesized = f (_)
-//                     ^ FLICK-S018
-
-op_section : Int -> Int
-let op_section = (_ + 1)
-//                ^ FLICK-S018
-
 field_section : { name : String } -> String
 let field_section = _.name
 //                  ^ FLICK-S018

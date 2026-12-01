@@ -16,6 +16,7 @@ let with eq hash body = body (Witness eq hash)
   @native "flick:rt" "eqHashWith" when js || go || vm
     retention call
 
+/// Uses Flick's `Eq` and `Hash` instances as a collection witness.
 canonical : Hash a => EqHash Canonical a
 let canonical = Witness (fun a b -> a == b) (fun a -> hash a)
   @native "flick:rt" "eqHashCanonical" when js || go || vm

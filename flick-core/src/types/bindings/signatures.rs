@@ -34,6 +34,11 @@ impl Checker<'_> {
             )
         });
         // a number literal's type is known once the declaration settles
+        // a body that does not check names no signature: offer none
+        if !inferred {
+            self.diagnostics.push(diagnostic);
+            return;
+        }
         if self.has_open_number(ty) {
             self.signatures.push(PendingSignature {
                 index: self.diagnostics.len(),
