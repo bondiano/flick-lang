@@ -438,6 +438,13 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
 .sl-markdown-content:has(.flick-playground-shell) > p { max-width: 75ch; }
 
 @media (min-width: 50rem) { [data-has-sidebar] .site-doc-frame:not(.site-frame-full) .site-main-frame { margin-left: var(--sl-sidebar-width); } }
+/* Past 106rem, the layout of a 1920px screen, the menu, text and contents stop spreading out and stand together
+   in the middle of the window; the spare width goes to both edges. The header still spans the window. */
+@media (min-width: 72rem) {
+  :root { --flick-frame-inset: max(0px, (100vw - 106rem) / 2); }
+  [data-has-sidebar] .site-doc-frame:not(.site-frame-full) .site-docs-sidebar { left: var(--flick-frame-inset); }
+  [data-has-sidebar] .site-doc-frame:not(.site-frame-full) .site-main-frame { margin-left: calc(var(--flick-frame-inset) + var(--sl-sidebar-width)); margin-right: var(--flick-frame-inset); }
+}
 @media (min-width: 50rem) and (max-width: 71.99rem) { [data-has-sidebar] .site-doc-frame:not(.site-frame-full) .flick-mobile-toc { left: var(--sl-sidebar-width); } }
 @media (min-width: 72rem) { .flick-mobile-toc { display: none; } }
 @media (max-width: 79rem) {
