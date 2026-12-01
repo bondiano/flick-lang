@@ -281,27 +281,38 @@ structured `Inspector` or CLI `Raw` text. `:doc <name>` renders `///`
 documentation comments as formatted Markdown with highlighted code blocks and
 clickable type signatures.
 
+<span id="classroom"></span>
+
 #### Work together in a browser session
 
-Open the browser REPL on both devices and choose **Connect REPLs** in each
-tab. Keep both tabs open during the exchange.
+1. Open the [browser REPL](../../repl/), select **VM**, then choose **Connect REPLs → Create room**.
+2. Copy the link into the class chat. Up to 32 guests can use the same link. Each guest chooses **Join room**.
+3. Keep the host tab open. Guests see recent entries and can use existing definitions and live values. The host's VM runs everyone's phrases in order and shares the results. Only the host can interrupt or reset it. Leaving restores the guest's own session and draft.
 
-1. In the tab whose session you want to share, select **VM** and choose
-   **Create invitation**. Copy the invitation and send it to the guest.
-2. The guest pastes the invitation into their REPL and chooses **Create
-   reply**, then sends the reply back to the host.
-3. Paste the reply into the hosting REPL and choose **Connect guest**.
+On GitHub Pages, the browsers use PeerJS Cloud to exchange connection information. Each guest opens a WebRTC data channel to the host. A classroom does not require opening a port on the host's router. Some combinations of NAT, VPN and school firewall still block a direct route. [PeerServer Cloud](https://peerjs.com/server/cloud)
 
-The guest sees recent entries from the host's transcript. Everyone can
-submit Flick phrases and see their results. The host's VM runs each
-phrase, so a guest can use a function that was defined before they
-joined. The host controls interruption and reset. When the guest
-disconnects, their tab returns to its own session and the host keeps the
-shared definitions and values.
+**When WebRTC is blocked.** A teacher can run the included room service with Node.js 24.18 or later. It sends commands and results over HTTP(S) while a direct route is unavailable, so use a server you trust. It keeps rooms in memory. Closing the host room invalidates its link.
 
-The browsers use STUN to discover possible network addresses and establish
-a direct WebRTC connection. Networks that require a relay can prevent the
-connection from opening.
+- **On the same school network**, build the site from the repository root and start the service. Open the printed LAN address on the teacher's computer before creating the room. Students use the link from that page. Devices must be able to reach each other on that network.
+
+```sh
+just docs
+HOST=0.0.0.0 PORT=8787 SITE_DIR=docs/dist node tools/repl-rooms/server.mjs
+```
+
+- **For remote students**, the browser REPL can stay on Pages. Start the service from the repository and give it a reachable HTTPS address. An outbound HTTPS tunnel also works behind carrier-grade NAT. On Pages choose **Connect REPLs → Use your own room server**, enter the HTTPS address and create a room. Send its invitation link to the class. A temporary tunnel for testing can be started in a second terminal. For a permanent address, configure a named tunnel. [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+
+```sh
+node tools/repl-rooms/server.mjs
+```
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8787
+```
+
+A Pages deployment can set the repository variable `FLICK_REPL_ROOM_SERVER` to its HTTPS service origin before rebuilding. To allow a different frontend origin, set `FLICK_ROOM_ORIGINS` on the service.
+
+**Direct connection** also supports exchanging an invitation and reply manually with each guest.
 
 ## Command reference
 

@@ -49,6 +49,7 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
     await typePhrase(guest, privateDraft);
 
     await Promise.all([host.locator("#fr-peer-toggle").click(), guest.locator("#fr-peer-toggle").click()]);
+    await Promise.all([host.locator("#fr-peer-direct-toggle").click(), guest.locator("#fr-peer-direct-toggle").click()]);
     await host.locator("#fr-peer-offer").click();
     await copyCode(host, guest);
     await guest.locator("#fr-peer-answer").click();
@@ -117,6 +118,7 @@ test("an invalid invitation and a cancelled invitation leave the local REPL usab
   await page.setViewportSize({ width: 320, height: 568 });
   await openRepl(page, "en");
   await page.locator("#fr-peer-toggle").click();
+  await page.locator("#fr-peer-direct-toggle").click();
   await page.locator("#fr-peer-input").fill("invalid invitation");
   await page.locator("#fr-peer-answer").click();
   await expect(page.locator("#fr-peer-panel").getByRole("alert")).toBeVisible();

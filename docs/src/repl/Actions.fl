@@ -83,9 +83,19 @@ let report model failure =
   })
   Platform.stderr_line message
 
+room_invitation : PeerStatus -> Bool
+let room_invitation peer = peer.room_invited || peer.message == "room-invalid"
+
+open_invitation : PeerStatus -> PeerStatus -> Bool -> Bool
+let open_invitation old peer visible =
+  visible || (room_invitation peer && not (room_invitation old))
+
 boot : Atom.Writable Model ->{Atom.Write, Async} Unit
 let boot model =
   let m = Atom.current model
+  let peer = PeerIO.peer_status ()
+  let invited = room_invitation peer
+  update model (fun cur -> { ...cur; peer = peer; peer_open = cur.peer_open || invited })
   let label = tr m.locale "Flick REPL phrase" "Фраза Flick REPL"
   let editor_ok =
     try
@@ -95,11 +105,11 @@ let boot model =
     | JsError _ -> false
   if editor_ok then
     update model (fun cur -> { ...cur; editor_open = true })
-    ignore (focus_editor ())
+    if not invited then ignore (focus_editor ())
   try
     boot_runtime ()
     update model (fun cur -> { ...cur; loading = false; load_error = "" })
-    ignore (focus_editor ())
+    if not invited then ignore (focus_editor ())
   with
   | JsError err -> update model (fun cur -> { ...cur; loading = false; load_error = err.message })
 
@@ -194,6 +204,7 @@ let sync_peer model =
   update model (fun m -> {
     ...m
     peer = peer
+    peer_open = open_invitation old.peer peer m.peer_open
     peer_input = if clear_codes then "" else m.peer_input
     peer_copy_note = if clear_codes then "" else m.peer_copy_note
   })
@@ -204,7 +215,8 @@ let sync_peer model =
       ...m
       running = pending != ""
       in_flight = pending
-      peer_cells = (if deltas.replace then [] else m.peer_cells) ++ List.map received_cell deltas.cells
+      peer_cells =
+        (if deltas.replace then [] else m.peer_cells) ++ List.map received_cell deltas.cells
     })
     if not (List.is_empty deltas.cells) then scroll_transcript ()
 
@@ -436,24 +448,44 @@ let dispatch_command model m raw trimmed =
 run_peer : Atom.Writable Model ->{Atom.Write, Async} Unit
 let run_peer model =
   let m = Atom.current model
-  if m.running || m.loading then PeerIO.defer_input ()
+  if m.running || m.loading then
+    PeerIO.defer_input ()
   else
     let item = PeerIO.take_input ()
     if item.source != "" then
       let trimmed = String.trim item.source
       if item.remote && (trimmed == ":reset" || trimmed == ":clear") then
-        append_cell model item.source (info_output "fault" (tr m.locale "Only the host can reset the shared session." "Сбросить общую сессию может только хозяин."))
+        append_cell
+          model
+          item.source
+          (info_output
+            "fault"
+            (tr
+              m.locale
+              "Only the host can reset the shared session."
+              "Сбросить общую сессию может только хозяин."))
       else if trimmed == ":backend js" || trimmed == ":backend vm" then
-        append_cell model item.source (info_output "info" (tr m.locale "The shared session uses the VM backend." "Общая сессия работает в ВМ."))
-      else dispatch_command model m item.source trimmed
+        append_cell
+          model
+          item.source
+          (info_output
+            "info"
+            (tr m.locale "The shared session uses the VM backend." "Общая сессия работает в ВМ."))
+      else
+        dispatch_command model m item.source trimmed
       PeerIO.finish_input ()
 
 send_shared : Model -> PeerStatus -> String ->{} String
 let send_shared m peer raw =
   if m.peer.role != peer.role || (peer.role == "local" && peer.phase != "idle") then
-    tr m.locale "Wait for the connection before submitting." "Дождитесь подключения перед отправкой."
-  else if peer.role != "local" then PeerIO.peer_submit peer.role raw
-  else ""
+    tr
+      m.locale
+      "Wait for the connection before submitting."
+      "Дождитесь подключения перед отправкой."
+  else if peer.role != "local" then
+    PeerIO.peer_submit peer.role raw
+  else
+    ""
 
 submit : Atom.Writable Model -> String -> Bool ->{Atom.Write, Async} Unit
 let submit model raw from_prompt =
@@ -462,7 +494,8 @@ let submit model raw from_prompt =
   if trimmed != "" && not m.running && not m.loading then
     let peer = PeerIO.peer_status ()
     let problem = send_shared m peer raw
-    if problem != "" then update model (fun cur -> { ...cur; status_note = problem })
+    if problem != "" then
+      update model (fun cur -> { ...cur; status_note = problem })
     else
       if from_prompt then clear_pending model
       push_history model trimmed
