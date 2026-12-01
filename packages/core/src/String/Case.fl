@@ -1,12 +1,31 @@
-/// Upper and lower case by the default Unicode rules, as JS's `toUpperCase`
-/// and `toLowerCase` give them over the kernel's strings: each code point
-/// by the tables of `String.CaseData`, a lone surrogate as it is, and a
-/// capital sigma at the end of a word as a final one.
-private module String.Case exposing (upper, lower)
+/// Upper and lower case by the default Unicode rules, and identifier case
+/// conversions as JS's `String` runtime computes them over the kernel's
+/// UTF-16 code units: each code point by the tables of `String.CaseData`, a
+/// lone surrogate as it is, and a capital sigma at the end of a word as a
+/// final one.
+private module String.Case exposing (
+  text_of,
+  upper,
+  lower,
+  snake_to,
+  to_snake,
+  no_case,
+  pascal_case,
+  camel_case,
+  constant_case,
+  config_case,
+  kebab_case,
+  snake_case,
+)
 
 import String.CaseData
 import String.Text exposing (
+  Builder,
+  b_empty,
+  b_add,
+  b_done,
   length_of,
+  unit_at,
   part,
   item_at,
   count_of,
@@ -23,7 +42,7 @@ foreign pure packed from "flick:rt" "bytesFromList"
 decoded : bytes -> Option String
 foreign pure decoded from "flick:rt" "bytesDecodeUtf8"
 
-/// The text of the code point `cp`, through its UTF-8.
+/// The text of the scalar code point `cp`, through its UTF-8.
 text_of : Int -> String
 let text_of cp =
   let bytes =
@@ -169,3 +188,134 @@ let lower s =
   let sigma text i cp =
     if cp == 931 && cased_before text i && not (cased_after text (i + 1)) then Some "ς" else None
   cased_by String.CaseData.lower_runs String.CaseData.lower_special sigma s
+
+/// `snake_case` to `camelCase` (`false`) or `PascalCase` (`true`), on code
+/// units as JS's `snakeTo` runs it: an even run of `_` alone is `""`.
+snake_to : Bool -> String -> String
+let snake_to pascal s =
+  let n = length_of s
+  all_underscores : Int -> Bool
+  let rec all_underscores i =
+    if i >= n then true else unit_at i s == Some 95 && all_underscores (i + 1)
+  if n == 0 || (n % 2 == 0 && all_underscores 0) then
+    ""
+  else
+    let first = part 0 1 s
+    let head = if pascal then upper first else first
+    step : Int -> Builder String -> List String
+    let rec step i acc =
+      if i >= n then
+        b_done acc
+      else if unit_at i s == Some 95 then
+        step (i + 2) (b_add (upper (part (i + 1) (i + 2) s)) acc)
+      else
+        step (i + 1) (b_add (part i (i + 1) s) acc)
+    joined (step 1 (b_add head b_empty))
+
+/// `camelCase` (`start = 0`) or `PascalCase` (`start = 1`) to `snake_case`:
+/// `_` before each ASCII `[A-Z]` from `start` on, then Unicode lower case.
+to_snake : Int -> String -> String
+let to_snake start s =
+  let n = length_of s
+  let piece i =
+    let u = part i (i + 1) s
+    match unit_at i s with
+    | Some c -> if i >= start && c >= 65 && c <= 90 then "_" ++ u else u
+    | None -> ""
+  lower (joined (build n piece))
+
+is_ascii_upper : Int -> Bool
+let is_ascii_upper c = c >= 65 && c <= 90
+
+is_ascii_lower : Int -> Bool
+let is_ascii_lower c = c >= 97 && c <= 122
+
+is_ascii_digit : Int -> Bool
+let is_ascii_digit c = c >= 48 && c <= 57
+
+is_ascii_alpha : Int -> Bool
+let is_ascii_alpha c = is_ascii_upper c || is_ascii_lower c
+
+is_ascii_alnum : Int -> Bool
+let is_ascii_alnum c = is_ascii_alpha c || is_ascii_digit c
+
+/// Splits `s` into ASCII `[A-Za-z0-9]+` words at camel, acronym and (when
+/// `split_digits`) letter-digit boundaries, matching JS `normalizeCase`.
+split_words : Bool -> String -> List String
+let split_words split_digits s =
+  let n = length_of s
+  code : Int -> Int
+  let code i =
+    match unit_at i s with
+    | Some c -> c
+    | None -> 0
+  scan : Int -> Int -> Builder String -> List String
+  let rec scan start i acc =
+    if i >= n then
+      b_done (if start >= 0 then b_add (part start n s) acc else acc)
+    else
+      let c = code i
+      if not (is_ascii_alnum c) then
+        let next_acc = if start >= 0 then b_add (part start i s) acc else acc
+        scan (-1) (i + 1) next_acc
+      else
+        let w_start = if start < 0 then i else start
+        let next = if i + 1 < n then code (i + 1) else 0
+        let boundary =
+          i + 1 < n
+            && is_ascii_alnum next
+            && (((is_ascii_lower c || is_ascii_digit c) && is_ascii_upper next)
+              || (is_ascii_upper c
+                && is_ascii_upper next
+                && i + 2 < n
+                && is_ascii_lower (code (i + 2)))
+              || (split_digits
+                && ((is_ascii_alpha c && is_ascii_digit next)
+                  || (is_ascii_digit c && is_ascii_alpha next))))
+        if boundary then
+          scan (i + 1) (i + 1) (b_add (part w_start (i + 1) s) acc)
+        else
+          scan w_start (i + 1) acc
+  scan (-1) 0 b_empty
+
+pascal_word : String -> String
+let pascal_word w = upper (part 0 1 w) ++ lower (part 1 (length_of w) w)
+
+words_case : Bool -> String -> (Int -> String -> String) -> String -> String
+let words_case split_digits delimiter transform s =
+  let ws = split_words split_digits s
+  let k = count_of ws
+  if k == 0 then
+    ""
+  else
+    joined
+      (build (2 * k - 1) (fun i ->
+        if i % 2 == 1 then
+          delimiter
+        else
+          let idx = i / 2
+          match item_at idx ws with
+          | Some w -> transform idx w
+          | None -> ""
+      ))
+
+no_case : String -> String
+let no_case s = words_case true " " (fun _ w -> lower w) s
+
+pascal_case : String -> String
+let pascal_case s = words_case true "" (fun _ w -> pascal_word w) s
+
+camel_case : String -> String
+let camel_case s = words_case true "" (fun i w -> if i == 0 then lower w else pascal_word w) s
+
+constant_case : String -> String
+let constant_case s = words_case true "_" (fun _ w -> upper w) s
+
+config_case : String -> String
+let config_case s = words_case false "_" (fun _ w -> upper w) s
+
+kebab_case : String -> String
+let kebab_case s = words_case true "-" (fun _ w -> lower w) s
+
+snake_case : String -> String
+let snake_case s = words_case true "_" (fun _ w -> lower w) s

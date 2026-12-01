@@ -61,6 +61,14 @@ let tests = [
     Test.test "lower" (fun () ->
       Test.equal "i̇stanbul ὀδυσσεύς" (String.to_lower (concat "İstanbul " "ὈΔΥΣΣΕΎΣ"))
     ),
+    Test.test "Cyrillic" (fun () ->
+      Test.all [
+        Test.equal "ПРИВЕТ ЁЖ" (String.to_upper (concat "привет " "ёж")),
+        Test.equal "привет ёж" (String.to_lower (concat "ПРИВЕТ " "ЁЖ")),
+        Test.equal "Ёлка" (String.capitalize (concat "ё" "лка")),
+        Test.equal "ёЛКА" (String.uncapitalize (concat "Ё" "ЛКА")),
+      ]
+    ),
     Test.test "final sigma" (fun () -> Test.equal "σς" (String.to_lower (concat "Σ" "Σ"))),
     Test.test "ligature" (fun () -> Test.equal "FFI" (String.to_upper (concat "" "\u{FB03}"))),
     Test.test "capitalize" (fun () ->
@@ -157,8 +165,231 @@ let tests = [
     Test.test "lines" (fun () ->
       Test.equal ["a", "b", "", "c"] (String.lines (concat "a\r\nb\n" "\nc"))
     ),
+    Test.test "lines_with_separators" (fun () ->
+      Test.all [
+        Test.equal [] (String.lines_with_separators (concat "" "")),
+        Test.equal
+          ["a\r\n", "b\n", "\n", "c\r", "d\r\n"]
+          (String.lines_with_separators (concat "a\r\nb\n" "\nc\rd\r\n")),
+        Test.equal
+          ["привет\n", "\u{1F30D}"]
+          (String.lines_with_separators (concat "привет\n" "\u{1F30D}")),
+      ]
+    ),
+    Test.test "strip_margin and strip_margin_with" (fun () ->
+      Test.all [
+        Test.equal "" (String.strip_margin (concat "" "")),
+        Test.equal
+          "привет\n\u{1F30D}\r\n  plain\n"
+          (String.strip_margin (concat "  |привет\n\t|\u{1F30D}\r\n" "  plain\n  |")),
+        Test.equal
+          "one\ntwo\n  |three"
+          (String.strip_margin_with "#" (concat "  #one\n" "\t#two\n  |three")),
+        Test.equal "one\ntwo" (String.strip_margin_with "§" (concat "  §one\n" "\t§two")),
+        Test.equal "  |one\n  two" (String.strip_margin_with "" (concat "  |one\n" "  two")),
+      ]
+    ),
     Test.test "compare by code units" (fun () ->
       Test.equal GT (compare (concat "\u{FF61}" "") "\u{1F600}")
+    ),
+  ],
+  Test.group "identifier case" [
+    Test.test "snake_to_camel and snake_to_pascal" (fun () ->
+      Test.all [
+        Test.equal ("", "") (
+          String.snake_to_camel (concat "" ""),
+          String.snake_to_pascal (concat "" ""),
+        ),
+        Test.equal ("_", "", "__", "") (
+          String.snake_to_camel (concat "_" ""),
+          String.snake_to_camel (concat "_" "_"),
+          String.snake_to_camel (concat "__" "_"),
+          String.snake_to_pascal (concat "__" "__"),
+        ),
+        Test.equal ("helloWorld2", "HelloWorld2", "foo_bar") (
+          String.snake_to_camel (concat "hello_world_" "2"),
+          String.snake_to_pascal (concat "hello_world_" "2"),
+          String.snake_to_camel (concat "foo__" "bar_"),
+        ),
+        Test.equal ("приветМир", "ПриветМир", "élanVital", "ÉlanVital") (
+          String.snake_to_camel (concat "привет_" "мир"),
+          String.snake_to_pascal (concat "привет_" "мир"),
+          String.snake_to_camel (concat "élan_" "vital"),
+          String.snake_to_pascal (concat "élan_" "vital"),
+        ),
+      ]
+    ),
+    Test.test "snake_to_kebab and kebab_to_snake" (fun () ->
+      Test.all [
+        Test.equal ("", "") (
+          String.snake_to_kebab (concat "" ""),
+          String.kebab_to_snake (concat "" ""),
+        ),
+        Test.equal
+          "hello-world-привет-\u{1F30D}"
+          (String.snake_to_kebab (concat "hello_world_" "привет_\u{1F30D}")),
+        Test.equal
+          "hello_world_привет_\u{1F30D}"
+          (String.kebab_to_snake (concat "hello-world-" "привет-\u{1F30D}")),
+      ]
+    ),
+    Test.test "camel_to_snake and pascal_to_snake" (fun () ->
+      Test.all [
+        Test.equal ("", "") (
+          String.camel_to_snake (concat "" ""),
+          String.pascal_to_snake (concat "" ""),
+        ),
+        Test.equal ("hello_world", "_hello_world", "hello_world") (
+          String.camel_to_snake (concat "hello" "World"),
+          String.camel_to_snake (concat "Hello" "World"),
+          String.pascal_to_snake (concat "Hello" "World"),
+        ),
+        Test.equal ("élan_vital", "ὀδυσσεύς_foo", "привет_world") (
+          String.pascal_to_snake (concat "Élan" "Vital"),
+          String.pascal_to_snake (concat "ὈΔΥΣΣΕΎΣ" "Foo"),
+          String.camel_to_snake (concat "ПРИВЕТ" "World"),
+        ),
+      ]
+    ),
+    Test.test "word splitting across acronyms and delimiters" (fun () ->
+      let xml = concat "XMLHttp" "Request"
+      Test.equal
+        [
+          "xml http request",
+          "XmlHttpRequest",
+          "xmlHttpRequest",
+          "XML_HTTP_REQUEST",
+          "XML_HTTP_REQUEST",
+          "xml-http-request",
+          "xml_http_request",
+        ]
+        [
+          String.no_case xml,
+          String.pascal_case xml,
+          String.camel_case xml,
+          String.constant_case xml,
+          String.config_case xml,
+          String.kebab_case xml,
+          String.snake_case xml,
+        ]
+    ),
+    Test.test "digits in config_case vs other word cases" (fun () ->
+      let v2 = concat "v2Ray" "_sha256Key"
+      Test.equal
+        [
+          "v 2 ray sha 256 key",
+          "V2RaySha256Key",
+          "v2RaySha256Key",
+          "V_2_RAY_SHA_256_KEY",
+          "V2_RAY_SHA256_KEY",
+          "v-2-ray-sha-256-key",
+          "v_2_ray_sha_256_key",
+        ]
+        [
+          String.no_case v2,
+          String.pascal_case v2,
+          String.camel_case v2,
+          String.constant_case v2,
+          String.config_case v2,
+          String.kebab_case v2,
+          String.snake_case v2,
+        ]
+    ),
+    Test.test "word cases strip non-ASCII and empty inputs" (fun () ->
+      let blank = concat "---___" " привет \u{1F30D}"
+      let mixed = concat "foo_привет" "\u{1F30D}BAR"
+      Test.all [
+        Test.equal ["", "", "", "", "", "", ""] [
+          String.no_case blank,
+          String.pascal_case blank,
+          String.camel_case blank,
+          String.constant_case blank,
+          String.config_case blank,
+          String.kebab_case blank,
+          String.snake_case blank,
+        ],
+        Test.equal ["foo bar", "FooBar", "fooBar", "FOO_BAR", "FOO_BAR", "foo-bar", "foo_bar"] [
+          String.no_case mixed,
+          String.pascal_case mixed,
+          String.camel_case mixed,
+          String.constant_case mixed,
+          String.config_case mixed,
+          String.kebab_case mixed,
+          String.snake_case mixed,
+        ],
+      ]
+    ),
+  ],
+  Test.group "normalization" [
+    Test.test "canonical composition and Cyrillic" (fun () ->
+      Test.all [
+        Test.equal "é" (String.normalize String.NFC (concat "e" "\u{0301}")),
+        Test.equal "e\u{0301}" (String.normalize String.NFD (concat "" "é")),
+        Test.equal
+          "\u{0438}\u{0306}\u{0435}\u{0308}"
+          (String.normalize String.NFD (concat "й" "ё")),
+        Test.equal
+          "йё"
+          (String.normalize String.NFC (concat "\u{0438}\u{0306}" "\u{0435}\u{0308}")),
+      ]
+    ),
+    Test.test "combining mark ordering and blocking" (fun () ->
+      let marks = concat "a\u{0345}" "\u{0301}\u{0334}"
+      let blocked = concat "a\u{030B}" "\u{0301}"
+      Test.all [
+        Test.equal "a\u{0334}\u{0301}\u{0345}" (String.normalize String.NFD marks),
+        Test.equal "\u{00E1}\u{0334}\u{0345}" (String.normalize String.NFC marks),
+        Test.equal "a\u{030B}\u{0301}" (String.normalize String.NFC blocked),
+      ]
+    ),
+    Test.test "Hangul syllables" (fun () ->
+      Test.all [
+        Test.equal "\u{AC00}" (String.normalize String.NFC (concat "\u{1100}" "\u{1161}")),
+        Test.equal "\u{AC01}" (String.normalize String.NFC (concat "\u{1100}\u{1161}" "\u{11A8}")),
+        Test.equal
+          "\u{1100}\u{1161}\u{1112}\u{1175}\u{11C2}"
+          (String.normalize String.NFD (concat "\u{AC00}" "\u{D7A3}")),
+        Test.equal "\u{D7A3}" (String.normalize String.NFC (concat "\u{1112}\u{1175}" "\u{11C2}")),
+      ]
+    ),
+    Test.test "compatibility and astral forms" (fun () ->
+      let compat = concat "\u{FB01}\u{212B}" "\u{320E}"
+      let astral = concat "\u{1D400}\u{1D41A}" "\u{1D160}"
+      Test.all [
+        Test.equal "\u{FB01}\u{00C5}\u{320E}" (String.normalize String.NFC compat),
+        Test.equal "\u{FB01}A\u{030A}\u{320E}" (String.normalize String.NFD compat),
+        Test.equal "fi\u{00C5}(\u{AC00})" (String.normalize String.NFKC compat),
+        Test.equal "fiA\u{030A}(\u{1100}\u{1161})" (String.normalize String.NFKD compat),
+        Test.equal
+          "\u{1D400}\u{1D41A}\u{1D158}\u{1D165}\u{1D16E}"
+          (String.normalize String.NFC astral),
+        Test.equal "Aa\u{1D158}\u{1D165}\u{1D16E}" (String.normalize String.NFKC astral),
+      ]
+    ),
+    Test.test "lone surrogates in normalize" (fun () ->
+      let high = String.slice 0 1 "\u{1F600}"
+      let low = String.slice 1 2 "\u{1F600}"
+      let rev = concat low high
+      let mixed = concat (concat "\u{FB01}e\u{0301}" high) (concat "\u{0438}\u{0306}" low)
+      Test.all [
+        Test.equal [high, low, rev] [
+          String.normalize String.NFC high,
+          String.normalize String.NFKD low,
+          String.normalize String.NFC rev,
+        ],
+        Test.equal
+          (concat (concat "\u{FB01}é" high) (concat "й" low))
+          (String.normalize String.NFC mixed),
+        Test.equal
+          (concat (concat "\u{FB01}e\u{0301}" high) (concat "\u{0438}\u{0306}" low))
+          (String.normalize String.NFD mixed),
+        Test.equal
+          (concat (concat "fié" high) (concat "й" low))
+          (String.normalize String.NFKC mixed),
+        Test.equal
+          (concat (concat "fie\u{0301}" high) (concat "\u{0438}\u{0306}" low))
+          (String.normalize String.NFKD mixed),
+      ]
     ),
   ],
   Test.group "show" [

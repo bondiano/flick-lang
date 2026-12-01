@@ -505,7 +505,9 @@ fn strip_margin(s: &str, margin: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for line in lines_of(s, true) {
         let trimmed = line.trim_start_matches(|c: char| c <= ' ');
-        if let Some(rest) = trimmed.strip_prefix(margin) {
+        if margin.encode_utf16().count() == 1
+            && let Some(rest) = trimmed.strip_prefix(margin)
+        {
             out.push_str(rest);
         } else {
             out.push_str(&line);

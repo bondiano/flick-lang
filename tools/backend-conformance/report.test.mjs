@@ -3,8 +3,8 @@ import test from "node:test";
 import { validateReport } from "./report.mjs";
 
 const complete = () => ({
-  seed: 42, passed: 726, failed: 0,
-  tests: Array.from({ length: 726 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
+  seed: 42, passed: 740, failed: 0,
+  tests: Array.from({ length: 740 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
 });
 
 test("the complete independent corpus is accepted", () => {
@@ -20,8 +20,8 @@ test("a uniformly truncated corpus is refused", () => {
 
 test("the corpus without the four matcher cases is refused", () => {
   const report = complete();
-  report.tests = report.tests.slice(0, 722);
-  report.passed = 722;
+  report.tests = report.tests.slice(0, 736);
+  report.passed = 736;
   assert.throws(() => validateReport(report, "effect-debug"));
 });
 
@@ -34,7 +34,7 @@ test("repeating one passing assertion cannot replace the corpus", () => {
 test("a failed assertion is refused", () => {
   const report = complete();
   report.tests[0].status = "failed";
-  report.passed = 725;
+  report.passed = 739;
   report.failed = 1;
   assert.throws(() => validateReport(report, "rt-debug"));
 });
