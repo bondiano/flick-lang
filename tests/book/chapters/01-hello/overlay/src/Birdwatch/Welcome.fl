@@ -1,0 +1,6 @@
+module Birdwatch.Welcome exposing (greeting)
+
+import BirdwatchText.Labels exposing (journal_title)
+
+greeting : String
+let greeting = "Welcome to \{journal_title}."

@@ -9,7 +9,7 @@ const ready = async (page: Page): Promise<void> => {
 for (const route of ["play", "tour/program", "course/values-01"]) {
   test(`${route}: panels resize by dragging and keys, survive edits and reload`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 1000 });
-    await page.goto(`/flick-lang/${route}/`);
+    await page.goto(`/${route}/`);
     await ready(page);
     const split = page.getByRole("separator");
     await expect(split).toBeVisible();
@@ -46,7 +46,7 @@ for (const route of ["play", "tour/program", "course/values-01"]) {
 
 test("lesson splitters follow the panel orientation and disappear on phones", async ({ page }) => {
   await page.setViewportSize({ width: 2200, height: 1000 });
-  await page.goto("/flick-lang/tour/program/");
+  await page.goto("/tour/program/");
   await ready(page);
   const split = page.getByRole("separator");
   await expect(split).toBeVisible();

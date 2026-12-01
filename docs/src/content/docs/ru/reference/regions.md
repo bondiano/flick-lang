@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: 37775e30e037c692
+source_hash: d36f94b0a29b41ce
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -38,8 +38,7 @@ let read_config path =
 # import File exposing (File, Path, FileSystem, OpenError)
 #
 open_two : forall s. Path ->{Async, FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path =
-  (File.open_scoped path, File.open_scoped path)
+let open_two = (File.open_scoped _1, File.open_scoped _1)
 ```
 
 `scope s { … }` вводит имя региона `s` для типов внутри тела и значение

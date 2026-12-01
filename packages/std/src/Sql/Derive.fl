@@ -25,6 +25,8 @@ let via name sql_kind nullable codec = column name sql_kind nullable codec
 plain : String -> String -> Bool -> Same t t -> Column
 let plain name sql_kind nullable _ = column name sql_kind nullable ()
 
+/// Describes a column's SQL kind and nullability with its value codec, if
+/// supplied.
 column : String -> String -> Bool -> a -> Column
 foreign pure column from "flick:sql" "sqlColumn"
   arity 4
@@ -33,6 +35,7 @@ foreign pure column from "flick:sql" "sqlColumn"
 /// or a result, whatever its fields.
 type Erased
 
+/// Erases a template fragment's static type for the SQL runtime.
 erase : a -> Erased
 foreign pure erase from "flick:rt" "identity"
 
@@ -101,6 +104,7 @@ let either a _ = a
 tested : a -> Bool
 let tested _ = true
 
+/// Gives the result type of SQL `count` when checking a template.
 counted : a -> BigInt
 let counted _ = 0
 

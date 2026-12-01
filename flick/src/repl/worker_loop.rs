@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
 
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -64,6 +66,10 @@ pub(super) enum WorkerRequest {
         module: String,
         reply: Sender<Result<EngineResponse, String>>,
     },
+    ListScope {
+        query: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
     DocOf {
         name: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -78,6 +84,12 @@ pub(super) enum WorkerRequest {
         expr: String,
         options: CodeViewOptions,
         reply: Sender<Result<EngineResponse, String>>,
+    },
+    #[cfg(feature = "vm")]
+    InspectBytecode {
+        phrase: String,
+        options: CodeViewOptions,
+        reply: Sender<Result<Result<BytecodeView, String>, String>>,
     },
     MeasureTime {
         args: String,
@@ -188,6 +200,11 @@ pub(super) enum WorkerRequest {
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
     },
+    #[cfg(feature = "vm")]
+    Debug {
+        action: super::tui::DebugAction,
+        reply: Sender<Result<super::tui::DebugReply, String>>,
+    },
     SetPrintOptions(PrintOptions),
     SetMaxValueBytes(usize),
     Shutdown {
@@ -228,6 +245,16 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::PrepareFix { reply } => {
                 if send_guarded(&reply, || engine.prepare_fix()) {
+                    return;
+                }
+            }
+            #[cfg(feature = "vm")]
+            WorkerRequest::InspectBytecode {
+                phrase,
+                options,
+                reply,
+            } => {
+                if send_guarded(&reply, || engine.inspect_bytecode(&phrase, options)) {
                     return;
                 }
             }
@@ -329,6 +356,12 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            #[cfg(feature = "vm")]
+            WorkerRequest::Debug { action, reply } => {
+                if send_guarded(&reply, || engine.debug_action(action)) {
+                    return;
+                }
+            }
             other => {
                 let failed = dispatch_guarded(&mut engine, other);
                 if failed {
@@ -342,6 +375,8 @@ pub(super) fn worker_main<E, F>(
 #[allow(clippy::too_many_lines)]
 fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bool {
     let (reply, result) = match request {
+        #[cfg(feature = "vm")]
+        WorkerRequest::Debug { .. } => return false,
         WorkerRequest::Eval {
             input,
             interrupt,
@@ -389,6 +424,10 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::Browse { module, reply } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.browse(&module))),
+        ),
+        WorkerRequest::ListScope { query, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.list_scope(&query))),
         ),
         WorkerRequest::DocOf { name, reply } => (
             reply,
@@ -461,6 +500,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.load_image(&path))),
         ),
+        #[cfg(feature = "vm")]
+        WorkerRequest::InspectBytecode { .. } => return false,
         WorkerRequest::SetPrintOptions(_)
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)

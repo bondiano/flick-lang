@@ -1,0 +1,36 @@
+// Exact `_` plus digits is a numbered placeholder, never a name
+// (`FLICK-S021`); its index starts at 1, has no leading zero and is at most
+// 255 (`FLICK-S020`). Outside an expression section it refers to nothing
+// (`FLICK-S022`). `_1_value` and `value_1` stay names.
+module App.Placeholders exposing (..)
+
+kept : Int -> Int
+let kept _1_value = _1_value + value_1
+
+value_1 : Int
+let value_1 = 1
+
+binder : Int
+let binder =
+  let _1 = 1
+//    ^^ FLICK-S021
+  1
+
+parameter : Int -> Int
+let parameter _2 = 2
+//            ^^ FLICK-S021
+
+type alias Labelled = { _1 : Int }
+//                      ^^ FLICK-S021
+
+free : Int -> Int
+let free x = _1 + x
+//           ^^ FLICK-S022
+
+leading_zero : Int
+let leading_zero = _01
+//                 ^^^ FLICK-S020
+
+too_large : Int
+let too_large = _256
+//              ^^^^ FLICK-S020

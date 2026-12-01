@@ -32,7 +32,7 @@ let caches () =
   let lookups = Ref.make 0
   lookup : Key ->{; Missing} Float
   let lookup key =
-    Ref.update lookups (fun n -> n + 1)
+    Ref.update lookups (+ 1)
     if key.n < 0 then
       Fail.fail (Missing key.name)
     else
@@ -55,14 +55,14 @@ let caches () =
   )
   say ("options: " ++ show (opt, absent, success, Cache.has { name = "set"; n = 0 } cache))
   let refreshed = Cache.refresh { name = "ab"; n = 1 } cache
-  let dropped = Cache.invalidate_when { name = "set"; n = 0 } (fun v -> v > 40) cache
-  let kept = Cache.invalidate_when { name = "ab"; n = 1 } (fun v -> v > 40) cache
+  let dropped = Cache.invalidate_when { name = "set"; n = 0 } (> 40) cache
+  let kept = Cache.invalidate_when { name = "ab"; n = 1 } (> 40) cache
   Cache.invalidate { name = "bad"; n = -1 } cache
   say ("refresh: " ++ show (refreshed, Ref.get lookups, dropped, kept, Cache.size cache))
   say
     ("contents: "
       ++ show (
-        List.map (fun k -> k.name) (Cache.keys cache),
+        List.map .name (Cache.keys cache),
         Cache.values cache,
         List.map (fun (k, v) -> (k.name, v)) (Cache.entries cache),
       ))
@@ -102,7 +102,7 @@ let scoped () =
         ))
     ScopedCache.refresh "b" cache
     let r = ScopedCache.use "b" cache (fun v -> v)
-    let gone = ScopedCache.invalidate_when "c" (fun v -> v == "plain") cache
+    let gone = ScopedCache.invalidate_when "c" (== "plain") cache
     say ("refresh: " ++ r ++ " " ++ show gone)
     ScopedCache.invalidate_all cache
     let timed =
@@ -169,13 +169,13 @@ pools : Unit ->{Async} Unit
 let pools () =
   let made = Ref.make 0
   let item = task {
-    Ref.update made (fun n -> n + 1)
+    Ref.update made (+ 1)
     acquire ("item " ++ show (Ref.get made))
   }
   scope s {
     let pool : Pool.Pool s none String =
       Pool.make { acquire = item; size = 2; concurrency = None; targetUtilization = None }
-    let used = Pool.use (fun i -> "used " ++ i) pool
+    let used = Pool.use ("used " ++) pool
     let got = scope {
       let i = Pool.get pool
       Pool.reserve i pool
@@ -216,7 +216,7 @@ let resources () =
     let res : Resource.Resource s {Missing} String =
       Resource.manual
         (task {
-          Ref.update version (fun n -> n + 1)
+          Ref.update version (+ 1)
           if Ref.get version == 3 then
             Fail.fail (Missing "third")
           else

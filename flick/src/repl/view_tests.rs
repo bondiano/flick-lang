@@ -11,7 +11,7 @@ use super::view::{
 };
 use super::view_highlight::highlight;
 
-const CLOSURE_PHRASE: &str = "List.map (fun x -> x + 1) [1, 2]";
+const CLOSURE_PHRASE: &str = "List.map (+ 1) [1, 2]";
 const MATCH_PHRASE: &str = "match Some 41 with | Some n -> n + 1 | None -> 0";
 const EFFECT_DECL: &str = "effect Ask =\n  ask : Unit ->{} Int";
 const HANDLER_PHRASE: &str = "try Ask.ask () + 1 with | Ask.ask () -> 41";

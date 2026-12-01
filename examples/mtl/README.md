@@ -177,7 +177,7 @@ state returned alongside it.
 reader_example : ReaderT Float Identity (Float, Float, Float)
 let reader_example = do {
   before <- ask
-  inside <- local (fun n -> n + 10) ask
+  inside <- local (+ 10) ask
   after <- ask
   pure (before, inside, after)
 }

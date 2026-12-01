@@ -359,7 +359,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             root_defects: s.root_defects,
             runtime_fibers_started: s.runtime_fibers_started,
             host_mode: s.host_mode,
-            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
             bridge: None,
             host_callbacks,
             console_sink: None,

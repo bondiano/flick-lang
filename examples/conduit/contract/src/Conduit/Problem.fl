@@ -48,7 +48,7 @@ unauthorized : PureCodec Json Unauthorized
 let unauthorized =
   Codec.transform_as
     Unauthorized.schema
-    (fun b -> Unauthorized b.errors)
+    (Unauthorized _.errors)
     (fun (Unauthorized p) -> { errors = p })
     body
 
@@ -57,34 +57,26 @@ forbidden : PureCodec Json Forbidden
 let forbidden =
   Codec.transform_as
     Forbidden.schema
-    (fun b -> Forbidden b.errors)
+    (Forbidden _.errors)
     (fun (Forbidden p) -> { errors = p })
     body
 
 /// The body of a 404.
 not_found : PureCodec Json NotFound
 let not_found =
-  Codec.transform_as
-    NotFound.schema
-    (fun b -> NotFound b.errors)
-    (fun (NotFound p) -> { errors = p })
-    body
+  Codec.transform_as NotFound.schema (NotFound _.errors) (fun (NotFound p) -> { errors = p }) body
 
 /// The body of a 409.
 conflict : PureCodec Json Conflict
 let conflict =
-  Codec.transform_as
-    Conflict.schema
-    (fun b -> Conflict b.errors)
-    (fun (Conflict p) -> { errors = p })
-    body
+  Codec.transform_as Conflict.schema (Conflict _.errors) (fun (Conflict p) -> { errors = p }) body
 
 /// The body of a 422.
 unprocessable : PureCodec Json Unprocessable
 let unprocessable =
   Codec.transform_as
     Unprocessable.schema
-    (fun b -> Unprocessable b.errors)
+    (Unprocessable _.errors)
     (fun (Unprocessable p) -> { errors = p })
     body
 

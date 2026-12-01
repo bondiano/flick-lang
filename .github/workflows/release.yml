@@ -20,7 +20,7 @@ jobs:
               exit 1
             fi
           }
-          for manifest in flick/Cargo.toml editors/zed/Cargo.toml editors/zed/extension.toml; do
+          for manifest in flick/Cargo.toml flick-vm/Cargo.toml editors/zed/Cargo.toml editors/zed/extension.toml; do
             check "$manifest" "$(grep -m1 '^version = ' "$manifest" | cut -d'"' -f2)"
           done
           for manifest in runtime/package.json packages/effect-ts/package.json tools/astro-flick/package.json editors/vscode/package.json editors/tree-sitter-flick/tree-sitter.json; do
@@ -60,18 +60,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-      - run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
+      - run: |
+          cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
+          cargo build -p flick-vm --release --locked --bin flick-vm --target ${{ matrix.target }}
       - name: Package
         if: runner.os != 'Windows'
-        run: tar -czf flick-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick
+        run: |
+          tar -czf flick-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick flick-vm
+          tar -czf flick-vm-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release flick-vm
       - name: Package
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/${{ matrix.target }}/release/flick.exe -DestinationPath flick-${{ matrix.target }}.zip
+        run: |
+          Compress-Archive -Path target/${{ matrix.target }}/release/flick.exe,target/${{ matrix.target }}/release/flick-vm.exe -DestinationPath flick-${{ matrix.target }}.zip
+          Compress-Archive -Path target/${{ matrix.target }}/release/flick-vm.exe -DestinationPath flick-vm-${{ matrix.target }}.zip
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: flick-${{ matrix.target }}.*
+          path: flick*-${{ matrix.target }}.*
           if-no-files-found: error
 
   npm:
@@ -178,7 +184,7 @@ jobs:
           cat > tap/Formula/flick.rb <<EOF
           class Flick < Formula
             desc "Compiler and toolchain for the Flick language"
-            homepage "https://bondiano.github.io/flick-lang/"
+            homepage "https://flick-lang.dev/"
             version "$version"
             license "MIT"
 
@@ -205,7 +211,7 @@ jobs:
             end
 
             def install
-              bin.install "flick"
+              bin.install "flick", "flick-vm"
             end
 
             def caveats
@@ -214,6 +220,7 @@ jobs:
 
             test do
               assert_match version.to_s, shell_output("#{bin}/flick --version")
+              assert_match version.to_s, shell_output("#{bin}/flick-vm --version")
             end
           end
           EOF

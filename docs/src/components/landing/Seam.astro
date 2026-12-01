@@ -7,10 +7,11 @@ interface Props { label: string; from: string; to: [Branch, Branch] }
 const { label, from, to } = Astro.props;
 const [top, bottom] = to;
 ---
-<svg class="seam-map" viewBox="0 0 460 170" role="img" aria-label={label}>
+<svg class="seam-map" viewBox={`0 0 460 ${170 + 18 * Math.max(0, bottom.note.length - 1)}`} role="img" aria-label={label}>
   <path d="M28 85H94Q110 85 121.3 73.7L154.7 40.3Q166 29 182 29H300" />
   <path d="M94 85Q110 85 121.3 96.3L154.7 129.7Q166 141 182 141H300" />
   <circle class="map-station" cx="28" cy="85" r="20" />
+  <circle class="seam-junction" cx="94" cy="85" r="6" />
   <circle class="map-station" cx="300" cy="29" r="17" />
   <circle class="map-station" cx="300" cy="141" r="17" />
   <text x="8" y="130">{from}</text>

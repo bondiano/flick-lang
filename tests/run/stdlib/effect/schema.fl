@@ -20,7 +20,7 @@ type Shape = Circle Float | Square Float
 issues : SchemaError -> String
 let issues (SchemaError found) =
   let first : List SchemaIssue = found
-  "err " ++ String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) first)
+  "err " ++ String.join "; " (List.map (_1.path ++ ": " ++ _1.message) first)
 
 shown : Show a => Result SchemaError a -> String
 let shown result =
@@ -147,7 +147,7 @@ let main () =
   Platform.stdout_line ("BigInt.json: " ++ dec "\"-7\"" BigInt.json)
   Platform.stdout_line
     ("json_finite: " ++ wire (Codec.encode_result Float.json_finite Float.infinity))
-  let doubled = Codec.transform (fun n -> n * 2) (fun n -> n / 2) Float.json_finite
+  let doubled = Codec.transform (* 2) (/ 2) Float.json_finite
   Platform.stdout_line
     ("transform: " ++ dec "2" doubled ++ " -> " ++ wire (Codec.encode_result doubled 4))
   let parsed =
@@ -160,7 +160,7 @@ let main () =
       Float.to_string
       String.json
   Platform.stdout_line ("transform_result: " ++ dec "\"4\"" parsed ++ " | " ++ dec "\"x\"" parsed)
-  let positive = Codec.check (fun n -> n > 0) "a positive number" Float.json_finite
+  let positive = Codec.check (> 0) "a positive number" Float.json_finite
   Platform.stdout_line ("check: " ++ dec "-1" positive)
   let looked_up =
     Codec.transform_effect (fun s -> String.length s) (fun n -> String.repeat n "x") String.json

@@ -10,7 +10,7 @@
 //
 //   node tools/bench/index.mjs target/debug/flick [runs]
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { cpus } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,19 @@ export const checkNativeCoverage = (programs, nativeDirs, budgets) => {
 };
 
 export const evaluateRow = (row, budgets) => {
-  const { name, jsOutput, goStdout, goWallMs, goCpuMs, hasNative, nativeStdout, nativeWallMs, nativeCpuMs } = row;
+  const {
+    name,
+    jsOutput,
+    goStdout,
+    goWallMs,
+    goCpuMs,
+    goBytes,
+    hasNative,
+    nativeStdout,
+    nativeWallMs,
+    nativeCpuMs,
+    nativeBytes,
+  } = row;
   if (jsOutput !== goStdout) {
     throw new Error(`${name}: js printed ${JSON.stringify(jsOutput)}, go printed ${JSON.stringify(goStdout)}`);
   }
@@ -59,6 +71,7 @@ export const evaluateRow = (row, budgets) => {
       jsMs: row.jsMs,
       goWallMs,
       goCpuMs,
+      goBytes,
       goJsRatio: goWallMs / row.jsMs,
       error: null,
     };
@@ -79,8 +92,10 @@ export const evaluateRow = (row, budgets) => {
       jsMs: row.jsMs,
       goWallMs,
       goCpuMs,
+      goBytes,
       nativeWallMs,
       nativeCpuMs,
+      nativeBytes,
       goJsRatio: goWallMs / row.jsMs,
       ratio,
       budget: null,
@@ -96,8 +111,10 @@ export const evaluateRow = (row, budgets) => {
     jsMs: row.jsMs,
     goWallMs,
     goCpuMs,
+    goBytes,
     nativeWallMs,
     nativeCpuMs,
+    nativeBytes,
     goJsRatio: goWallMs / row.jsMs,
     ratio,
     budget,
@@ -106,9 +123,11 @@ export const evaluateRow = (row, budgets) => {
   };
 };
 
+const formatMegabytes = (bytes) => (Number.isFinite(bytes) && bytes >= 0 ? (bytes / 1e6).toFixed(2) : "—");
+
 const TABLE_HEADER = [
-  "| program | JS, ms | Go wall, ms | Go CPU, ms | native wall, ms | native CPU, ms | Go / JS | Go / native | budget |",
-  "| - | -: | -: | -: | -: | -: | -: | -: | -: |",
+  "| program | JS, ms | Go wall, ms | Go CPU, ms | native wall, ms | native CPU, ms | Go, MB | native, MB | Go / JS | Go / native | budget |",
+  "| - | -: | -: | -: | -: | -: | -: | -: | -: | -: | -: |",
 ].join("\n");
 
 const formatRow = (r) => {
@@ -116,15 +135,17 @@ const formatRow = (r) => {
   const js = r.jsMs.toFixed(1);
   const goWall = r.goWallMs.toFixed(1);
   const goCpu = r.goCpuMs.toFixed(1);
+  const goSize = formatMegabytes(r.goBytes);
   const goJs = r.goJsRatio.toFixed(2);
   if (!r.hasNative) {
-    return `| ${label} | ${js} | ${goWall} | ${goCpu} | — | — | ${goJs} | — | — |`;
+    return `| ${label} | ${js} | ${goWall} | ${goCpu} | — | — | ${goSize} | — | ${goJs} | — | — |`;
   }
   const natWall = r.nativeWallMs.toFixed(1);
   const natCpu = r.nativeCpuMs.toFixed(1);
+  const natSize = formatMegabytes(r.nativeBytes);
   const ratio = r.ratio.toFixed(2);
   const budget = r.budget === null ? "— (missing)" : `${r.budget}${r.failed ? " (failed)" : ""}`;
-  return `| ${label} | ${js} | ${goWall} | ${goCpu} | ${natWall} | ${natCpu} | ${goJs} | ${ratio} | ${budget} |`;
+  return `| ${label} | ${js} | ${goWall} | ${goCpu} | ${natWall} | ${natCpu} | ${goSize} | ${natSize} | ${goJs} | ${ratio} | ${budget} |`;
 };
 
 export const formatReport = (rows, meta) => {
@@ -276,9 +297,11 @@ const main = () => {
     }
     const js = timeNode("node", [join(out, "js", name, "flick-main.js"), ...args], jsRuns);
     const goBin = join(out, "go", name, exe);
+    const goBytes = statSync(goBin).size;
     if (hasNative) {
       const nativeBin = join(nativeOut, `${name}${binExt}`);
       run("go", ["build", "-o", nativeBin, `./${name}`], { cwd: nativeDir });
+      const nativeBytes = statSync(nativeBin).size;
       const pair = measurePair(rusageBin, { runs: goRuns, gogc, goBin, nativeBin, args });
       evaluated.push(
         evaluateRow(
@@ -289,10 +312,12 @@ const main = () => {
             goStdout: pair.go.stdout,
             goWallMs: pair.go.wallMinMs,
             goCpuMs: pair.go.cpuMinMs,
+            goBytes,
             hasNative: true,
             nativeStdout: pair.native.stdout,
             nativeWallMs: pair.native.wallMinMs,
             nativeCpuMs: pair.native.cpuMinMs,
+            nativeBytes,
           },
           budgets,
         ),
@@ -308,6 +333,7 @@ const main = () => {
             goStdout: single.stdout,
             goWallMs: single.wallMinMs,
             goCpuMs: single.cpuMinMs,
+            goBytes,
             hasNative: false,
           },
           budgets,

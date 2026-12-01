@@ -29,7 +29,7 @@ let tests = [
   ],
   Test.group "initialize" [
     Test.test "calls the function with each index in order" (fun () ->
-      Test.is_true "squares" (List.initialize (same 4) (fun i -> i * i) == [0, 1, 4, 9])
+      Test.is_true "squares" (List.initialize (same 4) (_1 * _1) == [0, 1, 4, 9])
     ),
     Test.test "of no elements" (fun () ->
       Test.is_true "empty" (List.initialize (same 0) (fun i -> i) == [])

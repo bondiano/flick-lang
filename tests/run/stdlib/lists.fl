@@ -8,27 +8,27 @@ foreign sleep from "../runtime/timers.mjs" "sleep"
 
 logged : Ref (List Float) -> Float ->{} Float
 let logged log n =
-  Ref.modify log (fun xs -> ((), xs ++ [n]))
+  Ref.modify log ((), _ ++ [n])
   n * 10
 
 /// Tracks how many tasks run at once, and the most at any time.
 track : Ref Float -> Ref Float -> Float -> Eff {Async} none Float
 let track active peak n = task {
-  let now = Ref.modify active (fun a -> (a + 1, a + 1))
-  Ref.modify peak (fun p -> ((), if now > p then now else p))
+  let now = Ref.modify active (_1 + 1, _1 + 1)
+  Ref.modify peak ((), if now > _1 then now else _1)
   sleep 5
-  Ref.modify active (fun a -> ((), a - 1))
+  Ref.modify active ((), _ - 1)
   n
 }
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  Platform.stdout_line (show (List.map (fun x -> x + 1) [1, 2, 3]))
+  Platform.stdout_line (show (List.map (+ 1) [1, 2, 3]))
   let log = Ref.make []
   let tens = List.map_effect (logged log) [3, 1, 2]
   Platform.stdout_line (show tens ++ " in order " ++ show (Ref.get log))
   let started = Ref.make 0
-  let requests = List.map (fun n -> task { Ref.modify started (fun s -> ((), s + 1)) }) [1, 2, 3]
+  let requests = List.map (fun n -> task { Ref.modify started ((), _ + 1) }) [1, 2, 3]
   Platform.stdout_line ("built, started " ++ show (Ref.get started))
   let active = Ref.make 0
   let peak = Ref.make 0

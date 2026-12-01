@@ -32,6 +32,7 @@ export const METRICS = {
   "lsp.hover_after_interface_edit.p95": { unit: "ms", better: "lower" },
   "load.json.go.rps": { unit: "req/s", better: "higher" },
   "load.json.go.binary": { unit: "bytes", better: "lower" },
+  "vm.runtime.binary": { unit: "bytes", better: "lower" },
   "load.ssr.rps": { unit: "req/s", better: "higher" },
   "lsp.rss.peak": { unit: "MiB", better: "lower" },
   "lsp.soak.rss.growth": { unit: "MiB", better: "lower" },
@@ -192,6 +193,14 @@ const main = async () => {
 
   const errors = [];
   try {
+    const vmExe = `flick-vm${process.platform === "win32" ? ".exe" : ""}`;
+    let vmRuntime = path.join(path.dirname(flick), vmExe);
+    if (!statSync(vmRuntime, { throwIfNoEntry: false })?.isFile()) {
+      execFileSync("cargo", ["build", "--release", "-p", "flick-vm", "--bin", "flick-vm"], { cwd: root, stdio: "inherit" });
+      vmRuntime = path.join(root, "target/release", vmExe);
+    }
+    values["vm.runtime.binary"] = statSync(vmRuntime).size;
+
     values["check.corpus"] = Math.round(checkCorpus(flick));
     console.log(`check corpus: median ${values["check.corpus"]} ms of ${RUNS}`);
 

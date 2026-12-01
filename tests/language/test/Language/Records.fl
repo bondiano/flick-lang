@@ -16,14 +16,14 @@ type BoxedRec = EmptyBox | Boxed { w : Int; h : Int; name : String }
   deriving Eq, Ord, Hash, Show, Schema
 
 move : Int -> Point -> Point
-let move dx p = { ...p; x = p.x + dx }
+let move = ({ ..._2; x = _2.x + _1 })
 
 /// A record built in another order than its type's.
 reversed : Int -> Int -> Point
 let reversed y x = { y = y; x = x }
 
 rename : String -> User -> User
-let rename name user = { ...user; name = name }
+let rename = ({ ..._2; name = _1 })
 
 nested : Int -> { outer : { inner : Int; keep : String }; n : Int }
 let nested n = { outer = { inner = n; keep = "k" }; n = n }

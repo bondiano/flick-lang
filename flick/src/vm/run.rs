@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::slice;
 
+use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
@@ -17,7 +18,7 @@ use flick_vm::tier0::{
 use flick_vm::{tier1, tier2};
 
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
-use super::{VmTier, lower, resolve_tier, target_override};
+use super::{VmTier, lower, resolve_tier_with_options, target_override};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -153,7 +154,12 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         RunSource::Image(_) | RunSource::Standalone(_) => None,
         RunSource::Project { project, .. } => Some(project.as_ref()),
     };
-    let tier = match resolve_tier(options.vm_tier.as_deref(), project_ref) {
+    let tier = match resolve_tier_with_options(
+        Verb::Run,
+        options.vm_tier.as_deref(),
+        &options.backend_options,
+        project_ref,
+    ) {
         Ok(tier) => tier,
         Err(diagnostics) => {
             report::render(global, &sources, &diagnostics);
@@ -163,13 +169,33 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
     if let RunSource::Image(path) = run_source {
         return run_image(&path, tier, options, &sources, global);
     }
+    run_source_program(
+        &host,
+        &mut sources,
+        &run_source,
+        project_ref,
+        tier,
+        options,
+        global,
+    )
+}
+
+fn run_source_program(
+    host: &FsHost,
+    sources: &mut SourceMap,
+    run_source: &RunSource,
+    project_ref: Option<&Project>,
+    tier: VmTier,
+    options: &RunArguments,
+    global: &GlobalArguments,
+) -> ExitCode {
     let target_overridden = options::resolve_target(options.target.as_deref(), project_ref)
         .is_ok_and(|(_, overridden)| overridden);
     if let Err(diagnostic) = builtins::prepare_in(false) {
-        report::render(global, &sources, &[diagnostic]);
+        report::render(global, sources, &[diagnostic]);
         return ExitCode::from(2);
     }
-    let (roots, explicit_entry) = match &run_source {
+    let (roots, explicit_entry) = match run_source {
         RunSource::Image(_) => unreachable!("handled above"),
         RunSource::Standalone(path) => (vec![path.clone()], None),
         RunSource::Project {
@@ -185,8 +211,8 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         options.no_native_overrides,
     );
     let (mut diagnostics, mut compilation) = package_cache::compile_for(
-        &host,
-        &mut sources,
+        host,
+        sources,
         project_ref,
         &roots,
         Some(&override_cfg),
@@ -196,7 +222,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         diagnostics = report::promote(&diagnostics);
     }
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        report::render(global, &sources, &diagnostics);
+        report::render(global, sources, &diagnostics);
         return report::exit_code(&diagnostics);
     }
     compilation.modules.retain(|c| !c.test);
@@ -205,7 +231,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         diagnostics = report::promote(&diagnostics);
     }
     if !diagnostics.is_empty() {
-        report::render(global, &sources, &diagnostics);
+        report::render(global, sources, &diagnostics);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return report::exit_code(&diagnostics);
         }
@@ -213,7 +239,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
     let entry_module = match find_entry_module(&compilation.modules, &roots, explicit_entry) {
         Ok(name) => name,
         Err(diagnostic) => {
-            report::render(global, &sources, slice::from_ref(&diagnostic));
+            report::render(global, sources, slice::from_ref(&diagnostic));
             return report::exit_code(slice::from_ref(&diagnostic));
         }
     };
@@ -227,7 +253,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
                 Severity::Error,
                 format!("VM lowering failed: {err}"),
             );
-            report::render(global, &sources, &[diagnostic]);
+            report::render(global, sources, &[diagnostic]);
             return ExitCode::from(1);
         }
     };
@@ -236,7 +262,7 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         &lowered,
         &entry,
         options.args.clone(),
-        &sources,
+        sources,
         global,
     )
 }

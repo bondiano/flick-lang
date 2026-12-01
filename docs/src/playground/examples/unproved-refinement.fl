@@ -1,0 +1,9 @@
+// `Port.prove n` asks the compiler to prove `n > 0 && n < 65536`.
+// Because the branch only checks `n > 0`, the upper bound is unproved: FLICK-T077.
+// Add `&& n < 65536` to make the proof succeed.
+module Main exposing (as_port)
+
+refined type Port = Int where fun n -> n > 0 && n < 65536
+
+as_port : Int -> Option Port
+let as_port n = if n > 0 then Some (Port.prove n) else None

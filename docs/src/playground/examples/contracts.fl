@@ -1,0 +1,18 @@
+// Function contracts state preconditions (`require`) and postconditions (`ensure`).
+// The checker verifies what it can statically and checks boundaries cleanly.
+module Main exposing (main)
+
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let after_rent = withdraw 1000 350
+  let after_food = withdraw after_rent 125
+  Platform.stdout_line "After rent: \{show after_rent}"
+  Platform.stdout_line "After food: \{show after_food}"

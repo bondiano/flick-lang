@@ -6,8 +6,8 @@ type error Broke = Broke
 
 transfer : Float -> TxRef.TxRef Float -> TxRef.TxRef Float ->{Tx.Transaction; Broke} Unit
 let transfer amount src dst =
-  TxRef.update (fun b -> b - amount) src
-  TxRef.update (fun b -> b + amount) dst
+  TxRef.update (_ - amount) src
+  TxRef.update (+ amount) dst
   if TxRef.get src < 0 then Fail.fail Broke
 
 /// Retries until `flag` is set, telling `started` once it has to wait, so
@@ -47,7 +47,7 @@ let main () =
     | Broke -> "rolled back"
   Platform.stdout_line ("second: " ++ second)
   Platform.stdout_line ("balances: " ++ show (Tx.atomically (task { (TxRef.get a, TxRef.get b) })))
-  let old = Tx.atomically (task { TxRef.modify (fun x -> (x, x * 2)) a })
+  let old = Tx.atomically (task { TxRef.modify (_1, _1 * 2) a })
   Platform.stdout_line ("modify: " ++ show (old, Tx.atomically (task { TxRef.get a })))
   let nested =
     Tx.atomically

@@ -9,6 +9,8 @@ use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseK
 
 use super::backend_catalog::{discover_backends, format_backend_table};
 use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
+#[cfg(feature = "vm")]
+use super::bytecode::BytecodeView;
 use super::compare::{CompareConfig, ComparePlan, run_compare};
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{
@@ -58,6 +60,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().browse(module)
     }
 
+    fn list_scope(&mut self, query: &str) -> EngineResponse {
+        self.active_mut().list_scope(query)
+    }
+
     fn doc_of(&mut self, name: &str) -> EngineResponse {
         self.active_mut().doc_of(name)
     }
@@ -73,6 +79,15 @@ impl ReplEngine for SwitchingReplEngine {
         options: CodeViewOptions,
     ) -> EngineResponse {
         self.active_mut().code_view(kind, expr, options)
+    }
+
+    #[cfg(feature = "vm")]
+    fn inspect_bytecode(
+        &mut self,
+        phrase: &str,
+        options: CodeViewOptions,
+    ) -> Result<BytecodeView, String> {
+        self.active_mut().inspect_bytecode(phrase, options)
     }
 
     fn prepare_fix(&self) -> FixPreview {
@@ -332,6 +347,11 @@ impl ReplEngine for SwitchingReplEngine {
                 .map(|e| (e.id, e.source.clone()))
                 .collect()
         }
+    }
+
+    #[cfg(feature = "vm")]
+    fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
+        self.active_mut().debug_action(action)
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

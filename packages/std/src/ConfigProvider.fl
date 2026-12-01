@@ -109,6 +109,8 @@ let from_dot_env options =
     }
     text
 
+/// Resolves a field or index path in an FLN value and converts the target
+/// into a configuration node.
 fln_node_at : Options -> Path -> Fln.Value -> Option Node
 let rec fln_node_at options path value =
   match path with

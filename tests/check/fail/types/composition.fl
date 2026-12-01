@@ -1,7 +1,7 @@
 module App.Composition exposing (..)
 
 inc : Int -> Int
-let inc n = n + 1
+let inc = (+ 1)
 
 not_a_function : Int -> Int
 let not_a_function = inc >> "three"

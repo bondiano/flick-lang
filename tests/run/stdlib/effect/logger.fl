@@ -7,7 +7,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 simple : Logger.Logger String
-let simple = Logger.make (fun o -> show o.logLevel ++ " " ++ String.join " " o.message)
+let simple = Logger.make (show _1.logLevel ++ " " ++ String.join " " _1.message)
 
 replace : Logger.LayerOptions
 let replace = { mergeWithExisting = false }
@@ -55,7 +55,7 @@ let main () =
     (fun () -> Log.info "formatted")
   let structured =
     Logger.map
-      (fun s -> s.message == ["formatted"] && s.level == "INFO" && s.cause == None)
+      (_1.message == ["formatted"] && _1.level == "INFO" && _1.cause == None)
       Logger.format_structured
   logged (Logger.batched keep replace structured) (fun () -> Log.info "formatted")
   Platform.stdout_line ("formats " ++ show (Ref.get formats))

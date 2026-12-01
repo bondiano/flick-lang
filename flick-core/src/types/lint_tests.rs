@@ -1,7 +1,6 @@
 //! Helpers for the tests of the lints and their fixes.
 
-use crate::diagnostics::Diagnostic;
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Code, Diagnostic, Severity};
 use crate::source::SourceMap;
 
 pub const HEAD: &str = "module Probe exposing (..)\n\n";
@@ -36,12 +35,17 @@ pub fn fixed(text: &str, code: &str) -> Option<String> {
 
 /// Fixes the `code` diagnostics of `body` and checks the result compiles.
 pub fn assert_fix(body: &str, code: &str, want: &str) {
+    assert_fix_allowing(body, code, want, &[]);
+}
+
+/// [`assert_fix`], allowing the errors coded `allowed` in the result.
+pub fn assert_fix_allowing(body: &str, code: &str, want: &str, allowed: &[Code]) {
     let text = format!("{HEAD}{body}");
     let out = fixed(&text, code).unwrap_or_else(|| panic!("no {code} fix"));
     assert_eq!(out, format!("{HEAD}{want}"));
     let errors: Vec<_> = check(&out)
         .into_iter()
-        .filter(|d| d.severity == Severity::Error)
+        .filter(|d| d.severity == Severity::Error && !allowed.contains(&d.code))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }

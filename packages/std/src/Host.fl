@@ -38,25 +38,34 @@ import Layer
 import PlatformError
 
 service Console =
+  /// Writes a line to the standard output stream.
   stdout_line : String ->{} Unit
+  /// Writes a line to the standard error stream.
   stderr_line : String ->{} Unit
+  /// Writes to standard output without appending a newline.
   stdout_write : String ->{} Unit
 
 service Clock =
+  /// Reads the wall-clock time in milliseconds since the Unix epoch.
   current_time_millis : Unit ->{} Float
+  /// Reads the wall-clock time in nanoseconds since the Unix epoch.
   current_time_nanos : Unit ->{} BigInt
+  /// Reads a monotonic clock in nanoseconds for measuring elapsed time.
   monotonic_time_nanos : Unit ->{} BigInt
 
 /// A draw in [0, 1). Implementations may hold their own seeded state.
 service Random =
+  /// Draws a sample in the interval [0, 1).
   next : Unit ->{} Float
 
 service Environment =
+  /// Reads one environment variable, yielding `None` if it is absent.
   env : String ->{} Option String
   /// Every variable, as pairs of its name and value.
   vars : Unit ->{} List (String, String)
 
 service Arguments =
+  /// Reads the process arguments supplied by the host.
   args : Unit ->{} List String
 
 /// A program to run, as `ChildProcess.make` describes it.
@@ -67,44 +76,57 @@ type Child (s : Region)
 
 /// Starts child processes; `ChildProcess` runs its commands through it.
 service Process =
+  /// Starts a child process managed by the caller’s scope.
   spawn : forall s. Command ->{Scope s; PlatformError.PlatformError} Child s
 
+/// Writes a line followed by a newline to the host's standard output.
 raw_stdout_line : String ->{} Unit
 foreign raw_stdout_line from "flick:rt" "stdoutLine"
 
+/// Writes a line followed by a newline to the host's standard error.
 raw_stderr_line : String ->{} Unit
 foreign raw_stderr_line from "flick:rt" "stderrLine"
 
+/// Writes text to the host's standard output without appending a newline.
 raw_stdout_write : String ->{} Unit
 foreign raw_stdout_write from "flick:rt" "stdoutWrite"
 
+/// Reads the host's wall-clock time in milliseconds since the Unix epoch.
 raw_current_time_millis : Unit ->{} Float
 foreign effect raw_current_time_millis from "flick:Clock" "flickCurrentTimeMillis"
   arity 0
 
+/// Reads the host's wall-clock time in nanoseconds since the Unix epoch.
 raw_current_time_nanos : Unit ->{} BigInt
 foreign effect raw_current_time_nanos from "flick:Clock" "flickCurrentTimeNanos"
   arity 0
 
+/// Reads the host's monotonic clock in nanoseconds for measuring elapsed
+/// time.
 raw_monotonic_time_nanos : Unit ->{} BigInt
 foreign effect raw_monotonic_time_nanos from "flick:Clock" "flickMonotonicTimeNanos"
   arity 0
 
+/// Draws a random floating-point sample from the host.
 raw_next : Unit ->{} Float
 foreign effect raw_next from "flick:Random" "flickNext"
   arity 0
 
+/// Reads one host environment variable, yielding `None` if it is absent.
 raw_env : String ->{} Option String
 foreign raw_env from "flick:rt" "platformEnv"
 
+/// Returns the host environment as name-value pairs.
 raw_vars : Unit ->{} List (String, String)
 foreign raw_vars from "flick:rt" "platformVars"
   arity 0
 
+/// Returns command-line arguments from the host.
 raw_args : Unit ->{} List String
 foreign raw_args from "flick:rt" "platformArgs"
   arity 0
 
+/// Starts a host process whose lifetime is managed by the current scope.
 raw_spawn : Command ->{Scope s; PlatformError.PlatformError} Child s
 foreign effect raw_spawn from "flick:rt" "processSpawn"
 
@@ -117,6 +139,7 @@ let console =
     stdout_write = raw_stdout_write
   }
 
+/// Provides the host's wall and monotonic clocks.
 clock : Layer none none {Clock}
 let clock =
   Layer.succeed Clock {
@@ -125,15 +148,19 @@ let clock =
     monotonic_time_nanos = raw_monotonic_time_nanos
   }
 
+/// Provides the host's random source.
 random : Layer none none {Random}
 let random = Layer.succeed Random { next = raw_next }
 
+/// Provides ambient host environment variables.
 environment : Layer none none {Environment}
 let environment = Layer.succeed Environment { env = raw_env; vars = raw_vars }
 
+/// Provides ambient command-line arguments.
 arguments : Layer none none {Arguments}
 let arguments = Layer.succeed Arguments { args = raw_args }
 
+/// Provides scoped child process spawning on the host.
 process : Layer none none {Process}
 let process = Layer.succeed Process { spawn = raw_spawn }
 

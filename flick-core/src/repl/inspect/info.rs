@@ -306,7 +306,7 @@ impl Session {
         self.format_grouped_exports("Repl", &exports)
     }
 
-    fn format_grouped_exports(&self, title: &str, exports: &[&Export]) -> String {
+    pub(super) fn format_grouped_exports(&self, title: &str, exports: &[&Export]) -> String {
         let mut types = Vec::new();
         let mut constructors = Vec::new();
         let mut classes = Vec::new();

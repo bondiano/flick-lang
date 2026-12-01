@@ -118,3 +118,9 @@ let returned_closure n =
   x = x + 1
   fun () -> x
 //          ^ FLICK-G005 `x`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @50:12-50:32
+//~ FLICK-T097 @56:13-57:22
+//~ FLICK-T097 @68:3-68:24

@@ -1,0 +1,8 @@
+module Birdwatch.WelcomeTest exposing (tests)
+
+import Birdwatch.Welcome exposing (greeting)
+
+tests : List Test.Test
+let tests = [
+  Test.test "greets the reader" (fun () -> Test.equal "Welcome to Birdwatch." greeting),
+]

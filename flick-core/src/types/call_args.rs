@@ -117,7 +117,8 @@ impl Checker<'_> {
 pub(super) fn applied_where_written(head: &Node) -> bool {
     let head = unparen(head);
     match head.kind {
-        K::AccessorExpr => true,
+        // a section is the `fun` it stands for
+        K::AccessorExpr | K::SectionExpr | K::OperatorSection => true,
         K::FunExpr => head
             .nodes()
             .find(|n| super::patterns::is_pattern(n.kind))

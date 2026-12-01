@@ -33,8 +33,8 @@ let main () =
   let changed =
     Tx.atomically
       (task {
-        let old = TxHashMap.modify "ann" (fun n -> n + 10) scores
-        let none_old = TxHashMap.modify "zed" (fun n -> n + 10) scores
+        let old = TxHashMap.modify "ann" (+ 10) scores
+        let none_old = TxHashMap.modify "zed" (+ 10) scores
         TxHashMap.modify_at "dan" (fun _ -> Some 4) scores
         TxHashMap.modify_at "cid" (fun _ -> None) scores
         TxHashMap.set_many [("eve", 5), ("fay", 6)] scores

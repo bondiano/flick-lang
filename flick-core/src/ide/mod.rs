@@ -14,6 +14,7 @@ mod hover;
 mod locals;
 mod navigate;
 mod paths;
+mod placeholders;
 mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
 mod proof_complete;
@@ -30,6 +31,7 @@ pub use actions::Action;
 pub use complete::{Completion, CompletionKind};
 pub use highlights::{Highlight, HighlightKind};
 pub use hints::Help;
+pub use placeholders::{Decision, Spot, Substituted, fresh_prefix, substitute};
 pub use proofs::ProofView;
 pub use symbols::Outline;
 pub use tokens::TOKEN_TYPES;
@@ -500,6 +502,8 @@ mod optional_paths_tests;
 mod paths_tests;
 #[cfg(test)]
 mod pattern_tests;
+#[cfg(test)]
+mod placeholders_tests;
 #[cfg(test)]
 mod privacy_tests;
 #[cfg(test)]

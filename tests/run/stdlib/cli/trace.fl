@@ -24,8 +24,7 @@ foreign set_env from "./env.mjs" "set"
 /// A logger writing the level and the message, without the time.
 plain : Logger.Logger Unit
 let plain =
-  Logger.with_console_log
-    (Logger.make (fun o -> show o.logLevel ++ " " ++ String.join " " o.message))
+  Logger.with_console_log (Logger.make (show _1.logLevel ++ " " ++ String.join " " _1.message))
 
 /// A child span of the command's, with an attribute.
 options : Tracer.SpanOptions

@@ -167,3 +167,117 @@ export const search = async (query: string) => {
 export const exerciseDone = (key: string): boolean => {
   try { return localStorage.getItem(`flick.lesson.${key}.done`) === "1"; } catch { return false; }
 };
+
+export const tourVisited = (id: string): boolean => {
+  try { return localStorage.getItem(`flick.tour.seen.${id}`) === "1"; } catch { return false; }
+};
+
+export const tourLast = (): string => {
+  try { return localStorage.getItem("flick.tour.last") ?? ""; } catch { return ""; }
+};
+
+export const recordTourVisit = (id: string): void => {
+  remember("flick.tour.last", id);
+  remember(`flick.tour.seen.${id}`, "1");
+};
+
+const updateChapterMeters = (board: Element, countDone: (chapter: Element) => [number, number]): void => {
+  board.querySelectorAll<HTMLElement>("[data-chapter-id]").forEach((chapter) => {
+    const [done, total] = countDone(chapter);
+    const pct = total > 0 ? Math.round((done * 100) / total) : 0;
+    const meter = chapter.querySelector<HTMLElement>(".learning-chapter-progress");
+    if (meter) meter.textContent = `${done}/${total}`;
+    const bar = chapter.querySelector<HTMLElement>(".learning-chapter-bar-fill");
+    if (bar) bar.style.width = `${pct}%`;
+    chapter.toggleAttribute("data-chapter-done", total > 0 && done === total);
+    chapter.toggleAttribute("data-chapter-started", done > 0 && done < total);
+  });
+};
+
+export const syncCourseBoard = (doneKeys: ReadonlyArray<string>, nextKey: string): void => {
+  const board = document.querySelector('.learning-grid[data-board="course"]');
+  if (!board) return;
+  const doneSet = new Set(doneKeys);
+  board.querySelectorAll<HTMLElement>("[data-exercise-key]").forEach((item) => {
+    const key = item.dataset.exerciseKey ?? "";
+    item.toggleAttribute("data-done", doneSet.has(key));
+    item.toggleAttribute("data-next", key !== "" && key === nextKey);
+  });
+  updateChapterMeters(board, (chapter) => {
+    const items = chapter.querySelectorAll<HTMLElement>("[data-exercise-key]");
+    let solved = 0;
+    items.forEach((item) => { if (doneSet.has(item.dataset.exerciseKey ?? "")) solved += 1; });
+    return [solved, items.length];
+  });
+};
+
+export const syncTourBoard = (
+  seenIds: ReadonlyArray<string>,
+  doneKeys: ReadonlyArray<string>,
+  lastId: string,
+): void => {
+  const board = document.querySelector('.learning-grid[data-board="tour"]');
+  if (!board) return;
+  const seenSet = new Set(seenIds);
+  const doneSet = new Set(doneKeys);
+  board.querySelectorAll<HTMLElement>("[data-lesson-id]").forEach((item) => {
+    const id = item.dataset.lessonId ?? "";
+    const exKey = item.dataset.exerciseKey ?? "";
+    item.toggleAttribute("data-seen", seenSet.has(id));
+    item.toggleAttribute("data-done", exKey !== "" && doneSet.has(exKey));
+    item.toggleAttribute("data-last", id !== "" && id === lastId);
+  });
+  updateChapterMeters(board, (chapter) => {
+    const items = chapter.querySelectorAll<HTMLElement>("[data-lesson-id]");
+    let visited = 0;
+    items.forEach((item) => {
+      const id = item.dataset.lessonId ?? "";
+      const exKey = item.dataset.exerciseKey ?? "";
+      if (seenSet.has(id) || (exKey !== "" && doneSet.has(exKey))) visited += 1;
+    });
+    return [visited, items.length];
+  });
+};
+
+export const syncLessonStepper = (
+  doneKeys: ReadonlyArray<string>,
+  seenIds: ReadonlyArray<string>,
+  lastId: string,
+): void => {
+  const doneSet = new Set(doneKeys);
+  const seenSet = new Set(seenIds);
+  document.querySelectorAll<HTMLElement>("[data-step-key]").forEach((el) => {
+    el.toggleAttribute("data-done", doneSet.has(el.dataset.stepKey ?? ""));
+  });
+  document.querySelectorAll<HTMLElement>("[data-step-id]").forEach((el) => {
+    const id = el.dataset.stepId ?? "";
+    const exKey = el.dataset.stepExercise ?? "";
+    el.toggleAttribute("data-seen", seenSet.has(id));
+    el.toggleAttribute("data-done", exKey !== "" && doneSet.has(exKey));
+    el.toggleAttribute("data-last", id !== "" && id === lastId);
+  });
+  const drawer = document.getElementById("learning-syllabus");
+  if (!drawer) return;
+  drawer.querySelectorAll<HTMLElement>("[data-exercise-key]").forEach((el) => {
+    el.toggleAttribute("data-done", doneSet.has(el.dataset.exerciseKey ?? ""));
+  });
+  drawer.querySelectorAll<HTMLElement>("[data-lesson-id]").forEach((el) => {
+    const id = el.dataset.lessonId ?? "";
+    const exKey = el.dataset.exerciseKey ?? "";
+    el.toggleAttribute("data-seen", seenSet.has(id));
+    el.toggleAttribute("data-done", exKey !== "" && doneSet.has(exKey));
+  });
+};
+
+let watchingLessonDone = false;
+export const watchLessonDone = (): void => {
+  if (watchingLessonDone) return;
+  watchingLessonDone = true;
+  window.addEventListener("flick:lesson-done", (event: Event) => {
+    const key = (event as CustomEvent<{ key?: string }>).detail?.key ?? "";
+    if (key === "") return;
+    document.querySelectorAll<HTMLElement>(`[data-step-key="${CSS.escape(key)}"], [data-step-exercise="${CSS.escape(key)}"], #learning-syllabus [data-exercise-key="${CSS.escape(key)}"]`).forEach((el) => {
+      el.setAttribute("data-done", "");
+    });
+  });
+};

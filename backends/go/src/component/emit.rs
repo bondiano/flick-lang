@@ -14,7 +14,8 @@ use flick_ir::Module;
 use super::data::{BuildKind, Command, Data};
 use super::{failure, optimize};
 use crate::codegen::{
-    self, GO_SUM, Input, PACKAGES, Package, RUNTIME, Unsupported, go_mod_with_deps, merge_go_sum,
+    self, GO_SUM, Input, PACKAGES, Package, Unsupported, go_mod_with_deps, merge_go_sum,
+    reachable_runtime,
 };
 
 /// The name of the program that runs a project's tests.
@@ -246,10 +247,15 @@ fn add(
         // are present and no runtime or project `go.sum` was seeded.
         uses_go_deps
     };
+    let runtime = reachable_runtime(&code, &packages);
     let package_files = packages.iter().flat_map(|p| p.files);
     files.extend(package_files.map(|(p, c)| ((*p).to_owned(), (*c).to_owned())));
     files.extend(code);
-    files.extend((RUNTIME.iter()).map(|(p, c)| (format!("flickrt/{p}"), (*c).to_owned())));
+    files.extend(
+        runtime
+            .into_iter()
+            .map(|(p, c)| (format!("flickrt/{p}"), c.to_owned())),
+    );
     let inputs = (files.iter())
         .map(|(path, _)| InputRef::Artifact(format!("go:{dir}/{path}")))
         .collect();
@@ -261,6 +267,26 @@ fn add(
             kind: ArtifactKind::Source,
             bytes: contents.into_bytes(),
         }));
+    push_build_and_launch(
+        result,
+        data,
+        go,
+        name,
+        &dir,
+        inputs,
+        capture_generated_go_sum,
+    );
+}
+
+fn push_build_and_launch(
+    result: &mut BuildResult,
+    data: &Data,
+    go: &Toolchain,
+    name: &str,
+    dir: &str,
+    inputs: Vec<InputRef>,
+    capture_generated_go_sum: bool,
+) {
     let executable = format!("flick-{name}{}", if data.windows { ".exe" } else { "" });
     let env = |key: &str, value: &str| OptionValue {
         key: key.into(),
@@ -283,7 +309,7 @@ fn add(
         id: format!("build:{name}"),
         dependencies: vec![],
         toolchain: go.clone(),
-        arguments: ["build", "-C", &dir, "-trimpath", "-buildvcs=false", "-o"]
+        arguments: ["build", "-C", dir, "-trimpath", "-buildvcs=false", "-o"]
             .into_iter()
             .map(str::to_owned)
             .chain([format!("../../{}", outputs[0].path), ".".to_owned()])

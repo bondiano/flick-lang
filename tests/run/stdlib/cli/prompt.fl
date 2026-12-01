@@ -10,7 +10,7 @@ let key name = { input = None; key = { name = name; ctrl = false; meta = false; 
 typed : String -> List Terminal.UserInput
 let typed text =
   List.map
-    (fun c -> { input = Some c; key = { name = c; ctrl = false; meta = false; shift = false } })
+    ({ input = Some _1; key = { name = _1; ctrl = false; meta = false; shift = false } })
     (String.chars text)
 
 /// The key presses of a script: `<name>` presses that key, other text is typed.

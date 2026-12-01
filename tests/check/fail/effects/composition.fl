@@ -5,7 +5,7 @@ say_n : Int ->{} Int
 foreign say_n from "./io.js" "sayN"
 
 inc : Int -> Int
-let inc n = n + 1
+let inc = (+ 1)
 
 pure_only : List Int -> List Int
 let pure_only xs = List.map (say_n >> inc) xs

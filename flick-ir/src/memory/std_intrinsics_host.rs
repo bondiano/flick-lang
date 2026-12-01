@@ -69,6 +69,13 @@ pub enum HostServiceIntrinsic {
     ProcessReadStderr,
     ProcessOutputString,
     ProcessOutputLines,
+
+    // Native HTTP server & router (`packages/http/src/Http/{Server,Router}.fl`)
+    HttpBind,
+    HttpClose,
+    HttpAccept,
+    HttpRespond,
+    HttpRouteMatch,
 }
 
 impl HostServiceIntrinsic {
@@ -103,7 +110,9 @@ impl HostServiceIntrinsic {
             | Self::ProcessReadStdout
             | Self::ProcessReadStderr
             | Self::ProcessOutputString
-            | Self::ProcessOutputLines => 1,
+            | Self::ProcessOutputLines
+            | Self::HttpClose
+            | Self::HttpAccept => 1,
 
             Self::FileWrite
             | Self::FsAccess
@@ -126,7 +135,9 @@ impl HostServiceIntrinsic {
             | Self::ProcessSetEnv
             | Self::ProcessPipeTo
             | Self::ProcessSetStdin
-            | Self::ProcessKillWith => 2,
+            | Self::ProcessKillWith
+            | Self::HttpBind
+            | Self::HttpRespond => 2,
 
             Self::FsCopy
             | Self::FsChown
@@ -136,6 +147,8 @@ impl HostServiceIntrinsic {
             | Self::FsSeek
             | Self::FsReadAlloc
             | Self::ProcessPrefix => 3,
+
+            Self::HttpRouteMatch => 4,
         }
     }
 }

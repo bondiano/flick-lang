@@ -252,14 +252,15 @@ func unitIndex(s, part string, last bool) Opt[int32] {
 // Chars is the code points of a string, each a string.
 // asciiChars is each ASCII character as a string value, made once: a
 // string as a value is an allocation otherwise.
-var asciiChars = func() (chars [128]Value) {
-	for i := range chars {
-		chars[i] = string(rune(i))
-	}
-	return chars
-}()
+var asciiChars onFirstUse[[128]Value]
 
 func Chars(s string) Value {
+	table := asciiChars.get(func() (chars [128]Value) {
+		for i := range chars {
+			chars[i] = string(rune(i))
+		}
+		return chars
+	})
 	count := 0
 	for i := 0; i < len(s); i++ {
 		if s[i]&0xC0 != 0x80 {
@@ -269,7 +270,7 @@ func Chars(s string) Value {
 	out := make([]Value, 0, count)
 	for len(s) > 0 {
 		if s[0] < 0x80 {
-			out = append(out, asciiChars[s[0]])
+			out = append(out, table[s[0]])
 			s = s[1:]
 			continue
 		}

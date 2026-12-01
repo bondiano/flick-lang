@@ -285,7 +285,7 @@ use_into : Into a b => a -> b
 let use_into x = into x
 
 use_prelude_functor : Functor f => f Int -> f Int
-let use_prelude_functor x = map (fun n -> n + 1) x
+let use_prelude_functor x = map (+ 1) x
 ";
     let f = fixture_of(&[("src/App/Classes.fl", provider), ("src/App/Main.fl", main)]);
     let ide = f.ide();

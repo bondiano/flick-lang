@@ -157,8 +157,7 @@ foreign image_load from "./bridge.ts" "imageLoad"
   arity 2
   catch JsError.from_js
 
-image_list :
-  String ->{Async; JsError} { ok : Bool; text : String; storage_available : Bool }
+image_list : String ->{Async; JsError} { ok : Bool; text : String; storage_available : Bool }
 foreign image_list from "./bridge.ts" "imageList"
   arity 1
   catch JsError.from_js

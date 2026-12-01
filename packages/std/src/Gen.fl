@@ -4,6 +4,7 @@ module Gen exposing (..)
 
 type Gen a
 
+/// Always generates the given value.
 constant : a -> Gen a
 foreign pure constant from "flick:rt" "genConstant"
 
@@ -15,6 +16,7 @@ foreign pure number from "flick:rt" "genNumber"
 int : Int -> Int -> Gen Int
 foreign pure int from "flick:rt" "genInt"
 
+/// Generates Boolean values.
 bool : Gen Bool
 foreign pure bool from "flick:rt" "genBool"
 
@@ -30,6 +32,7 @@ foreign pure list from "flick:rt" "genList"
 one_of : List a -> Gen a
 foreign pure one_of from "flick:rt" "genOneOf"
 
+/// Generates a pair using the supplied generator for each component.
 pair : Gen a -> Gen b -> Gen (a, b)
 foreign pure pair from "flick:rt" "genPair"
 
@@ -39,6 +42,7 @@ function : Hash a => Gen b -> Gen (a -> b)
 foreign pure function from "flick:rt" "genFunction"
   arity 1
 
+/// Transforms each value produced by a generator.
 map : (a -> b)^c -> Gen a -> Gen b
 foreign pure map from "flick:rt" "genMap"
   arity 2

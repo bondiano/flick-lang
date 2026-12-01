@@ -5,19 +5,19 @@
 module Language.Floats exposing (tests)
 
 add : Float -> Float -> Float
-let add a b = a + b
+let add = (+)
 
 mul : Float -> Float -> Float
-let mul a b = a * b
+let mul = (*)
 
 div : Float -> Float -> Float
-let div a b = a / b
+let div = (/)
 
 rem : Float -> Float -> Float
-let rem a b = a % b
+let rem = (%)
 
 pow : Float -> Float -> Float
-let pow a b = a ** b
+let pow = (**)
 
 /// `show` of each number.
 shows : List Float -> List String

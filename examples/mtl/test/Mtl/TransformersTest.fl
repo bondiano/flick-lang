@@ -37,7 +37,7 @@ suite "transformer behavior" {
     action : ReaderT Float Identity (Float, Float, Float)
     let action = do {
       before <- ask
-      inside <- local (fun n -> n + 10) ask
+      inside <- local (+ 10) ask
       after <- ask
       pure (before, inside, after)
     }
@@ -95,7 +95,7 @@ suite "transformer behavior" {
     let seen = Ref.make []
     counted : Float -> Eff none none Float
     let counted n = task {
-      Ref.update seen (fun xs -> xs ++ [n])
+      Ref.update seen (++ [n])
       n
     }
     action : MaybeT (Eff none none) Float

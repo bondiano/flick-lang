@@ -19,34 +19,46 @@ type error WriteError = WriteError String
   deriving Eq, Show
 
 service FileSystem =
+  /// Opens the path and ties the handle to the owning scope, which closes it.
   open : forall s. Path ->{Async, Scope s; OpenError} File s
+  /// Reads text from an existing file handle.
   read_handle : forall s. File s ->{Async; ReadError} String
+  /// Reads the file at the path as text.
   read_file : Path ->{Async; ReadError} String
+  /// Writes text to the file at the path.
   write_file : Path -> String ->{Async; WriteError} Unit
 
+/// Opens a file whose handle is closed when its owning scope ends.
 open_scoped : Path ->{Async, FileSystem, Scope s; OpenError} File s
 let open_scoped path = FileSystem.open path
 
+/// Reads text from an existing file handle.
 read_all : File s ->{Async, FileSystem; ReadError} String
 let read_all file = FileSystem.read_handle file
 
+/// Reads the file at the supplied path as text.
 read_text : Path ->{Async, FileSystem; ReadError} String
 let read_text path = FileSystem.read_file path
 
+/// Writes the supplied text to the file at the given path.
 write_text : Path -> String ->{Async, FileSystem; WriteError} Unit
 let write_text path text = FileSystem.write_file path text
 
+/// Opens a scoped file handle using the native Node.js filesystem adapter.
 node_open : Path ->{Async, Scope s; OpenError} File s
 foreign effect node_open from "flick:rt" "fileOpen"
   retention call
 
+/// Reads text through the Node.js adapter from an open file handle.
 node_read_handle : File s ->{Async; ReadError} String
 foreign effect node_read_handle from "flick:rt" "fileReadHandle"
   retention call
 
+/// Reads the file at the path as text using the Node.js adapter.
 node_read_file : Path ->{Async; ReadError} String
 foreign effect node_read_file from "flick:rt" "fileRead"
 
+/// Writes text to the path using the Node.js filesystem adapter.
 node_write_file : Path -> String ->{Async; WriteError} Unit
 foreign effect node_write_file from "flick:rt" "fileWrite"
 

@@ -29,7 +29,7 @@ let ended ex =
 
 /// Appends `name` to `log`.
 note : Ref (List String) -> String ->{} Unit
-let note log name = Ref.modify log (fun xs -> ((), xs ++ [name]))
+let note log name = Ref.modify log ((), _ ++ [name])
 
 main : Unit ->{Host.Console, Host.Clock, Async} Unit
 let main () =

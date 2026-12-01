@@ -115,7 +115,7 @@ runtime call may run at all, is the subject of [effects.md](../effects/).
 A `forall` may appear inside a signature's type. Checking then flows from the
 signature into the argument, so one callback can be used at several types:
 
-```flick
+```flick keep
 apply_twice :
   (forall a. a -> a) -> (Float, String)
 let apply_twice transform =

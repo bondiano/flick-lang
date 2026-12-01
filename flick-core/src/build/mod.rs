@@ -308,11 +308,11 @@ mod tests {
             "module Calc exposing (..)\n\
              double : Float -> Float\nlet double x = x + x\n\
              quad : Float -> Float\nlet quad x = double (double x)\n\
-             adder : Float -> Float -> Float\nlet adder a b = a + b\n\
+             adder : Float -> Float -> Float\nlet adder = (+)\n\
              add_one : Float -> Float\nlet add_one = adder 1\n\
              loop : Float -> Float\nlet rec loop x = loop x\n\
              via_loop : Float -> Float\nlet via_loop x = double (loop x)\n\
-             ratio : Float -> Float\nlet ratio x = x / 2\n",
+             ratio : Float -> Float\nlet ratio = (/ 2)\n",
         )
         .expect("checks");
         let built =

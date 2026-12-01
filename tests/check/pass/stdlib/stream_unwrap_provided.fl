@@ -6,7 +6,7 @@ service Greeter =
   greet : String ->{} String
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> "hello " ++ name }
+let greeter = Layer.succeed Greeter { greet = ("hello " ++) }
 
 greeted : String -> Stream.Stream none none String
 let greeted first =

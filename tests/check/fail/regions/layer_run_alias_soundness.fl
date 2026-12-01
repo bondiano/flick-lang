@@ -29,7 +29,7 @@ let greeter = Layer.succeed Greeter { greet = fun name -> name }
 decorate : Layer {Greeter} none {Greeter}
 let decorate = Layer.effect Greeter (task {
   let prefix = Greeter.greet "p"
-  { greet = fun name -> prefix ++ name }
+  { greet = (prefix ++) }
 })
 
 touched : Unit ->{Files, Within s} Unit
@@ -39,7 +39,7 @@ apply : (a ->{r; e} b) -> a ->{r; e} b
 let apply f x = f x
 
 flip_apply : a -> (a ->{r; e} b) ->{r; e} b
-let flip_apply x f = f x
+let flip_apply = (_2 _1)
 
 with_runner : ((Unit ->{Greeter | r; e} a) ->{r; e} a) -> (Unit ->{Greeter | r; e} a) ->{r; e} a
 let with_runner run_with body = run_with body

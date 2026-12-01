@@ -9,5 +9,5 @@ signature.
 ```flick
 // not: let area (w : Float) (h : Float) : Float = w * h
 area : Float -> Float -> Float
-let area w h = w * h
+let area = (*)
 ```

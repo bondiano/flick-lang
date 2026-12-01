@@ -2,15 +2,15 @@
 title: "FLICK-S018"
 ---
 
-In an expression, `_` is allowed only as a direct argument of an
-application (`f a _ c`, meaning `fun h -> f a h c`). It cannot stand
-alone, as the callee of a call, on either side of a pipe (`x |> _`), in
-a list or record literal, in parentheses (`(_)`), or as a field or
-operator section (`_.name`, `(_ + 1)`).
+In an expression, `_` is a direct argument of an application (`f a _ c`,
+meaning `fun h -> f a h c`) or a hole of the parentheses around it, which are
+then an expression section (`(_ + 1)`, `(_.name)`). Outside both it stands for
+nothing: alone, on either side of a pipe (`x |> _`), as a callee, in a list or
+record literal, or as `_.name` without parentheses.
 
-Write a `fun` when you need a function over a value, or `todo` for code
-not written yet. Wildcards in patterns (`| _ -> …`) and type holes in
-signatures (`x : _`) are unchanged.
+Put the expression in parentheses to make it a section, write a `fun`, or
+`todo` for code not written yet. Wildcards in patterns (`| _ -> …`) and type
+holes in signatures (`x : _`) are unchanged.
 
 ```flick fail S018
 module App.Example exposing (pair)

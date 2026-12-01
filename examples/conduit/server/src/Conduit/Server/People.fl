@@ -104,7 +104,7 @@ let follows reader author =
         where f.follower_id == $reader && f.followed_id == $author
         select { n = count_all }
       })
-  Option.map (fun row -> row.n > 0n) found |> Option.with_default false
+  Option.map (_.n > 0n) found |> Option.with_default false
 
 /// The reader follows the author; twice is once.
 follow : BigInt -> BigInt ->{Async, Database} Unit

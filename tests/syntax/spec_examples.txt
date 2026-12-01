@@ -52,5 +52,5 @@ ecfe40849e18cf97  07-schema:69  refined type Email = String where Checks.email
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
 390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 248a96779deeafd3  08-type-programming-and-edsl:93  type alias SaveButtonProps c = {
-9a1a5476d5603d8b  08-type-programming-and-edsl:121  component counter (start : Float) =
+571702ee93732db9  08-type-programming-and-edsl:121  component counter (start : Float) =
 c604707b0399741b  08-type-programming-and-edsl:156  import Cli

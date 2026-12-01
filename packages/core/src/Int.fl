@@ -8,12 +8,15 @@ module Int exposing (..)
 type error ArithmeticError = ArithmeticError String
   deriving Eq, Show
 
+/// Smallest `Int` value (`-2147483648`).
 min_value : Int
 let min_value = -2147483648
 
+/// Largest `Int` value (`2147483647`).
 max_value : Int
 let max_value = 2147483647
 
+/// Formats the integer in decimal without a type suffix.
 to_string : Int -> String
 foreign pure to_string from "flick:rt" "stringFromNumber"
 
@@ -64,12 +67,15 @@ abs : Int -> Int
 let abs n = if n < 0 then -n else n
   @native "flick:rt" "intAbs" when js || go
 
+/// Returns the smaller of the two integers.
 min : Int -> Int -> Int
 let min a b = if a <= b then a else b
 
+/// Returns the larger of the two integers.
 max : Int -> Int -> Int
 let max a b = if a >= b then a else b
 
+/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
 checked_add : Int -> Int -> Result ArithmeticError Int
 let checked_add a b =
   let r = to_float a + to_float b
@@ -78,6 +84,7 @@ let checked_add a b =
   | None -> Err (ArithmeticError ("Int.checked_add: " ++ show r ++ " does not fit in Int"))
   @native "flick:rt" "intCheckedAdd" when js || go
 
+/// Returns `Ok (a - b)` if the difference fits, or `Err` on overflow.
 checked_sub : Int -> Int -> Result ArithmeticError Int
 let checked_sub a b =
   let r = to_float a - to_float b
@@ -86,6 +93,7 @@ let checked_sub a b =
   | None -> Err (ArithmeticError ("Int.checked_sub: " ++ show r ++ " does not fit in Int"))
   @native "flick:rt" "intCheckedSub" when js || go
 
+/// Returns `Ok (a * b)` if the product fits, or `Err` on overflow.
 checked_mul : Int -> Int -> Result ArithmeticError Int
 let checked_mul a b =
   let r = to_float a * to_float b
@@ -106,6 +114,8 @@ let checked_div a b =
     Ok (a / b)
   @native "flick:rt" "intCheckedDiv" when js || go
 
+/// Returns the integer remainder with the sign of the dividend, or `Err` for a
+/// zero divisor.
 checked_rem : Int -> Int -> Result ArithmeticError Int
 let checked_rem a b =
   if b == 0 then Err (ArithmeticError "Int.checked_rem: division by zero") else Ok (a % b)
@@ -123,21 +133,28 @@ let unsafe_rem a b =
   if b == 0 then Flick.Defect.defect "Int.unsafe_rem: division by zero" else a % b
   @native "flick:rt" "intUnsafeRem" when js || go
 
+/// Keeps bits set in both operands.
 bit_and : Int -> Int -> Int
 foreign pure bit_and from "flick:rt" "bitAnd"
 
+/// Sets each bit present in at least one operand.
 bit_or : Int -> Int -> Int
 foreign pure bit_or from "flick:rt" "bitOr"
 
+/// Sets each bit present in exactly one operand.
 bit_xor : Int -> Int -> Int
 foreign pure bit_xor from "flick:rt" "bitXor"
 
+/// Flips every bit of the integer.
 bit_not : Int -> Int
 foreign pure bit_not from "flick:rt" "bitNot"
 
+/// Shifts left by the count modulo 32, discarding high bits that leave the
+/// word.
 shift_left : Int -> Int -> Int
 foreign pure shift_left from "flick:rt" "shiftLeft"
 
+/// Shifts right by the count modulo 32, filling high bits with the sign bit.
 shift_right : Int -> Int -> Int
 foreign pure shift_right from "flick:rt" "shiftRight"
 

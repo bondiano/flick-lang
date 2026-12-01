@@ -111,7 +111,7 @@ json : Schema a -> a -> String
 let json s value =
   match Codec.encode_result (Codec.json s) value with
   | Ok wire -> Json.stringify wire
-  | Err (SchemaError issues) -> show (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> show (List.map .message issues)
 
 /// What decoding `text` gives: its JSON again, or the errors.
 decoded : Schema a -> String -> String
@@ -121,7 +121,7 @@ let decoded s text =
   | Ok input ->
     match Codec.decode_result (Codec.json s) input with
     | Ok value -> json s value
-    | Err (SchemaError issues) -> show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+    | Err (SchemaError issues) -> show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 exported : String -> Schema a -> String
 let exported name s =

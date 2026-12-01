@@ -96,7 +96,7 @@ impl Lower<'_> {
         out
     }
 
-    fn boxed(&mut self, node: &Node) -> Box<Expr> {
+    pub(super) fn boxed(&mut self, node: &Node) -> Box<Expr> {
         Box::new(self.expr(node))
     }
 
@@ -177,7 +177,9 @@ impl Lower<'_> {
             K::AccessorExpr => return self.accessor(node),
             K::RecordExpr => return self.record_expr(node),
             K::AppExpr => return self.app_expr(node, children.as_slice(), span),
-            K::HoleExpr => return self.hole_expr(node, span),
+            K::HoleExpr | K::PlaceholderExpr => return self.hole_expr(node, span),
+            K::SectionExpr => return self.section(node, &children, span),
+            K::OperatorSection => return self.operator_section(node, &children, span),
             K::BinExpr => return self.binary(node, &children),
             K::TodoExpr => return self.todo(node),
             K::PrefixExpr if node.has_token(K::EchoKw) => {

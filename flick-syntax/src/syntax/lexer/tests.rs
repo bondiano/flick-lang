@@ -420,3 +420,36 @@ fn fln_literals_keywords_match_syntax_kind() {
         );
     }
 }
+
+#[test]
+fn numbered_placeholders_are_never_names() {
+    for text in ["_1", "_2", "_10", "_255"] {
+        assert_eq!(kinds(text), (vec![(K::Placeholder, text)], vec![]));
+    }
+    let long = format!("_{}", "9".repeat(10_000));
+    for text in ["_0", "_00", "_01", "_002", "_256", long.as_str()] {
+        let (tokens, errors) = kinds(text);
+        assert_eq!(tokens, [(K::Placeholder, text)]);
+        assert_eq!(errors, [format!("FLICK-S020 {text}")]);
+    }
+    for text in [
+        "_value",
+        "_internal",
+        "_1_value",
+        "_2_result",
+        "value_1",
+        "_x1",
+    ] {
+        assert_eq!(kinds(text), (vec![(K::Ident, text)], vec![]));
+    }
+    assert_eq!(kinds("_").0, [(K::Underscore, "_")]);
+    assert_eq!(kinds(r#""_1""#).0, [(K::String, r#""_1""#)]);
+}
+
+#[test]
+fn placeholder_spans_survive_unicode_and_crlf() {
+    let (tokens, errors) = kinds("\"ё🙂\"\r\nlet _01 = _1\r\n");
+    assert!(tokens.contains(&(K::Placeholder, "_01")));
+    assert!(tokens.contains(&(K::Placeholder, "_1")));
+    assert_eq!(errors, ["FLICK-S020 _01"]);
+}

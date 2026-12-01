@@ -17,7 +17,8 @@
 .depot-head { position: relative; display: grid; gap: 1.25rem; }
 .depot-head::before { content: ''; position: absolute; top: calc(var(--rail-top) - var(--pad-top)); bottom: -1.25rem; left: calc(var(--rail-x) - var(--pad-left) - var(--rail) / 2); width: var(--rail); background: var(--flick-line-violet); }
 .depot-map { display: none; }
-.depot-map path { fill: none; stroke: var(--line); stroke-width: var(--rail); stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.depot-map path { fill: none; stroke: var(--line); stroke-width: var(--rail); stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.depot-junction { fill: var(--flick-panel); stroke: var(--line); stroke-width: 4; vector-effect: non-scaling-stroke; }
 .depot-cards { display: grid; margin: 0 0 0 calc(var(--rail-x) - var(--pad-left) - var(--rail) / 2); padding: 0; list-style: none; }
 .depot-cards li { position: relative; border-left: var(--rail) solid var(--line); padding: 0.45rem 0 1.4rem calc(var(--pad-left) - var(--rail-x) - var(--rail) / 2); }
 .depot-cards li::before { content: ''; position: absolute; top: 0.95rem; left: calc(var(--rail) / -2); translate: -50% -50%; width: 1.15rem; height: 1.15rem; border: 4px solid var(--line); border-radius: 50%; background: var(--sl-color-bg); }
@@ -25,6 +26,12 @@
 .depot-name { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--sl-color-white); font-size: 1.35rem; font-weight: 800; line-height: 1.2; }
 .depot-body { font-size: 1.0625rem; line-height: 1.45; }
 .depot-cards a:hover .depot-name { color: var(--sl-color-accent-high); text-decoration: underline; }
+
+@media (max-width: 74.99rem) {
+  .depot-cards li:last-child { border-left-color: transparent; }
+  .depot-cards li:last-child::after { content: ''; position: absolute; top: 0; left: calc(-1 * var(--rail)); width: var(--rail); height: 0.95rem; background: var(--line); }
+  .depot-cards li:last-child::before { z-index: 1; }
+}
 
 /* Desktop: the tracks leave the rail one by one and run down into a row of cards, each card's
    edge the end of its track. Both are measured in design pixels, a track every 256. */

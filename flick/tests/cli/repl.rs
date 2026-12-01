@@ -77,7 +77,7 @@ effect Ask =
   ask : Unit ->{} Int
 
 Ask.ask ()
-:handle fun body -> try body () with | Ask.ask () -> 42
+:handle (try _ () with | Ask.ask () -> 42)
 Ask.ask ()
 service Cfg =
   port : Unit ->{} Int
@@ -298,7 +298,7 @@ effect Tick =
 
 let! missing = Tick.next ()
 missing
-:handle fun body -> try body () with | Tick.next () -> await (task { Platform.stdout_line \"tick once\"; 7 })
+:handle (try _ () with | Tick.next () -> await (task { Platform.stdout_line \"tick once\"; 7 }))
 let! first = Tick.next ()
 first
 first

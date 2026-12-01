@@ -31,9 +31,9 @@ let main () =
   let told = Ref.make []
   let fake =
     Layer.succeed Host.Console {
-      stdout_line = fun text -> Ref.update told (fun lines -> lines ++ [text])
-      stderr_line = fun text -> Ref.update told (fun lines -> lines ++ [text])
-      stdout_write = fun text -> Ref.update told (fun lines -> lines ++ [text])
+      stdout_line = fun text -> Ref.update told (++ [text])
+      stderr_line = fun text -> Ref.update told (++ [text])
+      stdout_write = fun text -> Ref.update told (++ [text])
     }
   provide fake { Host.Console.stdout_line "kept" }
   Host.Console.stdout_line (show (Ref.get told))

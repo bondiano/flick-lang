@@ -49,7 +49,7 @@ let main () =
         between >= 10 && between < 20,
         die >= 1 && die <= 6,
         List.sort_by compare order,
-        List.any (fun s -> s == pick) ["a", "b", "c"],
+        List.any (== pick) ["a", "b", "c"],
       ))
   let open_die =
     Random.with_seed
@@ -66,6 +66,6 @@ let main () =
           8,
         ]
       })
-  Platform.stdout_line ("half open: " ++ show (List.all (fun n -> n == 0 || n == 1) open_die))
+  Platform.stdout_line ("half open: " ++ show (List.all (_1 == 0 || _1 == 1) open_die))
   Platform.stdout_line ("seeded: " ++ show first)
   Platform.stdout_line ("halves: " ++ show (provide halves { draws () }))

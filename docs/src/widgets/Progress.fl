@@ -1,39 +1,319 @@
-// The progress of a course: how many of its exercises this browser has
-// completed, and the first one left to do.
-module Progress exposing (mount)
+// Progress stations for courses and the tour: reads this browser's saved state,
+// renders the progress bar and resume action, and projects state onto the syllabus.
+module Progress exposing (mount, mount_tour, mount_rail)
 
-import Elements exposing (route)
+import Elements exposing (icon)
 
-type alias Exercise = { key : String; title : String; href : String }
-type alias Input = { id : String; ru : Bool; exercises : List Exercise }
+type alias Exercise = {
+  key : String
+  title : String
+  href : String
+  chapter : String
+  index : Int
+  chapter_total : Int
+}
+
+type alias CourseGroup = { id : String; title : String; keys : List String }
+
+type alias Input = {
+  id : String
+  ru : Bool
+  exercises : List Exercise
+  groups : List CourseGroup
+}
+
+type alias TourItem = {
+  id : String
+  title : String
+  href : String
+  chapter : String
+  index : Int
+  chapter_total : Int
+  exercise_key : String
+}
+
+type alias TourGroup = { id : String; title : String; ids : List String }
+
+type alias TourInput = {
+  id : String
+  ru : Bool
+  lessons : List TourItem
+  groups : List TourGroup
+}
+
+type alias RailInput = {
+  tour_id : String
+  exercise_keys : List String
+  tour_ids : List String
+}
 
 /// Whether this browser completed the exercise stored under `key`.
 completed : String ->{} Bool
 foreign completed from "./browser.ts" "exerciseDone"
   arity 1
 
-/// The first exercise left, or the end of the course.
-next_view : Bool -> List Exercise -> Ui
-let next_view ru left =
-  match left with
-  | [] -> ui { paragraph (text (if ru then "Курс пройден." else "You have finished the course.")) }
-  | [next, ..._] -> ui {
-    paragraph (text (if ru then "Продолжить: " else "Continue with ")) (route next.href next.title)
-  }
+/// Whether this browser has opened the tour lesson `id`.
+tour_visited : String ->{} Bool
+foreign tour_visited from "./browser.ts" "tourVisited"
+  arity 1
 
-view : Input -> List Bool -> Ui
-let view input done =
+/// The last tour lesson opened in this browser, or `""`.
+tour_last : Unit ->{} String
+foreign tour_last from "./browser.ts" "tourLast"
+  arity 0
+
+/// Records that the visitor opened tour lesson `id`.
+record_tour_visit : String ->{} Unit
+foreign record_tour_visit from "./browser.ts" "recordTourVisit"
+  arity 1
+
+/// Projects completed and next exercise state onto the SSR course syllabus.
+sync_course_board : List String -> String ->{} Unit
+foreign sync_course_board from "./browser.ts" "syncCourseBoard"
+  arity 2
+
+/// Projects visited lessons, solved exercises and last stop onto the SSR tour syllabus.
+sync_tour_board : List String -> List String -> String ->{} Unit
+foreign sync_tour_board from "./browser.ts" "syncTourBoard"
+  arity 3
+
+/// Projects live completion and visited state onto the top lesson rail and syllabus drawer.
+sync_lesson_stepper : List String -> List String -> String ->{} Unit
+foreign sync_lesson_stepper from "./browser.ts" "syncLessonStepper"
+  arity 3
+
+/// Watches for an exercise completing on the current page and refreshes the stepper pill.
+watch_lesson_done : Unit ->{} Unit
+foreign watch_lesson_done from "./browser.ts" "watchLessonDone"
+  arity 0
+
+percentage : Int -> Int -> Int
+let percentage done total = if total <= 0 then 0 else (done * 100) / total
+
+cta_link : String -> String -> String -> Ui
+let cta_link class_name href label =
+  match Ui.safe_url href with
+  | Some url ->
+    Ui.with_host
+      { ...Ui.host; class_name = Some class_name }
+      (Ui.link { href = url } [Ui.text label, icon "arrow"])
+  | None -> Ui.text label
+
+course_pip : List String -> String -> String -> Ui
+let course_pip done_keys next_key key =
+  let cls =
+    if List.contains key done_keys then
+      "lp-pip lp-pip-done"
+    else if key == next_key then
+      "lp-pip lp-pip-next"
+    else
+      "lp-pip"
+  ui { span { class_name = cls } }
+
+course_segment : List String -> String -> CourseGroup -> Ui
+let course_segment done_keys next_key group =
+  let total = List.length group.keys
+  let solved = List.length (List.filter (fun k -> List.contains k done_keys) group.keys)
+  let cls =
+    if total > 0 && solved == total then
+      "lp-seg lp-seg-done"
+    else if solved > 0 then
+      "lp-seg lp-seg-partial"
+    else
+      "lp-seg"
+  ui { div { class_name = cls } (List.map (course_pip done_keys next_key) group.keys) }
+
+course_action : Bool -> Int -> List Exercise -> Ui
+let course_action ru count left =
+  match left with
+  | [] -> ui {
+    div { class_name = "lp-action lp-action-done" }
+      div { class_name = "lp-next-meta" }
+        span { class_name = "lp-next-kicker" }
+          text (if ru then "Все упражнения решены" else "All exercises complete")
+        paragraph (text (if ru then "Курс пройден." else "You have finished the course."))
+  }
+  | [next, ..._] ->
+    let status_note =
+      if count == 0 then
+        if ru then
+          "Начните здесь · \{next.chapter} (\{next.index}/\{next.chapter_total})"
+        else
+          "Start here · \{next.chapter} (\{next.index}/\{next.chapter_total})"
+      else if ru then
+        "Дальше · \{next.chapter} (\{next.index}/\{next.chapter_total})"
+      else
+        "Next up · \{next.chapter} (\{next.index}/\{next.chapter_total})"
+    let cta_text =
+      if count == 0 then
+        if ru then "Начать: \{next.title}" else "Start: \{next.title}"
+      else if ru then
+        "Продолжить: \{next.title}"
+      else
+        "Continue with \{next.title}"
+    ui {
+      div { class_name = "lp-action" }
+        div { class_name = "lp-next-meta" }
+          span { class_name = "lp-next-kicker" } (text status_note)
+          span { class_name = "lp-next-title" } (text next.title)
+        cta_link "lp-cta" next.href cta_text
+    }
+
+course_view : Input -> List String -> Ui
+let course_view input done_keys =
   let total = List.length input.exercises
-  let count = List.length (List.filter (fun finished -> finished) done)
-  let left = [
-    for (exercise, finished) <- List.zip input.exercises done; if not finished yield exercise,
-  ]
+  let count = List.length done_keys
+  let pct = percentage count total
+  let left = List.filter (fun ex -> not (List.contains ex.key done_keys)) input.exercises
+  let next_key =
+    match left with
+    | [first, ..._] -> first.key
+    | [] -> ""
+  let groups_total = List.length input.groups
+  let groups_done =
+    List.length
+      (List.filter
+        (fun g ->
+          let n = List.length g.keys
+          n > 0 && List.length (List.filter (fun k -> List.contains k done_keys) g.keys) == n
+        )
+        input.groups)
   let summary =
     if input.ru then
       "Пройдено упражнений: \{count} из \{total}."
     else
       "Exercises done: \{count} of \{total}."
-  ui { div { class_name = "course-progress" } (paragraph (text summary)) (next_view input.ru left) }
+  let lessons_sub =
+    if input.ru then
+      "Уроков завершено: \{groups_done} из \{groups_total}"
+    else
+      "Lessons completed: \{groups_done} of \{groups_total}"
+  ui {
+    div { class_name = "course-progress lp-station lp-station-course" }
+      div { class_name = "lp-head" }
+        div { class_name = "lp-stat" }
+          Ui.with_host { ...Ui.host; class_name = Some "lp-summary" } (paragraph (text summary))
+          span { class_name = "lp-sub" } (text lessons_sub)
+        div { class_name = "lp-percent-box" }
+          span { class_name = "lp-percent" } (text "\{pct}%")
+      div { class_name = "lp-track" } (List.map (course_segment done_keys next_key) input.groups)
+      course_action input.ru count left
+  }
+
+tour_pip : List String -> List String -> String -> String -> List TourItem -> Ui
+let tour_pip seen_ids done_keys last_id lesson_id all =
+  let ex_key =
+    match List.find (fun l -> l.id == lesson_id) all with
+    | Some l -> l.exercise_key
+    | None -> ""
+  let cls =
+    if lesson_id == last_id then
+      "lp-pip lp-pip-current"
+    else if ex_key != "" && List.contains ex_key done_keys then
+      "lp-pip lp-pip-done"
+    else if List.contains lesson_id seen_ids then
+      "lp-pip lp-pip-seen"
+    else
+      "lp-pip"
+  ui { span { class_name = cls } }
+
+tour_segment : List String -> List String -> String -> List TourItem -> TourGroup -> Ui
+let tour_segment seen_ids done_keys last_id all group =
+  let total = List.length group.ids
+  let seen = List.length (List.filter (fun id -> List.contains id seen_ids) group.ids)
+  let cls =
+    if total > 0 && seen == total then
+      "lp-seg lp-seg-done"
+    else if seen > 0 then
+      "lp-seg lp-seg-partial"
+    else
+      "lp-seg"
+  ui {
+    div { class_name = cls }
+      List.map (fun id -> tour_pip seen_ids done_keys last_id id all) group.ids
+  }
+
+after_lesson : String -> List TourItem -> Option TourItem
+let rec after_lesson target items =
+  match items with
+  | [] -> None
+  | [_only] -> None
+  | [head, next, ...rest] ->
+    if head.id == target then Some next else after_lesson target ([next] ++ rest)
+
+tour_action : Bool -> String -> List TourItem -> Ui
+let tour_action ru last_id lessons =
+  match List.find (fun l -> l.id == last_id) lessons with
+  | Some stopped ->
+    let kicker =
+      if ru then
+        "Вы остановились · \{stopped.chapter} (\{stopped.index}/\{stopped.chapter_total})"
+      else
+        "Where you stopped · \{stopped.chapter} (\{stopped.index}/\{stopped.chapter_total})"
+    let primary_label = if ru then "Продолжить: \{stopped.title}" else "Resume: \{stopped.title}"
+    let next_link =
+      match after_lesson stopped.id lessons with
+      | Some next ->
+        cta_link
+          "lp-cta-secondary"
+          next.href
+          (if ru then "Дальше: \{next.title}" else "Next: \{next.title}")
+      | None -> Ui.fragment []
+    ui {
+      div { class_name = "lp-action" }
+        div { class_name = "lp-next-meta" }
+          span { class_name = "lp-next-kicker" } (text kicker)
+          span { class_name = "lp-next-title" } (text stopped.title)
+        div { class_name = "lp-action-buttons" }
+          cta_link "lp-cta lp-cta-tour" stopped.href primary_label
+          next_link
+    }
+  | None ->
+    match lessons with
+    | [] -> Ui.fragment []
+    | [first, ..._] ->
+      let kicker =
+        if ru then "Начать тур · \{first.chapter}" else "Start the tour · \{first.chapter}"
+      let primary_label = if ru then "Начать: \{first.title}" else "Start: \{first.title}"
+      ui {
+        div { class_name = "lp-action" }
+          div { class_name = "lp-next-meta" }
+            span { class_name = "lp-next-kicker" } (text kicker)
+            span { class_name = "lp-next-title" } (text first.title)
+          div { class_name = "lp-action-buttons" }
+            cta_link "lp-cta lp-cta-tour" first.href primary_label
+      }
+
+tour_view : TourInput -> List String -> List String -> String -> Ui
+let tour_view input seen_ids done_keys last_id =
+  let total = List.length input.lessons
+  let seen_count = List.length seen_ids
+  let pct = percentage seen_count total
+  let exercises = List.filter (fun l -> l.exercise_key != "") input.lessons
+  let ex_total = List.length exercises
+  let ex_done = List.length done_keys
+  let summary =
+    if input.ru then
+      "Пройдено уроков: \{seen_count} из \{total}."
+    else
+      "Lessons visited: \{seen_count} of \{total}."
+  let ex_sub =
+    if input.ru then
+      "Упражнений решено: \{ex_done} из \{ex_total}"
+    else
+      "Exercises solved: \{ex_done} of \{ex_total}"
+  ui {
+    div { class_name = "tour-progress lp-station lp-station-tour" }
+      div { class_name = "lp-head" }
+        div { class_name = "lp-stat" }
+          Ui.with_host { ...Ui.host; class_name = Some "lp-summary" } (paragraph (text summary))
+          span { class_name = "lp-sub" } (text ex_sub)
+        div { class_name = "lp-percent-box" }
+          span { class_name = "lp-percent" } (text "\{pct}%")
+      div { class_name = "lp-track" }
+        List.map (tour_segment seen_ids done_keys last_id input.lessons) input.groups
+      tour_action input.ru last_id input.lessons
+  }
 
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
@@ -43,10 +323,53 @@ let mount input =
   match Ui.Dom.container input.id with
   | None -> App.fail "Missing course progress container"
   | Some root ->
-    let mut read = []
-    for exercise <- input.exercises do read = read ++ [completed exercise.key]
-    // the view keeps what this browser had when the page opened
-    let done = read
-    provide Atom.layer {
-      ignore (Ui.Dom.mount root report (Ui.render (Ui.view (fun () -> view input done)) ()))
+    let mut done_keys = []
+    for exercise <- input.exercises do {
+      if completed exercise.key then done_keys = done_keys ++ [exercise.key]
     }
+    let finished = done_keys
+    let next_key =
+      match List.find (fun ex -> not (List.contains ex.key finished)) input.exercises with
+      | Some ex -> ex.key
+      | None -> ""
+    sync_course_board finished next_key
+    provide Atom.layer {
+      ignore (Ui.Dom.mount
+        root
+        report
+        (Ui.render (Ui.view (fun () -> course_view input finished)) ()))
+    }
+
+mount_tour : TourInput ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+let mount_tour input =
+  match Ui.Dom.container input.id with
+  | None -> App.fail "Missing tour progress container"
+  | Some root ->
+    let mut seen = []
+    let mut done_keys = []
+    for entry <- input.lessons do {
+      let ex_done = entry.exercise_key != "" && completed entry.exercise_key
+      if ex_done then done_keys = done_keys ++ [entry.exercise_key]
+      if ex_done || tour_visited entry.id then seen = seen ++ [entry.id]
+    }
+    let seen_ids = seen
+    let solved_keys = done_keys
+    let last_id = tour_last ()
+    sync_tour_board seen_ids solved_keys last_id
+    provide Atom.layer {
+      ignore (Ui.Dom.mount
+        root
+        report
+        (Ui.render (Ui.view (fun () -> tour_view input seen_ids solved_keys last_id)) ()))
+    }
+
+mount_rail : RailInput ->{} Unit
+let mount_rail input =
+  if input.tour_id != "" then record_tour_visit input.tour_id
+  let mut done_keys = []
+  for key <- input.exercise_keys do { if completed key then done_keys = done_keys ++ [key] }
+  let mut seen_ids = []
+  for id <- input.tour_ids do { if tour_visited id then seen_ids = seen_ids ++ [id] }
+  let last_id = tour_last ()
+  sync_lesson_stepper done_keys seen_ids last_id
+  watch_lesson_done ()

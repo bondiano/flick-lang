@@ -28,20 +28,20 @@ let precedence x = -x ** 2 + 3 * x - 1 > 0 && not (x == 1) || x >= 10
 pipeline : List Float -> Float
 let pipeline xs =
   xs
-  |> List.map (fun x -> x * 2)
+  |> List.map (* 2)
   |> List.sum
 
 left_pipeline : List Float -> String
 let left_pipeline xs =
   show
   <| List.sum
-  <| List.map (fun x -> x * 2) xs
+  <| List.map (* 2) xs
 
 composed : List Float -> String
-let composed = List.map (fun x -> x * 2) >> List.sum >> show
+let composed = List.map (* 2) >> List.sum >> show
 
 backward : List Float -> String
-let backward = show << List.sum << List.map ((fun x -> x + 1) >> (fun x -> x * 2))
+let backward = show << List.sum << List.map ((+ 1) >> (* 2))
 
 classify : Float -> String
 let classify n =

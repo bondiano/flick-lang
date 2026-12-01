@@ -17,6 +17,7 @@ use super::{OFFICIAL_GO, OFFICIAL_JS, TargetChoice, descriptor_tags, short_name}
 use crate::backends::official;
 use crate::component;
 use crate::saved;
+use crate::vm;
 
 fn descriptor_cache_path(sha256: &str) -> Option<PathBuf> {
     Some(
@@ -144,7 +145,7 @@ pub(super) fn descriptor_for(
             };
             (load_and_cache_descriptor(pin, &bytes), None)
         }
-        TargetChoice::Vm => (None, None),
+        TargetChoice::Vm => (Some(vm::descriptor()), None),
         TargetChoice::Official { id, .. } => {
             let known_pin = official::known(id, project);
             if let Some(pin) = &known_pin
@@ -173,6 +174,8 @@ pub(super) fn descriptor_for(
 
 pub(super) fn all_known_descriptors(project: Option<&Project>) -> Vec<Descriptor> {
     let mut by_id: BTreeMap<String, Descriptor> = BTreeMap::new();
+    let vm_desc = vm::descriptor();
+    by_id.insert(vm_desc.identity.id.clone(), vm_desc);
     for (id, short) in [(OFFICIAL_JS, "js"), (OFFICIAL_GO, "go")] {
         let choice = TargetChoice::Official { id, short };
         if let (Some(desc), _) = descriptor_for(&choice, project, false, true) {
@@ -212,7 +215,7 @@ pub(crate) fn cached_descriptor_for_project(project: &Project) -> Option<Descrip
     let (choice, _) = super::resolve_target(None, Some(project)).ok()?;
     match choice {
         TargetChoice::Pinned { package, .. } => read_descriptor(&package.sha256),
-        TargetChoice::Vm => None,
+        TargetChoice::Vm => Some(vm::descriptor()),
         TargetChoice::Official { id, .. } => {
             if let Some(pin) = official::known(id, Some(project))
                 && let Some(cached) = read_descriptor(&pin.sha256)

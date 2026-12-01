@@ -31,6 +31,8 @@ type error CliError = CliError String
 /// fields, by their names in kebab case, and for a refined type.
 @derive std
 class Value a =
+  /// Parses a command-line argument or returns a message describing the
+  /// invalid value.
   parse : String ->{} Result String a
 
 /// The `Value` of a choice: the value whose name is the text.

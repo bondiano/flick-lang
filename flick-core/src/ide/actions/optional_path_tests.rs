@@ -4,7 +4,7 @@
 //! `.?a` rewritten into each other.
 
 use super::tests::{action, applied, main};
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Severity, codes};
 
 const PROGRAM: &str = "module App.Main exposing (..)
 
@@ -31,8 +31,9 @@ fn rewritten(text: &str, needle: &str, shift: u32, title: &str) -> String {
     assert_eq!(a.kind, "refactor.rewrite");
     let fixed = applied(&text, &a);
     let checked = main(&fixed).0;
+    // the `fun` these actions write is the subject: T097 would shorten it
     let errors: Vec<_> = (checked.ide().analysis.diagnostics.iter())
-        .filter(|d| d.severity == Severity::Error)
+        .filter(|d| d.severity == Severity::Error && d.code != codes::T097)
         .collect();
     assert!(errors.is_empty(), "{fixed}\n{errors:?}");
     fixed

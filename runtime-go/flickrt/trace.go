@@ -40,7 +40,11 @@ var (
 )
 
 // a process this one starts writes no trace over this one's
-func init() { _ = os.Unsetenv("FLICK_TRACE") }
+func init() {
+	if tracing {
+		_ = os.Unsetenv("FLICK_TRACE")
+	}
+}
 
 var (
 	traceMu   sync.Mutex
@@ -124,7 +128,7 @@ func traceExit(c *Cause) string {
 }
 
 // traceLayer is the id of a layer, given when it first builds.
-func traceLayer(l *Layer) int64 {
+func traceLayer(l any) int64 {
 	id, _ := traceLays.LoadOrStore(l, traceID())
 	return id.(int64)
 }

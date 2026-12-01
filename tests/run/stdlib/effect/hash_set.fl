@@ -28,17 +28,16 @@ let main () =
         HashSet.is_subset odd (HashSet.from_list EqHash.canonical [1, 5]),
         HashSet.is_subset odd small,
       ))
-  Platform.stdout_line
-    ("map: " ++ show (sorted (HashSet.map EqHash.canonical (fun n -> n % 3) odd)))
-  Platform.stdout_line ("filter: " ++ show (sorted (HashSet.filter (fun n -> n > 3) odd)))
+  Platform.stdout_line ("map: " ++ show (sorted (HashSet.map EqHash.canonical (% 3) odd)))
+  Platform.stdout_line ("filter: " ++ show (sorted (HashSet.filter (> 3) odd)))
   Platform.stdout_line
     ("some, every: "
       ++ show (
-        HashSet.some (fun n -> n > 6) odd,
-        HashSet.every (fun n -> n % 2 == 1) odd,
-        HashSet.every (fun n -> n > 1) odd,
+        HashSet.some (> 6) odd,
+        HashSet.every (_ % 2 == 1) odd,
+        HashSet.every (> 1) odd,
       ))
-  Platform.stdout_line ("reduce: " ++ show (HashSet.reduce 0 (fun acc n -> acc + n) odd))
+  Platform.stdout_line ("reduce: " ++ show (HashSet.reduce 0 (+) odd))
   let lengths =
     EqHash.with (fun a b -> String.length a == String.length b) (fun s -> String.length s) (fun w ->
       List.sort (HashSet.to_list (HashSet.map w (fun n -> String.repeat (Int.truncate n) "x") odd))

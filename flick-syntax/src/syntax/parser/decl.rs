@@ -129,7 +129,7 @@ fn let_member(p: &mut Parser, method: bool) {
     if assert && !mutable {
         p.eat(K::MutKw);
     }
-    let_rest(p, m, assert, method);
+    super::sections::barrier(p, |p| let_rest(p, m, assert, method));
 }
 
 /// Whether the token `n` ahead is the identifier `word`.

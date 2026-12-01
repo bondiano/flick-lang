@@ -1,0 +1,14 @@
+// A `lazy` block waits until its first `await`, runs once, and shares its result
+// with every later `await`.
+module Main exposing (main)
+
+main : Unit ->{Host.Console, Async} Unit
+let main () =
+  let report = lazy {
+    Platform.stdout_line "computing report..."
+    let total = List.sum [10, 20, 30, 40]
+    "sum = \{show total}"
+  }
+  Platform.stdout_line "before first await"
+  Platform.stdout_line "first:  \{await report}"
+  Platform.stdout_line "second: \{await report}"

@@ -1,0 +1,3 @@
+Birdwatch.SightingsTest > adds counts from both walks
+Birdwatch.SightingsTest > counts a day without sightings as zero
+Birdwatch.WelcomeTest > greets the reader

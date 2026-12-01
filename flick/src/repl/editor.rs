@@ -22,10 +22,11 @@ use reedline::{
 
 use super::completer::{COMPLETION_MENU_NAME, FlickCompleter, build_completion_menu};
 use super::config::{EditModeKind, RedefMode};
+use super::dispatch::dispatch_terminal_input;
 use super::engine::{CompletionHandle, ReplEngine};
 use super::highlighter::{EditorSnapshot, FlickHighlighter};
 use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
-use super::validator::{FlickValidator, continuation_indent, validate_phrase};
+use super::validator::{FlickValidator, continuation_indent, validate_interactive_phrase};
 use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
 use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
 
@@ -71,6 +72,9 @@ where
     if let Some(notice) = engine.take_startup_notice() {
         writeln!(stderr, "{notice}")?;
         stderr.flush()?;
+    }
+    if super::terminal::available() {
+        super::terminal::write_welcome(stdout, engine, options.color)?;
     }
 
     let snapshot: EditorSnapshot = Arc::new(Mutex::new((String::new(), 0)));
@@ -197,6 +201,7 @@ fn build_reedline(
     };
     let mut line_editor = Reedline::create()
         .with_ansi_colors(color)
+        .use_bracketed_paste(cfg!(not(windows)) && super::terminal::available())
         .with_highlighter(Box::new(highlighter))
         .with_validator(Box::new(FlickValidator))
         .with_completer(Box::new(completer))
@@ -244,16 +249,28 @@ where
             DispatchOutcome::Continue
         }
     } else {
-        dispatch_input(engine, line, None, state, stdout, stderr, interrupt)?
+        dispatch_terminal_input(engine, line, state, stdout, stderr, interrupt)?
     };
     let _ = editor.sync_history();
+    Ok(apply_dispatch_outcome(editor, snapshot, outcome))
+}
+
+fn apply_dispatch_outcome(
+    editor: &mut Reedline,
+    snapshot: &EditorSnapshot,
+    outcome: DispatchOutcome,
+) -> bool {
     match outcome {
-        DispatchOutcome::Continue => Ok(true),
-        DispatchOutcome::Quit => Ok(false),
+        DispatchOutcome::Continue => true,
+        DispatchOutcome::Quit => false,
+        DispatchOutcome::EditInput(source) => {
+            editor.run_edit_commands(&[EditCommand::InsertString(source)]);
+            true
+        }
         DispatchOutcome::SwitchEditMode(mode) => {
             let prev = mem::replace(editor, Reedline::create());
             *editor = prev.with_edit_mode(Box::new(build_edit_mode(mode, Arc::clone(snapshot))));
-            Ok(true)
+            true
         }
     }
 }
@@ -416,8 +433,8 @@ impl Prompt for FlickPrompt {
 }
 
 /// Builds a [`FlickEditMode`] configured for `kind` with Flick keybindings:
-/// - `Enter`: submits complete phrases, or inserts a newline with indentation
-///   when incomplete.
+/// - `Enter`: submits complete single-line phrases or complete multi-line
+///   phrases on a blank continuation line. Otherwise, adds an indented newline.
 /// - `Alt+Enter`: forces submission regardless of validation.
 /// - `Shift+Enter`: inserts a raw newline.
 /// - `Up`/`Down`: navigate inside a multi-line buffer first, then history.
@@ -505,7 +522,10 @@ impl EditMode for FlickEditMode {
                     return translated;
                 }
                 let (buf, cursor) = self.snapshot.lock().map_or_default(|g| g.clone());
-                if matches!(validate_phrase(&buf), ValidationResult::Incomplete) {
+                if matches!(
+                    validate_interactive_phrase(&buf),
+                    ValidationResult::Incomplete
+                ) {
                     let indent = continuation_indent(&buf, cursor);
                     if !indent.is_empty() {
                         return ReedlineEvent::UntilFound(vec![

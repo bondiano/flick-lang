@@ -10,9 +10,8 @@ let is_word c = (c >= "a" && c <= "z") || (c >= "0" && c <= "9")
 /// The title's words joined with `-`; `article` for a title of none.
 base : String -> String
 let base title =
-  let marked =
-    List.map (fun c -> if is_word c then c else " ") (String.chars (String.to_lower title))
-  let words = List.filter (fun w -> w != "") (String.split " " (String.join "" marked))
+  let marked = List.map (if is_word _1 then _1 else " ") (String.chars (String.to_lower title))
+  let words = List.filter (!= "") (String.split " " (String.join "" marked))
   if List.is_empty words then "article" else String.join "-" words
 
 /// The slug of `title` with the unique `suffix`.
