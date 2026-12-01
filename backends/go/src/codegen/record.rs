@@ -48,7 +48,7 @@ impl RecordSlot {
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            RecordSlot::Value | RecordSlot::Scalar(Native::String) => true,
+            RecordSlot::Value | RecordSlot::Scalar(Native::String | Native::BigInt) => true,
             RecordSlot::Scalar(_) => false,
             RecordSlot::Adt(a) => a.has_pointers(),
         }
@@ -83,7 +83,8 @@ impl RecordSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            RecordSlot::Value | RecordSlot::Scalar(Native::Float | Native::Float32) => false,
+            RecordSlot::Value
+            | RecordSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
             RecordSlot::Scalar(_) => true,
             RecordSlot::Adt(a) => a.is_go_comparable(),
         }
@@ -381,6 +382,7 @@ fn slot_tag(slot: Option<Native>) -> u8 {
         Some(Native::UInt32) => 10,
         Some(Native::UInt64) => 11,
         Some(Native::Float32) => 12,
+        Some(Native::BigInt) => 13,
     }
 }
 
@@ -389,7 +391,7 @@ fn slot_tag(slot: Option<Native>) -> u8 {
 pub(super) fn layout_rank(slot: Option<Native>) -> u8 {
     match slot {
         None => 0,
-        Some(Native::String) => 1,
+        Some(Native::String | Native::BigInt) => 1,
         Some(Native::Float | Native::Int64 | Native::UInt64) => 2,
         Some(Native::Int | Native::UInt32 | Native::Float32) => 3,
         Some(Native::Int16 | Native::UInt16) => 4,
@@ -407,6 +409,7 @@ pub(super) fn equal_with_expr(lhs: &str, rhs: &str, slot: &RecordSlot) -> String
         RecordSlot::Scalar(Native::Float32) => {
             format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
         }
+        RecordSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
         RecordSlot::Scalar(_) => format!("{lhs} == {rhs}"),
         RecordSlot::Adt(a) if a.is_go_comparable() => format!("{lhs} == {rhs}"),
         RecordSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),

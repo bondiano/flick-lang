@@ -1,6 +1,6 @@
 //! Unit tests for `OptRepr::of` layout selection and substitution invariance.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend_support::Known;
 use flick_ir::{
@@ -527,4 +527,79 @@ fn adt_show_strips_flattened_submodule_prefix() {
     );
     assert!(emitted.contains("return \"Pair\" + \" \" +"), "{emitted}");
     assert!(!emitted.contains("return \"Points$Pair\""), "{emitted}");
+    assert!(!emitted.contains("\"math/big\""), "{emitted}");
+}
+
+#[test]
+fn bigint_scalar_opt_record_and_adt_layouts_emit_math_big_import() {
+    let items = [
+        lang_type(Lang::BigInt, "BigInt"),
+        lang_type(Lang::Option, "Option"),
+        lang_type(Lang::Int, "Int"),
+    ];
+    let lang = Known::of(&items);
+    let big_ty = named_ir("Prelude", "BigInt", vec![]);
+    let byte_size = alias_decl("ByteSize", &[], big_ty.clone());
+    let box_decl = TypeDecl {
+        name: "Box".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![tagged_ctor(
+            "Box",
+            vec![big_ty.clone(), opt_of(big_ty.clone())],
+        )],
+        foreign_forms: vec![],
+    };
+    let mut decls = TypeDecls::new();
+    decls.insert(("App".into(), "ByteSize".into()), own_decl(&byte_size));
+    decls.insert(("App".into(), "Box".into()), own_decl(&box_decl));
+
+    assert_eq!(
+        GoType::of(&lang, &decls, Some(&big_ty)),
+        Some(GoType::Scalar(Native::BigInt))
+    );
+    assert_eq!(
+        OptRepr::of(
+            &lang,
+            &decls,
+            Some(&opt_of(named_ir("App", "ByteSize", vec![])))
+        ),
+        Some(OptRepr::Flag(OptPayload::BigInt))
+    );
+
+    let rec_ty = IrType::Record {
+        fields: vec![("n".into(), TypeRef::new(big_ty))],
+        tail: None,
+    };
+    let rec_shape = RecordShape::of(&lang, &decls, Some(&rec_ty)).expect("BigInt record");
+    assert!(!rec_shape.is_go_comparable());
+    assert!(rec_shape.has_pointers());
+    let mut rec_set = BTreeSet::new();
+    rec_set.insert(rec_shape);
+    let rec_go = super::record_emit::file(&rec_set);
+    assert!(rec_go.contains("import \"math/big\""), "{rec_go}");
+    assert!(rec_go.contains("*big.Int"), "{rec_go}");
+    assert!(rec_go.contains("flickrt.EqBigInt("), "{rec_go}");
+
+    let adt_shape =
+        AdtShape::of(&lang, &decls, Some(&named_ir("App", "Box", vec![]))).expect("Box ADT");
+    assert!(!adt_shape.is_go_comparable());
+    assert!(adt_shape.has_pointers());
+    let mut adt_map = BTreeMap::new();
+    adt_map.insert(
+        adt_shape,
+        super::adt::AdtOps::EQ_WITH
+            .with(super::adt::AdtOps::ORD)
+            .with(super::adt::AdtOps::HASH)
+            .with(super::adt::AdtOps::SHOW),
+    );
+    let adt_go = super::adt_emit::file(
+        &adt_map,
+        &super::own::Records::new(),
+        &super::own::CtorFields::new(),
+    );
+    assert!(adt_go.contains("import \"math/big\""), "{adt_go}");
+    assert!(adt_go.contains("flickrt.Opt[*big.Int]"), "{adt_go}");
+    assert!(adt_go.contains("flickrt.EqOptBigInt("), "{adt_go}");
 }

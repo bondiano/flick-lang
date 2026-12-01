@@ -244,9 +244,9 @@ impl GoInlineCost<'_> {
             }
             ExprKind::App { .. } => self.eval_app(e, want, env),
             ExprKind::Neg(num, inner) => {
-                let gt = Native::of_num(*num).map(GoType::Scalar);
-                let (_, c) = self.eval_expr(inner, CostWant::Exact(gt.as_ref()), env);
-                finish(gt, c, want)
+                let gt = GoType::Scalar(Native::of_num(*num));
+                let (_, c) = self.eval_expr(inner, CostWant::Exact(Some(&gt)), env);
+                finish(Some(gt), c, want)
             }
             ExprKind::Not(inner) => {
                 let b = GoType::Scalar(Native::Bool);

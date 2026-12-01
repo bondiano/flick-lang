@@ -85,6 +85,7 @@ fn scalar_instance_head<'d>(
         (Native::UInt32, Lang::UInt32),
         (Native::UInt64, Lang::UInt64),
         (Native::Float32, Lang::Float32),
+        (Native::BigInt, Lang::BigInt),
     ]
     .into_iter()
     .find(|(_, role)| lang.get(*role).is_some_and(|(_, n)| n == suffix))?
@@ -324,6 +325,9 @@ impl<'a> Gen<'a> {
             }
             ScalarMethod::Eq(Native::Float32) => {
                 call(a, "flickrt.EqFloat32", [all[0].doc, all[1].doc]).into()
+            }
+            ScalarMethod::Eq(Native::BigInt) => {
+                call(a, "flickrt.EqBigInt", [all[0].doc, all[1].doc]).into()
             }
             ScalarMethod::Eq(_) => docvec![a, "(", all[0].doc, " == ", all[1].doc, ")"].into(),
             ScalarMethod::Compare(n) => call(

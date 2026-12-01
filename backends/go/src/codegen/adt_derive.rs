@@ -240,6 +240,7 @@ fn scalar_lang_name<'a>(lang: &Known<'a>, n: Native) -> Option<&'a str> {
         Native::UInt32 => Lang::UInt32,
         Native::UInt64 => Lang::UInt64,
         Native::Float32 => Lang::Float32,
+        Native::BigInt => Lang::BigInt,
     };
     lang.get(role).map(|(_, name)| name)
 }
@@ -359,6 +360,7 @@ fn dict_matches_opt(
         OptRepr::Flag(OptPayload::Int) => AdtSlot::Scalar(Native::Int),
         OptRepr::Flag(OptPayload::Float) => AdtSlot::Scalar(Native::Float),
         OptRepr::Flag(OptPayload::String) => AdtSlot::Scalar(Native::String),
+        OptRepr::Flag(OptPayload::BigInt) => AdtSlot::Scalar(Native::BigInt),
         OptRepr::Flag(OptPayload::Nested(inner)) => AdtSlot::Opt((**inner).clone()),
         OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => return false,
     };

@@ -168,7 +168,7 @@ var (
 	NumberReducerSum Value = reducer(func(_ *Fiber, a, b Value) Value { return a.(float64) + b.(float64) }, 0.0)
 	NumberReducerMax Value = reducer(func(_ *Fiber, a, b Value) Value { return jsMax(a.(float64), b.(float64)) }, math.Inf(-1))
 	NumberReducerMin Value = reducer(func(_ *Fiber, a, b Value) Value { return jsMin(a.(float64), b.(float64)) }, math.Inf(1))
-	BigIntReducerSum Value = reducer(func(_ *Fiber, a, b Value) Value { return BigIntSum(a, b) }, new(big.Int))
+	BigIntReducerSum Value = reducer(func(_ *Fiber, a, b Value) Value { return BigIntSum(a.(*big.Int), b.(*big.Int)) }, bigZero)
 	StringConcat     Value = reducer(func(_ *Fiber, a, b Value) Value { return Concat(a, b) }, "")
 	BooleanAnd       Value = reducer(func(_ *Fiber, a, b Value) Value { return a.(bool) && b.(bool) }, true)
 	BooleanOr        Value = reducer(func(_ *Fiber, a, b Value) Value { return a.(bool) || b.(bool) }, false)
@@ -182,7 +182,7 @@ var (
 		return r
 	}()
 	BigIntReducerMultiply Value = func() Value {
-		r := reducer(func(_ *Fiber, a, b Value) Value { return BigIntMultiply(a, b) }, big.NewInt(1))
+		r := reducer(func(_ *Fiber, a, b Value) Value { return BigIntMultiply(a.(*big.Int), b.(*big.Int)) }, big.NewInt(1))
 		r.all = func(_ *Fiber, xs []Value) Value { return BigIntMultiplyAll(xs) }
 		return r
 	}()

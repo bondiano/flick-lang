@@ -120,9 +120,12 @@ impl<'a> Gen<'a> {
                 docvec![a, decl, again]
             })
             .collect();
-        let build = |include_runtime: bool| {
-            let mut sections = Vec::with_capacity(2 + extra_imports.len() + decl_docs.len() + 1);
+        let build = |include_runtime: bool, include_big: bool| {
+            let mut sections = Vec::with_capacity(3 + extra_imports.len() + decl_docs.len() + 1);
             sections.push(a.text("package main"));
+            if include_big {
+                sections.push(a.text("import \"math/big\""));
+            }
             if include_runtime {
                 sections.push(docvec![a, "import \"", RUNTIME_PACKAGE, "\""]);
             }
@@ -133,14 +136,14 @@ impl<'a> Gen<'a> {
             }
             docvec![a, a.join(sections, a.lines(2)), a.line()]
         };
-        if self.go_import_idents.contains("flickrt") {
-            return print(build(false));
-        }
-        let with_runtime = print(build(true));
-        if uses_package_ident(&with_runtime, "flickrt") {
-            with_runtime
+        let try_runtime = !self.go_import_idents.contains("flickrt");
+        let first = print(build(try_runtime, false));
+        let need_runtime = try_runtime && uses_package_ident(&first, "flickrt");
+        let need_big = !self.go_import_idents.contains("big") && uses_package_ident(&first, "big");
+        if need_runtime == try_runtime && !need_big {
+            first
         } else {
-            print(build(false))
+            print(build(need_runtime, need_big))
         }
     }
 }

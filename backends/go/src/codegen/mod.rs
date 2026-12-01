@@ -16,6 +16,7 @@ mod adt_emit;
 mod adt_gen;
 mod adt_ops_emit;
 mod arith;
+mod bigint;
 mod call;
 mod closures;
 mod cost;

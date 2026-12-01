@@ -1,7 +1,7 @@
 {
   "startup": 1.45,
-  "bigint": 2,
-  "bytesize": 4.3,
+  "bigint": 0.8,
+  "bytesize": 3.8,
   "calls": 1.25,
   "classes": 36,
   "console": 3.5,
