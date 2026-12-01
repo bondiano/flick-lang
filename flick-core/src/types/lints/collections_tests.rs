@@ -167,7 +167,7 @@ fn t047_keeps_safe_fix_for_provably_total_predicates() {
         ),
         (
             "first : List { active : Bool } -> Option { active : Bool }\nlet first xs = List.head (List.filter .active xs)\n",
-            "first : List { active : Bool } -> Option { active : Bool }\nlet first xs = List.find (.active) xs\n",
+            "first : List { active : Bool } -> Option { active : Bool }\nlet first xs = List.find .active xs\n",
         ),
     ] {
         let text = format!("{HEAD}{body}");
@@ -300,4 +300,30 @@ fn list_lints_parenthesize_piped_application_arguments() {
         "FLICK-T049",
         "f : Bool\nlet f = List.is_empty [1, 2]\n",
     );
+}
+
+#[test]
+fn a_section_predicate_moves_without_more_parentheses() {
+    assert_fix(
+        &format!("{NUMS}let f xs = List.head (List.filter (> 1) xs)\n"),
+        "FLICK-T047",
+        &format!("{NUMS}let f xs = List.find (> 1) xs\n"),
+    );
+    assert_fix(
+        &format!("{ANY}let f xs = List.length (List.filter (_ * 2 > 1) xs) > 0\n"),
+        "FLICK-T048",
+        &format!("{ANY}let f xs = List.any (_ * 2 > 1) xs\n"),
+    );
+    assert_fix(
+        "f : List Float -> List Float\nlet f xs = List.concat (List.map ([_1, _1]) xs)\n",
+        "FLICK-T050",
+        "f : List Float -> List Float\nlet f xs = List.flat_map ([_1, _1]) xs\n",
+    );
+    // a total section predicate makes the `find` fix safe, as a total `fun` does
+    let text = format!("{HEAD}{NUMS}let f xs = List.head (List.filter (> 1) xs)\n");
+    let d = check(&text)
+        .into_iter()
+        .find(|d| d.code == codes::T047)
+        .expect("T047");
+    assert!(d.fixes.iter().all(|f| f.safe), "{d:?}");
 }

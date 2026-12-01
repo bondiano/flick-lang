@@ -41,3 +41,14 @@ let same = (==)
 
 both : Bool
 let both = same 1 1 && same "a" "a"
+
+service Speech =
+  say : String ->{} Unit
+
+say_hi : Unit ->{Speech} Unit
+let say_hi () = Speech.say "hi"
+
+/// Applied where it is written, a section takes the type of its parameter
+/// from the argument, as the `fun` it stands for does.
+applied : Unit ->{Speech} Unit
+let applied () = (_ ()) say_hi

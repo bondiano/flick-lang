@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: 5ef376609fafeece
+source_hash: 49ff064277cbf181
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -38,6 +38,7 @@ dialect = "postgresql"
 [lint]
 allow = ["FLICK-T021"]
 no-let-assert = false
+short-functions = "off"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -65,6 +66,7 @@ max-params = 5
 | `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
 | `lint.no-let-assert` | `true` делает каждый `let assert` ошибкой (`FLICK-T027`) в `flick check`, `build`, `test` и в редакторе | `false` |
+| `lint.short-functions` | `"require"` делает `fun` или секцию, у которой есть более короткая равносильная форма (аксессор, оператор, секция оператора или выражения), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"off"` |
 | `lint.unused-proof-premises` | `true` включает предупреждение о неиспользуемых посылках проверенных доказательств (`FLICK-T092`) в `flick prove` и редакторе | `false` |
 | `lint.max-function-lines` | сколько строк может занимать тело функции, дальше — `FLICK-T036` | `60` |
 | `lint.max-nesting` | насколько глубоко вкладываются `if`, `match`, `fun`, `do`, `task` и `for`, дальше — `FLICK-T037` | `4` |

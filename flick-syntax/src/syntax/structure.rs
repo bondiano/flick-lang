@@ -162,6 +162,19 @@ pub struct Thresholds {
     pub nesting: u32,
     pub complexity: u32,
     pub params: u32,
+    /// `[lint] short-functions`: how a function with a shorter equivalent
+    /// form is reported.
+    pub short_functions: ShortFunctions,
+}
+
+/// `[lint] short-functions`: a function a shorter accessor, operator or
+/// section spells the same is an error, a warning, or not reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShortFunctions {
+    Require,
+    Warn,
+    #[default]
+    Off,
 }
 
 impl Default for Thresholds {
@@ -171,6 +184,7 @@ impl Default for Thresholds {
             nesting: 4,
             complexity: 10,
             params: 5,
+            short_functions: ShortFunctions::default(),
         }
     }
 }
