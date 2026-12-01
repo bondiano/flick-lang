@@ -13,6 +13,9 @@ mod js_emit;
 #[cfg(test)]
 mod persistent_spread_tests;
 mod queries;
+mod session_state;
+#[cfg(test)]
+mod session_state_tests;
 #[cfg(test)]
 mod tests;
 
@@ -143,6 +146,14 @@ impl ReplSession {
 
         let (meta, own_value_entries, warnings, compilation) =
             AcceptedMeta::extract(accepted, phrase_index);
+
+        if let Some(lost) = self
+            .session
+            .check_uses_lost_binding(&compilation, &meta.module)
+        {
+            self.session.rollback_last();
+            return internal_error_json(lost.diagnostic_message()).to_string();
+        }
 
         let (vm_entries, vm_entry, show_entry) = plan_vm_entries(
             &meta.module,

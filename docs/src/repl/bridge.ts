@@ -10,6 +10,15 @@ import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown
 import { buildValueDisplay, toDiagnosticViews, type DiagnosticView } from "./excerpt.ts";
 import type { BytecodeResult, DocLink, DocSectionPayload, ReplBackend, ReplEvalOutcome } from "./protocol.ts";
 import { ReplSessionHost } from "./session-host.ts";
+import {
+  SHARE_PARAM,
+  buildReplShareUrl,
+  decodeReplShareHash,
+  extractLetBangBinders,
+  isLetBangPhrase,
+  mentionsAnyIdentifier,
+} from "./share.ts";
+import type { StoredAutosaveCell } from "./storage.ts";
 
 export { attributes, inlineCode } from "../widgets/dom.ts";
 export { renderMarkdownUi as renderMarkdown };
@@ -648,4 +657,314 @@ export const resetEngine = async (): Promise<void> => {
   bufferedStdout = "";
   bufferedStderr = "";
   await getHost().reset();
+};
+
+export interface BridgeCellRecord {
+  readonly id: number;
+  readonly input: string;
+  readonly backend: string;
+  readonly output: CellOutputRecord;
+}
+
+export interface BootRestoreRecord {
+  readonly mode: string;
+  readonly backend: string;
+  readonly storage_available: boolean;
+  readonly cells: ReadonlyArray<BridgeCellRecord>;
+  readonly history: ReadonlyArray<string>;
+  readonly lost_bindings: ReadonlyArray<string>;
+  readonly hash_changed: boolean;
+  readonly saved_build: string;
+  readonly current_build: string;
+}
+
+const normalizeLocale = (locale: string): "en" | "ru" => (locale === "ru" ? "ru" : "en");
+
+const rehydrateCells = (
+  stored: ReadonlyArray<StoredAutosaveCell>,
+  lostBindings: ReadonlyArray<string> = [],
+  locale: "en" | "ru" = "en",
+): ReadonlyArray<BridgeCellRecord> => {
+  const lostSet = new Set(lostBindings);
+  return stored.map((cell, index) => {
+    let message = cell.message;
+    if (cell.tag === "let_bang" && lostSet.size > 0) {
+      const binders = extractLetBangBinders(cell.input).filter((b) => lostSet.has(b));
+      if (binders.length > 0) {
+        const names = binders.join(", ");
+        message = locale === "ru"
+          ? `привязка ${names} помечена потерянной (выполните заново для восстановления)`
+          : `binding ${names} marked lost on reload (re-run to recreate)`;
+      }
+    }
+    return {
+      id: cell.id > 0 ? cell.id : index + 1,
+      input: cell.input,
+      backend: cell.backend,
+      output: emptyOutput({
+        tag: cell.tag,
+        formatted: cell.formatted,
+        value_text: cell.value_text,
+        display_type: cell.display_type,
+        foldable: cell.foldable,
+        fold_summary: cell.fold_summary,
+        fold_full: cell.fold_full,
+        stdout: cell.stdout,
+        stderr: cell.stderr,
+        message,
+      }),
+    };
+  });
+};
+
+/**
+ * Restores either a shared `#session=...` link (replaying declarations and
+ * pure/independent expressions while leaving `let!` cells pending with a "Run"
+ * button) or the last autosaved IndexedDB session on page load.
+ */
+export const restoreOnBoot = async (locale: string): Promise<BootRestoreRecord> => {
+  const loc = normalizeLocale(locale);
+  const share = await decodeReplShareHash(location.hash);
+
+  if (share.status === "invalid" || share.status === "too-large") {
+    const storageOk = await getHost().probeStorage();
+    return {
+      mode: share.status === "too-large" ? "share_too_large" : "share_invalid",
+      backend: "vm",
+      storage_available: storageOk,
+      cells: [],
+      history: [],
+      lost_bindings: [],
+      hash_changed: false,
+      saved_build: "",
+      current_build: "",
+    };
+  }
+
+  if (share.status === "ok") {
+    const storageOk = await getHost().probeStorage();
+    const targetBackend = share.session.backend;
+    await getHost().reset();
+    if (targetBackend === "js") {
+      await getHost().switchBackend("js");
+    } else if (getHost().backend !== "vm") {
+      await getHost().switchBackend("vm");
+    }
+
+    const cells: Array<BridgeCellRecord> = [];
+    const pendingBinders = new Set<string>();
+    let nextId = 1;
+
+    for (const rawPhrase of share.session.phrases) {
+      const trimmed = rawPhrase.trim();
+      if (trimmed.length === 0) continue;
+      if (isLetBangPhrase(trimmed)) {
+        for (const binder of extractLetBangBinders(trimmed)) {
+          pendingBinders.add(binder);
+        }
+        cells.push({
+          id: nextId++,
+          input: rawPhrase,
+          backend: targetBackend,
+          output: emptyOutput({ tag: "pending_let_bang", message: "" }),
+        });
+        continue;
+      }
+      if (pendingBinders.size > 0 && mentionsAnyIdentifier(trimmed, pendingBinders)) {
+        cells.push({
+          id: nextId++,
+          input: rawPhrase,
+          backend: targetBackend,
+          output: emptyOutput({ tag: "pending_let_bang", message: "depends_on_pending" }),
+        });
+        continue;
+      }
+      const evaluated = await evalPhrase(rawPhrase);
+      cells.push({
+        id: nextId++,
+        input: rawPhrase,
+        backend: targetBackend,
+        output: evaluated,
+      });
+    }
+
+    return {
+      mode: "shared",
+      backend: targetBackend,
+      storage_available: storageOk,
+      cells,
+      history: share.session.phrases.map((p) => p.trim()).filter((p) => p.length > 0),
+      lost_bindings: [],
+      hash_changed: false,
+      saved_build: "",
+      current_build: "",
+    };
+  }
+
+  const restored = await getHost().restoreAutosavedSession(loc);
+  switch (restored.kind) {
+    case "unavailable":
+      return {
+        mode: "empty",
+        backend: "vm",
+        storage_available: false,
+        cells: [],
+        history: [],
+        lost_bindings: [],
+        hash_changed: false,
+        saved_build: "",
+        current_build: "",
+      };
+    case "empty":
+      return {
+        mode: "empty",
+        backend: "vm",
+        storage_available: true,
+        cells: [],
+        history: [],
+        lost_bindings: [],
+        hash_changed: false,
+        saved_build: "",
+        current_build: "",
+      };
+    case "restored_image":
+      return {
+        mode: "restored_image",
+        backend: "vm",
+        storage_available: true,
+        cells: rehydrateCells(restored.cells, restored.lostBindings, loc),
+        history: restored.history,
+        lost_bindings: restored.lostBindings,
+        hash_changed: false,
+        saved_build: "",
+        current_build: "",
+      };
+    case "restored_fallback":
+      return {
+        mode: "restored_fallback",
+        backend: restored.backend,
+        storage_available: true,
+        cells: rehydrateCells(restored.cells, restored.lostBindings, loc),
+        history: restored.history,
+        lost_bindings: restored.lostBindings,
+        hash_changed: restored.hashChanged,
+        saved_build: restored.savedBuild,
+        current_build: restored.currentBuild,
+      };
+  }
+};
+
+export const imageSave = async (
+  name: string,
+  locale: string,
+): Promise<{
+  readonly ok: boolean;
+  readonly message: string;
+  readonly backend: string;
+  readonly storage_available: boolean;
+}> => {
+  const res = await getHost().saveNamedImage(name, normalizeLocale(locale));
+  return {
+    ok: res.ok,
+    message: res.message,
+    backend: res.backend,
+    storage_available: res.storageAvailable,
+  };
+};
+
+export const imageLoad = async (
+  name: string,
+  locale: string,
+): Promise<{
+  readonly ok: boolean;
+  readonly message: string;
+  readonly backend: string;
+  readonly storage_available: boolean;
+}> => {
+  const res = await getHost().loadNamedImage(name, normalizeLocale(locale));
+  return {
+    ok: res.ok,
+    message: res.message,
+    backend: res.backend,
+    storage_available: res.storageAvailable,
+  };
+};
+
+export const imageList = async (
+  locale: string,
+): Promise<{ readonly ok: boolean; readonly text: string; readonly storage_available: boolean }> => {
+  const res = await getHost().listNamedImages(normalizeLocale(locale));
+  return {
+    ok: res.ok,
+    text: res.text,
+    storage_available: res.storageAvailable,
+  };
+};
+
+export const persistAutosave = async (
+  cells: ReadonlyArray<BridgeCellRecord>,
+  history: ReadonlyArray<string>,
+): Promise<boolean> => {
+  const storedCells: Array<StoredAutosaveCell> = cells
+    .filter((c) => c.output.tag !== "help" && c.output.tag !== "bytecode" && c.output.tag !== "doc")
+    .map((c) => ({
+      id: c.id,
+      input: c.input,
+      backend: c.backend === "js" ? "js" : "vm",
+      tag: c.output.tag,
+      formatted: c.output.formatted,
+      value_text: c.output.value_text,
+      display_type: c.output.display_type,
+      foldable: c.output.foldable,
+      fold_summary: c.output.fold_summary,
+      fold_full: c.output.fold_full,
+      stdout: c.output.stdout,
+      stderr: c.output.stderr,
+      message: c.output.message,
+    }));
+  return getHost().saveAutosaveSession(storedCells, history);
+};
+
+export const clearAutosaveAndHash = async (): Promise<boolean> => {
+  try {
+    const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+    if (params.has(SHARE_PARAM)) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  } catch {
+    // History API unavailability in non-browser harnesses is harmless.
+  }
+  return getHost().clearAutosavedSession();
+};
+
+export const shareSessionLink = async (
+  backend: string,
+  phrases: ReadonlyArray<string>,
+): Promise<string> => {
+  const hostPhrases = getHost().sessionPhrases();
+  const effectivePhrases = hostPhrases.length > phrases.length ? hostPhrases : phrases;
+  if (effectivePhrases.length === 0) return "empty";
+  const target: ReplBackend = backend === "js" ? "js" : "vm";
+  let url: string;
+  try {
+    url = await buildReplShareUrl(location.href, { backend: target, phrases: effectivePhrases });
+  } catch (err) {
+    return err instanceof RangeError ? "too-large" : "unavailable";
+  }
+  try {
+    history.replaceState(null, "", url);
+  } catch {
+    // Updating location hash via history may fail in restricted frames.
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    return "copied";
+  } catch {
+    return "address-bar";
+  }
+};
+
+export const phraseSourceById = async (phraseId: number): Promise<string> => {
+  const src = await getHost().phraseSource(phraseId);
+  return src ?? "";
 };

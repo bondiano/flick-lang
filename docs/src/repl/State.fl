@@ -16,9 +16,11 @@ module State exposing (
   DiagnosticView,
   CellOutput,
   Cell,
+  BootRestore,
   PeerStatus,
   Model,
   tr,
+  locale_code,
   backend_name,
   empty_bytecode,
   initial_model,
@@ -183,6 +185,18 @@ type alias Cell = {
   output : CellOutput
 }
 
+type alias BootRestore = {
+  mode : String
+  backend : String
+  storage_available : Bool
+  cells : List Cell
+  history : List String
+  lost_bindings : List String
+  hash_changed : Bool
+  saved_build : String
+  current_build : String
+}
+
 type alias PeerStatus = {
   role : String
   phase : String
@@ -227,10 +241,14 @@ type alias Model = {
   live_stderr : String
   status_note : String
   load_error : String
+  storage_available : Bool
 }
 
 tr : Locale -> String -> String -> String
 let tr locale en ru = if locale == Ru then ru else en
+
+locale_code : Locale -> String
+let locale_code locale = if locale == Ru then "ru" else "en"
 
 backend_name : Backend -> String
 let backend_name backend = if backend == Js then "js" else "vm"
@@ -328,6 +346,7 @@ let initial_model config = {
   live_stderr = ""
   status_note = ""
   load_error = ""
+  storage_available = true
 }
 
 info_output : String -> String -> CellOutput
@@ -365,6 +384,8 @@ let help_text locale =
       "  :fix                           Показать или применить безопасное исправление к последней ошибке",
       "  :handle <expr>                 Установить обработчик эффектов для последующих фраз",
       "  :provide <expr>                Установить слой сервисов поверх Host.live",
+      "  :image save|load <имя> | list  Сохранить, загрузить или показать образы ВМ в IndexedDB",
+      "  :rerun <номер>                 Повторно выполнить записанную фразу (напр., после потери let!)",
       "  :backend vm | js               Переключить движок исполнения (ВМ WebAssembly или JS rt)",
       "  :reset                         Сбросить сессию, кучу и историю",
       "  :help                          Показать эту справку",
@@ -384,6 +405,8 @@ let help_text locale =
       "  :fix                           Preview or apply safe fixes for the last failed phrase",
       "  :handle <expr>                 Install an effect handler for subsequent phrases",
       "  :provide <expr>                Install a service layer on top of Host.live",
+      "  :image save|load <name> | list Save, load, or list named VM images in IndexedDB",
+      "  :rerun <number>                Re-run a recorded phrase (e.g. to recreate a lost let! binding)",
       "  :backend vm | js               Switch live execution engine (WebAssembly VM or rt JS)",
       "  :reset                         Reset session state, heap, and cells",
       "  :help                          Show this help text",
