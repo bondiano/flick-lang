@@ -31,8 +31,8 @@ let main () =
   let mapped =
     Tx.atomically
       (task {
-        TxChunk.map (fun x -> x * 10) xs
-        TxChunk.filter (fun x -> x != 30) xs
+        TxChunk.map (* 10) xs
+        TxChunk.filter (!= 30) xs
         contents xs
       })
   Platform.stdout_line ("map, filter: " ++ show mapped)

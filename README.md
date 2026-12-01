@@ -7,7 +7,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://bondiano.github.io/flick-lang/">Documentation</a> ·
+  <a href="https://flick-lang.dev/">Documentation</a> ·
   <a href="./docs/src/content/docs/start/why.md">Why Flick</a> ·
   <a href="./docs/src/content/docs/start/getting-started.md">Get started</a> ·
   <a href="./docs/src/content/docs/reference/types.md">Reference</a> ·
@@ -53,7 +53,7 @@ Generated programs are ordinary ES modules.
 On macOS or Linux:
 
 ```sh
-curl -fsSL https://bondiano.github.io/flick-lang/install.sh | sh
+curl -fsSL https://flick-lang.dev/install.sh | sh
 # or
 brew install bondiano/tap/flick
 ```

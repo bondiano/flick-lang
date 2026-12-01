@@ -1,0 +1,39 @@
+// A section is checked as the `fun` it stands for: `(_ + 1)` is
+// `fun x -> x + 1` and `(_2 - _1)` is `fun a b -> b - a`, so a section that
+// does not fit its signature reports what that `fun` would.
+module App.Sections exposing (..)
+
+text_plus : String -> String
+let text_plus = (_ + 1)
+//                   ^ FLICK-T003
+
+too_many : Int -> String
+let too_many = (_2 - _1)
+//             ^^^^^^^^^ FLICK-T003
+
+one_parameter : Int -> Int
+let one_parameter = (if _1 then _1 + 1 else 0)
+//                      ^^ FLICK-T003
+
+compared : Int -> Bool
+let compared = (< "a")
+//                ^^^ FLICK-T003
+
+no_field : Int -> Int
+let no_field = (_.missing + 1)
+//              ^^^^^^^^^ FLICK-T003
+
+service Out =
+  emit : Unit ->{} Int
+
+/// A parameter of a section that is applied is taken for a pure function,
+/// as the parameter of a `fun` is.
+assumed_pure : Unit ->{Out} Int
+let assumed_pure () =
+  let run = (_ ())
+  run (fun () -> Out.emit ())
+//               ^^^^^^^^^^^ FLICK-E001
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @7:17-7:24

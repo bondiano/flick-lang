@@ -74,7 +74,7 @@ let left_after script = provide (memory (Ref.make [])) {
 }
 
 check : String -> Bool ->{Host.Console} Unit
-let check name passed = Platform.stdout_line "\{if passed then "passed: " else "FAILED: "}\{name}"
+let check = (Platform.stdout_line "\{if _2 then "passed: " else "FAILED: "}\{_1}")
 
 main : Unit ->{Host.Console} Unit
 let main () =

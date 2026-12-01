@@ -7,7 +7,7 @@ let server =
   Config.with_default "localhost" (Config.string "SHOP_HOST")
   |> Config.flat_map (fun host ->
     Config.with_default 8080 (Config.port "SHOP_PORT")
-    |> Config.map (fun port -> { host = host; port = port })
+    |> Config.map ({ host = host; port = _ })
   )
 
 describe : Unit ->{Host.Environment} String

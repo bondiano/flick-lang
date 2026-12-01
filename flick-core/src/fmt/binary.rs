@@ -37,7 +37,7 @@ fn chain<'n>(n: &'n Node, level: u8, operands: &mut Vec<&'n Node>, operators: &m
     for child in &n.children {
         match child {
             Element::Node(c)
-                if c.kind == K::BinExpr
+                if matches!(c.kind, K::BinExpr | K::BinaryType)
                     && operator(c).is_some_and(|o| precedence(o.kind) == level) =>
             {
                 chain(c, level, operands, operators);

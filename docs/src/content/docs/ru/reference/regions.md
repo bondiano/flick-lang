@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: 55e1438072058923
+source_hash: 2ffa9315fe67768f
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -38,8 +38,7 @@ let read_config path =
 # import File exposing (File, Path, FileSystem, OpenError)
 #
 open_two : forall s. Path ->{Async, FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path =
-  (File.open_scoped path, File.open_scoped path)
+let open_two = (File.open_scoped _1, File.open_scoped _1)
 ```
 
 `scope s { … }` вводит имя региона `s` для типов внутри тела и значение
@@ -572,7 +571,8 @@ from_acquire :
 собственный регион `t`, который заканчивается с освобождением ресурса:
 значение типа, называющего свой регион, например `File t`, в них хранить
 нельзя. `RcRef`, `RcMap` и `Pool` одалживают значение области вызова
-(`Scope t`) до её закрытия, поэтому их `get` даёт `a^{t}`.
+(`Scope t`) до её закрытия, поэтому их `get` даёт `a^{t}`; `Pool.use`
+одалживает элемент функции в аренду, как `ScopedRef.use`.
 
 С [`use`](../syntax/#выражения) функцией служит остаток блока:
 `use c <- ScopedRef.use r` держит аренду до конца блока, как
@@ -586,17 +586,66 @@ from_acquire :
 # let ping _ = ""
 #
 written_out : ScopedRef.ScopedRef s Conn ->{} String
-let written_out r = ScopedRef.use r (fun c -> ping c ++ ping c)
+let written_out r =
+  ScopedRef.use r (fun c ->
+    let first = ping c
+    first ++ ping c)
 
 with_use : ScopedRef.ScopedRef s Conn ->{} String
 let with_use r =
   use c <- ScopedRef.use r
-  ping c ++ ping c
+  let first = ping c
+  first ++ ping c
 ```
 
 `RcRef.make` также приобретает каждый ресурс в новом регионе. Его поле
 `acquire` имеет тип `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: приобретение
 не может сохранить ресурс в ячейке за пределами этого региона.
+
+### Почему эти сигнатуры записаны полностью
+
+Связывание региона пишут только библиотеки: приложение передаёт `task { … }`
+или `fun x -> …` в `ScopedRef.use`, `Resource.manual` или `Pool.get`
+и читает их типы в подсказках, `flick doc` и диагностиках, которые называют
+связанную переменную (`FLICK-T007`: переменная типа `t` вышла бы наружу).
+Каждая часть приобретения — обещание, которое проверщик не может вывести:
+`forall t.` даёт каждому приобретению собственный регион, `Fiber.Provided r t`
+обещает, что сервисы `r` переживают его, `a^{t}` позволяет приобретению
+вернуть то, что живёт в этом регионе, а `^c` ограничивает то, что держит
+функция. Аренда сохраняет записанный `forall t.`, в отличие от строки
+захватов, потому что регион аренды — это то, что функция не может выпустить.
+Поэтому более короткого синтаксиса для этих типов во Flick нет. То, что пишет
+приложение, уже коротко: этапу, который приобретает в регион вызывающего,
+не нужен `forall s.`, а локальная сигнатура внутри `scope` берёт внешний
+квалификатор из того, что держит её значение.
+
+```flick
+# type Conn
+# connect : String ->{} Conn
+# foreign effect connect from "./conn.js" "connect"
+# close : Conn^c ->{} Unit
+# foreign effect close from "./conn.js" "close"
+#   retention call
+# query : Conn^c ->{} String
+# foreign effect query from "./conn.js" "query"
+#   retention call
+#
+open_query : String ->{Scope s} (Unit ->{} String)^{s}
+let open_query name =
+  let conn = Resource.acquire_release (task { connect name }) close
+  fun () -> query conn
+
+both : Unit ->{} String
+let both () = scope {
+  first : Unit ->{} String
+  let first = open_query "a"
+  first ()
+}
+```
+
+`open_query` — тот же контракт, что
+`forall s. String ->{Scope s} (Unit ->{} String)^{s}`, а возврат `first`
+из его `scope` отклоняется (`FLICK-G002`) так же, как при записанном `^{s}`.
 
 ## Дочерние файберы
 

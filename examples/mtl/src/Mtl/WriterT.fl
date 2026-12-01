@@ -32,7 +32,7 @@ instance (Monoid w, Monad m) => Monad (WriterT w m) =
       })
 
 instance Monoid w => MonadTrans (WriterT w) =
-  let lift action = WriterT (map (fun value -> (value, empty)) action)
+  let lift action = WriterT (map (_, empty) action)
 
 instance (Monoid w, MonadState m s) => MonadState (WriterT w m) s =
   let get = lift get

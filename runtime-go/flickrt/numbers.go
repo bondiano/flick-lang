@@ -67,13 +67,6 @@ func IntFromFloat(x float64) Opt[int32] {
 // NaN and the infinities are 0.
 func IntTruncate(n float64) int32 { return toInt32(n) }
 
-func toInt32(x float64) int32 {
-	if math.IsNaN(x) || math.IsInf(x, 0) {
-		return 0
-	}
-	return int32(uint32(int64(math.Mod(math.Trunc(x), 4294967296))))
-}
-
 func IntAbs(x int32) int32 {
 	if x < 0 {
 		return -x
@@ -81,16 +74,20 @@ func IntAbs(x int32) int32 {
 	return x
 }
 
-var arithmeticTag = Tag("Int.ArithmeticError.ArithmeticError")
+var arithmeticTag onFirstUse[string]
+
+func arithmeticTagOf() string {
+	return arithmeticTag.get(func() string { return Tag("Int.ArithmeticError.ArithmeticError") })
+}
 
 func checked(name string, a, b int32, f func(x, y int64) int64) Value {
 	x, y := int64(a), int64(b)
 	if (name == "checked_div" || name == "checked_rem") && y == 0 {
-		return Err(NewData(arithmeticTag, "Int."+name+": division by zero"))
+		return Err(NewData(arithmeticTagOf(), "Int."+name+": division by zero"))
 	}
 	r := f(x, y)
 	if r < math.MinInt32 || r > math.MaxInt32 {
-		return Err(NewData(arithmeticTag, "Int."+name+": "+strconv.FormatInt(r, 10)+" does not fit in Int"))
+		return Err(NewData(arithmeticTagOf(), "Int."+name+": "+strconv.FormatInt(r, 10)+" does not fit in Int"))
 	}
 	return Ok(int32(r))
 }
@@ -138,14 +135,6 @@ func ShiftRightUnsignedInt(a, b int32) int32 {
 }
 
 func NumberStrictEqual(a, b float64) bool { return a == b }
-
-// NumberSameValue is JS `Object.is`: NaN is itself, and 0 is not -0.
-func NumberSameValue(x, y float64) bool {
-	if math.IsNaN(x) || math.IsNaN(y) {
-		return math.IsNaN(x) && math.IsNaN(y)
-	}
-	return x == y && math.Signbit(x) == math.Signbit(y)
-}
 
 func BigIntOfInt(n Value) Value { return big.NewInt(int64(n.(int32))) }
 

@@ -37,3 +37,9 @@ let chained a b = Option.bind (fun x -> Option.bind (fun y -> Some (x + y)) b) a
 //~ FLICK-T033 @20:16-20:80 `List.filter` then `List.map` walk the list twice: `[for …]` does both
 //~ FLICK-T029 @24:12-24:14 `do` over `Eff`: a `task` with direct calls builds the same computatio
 //~ FLICK-T035 @32:19-32:81 a chain of `flat_map`: `do` binds each value in turn
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @12:42-12:58
+//~ FLICK-T097 @20:34-20:50
+//~ FLICK-T097 @20:63-20:80

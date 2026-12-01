@@ -207,7 +207,7 @@ fn run_active_handler_swap_scenario(tier: ExecutionTier) {
         .expect("start running handler");
     let pause_steps = match tier {
         ExecutionTier::Tier0 => 13,
-        ExecutionTier::Tier1 => 11,
+        ExecutionTier::Tier1 | ExecutionTier::Tier2 => 11,
     };
     assert!(matches!(
         session
@@ -241,6 +241,7 @@ fn run_active_handler_swap_scenario(tier: ExecutionTier) {
 fn running_in_language_handler_picks_up_swapped_render_while_suspended_frame_finishes_old() {
     run_active_handler_swap_scenario(ExecutionTier::Tier0);
     run_active_handler_swap_scenario(ExecutionTier::Tier1);
+    run_active_handler_swap_scenario(ExecutionTier::Tier2);
 }
 
 #[test]

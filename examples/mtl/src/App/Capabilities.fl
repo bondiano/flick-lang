@@ -66,7 +66,7 @@ eff_run : Float ->{; AppError} ((Result String Float, List String), Float)
 let eff_run input =
   let counter = Ref.make 0
   base : Eff none none Unit
-  let base = task { Ref.update counter (fun n -> n + 1) }
+  let base = task { Ref.update counter (+ 1) }
   action : Stack (Eff none none) Float
   let action = do {
     lift_base base

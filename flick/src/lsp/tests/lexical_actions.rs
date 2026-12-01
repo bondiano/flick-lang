@@ -86,6 +86,17 @@ fn apply_lsp_action(text: &str, path: &Path, action: &Value) -> String {
 }
 
 fn assert_edited_checks_clean(server: &mut Server, written: &Written, path: &Path, edited: &str) {
+    assert_edited_checks_clean_but(server, written, path, edited, &[]);
+}
+
+/// [`assert_edited_checks_clean`], allowing the errors coded `allowed`.
+fn assert_edited_checks_clean_but(
+    server: &mut Server,
+    written: &Written,
+    path: &Path,
+    edited: &str,
+    allowed: &[&str],
+) {
     written.0.lock().expect("not poisoned").clear();
     server.notify(
         "textDocument/didChange",
@@ -95,14 +106,25 @@ fn assert_edited_checks_clean(server: &mut Server, written: &Written, path: &Pat
         }),
     );
     settle(server);
-    let out = written_text(written);
+    let out = written.0.lock().expect("not poisoned").clone();
+    let mut input = out.as_slice();
+    let mut published = false;
+    let mut errors = Vec::new();
+    while let Some(message) = protocol::read(&mut input).expect("a message") {
+        if message["method"] == "textDocument/publishDiagnostics" {
+            published = true;
+            let diagnostics = message["params"]["diagnostics"].as_array();
+            errors.extend(
+                (diagnostics.into_iter().flatten())
+                    .filter(|d| d["severity"] == 1 && !allowed.iter().any(|c| d["code"] == *c))
+                    .cloned(),
+            );
+        }
+    }
+    assert!(published, "expected diagnostics after edit");
     assert!(
-        out.contains("textDocument/publishDiagnostics"),
-        "expected diagnostics after edit: {out}"
-    );
-    assert!(
-        !out.contains("\"severity\":1"),
-        "edited document must have no errors: {out}\n--- source ---\n{edited}"
+        errors.is_empty(),
+        "edited document must have no errors: {errors:?}\n--- source ---\n{edited}"
     );
 }
 
@@ -151,7 +173,8 @@ let answer () =
     let edited = apply_lsp_action(safe_src, &safe_path, inline);
     assert!(edited.contains("let f y = x + y"), "{edited}");
     assert!(!edited.contains("let saved"), "{edited}");
-    assert_edited_checks_clean(&mut server, &written, &safe_path, &edited);
+    // the parameter `y` mirrors the shadowing `x` above: T097 would drop it
+    assert_edited_checks_clean_but(&mut server, &written, &safe_path, &edited, &["FLICK-T097"]);
 }
 
 #[test]

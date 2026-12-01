@@ -52,7 +52,7 @@ fn repl_backend_command_reports_vm_and_recovers_after_unavailable_backend() {
 #[test]
 fn repl_restart_and_rerun_follow_unified_three_step_policy() {
     let script = "\
-let triple x = x * 3
+let triple = (* 3)
 let! xs = task { Platform.stdout_line \"once-cli\"; [1, 2, 3] }
 let! r = Ref.make 7
 :t r
@@ -109,7 +109,7 @@ fn repl_backend_js_runs_live_node_session_end_to_end() {
     let script = "\
 :backend js
 let xs = [1, 2, 3]
-List.map (fun x -> x * 2) xs
+List.map (* 2) xs
 let! y = task { Platform.stdout_line \"once\"; 41 }
 y + 1
 y + 2
@@ -181,11 +181,11 @@ fn repl_backend_js_recovers_automatically_after_mid_phrase_process_exit() {
             "--eval",
             ":backend js",
             "--eval",
-            "let inc x = x + 1",
+            "let inc = (+ 1)",
             "--eval",
             "let! n = task { Platform.stdout_line \"once-js-exit\"; 41 }",
             "--eval",
-            "let! f = task { fun x -> x + 2 }",
+            "let! f = task { (+ 2) }",
             "--eval",
             "exit_now : Int -> Unit\nforeign pure exit_now from \"node:process\" \"exit\"",
             "--eval",

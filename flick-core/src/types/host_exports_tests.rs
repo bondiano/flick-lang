@@ -21,7 +21,7 @@ let add a b = a + b
 
 sub : Int -> Int -> Int
 @export \"subtractNumbers\"
-let sub a b = a - b
+let sub = (-)
 
 rec {
   @export \"isEven\"

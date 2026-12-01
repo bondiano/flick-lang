@@ -4,7 +4,7 @@
 module Language.Strings exposing (tests)
 
 concat : String -> String -> String
-let concat a b = a ++ b
+let concat = (++)
 
 earth : String
 let earth = "a\u{1F30D}b"

@@ -2,9 +2,11 @@
 //! ([`structure`]), conditions that say more than they need
 //! ([`conditions`]), list and option code a library function says
 //! directly ([`collections`]), expressions with a shorter form
-//! ([`hygiene`]) and names and arms that hide something ([`scope`]). They
+//! ([`hygiene`]), functions with a shorter equivalent form ([`canonical`])
+//! and names and arms that hide something ([`scope`]). They
 //! run once the module is solved, beside `sugar_lints`.
 
+mod canonical;
 mod collections;
 mod conditions;
 mod const_eval;
@@ -35,6 +37,7 @@ impl Checker<'_> {
         }
         self.collection_lints(node);
         self.hygiene_lints(node);
+        self.canonical_lints(node);
     }
 
     /// A warning with the fix `fix` of `edits`, safe when `safe`.
@@ -143,6 +146,41 @@ impl Checker<'_> {
                 matches!(param.kind, K::VarPat | K::WildcardPat)
                     && single(body).is_some_and(|expr| self.is_total_pure_expr(expr))
             }
+            // a section is the `fun` it stands for
+            K::SectionExpr => {
+                !node.has_token(K::Comma)
+                    && node
+                        .nodes()
+                        .next()
+                        .is_some_and(|body| self.is_total_pure_expr(body))
+            }
+            K::OperatorSection => {
+                node.child_tokens()
+                    .find(|t| t.kind.is_section_op())
+                    .is_some_and(|op| self.total_operator(op.kind, range))
+                    && node.nodes().all(|operand| self.is_total_pure_expr(operand))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the binary operator `op`, typed at `range`, never fails.
+    fn total_operator(&self, op: K, range: Range) -> bool {
+        match op {
+            K::AndAnd
+            | K::OrOr
+            | K::EqEq
+            | K::NotEq
+            | K::Lt
+            | K::Le
+            | K::Gt
+            | K::Ge
+            | K::PlusPlus
+            | K::OrElse => true,
+            // Exclude `**` because `BigInt` negative exponents throw.
+            K::Plus | K::Minus | K::Star | K::Slash | K::Percent => {
+                self.typing.numeric.contains_key(&range)
+            }
             _ => false,
         }
     }
@@ -162,7 +200,8 @@ impl Checker<'_> {
                 .next()
                 .is_some_and(|inner| self.is_total_pure_expr(inner)),
             K::Block => single(node).is_some_and(|only| self.is_total_pure_expr(only)),
-            K::Literal | K::UnitExpr => true,
+            // a hole is the section's parameter, a value
+            K::Literal | K::UnitExpr | K::HoleExpr | K::PlaceholderExpr => true,
             K::NameExpr => self.is_pure_value(node),
             K::FieldExpr => {
                 let mut children = node.nodes();
@@ -193,24 +232,7 @@ impl Checker<'_> {
                 else {
                     return false;
                 };
-                let ok = match op {
-                    K::AndAnd
-                    | K::OrOr
-                    | K::EqEq
-                    | K::NotEq
-                    | K::Lt
-                    | K::Le
-                    | K::Gt
-                    | K::Ge
-                    | K::PlusPlus
-                    | K::OrElse => true,
-                    // Exclude `**` because `BigInt` negative exponents throw.
-                    K::Plus | K::Minus | K::Star | K::Slash | K::Percent => {
-                        self.typing.numeric.contains_key(&range)
-                    }
-                    _ => false,
-                };
-                if !ok {
+                if !self.total_operator(op, range) {
                     return false;
                 }
                 let parts: Vec<&Node> = node.nodes().collect();
@@ -261,7 +283,10 @@ fn atomic(node: &Node) -> bool {
         | K::TupleExpr
         | K::UnitExpr
         | K::ListExpr
-        | K::RecordExpr => true,
+        | K::RecordExpr
+        | K::SectionExpr
+        | K::OperatorSection
+        | K::AccessorExpr => true,
         K::FieldExpr => node.nodes().next().is_some_and(atomic),
         _ => false,
     }

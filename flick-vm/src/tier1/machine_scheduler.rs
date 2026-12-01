@@ -9,6 +9,8 @@ use std::{
 };
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use crate::sandbox::{LimitKind, WallDeadline};
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use crate::stdlib::DEFAULT_VIRTUAL_NOW_NS;
 use crate::stdlib::{FIBER_QUANTUM, FuelCounter, QUANTUM_VIRTUAL_NS, primitives};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -17,9 +19,8 @@ use crate::tier0::{CauseToken, Data, Error, ExitData, Value};
 
 use super::machine::{End, Machine, OwnerEvidence};
 use super::machine_fibers::{
-    FiberContext, FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, TimerAction, TimerEntry,
+    FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, TimerAction, TimerEntry,
 };
-use super::machine_layers::PendingProvideResult;
 
 /// Max OS sleep slice while waiting on a live host timer.
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -219,6 +220,15 @@ impl Machine<'_, '_> {
                 self.test_wall_deadline = None;
                 self.interrupt_active_fiber()?;
                 return Ok(!self.run_queue.is_empty());
+            }
+            if self.sandbox.abort.is_none()
+                && self
+                    .sandbox
+                    .wall_deadline
+                    .as_ref()
+                    .is_some_and(WallDeadline::is_expired)
+            {
+                return Err(Error::LimitExceeded(LimitKind::WallTime));
             }
             let Some((&(deadline_ns, _), _)) = self.timers.first_key_value() else {
                 return Ok(false);
@@ -434,96 +444,5 @@ impl Machine<'_, '_> {
             FiberOutcome::Success(v) => self.heap.drop_value(v),
             FiberOutcome::Failure(c) => self.heap.drop_cause(c),
         }
-    }
-
-    pub(super) fn drain_fiber_ctx_roots(&mut self, mut ctx: FiberContext, roots: &mut Vec<Value>) {
-        roots.extend(ctx.scratch);
-        if let Some(reg) = ctx.pending.take() {
-            Self::reg_into_roots(reg, roots);
-        }
-        if let Some(c) = ctx.failure.take() {
-            roots.push(c.into_value());
-        }
-        if let Some(reg) = ctx.pending_handler.take() {
-            Self::reg_into_roots(reg, roots);
-        }
-        if let Some(reg) = ctx.top.take() {
-            Self::reg_into_roots(reg, roots);
-        }
-        roots.extend(ctx.arguments);
-        roots.extend(ctx.inherited_services);
-        for op in ctx.inherited_tail_ops {
-            Self::reg_into_roots(op.function, roots);
-        }
-        roots.extend(ctx.fiber_refs.into_values());
-        if let Some(res) = ctx.pending_provide_result.take() {
-            match res {
-                PendingProvideResult::Ready(_, v) => roots.push(v),
-                PendingProvideResult::Failed(_, c) => roots.push(c.into_value()),
-            }
-        }
-        if let Some((l, _, _)) = ctx.pending_layer_build.take() {
-            roots.push(l);
-        }
-        for reg in ctx.registers.into_iter().flatten() {
-            Self::reg_into_roots(reg, roots);
-        }
-        for frame in ctx.frames {
-            self.detach_frame_vars(frame.vars, roots);
-            self.drain_frame_iterators(frame.iterators, roots);
-            self.drain_end_roots(frame.end, roots);
-        }
-        if let Some(d) = ctx.discard.take() {
-            self.drain_discard_roots(d, roots);
-        }
-    }
-
-    pub(super) fn cleanup_async_roots(&mut self, roots: &mut Vec<Value>) {
-        roots.extend(mem::take(&mut self.inherited_services));
-        for op in mem::take(&mut self.inherited_tail_ops) {
-            Self::reg_into_roots(op.function, roots);
-        }
-        self.lazy_waiters.clear();
-        roots.extend(mem::take(&mut self.fiber_refs).into_values());
-        for c in mem::take(&mut self.root_defects) {
-            roots.push(c.into_value());
-        }
-        if let Some(res) = self.pending_provide_result.take() {
-            match res {
-                PendingProvideResult::Ready(_, v) => roots.push(v),
-                PendingProvideResult::Failed(_, c) => roots.push(c.into_value()),
-            }
-        }
-        if let Some((l, _, _)) = self.pending_layer_build.take() {
-            roots.push(l);
-        }
-        for state in mem::take(&mut self.closing_scopes).into_values() {
-            self.drain_closing_scope_roots(*state, roots);
-        }
-        for pp in mem::take(&mut self.pending_provides).into_values() {
-            roots.push(pp.body_thunk);
-            roots.extend(pp.prev_memo);
-        }
-        for ctx in mem::take(&mut self.parked_fibers).into_values() {
-            self.drain_fiber_ctx_roots(ctx, roots);
-        }
-        for rec in mem::take(&mut self.fiber_table).into_values() {
-            match rec.outcome {
-                FiberOutcome::Running => {}
-                FiberOutcome::Success(v) => roots.push(v),
-                FiberOutcome::Failure(c) => roots.push(c.into_value()),
-            }
-            if let Some(sup) = rec.supervisor {
-                roots.push(sup.callback);
-                roots.extend(sup.services);
-            }
-        }
-        self.cleanup_coords_and_groups(roots);
-        self.cleanup_memo_maps(roots);
-        self.run_queue.clear();
-        self.timers.clear();
-        self.test_clock_waiter = None;
-        self.isaac_rngs.clear();
-        self.pending_resume_close = None;
     }
 }

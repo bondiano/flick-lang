@@ -16,7 +16,7 @@ read : Unit ->{Store a} a
 let read () = Store.get ()
 
 both_ways : (forall a. Unit ->{Store a} a) ->{} (Int, String)
-let both_ways work = (with_store 7 work, with_store "seven" work)
+let both_ways = (with_store 7 _1, with_store "seven" _1)
 
 pair :
   (Unit ->{Store Int | r; e} Int) -> (Unit ->{Store String | r; e} String) ->{-Store | r; e} String

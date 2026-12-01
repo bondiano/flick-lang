@@ -28,18 +28,6 @@ func UseZones() { resolveZone = zoneTable }
 // resolveZone is the name V8 resolves a zone's name to, if it takes it.
 var resolveZone = func(id string) (string, bool) { return id, true }
 
-// onFirstUse is a value made on first use: unlike sync.OnceValue's, by no code
-// at init, so a table only links into a program that uses it.
-type onFirstUse[T any] struct {
-	once  sync.Once
-	value T
-}
-
-func (l *onFirstUse[T]) get(make func() T) T {
-	l.once.Do(func() { l.value = make() })
-	return l.value
-}
-
 var zoneNames onFirstUse[map[string]string]
 
 func zoneTable(id string) (string, bool) {

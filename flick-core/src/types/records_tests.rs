@@ -207,7 +207,10 @@ fn a_local_accessor_takes_records_of_different_fields() {
         let text = format!(
             "module Probe exposing (values)\n\nvalues : Unit ->{{}} (Int, Bool)\nlet values () =\n  let get = {get}\n  (get {{ value = 1 }}, get {{ value = true; other = 2 }})\n"
         );
-        let diagnostics = check(&text);
+        // the `fun` beside the accessor is the subject: T097 would shorten it
+        let diagnostics: Vec<_> = (check(&text).into_iter())
+            .filter(|d| d.code != codes::T097)
+            .collect();
         assert!(diagnostics.is_empty(), "{get}: {diagnostics:?}");
         // a record without the field is still rejected
         let missing = text.replace("value = true; other = 2", "other = 2");
@@ -236,7 +239,10 @@ fn a_polymorphic_field_is_read_by_a_function_applied_to_its_record() {
         ("Poly -> Int", "(p |> fun r -> r.id) 1"),
     ] {
         let text = format!("{POLY}read : {signature}\nlet read p = {body}\n");
-        let diagnostics = check(&text);
+        // the forms that read `p` are the subject: T097 would shorten them
+        let diagnostics: Vec<_> = (check(&text).into_iter())
+            .filter(|d| d.code != codes::T097)
+            .collect();
         assert!(diagnostics.is_empty(), "{body}: {diagnostics:?}");
     }
 }

@@ -195,13 +195,13 @@ fn hom_private_inference_retains_kinds_and_generative_nominal_members() {
         ),
         (
             "Equality(..), Clock",
-            "class Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = fun a b -> a == b }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()",
+            "class Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = (==) }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()",
             "equality : Chosen.Equality.Dict String\nlet equality = Chosen.equality\nread : Unit ->{Chosen.Clock} Int\nlet read = Chosen.read",
             false,
         ),
         (
             "Equality(..), Clock",
-            "class Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = fun a b -> a == b }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()",
+            "class Equality a =\n  equal : a -> a -> Bool\nequality : Equality.Dict String\nlet equality = Equality.dictionary { equal = (==) }\nservice Clock =\n  now : Unit ->{} Int\nread : Unit ->{Clock} Int\nlet read () = Clock.now ()",
             "equality : Other.Equality.Dict String\nlet equality = Chosen.equality",
             true,
         ),

@@ -61,4 +61,4 @@ instance MonadTrans (ChoiceT f) =
   let lift action = ChoiceT (fun _ -> action)
 
 instance Monad m => MonadChoice f (ChoiceT f m) =
-  let choose options = ChoiceT (fun chooser -> chooser options)
+  let choose options = ChoiceT (_ options)

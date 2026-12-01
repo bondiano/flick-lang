@@ -4,127 +4,198 @@ module Int8 exposing (..)
 
 import BigInt
 
+/// Smallest `Int8` value (`-128`).
 min_value : Int8
 let min_value = -128i8
 
+/// Largest `Int8` value (`127`).
 max_value : Int8
 let max_value = 127i8
 
+/// Smallest `Int8` value as a `BigInt` (`-128`).
 min_bigint : BigInt
 let min_bigint = -128n
 
+/// Largest `Int8` value as a `BigInt` (`127`).
 max_bigint : BigInt
 let max_bigint = 127n
 
+/// Formats the integer in decimal without a type suffix.
 to_string : Int8 -> String
 let to_string n = display n
 
+/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
+/// outside the `Int8` range return `None`.
 parse : String -> Option Int8
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
+/// Converts the integer exactly to a `Float`.
 to_float : Int8 -> Float
 foreign pure to_float from "flick:rt" "toFloat64"
 
+/// Converts the integer exactly to a `Float32`.
 to_float32 : Int8 -> Float32
 foreign pure to_float32 from "flick:rt" "toFloat32"
 
+/// Converts the integer exactly to a `BigInt`.
 to_bigint : Int8 -> BigInt
 foreign pure to_bigint from "flick:rt" "toBigInt"
 
+/// Converts the integer exactly to a 32-bit `Int`.
 to_int : Int8 -> Int
 foreign pure to_int from "flick:rt" "toInt32"
 
+/// Keeps the low 8 bits of an `Int16` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_int16 : Int16 -> Int8
 foreign pure wrapping_from_int16 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of an `Int` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_int : Int -> Int8
 foreign pure wrapping_from_int from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of an `Int32` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_int32 : Int32 -> Int8
 let wrapping_from_int32 n = wrapping_from_int n
 
+/// Keeps the low 8 bits of an `Int64` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_int64 : Int64 -> Int8
 foreign pure wrapping_from_int64 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of a `UInt8` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_uint8 : UInt8 -> Int8
 foreign pure wrapping_from_uint8 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of a `UInt16` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_uint16 : UInt16 -> Int8
 foreign pure wrapping_from_uint16 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of a `UInt32` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_uint32 : UInt32 -> Int8
 foreign pure wrapping_from_uint32 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of a `UInt64` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_uint64 : UInt64 -> Int8
 foreign pure wrapping_from_uint64 from "flick:rt" "toInt8"
 
+/// Keeps the low 8 bits of a `BigInt` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_bigint : BigInt -> Int8
 foreign pure wrapping_from_bigint from "flick:rt" "toInt8"
 
+/// Converts a `BigInt` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_bigint : BigInt -> Option Int8
 let from_bigint n = if n < min_bigint || n > max_bigint then None else Some (wrapping_from_bigint n)
 
+/// Converts an `Int16` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_int16 : Int16 -> Option Int8
 let from_int16 n = if n < -128i16 || n > 127i16 then None else Some (wrapping_from_int16 n)
 
+/// Converts an `Int` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_int : Int -> Option Int8
 let from_int n = if n < -128 || n > 127 then None else Some (wrapping_from_int n)
 
+/// Converts an `Int32` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_int32 : Int32 -> Option Int8
 let from_int32 n = from_int n
 
+/// Converts an `Int64` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_int64 : Int64 -> Option Int8
 let from_int64 n = if n < -128i64 || n > 127i64 then None else Some (wrapping_from_int64 n)
 
+/// Converts a `UInt8` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_uint8 : UInt8 -> Option Int8
 let from_uint8 n = if n > 127u8 then None else Some (wrapping_from_uint8 n)
 
+/// Converts a `UInt16` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_uint16 : UInt16 -> Option Int8
 let from_uint16 n = if n > 127u16 then None else Some (wrapping_from_uint16 n)
 
+/// Converts a `UInt32` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_uint32 : UInt32 -> Option Int8
 let from_uint32 n = if n > 127u32 then None else Some (wrapping_from_uint32 n)
 
+/// Converts a `UInt64` when it fits in `Int8`, returning `None` on overflow or
+/// underflow.
 from_uint64 : UInt64 -> Option Int8
 let from_uint64 n = if n > 127u64 then None else Some (wrapping_from_uint64 n)
 
+/// Converts a finite whole number in the `Int8` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float : Float -> Option Int8
 let from_float x = Option.bind from_bigint (BigInt.from_number x)
 
+/// Converts a finite whole number in the `Int8` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float32 : Float32 -> Option Int8
 let from_float32 x = from_float (into x)
 
+/// Converts a `BigInt`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_bigint : BigInt -> Int8
 let saturating_from_bigint n =
   if n < min_bigint then min_value else if n > max_bigint then max_value else wrapping_from_bigint n
 
+/// Converts an `Int16`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_int16 : Int16 -> Int8
 let saturating_from_int16 n =
   if n < -128i16 then min_value else if n > 127i16 then max_value else wrapping_from_int16 n
 
+/// Converts an `Int`, clamping to `min_value` or `max_value` outside the `Int8`
+/// range.
 saturating_from_int : Int -> Int8
 let saturating_from_int n =
   if n < -128 then min_value else if n > 127 then max_value else wrapping_from_int n
 
+/// Converts an `Int32`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_int32 : Int32 -> Int8
 let saturating_from_int32 n = saturating_from_int n
 
+/// Converts an `Int64`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_int64 : Int64 -> Int8
 let saturating_from_int64 n =
   if n < -128i64 then min_value else if n > 127i64 then max_value else wrapping_from_int64 n
 
+/// Converts a `UInt8`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_uint8 : UInt8 -> Int8
 let saturating_from_uint8 n = if n > 127u8 then max_value else wrapping_from_uint8 n
 
+/// Converts a `UInt16`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_uint16 : UInt16 -> Int8
 let saturating_from_uint16 n = if n > 127u16 then max_value else wrapping_from_uint16 n
 
+/// Converts a `UInt32`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_uint32 : UInt32 -> Int8
 let saturating_from_uint32 n = if n > 127u32 then max_value else wrapping_from_uint32 n
 
+/// Converts a `UInt64`, clamping to `min_value` or `max_value` outside the
+/// `Int8` range.
 saturating_from_uint64 : UInt64 -> Int8
 let saturating_from_uint64 n = if n > 127u64 then max_value else wrapping_from_uint64 n
 
+/// Drops the fractional part toward zero and clamps to the `Int8` range. NaN
+/// gives zero.
 saturating_from_float : Float -> Int8
 let saturating_from_float x =
   if Float.is_nan x then
@@ -138,9 +209,13 @@ let saturating_from_float x =
     | Some n -> saturating_from_bigint n
     | None -> 0i8
 
+/// Drops the fractional part toward zero and clamps to the `Int8` range. NaN
+/// gives zero.
 saturating_from_float32 : Float32 -> Int8
 let saturating_from_float32 x = saturating_from_float (into x)
 
+/// Drops the fractional part toward zero and wraps modulo `2^8`. NaN and
+/// infinities return zero.
 truncate : Float -> Int8
 let truncate x =
   if not (Float.is_finite x) then
@@ -154,12 +229,15 @@ let truncate x =
 abs : Int8 -> Int8
 let abs x = if x < 0i8 then -x else x
 
+/// Returns the smaller of the two integers.
 min : Int8 -> Int8 -> Int8
 let min a b = if a <= b then a else b
 
+/// Returns the larger of the two integers.
 max : Int8 -> Int8 -> Int8
 let max a b = if a >= b then a else b
 
+/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
 checked_add : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_add a b =
   let r = a + b
@@ -168,6 +246,7 @@ let checked_add a b =
   else
     Ok r
 
+/// Returns `Ok (a - b)` if the difference fits, or `Err` on overflow.
 checked_sub : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_sub a b =
   let r = a - b
@@ -176,6 +255,7 @@ let checked_sub a b =
   else
     Ok r
 
+/// Returns `Ok (a * b)` if the product fits, or `Err` on overflow.
 checked_mul : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_mul a b =
   let p = to_int a * to_int b
@@ -184,6 +264,8 @@ let checked_mul a b =
   else
     Ok (wrapping_from_int p)
 
+/// Divides and rounds toward zero. Returns `Err` for division by zero and for
+/// `min_value / -1`.
 checked_div : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_div a b =
   if b == 0i8 then
@@ -193,16 +275,24 @@ let checked_div a b =
   else
     Ok (a / b)
 
+/// Returns the integer remainder with the sign of the dividend, or `Err` for a
+/// zero divisor.
 checked_rem : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_rem a b =
   if b == 0i8 then Err (Int.ArithmeticError "Int8.checked_rem: division by zero") else Ok (a % b)
 
+/// Like `checked_div`, divides and rounds toward zero. Returns `Err` for
+/// division by zero and for `min_value / -1`.
 divide : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let divide a b = checked_div a b
 
+/// Like `checked_rem`, returns the integer remainder with the sign of the
+/// dividend, or `Err` for a zero divisor.
 remainder : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let remainder a b = checked_rem a b
 
+/// Divides and rounds toward zero. A zero divisor raises a defect. `min_value /
+/// -1` wraps to `min_value`.
 unsafe_div : Int8 -> Int8 -> Int8
 let unsafe_div a b =
   if b == 0i8 then
@@ -211,6 +301,8 @@ let unsafe_div a b =
   else
     a / b
 
+/// Returns the integer remainder with the sign of the dividend. A zero divisor
+/// raises a defect.
 unsafe_rem : Int8 -> Int8 -> Int8
 let unsafe_rem a b =
   if b == 0i8 then
@@ -219,24 +311,32 @@ let unsafe_rem a b =
   else
     a % b
 
+/// Keeps bits set in both operands.
 bit_and : Int8 -> Int8 -> Int8
 let bit_and a b = wrapping_from_int (Int.bit_and (to_int a) (to_int b))
 
+/// Sets each bit present in at least one operand.
 bit_or : Int8 -> Int8 -> Int8
 let bit_or a b = wrapping_from_int (Int.bit_or (to_int a) (to_int b))
 
+/// Sets each bit present in exactly one operand.
 bit_xor : Int8 -> Int8 -> Int8
 let bit_xor a b = wrapping_from_int (Int.bit_xor (to_int a) (to_int b))
 
+/// Flips every bit of the integer.
 bit_not : Int8 -> Int8
 let bit_not a = wrapping_from_int (Int.bit_not (to_int a))
 
+/// Shifts left by the count modulo 8, discarding high bits that leave the word.
 shift_left : Int8 -> Int -> Int8
 let shift_left a n = wrapping_from_int (Int.shift_left (to_int a) (Int.bit_and n 7))
 
+/// Shifts right by the count modulo 8, filling high bits with the sign bit.
 shift_right : Int8 -> Int -> Int8
 let shift_right a n = wrapping_from_int (Int.shift_right (to_int a) (Int.bit_and n 7))
 
+/// Shifts right by the count modulo 8 and fills high bits with zeros. The
+/// resulting bits are read as `Int8`.
 shift_right_unsigned : Int8 -> Int -> Int8
 let shift_right_unsigned a n =
   wrapping_from_int (Int.shift_right_unsigned (Int.bit_and (to_int a) 255) (Int.bit_and n 7))

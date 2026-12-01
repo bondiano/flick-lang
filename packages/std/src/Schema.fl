@@ -122,6 +122,7 @@ foreign pure float32 from "flick:rt" "schemaFloat32"
 /// A field of a record's schema: its label and the schema of its values.
 type Field
 
+/// Pairs a record field label with the schema for its values.
 field : String -> Schema a -> Field
 foreign pure field from "flick:rt" "schemaField"
 
@@ -134,6 +135,7 @@ foreign pure unsafe_record from "flick:rt" "schemaRecordOf"
 /// An item of a tuple's schema.
 type Item
 
+/// Wraps the schema for one element of a tuple.
 item : Schema a -> Item
 foreign pure item from "flick:rt" "schemaItem"
 

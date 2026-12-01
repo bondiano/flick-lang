@@ -34,8 +34,7 @@ requirement on to its caller's scope by naming it in its signature:
 # import File exposing (File, Path, FileSystem, OpenError)
 #
 open_two : forall s. Path ->{Async, FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path =
-  (File.open_scoped path, File.open_scoped path)
+let open_two = (File.open_scoped _1, File.open_scoped _1)
 ```
 
 `scope s { … }` names the region `s` in the types of its body and binds the
@@ -555,7 +554,8 @@ into a region `t` of its own, which ends when the resource is released: a
 value of a type that names its region, such as `File t`, cannot be kept in
 them. `RcRef`, `RcMap` and `Pool` lend their value to the `scope` of the
 call (`Scope t`) and keep it until that scope closes, so their `get` gives
-`a^{t}`.
+`a^{t}`; `Pool.use` lends its item to a callback under a lease, as
+`ScopedRef.use` does.
 
 With [`use`](../syntax/#expressions) the rest of a block is the callback:
 `use c <- ScopedRef.use r` holds the lease to the end of the block, as
@@ -569,17 +569,66 @@ With [`use`](../syntax/#expressions) the rest of a block is the callback:
 # let ping _ = ""
 #
 written_out : ScopedRef.ScopedRef s Conn ->{} String
-let written_out r = ScopedRef.use r (fun c -> ping c ++ ping c)
+let written_out r =
+  ScopedRef.use r (fun c ->
+    let first = ping c
+    first ++ ping c)
 
 with_use : ScopedRef.ScopedRef s Conn ->{} String
 let with_use r =
   use c <- ScopedRef.use r
-  ping c ++ ping c
+  let first = ping c
+  first ++ ping c
 ```
 
 `RcRef.make` also acquires into a fresh region for each resource. Its
 `acquire` field has type `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: the
 acquisition cannot store the resource in a cell outside that region.
+
+### Why these signatures are written out
+
+Only libraries write a region binder: an application passes `task { … }` or
+`fun x -> …` to `ScopedRef.use`, `Resource.manual` or `Pool.get` and reads
+their types in hover, `flick doc` and diagnostics, which name the binder
+(`FLICK-T007`: the type variable `t` would escape). Each part of an
+acquisition is a promise the checker cannot derive: `forall t.` gives every
+acquisition a region of its own, `Fiber.Provided r t` promises that the
+services of `r` outlive it, `a^{t}` lets the acquisition return what lives in
+that region, and `^c` bounds what the callback holds. A lease keeps its
+`forall t.` written, unlike a capture row, because the lease's region is what
+the callback cannot let escape. So Flick has no shorter syntax for these
+types. What an application writes is short already: a stage that acquires
+into the caller's region needs no `forall s.`, and a local signature inside a
+`scope` takes its outer qualifier from what its value holds.
+
+```flick
+# type Conn
+# connect : String ->{} Conn
+# foreign effect connect from "./conn.js" "connect"
+# close : Conn^c ->{} Unit
+# foreign effect close from "./conn.js" "close"
+#   retention call
+# query : Conn^c ->{} String
+# foreign effect query from "./conn.js" "query"
+#   retention call
+#
+open_query : String ->{Scope s} (Unit ->{} String)^{s}
+let open_query name =
+  let conn = Resource.acquire_release (task { connect name }) close
+  fun () -> query conn
+
+both : Unit ->{} String
+let both () = scope {
+  first : Unit ->{} String
+  let first = open_query "a"
+  first ()
+}
+```
+
+`open_query` is the same contract as
+`forall s. String ->{Scope s} (Unit ->{} String)^{s}`, and returning `first`
+from its `scope` is rejected (`FLICK-G002`) as it would be with `^{s}`
+written.
 
 ## Children
 

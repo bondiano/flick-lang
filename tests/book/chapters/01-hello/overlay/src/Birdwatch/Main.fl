@@ -1,0 +1,6 @@
+module Birdwatch.Main exposing (main)
+
+import Birdwatch.Welcome exposing (greeting)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line greeting

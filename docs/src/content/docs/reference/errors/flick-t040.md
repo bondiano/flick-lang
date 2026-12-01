@@ -7,5 +7,5 @@ or `not` of it. The quick fix writes the condition.
 
 ```flick
 adult : Float -> Bool
-let adult age = age >= 18
+let adult = (>= 18)
 ```

@@ -168,9 +168,12 @@ foreign pure name from "flick:http/Cookies" "flickName"
 value : Cookie ->{} Redacted String
 foreign value from "flick:http/Cookies" "flickValue"
 
+/// Formats a cookie with its name and attributes visible and its value
+/// masked.
 show_cookie : Cookie -> String
 foreign pure show_cookie from "flick:http/Cookies" "flickShowCookie"
 
+/// Formats the cookies with their values masked.
 show_cookies : Cookies -> String
 foreign pure show_cookies from "flick:http/Cookies" "flickShowCookies"
 

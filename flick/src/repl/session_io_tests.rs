@@ -92,10 +92,10 @@ fn vm_render_saved_module_drops_shadowed_decls_and_orders_dependencies() {
     let interrupt = Arc::new(AtomicBool::new(false));
 
     for phrase in [
-        "let f x = x + 1",
+        "let f = (+ 1)",
         "type Boxed = Boxed Int",
         "instance Show Boxed =\n  let show b = match b with | Boxed n -> \"Boxed(\" ++ show n ++ \")\"",
-        "let f x = x * 10",
+        "let f = (* 10)",
         "let use_both n = show (Boxed (f n))",
     ] {
         let resp = engine.eval(phrase, Arc::clone(&interrupt));
@@ -110,12 +110,12 @@ fn vm_render_saved_module_drops_shadowed_decls_and_orders_dependencies() {
         .expect("render saved module");
     assert!(rendered.starts_with("module SavedCheck exposing (..)\n"));
     assert!(
-        !rendered.contains("x + 1"),
+        !rendered.contains("(+ 1)"),
         "shadowed version of f must be dropped:\n{rendered}"
     );
-    assert!(rendered.contains("let f x = x * 10"), "{rendered}");
+    assert!(rendered.contains("let f = (* 10)"), "{rendered}");
     let pos_type = rendered.find("type Boxed").expect("Boxed decl");
-    let pos_f = rendered.find("let f x = x * 10").expect("f decl");
+    let pos_f = rendered.find("let f = (* 10)").expect("f decl");
     let pos_use = rendered.find("let use_both").expect("use_both decl");
     assert!(
         pos_type < pos_use && pos_f < pos_use,
@@ -148,7 +148,7 @@ fn vm_image_save_and_load_preserves_let_bang_data_types_and_rejects_hash_mismatc
             "let! read_text failed: {resp:?}"
         );
         assert!(matches!(
-            engine.eval("let double n = n * 2", Arc::clone(&interrupt)),
+            engine.eval("let double = (* 2)", Arc::clone(&interrupt)),
             EngineResponse::Output { .. }
         ));
         let save_resp = engine.save_image(&tmp_img);

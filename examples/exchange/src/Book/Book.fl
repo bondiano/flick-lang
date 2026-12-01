@@ -175,7 +175,7 @@ let step command (Book book) =
 live_orders : Ord p => Live -> PriorityQueue p Resting -> List (Int, Int, Int)
 let live_orders live queue =
   List.filter_map
-    (fun (_, order) -> Option.map (fun left -> (order.id, order.price, left)) (left_of live order))
+    (fun (_, order) -> Option.map (order.id, order.price, _) (left_of live order))
     (PriorityQueue.to_list queue)
 
 /// The resting orders of a side as `(id, price, quantity)`, best first.

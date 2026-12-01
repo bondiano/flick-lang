@@ -1,6 +1,6 @@
 ---
 title: "FLICK-E011"
-source_hash: "61c8092ada5f203f"
+source_hash: "01c6d312c091e549"
 ---
 
 `server fn`, который перечисляет `Server.Unauthorized` среди своих ошибок, защищён:
@@ -14,6 +14,6 @@ source_hash: "61c8092ada5f203f"
 whoami : Unit ->{Server.Server, Session; Server.Unauthorized} String
 server fn whoami () = Session.user ()
 
-routes : forall s. Unit ->{Scope s, Server.Server} (ServerRequest ->{Async} ServerResponse)^{s}
+routes : Unit ->{Scope s, Server.Server} (ServerRequest ->{Async} ServerResponse)^{s}
 let routes () = Server.handler (Server.authenticated Session check [server whoami])
 ```

@@ -4,7 +4,7 @@ use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
 use super::handlers::{catch_expr, match_expr, try_expr};
 use super::use_stmt::{at_use, use_in_do, use_stmt};
-use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, types};
+use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, sections};
 use crate::diagnostics::codes;
 use crate::syntax::heads::OPEN;
 
@@ -52,7 +52,7 @@ fn is_comparison(kind: K) -> bool {
     matches!(kind, K::EqEq | K::NotEq | K::Lt | K::Le | K::Gt | K::Ge)
 }
 
-fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
+pub(super) fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
     if !p.enter() {
         return None;
     }
@@ -100,6 +100,10 @@ fn expr_bp(p: &mut Parser, min_bp: u8) -> Option<Done> {
         if left < min_bp {
             break;
         }
+        if p.nth(1) == K::RParen {
+            sections::left(p, op);
+            break;
+        }
         let m = p.precede(done);
         p.bump();
         expr_bp(p, right);
@@ -122,7 +126,7 @@ fn prefix(p: &mut Parser) -> Option<Done> {
     if p.at(K::LazyKw) && p.nth(1) != K::LBrace {
         let m = p.start();
         p.bump();
-        expr_bp(p, PREFIX_OPERAND);
+        sections::barrier(p, |p| expr_bp(p, PREFIX_OPERAND));
         return Some(p.complete(m, K::LazyExpr));
     }
     if matches!(
@@ -216,8 +220,18 @@ fn app(p: &mut Parser) -> Option<Done> {
     }
     let m = p.precede(head);
     let mut has_hole = false;
+    let mut placeholder = None;
     while at_arg_start(p) && !at_children(p) {
+        if p.at(K::Placeholder) {
+            placeholder.get_or_insert(p.here_span());
+        }
         argument(p, &mut has_hole);
+    }
+    if has_hole && let Some(span) = placeholder {
+        let message =
+            "an application with a `_` hole cannot also take a numbered placeholder: number both";
+        p.error_at(codes::S024, span, message.into());
+        sections::spoil(p);
     }
     if at_children(p) {
         children(p);
@@ -269,6 +283,7 @@ pub(super) fn at_arg_start(p: &Parser) -> bool {
         | K::ScopeKw
         | K::ProvideKw
         | K::Underscore
+        | K::Placeholder
         // an accessor, even a dot alone
         | K::Dot => true,
         K::LazyKw => p.nth(1) == K::LBrace,
@@ -352,8 +367,8 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             p.braces(K::Block, stmt, |_| false);
             K::ResultExpr
         }
-        K::Ident if plugin::at_block(p) => plugin::block(p),
-        K::Ident if p.at_word(OPEN) => plugin::opened(p),
+        K::Ident if plugin::at_block(p) => sections::barrier(p, plugin::block),
+        K::Ident if p.at_word(OPEN) => sections::barrier(p, plugin::opened),
         K::Ident => {
             p.bump();
             K::NameExpr
@@ -369,8 +384,9 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
         }
         K::StringStart => interpolation(p),
         K::TodoKw => todo(p),
-        K::Underscore => super::holes::unexpected(p),
-        K::LParen => paren(p),
+        K::Underscore => super::holes::anonymous(p),
+        K::Placeholder => super::holes::placeholder(p),
+        K::LParen => sections::paren(p),
         K::LBracket => {
             p.delimited(K::RBracket, |p| {
                 expr(p);
@@ -382,18 +398,18 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
         K::ForKw => for_expr(p),
         K::TaskKw => {
             p.bump();
-            p.braces(K::Block, stmt, |_| false);
+            sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
             K::TaskExpr
         }
         K::LazyKw => {
             p.bump();
-            p.braces(K::Block, stmt, |_| false);
+            sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
             K::LazyExpr
         }
         K::ScopeKw => {
             p.bump();
             p.eat(K::Ident);
-            p.braces(K::Block, stmt, |_| false);
+            sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
             K::ScopeExpr
         }
         K::ProvideKw => {
@@ -401,7 +417,7 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             head_without_braces(p, |p| {
                 expr(p);
             });
-            p.braces(K::Block, stmt, |_| false);
+            sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
             K::ProvideExpr
         }
         _ => {
@@ -450,32 +466,6 @@ pub(super) fn head_without_braces(p: &mut Parser, head: fn(&mut Parser)) {
     p.no_brace = true;
     head(p);
     p.no_brace = saved;
-}
-
-/// `()`, `(e)`, `(e : T)` or `(a, b, …)`; returns the node kind.
-fn paren(p: &mut Parser) -> K {
-    let opener = p.raw();
-    p.bump();
-    if p.raw().kind == K::RParen {
-        p.bump();
-        return K::UnitExpr;
-    }
-    p.push(super::Ctx::Bracket);
-    expr(p);
-    let kind = if p.eat(K::Colon) {
-        types::type_(p);
-        K::AnnotExpr
-    } else if p.at(K::Comma) {
-        while p.eat(K::Comma) && !p.at(K::RParen) {
-            expr(p);
-        }
-        K::TupleExpr
-    } else {
-        K::ParenExpr
-    };
-    p.pop();
-    p.expect_closer(K::RParen, opener);
-    kind
 }
 
 /// `{ f = v; ...base; … }`; returns the node kind.
@@ -650,7 +640,7 @@ fn fun_expr(p: &mut Parser) -> Done {
         pattern::atom_pattern(p);
     }
     if p.expect(K::Arrow) {
-        p.body(K::Block, stmt);
+        sections::barrier(p, |p| p.body(K::Block, stmt));
     }
     p.complete(m, K::FunExpr)
 }

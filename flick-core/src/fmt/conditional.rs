@@ -51,7 +51,7 @@ impl<'a> Printer<'a> {
             }
             docs.push(self.tok(otherwise));
             match parts.get(2) {
-                Some(next) if next.kind == K::IfExpr => {
+                Some(next) if matches!(next.kind, K::IfExpr | K::IfType) => {
                     docs.push(a.text(" "));
                     current = next;
                 }
@@ -86,9 +86,10 @@ impl<'a> Printer<'a> {
         let first = statements.first().map_or(end, |s| s.range().0);
         let after = self.comments.trailing(first, None);
         // `else` and an `if` on the next line differ from `else if`
-        let nested_if = |one: &Node| one.kind == K::IfExpr && !inline;
+        let nested_if = |one: &Node| matches!(one.kind, K::IfExpr | K::IfType) && !inline;
         if let ([one], None) = (statements.as_slice(), after)
             && one.kind != K::LetDecl
+            && one.kind != K::TypeLet
             && one.kind != K::Signature
             && !nested_if(one)
             && !self.comments.any_before(first)
@@ -97,7 +98,14 @@ impl<'a> Printer<'a> {
             self.tail_inline = inline
                 && matches!(
                     one.kind,
-                    K::IfExpr | K::MatchExpr | K::TryExpr | K::CatchExpr | K::FunExpr
+                    K::IfExpr
+                        | K::MatchExpr
+                        | K::TryExpr
+                        | K::CatchExpr
+                        | K::FunExpr
+                        | K::IfType
+                        | K::MatchType
+                        | K::FunType
                 );
             let mut doc = self.statement(one);
             self.tail_inline = false;

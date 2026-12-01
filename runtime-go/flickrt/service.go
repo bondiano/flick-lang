@@ -39,6 +39,14 @@ var operations sync.Map
 // shadows the outer one, including when a malformed record lacks the field.
 func (e *env) operation(key, name string) Value {
 	for ; e != nil; e = e.next {
+		if e.root {
+			if impl := hostRecord(key); impl != nil {
+				if v, ok := impl.Lookup(name); ok {
+					return v
+				}
+			}
+			continue
+		}
 		if e.key != key {
 			continue
 		}

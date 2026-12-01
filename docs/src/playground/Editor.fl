@@ -52,8 +52,7 @@ let declarations_pane m =
   code_pane m (tr m.locale "TypeScript declarations" "Объявления TypeScript") (generated m).dts []
 
 syntax_nodes : List SyntaxToken -> List Ui
-let syntax_nodes tokens =
-  List.map (fun token -> Ui.span { class_name = token.class_name } [Ui.text token.text]) tokens
+let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens
 
 type alias Source = { model : Atom.Writable Model; m : Model }
 

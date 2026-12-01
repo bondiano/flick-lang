@@ -12,6 +12,8 @@ mod layout;
 mod let_else;
 mod orelse;
 mod plugins;
+mod sections;
+mod type_let;
 mod use_stmt;
 
 /// The formatted text, checked to be a fixed point of the formatter, to keep

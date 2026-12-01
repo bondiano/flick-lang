@@ -11,7 +11,7 @@ test(":image save demo, page reload, and :image load demo restore a live Ref cou
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   // 1. Create a counter held in a Ref and increment it twice (value = 2).
@@ -67,7 +67,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitPhrase(page, "let triple x = x * 3");
@@ -138,7 +138,7 @@ test("a share link opened in a fresh isolated context replays declarations and s
     });
 
     // Also verify Russian locale renders «Запустить» without running `let!` automatically.
-    const ruUrl = sharedUrl.replace("/flick-lang/repl/", "/flick-lang/ru/repl/");
+    const ruUrl = sharedUrl.replace("/repl/", "/ru/repl/");
     const ruPage = await freshContext.newPage();
     await ruPage.goto(ruUrl);
     const ruPending = ruPage.locator(".fr-cell").nth(3);
@@ -155,7 +155,7 @@ test("an image saved by another compiler build is refused naming both versions a
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/repl/");
+  await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
   await submitPhrase(page, "let! x = Ref.make 7");
@@ -225,7 +225,7 @@ test("with IndexedDB unavailable, the REPL still evaluates phrases and shows the
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/flick-lang/repl/");
+    await page.goto("/repl/");
     await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
     // The not-saved notice is visible.

@@ -24,10 +24,12 @@ UTF-8 byte ranges; layout columns count characters.
 
 | Token | Form | Used for |
 | - | - | - |
-| name | `[a-z_][A-Za-z0-9_]*` | values, functions, fields, type variables |
+| name | `[a-z_][A-Za-z0-9_]*`, except a placeholder | values, functions, fields, type variables |
 | capitalized name | `[A-Z][A-Za-z0-9_]*` | types, constructors, modules, classes, services, errors |
 | label | `'[a-z_][A-Za-z0-9_]*` | loop labels (`'outer: loop { … }`, `break 'outer`) |
+| char | `'` one Unicode scalar or one escape `'` | type-level `Char` indices: `'a'`, `'🦌'`, `'\n'`, `'\u{1F98C}'` |
 | `_` | alone | wildcard pattern, type hole, or application argument hole |
+| placeholder | `_[1-9][0-9]*`, at most `_255` | a numbered parameter of an expression section; never a name (`FLICK-S021`), and outside a section an error (`FLICK-S022`); `_0`, `_01` and `_256` are errors (`FLICK-S020`); `_1_value` stays a name |
 
 Qualified names are written without spaces around `.`: `Users.get`,
 `Ui.Event.exhaust`, `Sql.Template`. `user.name` is field access.
@@ -407,7 +409,7 @@ let classify n =
 total : List Float -> Float
 let total xs =
   xs
-  |> List.filter (fun x -> x > 0)
+  |> List.filter (> 0)
   |> List.sum
 ```
 
@@ -435,6 +437,7 @@ item        = name | Con | Con "(..)" | ".." | "plugin" name   // see plugins.md
 ModulePath  = Con { "." Con }
 
 decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
+            | kind_sig | type_let
             | service | class | instance | foreign | module_contract | inline_module | proof
             | head { head_arg } ("{" { token } "}" | { token })   // a plugin's, to the next decl
 attribute   = "@" name { name | String }   // before a declaration, a member or a variant
@@ -458,6 +461,10 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
+kind_sig    = "type" Con ":" kind      // the kind of this module's `type`, `type alias` or `type let` Con
+type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
+index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
+            // local `let`s, then the result
 error_decl  = "type" "error" Con { param } ["=" variant] [deriving]
 service     = ("service" | "effect") Con { param } [ "=" operations ]
 operations  = block of: [ "tail" | "abort" | "control" ] signature | let | type_decl
@@ -621,13 +628,19 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter
+            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | "if" type "then" index_block "else" index_block
+            | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
-union       = app { "+" app }                  // row or capture union
+union       = app { op app }                   // `+`: row or capture union, or a sum
+            // other operators of the operator table except `orelse`, on indices,
+            // at the binding powers of terms
 app         = capture { capture }
 capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
+            | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
 ```
@@ -645,6 +658,26 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
 - `T^c`, `T^{s}`, `T^(c + d)` qualify a type with the captures it holds; `^`
   binds tighter than application, so `List a^c` is `List (a^c)`.
 - Kinds use the same grammar: `Type`, `Type -> Type`, `ServiceRow`.
+- Index expressions stand wherever a type does: literals, lists, operators,
+  `fun`, `if`, `match`, and local `let`s in the block of a `type let`. A
+  keyword form owns the `->` after its parameters or pattern; elsewhere `->`
+  is an arrow type. `type F : K` gives the kind of a declaration of the same
+  module, before or after it. This compiler checks these declarations and the
+  names in their bodies, but does not reduce an application of a `type let`
+  yet (`FLICK-T096`).
+
+```flick
+kind Truth = Yes | No
+
+type Not : Truth -> Truth
+type let Not x =
+  match x with
+  | Yes -> No
+  | No -> Yes
+
+type Xor : Truth -> Truth -> Truth
+type let Xor x y = if x then Not y else y
+```
 
 ```flick
 # type alias User = { name : String }
@@ -703,7 +736,10 @@ step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
+            | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
+                                            // `-` has no right section: `(- x)` negates; `FLICK-S023`
             | "(" expr "," expr { "," expr } ")" | "[" [expr { "," expr } [","]] "]"
+            | "_" | placeholder                // a `_` or `_1` inside makes it a section
             | "{" [record_entry { (";" | line break) record_entry } [";"]] "}"
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
@@ -712,6 +748,8 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | head { head_arg } ["{" { token } "}"]
                                             // a head an import exposes as `plugin head`, with an
                                             // argument or a body; `cli` with its body
+section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
+operand     = expr                              // binds tighter than its section_op, which is the root of the expression the missing operand completes
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
 record_entry = field "=" block | "..." expr
 accessor    = step { step }                     // no space inside
@@ -769,10 +807,10 @@ pair : Unit -> String
 let pair () =
   use a <- bracket "a"
   use b <- bracket "b"
-  a ++ b
+  show (a, b)
 
 pair_written_out : Unit -> String
-let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> a ++ b))
+let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
 ```
 
 Postfix `e?`, written right after its operand, unwraps it. On a
@@ -792,11 +830,22 @@ Because application binds tighter than `|>` and `<|`, `x |> f a _ c` and
 desugared `fun`: `x |> f y _` evaluates `x` before the closure runs `f`, `y` and
 the parameter, and regions and captures follow ordinary `fun` rules. A nested
 application is separate (`f (g _) _` is `fun h -> f (fun k -> g k) h`). At most
-one `_` is allowed per application (`FLICK-S017`), and `_` in any other
-expression position—standalone, as a callee, `x |> _`, in a list or record
-literal, in parentheses `(_)`, or as a field or operator section `_.name`,
-`(_ + 1)`—is `FLICK-S018`. Hover on `_` shows its inferred parameter type, and
-rename refuses `_`.
+one `_` is allowed per application (`FLICK-S017`).
+
+Any other `_`, and every numbered placeholder `_1`, `_2`, …, belongs to the
+innermost parentheses or tuple around it, which are then an expression
+section: `(_.price * 0.9)`, `(_2 - _1)`, `(_, 0)`. A section has one `_` or
+placeholders numbered from `_1` without gaps; it has no hole alone, `(_)`,
+and holes never cross into an enclosing section, so `(_1 + (_2 * 2))` is two
+sections (`FLICK-S024`). A `fun`, a `let`, `task`, `lazy`, `scope`, `provide`
+and a plugin block are barriers: a hole inside them needs its own
+parentheses. Parenthesizing a direct application hole keeps its owner:
+`(f _)` is `f _`. A `_` outside both is `FLICK-S018`, a placeholder outside a
+section `FLICK-S022`. A section is checked, evaluated and lowered as the
+`fun` it stands for: `(_2 - _1)` is `fun a b -> b - a`, `(+ 10)` is
+`fun x -> x + 10`, a repeated placeholder is one parameter, and making a
+section runs nothing. Hover on `_` shows its inferred parameter type, and rename refuses
+`_`.
 
 ```flick
 label : String -> String -> String -> String

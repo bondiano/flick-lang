@@ -32,8 +32,8 @@ let assigned_unit () =
 
 function_value : Int -> Int
 let function_value n =
-  let mut step = fun x -> x + 1
-  if n > 0 then step = fun x -> x * 2
+  let mut step = (+ 1)
+  if n > 0 then step = (* 2)
   step n
 
 in_scope : Unit ->{Files} String

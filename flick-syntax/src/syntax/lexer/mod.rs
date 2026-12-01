@@ -74,6 +74,26 @@ fn offset(n: usize) -> u32 {
     u32::try_from(n).expect("source offsets fit in u32")
 }
 
+/// The largest index a numbered placeholder may have: `_255`.
+pub const MAX_PLACEHOLDER_INDEX: u32 = 255;
+
+/// The digits of a numbered placeholder `_1`, `_02`, …: exact `_` plus ASCII
+/// digits. `_1_value` and `value_1` stay names.
+pub fn placeholder_digits(text: &str) -> Option<&str> {
+    let digits = text.strip_prefix('_')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
+/// The index of a well-formed placeholder: no leading zero, at most
+/// [`MAX_PLACEHOLDER_INDEX`].
+pub fn placeholder_index(text: &str) -> Option<u32> {
+    let digits = placeholder_digits(text)?;
+    if digits.starts_with('0') || digits.len() > 3 {
+        return None;
+    }
+    digits.parse().ok().filter(|&n| n <= MAX_PLACEHOLDER_INDEX)
+}
+
 #[inline]
 const fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -157,6 +177,10 @@ impl Lexer<'_> {
                 }
             }
             b'/' if bytes.get(start + 1) == Some(&b'*') => self.block_comment(),
+            b'\'' if let Some(end) = char_literal_end(self.text, start) => {
+                self.pos = end;
+                K::Char
+            }
             b'\'' if matches!(bytes.get(start + 1), Some(b'a'..=b'z' | b'_')) => self.label(start),
             b'"' => self.string(),
             b'r' if self.raw_string_start().is_some() => self.raw_string(),
@@ -220,6 +244,9 @@ impl Lexer<'_> {
         };
         if text == "_" {
             K::Underscore
+        } else if let Some(digits) = placeholder_digits(text) {
+            self.check_placeholder(start, digits);
+            K::Placeholder
         } else if lead.is_ascii_uppercase() {
             K::Con
         } else if let Some(kind) = keyword(text) {
@@ -231,6 +258,23 @@ impl Lexer<'_> {
         } else {
             K::Ident
         }
+    }
+
+    /// Reports a placeholder whose index has a leading zero or is too large;
+    /// its token stays a placeholder, never a name.
+    fn check_placeholder(&mut self, start: usize, digits: &str) {
+        let text = &self.text[start..self.pos];
+        if placeholder_index(text).is_some() {
+            return;
+        }
+        let message = if digits.starts_with('0') {
+            format!("`{text}` is not a placeholder: indices start at `_1` and have no leading zero")
+        } else {
+            format!(
+                "`{text}` is not a placeholder: the largest index is `_{MAX_PLACEHOLDER_INDEX}`"
+            )
+        };
+        self.error(codes::S020, start, self.pos, message);
     }
 
     fn scan_whitespace_with_tabs(&mut self) {
@@ -448,6 +492,26 @@ impl Lexer<'_> {
 
 fn plural(s: &str) -> &'static str {
     if s.chars().count() > 1 { "s" } else { "" }
+}
+
+/// The end of a char literal `'x'` or `'\n'` opening at `start`: one
+/// scalar, or one escape, then `'`. A label `'outer` never closes with `'`.
+fn char_literal_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start + 1..];
+    let mut chars = rest.char_indices();
+    let (_, first) = chars.next()?;
+    let body_end = match first {
+        '\'' | '\n' | '\r' => return None,
+        '\\' => match chars.next()? {
+            (i, 'u') if rest[i + 1..].starts_with('{') => i + 1 + rest[i + 1..].find('}')? + 1,
+            (i, c) if c != '\n' => i + c.len_utf8(),
+            _ => return None,
+        },
+        c => c.len_utf8(),
+    };
+    rest[body_end..]
+        .starts_with('\'')
+        .then_some(start + 1 + body_end + 1)
 }
 
 #[cfg(test)]

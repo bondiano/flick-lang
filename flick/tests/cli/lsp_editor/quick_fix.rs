@@ -87,9 +87,15 @@ fn class_import_todo_signature_and_export_actions_work_together() {
 
 #[test]
 fn signature_quick_fix_makes_the_module_check() {
+    // the unsigned function headers are the subject; as the section T097 gives,
+    // the rejected `broken` below would get the signature `String -> String`
+    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"off\"\n");
     let dir = project(
         "lsp_signature_fix",
-        &[("flick.toml", LIB), ("src/App/Unsigned.fl", UNSIGNED)],
+        &[
+            ("flick.toml", manifest.as_str()),
+            ("src/App/Unsigned.fl", UNSIGNED),
+        ],
     );
     let file = dir.join("src/App/Unsigned.fl");
     let doc = json!({ "uri": uri(&file) });
@@ -364,9 +370,11 @@ let apply () =
   apply_it () say
   apply_it () say
 ";
+    // the parameters the fix annotates are the subject: T097 would drop them
+    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"off\"\n");
     let dir = project(
         "lsp_callback_applied",
-        &[("flick.toml", LIB), ("src/App/Main.fl", text)],
+        &[("flick.toml", manifest.as_str()), ("src/App/Main.fl", text)],
     );
     let file = dir.join("src/App/Main.fl");
     let uri = uri(&file);

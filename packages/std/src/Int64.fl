@@ -5,80 +5,117 @@ module Int64 exposing (..)
 
 import BigInt
 
+/// Smallest `Int64` value (`-9223372036854775808`).
 min_value : Int64
 let min_value = -9223372036854775808i64
 
+/// Largest `Int64` value (`9223372036854775807`).
 max_value : Int64
 let max_value = 9223372036854775807i64
 
+/// Smallest `Int64` value as a `BigInt` (`-9223372036854775808`).
 min_bigint : BigInt
 let min_bigint = -9223372036854775808n
 
+/// Largest `Int64` value as a `BigInt` (`9223372036854775807`).
 max_bigint : BigInt
 let max_bigint = 9223372036854775807n
 
+/// Formats the integer in decimal without a type suffix.
 to_string : Int64 -> String
 let to_string n = display n
 
+/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
+/// outside the `Int64` range return `None`.
 parse : String -> Option Int64
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
+/// Converts to `Float`, rounding to the nearest representable value with ties
+/// to even.
 to_float : Int64 -> Float
 foreign pure to_float from "flick:rt" "toFloat64"
 
+/// Converts to `Float32`, rounding to the nearest representable value with ties
+/// to even.
 to_float32 : Int64 -> Float32
 foreign pure to_float32 from "flick:rt" "toFloat32"
 
+/// Converts the integer exactly to a `BigInt`.
 to_bigint : Int64 -> BigInt
 foreign pure to_bigint from "flick:rt" "toBigInt"
 
+/// Converts an `Int8` exactly to `Int64`.
 from_int8 : Int8 -> Int64
 let from_int8 n = into n
 
+/// Converts an `Int16` exactly to `Int64`.
 from_int16 : Int16 -> Int64
 let from_int16 n = into n
 
+/// Converts an `Int` exactly to `Int64`.
 from_int : Int -> Int64
 let from_int n = into n
 
+/// Converts an `Int32` exactly to `Int64`.
 from_int32 : Int32 -> Int64
 let from_int32 n = into n
 
+/// Converts a `UInt8` exactly to `Int64`.
 from_uint8 : UInt8 -> Int64
 let from_uint8 n = into n
 
+/// Converts a `UInt16` exactly to `Int64`.
 from_uint16 : UInt16 -> Int64
 let from_uint16 n = into n
 
+/// Converts a `UInt32` exactly to `Int64`.
 from_uint32 : UInt32 -> Int64
 let from_uint32 n = into n
 
+/// Keeps the low 64 bits of a `UInt64` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_uint64 : UInt64 -> Int64
 foreign pure wrapping_from_uint64 from "flick:rt" "toInt64"
 
+/// Keeps the low 64 bits of a `BigInt` and interprets them as a signed
+/// two's-complement integer.
 wrapping_from_bigint : BigInt -> Int64
 foreign pure wrapping_from_bigint from "flick:rt" "toInt64"
 
+/// Converts a `BigInt` when it fits in `Int64`, returning `None` on overflow or
+/// underflow.
 from_bigint : BigInt -> Option Int64
 let from_bigint n = if n < min_bigint || n > max_bigint then None else Some (wrapping_from_bigint n)
 
+/// Converts a `UInt64` when it fits in `Int64`, returning `None` on overflow or
+/// underflow.
 from_uint64 : UInt64 -> Option Int64
 let from_uint64 n = if n > 9223372036854775807u64 then None else Some (wrapping_from_uint64 n)
 
+/// Converts a finite whole number in the `Int64` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float : Float -> Option Int64
 let from_float x = Option.bind from_bigint (BigInt.from_number x)
 
+/// Converts a finite whole number in the `Int64` range. Fractions, NaN,
+/// infinities, and out-of-range values return `None`.
 from_float32 : Float32 -> Option Int64
 let from_float32 x = from_float (into x)
 
+/// Converts a `BigInt`, clamping to `min_value` or `max_value` outside the
+/// `Int64` range.
 saturating_from_bigint : BigInt -> Int64
 let saturating_from_bigint n =
   if n < min_bigint then min_value else if n > max_bigint then max_value else wrapping_from_bigint n
 
+/// Converts a `UInt64`, clamping to `min_value` or `max_value` outside the
+/// `Int64` range.
 saturating_from_uint64 : UInt64 -> Int64
 let saturating_from_uint64 n =
   if n > 9223372036854775807u64 then max_value else wrapping_from_uint64 n
 
+/// Drops the fractional part toward zero and clamps to the `Int64` range. NaN
+/// gives zero.
 saturating_from_float : Float -> Int64
 let saturating_from_float x =
   if Float.is_nan x then
@@ -92,9 +129,13 @@ let saturating_from_float x =
     | Some n -> saturating_from_bigint n
     | None -> 0i64
 
+/// Drops the fractional part toward zero and clamps to the `Int64` range. NaN
+/// gives zero.
 saturating_from_float32 : Float32 -> Int64
 let saturating_from_float32 x = saturating_from_float (into x)
 
+/// Drops the fractional part toward zero and wraps modulo `2^64`. NaN and
+/// infinities return zero.
 truncate : Float -> Int64
 let truncate x =
   if not (Float.is_finite x) then
@@ -108,12 +149,15 @@ let truncate x =
 abs : Int64 -> Int64
 let abs x = if x < 0i64 then -x else x
 
+/// Returns the smaller of the two integers.
 min : Int64 -> Int64 -> Int64
 let min a b = if a <= b then a else b
 
+/// Returns the larger of the two integers.
 max : Int64 -> Int64 -> Int64
 let max a b = if a >= b then a else b
 
+/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
 checked_add : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let checked_add a b =
   let r = a + b
@@ -122,6 +166,7 @@ let checked_add a b =
   else
     Ok r
 
+/// Returns `Ok (a - b)` if the difference fits, or `Err` on overflow.
 checked_sub : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let checked_sub a b =
   let r = a - b
@@ -130,6 +175,7 @@ let checked_sub a b =
   else
     Ok r
 
+/// Returns `Ok (a * b)` if the product fits, or `Err` on overflow.
 checked_mul : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let checked_mul a b =
   let p = to_bigint a * to_bigint b
@@ -138,6 +184,8 @@ let checked_mul a b =
   else
     Ok (a * b)
 
+/// Divides and rounds toward zero. Returns `Err` for division by zero and for
+/// `min_value / -1`.
 checked_div : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let checked_div a b =
   if b == 0i64 then
@@ -147,16 +195,24 @@ let checked_div a b =
   else
     Ok (a / b)
 
+/// Returns the integer remainder with the sign of the dividend, or `Err` for a
+/// zero divisor.
 checked_rem : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let checked_rem a b =
   if b == 0i64 then Err (Int.ArithmeticError "Int64.checked_rem: division by zero") else Ok (a % b)
 
+/// Like `checked_div`, divides and rounds toward zero. Returns `Err` for
+/// division by zero and for `min_value / -1`.
 divide : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let divide a b = checked_div a b
 
+/// Like `checked_rem`, returns the integer remainder with the sign of the
+/// dividend, or `Err` for a zero divisor.
 remainder : Int64 -> Int64 -> Result Int.ArithmeticError Int64
 let remainder a b = checked_rem a b
 
+/// Divides and rounds toward zero. A zero divisor raises a defect. `min_value /
+/// -1` wraps to `min_value`.
 unsafe_div : Int64 -> Int64 -> Int64
 let unsafe_div a b =
   if b == 0i64 then
@@ -165,6 +221,8 @@ let unsafe_div a b =
   else
     a / b
 
+/// Returns the integer remainder with the sign of the dividend. A zero divisor
+/// raises a defect.
 unsafe_rem : Int64 -> Int64 -> Int64
 let unsafe_rem a b =
   if b == 0i64 then
@@ -173,23 +231,32 @@ let unsafe_rem a b =
   else
     a % b
 
+/// Keeps bits set in both operands.
 bit_and : Int64 -> Int64 -> Int64
 foreign pure bit_and from "flick:rt" "int64BitAnd"
 
+/// Sets each bit present in at least one operand.
 bit_or : Int64 -> Int64 -> Int64
 foreign pure bit_or from "flick:rt" "int64BitOr"
 
+/// Sets each bit present in exactly one operand.
 bit_xor : Int64 -> Int64 -> Int64
 foreign pure bit_xor from "flick:rt" "int64BitXor"
 
+/// Flips every bit of the integer.
 bit_not : Int64 -> Int64
 foreign pure bit_not from "flick:rt" "int64BitNot"
 
+/// Shifts left by the count modulo 64, discarding high bits that leave the
+/// word.
 shift_left : Int64 -> Int -> Int64
 foreign pure shift_left from "flick:rt" "int64ShiftLeft"
 
+/// Shifts right by the count modulo 64, filling high bits with the sign bit.
 shift_right : Int64 -> Int -> Int64
 foreign pure shift_right from "flick:rt" "int64ShiftRight"
 
+/// Shifts right by the count modulo 64 and fills high bits with zeros. The
+/// resulting bits are read as `Int64`.
 shift_right_unsigned : Int64 -> Int -> Int64
 foreign pure shift_right_unsigned from "flick:rt" "int64ShiftRightUnsigned"

@@ -60,10 +60,7 @@ instance MonadReader m r => MonadReader (ExceptT e m) r =
 instance MonadWriter m w => MonadWriter (ExceptT e m) w =
   let tell output = lift (tell output)
   let listen (ExceptT action) =
-    ExceptT
-      (map
-        (fun (result, output) -> Result.map (fun value -> (value, output)) result)
-        (listen action))
+    ExceptT (map (fun (result, output) -> Result.map (_, output) result) (listen action))
   pass : (ExceptT e m (a, (w -> w)^c))^d -> (ExceptT e m a)^(c + d)
   let pass (ExceptT action) =
     adapt : Result e (a, (w -> w)^c) -> (Result e a, (w -> w)^c)

@@ -77,7 +77,7 @@ let whoami request =
       ++ show
         (Http.Headers.remove_many
           (List.filter
-            (fun k -> k != "cookie")
+            (!= "cookie")
             (List.map
               (fun (k, _) -> k)
               (Http.Headers.to_list (Http.ServerRequest.headers request))))

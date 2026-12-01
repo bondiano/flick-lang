@@ -1,7 +1,7 @@
 use super::*;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::SourceMap;
-use crate::types::Thresholds;
+use crate::types::{ShortFunctions, Thresholds};
 
 #[path = "config_backend_tests.rs"]
 mod backend;
@@ -249,6 +249,7 @@ fn lint_thresholds_default_and_override() {
             nesting: 3,
             complexity: 7,
             params: 4,
+            short_functions: ShortFunctions::Require,
         }
     );
     let zero = lib("max-nesting = 0\n").expect_err("not positive");

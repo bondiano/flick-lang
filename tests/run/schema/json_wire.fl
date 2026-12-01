@@ -24,17 +24,16 @@ encoded : Schema a -> a -> String
 let encoded s value =
   match Codec.encode_result (Codec.json s) value with
   | Ok json -> Json.stringify json
-  | Err (SchemaError issues) ->
-    "encode: " ++ show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+  | Err (SchemaError issues) -> "encode: " ++ show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 decoded : Schema a -> String -> String
 let decoded s text =
   match Json.parse text with
-  | Err (SchemaError issues) -> show (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> show (List.map .message issues)
   | Ok input ->
     match Codec.decode_result (Codec.json s) input with
     | Ok value -> "ok " ++ encoded s value
-    | Err (SchemaError issues) -> show (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+    | Err (SchemaError issues) -> show (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

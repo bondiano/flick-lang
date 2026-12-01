@@ -274,8 +274,9 @@ let tests = [
       "Gen.list of Gen.one_of"
       (Gen.list 4 (Gen.one_of ["a", "b", "c"]))
       (one_of_cases list_cases),
-    Test.property "Gen.function by the hash of its argument" (Gen.function (Gen.int 0 99)) (fun f ->
-      one_of_cases function_cases [f "a", f "b", f "\u{1F600}"]
-    ),
+    Test.property
+      "Gen.function by the hash of its argument"
+      (Gen.function (Gen.int 0 99))
+      (one_of_cases function_cases [_1 "a", _1 "b", _1 "\u{1F600}"]),
   ],
 ]

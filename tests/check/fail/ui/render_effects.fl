@@ -13,7 +13,7 @@ let writes =
 computes : Atom.Atom Float
 let computes =
   Atom.derived (fun () ->
-    Atom.update count (fun n -> n + 1)
+    Atom.update count (+ 1)
     Atom.value count
   )
 
@@ -42,6 +42,6 @@ let suspends =
   )
 
 //~ FLICK-U004 @9:5-9:21 a view's render and a derived atom only read atoms: service `Write` is not allowed here
-//~ FLICK-U004 @16:5-16:39 service `Write` is not allowed here
+//~ FLICK-U004 @16:5-16:28 service `Write` is not allowed here
 //~ FLICK-U004 @26:5-26:22 service `Log` is not allowed here
 //~ FLICK-U004 @33:5-33:18 error `AppError` is not allowed here

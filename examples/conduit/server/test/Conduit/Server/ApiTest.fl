@@ -35,11 +35,11 @@ send :
   HttpApi.Request p q h b ->
   HttpApi.Endpoint l (HttpApi.Request p q h b ->{r; e} s) ->{Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError | e}
   s
-let send request endpoint = HttpApi.Inject.call (Server.router None) "/api" endpoint request
+let send = (HttpApi.Inject.call (Server.router None) "/api" _2 _1)
 
 /// The `Authorization` header of a user, or none.
 as_user : Option User -> Credentials
-let as_user user = { authorization = Option.map (fun u -> "Token \{u.token}") user }
+let as_user user = { authorization = Option.map ("Token \{_.token}") user }
 
 /// A request with only headers.
 asking : Option User -> HttpApi.Request Unit Unit Credentials Unit
@@ -197,7 +197,7 @@ let publishing = [
           Test.equal "gone" gone,
           Test.is_true
             "the tags are listed"
-            (List.all (fun t -> List.any (fun x -> x == t) tags) ["dragons", "training"]),
+            (List.all (fun t -> List.any (== t) tags) ["dragons", "training"]),
         ])
     }),
   Test.it
@@ -240,7 +240,7 @@ let publishing = [
       let left = (send (at None path ()) Api.Articles.endpoints.list_comments).comments
       Test.check
         (Test.all [
-          Test.equal ["first!"] (List.map (fun c -> c.body) listed),
+          Test.equal ["first!"] (List.map .body listed),
           Test.equal "jo-commenter" added.author.username,
           Test.equal "forbidden" forbidden,
           Test.equal 0 (List.length left),
@@ -273,7 +273,7 @@ let publishing = [
           Api.Articles.endpoints.list_articles
       Test.check
         (Test.all [
-          Test.equal ["Followed news"] (List.map (fun a -> a.title) feed.articles),
+          Test.equal ["Followed news"] (List.map .title feed.articles),
           Test.equal 1 listed.articlesCount,
         ])
     }),

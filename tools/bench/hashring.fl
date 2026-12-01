@@ -12,7 +12,7 @@ ring : HashRing.HashRing Node
 let ring =
   List.fold_left
     (fun acc node -> HashRing.add { weight = Some (Int.to_float (node.rack + 1) / 2) } node acc)
-    (HashRing.make { baseWeight = None } (fun node -> node.name))
+    (HashRing.make { baseWeight = None } .name)
     names
 
 /// The rack an input lands on.
@@ -29,5 +29,5 @@ let main () =
     match HashRing.get_shards 2000 ring with
     | Some nodes -> List.fold_left (fun acc node -> acc + node.rack) 0 nodes
     | None -> 0
-  let smaller = List.fold_left (fun acc node -> HashRing.remove node acc) ring (List.take 20 names)
+  let smaller = List.fold_left (HashRing.remove _2 _1) ring (List.take 20 names)
   Platform.stdout_line (show (landed, spread, HashRing.has { name = "node-0"; rack = 0 } smaller))

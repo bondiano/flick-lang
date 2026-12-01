@@ -118,7 +118,7 @@ let traced =
   )
 
 twice : (c ->{Async; e} String) -> c ->{Async; e} String
-let twice get cache = get cache ++ " " ++ get cache
+let twice = (_1 _2 ++ " " ++ _1 _2)
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =

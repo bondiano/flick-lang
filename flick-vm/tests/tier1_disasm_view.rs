@@ -4,7 +4,7 @@ use std::slice;
 
 use flick_core::ir::memory::Name;
 use flick_core::repl::{Session, lower_compilation};
-use flick_vm::tier1::{DisasmScope, prepare, prepare_rooted};
+use flick_vm::tier1::{DisasmScope, DisasmView, prepare, prepare_rooted};
 
 #[test]
 fn inspect_preserves_record_overlay_and_specialized_field_metadata() {
@@ -12,7 +12,7 @@ fn inspect_preserves_record_overlay_and_specialized_field_metadata() {
     let checked = session
         .check_view(
             "spread_probe : { x : Int } -> { y : Int } -> ({ x : Int; y : Int }, Int)\n\
-             let spread_probe left right = ({ ...left; ...right }, left.x)",
+             let spread_probe = ({ ..._1; ..._2 }, _1.x)",
             None,
         )
         .expect("check record spread declaration");
@@ -96,6 +96,7 @@ fn inspect_matches_cli_disassembly_and_extracts_fusions_perceus_and_pools() {
     assert!(view_dbg.stats.folded_session_lines > 0);
     assert!(view_dbg.stats.total_instructions > view_dbg.stats.phrase_instructions);
     assert!(!view_dbg.pools.globals.is_empty());
+    assert_session_global_link(&view_dbg);
     assert!(
         view_dbg.pools.tags.iter().any(|t| t.contains("Pair")),
         "expected Pair constructor tag in pool: {:?}",
@@ -129,5 +130,38 @@ fn inspect_matches_cli_disassembly_and_extracts_fusions_perceus_and_pools() {
         "release should not emit more total instructions than debug ({} vs {})",
         view_rel.stats.total_instructions,
         view_dbg.stats.total_instructions
+    );
+}
+
+fn assert_session_global_link(view: &DisasmView) {
+    let area_init = view
+        .pools
+        .globals
+        .iter()
+        .find(|global| global.name == "area")
+        .expect("area is in the image");
+    let area_symbol = format!("{}.{}", area_init.module, area_init.name);
+    let global_instruction = view
+        .functions
+        .iter()
+        .filter(|function| function.in_phrase)
+        .flat_map(|function| &function.instructions)
+        .find(|instruction| {
+            instruction.opcode == "global"
+                && instruction
+                    .operands
+                    .split_once(", ")
+                    .is_some_and(|(_, symbol)| symbol == area_symbol)
+        })
+        .expect("the phrase reads the session's area binding");
+    assert!(!view.functions[area_init.code].in_phrase);
+    assert_eq!(
+        global_instruction.target_fn,
+        Some(area_init.code),
+        "the global instruction links to the exact folded initializer"
+    );
+    assert_eq!(
+        view.functions[view.entry].symbol.as_deref(),
+        Some("Repl.View.it")
     );
 }

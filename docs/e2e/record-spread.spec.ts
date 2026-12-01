@@ -9,7 +9,7 @@ const expected = readFileSync(new URL("../../tests/run/codegen/record_spread.std
 
 for (const profile of ["Debug", "Release"]) {
   test(`record spreads preserve types, order and sharing in the browser (${profile})`, async ({ page }) => {
-    await page.goto("/flick-lang/play/");
+    await page.goto("/play/");
     await ready(page);
     await page.getByRole("button", { name: profile, exact: true }).click();
     await replaceSource(page, source);

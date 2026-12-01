@@ -202,7 +202,13 @@ impl Machine<'_, '_> {
 
     pub(super) fn fail_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::Handle { activation, dst } => self.handler_failed(activation, dst),
+            End::Handle { activation, dst } => {
+                if self.sandbox.abort.is_some() {
+                    self.handler_abort_unwind(activation)
+                } else {
+                    self.handler_failed(activation, dst)
+                }
+            }
             End::Discontinue { cont_id, .. } => {
                 self.unwind_discontinue(cont_id);
                 Ok(())

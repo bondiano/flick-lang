@@ -1,7 +1,6 @@
 package flickrt
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -74,7 +73,7 @@ func prettyFailure(err Value, trace *stackFrame) *prettyError {
 func prettyDefect(defect string, trace *stackFrame) *prettyError {
 	text := strings.TrimSuffix(defect, "\n")
 	first, _, _ := strings.Cut(text, "\n")
-	if name, message, ok := strings.Cut(first, ": "); ok && slices.Contains(jsErrorNames, name) {
+	if name, message, ok := strings.Cut(first, ": "); ok && isJSErrorName(name) {
 		return &prettyError{name, message, withTrace(text, trace), nil}
 	}
 	if text == "" {

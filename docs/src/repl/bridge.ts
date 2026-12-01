@@ -326,8 +326,54 @@ interface RawFixPlan {
 
 let host: ReplSessionHost | undefined;
 let editor: ReplEditor | undefined;
+let disposeShellBindings: (() => void) | undefined;
 let bufferedStdout = "";
 let bufferedStderr = "";
+
+const attachReplShellBindings = (): (() => void) => {
+  const root = document.getElementById("flick-repl");
+  if (root === null) return () => {};
+
+  const syncViewport = (): void => {
+    const vv = window.visualViewport;
+    const height = vv !== null ? vv.height : window.innerHeight;
+    root.style.setProperty("--fr-vvh", `${Math.round(height)}px`);
+    if (height <= 460) {
+      root.dataset.compactHeight = "true";
+    } else {
+      delete root.dataset.compactHeight;
+    }
+    if (vv !== null && vv.offsetTop > 0) {
+      window.scrollTo(0, 0);
+    }
+  };
+
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.defaultPrevented) return;
+    const stopBtn = document.getElementById("fr-stop-btn");
+    if (!(stopBtn instanceof HTMLButtonElement) || stopBtn.disabled) return;
+    const isCtrlC = ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "c";
+    const selectionEmpty = (window.getSelection()?.toString() ?? "") === "";
+    if (ev.key === "Escape" || (isCtrlC && selectionEmpty)) {
+      ev.preventDefault();
+      notify("fr-stop");
+    }
+  };
+
+  syncViewport();
+  const vv = window.visualViewport;
+  vv?.addEventListener("resize", syncViewport);
+  vv?.addEventListener("scroll", syncViewport);
+  window.addEventListener("resize", syncViewport);
+  root.addEventListener("keydown", onKeyDown);
+
+  return () => {
+    vv?.removeEventListener("resize", syncViewport);
+    vv?.removeEventListener("scroll", syncViewport);
+    window.removeEventListener("resize", syncViewport);
+    root.removeEventListener("keydown", onKeyDown);
+  };
+};
 
 const notify = (id: string): void => {
   queueMicrotask(() => document.getElementById(id)?.click());
@@ -389,6 +435,8 @@ export const mountConsoleEditor = async (initialText: string, label: string): Pr
   const parent = document.getElementById("fr-cm");
   if (parent === null) throw new Error("REPL CodeMirror host #fr-cm is missing");
   editor?.view.destroy();
+  disposeShellBindings?.();
+  disposeShellBindings = attachReplShellBindings();
   editor = loaded.createReplEditor(parent, initialText, label, getHost(), {
     onChange: () => notify("fr-edit"),
     onSubmit: () => notify("fr-submit"),

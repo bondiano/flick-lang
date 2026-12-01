@@ -9,7 +9,7 @@ let unused text =
   let mut best = ""
   let mut best_count = 0
   for word <- words do {
-    let count = List.length (List.filter (fun other -> other == word) words)
+    let count = List.length (List.filter (== word) words)
     if count > best_count then
       best = word
       best_count = count

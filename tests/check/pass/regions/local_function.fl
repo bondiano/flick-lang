@@ -17,7 +17,7 @@ service FileSystem =
 reading : Path ->{FileSystem; OpenError, ReadError} (Int, String)
 let reading path = scope {
   let file = FileSystem.open_scoped path
-  let with_text x = (x, FileSystem.read_all file)
+  let with_text = (_, FileSystem.read_all file)
   let (n, _) = with_text 1
   let (s, text) = with_text "a"
   (n, s ++ text)
@@ -26,7 +26,7 @@ let reading path = scope {
 keeping : Path ->{FileSystem; OpenError, ReadError} (Int, String)
 let keeping path = scope {
   let file = FileSystem.open_scoped path
-  let keep x = (x, file)
+  let keep = (_, file)
   let (n, kept) = keep 1
   let (s, _) = keep "a"
   (n, s ++ FileSystem.read_all kept)

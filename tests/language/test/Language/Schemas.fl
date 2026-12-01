@@ -34,8 +34,7 @@ encoded : Schema a -> a -> String
 let encoded s value =
   match Codec.encode_result (Codec.json s) value with
   | Ok json -> Json.stringify json
-  | Err (SchemaError issues) ->
-    String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+  | Err (SchemaError issues) -> String.join "; " (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 /// Decodes a JSON string through a schema's canonical codec.
 decode_value : Schema a -> String -> Result SchemaError a
@@ -48,12 +47,11 @@ let decode_value s text =
 decoded : Schema a -> String -> String
 let decoded s text =
   match Json.parse text with
-  | Err (SchemaError issues) -> String.join "; " (List.map (fun i -> i.message) issues)
+  | Err (SchemaError issues) -> String.join "; " (List.map .message issues)
   | Ok input ->
     match Codec.decode_result (Codec.json s) input with
     | Ok value -> "ok " ++ encoded s value
-    | Err (SchemaError issues) ->
-      String.join "; " (List.map (fun i -> i.path ++ ": " ++ i.message) issues)
+    | Err (SchemaError issues) -> String.join "; " (List.map (_1.path ++ ": " ++ _1.message) issues)
 
 order : String
 let order =

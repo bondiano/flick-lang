@@ -1,0 +1,21 @@
+// Partial application, forward pipes and function composition turn a sequence of steps
+// into a single readable pipeline.
+module Main exposing (main)
+
+scale : Int -> Int -> Int
+let scale = (_2 * _1)
+
+clamp_max : Int -> Int -> Int
+let clamp_max = (if _2 > _1 then _1 else _2)
+
+normalize : Int -> Int
+let normalize = scale 3 >> clamp_max 20
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let scores = [2, 5, 7, 10, 4]
+  let normalized = scores |> List.map normalize
+  let high = normalized |> List.filter (>= 15)
+  Platform.stdout_line "Normalized: \{show normalized}"
+  Platform.stdout_line "High (>= 15): \{show high}"
+  Platform.stdout_line "Total: \{show (List.sum high)}"

@@ -59,12 +59,14 @@ let catching () =
   Platform.stdout_line
     ("catch_defect: "
       ++ show
-        (List.map_effect
-          (fun t -> ended (task { Effect.catch_defect (fun d -> "caught " ++ d) t }))
-          [boom, broken, fine]))
+        (List.map_effect (fun t -> ended (task { Effect.catch_defect ("caught " ++) t })) [
+          boom,
+          broken,
+          fine,
+        ]))
   let seen = Ref.make []
   note : String ->{} Unit
-  let note s = Ref.update seen (fun xs -> xs ++ [s])
+  let note s = Ref.update seen (++ [s])
   let _ =
     List.map_effect
       (fun t -> ended (task { Effect.tap_cause (fun f -> note ("cause " ++ flags f)) t }))
@@ -77,18 +79,17 @@ let catching () =
   let _ = ended (task { Effect.tap_defect (fun d -> note ("defect " ++ d)) broken })
   Platform.stdout_line ("tap: " ++ show (Ref.get seen))
   matched : Eff none {Boom} String ->{} String
-  let matched t = Effect.match_cause (fun f -> "failure " ++ flags f) (fun v -> "value " ++ v) t
+  let matched t = Effect.match_cause (fun f -> "failure " ++ flags f) ("value " ++) t
   Platform.stdout_line ("match_cause: " ++ show (List.map_effect matched [boom, broken, fine]))
   eager : Eff none {Boom} String ->{} String
-  let eager t = Effect.match_cause_eager (fun f -> "failure " ++ flags f) (fun v -> "value " ++ v) t
+  let eager t = Effect.match_cause_eager (fun f -> "failure " ++ flags f) ("value " ++) t
   Platform.stdout_line ("match_cause_eager: " ++ show (List.map_effect eager [boom, fine]))
   effectful : Eff none {Boom} String ->{} String
-  let effectful t =
-    Effect.match_cause_effect (fun f -> "failure " ++ flags f) (fun v -> "value " ++ v) t
+  let effectful t = Effect.match_cause_effect (fun f -> "failure " ++ flags f) ("value " ++) t
   Platform.stdout_line ("match_cause_effect: " ++ show (List.map_effect effectful [boom, fine]))
   effectful_eager : Eff none {Boom} String ->{} String
   let effectful_eager t =
-    Effect.match_cause_effect_eager (fun f -> "failure " ++ flags f) (fun v -> "value " ++ v) t
+    Effect.match_cause_effect_eager (fun f -> "failure " ++ flags f) ("value " ++) t
   Platform.stdout_line
     ("match_cause_effect_eager: " ++ show (List.map_effect effectful_eager [broken, fine]))
   Platform.stdout_line ("or_die: " ++ ended (task { Effect.or_die boom }))
@@ -103,7 +104,7 @@ finalizers : Unit ->{Host.Console} Unit
 let finalizers () =
   let seen = Ref.make []
   note : String ->{} Unit
-  let note s = Ref.update seen (fun xs -> xs ++ [s])
+  let note s = Ref.update seen (++ [s])
   let _ = ended (task { Effect.ensuring (task { note "ensuring" }) boom })
   let _ = ended (task { Effect.on_error (fun f -> note ("on_error " ++ flags f)) boom })
   let _ = ended (task { Effect.on_error (fun f -> note "on_error fine") fine })
@@ -151,7 +152,7 @@ let interruption () =
       (task {
         let _ = Deferred.succeed () entered
         Effect.sleep ms100
-        Ref.update steps (fun xs -> xs ++ ["uninterruptible done"])
+        Ref.update steps (++ ["uninterruptible done"])
       })
     Some "after"
   }

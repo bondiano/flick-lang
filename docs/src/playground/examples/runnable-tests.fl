@@ -1,0 +1,31 @@
+// Switch the Run mode in the toolbar from Main to Tests (or List tests) to run
+// the built-in test suites right here in the browser.
+module Main exposing (main, slugify)
+
+import Test exposing (expect, to)
+
+slugify : String -> String
+let slugify text =
+  text
+  |> String.trim
+  |> String.to_lower
+  |> String.split " "
+  |> List.filter (!= "")
+  |> String.join "-"
+
+let cases = [("Course One", "course-one"), ("  Tour  ", "tour"), ("", "")]
+
+suite "slugify" {
+  test "trims and lowercases" {
+    expect (slugify "  Hello   Flick  ") |> to.equal "hello-flick"
+  }
+
+  test.each cases "case {0}" (input, expected) {
+    expect (slugify input) |> to.equal expected
+  }
+}
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (slugify "  Hello   Flick  ")
+  Platform.stdout_line "Switch Run mode to Tests to run the suite."

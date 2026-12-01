@@ -9,7 +9,7 @@ use flick_core::build::runner_path;
 use flick_wasm::{ReplSession, Session};
 use serde_json::Value;
 
-const MODULE: &str = "module Main exposing (total, main)\n\nimport List\n\ntotal : List Float -> Float\nlet total xs = List.fold_left (fun acc x -> acc + x) 0 xs\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  Platform.stdout_line (Float.to_string (total [1, 2, 3]))\n";
+const MODULE: &str = "module Main exposing (total, main)\n\nimport List\n\ntotal : List Float -> Float\nlet total xs = List.fold_left (+) 0 xs\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  Platform.stdout_line (Float.to_string (total [1, 2, 3]))\n";
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("json")

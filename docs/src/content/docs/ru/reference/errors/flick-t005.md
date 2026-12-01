@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T005"
-source_hash: "657c3cf16a5b678c"
+source_hash: "bf296910f0d1828c"
 ---
 
 Flick записывает типы в сигнатуре над функцией, а не в её `let` заголовке:  
@@ -9,5 +9,5 @@ Flick записывает типы в сигнатуре над функцие�
 ```flick
 // not: let area (w : Float) (h : Float) : Float = w * h
 area : Float -> Float -> Float
-let area w h = w * h
+let area = (*)
 ```

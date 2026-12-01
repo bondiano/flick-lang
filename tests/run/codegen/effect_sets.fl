@@ -36,7 +36,7 @@ let heard name =
   | Late -> "late"
 
 built : Layer none none Services
-let built = Layer.succeed Greeter { greet = fun name -> "hello, " ++ name }
+let built = Layer.succeed Greeter { greet = ("hello, " ++) }
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

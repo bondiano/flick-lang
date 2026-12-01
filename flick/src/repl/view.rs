@@ -38,7 +38,7 @@ impl CodeViewKind {
             ":js" => Some(Self::Js),
             ":go" => Some(Self::Go),
             ":ir" => Some(Self::Ir),
-            ":bc" => Some(Self::Bytecode),
+            ":bc" | ":bytecode" => Some(Self::Bytecode),
             _ => None,
         }
     }
@@ -64,6 +64,16 @@ pub enum ViewProfile {
     Debug,
     /// Force release compilation (`--release`).
     Release,
+}
+
+impl ViewProfile {
+    pub(super) const fn resolve_release(self, default_release: bool) -> bool {
+        match self {
+            Self::Session => default_release,
+            Self::Debug => false,
+            Self::Release => true,
+        }
+    }
 }
 
 /// Pipeline stage for `:ir`.
@@ -157,11 +167,7 @@ pub(crate) fn render_code_view(
     default_release: bool,
     color: bool,
 ) -> EngineResponse {
-    let release = match options.profile {
-        ViewProfile::Session => default_release,
-        ViewProfile::Debug => false,
-        ViewProfile::Release => true,
-    };
+    let release = options.profile.resolve_release(default_release);
     match view_emit::emit(session, kind, expr, options, release, color) {
         Ok(raw) => {
             let folded = view_fold::fold(kind, &raw, options.scope);

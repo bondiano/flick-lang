@@ -13,7 +13,7 @@ test("compiler preparation does not consume the program's execution budget", asy
       },
     });
   });
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".fp-output")).toContainText("Hello from Flick", { timeout: 30_000 });
@@ -40,7 +40,7 @@ test("the ten-second execution limit still terminates a non-yielding worker", as
       },
     });
   });
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await replaceSource(page, `module Main exposing (main)
 main : Unit ->{} Unit

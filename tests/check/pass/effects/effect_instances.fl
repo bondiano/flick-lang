@@ -53,7 +53,7 @@ let local () =
 
 /// A polymorphic argument is instantiated at each handler's instance.
 both_ways : (forall a. Unit ->{Store a} a) ->{} (Int, Bool)
-let both_ways work = (with_store 3 work, with_store true work)
+let both_ways = (with_store 3 _1, with_store true _1)
 
 ranked : Unit ->{} (Int, Bool)
 let ranked () = both_ways read

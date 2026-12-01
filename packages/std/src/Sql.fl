@@ -72,6 +72,7 @@ foreign pure parameter_count from "flick:sql" "sqlParameterCount"
 /// raw SQL; a `String` never does.
 type Identifier
 
+/// Validates text as a SQL identifier, yielding `None` for invalid input.
 identifier : String -> Option Identifier
 foreign pure identifier from "flick:sql" "sqlIdentifier"
   nullable
@@ -324,7 +325,9 @@ instance Param (Option Json) Json =
 /// A type `sum` and `avg` of a query take, `s` and `v` the types of their
 /// results, each with the cast that gives it.
 class Numeric a s v | a -> s v =
+  /// Gives the SQL cast appended to a `sum` result for this type.
   sum_cast : Proxy a -> String
+  /// Gives the SQL cast appended to an `avg` result for this type.
   avg_cast : Proxy a -> String
 
 instance Numeric Int Int Int =

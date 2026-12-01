@@ -3,16 +3,16 @@
 module Language.BigInts exposing (tests)
 
 mul : BigInt -> BigInt -> BigInt
-let mul a b = a * b
+let mul = (*)
 
 div : BigInt -> BigInt -> BigInt
-let div a b = a / b
+let div = (/)
 
 rem : BigInt -> BigInt -> BigInt
-let rem a b = a % b
+let rem = (%)
 
 pow : BigInt -> BigInt -> BigInt
-let pow a b = a ** b
+let pow = (**)
 
 tests : List Test.Test
 let tests = [

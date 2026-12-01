@@ -2,7 +2,7 @@ module Main exposing (main)
 
 counted : Ref Int -> Int ->{} Int
 let counted runs value =
-  Ref.update runs (fun n -> n + 1)
+  Ref.update runs (+ 1)
   value
 
 main : Unit ->{Host.Console} Unit

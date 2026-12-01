@@ -76,7 +76,7 @@ let run_match mode =
   | Boom why -> "err:" ++ why
 
 pure_inc : Int -> Int
-let pure_inc n = n + 1
+let pure_inc = (+ 1)
 
 effectful_fallback : Int ->{Host.Console} Int
 let effectful_fallback n =

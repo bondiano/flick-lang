@@ -50,15 +50,14 @@ let flaky runs failures = task {
 count : Schedule.Schedule none none Unit o ->{Async} Int
 let count schedule =
   let runs = Ref.make 0
-  let _ = Effect.repeat schedule (task { Ref.update runs (fun n -> n + 1) })
+  let _ = Effect.repeat schedule (task { Ref.update runs (+ 1) })
   Ref.get runs
 
 /// The outputs of the first steps of `schedule`, without its delays.
 outputs : Schedule.Schedule none none Int Duration.Duration ->{Async} List String
 let outputs schedule =
   let seen = Ref.make []
-  let traced =
-    Schedule.tap (fun m -> Ref.update seen (fun xs -> xs ++ [Duration.format m.output])) schedule
+  let traced = Schedule.tap (fun m -> Ref.update seen (++ [Duration.format m.output])) schedule
   let quick = Schedule.modify_delay (fun _ -> Duration.zero) traced
   let _ = Effect.repeat (Schedule.up_to { duration = None; times = Some 5 } quick) (task { 0 })
   Ref.get seen
@@ -87,7 +86,7 @@ let tests = [
     Test.effect_test
       "catch_defect recovers a defect and lets a typed error through"
       (task {
-        let caught = Effect.catch_defect (fun d -> "caught " ++ d) (task { Effect.die "broken" })
+        let caught = Effect.catch_defect ("caught " ++) (task { Effect.die "broken" })
         let failed : Exit {Flaky} String =
           Effect.exit (task { Effect.catch_defect (fun d -> d) (task { Fail.fail (Flaky 1) }) })
         Test.check (Test.equal ("caught broken", true) (caught, Exit.has_fails failed))
@@ -103,7 +102,7 @@ let tests = [
       "repeat runs once more per recurrence and gives the last output"
       (task {
         let runs = Ref.make 0
-        let last = Effect.repeat (Schedule.recurs 3) (task { Ref.update runs (fun n -> n + 1) })
+        let last = Effect.repeat (Schedule.recurs 3) (task { Ref.update runs (+ 1) })
         Test.check (Test.equal (4, 3) (Ref.get runs, last))
       }),
     Test.effect_test

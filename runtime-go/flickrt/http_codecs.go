@@ -270,10 +270,7 @@ func jsString(v Value) string {
 	case string:
 		return x
 	case float64:
-		if x == 0 {
-			return "0"
-		}
-		return ShowNumber(x)
+		return formatNumber(x)
 	case int32:
 		return strconv.Itoa(int(x))
 	case bool:

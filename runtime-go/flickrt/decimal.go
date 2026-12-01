@@ -38,9 +38,12 @@ func powerOfTen(n int64) *big.Int {
 	return pow10(n)
 }
 
-var decimalTag = Tag("BigDecimal.DecimalError.DecimalError")
+var decimalTag onFirstUse[string]
 
-func decimalError(message string) Value { return Err(NewData(decimalTag, message)) }
+func decimalError(message string) Value {
+	tag := decimalTag.get(func() string { return Tag("BigDecimal.DecimalError.DecimalError") })
+	return Err(NewData(tag, message))
+}
 
 const maxSafe = 1<<53 - 1
 
@@ -519,3 +522,8 @@ func DecimalIsInteger(d Value) Value  { return dec(d).normalize().scale <= 0 }
 func DecimalIsZero(d Value) Value     { return dec(d).sign() == 0 }
 func DecimalIsNegative(d Value) Value { return dec(d).sign() < 0 }
 func DecimalIsPositive(d Value) Value { return dec(d).sign() > 0 }
+
+func (d *Decimal) equalScalar(other Value, _ bool) bool {
+	y, ok := other.(*Decimal)
+	return ok && decCompare(d, y) == 0
+}

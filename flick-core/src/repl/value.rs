@@ -184,7 +184,8 @@ impl TypePrintContext {
                             | Form::Service { .. }
                             | Form::Class { .. }
                             | Form::ModuleContract { .. }
-                            | Form::ModuleSignature { .. } => {}
+                            | Form::ModuleSignature { .. }
+                            | Form::TypeLet { .. } => {}
                         }
                     }
                     if matches!(export.decl, Decl::Opaque | Decl::Abstract) {

@@ -51,8 +51,8 @@ let member_laws xs =
 // Law helper for `Functor`.
 functor_laws : (Functor f, Eq (f Int)) => f Int -> Bool
 let functor_laws xs =
-  let g = fun n -> n * 3 + 1
-  let h = fun n -> n - 2
+  let g = (_ * 3 + 1)
+  let h = (_ - 2)
   eq (map identity xs) xs && eq (map (fun x -> g (h x)) xs) (map g (map h xs))
 
 // Law helper for `Semigroup`.
@@ -67,7 +67,7 @@ let monoid_laws x = eq (combine empty x) x && eq (combine x empty) x
 foldable_laws : Foldable f => f Int -> Bool
 let foldable_laws xs =
   let via_fold = fold (fun acc n -> acc ++ [n + 1]) [] xs
-  let via_fold_map = fold_map (fun n -> [n + 1]) xs
+  let via_fold_map = fold_map ([_ + 1]) xs
   via_fold == via_fold_map
 
 tests : List Test.Test
@@ -137,7 +137,7 @@ let tests = [
       let tr_empty : Trie.Trie Int = Trie.empty
       let om = OrderedMap.from_seq (Seq.of_list [("b", 2), ("", 0), ("a", 1)])
       let om_empty : OrderedMap.OrderedMap String Int = OrderedMap.empty
-      let f = fun n -> n * 10
+      let f = (* 10)
       let hm_mapped = map f hm
       let tr_mapped = map f tr
       let om_mapped = map f om
@@ -182,8 +182,8 @@ let tests = [
     Test.test "Functor laws hold for every shipped Functor collection" (fun () ->
       let seq_ok =
         let s = Seq.range 1 5
-        let g = fun n -> n * 3 + 1
-        let h = fun n -> n - 2
+        let g = (_ * 3 + 1)
+        let h = (_ - 2)
         Seq.to_list (map identity s) == Seq.to_list s
           && Seq.to_list (map (fun x -> g (h x)) s) == Seq.to_list (map g (map h s))
       Test.equal [true, true, true, true, true, true, true, true] [
@@ -245,7 +245,7 @@ let tests = [
         let om = OrderedMap.from_seq (Seq.of_list [("c", 3), ("a", 1), ("b", 2)])
         let log = Ref.make ([] : List Int)
         let record_id = fun n ->
-          Ref.modify log (fun xs -> ((), xs ++ [n]))
+          Ref.modify log ((), _ ++ [n])
           n
         let l2 = traverse record_id l
         let ne2 = traverse record_id ne
@@ -346,18 +346,18 @@ let tests = [
     ),
     Test.test "Applicative, Monad, and Alternative laws hold for NonEmpty and Chunk" (fun () ->
       let ne = NonEmpty.cons 1 [2]
-      let f_ne = fun n -> NonEmpty.cons n [n * 10]
+      let f_ne = (NonEmpty.cons _1 [_1 * 10])
       let g_ne = fun n -> NonEmpty.cons (n + 1) [n + 2]
       let ne_laws =
         eq (flat_map f_ne (pure 3)) (f_ne 3)
           && eq (flat_map pure ne) ne
           && eq (flat_map g_ne (flat_map f_ne ne)) (flat_map (fun x -> flat_map g_ne (f_ne x)) ne)
           && eq
-            (map2 (fun a b -> a + b) (NonEmpty.cons 1 [2]) (NonEmpty.cons 10 [20]))
+            (map2 (+) (NonEmpty.cons 1 [2]) (NonEmpty.cons 10 [20]))
             (NonEmpty.cons 11 [21, 12, 22])
       let ch = Chunk.from_list [1, 2]
-      let f_ch = fun n -> Chunk.from_list [n, n * 10]
-      let g_ch = fun n -> Chunk.from_list [n + 1]
+      let f_ch = (Chunk.from_list [_1, _1 * 10])
+      let g_ch = (Chunk.from_list [_ + 1])
       let ch_laws =
         eq (flat_map f_ch (pure 3)) (f_ch 3)
           && eq (flat_map pure ch) ch

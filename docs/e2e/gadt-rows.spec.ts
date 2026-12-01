@@ -4,7 +4,7 @@ import { ready, replaceSource } from "./helpers.ts";
 
 test("GADT row equations run in the WASM compiler and recover after an invalid edit", async ({ page }) => {
   const source = "// 🦔\n" + readFileSync(new URL("../../tests/run/codegen/gadt_rows.fl", import.meta.url), "utf8");
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await replaceSource(page, source);
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });

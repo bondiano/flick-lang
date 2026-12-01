@@ -113,13 +113,13 @@ pool_from_task : Unit ->{Async} Unit
 let pool_from_task () =
   let made = Ref.make 0
   let item = task {
-    Ref.update made (fun n -> n + 1)
+    Ref.update made (+ 1)
     acquire_pool_item ("item " ++ show (Ref.get made))
   }
   scope s {
     let pool : Pool.Pool s none String =
       Pool.make { acquire = item; size = 2; concurrency = None; targetUtilization = None }
-    ignore (Pool.use (fun i -> i) pool)
+    ignore (Pool.use (fun i -> String.length i) pool)
   }
 
 pool_with_ttl : Unit ->{Async} Unit

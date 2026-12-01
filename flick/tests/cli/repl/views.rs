@@ -2,7 +2,7 @@ use super::{run_repl_piped, run_repl_piped_args, stderr, stdout};
 
 #[test]
 fn repl_code_views_fold_prelude_and_all_shows_full_module() {
-    let folded_out = run_repl_piped(":js List.map (fun x -> x + 1) [1, 2]\n:quit\n");
+    let folded_out = run_repl_piped(":js List.map (+ 1) [1, 2]\n:quit\n");
     assert!(
         folded_out.status.success(),
         "folded :js failed:\nstdout={}\nstderr={}",
@@ -23,7 +23,7 @@ fn repl_code_views_fold_prelude_and_all_shows_full_module() {
         "folded :js output should hide prelude imports:\n{folded_text}"
     );
 
-    let full_out = run_repl_piped(":js --all List.map (fun x -> x + 1) [1, 2]\n:quit\n");
+    let full_out = run_repl_piped(":js --all List.map (+ 1) [1, 2]\n:quit\n");
     assert!(
         full_out.status.success(),
         ":js --all failed:\nstdout={}\nstderr={}",
@@ -64,7 +64,7 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
 :go 1 + 1
 :ir 1 + 1
 :ir --opt 1 + 1
-:bc List.map (fun x -> x + 1) [1, 2]
+:bc List.map (+ 1) [1, 2]
 :js --release 1 + 1
 :help
 :quit
@@ -99,4 +99,26 @@ fn repl_code_views_eval_pipe_has_zero_ansi_and_all_targets_emit() {
     assert!(text.contains(":go "), "missing :go in :help:\n{text}");
     assert!(text.contains(":ir "), "missing :ir in :help:\n{text}");
     assert!(text.contains(":bc "), "missing :bc in :help:\n{text}");
+}
+
+#[test]
+fn repl_help_and_bytecode_are_scriptable_without_a_terminal() {
+    let output = run_repl_piped_args(
+        &["--keep-going"],
+        ":?\n:bytecode 1 + 1\n:bc 1 + 1\n:debug 1 + 1\n40 + 2\n",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("requires a local interactive terminal"));
+    let text = stdout(&output);
+    for expected in [
+        "Flick REPL",
+        "Blank line + Enter",
+        ":ls ",
+        ":tui ",
+        "42 : Int",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in {text}");
+    }
+    assert_eq!(text.matches("<Repl.View.it>()").count(), 2, "{text}");
+    assert!(!text.contains('\x1b'), "{text:?}");
 }

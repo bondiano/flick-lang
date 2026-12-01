@@ -19,8 +19,7 @@ let pins = [
 groups : String -> String -> List (List String)
 let groups source text =
   match RegExp.make source "g" with
-  | Ok re ->
-    List.map (fun m -> List.map (Option.with_default "") m.captures) (RegExp.match_all re text)
+  | Ok re -> List.map (List.map (Option.with_default "") _.captures) (RegExp.match_all re text)
   | Err _ -> []
 
 /// The text with the version in the first match of the pin's pattern.
@@ -45,9 +44,7 @@ let matrix text =
       (fun g ->
         match g with
         | [module_, ops] ->
-          List.flat_map
-            (fun op -> List.map (fun o -> module_ ++ "." ++ o) op)
-            (groups "\"(\\w+)\"" ops)
+          List.flat_map (fun op -> List.map (module_ ++ "." ++ _) op) (groups "\"(\\w+)\"" ops)
         | _ -> []
       )
       (groups "(\\w+): \\[([^\\]]*)\\]" body)
@@ -69,7 +66,7 @@ let report old next capabilities =
     else
       List.concat [
         [title ++ " (" ++ show (List.length items) ++ "):"],
-        List.map (fun i -> "  " ++ i) items,
+        List.map ("  " ++) items,
       ]
   let before = HashMap.insert_many (flat old) HashMap.empty
   let after = flat next

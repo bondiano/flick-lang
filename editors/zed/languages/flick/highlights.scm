@@ -15,6 +15,7 @@
 
 (attribute) @attribute
 (label) @label
+(char) @string.special
 (constructor) @type
 (member) @property
 (identifier) @variable

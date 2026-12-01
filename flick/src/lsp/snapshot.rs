@@ -52,11 +52,11 @@ pub(super) fn canonical(path: &Path) -> PathBuf {
 }
 
 /// Files read from the open buffers first.
-pub(super) struct Overlay<'a> {
+pub(crate) struct Overlay<'a> {
     docs: HashMap<PathBuf, (&'a Path, &'a str)>,
 }
 
-pub(super) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
+pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
     Overlay {
         docs: docs
             .iter()

@@ -42,13 +42,13 @@ let main () =
     Tx.atomically
       (task {
         let lengths = TxHashSet.map EqHash.canonical String.length a
-        let short = TxHashSet.filter (fun s -> s != "ann") a
+        let short = TxHashSet.filter (!= "ann") a
         let total = TxHashSet.reduce 0 (fun acc s -> acc + String.length s) a
         (
           List.sort (HashSet.to_list (TxHashSet.to_hash_set lengths)),
           elements short,
           total,
-          TxHashSet.some (fun s -> s == "bob") a,
+          TxHashSet.some (== "bob") a,
           TxHashSet.every (fun s -> String.length s == 3) a,
         )
       })
@@ -75,8 +75,8 @@ let main () =
     Tx.atomically
       (task {
         TxPriorityQueue.offer_all [7, 10, 11] q
-        TxPriorityQueue.remove_if (fun x -> x == 10) q
-        TxPriorityQueue.retain_if (fun x -> x > 5) q
+        TxPriorityQueue.remove_if (== 10) q
+        TxPriorityQueue.retain_if (> 5) q
         (TxPriorityQueue.size q, TxPriorityQueue.take_all q, TxPriorityQueue.is_empty q)
       })
   Platform.stdout_line ("filtered: " ++ show filtered)

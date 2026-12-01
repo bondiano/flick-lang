@@ -21,7 +21,7 @@ const growLimit = 256
 var (
 	growMu sync.Mutex
 	// the buffers by the start of their bytes, each with the bytes in use
-	grown = map[*byte][]byte{}
+	grown map[*byte][]byte
 )
 
 // stringConcat is `x + y`, into the room after `x` when `x` is the latest
@@ -33,6 +33,9 @@ func stringConcat(x, y string) string {
 	start := unsafe.StringData(x)
 	growMu.Lock()
 	defer growMu.Unlock()
+	if grown == nil {
+		grown = map[*byte][]byte{}
+	}
 	buf, ok := grown[start]
 	if !ok || len(buf) != len(x) {
 		if len(grown) >= growLimit {

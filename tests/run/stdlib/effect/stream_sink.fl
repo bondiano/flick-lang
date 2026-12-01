@@ -22,7 +22,7 @@ summed : Sink.Sink {Async} none Float Float Float
 let summed = Sink.make (fun input -> Stream.run_sum input)
 
 tens : Channel.Channel none e (NonEmpty.NonEmpty Float) (NonEmpty.NonEmpty Float) Unit e Unit
-let tens = Channel.map (NonEmpty.map (fun n -> n * 10)) (Channel.identity ())
+let tens = Channel.map (NonEmpty.map (* 10)) (Channel.identity ())
 
 greeting : Stream.Stream {Greeter} {Boom} String
 let greeting =
@@ -60,13 +60,13 @@ let main () =
       try Stream.run_collect or_fail with
       | Boom n -> [0 - n]
     )
-  let english = Layer.succeed Greeter { greet = fun n -> "hello " ++ n }
+  let english = Layer.succeed Greeter { greet = ("hello " ++) }
   let silent = Layer.succeed Greeter { greet = fun _ -> "" }
   let plan : ExecutionPlan.ExecutionPlan {Greeter} none none (Errors {Boom}) =
     ExecutionPlan.make (NonEmpty.cons (ExecutionPlan.step silent) [ExecutionPlan.step english])
   let events = Ref.make 0
   let planned : Stream.Stream none {Boom} String =
-    Stream.with_execution_plan plan false (fun _ -> Ref.update events (fun n -> n + 1)) greeting
+    Stream.with_execution_plan plan false (fun _ -> Ref.update events (+ 1)) greeting
   Platform.stdout_line
     ("with_execution_plan: "
       ++ show

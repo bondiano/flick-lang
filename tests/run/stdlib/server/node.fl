@@ -4,7 +4,7 @@ module App.ServerNode exposing (main)
 import Server exposing (Server)
 
 query : String ->{Server} String
-let query key = "row " ++ key
+let query = ("row " ++)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = provide Server.node { Console.log (query "1") }

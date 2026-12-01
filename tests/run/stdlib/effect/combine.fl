@@ -6,7 +6,7 @@ module App.Main exposing (main)
 type alias Stats = { hits : Float; tags : List String }
 
 sum : Combiner.Combiner Float
-let sum = Combiner.make (fun a b -> a + b)
+let sum = Combiner.make (+)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

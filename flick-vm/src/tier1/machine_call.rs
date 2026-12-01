@@ -29,6 +29,48 @@ impl Machine<'_, '_> {
                 actual,
             });
         }
+        if let Err(err) = self.check_stack_depth(1) {
+            let mut roots = Vec::new();
+            for arg in args {
+                Self::reg_into_roots(arg, &mut roots);
+            }
+            self.drain_end_roots(end, &mut roots);
+            self.heap.drop_values(roots)?;
+            return Err(err);
+        }
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        if self.pending_handler.is_none()
+            && self.sandbox.max_stack_depth.is_none()
+            && matches!(end, End::Top | End::Store(_) | End::Global { .. })
+            && self.has_tier2_region(code)
+        {
+            let args_vec: Vec<RegVal> = args.collect();
+            if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec) {
+                let mut roots = Vec::new();
+                for arg in args_vec {
+                    Self::reg_into_roots(arg, &mut roots);
+                }
+                self.heap.drop_values(roots)?;
+                self.pending = Some(res_reg);
+                return self.deliver_end(end);
+            }
+            let base = self.registers.len();
+            self.registers.resize_with(base + function.slots, || None);
+            for (&slot, arg) in function.params.iter().zip(args_vec) {
+                self.registers[base + slot] = Some(arg);
+            }
+            self.frames.push(Frame {
+                code,
+                pc: 0,
+                base,
+                vars: Vec::new(),
+                iterators: Vec::new(),
+                recovery_id: None,
+                evidence: self.current_evidence,
+                end,
+            });
+            return Ok(());
+        }
         let recovery_id = match &end {
             End::RecoverySelection { id } | End::RecoveryHelper { id, .. } => Some(*id),
             _ => None,
@@ -67,7 +109,60 @@ impl Machine<'_, '_> {
             && self.registers[frame.base..].iter().all(Option::is_none)
     }
 
-    fn reuse_frame(&mut self, code: usize, values: impl IntoIterator<Item = Option<RegVal>>) {
+    #[cfg_attr(
+        not(all(feature = "native-regions", not(target_arch = "wasm32"))),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "returns Result when native-regions is enabled"
+        )
+    )]
+    fn reuse_frame(
+        &mut self,
+        code: usize,
+        values: impl IntoIterator<Item = Option<RegVal>>,
+    ) -> Result<(), Error> {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        {
+            let param_len = self.image.functions[code].params.len();
+            if self.pending_handler.is_none()
+                && self.sandbox.max_stack_depth.is_none()
+                && self.has_tier2_region(code)
+            {
+                let mut vals: Vec<Option<RegVal>> = values.into_iter().collect();
+                if vals.len() >= param_len && vals[..param_len].iter().all(Option::is_some) {
+                    let mut args_vec = Vec::with_capacity(param_len);
+                    for slot in vals.iter_mut().take(param_len) {
+                        args_vec.push(slot.take().expect("checked Some"));
+                    }
+                    if let Some(res_reg) = self.try_run_tier2_region(code, &args_vec) {
+                        let mut roots = Vec::new();
+                        for arg in args_vec {
+                            Self::reg_into_roots(arg, &mut roots);
+                        }
+                        for arg in vals.into_iter().flatten() {
+                            Self::reg_into_roots(arg, &mut roots);
+                        }
+                        self.heap.drop_values(roots)?;
+                        return self.return_reg(res_reg);
+                    }
+                    for (slot, arg) in vals.iter_mut().take(param_len).zip(args_vec) {
+                        *slot = Some(arg);
+                    }
+                }
+                let base = self.frame().base;
+                let evidence = self.current_evidence;
+                let function = &self.image.functions[code];
+                self.registers.resize_with(base + function.slots, || None);
+                for (&slot, value) in function.params.iter().zip(vals) {
+                    self.registers[base + slot] = value;
+                }
+                let frame = self.frame_mut();
+                frame.code = code;
+                frame.pc = 0;
+                frame.evidence = evidence;
+                return Ok(());
+            }
+        }
         let base = self.frame().base;
         let evidence = self.current_evidence;
         let function = &self.image.functions[code];
@@ -79,6 +174,7 @@ impl Machine<'_, '_> {
         frame.code = code;
         frame.pc = 0;
         frame.evidence = evidence;
+        Ok(())
     }
 
     pub(super) fn call_registers(
@@ -93,8 +189,7 @@ impl Machine<'_, '_> {
             for (&src, slot) in args.iter().zip(&mut values) {
                 *slot = Some(self.take_reg(src)?);
             }
-            self.reuse_frame(code, values);
-            return Ok(());
+            return self.reuse_frame(code, values);
         }
         let end = match self.frame().recovery_id {
             Some(id) => End::RecoveryHelper { id, dst },
@@ -173,8 +268,7 @@ impl Machine<'_, '_> {
             }
         };
         if tail && matches!(end, End::Store(_)) && self.can_tail_call() {
-            self.reuse_frame(code, [Some(callee), Some(argument)]);
-            Ok(())
+            self.reuse_frame(code, [Some(callee), Some(argument)])
         } else {
             self.push_call(code, [callee, argument], end)
         }

@@ -13,4 +13,4 @@ let twice (Step { run; seed }) = Step { run = fun x -> run (run x); seed = seed 
 type Counter a = Counter { bump : Int -> Int; items : List a }
 
 counter : List a -> Counter a
-let counter items = Counter { items = items; bump = fun n -> n + 1 }
+let counter items = Counter { items = items; bump = (+ 1) }

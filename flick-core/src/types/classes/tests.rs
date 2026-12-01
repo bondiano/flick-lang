@@ -105,7 +105,7 @@ fn implicit_instances_survive_interfaces() {
 fn explicit_class_dictionary_has_the_class_method_shape() {
     let src = "module App.Dict exposing (equality)\n\
                equality : Eq.Dict String\n\
-               let equality = Eq.dictionary { eq = fun a b -> a == b }\n";
+               let equality = Eq.dictionary { eq = (==) }\n";
     let (diagnostics, _) = check_all(&[("App.Dict", src)]);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

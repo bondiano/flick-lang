@@ -17,12 +17,16 @@ type alias Builders a = {
   con : Fln.Lex.Span -> List String -> String -> List a -> a
 }
 
+/// Smallest signed 128-bit integer, used as the lower bound for unsuffixed FLN integers.
 min_i128 : BigInt
 let min_i128 = -170141183460469231731687303715884105728n
 
+/// Largest signed 128-bit integer, used as the upper bound for unsuffixed FLN integers.
 max_i128 : BigInt
 let max_i128 = 170141183460469231731687303715884105727n
 
+/// Reads digits at the given base and skips underscores. Returns the signed integer and the cursor
+/// at the first unread character, or an error if no digits were read.
 parse_radix_int :
   Int ->
   Fln.Lex.Cursor ->
@@ -46,6 +50,8 @@ let parse_radix_int base start c neg =
         Ok (if neg then -acc else acc, cur)
   go c 0n false
 
+/// Reads an optional numeric suffix and returns the advanced cursor. Set `allow_f32` to accept
+/// `f32` along with integer suffixes.
 parse_suffix :
   Fln.Lex.Cursor ->
   Fln.Lex.Cursor ->
@@ -75,6 +81,8 @@ let parse_suffix start c allow_f32 =
     else
       Fln.Lex.err_span start end_c ("unknown numeric suffix `" ++ s ++ "`")
 
+/// Builds an integer node if the literal fits the suffix's range. Unsuffixed literals use the
+/// signed 128-bit range.
 check_int_bounds :
   Builders a ->
   Fln.Lex.Cursor ->
@@ -101,6 +109,8 @@ let check_int_bounds b start end_c n suf =
   else
     Fln.Lex.err_span start end_c "integer literal out of range for its type"
 
+/// Reads a radix-prefixed integer and its suffix, then builds a bounded integer or a BigInt node.
+/// The cursor starts at the two-character prefix.
 parse_radix_with :
   Builders a ->
   Int ->
@@ -118,6 +128,8 @@ let parse_radix_with b base start c0 neg =
     | Ok (Some "n", c2) -> Ok (b.bigint (Fln.Lex.make_span start c2) n, c2)
     | Ok (Some suf_str, c2) -> check_int_bounds b start c2 n (Some suf_str)
 
+/// Reads one numeric literal, including an optional minus sign. Returns the built node and the
+/// first unread position, or a lexical error for invalid syntax or range.
 parse_number : Builders a -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
 let parse_number b start =
   let neg = Fln.Lex.peek start == 45

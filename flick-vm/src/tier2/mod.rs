@@ -1,15 +1,15 @@
-//! Cranelift-compiled integer loop executor (tier 2) layered over tier 1.
+//! Cranelift-compiled integer loop and pure region executor (tier 2) layered over tier 1.
 //!
-//! Tier 2 prepares a verified tier-1 bytecode image and, when the `native-regions`
-//! feature is enabled on native targets, compiles eligible 32-bit integer `while`
-//! loops once per prepared program through `wasmtime` + Cranelift (emitting
-//! `wasmparser`-validated core WebAssembly with zero `unsafe`).
+//! Tier 2 prepares a verified tier-1 bytecode image and, when `native-regions`
+//! is enabled on native targets, compiles eligible 32-bit integer `while` loops
+//! and eligible pure entries once per prepared program through `wasmtime` + Cranelift
+//! (emitting `wasmparser`-validated core WebAssembly importing only from `"flick_vm"`,
+//! with zero `unsafe`, a 64 MiB linear-memory arena, and serialized concurrent calls
+//! per prepared region instance).
 //!
-//! Any runtime condition native code cannot safely represent — non-`i32` inputs
-//! or cell values, aliased cells, invalid/closed cells, exhausted fuel budget,
-//! active cooperative scheduling, traps, or forced test hooks — bails out cleanly
-//! without modifying any cells and replays the loop on tier 1 with the original
-//! unmodified inputs.
+//! Any guard failure, trap, 64 MiB arena limit, unrepresentable value, cell-identity
+//! mismatch, active scheduler state, or fuel boundary bails out cleanly without
+//! leaking region state and replays on tier 1 with the original unmodified inputs.
 
 mod hooks;
 pub(crate) mod native;
@@ -19,22 +19,31 @@ pub(crate) mod period;
 pub(crate) mod plan;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(crate) mod ref_globals;
+pub mod region;
+mod tests_runner;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod wasm;
 
+use std::collections::BTreeSet;
+use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
 
-use crate::sandbox::verify_bytecode;
+use crate::sandbox::{SandboxConfig, SandboxError, check_program_capabilities, verify_bytecode};
 use crate::stdlib::ConsoleSink;
-use crate::tier0::{
-    DiscoveredTest, Error, Executed, ExecutionReport, Heap, HostMode, ProgramOutcome,
-    TestCaseResult, TestRunOptions, TestRunOutcome, Value,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tier0::SessionPersistentState;
+use crate::tier0::{Error, Executed, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 use crate::tier1::{self, PrepareError, Prepared as Tier1Prepared, PreparedStats};
 
-pub use hooks::{BailoutHook, BailoutKind, ExecutionCounters};
+pub use hooks::{
+    BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
+};
+pub use region::{NativeRegionCache, RegionId};
+pub use tests_runner::{
+    discover_prepared_tests, execute_prepared_tests_with_options, execute_tests_program_with_host,
+};
 
 /// Maximum loop parameter count supported by compiled native integer loops.
 pub const MAX_INPUTS: usize = 8;
@@ -45,11 +54,13 @@ pub const fn is_native_regions_enabled() -> bool {
     cfg!(all(feature = "native-regions", not(target_arch = "wasm32")))
 }
 
-/// A verified tier-1 bytecode image paired with its once-compiled tier-2 native loops.
+/// A verified tier-1 bytecode image paired with its once-compiled tier-2 native
+/// loops and pure regions.
 #[derive(Debug, Clone)]
 pub struct Prepared {
     pub(crate) bytecode: Tier1Prepared,
     pub(crate) loops: Arc<native::CompiledLoopTable>,
+    pub(crate) regions: Arc<region::CompiledRegionModule>,
 }
 
 /// Full execution report paired with deterministic tier-2 execution counters.
@@ -70,6 +81,53 @@ impl Prepared {
     #[must_use]
     pub fn compiled_loops(&self) -> usize {
         self.loops.compiled_count()
+    }
+
+    /// Returns the number of pure region entries compiled to native Cranelift code.
+    #[must_use]
+    pub fn compiled_regions(&self) -> usize {
+        self.regions.compiled_count()
+    }
+
+    /// Returns `true` if `code` has a compiled pure region entry.
+    #[must_use]
+    pub fn has_compiled_region(&self, code: usize) -> bool {
+        self.regions.has_entry(code)
+    }
+
+    /// Returns the serialized core WebAssembly module bytes for all pure regions
+    /// (empty when no pure regions were compiled or `native-regions` is disabled).
+    #[must_use]
+    pub fn region_wasm_bytes(&self) -> &[u8] {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        {
+            self.regions.wasm_bytes()
+        }
+        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        {
+            &[]
+        }
+    }
+
+    /// Validates the serialized standalone region WebAssembly module via `wasmparser`.
+    ///
+    /// # Errors
+    /// Returns an error message if standalone Wasm validation fails.
+    pub fn validate_region_wasm(&self) -> Result<(), String> {
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        {
+            self.regions.validate_standalone_wasm()
+        }
+        #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
+        {
+            Ok(())
+        }
+    }
+
+    /// Returns the union of all global bindings referenced by compiled regions.
+    #[must_use]
+    pub fn region_deps(&self) -> BTreeSet<Name> {
+        self.regions.all_deps()
     }
 
     /// Borrows the underlying tier-1 prepared bytecode image.
@@ -122,9 +180,17 @@ pub fn compile_prepared(bytecode: Tier1Prepared) -> Result<Prepared, PrepareErro
             span: None,
         }
     })?;
+    let regions = region::CompiledRegionModule::compile_all(&bytecode).map_err(|err| {
+        PrepareError::Unsupported {
+            code: 0,
+            operation: format!("tier 2 pure region compilation failed: {err}"),
+            span: None,
+        }
+    })?;
     Ok(Prepared {
         bytecode,
         loops: Arc::new(loops),
+        regions: Arc::new(regions),
     })
 }
 
@@ -201,10 +267,52 @@ pub fn execute_prepared_with_hook(
     host_mode: HostMode,
     hook: BailoutHook,
 ) -> Tier2ExecutionReport {
-    let (report, counters) = tier1::execute_prepared_tier2(
+    execute_prepared_with_hooks(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        hook,
+        RegionBailoutHook::None,
+    )
+}
+
+/// Executes an already prepared tier-2 [`Prepared`] image with an explicit [`RegionBailoutHook`].
+pub fn execute_prepared_with_region_hook(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    region_hook: RegionBailoutHook,
+) -> Tier2ExecutionReport {
+    execute_prepared_with_hooks(
+        heap,
+        image,
+        arguments,
+        fuel,
+        host_mode,
+        BailoutHook::None,
+        region_hook,
+    )
+}
+
+/// Executes an already prepared tier-2 [`Prepared`] image with explicit loop and region bailout hooks.
+pub fn execute_prepared_with_hooks(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    hook: BailoutHook,
+    region_hook: RegionBailoutHook,
+) -> Tier2ExecutionReport {
+    let (report, counters) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         arguments,
         fuel,
         host_mode,
@@ -212,6 +320,39 @@ pub fn execute_prepared_with_hook(
         false,
         None,
         hook,
+        region_hook,
+    );
+    Tier2ExecutionReport { report, counters }
+}
+
+/// Executes a session entry on a compiled tier-2 [`Prepared`] image against
+/// persistent session globals, cells, and lazies.
+#[cfg(not(target_arch = "wasm32"))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches tier-1 session execution entry signature"
+)]
+pub(crate) fn execute_session_prepared(
+    heap: &mut Heap,
+    image: &Prepared,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    entry: &Name,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+) -> Tier2ExecutionReport {
+    let (report, counters) = tier1::execute_session_prepared_tier2(
+        heap,
+        &image.bytecode,
+        &image.loops,
+        &image.regions,
+        execution,
+        persistent,
+        entry,
+        arguments,
+        fuel,
+        host_mode,
     );
     Tier2ExecutionReport { report, counters }
 }
@@ -230,10 +371,11 @@ pub fn execute_main_program_outcome_with_args(
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare(program, entry)?;
-    let (report, _) = tier1::execute_prepared_tier2(
+    let (report, _) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         Vec::new(),
         fuel,
         host_mode,
@@ -241,6 +383,7 @@ pub fn execute_main_program_outcome_with_args(
         true,
         None,
         BailoutHook::None,
+        RegionBailoutHook::None,
     );
     Ok(report)
 }
@@ -261,10 +404,11 @@ pub fn execute_main_program_outcome_with_sink(
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare(program, entry)?;
-    let (report, _) = tier1::execute_prepared_tier2(
+    let (report, _) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         Vec::new(),
         fuel,
         host_mode,
@@ -272,6 +416,7 @@ pub fn execute_main_program_outcome_with_sink(
         true,
         Some(console_sink),
         BailoutHook::None,
+        RegionBailoutHook::None,
     );
     Ok(report)
 }
@@ -291,10 +436,11 @@ pub fn execute_rooted_main_program_outcome_with_args(
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare_rooted(program, entry, root)?;
-    let (report, _) = tier1::execute_prepared_tier2(
+    let (report, _) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         Vec::new(),
         fuel,
         host_mode,
@@ -302,6 +448,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
         true,
         None,
         BailoutHook::None,
+        RegionBailoutHook::None,
     );
     Ok(report)
 }
@@ -324,10 +471,11 @@ pub fn execute_rooted_main_program_outcome_with_sink(
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
     let image = prepare_rooted(program, entry, root)?;
-    let (report, _) = tier1::execute_prepared_tier2(
+    let (report, _) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         Vec::new(),
         fuel,
         host_mode,
@@ -335,8 +483,66 @@ pub fn execute_rooted_main_program_outcome_with_sink(
         true,
         Some(console_sink),
         BailoutHook::None,
+        RegionBailoutHook::None,
     );
     Ok(report)
+}
+
+/// Prepares and executes `entry` (with optional `root` layer) using the `main`
+/// protocol on tier 2 under `sandbox`, streaming console writes to `console_sink`.
+///
+/// # Errors
+/// Returns [`PrepareError`] if preparation fails.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public sandboxed execution entrypoint"
+)]
+pub fn execute_sandboxed_main_program_outcome_with_sink(
+    heap: &mut Heap,
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: &mut (dyn ConsoleSink + 'static),
+    sandbox: &SandboxConfig,
+) -> Result<ExecutionReport, PrepareError> {
+    if let Err(err) =
+        check_program_capabilities(program, Some(slice::from_ref(entry)), sandbox.capabilities)
+    {
+        let vm_err = match err {
+            SandboxError::CapabilityDenied {
+                capability,
+                binding,
+                ..
+            } => Error::CapabilityDenied {
+                capability,
+                binding,
+            },
+            other => Error::VerificationFailed(other.to_string()),
+        };
+        return Ok(ExecutionReport {
+            outcome: ProgramOutcome::Fault(vm_err),
+            stdout: String::new(),
+            stderr: String::new(),
+        });
+    }
+    let image = match root {
+        Some(root_name) => prepare_rooted(program, entry, root_name)?,
+        None => prepare(program, entry)?,
+    };
+    Ok(tier1::execute_prepared_sandboxed_tier2(
+        heap,
+        &image.bytecode,
+        &image.loops,
+        &image.regions,
+        Vec::new(),
+        host_mode,
+        program_args,
+        true,
+        Some(console_sink),
+        sandbox,
+    ))
 }
 
 /// Prepares `program` for `entry` and runs the `main` protocol under [`HostMode::Deterministic`].
@@ -367,10 +573,11 @@ pub fn execute_prepared_main_with_hook(
     host_mode: HostMode,
     hook: BailoutHook,
 ) -> Tier2ExecutionReport {
-    let (report, counters) = tier1::execute_prepared_tier2(
+    let (report, counters) = tier1::execute_prepared_tier2_with_hooks(
         heap,
         &image.bytecode,
         &image.loops,
+        &image.regions,
         Vec::new(),
         fuel,
         host_mode,
@@ -378,91 +585,9 @@ pub fn execute_prepared_main_with_hook(
         true,
         None,
         hook,
+        RegionBailoutHook::None,
     );
     Tier2ExecutionReport { report, counters }
-}
-
-/// Discovers leaf test metadata from a pre-prepared tier-2 test suite image
-/// without executing any test bodies.
-///
-/// # Errors
-/// Returns [`Error`] on bytecode verification failure, suite init failure,
-/// unsupported test nodes, or fuel exhaustion.
-pub fn discover_prepared_tests(
-    heap: &mut Heap,
-    image: &Prepared,
-    fuel_per_test: u64,
-    skip_groups: &[&str],
-    default_timeout_ms: Option<f64>,
-    host_mode: HostMode,
-) -> Result<Vec<DiscoveredTest>, Error> {
-    tier1::discover_prepared_tests(
-        heap,
-        &image.bytecode,
-        fuel_per_test,
-        skip_groups,
-        default_timeout_ms,
-        host_mode,
-    )
-}
-
-/// Executes a pre-prepared tier-2 test suite image, enforcing [`TestRunOptions`]
-/// before running any test bodies.
-///
-/// # Errors
-/// Returns [`Error`] on bytecode verification failure, suite init failure,
-/// unsupported test nodes, fuel exhaustion, or leaked native host handles.
-pub fn execute_prepared_tests_with_options(
-    heap: &mut Heap,
-    image: &Prepared,
-    seed: i32,
-    fuel_per_test: u64,
-    options: TestRunOptions<'_>,
-    host_mode: HostMode,
-) -> Result<TestRunOutcome, Error> {
-    tier1::execute_prepared_tests_with_options_tier2(
-        heap,
-        &image.bytecode,
-        &image.loops,
-        seed,
-        fuel_per_test,
-        options,
-        host_mode,
-    )
-}
-
-/// Prepares `program` for test suite `entry` (with optional `Host.live` `root`)
-/// and executes all test cases on tier 2 under an explicit [`HostMode`].
-///
-/// # Errors
-/// Returns [`PrepareError`] if preparation fails.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches tier-0 and tier-1 test runner signatures"
-)]
-pub fn execute_tests_program_with_host(
-    heap: &mut Heap,
-    program: &Program,
-    entry: &Name,
-    root: Option<&Name>,
-    seed: i32,
-    fuel_per_test: u64,
-    skip_groups: &[&str],
-    host_mode: HostMode,
-) -> Result<Result<Vec<TestCaseResult>, Error>, PrepareError> {
-    let image = match root {
-        Some(root_name) => prepare_rooted(program, entry, root_name)?,
-        None => prepare(program, entry)?,
-    };
-    Ok(tier1::execute_prepared_tests_tier2(
-        heap,
-        &image.bytecode,
-        &image.loops,
-        seed,
-        fuel_per_test,
-        skip_groups,
-        host_mode,
-    ))
 }
 
 fn success_only(heap: &mut Heap, report: ExecutionReport) -> Result<Executed, Error> {

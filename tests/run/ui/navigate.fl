@@ -49,7 +49,7 @@ submits : Atom.Writable Float
 let submits = Atom.make 0
 
 saved : Action.Action Unit
-let saved = Action.exhaust (fun _ -> task { Atom.update submits (fun n -> n + 1) })
+let saved = Action.exhaust (fun _ -> task { Atom.update submits (+ 1) })
 
 typed : Action.Action Ui.InputSnapshot
 let typed = Action.latest (fun _ -> task { () })

@@ -7,4 +7,4 @@ let main () =
   Platform.stdout_line (show (List.sort numbers))
   Platform.stdout_line (show (numbers ++ [13]))
   Platform.stdout_line (show (List.zip numbers ["a", "b", "c"]))
-  Platform.stdout_line (show (List.fold_left (fun total n -> total + n) 0 numbers))
+  Platform.stdout_line (show (List.fold_left (+) 0 numbers))

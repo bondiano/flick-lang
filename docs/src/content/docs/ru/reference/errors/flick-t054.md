@@ -1,13 +1,13 @@
 ---
 title: "FLICK-T054"
-source_hash: "5a378413a730f317"
+source_hash: "7e6b3a9c8e0f30c7"
 ---
 
 Функция, написанная внутри другой функции и не использующая локальные переменные внешней функции, не обязательно должна находиться внутри неё: как функция верхнего уровня она создаётся один раз, может иметь сигнатуру и тест, а внешняя функция остаётся короткой.
 
 ```flick
 double : Float -> Float
-let double x = x * 2
+let double = (* 2)
 
 total : List Float -> Float
 let total xs = List.sum (List.map double xs)

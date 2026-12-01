@@ -31,7 +31,7 @@ let valid checked =
 unique : List String ->{; Conflict} Unit
 let unique taken =
   if not (List.is_empty taken) then
-    Fail.fail (Conflict (List.map (fun field -> (field, ["has already been taken"])) taken))
+    Fail.fail (Conflict (List.map (_, ["has already been taken"]) taken))
 
 /// The stored form of a password, PBKDF2 with a salt of its own.
 hash : String ->{Async, Crypto.Crypto} String

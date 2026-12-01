@@ -1,5 +1,7 @@
 //! Tier-2 Cranelift integer loop dispatch, runtime guards, and clean tier-1 bailout.
 
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use std::collections::BTreeSet;
 #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
 use std::marker::PhantomData;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -10,7 +12,8 @@ use crate::stdlib::ConsoleSink;
 use crate::tier0::{CellHandle, ObjectId, VarHandle};
 use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome, Value};
 use crate::tier2::native::CompiledLoopTable;
-use crate::tier2::{BailoutHook, ExecutionCounters};
+use crate::tier2::region::CompiledRegionModule;
+use crate::tier2::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use crate::tier2::{
     BailoutKind, MAX_INPUTS,
@@ -28,25 +31,45 @@ pub(super) struct Tier2Runtime<'p> {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     pub(super) loops: &'p CompiledLoopTable,
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) regions: &'p CompiledRegionModule,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     pub(super) hook: BailoutHook,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) region_hook: RegionBailoutHook,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) trapped_regions: BTreeSet<usize>,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) arena_limited_regions: BTreeSet<usize>,
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    pub(super) heavy_boundary_regions: BTreeSet<usize>,
     #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-    _marker: PhantomData<&'p CompiledLoopTable>,
+    _marker: PhantomData<(&'p CompiledLoopTable, &'p CompiledRegionModule)>,
     pub(super) counters: ExecutionCounters,
 }
 
 impl<'p> Tier2Runtime<'p> {
-    pub(super) fn new(loops: &'p CompiledLoopTable, hook: BailoutHook) -> Self {
+    pub(super) fn new(
+        loops: &'p CompiledLoopTable,
+        regions: &'p CompiledRegionModule,
+        hook: BailoutHook,
+        region_hook: RegionBailoutHook,
+    ) -> Self {
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         {
             Self {
                 loops,
+                regions,
                 hook,
+                region_hook,
+                trapped_regions: BTreeSet::new(),
+                arena_limited_regions: BTreeSet::new(),
+                heavy_boundary_regions: BTreeSet::new(),
                 counters: ExecutionCounters::default(),
             }
         }
         #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
         {
-            let _ = (loops, hook);
+            let _ = (loops, regions, hook, region_hook);
             Self {
                 _marker: PhantomData,
                 counters: ExecutionCounters::default(),
@@ -56,10 +79,11 @@ impl<'p> Tier2Runtime<'p> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_prepared_tier2(
+pub(crate) fn execute_prepared_tier2_with_hooks(
     heap: &mut Heap,
     image: &Prepared,
     loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
     arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
@@ -67,11 +91,12 @@ pub(crate) fn execute_prepared_tier2(
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     hook: BailoutHook,
+    region_hook: RegionBailoutHook,
 ) -> (ExecutionReport, ExecutionCounters) {
     execute_prepared_with_runtime(
         heap,
         image,
-        Some(Tier2Runtime::new(loops, hook)),
+        Some(Tier2Runtime::new(loops, regions, hook, region_hook)),
         arguments,
         fuel,
         host_mode,
@@ -185,9 +210,10 @@ impl Machine<'_, '_> {
             return Ok(false);
         }
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        let has_wall_deadline = self.test_wall_deadline.is_some();
+        let has_wall_deadline =
+            self.test_wall_deadline.is_some() || self.sandbox.wall_deadline.is_some();
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-        let has_wall_deadline = false;
+        let has_wall_deadline = self.sandbox.wall_deadline.is_some();
         if !self.run_queue.is_empty()
             || (!self.test_clock_mode && !self.timers.is_empty())
             || self.interrupt_requested.is_some()

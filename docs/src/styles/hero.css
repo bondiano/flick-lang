@@ -1,0 +1,116 @@
+.hero {
+  display: grid;
+  padding: clamp(2.25rem, 4vw, 4.25rem) var(--home-gutter) 0;
+}
+.hero-copy { display: grid; align-content: center; gap: clamp(0.9rem, 1.8vw, 1.5rem); min-width: 0; }
+.hero-copy h1 { margin: 0; font-size: clamp(2.1rem, 10.2vw, 5rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; }
+.hero-support { max-width: 36rem; font-size: clamp(1.05rem, 1.5vw, 1.25rem); line-height: 1.5; }
+.hero-limit { font-size: 0.92rem; }
+.hero-limit a { color: var(--sl-color-gray-3); text-decoration: none; }
+.hero-limit a:hover { color: var(--sl-color-accent-high); text-decoration: underline; }
+.hero-limit svg { display: inline-block; margin-left: 0.3rem; vertical-align: -0.15em; }
+
+/* The primary action uses the same palette as the signature sign. */
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.action { display: inline-flex; align-items: center; gap: 0.6rem; min-height: 52px; padding: 0.55rem 1.35rem 0.35rem; border-radius: var(--flick-radius-action); font-size: 1.15rem; font-weight: 600; line-height: 1.1; text-decoration: none; color: var(--sl-color-white); box-shadow: inset 0 0 0 3px var(--sl-color-white); }
+.action:hover { color: var(--sl-color-accent-high); box-shadow: inset 0 0 0 3px var(--sl-color-accent); }
+.action-primary, .action-primary:hover { background: var(--flick-sign); color: var(--flick-sign-ink); box-shadow: none; }
+.action-primary:hover { background: var(--sl-color-accent); color: var(--flick-sign-ink); }
+.action svg { flex-shrink: 0; margin-top: -0.2rem; }
+
+/* The proof combines the live signature and controls with the route they describe. */
+.hero-demo {
+  min-width: 0;
+  margin-top: clamp(1.5rem, 4vw, 3rem);
+  border-radius: var(--flick-radius-panel);
+  background: var(--flick-panel);
+  box-shadow: inset 0 0 0 1px var(--sl-color-hairline);
+}
+.hero-proof { display: grid; gap: 0.75rem; padding: clamp(0.75rem, 1.6vw, 1.45rem); padding-bottom: 0.25rem; }
+.hero-stem { display: none; }
+.hero-sign {
+  padding: 0.8rem 1rem 0.65rem;
+  border-radius: var(--flick-radius-panel);
+  background: var(--flick-sign);
+  color: var(--flick-sign-ink);
+  font: 500 clamp(0.72rem, 1.08vw, 1rem) / 1.6 var(--sl-font-mono);
+  font-variant-ligatures: none;
+}
+.sign-head, .sign-row { display: inline-block; }
+.sign-head { white-space: pre; }
+.sign-name { font-weight: 800; }
+.sign-punct { color: var(--flick-sign-muted); }
+.sign-users { color: var(--flick-sign-cobalt); font-weight: 700; }
+.sign-log { color: var(--flick-sign-green); font-weight: 700; }
+.sign-fails { color: var(--flick-sign-coral); font-weight: 700; }
+.sign-returns { color: var(--flick-sign-violet); font-weight: 700; }
+.hero-press button { min-height: 44px; padding: 0.65rem 1rem 0.5rem; border: 0; border-radius: var(--flick-radius-action); background: var(--flick-line-amber); color: #0e1116; font-size: 1rem; font-weight: 700; line-height: 1.1; cursor: pointer; }
+.hero-press button:hover:not(:disabled) { background: var(--flick-amber-hover); }
+.hero-press button:disabled { cursor: progress; }
+.hero-status { align-self: center; font-size: 0.9rem; line-height: 1.4; color: var(--sl-color-gray-2); }
+.status-text.is-error { color: var(--sl-color-white); }
+.status-message { font-family: var(--sl-font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
+.status-inline-code { padding: 0.06em 0.28em; background: var(--sl-color-bg-inline-code); color: var(--sl-color-white); }
+.status-code { display: inline-block; padding: 0.1rem 0.4rem 0; background: var(--flick-line-coral-ink); color: #fff; font-family: var(--sl-font-mono); font-size: 0.86em; font-weight: 700; }
+:root[data-theme='dark'] .status-code { color: #0e1116; }
+
+.hero-map { margin-left: var(--home-rail-x); }
+.hero-map svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hero-map .map-wide { display: none; }
+.hero-map .map-lines path { stroke-width: var(--home-rail-width); stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.hero-terminal, .hero-interchange {
+  fill: var(--flick-panel);
+  stroke-width: 4px;
+  vector-effect: non-scaling-stroke;
+}
+.hero-interchange { stroke: var(--sl-color-white); }
+.hero-station-centre { fill: var(--sl-color-white); }
+.hero-map .line-log { transition: stroke 180ms ease-out; }
+.map-corridor .map-labels { font-size: 16px; }
+.map-corridor .map-note { font-size: 12.5px; }
+.map-stop { opacity: 0; }
+.map-stop circle { fill: var(--flick-line-coral-ink); }
+.map-stop path { fill: none; stroke: var(--sl-color-text-invert); stroke-width: 3.5; stroke-linecap: round; }
+.hero-map[data-broken] .line-log-trunk { stroke: var(--sl-color-gray-5); stroke-dasharray: 3 19; }
+.hero-map[data-broken] .line-log-cap { stroke: var(--sl-color-gray-5); }
+.hero-map[data-broken] .map-stop { opacity: 1; animation: stop-land 180ms cubic-bezier(0.16, 1, 0.3, 1); transform-box: fill-box; transform-origin: center; }
+@keyframes stop-land { from { transform: scale(0.2); } to { transform: scale(1); } }
+
+.hero-bridge { position: relative; height: 1.5rem; }
+.hero-bridge::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(var(--home-rail-x) - var(--home-rail-width) / 2);
+  width: var(--home-rail-width);
+  background: var(--flick-line-violet);
+}
+.hero-bridge svg { display: none; }
+
+@media (max-width: 39.99rem) {
+  .action { min-height: 44px; padding-inline: 1rem; }
+}
+@media (min-width: 40rem) {
+  .hero-map .map-wide { display: block; }
+  .hero-map .map-corridor { display: none; }
+  .hero-proof { grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 0.75rem 1rem; }
+  .hero-sign { grid-column: 1 / -1; }
+  .hero-copy h1 { font-size: clamp(3.2rem, 8.5vw, 5rem); }
+}
+@media (min-width: 60rem) {
+  .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .hero-copy { align-self: center; padding-right: clamp(1.75rem, 3.5vw, 4.25rem); }
+  .hero-copy h1 { font-size: clamp(2.8rem, 4.85vw, 5.3rem); }
+  .hero-demo { margin-top: 0; }
+  .hero-bridge { grid-column: 1 / -1; height: clamp(2.5rem, 4vw, 3.75rem); }
+  .hero-bridge::before { display: none; }
+  .hero-bridge svg { display: block; position: absolute; left: var(--home-rail-x); width: 50%; height: 100%; overflow: visible; }
+  .hero-bridge path { fill: none; stroke: var(--flick-line-violet); stroke-width: var(--home-rail-width); stroke-linecap: round; vector-effect: non-scaling-stroke; }
+}
+@media (min-width: 75rem) {
+  .hero { padding-inline: round(5%, 1px); }
+  .home-header .site-header { max-width: 1760px; margin-inline: auto; padding-inline: calc(min(100vw, 1760px) / 20); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line-log { transition: none; }
+  .hero-map[data-broken] .map-stop { animation: none; }
+}

@@ -283,7 +283,8 @@ impl Checker<'_> {
         let (start, end) = result_key(&operators);
         let at = Span::new(self.file, start, end);
         let param = param_key(&operators);
-        let mut body = |c: &mut Self, x: Option<&Type>, rest: Option<Type>| {
+        let mut body = |c: &mut Self, stages: &super::infer::Stages, rest: Option<Type>| {
+            let x = stages.first().map(|(ty, _)| ty);
             let x = x.cloned().unwrap_or(Type::Error);
             c.note_value(param, &x);
             let value = c.composed(&chain, &order, x);

@@ -3,10 +3,10 @@
 module Language.NumericBoundaries exposing (tests)
 
 power : Int -> Int -> Int
-let power a b = a ** b
+let power = (**)
 
 big_power : BigInt -> BigInt -> BigInt
-let big_power a b = a ** b
+let big_power = (**)
 
 tests : List Test.Test
 let tests = [

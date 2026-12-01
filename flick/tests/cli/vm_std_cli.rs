@@ -405,16 +405,16 @@ let tests = [
       }
       let drawn = Arbitrary.sample opts digits
       Test.expect (List.length drawn) |> Test.to.equal 10
-      Test.expect (List.all (fun n -> n >= 0 && n <= 9) drawn) |> Test.to.be_true
+      Test.expect (List.all (_1 >= 0 && _1 <= 9) drawn) |> Test.to.be_true
     }),
     Test.effect_test "failing Arbitrary.check shrinks scalar deterministically" (task {
-      let result = Arbitrary.check checking (fun n -> n < 5) digits
+      let result = Arbitrary.check checking (< 5) digits
       let msg = Option.with_default "expected failure" (Arbitrary.format_check_failure result)
       Test.check (Test.Failed msg)
     }),
     Test.effect_test "failing Arbitrary.check shrinks structured record deterministically" (task {
       let result =
-        Arbitrary.check checking (fun p -> p.x < 5) (Arbitrary.from_schema Point.schema)
+        Arbitrary.check checking (_.x < 5) (Arbitrary.from_schema Point.schema)
       let msg = Option.with_default "expected failure" (Arbitrary.format_check_failure result)
       Test.check (Test.Failed msg)
     }),

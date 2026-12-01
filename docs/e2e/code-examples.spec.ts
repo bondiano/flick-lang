@@ -6,7 +6,7 @@ test("documentation examples switch between Flick, JS, and Go, copy active code,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/flick-lang/start/why/");
+  await page.goto("/start/why/");
 
   const example = page
     .locator(".flick-code-example")
@@ -55,7 +55,7 @@ test("documentation examples switch between Flick, JS, and Go, copy active code,
   expect(copiedGo).toContain("package main");
   expect(copiedGo).not.toContain("//line ");
 
-  // Open in Playground opens /flick-lang/play/#code=... in a new tab and loads cleanly.
+  // Open in Playground opens /play/#code=... in a new tab and loads cleanly.
   const playgroundButton = example.getByRole("button", { name: "Open in Playground" });
   await expect(playgroundButton).toBeVisible();
   const [playPage] = await Promise.all([
@@ -63,7 +63,7 @@ test("documentation examples switch between Flick, JS, and Go, copy active code,
     playgroundButton.click(),
   ]);
   await playPage.waitForLoadState("domcontentloaded");
-  expect(playPage.url()).toContain("/flick-lang/play/#code=");
+  expect(playPage.url()).toContain("/play/#code=");
   await expect(playPage.locator(".cm-content")).toContainText("module Main", { timeout: 60_000 });
   await playPage.close();
 });
@@ -73,7 +73,7 @@ test("Russian docs localize example controls and narrow viewports do not overflo
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/flick-lang/ru/start/why/");
+  await page.goto("/ru/start/why/");
 
   const example = page.locator(".flick-code-example").first();
   await example.scrollIntoViewIfNeeded();
@@ -88,12 +88,12 @@ test("Russian docs localize example controls and narrow viewports do not overflo
     playButton.click(),
   ]);
   await playPage.waitForLoadState("domcontentloaded");
-  expect(playPage.url()).toContain("/flick-lang/ru/play/#code=");
+  expect(playPage.url()).toContain("/ru/play/#code=");
   await playPage.close();
 });
 
 test("non-compilable API signatures keep plain copy controls without broken tabs", async ({ page }) => {
-  await page.goto("/flick-lang/api/list/");
+  await page.goto("/api/list/");
   const plainCode = page.locator(".expressive-code:not(.flick-code-example .expressive-code)").first();
   await expect(plainCode).toBeVisible();
   await expect(plainCode.locator(".flick-code-copy button")).toBeVisible();

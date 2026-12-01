@@ -17,7 +17,7 @@ record : String -> Float -> StateT (List String) Identity Float
 let record label n = StateT (fun seen -> pure (n, seen ++ [label]))
 
 logged : String -> Float -> WriterT (List String) (StateT (List String) Identity) Float
-let logged label n = WriterT (map (fun value -> (value, [label])) (record label n))
+let logged label n = WriterT (map (_, [label]) (record label n))
 
 run_recorded_writer :
   WriterT (List String) (StateT (List String) Identity) a -> ((a, List String), List String)
@@ -31,8 +31,8 @@ suite "WriterT and ExceptT ordering and failure" {
   test "WriterT combines left output before right output in map2 and bind" {
     let left = make_writer (4, ["a"])
     let right = make_writer (7, ["b"])
-    expect (run_writer (map2 (fun a b -> a - b) left right)) |> to.equal (0 - 3, ["a", "b"])
-    expect (run_writer (flat_map (fun a -> map (fun b -> a + b) right) left))
+    expect (run_writer (map2 (-) left right)) |> to.equal (0 - 3, ["a", "b"])
+    expect (run_writer (flat_map (fun a -> map (a +) right) left))
     |> to.equal (11, ["a", "b"])
     expect (run_writer (map (fun n -> n) left)) |> to.equal (4, ["a"])
   }
@@ -40,7 +40,7 @@ suite "WriterT and ExceptT ordering and failure" {
   test "WriterT map, map2 and bind execute each base action once without duplicating logs" {
     action : WriterT (List String) (StateT (List String) Identity) Float
     let action = do {
-      a <- map (fun n -> n + 1) (logged "a" 1) and b <- logged "b" 2
+      a <- map (+ 1) (logged "a" 1) and b <- logged "b" 2
       c <- logged "c" 3
       pure (a + b + c)
     }
@@ -54,9 +54,9 @@ suite "WriterT and ExceptT ordering and failure" {
     failed : WriterT (List String) (Result String) Float
     let failed = lift (Err "offline")
     expect (WriterT.run failed) |> to.equal (Err "offline")
-    expect (WriterT.run (map (fun n -> n + 1) failed)) |> to.equal (Err "offline")
+    expect (WriterT.run (map (+ 1) failed)) |> to.equal (Err "offline")
     expect (WriterT.run (flat_map (fun n -> pure (n + 1)) failed)) |> to.equal (Err "offline")
-    expect (WriterT.run (map2 (fun a b -> a + b) failed (pure 1))) |> to.equal (Err "offline")
+    expect (WriterT.run (map2 (+) failed (pure 1))) |> to.equal (Err "offline")
   }
 
   test "ExceptT map2 skips the right action and bind skips its continuation on a left Err" {
@@ -69,11 +69,11 @@ suite "WriterT and ExceptT ordering and failure" {
     }
     right : ExceptT String (StateT (List String) Identity) Float
     let right = lift (record "right" 8)
-    expect (run_recorded_except (map2 (fun a b -> a + b) prefix right))
+    expect (run_recorded_except (map2 (+) prefix right))
     |> to.equal (Err "domain", ["left"])
     expect (run_recorded_except (flat_map (fun n -> lift (record "continuation" n)) prefix))
     |> to.equal (Err "domain", ["left"])
-    expect (run_recorded_except (map2 (fun a b -> a + b) right prefix))
+    expect (run_recorded_except (map2 (+) right prefix))
     |> to.equal (Err "domain", ["right", "left"])
   }
 
@@ -82,11 +82,10 @@ suite "WriterT and ExceptT ordering and failure" {
     let left = lift (record "left" 4)
     right : ExceptT String (StateT (List String) Identity) Float
     let right = lift (record "right" 7)
-    expect (run_recorded_except (map2 (fun a b -> a - b) left right))
+    expect (run_recorded_except (map2 (-) left right))
     |> to.equal (Ok (0 - 3), ["left", "right"])
     expect
-      (run_recorded_except
-        (flat_map (fun n -> map (fun m -> n + m) (lift (record "continuation" 7))) left))
+      (run_recorded_except (flat_map (fun n -> map (n +) (lift (record "continuation" 7))) left))
     |> to.equal (Ok 11, ["left", "continuation"])
   }
 
@@ -97,10 +96,10 @@ suite "WriterT and ExceptT ordering and failure" {
     let domain = ExceptT.from_result (Err "domain")
     expect (ExceptT.run offline) |> to.equal (Err "offline")
     expect (ExceptT.run domain) |> to.equal (Ok (Err "domain"))
-    expect (ExceptT.run (map (fun n -> n + 1) offline)) |> to.equal (Err "offline")
+    expect (ExceptT.run (map (+ 1) offline)) |> to.equal (Err "offline")
     expect (ExceptT.run (flat_map (fun n -> pure (n + 1)) offline)) |> to.equal (Err "offline")
-    expect (ExceptT.run (map2 (fun a b -> a + b) offline (pure 1))) |> to.equal (Err "offline")
-    expect (ExceptT.run (map2 (fun a b -> a + b) (pure 1) offline)) |> to.equal (Err "offline")
+    expect (ExceptT.run (map2 (+) offline (pure 1))) |> to.equal (Err "offline")
+    expect (ExceptT.run (map2 (+) (pure 1) offline)) |> to.equal (Err "offline")
     expect (ExceptT.run (flat_map (fun n -> pure (n + 1)) domain)) |> to.equal (Ok (Err "domain"))
   }
 }

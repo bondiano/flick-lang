@@ -56,7 +56,7 @@ let generic_summary xs = (
   size xs,
   is_empty xs,
   first xs,
-  Seq.fold (fun acc n -> acc + n) 0 (to_seq xs),
+  Seq.fold (+) 0 (to_seq xs),
 )
 
 generic_lookup_report : Keyed c String Int => List String -> c -> (Int, List (String, Int), Int)

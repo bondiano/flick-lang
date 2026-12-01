@@ -197,7 +197,7 @@ fn restart_on_vm_restores_decls_and_plain_data_without_rerunning_effects_and_mar
         }
     );
     assert_eq!(
-        eval_plain(&mut host, "let double x = x * 2"),
+        eval_plain(&mut host, "let double = (* 2)"),
         EngineResponse::Output {
             stdout: String::new(),
             result: None,
@@ -358,7 +358,7 @@ fn switch_vm_to_literal_live_and_back_preserves_decls_plain_data_and_types_with_
     let mut host = SwitchingReplEngine::new_vm(PrintOptions::plain(), resolver);
 
     assert!(matches!(
-        eval_plain(&mut host, "let inc x = x + 1"),
+        eval_plain(&mut host, "let inc = (+ 1)"),
         EngineResponse::Output { .. }
     ));
     assert_eq!(

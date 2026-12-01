@@ -84,7 +84,7 @@ fn repl_multi_phrase_error_shows_call_and_earlier_definition_label() {
     let script = "\
 let a = 1
 let b = 2
-let f x = x + 1
+let f = (+ 1)
 f \"hello\"
 :quit
 ";
@@ -94,7 +94,7 @@ f \"hello\"
     assert!(err.contains("<repl:4>"), "missing <repl:4>:\n{err}");
     assert!(err.contains("<repl:3>"), "missing <repl:3>:\n{err}");
     assert!(err.contains("f \"hello\""), "missing call:\n{err}");
-    assert!(err.contains("let f x = x + 1"), "missing def:\n{err}");
+    assert!(err.contains("let f = (+ 1)"), "missing def:\n{err}");
     assert!(
         !err.contains("Repl.P3") && !err.contains("Repl/P3") && !err.contains("Repl/P4"),
         "generated module leaked:\n{err}"
@@ -108,8 +108,8 @@ f \"hello\"
 #[test]
 fn repl_typed_hole_reports_type_fits_and_never_evaluates() {
     let script = "\
-let double x = x * 2
-let greet s = \"hi \" ++ s
+let double = (* 2)
+let greet = (\"hi \" ++)
 List.map _ [1, 2]
 fun (local_inc : Int -> Int) -> List.map _ [1, 2]
 :quit

@@ -1,0 +1,2 @@
+(3 + 4) * 5 - 2 = 33
+20 / (5 - 5) -> error: division by zero

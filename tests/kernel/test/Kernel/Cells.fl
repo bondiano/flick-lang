@@ -23,7 +23,7 @@ let tests = [
     "modify returns the result and stores the new value"
     (task {
       let cell = Ref.make 10
-      let old = Ref.modify cell (fun n -> (n, n * 2))
+      let old = Ref.modify cell (_1, _1 * 2)
       let now = Ref.get cell
       Test.check (Test.is_true "modify" (old == 10 && now == 20))
     }),

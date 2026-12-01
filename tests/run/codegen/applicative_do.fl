@@ -25,7 +25,7 @@ let both a b = do {
 // a group followed by more statements is `flat_map` over its tuple
 chained : Option Float -> Option Float -> Option Float
 let chained a b = do {
-  (x, w) <- Option.map (fun v -> (v, v * 10)) a and y <- b
+  (x, w) <- Option.map (_1, _1 * 10) a and y <- b
   if x < y
   z <- Some (x + y + w)
   Some z

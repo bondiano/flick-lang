@@ -162,7 +162,7 @@ let cont_exact =
   )
 
 functor_exact : Wrap Int -> Wrap Int
-let functor_exact w = my_map (fun n -> n + 1) w
+let functor_exact w = my_map (+ 1) w
 
 check_marker : Marker a => a -> Int
 let check_marker _ = 1

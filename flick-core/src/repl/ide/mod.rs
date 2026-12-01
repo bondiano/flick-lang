@@ -38,7 +38,8 @@ pub const REPL_TOKEN_TYPES: [&str; 12] = [
 ];
 
 pub(super) const EXPR_COMMANDS: &[&str] = &[
-    ":t", ":type", ":handle", ":provide", ":bg", ":redef", ":time", ":alloc", ":profile",
+    ":t", ":type", ":handle", ":provide", ":bg", ":redef", ":time", ":alloc", ":profile", ":tui",
+    ":debug",
 ];
 pub(super) const TYPE_COMMANDS: &[&str] = &[":k", ":kind"];
 pub(super) const SYMBOL_COMMANDS: &[&str] = &[":i", ":info", ":doc"];
@@ -260,6 +261,7 @@ impl Session {
                     | Decl::Service
                     | Decl::Kind
                     | Decl::KindMember
+                    | Decl::TypeLet
                     | Decl::ModuleType => "type",
                 },
             });

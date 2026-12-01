@@ -18,10 +18,7 @@ let main () =
       0
       (List.range 0 size)
   let updated =
-    List.fold_left
-      (fun m i -> HashMap.modify (key i) (fun v -> v * 2) m)
-      filled
-      (List.range 0 (size / 2))
+    List.fold_left (fun m i -> HashMap.modify (key i) (* 2) m) filled (List.range 0 (size / 2))
   let removed =
     List.fold_left (fun m i -> HashMap.remove (key (i * 2)) m) updated (List.range 0 size)
   let total = HashMap.reduce 0 (fun acc v _ -> acc + v) removed

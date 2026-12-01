@@ -17,7 +17,7 @@ let report name state =
 
 logging : Ref (List String) -> Layer none none {Log.Log}
 let logging messages =
-  Layer.succeed Log.Log { write = fun _ message -> Ref.update messages (fun xs -> xs ++ [message]) }
+  Layer.succeed Log.Log { write = fun _ message -> Ref.update messages (++ [message]) }
 
 success : Unit ->{Host.Console} Unit
 let success () =

@@ -7,8 +7,13 @@ reference-counted tier-0 executor (`tier0`) specified in
 
 ## Layout
 
-- `src/lib.rs` — crate entry exporting `pub mod stdlib`, `pub mod tier0`,
-  `pub mod tier1`, and `pub mod tier2`.
+- `src/lib.rs` — crate entry exporting `pub mod image`, `pub mod quickbin`,
+  `pub mod record_shapes`, `pub mod runner`, `pub mod sandbox`,
+  `pub mod session`, `pub mod stdlib`, `pub mod tier0`, `pub mod tier1`, and
+  `pub mod tier2`.
+- `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
+  `src/runner.rs` — standalone `flick-vm` runtime executable, `FLKQ` Quickbin
+  trailer pack/unpack, compile-time revision stamp, and standalone image runner.
 - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
@@ -25,20 +30,24 @@ reference-counted tier-0 executor (`tier0`) specified in
   `machine_cli.rs`, `machine_dict.rs`, `machine_call.rs`, `machine_recovery.rs`,
   `machine_tier2.rs`, etc.), and bytecode test runner (`test_runner.rs`,
   `test_runner/`) running over `tier0::Heap` and `crate::stdlib`.
-- `src/tier2/` — Cranelift-compiled integer loop executor (`mod.rs`, `plan.rs`,
-  `period.rs`, `ref_globals.rs`, `wasm.rs`, `native.rs`, `hooks.rs`) gated
-  behind the `native-regions` feature (disabled on `wasm32`), emitting
-  `wasmparser`-validated core Wasm with period unrolling (`2..=8`),
-  deterministic counters, and clean tier-1 bailout replay.
+- `src/tier2/` — Cranelift-compiled integer loop and pure region executor
+  (`mod.rs`, `plan.rs`, `period.rs`, `ref_globals.rs`, `wasm.rs`, `native.rs`,
+  `hooks.rs`, `region/`) gated behind the `native-regions` feature (disabled on
+  `wasm32`), emitting `wasmparser`-validated core Wasm importing only from
+  `"flick_vm"`, with period unrolling (`2..=8`), curried closure devirtualization,
+  1-word nominal wrappers, a 64 MiB linear-memory arena with loop watermark
+  compaction, serialized concurrent region entry execution, live
+  `NativeRegionCache` (`RegionInvalidator`), and clean tier-1 bailout replay.
 - `tests/kernel_primitives.rs` — direct primitive-kernel boundary tests against
   `flick_vm::stdlib` and its accounting/host hooks.
 - `tests/tier1_numeric.rs` — numeric-policy boundary tests, unsupported-operation
   `PrepareError` span tests, intra-block fusion, tail-call frame reuse, and
   zero-leak checks for `tier1`.
-- `tests/tier2_loops.rs`, `tests/tier2_loops_support/` — differential tests
-  against `tier0`, period unrolling, cell identity/aliasing, forced and natural
-  bailout hooks, shared fixtures/synthetic IR builders, and 1,000,000-iteration
-  numeric workload tests for `tier2`.
+- `tests/tier2_loops.rs`, `tests/tier2_loops_support/`, `tests/tier2_regions.rs`,
+  `tests/tier2_regions_support/` — differential tests against `tier0`, period
+  unrolling, curried MTL regions, closed-record slot loads, cell identity,
+  64 MiB arena compaction and limit bailouts, forced/natural bailout hooks,
+  standalone Wasm validation, and `examples/mtl` parity tests for `tier2`.
 
 ## Rules
 

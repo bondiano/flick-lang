@@ -17,17 +17,16 @@ let corner =
       | Some p -> Ok p
       | None -> Err "no corner"
     )
-    (fun p s -> if p.x < 0 then Err "left of the origin" else Ok { name = s.name; corner = Some p })
+    (if _1.x < 0 then Err "left of the origin" else Ok { name = _2.name; corner = Some _1 })
 
 x_of : Optic.Lens Point Float
-let x_of = Optic.make_lens (fun p -> p.x) (fun x p -> { x = x; y = p.y })
+let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
 
 positive : Optic.Prism Float Float
-let positive = Optic.make_prism (fun n -> if n > 0 then Ok n else Err "not positive") (fun n -> n)
+let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") (fun n -> n)
 
 halves : Optic.Prism Float Float
-let halves =
-  Optic.make_prism (fun n -> if n % 2 == 0 then Ok (n / 2) else Err "odd") (fun n -> n * 2)
+let halves = Optic.make_prism (fun n -> if n % 2 == 0 then Ok (n / 2) else Err "odd") (* 2)
 
 corner_x : Optic.Optional Shape Float
 let corner_x = corner |> Optic.compose (Optic.lens_optional x_of)
@@ -64,8 +63,7 @@ let reads () =
   line "compose_prism set" (show (Optic.set half_of_positive 5))
   line
     "check"
-    (show
-      (Optic.get_result (Optic.prism_optional (Optic.from_check (fun n -> n < 10) "too big")) 30))
+    (show (Optic.get_result (Optic.prism_optional (Optic.from_check (< 10) "too big")) 30))
 
 writes : Unit ->{Host.Console} Unit
 let writes () =
@@ -74,9 +72,9 @@ let writes () =
   line "replace_result" (each (Optic.replace_result corner_x 7))
   line "replace_result refused" (each (Optic.replace_result corner_x (-7)))
   line "replace through a prism" (each (Optic.replace positive_x 9))
-  line "modify" (each (Optic.modify corner_x (fun x -> x * 10)))
-  line "modify through a prism" (each (Optic.modify positive_x (fun x -> x + 1)))
-  line "modify refused" (each (Optic.modify corner_x (fun x -> 0 - x - 10)))
+  line "modify" (each (Optic.modify corner_x (* 10)))
+  line "modify through a prism" (each (Optic.modify positive_x (+ 1)))
+  line "modify refused" (each (Optic.modify corner_x (0 - _ - 10)))
 
 parts : Optic.Traversal Shape Float
 let parts =
@@ -96,8 +94,8 @@ let parts =
 lists : Unit ->{Host.Console} Unit
 let lists () =
   line "get_all" (each (Optic.get_all parts))
-  line "modify_all" (each (Optic.modify_all parts (fun n -> n + 1)))
-  let doubled = Optic.make_iso (fun n -> n * 2) (fun n -> n / 2)
+  line "modify_all" (each (Optic.modify_all parts (+ 1)))
+  let doubled = Optic.make_iso (* 2) (/ 2)
   line
     "iso"
     (show (

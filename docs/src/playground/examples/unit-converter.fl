@@ -1,0 +1,58 @@
+// A reactive temperature converter in Flick's `ui` DSL: adjust Celsius with presets
+// or step buttons and watch Fahrenheit and Kelvin update immediately.
+module Main exposing (main)
+
+celsius : Atom.Writable Int
+let celsius = Atom.make 20
+
+preset : Int -> Int -> String -> Ui
+let preset current value label = ui {
+  button
+    {
+      disabled = current == value
+      on_click = Ui.Event.exhaust (fun _ -> task { Atom.set celsius value })
+    }
+    text label
+}
+
+component converter () = ui {
+  let c = Atom.value celsius
+  let f = c * 9 / 5 + 32
+  let k = c + 273
+  div { class_name = "converter" }
+    paragraph (text "\{show c} °C  =  \{show f} °F  =  \{show k} K")
+    div { class_name = "controls" }
+      button {
+        disabled = false
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (_ - 5) })
+      }
+        text "-5 °C"
+      button {
+        disabled = false
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (_ - 1) })
+      }
+        text "-1 °C"
+      button {
+        disabled = false
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (+ 1) })
+      }
+        text "+1 °C"
+      button {
+        disabled = false
+        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update celsius (+ 5) })
+      }
+        text "+5 °C"
+    div { class_name = "presets" }
+      preset c 0 "Freezing (0 °C)"
+      preset c 20 "Room (20 °C)"
+      preset c 37 "Body (37 °C)"
+      preset c 100 "Boiling (100 °C)"
+}
+
+main : Unit ->{Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
+let main () =
+  match Ui.Dom.container "app" with
+  | None -> App.fail "the page has no #app"
+  | Some root -> provide Atom.layer {
+    ignore (Ui.Dom.mount root (fun _ -> ()) (Ui.render converter ()))
+  }
