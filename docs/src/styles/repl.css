@@ -64,6 +64,24 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 .fr-toolbar-actions { flex-wrap: wrap; }
 .fr-backends { margin-inline-start: auto; }
 
+.fr-storage-notice {
+  flex-shrink: 0;
+  padding: 0.35rem var(--flick-gutter);
+  border-bottom: 1px solid var(--sl-color-orange);
+  background: color-mix(in srgb, var(--sl-color-orange-low) 35%, var(--fr-surface));
+  color: var(--sl-color-orange-high);
+  font-family: var(--sl-font-mono);
+  font-size: 0.8rem;
+}
+
+.fr-pending-let-bang {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
 .fr-peer-panel {
   flex: 0 1 auto;
   max-height: 45dvh;

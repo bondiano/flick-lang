@@ -2,23 +2,38 @@
 // and one persistent `ReplVmSession` (`flick-vm-wasm`) with `#992` browser
 // sandbox defaults and cooperative interruptible stepping.
 
-import initCompiler, { ReplSession, format_repl_value } from "../playground/wasm/flick_wasm.js";
-import initVm, { ReplVmSession, disassemble_bytecode } from "../playground/wasm/flick_vm_wasm.js";
+import initCompiler, {
+  ReplSession,
+  compiler_version,
+  format_repl_value,
+} from "../playground/wasm/flick_wasm.js";
+import initVm, {
+  ReplVmSession,
+  disassemble_bytecode,
+  image_compiler_hash,
+  image_memory_ir_hash,
+} from "../playground/wasm/flick_vm_wasm.js";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
   CompiledPhrasePayload,
   DisasmView,
   DocLink,
+  EnterLostLetBangResult,
   HandlerStylePayload,
   JsChunkPayload,
   LetBangBinderValue,
+  LoadReplImageResult,
   MemoryName,
   PrintLimits,
   ReplEvalOutcome,
   ReplSandboxConfig,
+  RestoredLostBindingInfo,
+  RestoredPhraseInfo,
+  SaveReplImageResult,
   SubmitResult,
   TypeDescriptor,
+  VmInitResult,
   VmWorkerEvent,
   VmWorkerRequest,
   WireValue,
@@ -453,11 +468,68 @@ const handleCommand = (
   };
 };
 
+const handleReplayDeclaration = (
+  phraseId: number,
+  input: string,
+  evaluate: boolean,
+): SubmitResult => {
+  if (compiler === undefined || vm === undefined) {
+    throw new Error("VM worker not initialized");
+  }
+  const raw = JSON.parse(compiler.submit_replay_declaration(phraseId, input)) as
+    | (RawSubmitOk & { readonly tainted_lost?: undefined })
+    | { readonly ok: true; readonly tainted_lost: true }
+    | RawSubmitErr;
+  if (!raw.ok) {
+    return {
+      outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
+      warnings: [],
+    };
+  }
+  if ("tainted_lost" in raw && raw.tainted_lost) {
+    return {
+      outcome: { kind: "declaration", stdout: "", stderr: "" },
+      warnings: [],
+      taintedLost: true,
+    };
+  }
+  const compiled = buildCompiledPayload(raw, input);
+  if (!evaluate || !raw.vm.memory_ir_cbor_b64) {
+    return {
+      outcome: { kind: "declaration", stdout: "", stderr: "" },
+      compiled,
+      warnings: raw.diagnostics,
+    };
+  }
+  const vmOutcome = JSON.parse(
+    vm.eval_declarations(
+      raw.vm.memory_ir_cbor_b64,
+      raw.vm.module,
+      JSON.stringify(raw.vm.entries),
+      raw.vm.root == null ? undefined : JSON.stringify(raw.vm.root),
+    ),
+  ) as VmOutcomeJson;
+  const { mapped, failed } = mapVmOutcome(vmOutcome, raw, 80);
+  if (failed) {
+    compiler.drop_last();
+  }
+  return {
+    outcome: mapped,
+    compiled: failed ? undefined : compiled,
+    warnings: raw.diagnostics,
+  };
+};
+
 const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
   switch (req.action) {
     case "init":
       await ensureInit(req.config, req.interruptBuffer);
-      return { ready: true };
+      return {
+        ready: true,
+        compilerVersion: compiler_version(),
+        compilerHash: image_compiler_hash(),
+        memoryIrHash: image_memory_ir_hash(),
+      } satisfies VmInitResult;
     case "submit":
       await ensureInit();
       return handleSubmit(req.input, req.evaluate ?? true, req.width ?? 80, req.limits);
@@ -573,12 +645,62 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       await ensureInit();
       vm!.set_fetch_enabled(req.enabled);
       return { fetchEnabled: vm!.fetch_enabled() };
-    case "save_image":
+    case "save_image": {
       await ensureInit();
-      return vm!.save_image();
-    case "load_image":
+      const interfacesCbor = compiler!.export_phrase_interfaces();
+      const replMetaCbor = compiler!.export_repl_meta();
+      const bytes = vm!.save_repl_image(interfacesCbor, replMetaCbor);
+      const summary = JSON.parse(vm!.last_save_summary()) as {
+        readonly moduleCount: number;
+        readonly skippedHostResources: ReadonlyArray<string>;
+      };
+      return {
+        bytes,
+        compilerVersion: compiler_version(),
+        compilerHash: image_compiler_hash(),
+        memoryIrHash: image_memory_ir_hash(),
+        moduleCount: summary.moduleCount,
+        skippedHostResources: summary.skippedHostResources,
+      } satisfies SaveReplImageResult;
+    }
+    case "load_image": {
       await ensureInit();
-      return JSON.parse(vm!.load_image(req.bytes)) as unknown;
+      const loaded = JSON.parse(vm!.load_repl_image(req.bytes)) as {
+        readonly loadedModules: ReadonlyArray<string>;
+        readonly restoredValues: number;
+        readonly replMetaB64: string | null;
+      };
+      const metaBytes = loaded.replMetaB64 === null
+        ? new Uint8Array(0)
+        : Uint8Array.from(atob(loaded.replMetaB64), (c) => c.charCodeAt(0));
+      const imported = JSON.parse(compiler!.import_image_meta(metaBytes)) as {
+        readonly phrases: ReadonlyArray<RestoredPhraseInfo>;
+        readonly lostBindings: ReadonlyArray<RestoredLostBindingInfo>;
+      };
+      return {
+        loadedModules: loaded.loadedModules,
+        restoredValues: loaded.restoredValues,
+        phrases: imported.phrases,
+        lostBindings: imported.lostBindings,
+      } satisfies LoadReplImageResult;
+    }
+    case "enter_lost_let_bang": {
+      await ensureInit();
+      return JSON.parse(
+        compiler!.enter_lost_let_bang(
+          req.phraseId,
+          req.source,
+          JSON.stringify(req.binders ?? []),
+          req.reason,
+        ),
+      ) as EnterLostLetBangResult;
+    }
+    case "replay_declaration":
+      await ensureInit();
+      return handleReplayDeclaration(req.phraseId, req.input, req.evaluate);
+    case "phrase_source":
+      await ensureInit();
+      return { source: compiler!.phrase_source(req.phraseId) ?? null };
     case "switch_backend":
       return { backend: req.backend };
   }

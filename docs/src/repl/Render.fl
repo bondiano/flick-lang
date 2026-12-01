@@ -1,6 +1,6 @@
 module Render exposing (render_cell_output, render_linked_text)
 
-import Actions exposing (apply_safe_fix, toggle_fold)
+import Actions exposing (apply_safe_fix, run_pending_cell, toggle_fold)
 import Bridge exposing (attributes, render_markdown)
 import Bytecode exposing (render_bytecode_body, render_inline_code, render_linked_text)
 import State exposing (
@@ -194,6 +194,32 @@ let declaration_note locale msg =
       "Added to the session; `:t <name>` shows its type."
       "Добавлено в сессию; `:t <имя>` покажет тип."
 
+render_pending_let_bang : Atom.Writable Model -> Model -> Cell -> Ui
+let render_pending_let_bang model m cell =
+  let note =
+    if cell.output.message == "depends_on_pending" then
+      tr
+        m.locale
+        "Depends on an unrun let! binding — run earlier let! phrases first, then click Run."
+        "Зависит от незапущенной привязки let! — сначала запустите предыдущие let!, затем нажмите «Запустить»."
+    else
+      tr
+        m.locale
+        "Effectful let! phrase from shared link — not run automatically."
+        "Фраза let! с эффектами из ссылки — не запущена автоматически."
+  ui {
+    div { class_name = "fr-pending-let-bang" }
+      span { class_name = "fr-note" } (text note)
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fr-btn fr-primary fr-run-pending-btn" }
+        (button
+          {
+            disabled = m.running || m.loading
+            on_click = Ui.Event.exhaust (fun _ -> task { run_pending_cell model cell.id })
+          }
+          (text (tr m.locale "Run" "Запустить")))
+  }
+
 cell_body : Atom.Writable Model -> Model -> Cell -> Ui
 let cell_body model m cell =
   let out = cell.output
@@ -210,6 +236,7 @@ let cell_body model m cell =
   }
   | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
   | "declaration" -> render_note_if_present (declaration_note m.locale out.message)
+  | "pending_let_bang" -> render_pending_let_bang model m cell
   | "let_bang" | "info" -> render_note_if_present out.message
   | "diagnostics" -> render_diagnostics_body model m out
   | _ -> render_runtime_outcome m.locale out

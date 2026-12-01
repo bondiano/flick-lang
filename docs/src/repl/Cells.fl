@@ -10,6 +10,7 @@ import Actions exposing (
   run_peer,
   resubmit_edited_cell,
   set_pending,
+  share_session,
   start_edit_cell,
   stop_running,
   submit_input,
@@ -56,48 +57,62 @@ let backend_choice model m target label =
       }
       [Ui.text label])
 
+status_class : Model -> String
+let status_class m =
+  if m.load_error != "" then
+    "fr-status fr-status-bad"
+  else if m.loading || m.running then
+    "fr-status fr-status-busy"
+  else
+    "fr-status fr-status-ready"
+
+toolbar_actions : Atom.Writable Model -> Model -> Ui
+let toolbar_actions model m = ui {
+  div { class_name = "fr-toolbar-actions" }
+    Ui.with_host
+      { ...Ui.host; id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
+      (button
+        {
+          disabled = not m.running || m.peer.role == "guest"
+          on_click = Ui.Event.latest (fun _ -> task { stop_running model })
+        }
+        (text (tr m.locale "Stop" "Стоп")))
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fr-btn" }
+      (button
+        {
+          disabled = m.loading || m.peer.role == "guest" || m.peer.phase != "idle"
+          on_click = Ui.Event.exhaust (fun _ -> task {
+            if m.peer.role == "host" then submit_input model ":reset" else reset_session model
+          })
+        }
+        (text (tr m.locale "Reset" "Сброс")))
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fr-btn" }
+      (button
+        {
+          disabled = m.loading || m.running
+          on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
+        }
+        (text ":help"))
+    Ui.with_host
+      { ...Ui.host; id = Some "fr-share-btn"; class_name = Some "fr-btn" }
+      (button
+        {
+          disabled = m.loading || m.running
+          on_click = Ui.Event.exhaust (fun _ -> task { share_session model })
+        }
+        (text (tr m.locale "Share" "Поделиться")))
+    peer_toggle model m
+}
+
 toolbar : Atom.Writable Model -> Model -> Ui
 let toolbar model m = ui {
   div { class_name = "fr-toolbar" }
-    div { class_name = "fr-toolbar-actions" }
-      Ui.with_host
-        { ...Ui.host; id = Some "fr-stop-btn"; class_name = Some (if m.running then "fr-btn fr-stop" else "fr-btn") }
-        (button
-          {
-            disabled = not m.running || m.peer.role == "guest"
-            on_click = Ui.Event.latest (fun _ -> task { stop_running model })
-          }
-          (text (tr m.locale "Stop" "Стоп")))
-      Ui.with_host
-        { ...Ui.host; class_name = Some "fr-btn" }
-        (button
-          {
-            disabled = m.loading || m.peer.role == "guest" || m.peer.phase != "idle"
-            on_click = Ui.Event.exhaust (fun _ -> task {
-              if m.peer.role == "host" then submit_input model ":reset" else reset_session model
-            })
-          }
-          (text (tr m.locale "Reset" "Сброс")))
-      Ui.with_host
-        { ...Ui.host; class_name = Some "fr-btn" }
-        (button
-          {
-            disabled = m.loading || m.running
-            on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
-          }
-          (text ":help"))
-      peer_toggle model m
+    toolbar_actions model m
     Ui.with_host
       { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
-      span {
-        class_name =
-          if m.load_error != "" then
-            "fr-status fr-status-bad"
-          else if m.loading || m.running then
-            "fr-status fr-status-busy"
-          else
-            "fr-status fr-status-ready"
-      }
+      span { class_name = status_class m }
         (text (status_text m))
     Ui.with_host
       {
@@ -230,6 +245,66 @@ let pending_cell m =
 visible_cells : Model -> List Cell
 let visible_cells m = if m.peer.role == "guest" then m.peer_cells else m.cells
 
+storage_notice : Model -> Ui
+let storage_notice m =
+  if m.storage_available then
+    Ui.fragment []
+  else
+    Ui.with_host
+      { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" }
+      (ui {
+        div { class_name = "fr-storage-notice" }
+          (text
+            (tr
+              m.locale
+              "Browser storage is unavailable — sessions and VM images are not saved."
+              "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются."))
+      })
+
+load_error_banner : Atom.Writable Model -> Model -> Ui
+let load_error_banner model m =
+  if m.load_error == "" then
+    Ui.fragment []
+  else
+    Ui.with_host
+      { ...Ui.host; role = Some "alert" }
+      (ui {
+        div { class_name = "fr-load-error" }
+          paragraph (text (tr m.locale "Could not initialize the browser REPL engine." "Не удалось загрузить движок веб-REPL."))
+          pre { class_name = "fr-stderr" } (text m.load_error)
+          button { disabled = m.loading; on_click = Ui.Event.exhaust (fun _ -> task { boot model }) }
+            (text (tr m.locale "Retry" "Повторить"))
+      })
+
+welcome_banner : Model -> Ui
+let welcome_banner m = ui {
+  div { class_name = "fr-welcome" }
+    paragraph
+      text
+        (tr
+          m.locale
+          "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try "
+          "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте ")
+      span { class_name = "fr-code" } (text "let double x = x * 2")
+      text (tr m.locale ", then " ", затем ")
+      span { class_name = "fr-code" } (text "double 21")
+      text (tr m.locale ", " ", ")
+      span { class_name = "fr-code" } (text ":bc double 21")
+      text (tr m.locale ", or " ", или ")
+      span { class_name = "fr-code" } (text ":help")
+      text "."
+}
+
+live_stream_banner : Model -> Ui
+let live_stream_banner m = ui {
+  if m.running && (m.live_stdout != "" || m.live_stderr != "") then
+    div { class_name = "fr-live-stream" }
+      if m.live_stdout != "" then pre { class_name = "fr-stdout" } (text m.live_stdout) else empty
+      if m.live_stderr != "" then pre { class_name = "fr-stderr" } (text m.live_stderr) else empty
+  else
+    empty
+}
+
 view : Atom.Writable Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "fr" }
@@ -242,45 +317,15 @@ let view model m = ui {
     hidden_trigger "fr-peer" (fun () -> sync_peer model)
     hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
     toolbar model m
+    storage_notice m
     peer_panel model m
-    if m.load_error != "" then
-      Ui.with_host
-        { ...Ui.host; role = Some "alert" }
-        div { class_name = "fr-load-error" }
-          paragraph (text (tr m.locale "Could not initialize the browser REPL engine." "Не удалось загрузить движок веб-REPL."))
-          pre { class_name = "fr-stderr" } (text m.load_error)
-          button { disabled = m.loading; on_click = Ui.Event.exhaust (fun _ -> task { boot model }) }
-            (text (tr m.locale "Retry" "Повторить"))
-    else
-      empty
+    load_error_banner model m
     div { class_name = "fr-transcript" }
       if List.is_empty (visible_cells m) && m.in_flight == "" then
-        div { class_name = "fr-welcome" }
-          paragraph
-            text
-              (tr
-                m.locale
-                "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try "
-                "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте ")
-            span { class_name = "fr-code" } (text "let double x = x * 2")
-            text (tr m.locale ", then " ", затем ")
-            span { class_name = "fr-code" } (text "double 21")
-            text (tr m.locale ", " ", ")
-            span { class_name = "fr-code" } (text ":bc double 21")
-            text (tr m.locale ", or " ", или ")
-            span { class_name = "fr-code" } (text ":help")
-            text "."
+        welcome_banner m
       else
         Ui.fragment (List.map (cell_view model m) (visible_cells m))
-      if m.in_flight != "" then
-        pending_cell m
-      else
-        empty
-      if m.running && (m.live_stdout != "" || m.live_stderr != "") then
-        div { class_name = "fr-live-stream" }
-          if m.live_stdout != "" then pre { class_name = "fr-stdout" } (text m.live_stdout) else empty
-          if m.live_stderr != "" then pre { class_name = "fr-stderr" } (text m.live_stderr) else empty
-      else
-        empty
+      if m.in_flight != "" then pending_cell m else empty
+      live_stream_banner m
     prompt_area model m
 }

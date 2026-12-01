@@ -281,6 +281,31 @@ structured `Inspector` or CLI `Raw` text. `:doc <name>` renders `///`
 documentation comments as formatted Markdown with highlighted code blocks and
 clickable type signatures.
 
+#### Browser images, reload persistence, and share links
+
+- **Named VM images in IndexedDB (`:image save <name>`, `:image load <name>`, `:image list`)**:
+  stores self-framing `.fvm` snapshots (heap objects including `Ref` cells,
+  closures, globals, closed module interfaces, and phrase metadata) alongside
+  the compiler version and compatibility hashes. Host resources are never
+  serialized and reload as lost bindings. An image built by another compiler
+  revision is refused with a message naming both builds and kept in storage
+  rather than deleted.
+- **Automatic reload restore**: reloading `/repl/` restores the autosaved VM
+  image of the last session. When loading a VM image is not possible (after a
+  compiler build change or a `:backend js` session), the page replays
+  declarations and marks `let!` bindings as lost without re-running effects
+  (recoverable via `:rerun <n>`). `:reset` clears the autosaved session.
+- **Share links (`Share` / `#session=...`)**: compresses the session's phrases
+  and active backend (`vm` or `js`) into a URL-safe `gzip` + `base64url` hash
+  fragment without embedding binary VM images. Opening a share link starts a
+  fresh session, replays declarations and expressions, and renders `let!`
+  phrases as pending cells with an explicit **Run** button so effects never run
+  silently.
+- **Storage unavailability**: when `IndexedDB` is blocked or unavailable (such
+  as strict private browsing), interactive evaluation and share links still
+  work and the toolbar displays a notice that sessions and VM images are not
+  saved.
+
 <span id="classroom"></span>
 
 #### Work together in a browser session
