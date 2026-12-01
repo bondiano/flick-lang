@@ -1,0 +1,30 @@
+// Parentheses own the `_` or the numbered placeholders of their
+// expression; their holes must name a function (`FLICK-S024`).
+module App.Sections exposing (..)
+
+f : a -> a
+let f x = x
+
+alone : Int -> Int
+let alone = f (_)
+//            ^^^ FLICK-S024
+
+two_anonymous : Int -> Int -> Int
+let two_anonymous = (_ + _)
+//                       ^ FLICK-S024
+
+mixed : Int -> Int -> Int
+let mixed = (_ + _1)
+//               ^^ FLICK-S024
+
+gap : Int -> Int -> Int
+let gap = (_1 + _3)
+//        ^^^^^^^^^ FLICK-S024
+
+nested : Int -> Int -> Int
+let nested = (_1 + (_2 * 2))
+//                 ^^^^^^^^ FLICK-S024
+
+application : Int -> Int -> Int
+let application = (f _ _1)
+//                     ^^ FLICK-S024

@@ -177,7 +177,7 @@ let cmd_head args =
     | None -> None
 
 matches_cmd : String -> List String -> Bool
-let matches_cmd cmd names = List.any (fun n -> n == cmd) names
+let matches_cmd cmd names = List.any (== cmd) names
 "#;
 
 struct CountingMeta {

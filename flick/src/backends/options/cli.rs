@@ -25,6 +25,8 @@ use crate::args::{CommandArguments, Commands};
 use crate::commands::contributed;
 use crate::report;
 use crate::sources::FsHost;
+#[cfg(not(feature = "wasm-backends"))]
+use crate::vm;
 
 /// Result of parsing `flick`'s command line.
 pub(crate) enum ParseOutcome {
@@ -201,7 +203,11 @@ fn collect_parse_descriptors(
             }
         }
         #[cfg(not(feature = "wasm-backends"))]
-        let _ = choice;
+        if choice.is_vm() {
+            let desc = vm::descriptor();
+            primary = Some(desc.clone());
+            descriptors.push(desc);
+        }
     }
     Ok(ParseDescriptors {
         descriptors,

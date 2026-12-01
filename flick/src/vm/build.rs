@@ -1,6 +1,7 @@
-//! `flick build --target vm`: compiles modules to standalone `.fvm` VM images.
+//! `flick build --target vm`: compiles modules to standalone `.fvm` VM images
+//! or self-contained Quickbin executables (`--exe`).
 
-use std::slice;
+use std::{env, slice};
 
 use flick_backend::ArtifactKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -8,23 +9,54 @@ use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Project};
 use flick_vm::image::build_static_image;
+use flick_vm::quickbin::{VmExecTier, pack_quickbin};
+use flick_vm::sandbox::SandboxConfig;
 
+use super::descriptor::{parse_exec_tier, parse_sandbox_config, read_runtime_binary};
 use super::lower;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
 
-/// Emits standalone `.fvm` VM image artifacts for `compilation`.
+fn executable_name(entry_name: &str) -> String {
+    format!("flick-{entry_name}{}", env::consts::EXE_SUFFIX)
+}
+
+/// Emits standalone `.fvm` VM image or `--exe` Quickbin artifacts for `compilation`.
 pub(crate) fn artifacts(
     project: Option<&Project>,
     compilation: &Compilation,
     output: &BuildPlan,
 ) -> Emission {
+    let tier = match parse_exec_tier(&output.options) {
+        Ok(tier) => tier,
+        Err(diag) => {
+            return Emission {
+                artifacts: Vec::new(),
+                diagnostics: vec![diag],
+            };
+        }
+    };
+    let sandbox = match parse_sandbox_config(&output.options) {
+        Ok(config) => config,
+        Err(diagnostics) => {
+            return Emission {
+                artifacts: Vec::new(),
+                diagnostics,
+            };
+        }
+    };
+    let build_exe = output.options.flag("exe");
+
     let interfaces: Vec<Interface> = compilation
         .modules
         .iter()
         .map(|m| m.interface.clone())
         .collect();
+
+    if build_exe {
+        return emit_executables(compilation, &interfaces, output, tier, &sandbox);
+    }
 
     if !output.entries.is_empty() {
         let mut built = Vec::with_capacity(output.entries.len());
@@ -86,14 +118,86 @@ pub(crate) fn artifacts(
     }
 }
 
-fn emit_one(
+fn emit_executables(
+    compilation: &Compilation,
+    interfaces: &[Interface],
+    output: &BuildPlan,
+    tier: VmExecTier,
+    sandbox: &SandboxConfig,
+) -> Emission {
+    if output.entries.is_empty() {
+        return Emission {
+            artifacts: Vec::new(),
+            diagnostics: vec![Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                "`flick build --target vm --exe` builds a standalone application executable, \
+                 which requires an entry module exposing `main`",
+            )],
+        };
+    }
+    let (runtime_path, runtime_bytes) = match read_runtime_binary() {
+        Ok(loaded) => loaded,
+        Err(diagnostic) => {
+            return Emission {
+                artifacts: Vec::new(),
+                diagnostics: vec![diagnostic],
+            };
+        }
+    };
+    let mut built = Vec::with_capacity(output.entries.len());
+    for (entry_name, entry_module) in &output.entries {
+        let entry = MemoryName::new(entry_module, "main");
+        let image_bytes = match encode_image(
+            compilation,
+            interfaces,
+            slice::from_ref(&entry),
+            Some(entry.clone()),
+            output.release,
+        ) {
+            Ok(bytes) => bytes,
+            Err(diagnostic) => {
+                return Emission {
+                    artifacts: Vec::new(),
+                    diagnostics: vec![diagnostic],
+                };
+            }
+        };
+        let exe_bytes = match pack_quickbin(&runtime_bytes, &image_bytes, tier, sandbox) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return Emission {
+                    artifacts: Vec::new(),
+                    diagnostics: vec![Diagnostic::new(
+                        codes::P012,
+                        Severity::Error,
+                        format!(
+                            "`flick-vm` runtime binary at `{}` is incompatible with this compiler: {err}",
+                            runtime_path.display()
+                        ),
+                    )],
+                };
+            }
+        };
+        built.push(Artifact {
+            path: executable_name(entry_name),
+            contents: exe_bytes,
+            kind: ArtifactKind::Executable,
+        });
+    }
+    Emission {
+        artifacts: built,
+        diagnostics: Vec::new(),
+    }
+}
+
+fn encode_image(
     compilation: &Compilation,
     interfaces: &[Interface],
     roots: &[MemoryName],
     entry: Option<MemoryName>,
     release: bool,
-    path: &str,
-) -> Result<Artifact, Diagnostic> {
+) -> Result<Vec<u8>, Diagnostic> {
     let lowered = lower::lower(compilation, roots, release).map_err(|err| {
         Diagnostic::new(
             codes::P012,
@@ -109,13 +213,24 @@ fn emit_one(
                 format!("VM image build failed: {err}"),
             )
         })?;
-    let bytes = image.encode().map_err(|err| {
+    image.encode().map_err(|err| {
         Diagnostic::new(
             codes::P012,
             Severity::Error,
             format!("VM image encoding failed: {err}"),
         )
-    })?;
+    })
+}
+
+fn emit_one(
+    compilation: &Compilation,
+    interfaces: &[Interface],
+    roots: &[MemoryName],
+    entry: Option<MemoryName>,
+    release: bool,
+    path: &str,
+) -> Result<Artifact, Diagnostic> {
+    let bytes = encode_image(compilation, interfaces, roots, entry, release)?;
     Ok(Artifact {
         path: path.to_owned(),
         contents: bytes,

@@ -198,12 +198,8 @@ func interruptReason(fiber int64) Value {
 func defectTree(defect string) Value {
 	text, _, _ := strings.Cut(defect, "\n    at ")
 	text = strings.TrimSuffix(text, "\n")
-	if name, message, ok := strings.Cut(text, ": "); ok {
-		for _, n := range jsErrorNames {
-			if n == name {
-				return Rec("name", name, "message", message)
-			}
-		}
+	if name, message, ok := strings.Cut(text, ": "); ok && isJSErrorName(name) {
+		return Rec("name", name, "message", message)
 	}
 	return text
 }

@@ -139,7 +139,7 @@ let main () =
     users = {
       me = fun _ -> user ()
       greet = fun _ -> "hello " ++ user ()
-      post = fun request -> { text = user () ++ ": " ++ request.payload.text }
+      post = ({ text = user () ++ ": " ++ _.payload.text })
     }
     public = {
       profile = fun request ->

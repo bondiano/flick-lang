@@ -261,7 +261,7 @@ suite "users" {
   fixture shared names = SynchronizedRef.make ["Ada"]
   fixture count = List.length (SynchronizedRef.get (await names))
 
-  before_all { SynchronizedRef.update (fun all -> all ++ ["Grace"]) (await names) }
+  before_all { SynchronizedRef.update (++ ["Grace"]) (await names) }
 
   test "counts the names" { Test.check (Test.equal 2 (await count)) }
   test "reads them" { Test.check (Test.equal ["Ada", "Grace"] (SynchronizedRef.get (await names))) }

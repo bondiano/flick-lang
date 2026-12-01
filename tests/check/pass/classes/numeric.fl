@@ -22,7 +22,7 @@ wide : BigInt
 let wide = widen 41
 
 larger : Numeric a => a -> a -> a
-let larger a b = if a >= b then a else b
+let larger = (if _1 >= _2 then _1 else _2)
 
 earlier : Ord a => a -> a -> Bool
-let earlier a b = a <= b
+let earlier = (<=)

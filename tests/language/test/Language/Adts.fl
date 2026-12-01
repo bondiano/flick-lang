@@ -95,7 +95,7 @@ let rec to_list tree =
   | Node l v r -> to_list l ++ [v] ++ to_list r
 
 tree_of : List Int -> Tree Int
-let tree_of xs = List.fold_left (fun t x -> insert x t) Leaf xs
+let tree_of xs = List.fold_left (insert _2 _1) Leaf xs
 
 tests : List Test.Test
 let tests = [

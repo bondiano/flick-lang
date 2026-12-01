@@ -2,10 +2,10 @@
 module App.OperatorsMix exposing (..)
 
 inc : Int -> Int
-let inc n = n + 1
+let inc = (+ 1)
 
 adder : Int -> Int -> Int
-let adder a b = a + b
+let adder = (+)
 
 left : Int
 let left = 1 |> adder <| 2

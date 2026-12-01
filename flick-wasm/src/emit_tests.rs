@@ -205,7 +205,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
     let cases = [
         (
             "list_option",
-            "module Main exposing (main, first_inc)\nimport List\nimport Option\nfirst_inc : List Int -> Int\nlet first_inc xs = Option.with_default 0 (List.head (List.map (fun x -> x + 1) xs))\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (first_inc [1, 2]))\n",
+            "module Main exposing (main, first_inc)\nimport List\nimport Option\nfirst_inc : List Int -> Int\nlet first_inc xs = Option.with_default 0 (List.head (List.map (+ 1) xs))\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (first_inc [1, 2]))\n",
             "_flick/Option.js",
             "_flick/Json.js",
         ),
@@ -277,7 +277,7 @@ fn reachable_builtins_cover_stdlib_imports_and_update_across_edits() {
         );
     }
     // Re-export declarations stay available on demand without emitting all 262 builtins.
-    let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (fun x -> x + 1) [1, 2])))\n";
+    let reexport = "module Main exposing (main, map)\nimport List exposing (map)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (List.length (map (+ 1) [1, 2])))\n";
     assert_eq!(json(&session.update(reexport)), serde_json::json!([]));
     let decls = json(&session.emit_declarations("debug"));
     assert_eq!(decls["declaration_entry"], "Main.d.ts");

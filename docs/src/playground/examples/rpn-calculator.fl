@@ -1,0 +1,57 @@
+// A stack-based Reverse Polish Notation evaluator: each step returns a `Result`,
+// so malformed expressions and division by zero fail cleanly without exceptions.
+module Main exposing (main)
+
+type Token = Num Int | Add | Sub | Mul | Div
+
+step : List Int -> Token -> Result String (List Int)
+let step stack token =
+  match token with
+  | Num n -> Ok ([n] ++ stack)
+  | Add ->
+    match stack with
+    | [b, a, ...rest] -> Ok ([a + b] ++ rest)
+    | _ -> Err "not enough operands for +"
+  | Sub ->
+    match stack with
+    | [b, a, ...rest] -> Ok ([a - b] ++ rest)
+    | _ -> Err "not enough operands for -"
+  | Mul ->
+    match stack with
+    | [b, a, ...rest] -> Ok ([a * b] ++ rest)
+    | _ -> Err "not enough operands for *"
+  | Div ->
+    match stack with
+    | [0, _, ..._] -> Err "division by zero"
+    | [b, a, ...rest] -> Ok ([a / b] ++ rest)
+    | _ -> Err "not enough operands for /"
+
+eval : List Token -> Result String Int
+let eval tokens =
+  let mut stack = []
+  let mut failure = None
+  for token <- tokens do {
+    if failure == None then
+      match step stack token with
+      | Ok next -> stack = next
+      | Err msg -> failure = Some msg
+  }
+  match failure with
+  | Some msg -> Err msg
+  | None ->
+    match stack with
+    | [result] -> Ok result
+    | _ -> Err "expression left \{show (List.length stack)} values on the stack"
+
+show_eval : String -> List Token ->{Host.Console} Unit
+let show_eval label tokens =
+  match eval tokens with
+  | Ok value -> Platform.stdout_line "\{label} = \{show value}"
+  | Err msg -> Platform.stdout_line "\{label} -> error: \{msg}"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  // (3 + 4) * 5 - 2 = 33
+  show_eval "(3 + 4) * 5 - 2" [Num 3, Num 4, Add, Num 5, Mul, Num 2, Sub]
+  // 20 / (5 - 5) -> division by zero
+  show_eval "20 / (5 - 5)" [Num 20, Num 5, Num 5, Sub, Div]

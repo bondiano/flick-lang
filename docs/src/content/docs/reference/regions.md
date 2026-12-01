@@ -34,8 +34,7 @@ requirement on to its caller's scope by naming it in its signature:
 # import File exposing (File, Path, FileSystem, OpenError)
 #
 open_two : forall s. Path ->{Async, FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path =
-  (File.open_scoped path, File.open_scoped path)
+let open_two = (File.open_scoped _1, File.open_scoped _1)
 ```
 
 `scope s { … }` names the region `s` in the types of its body and binds the
@@ -555,7 +554,8 @@ into a region `t` of its own, which ends when the resource is released: a
 value of a type that names its region, such as `File t`, cannot be kept in
 them. `RcRef`, `RcMap` and `Pool` lend their value to the `scope` of the
 call (`Scope t`) and keep it until that scope closes, so their `get` gives
-`a^{t}`.
+`a^{t}`; `Pool.use` lends its item to a callback under a lease, as
+`ScopedRef.use` does.
 
 `RcRef.make` also acquires into a fresh region for each resource. Its
 `acquire` field has type `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: the

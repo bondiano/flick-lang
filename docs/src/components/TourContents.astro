@@ -13,17 +13,88 @@ const title = (id: string): string => {
   if (found === undefined) throw new Error(`The tour lesson ${id} has no page`);
   return found;
 };
+const kindOf = (entry: (typeof all)[number]): { tag: string; cls: string } | undefined => {
+  if (entry.exercise !== undefined) return { tag: ru ? "Практика" : "Exercise", cls: "kind-exercise" };
+  if (entry.expect.startsWith("fail ")) return { tag: ru ? "Ошибка" : "Error", cls: "kind-error" };
+  if (entry.expect === "ui") return { tag: "UI", cls: "kind-ui" };
+  if (entry.expect === "tests") return { tag: ru ? "Тесты" : "Tests", cls: "kind-tests" };
+  if (entry.expect === "local") return { tag: "CLI", cls: "kind-local" };
+  return undefined;
+};
+const grouped = chapters(all).map((chapter) => {
+  const chapterTitle = ru ? chapter.ru : chapter.en;
+  const entries = all.filter((entry) => entry.chapter.id === chapter.id);
+  return {
+    ...chapter,
+    title: chapterTitle,
+    entries: entries.map((entry, idx) => ({
+      ...entry,
+      title: title(entry.id),
+      href: `./${entry.id}/`,
+      index: idx + 1,
+      chapter_total: entries.length,
+      exercise_key: entry.exercise ? entry.exercise.replaceAll("/", ".") : "",
+      kind: kindOf(entry),
+    })),
+  };
+});
+const input = {
+  id: "tour-progress-main",
+  ru,
+  lessons: grouped.flatMap((ch) =>
+    ch.entries.map((entry) => ({
+      id: entry.id,
+      title: entry.title.replaceAll("`", ""),
+      href: entry.href,
+      chapter: ch.title,
+      index: entry.index,
+      chapter_total: entry.chapter_total,
+      exercise_key: entry.exercise_key,
+    })),
+  ),
+  groups: grouped.map((ch) => ({
+    id: ch.id,
+    title: ch.title,
+    ids: ch.entries.map((e) => e.id),
+  })),
+};
+const pad = (n: number): string => String(n).padStart(2, "0");
 ---
 
-<ol class="tour-chapters">
-  {chapters(all).map((chapter) => (
-    <li>
-      <h2 id={chapter.id}>{ru ? chapter.ru : chapter.en}</h2>
-      <ol>
-        {all.filter((entry) => entry.chapter.id === chapter.id).map((entry) => (
-          <li><a href={`./${entry.id}/`}><CodeText text={title(entry.id)} /></a></li>
+<div id={input.id} class="tour-progress-shell not-content"></div>
+<script is:inline type="application/json" id={`${input.id}-input`} set:html={JSON.stringify(input).replaceAll("<", "\\u003c")}></script>
+<ol class="tour-chapters learning-grid tour-grid not-content" data-board="tour">
+  {grouped.map((chapter, idx) => (
+    <li class="learning-chapter" data-chapter-id={chapter.id}>
+      <div class="learning-chapter-head">
+        <span class="learning-chapter-num">{pad(idx + 1)}</span>
+        <h2 id={chapter.id}>{chapter.title}</h2>
+        <span class="learning-chapter-progress">0/{chapter.entries.length}</span>
+      </div>
+      <div class="learning-chapter-bar" aria-hidden="true"><span class="learning-chapter-bar-fill"></span></div>
+      <ol class="learning-items">
+        {chapter.entries.map((entry) => (
+          <li data-lesson-id={entry.id} data-exercise-key={entry.exercise_key || undefined}>
+            <a href={entry.href}>
+              <span class="learning-dot" aria-hidden="true"></span>
+              <span class="learning-item-index">{entry.index}.</span>
+              <span class="learning-item-title"><CodeText text={entry.title} /></span>
+              {entry.kind && <span class={`learning-kind ${entry.kind.cls}`}>{entry.kind.tag}</span>}
+              <span class="learning-item-state" data-label-last={ru ? "Вы здесь" : "Stopped here"} data-label-done={ru ? "Решено" : "Done"}></span>
+            </a>
+          </li>
         ))}
       </ol>
     </li>
   ))}
 </ol>
+
+<script>
+  import { run } from "@flick-lang/runtime/rt/runner/browser";
+  import { mount_tour } from "../widgets/Progress.fl";
+
+  document.querySelectorAll<HTMLElement>(".tour-progress-shell").forEach((root) => {
+    const text = document.getElementById(`${root.id}-input`)?.textContent;
+    if (text) void run(mount_tour, JSON.parse(text));
+  });
+</script>

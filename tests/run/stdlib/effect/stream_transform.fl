@@ -30,21 +30,21 @@ half : Filter.Filter Float Float Float
 let half n = if even n then Ok (n / 2) else Err n
 
 grow : NonEmpty.NonEmpty Float -> NonEmpty.NonEmpty Float
-let grow chunk = NonEmpty.map (fun n -> n * 10) chunk
+let grow chunk = NonEmpty.map (* 10) chunk
 
 collect : Stream.Stream none none (NonEmpty.NonEmpty Float) ->{} List (List Float)
 let collect s = List.map NonEmpty.to_list (Stream.run_collect s)
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  line ("map", (Stream.run_collect (Stream.map (fun n -> n * n) nums)))
+  line ("map", (Stream.run_collect (Stream.map (_1 * _1) nums)))
   line ("as_", (Stream.run_collect (Stream.as_ 0 (Stream.take 2 nums))))
   line ("map_chunks", (Stream.run_collect (Stream.map_chunks grow chunked)))
-  line ("map_effect", (Stream.run_collect (Stream.map_effect (fun n -> n + 1) nums)))
+  line ("map_effect", (Stream.run_collect (Stream.map_effect (+ 1) nums)))
   line (
     "map_effect_par",
     (Stream.run_collect
-      (Stream.map_effect_par { concurrency = Some 2; unordered = false } (fun n -> n * 3) nums)),
+      (Stream.map_effect_par { concurrency = Some 2; unordered = false } (* 3) nums)),
   )
   line (
     "map_effect_par unbounded",
@@ -64,7 +64,7 @@ let main () =
   line ("tap", (Ref.get seen))
   let both =
     Stream.tap_both
-      { onElement = fun n -> Ref.set seen [n]; onError = fun _ -> Ref.set seen [0] }
+      { onElement = (Ref.set seen [_]); onError = fun _ -> Ref.set seen [0] }
       (Stream.concat (Stream.fail (Boom 1)) (Stream.succeed 9))
   let _ =
     try Stream.run_drain both with
@@ -72,7 +72,7 @@ let main () =
   line ("tap_both", (Ref.get seen))
   let mapped =
     Stream.map_both
-      { onElement = fun n -> n + 1; onError = fun (Boom n) -> Bang (show n) }
+      { onElement = (+ 1); onError = fun (Boom n) -> Bang (show n) }
       (Stream.concat (Stream.fail (Boom 7)) (Stream.succeed 1))
   let outcome =
     try show (Stream.run_collect mapped) with
@@ -86,36 +86,36 @@ let main () =
   Platform.stdout_line ("map_error: " ++ renamed_outcome)
   line ("filter", (Stream.run_collect (Stream.filter even nums)))
   line ("filter_map", (Stream.run_collect (Stream.filter_map half nums)))
-  line ("filter_effect", (Stream.run_collect (Stream.filter_effect (fun n -> n > 4) nums)))
+  line ("filter_effect", (Stream.run_collect (Stream.filter_effect (> 4) nums)))
   line ("filter_map_effect", (Stream.run_collect (Stream.filter_map_effect (fun n -> half n) nums)))
   line ("take", (Stream.run_collect (Stream.take 2 nums)))
   line ("take_right", (Stream.run_collect (Stream.take_right 2 nums)))
-  line ("take_until", (Stream.run_collect (Stream.take_until (fun n -> n == 3) nums)))
-  line ("take_until_effect", (Stream.run_collect (Stream.take_until_effect (fun n -> n == 2) nums)))
-  line ("take_while", (Stream.run_collect (Stream.take_while (fun n -> n < 4) nums)))
+  line ("take_until", (Stream.run_collect (Stream.take_until (== 3) nums)))
+  line ("take_until_effect", (Stream.run_collect (Stream.take_until_effect (== 2) nums)))
+  line ("take_while", (Stream.run_collect (Stream.take_while (< 4) nums)))
   line (
     "take_while_filter",
     (Stream.run_collect
       (Stream.take_while_filter (fun n -> if n < 3 then Ok (n * 100) else Err n) nums)),
   )
-  line ("take_while_effect", (Stream.run_collect (Stream.take_while_effect (fun n -> n < 3) nums)))
+  line ("take_while_effect", (Stream.run_collect (Stream.take_while_effect (< 3) nums)))
   line ("drop", (Stream.run_collect (Stream.drop 4 nums)))
   line ("drop_right", (Stream.run_collect (Stream.drop_right 4 nums)))
-  line ("drop_until", (Stream.run_collect (Stream.drop_until (fun n -> n == 4) nums)))
-  line ("drop_until_effect", (Stream.run_collect (Stream.drop_until_effect (fun n -> n == 5) nums)))
-  line ("drop_while", (Stream.run_collect (Stream.drop_while (fun n -> n < 5) nums)))
+  line ("drop_until", (Stream.run_collect (Stream.drop_until (== 4) nums)))
+  line ("drop_until_effect", (Stream.run_collect (Stream.drop_until_effect (== 5) nums)))
+  line ("drop_while", (Stream.run_collect (Stream.drop_while (< 5) nums)))
   line (
     "drop_while_filter",
     (Stream.run_collect (Stream.drop_while_filter half (Stream.make [2, 4, 5, 6]))),
   )
-  line ("drop_while_effect", (Stream.run_collect (Stream.drop_while_effect (fun n -> n < 6) nums)))
+  line ("drop_while_effect", (Stream.run_collect (Stream.drop_while_effect (< 6) nums)))
   line ("when_ true", (Stream.run_collect (Stream.when_ (task { true }) (Stream.take 2 nums))))
   line ("when_ false", (Stream.run_collect (Stream.when_ (task { false }) nums)))
   lists ("chunks", (collect (Stream.chunks chunked)))
   lists ("rechunk", (collect (Stream.chunks (Stream.rechunk 2 chunked))))
   lists ("sliding", (collect (Stream.sliding 3 (Stream.take 4 nums))))
   lists ("sliding_size", (collect (Stream.sliding_size 2 3 nums)))
-  lists ("split", (collect (Stream.split (fun n -> n == 3) nums)))
+  lists ("split", (collect (Stream.split (== 3) nums)))
   lists ("grouped", (collect (Stream.grouped 4 nums)))
   lists ("grouped_within", (Stream.run_collect (Stream.grouped_within 4 ms1000 nums)))
   let adjacent = Stream.run_collect (Stream.group_adjacent_by even (Stream.make [2, 4, 1, 6]))
@@ -123,7 +123,7 @@ let main () =
     ("group_adjacent_by: " ++ show (List.map (fun (k, xs) -> (k, NonEmpty.to_list xs)) adjacent))
   line (
     "map_accum",
-    (Stream.run_collect (Stream.map_accum 0 (fun acc n -> (acc + n, [acc + n])) nums)),
+    (Stream.run_collect (Stream.map_accum 0 (_1 + _2, [_1 + _2]) nums)),
   )
   line (
     "map_accum_chunks",
@@ -135,8 +135,7 @@ let main () =
   )
   line (
     "map_accum_effect",
-    (Stream.run_collect
-      (Stream.map_accum_effect 1 (fun acc n -> (acc * n, [acc * n])) (Stream.take 4 nums))),
+    (Stream.run_collect (Stream.map_accum_effect 1 (_1 * _2, [_1 * _2]) (Stream.take 4 nums))),
   )
   line (
     "map_accum_chunks_effect",
@@ -146,10 +145,10 @@ let main () =
         (fun acc chunk -> (acc + Int.to_float (NonEmpty.length chunk), [acc]))
         chunked)),
   )
-  line ("scan", (Stream.run_collect (Stream.scan 0 (fun acc n -> acc + n) (Stream.take 4 nums))))
+  line ("scan", (Stream.run_collect (Stream.scan 0 (+) (Stream.take 4 nums))))
   line (
     "scan_effect",
-    (Stream.run_collect (Stream.scan_effect 1 (fun acc n -> acc * n) (Stream.take 4 nums))),
+    (Stream.run_collect (Stream.scan_effect 1 (*) (Stream.take 4 nums))),
   )
   lists ("collect", (Stream.run_collect (Stream.collect (Stream.take 3 nums))))
   lists ("accumulate", (collect (Stream.accumulate chunked)))
@@ -161,7 +160,7 @@ let main () =
   )
   line (
     "changes_with_effect",
-    (Stream.run_collect (Stream.changes_with_effect (fun a b -> a == b) (Stream.make [1, 1, 2]))),
+    (Stream.run_collect (Stream.changes_with_effect (==) (Stream.make [1, 1, 2]))),
   )
   line ("intersperse", (Stream.run_collect (Stream.intersperse 0 (Stream.take 3 nums))))
   line (

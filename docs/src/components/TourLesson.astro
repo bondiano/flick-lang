@@ -1,10 +1,12 @@
 ---
-// A page of the tour: what it says, beside the program it is about.
+// A page of the tour: compact chapter rail & syllabus drawer above, explanation beside the live program.
 import { readFileSync } from "node:fs";
+import { getCollection } from "astro:content";
 import { Code } from "@astrojs/starlight/components";
+import CodeText from "./CodeText.astro";
 import Playground from "./Playground.astro";
 import { loadExercise } from "../../exercises/load.ts";
-import { lesson } from "../../tour/load.ts";
+import { chapters, lesson, lessons } from "../../tour/load.ts";
 
 interface Props {
   locale: "en" | "ru";
@@ -13,12 +15,42 @@ interface Props {
 }
 
 const { locale, id } = Astro.props;
-const { file, exercise, expect: mode } = lesson(id);
+const current = lesson(id);
+const { file, exercise, expect: mode } = current;
 const ru = locale === "ru";
 // The whole tour on one page shows each program as text: a page holds one editor.
 const whole = /\/tour\/all\/$/.test(Astro.url.pathname);
 // an exercise's own Playground reads its starter; only the static code needs it here
 const source = file !== undefined ? readFileSync(file, "utf8") : whole ? loadExercise(exercise ?? "").starter : "";
+
+let grouped: Array<{ id: string; title: string; items: Array<{ id: string; title: string; exerciseKey: string }> }> = [];
+let currentChapter: (typeof grouped)[number] | undefined;
+let currentIndex = -1;
+let railInput = { tour_id: id, exercise_keys: [] as string[], tour_ids: [] as string[] };
+if (!whole) {
+  const titles = new Map((await getCollection("docs")).map((entry) => [entry.id, entry.data.title]));
+  const titleOf = (slug: string): string => titles.get(`${ru ? "ru/" : ""}tour/${slug}`) ?? slug;
+  const all = lessons();
+  grouped = chapters(all).map((ch) => ({
+    id: ch.id,
+    title: ru ? ch.ru : ch.en,
+    items: all
+      .filter((entry) => entry.chapter.id === ch.id)
+      .map((entry) => ({
+        id: entry.id,
+        title: titleOf(entry.id),
+        exerciseKey: entry.exercise ? entry.exercise.replaceAll("/", ".") : "",
+      })),
+  }));
+  currentChapter = grouped.find((ch) => ch.id === current.chapter.id);
+  currentIndex = currentChapter?.items.findIndex((item) => item.id === id) ?? -1;
+  railInput = {
+    tour_id: id,
+    exercise_keys: all.filter((e) => e.exercise !== undefined).map((e) => (e.exercise ?? "").replaceAll("/", ".")),
+    tour_ids: all.map((e) => e.id),
+  };
+}
+const pad = (n: number): string => String(n).padStart(2, "0");
 ---
 
 {whole
@@ -27,19 +59,101 @@ const source = file !== undefined ? readFileSync(file, "utf8") : whole ? loadExe
       <Code code={source} lang="flick" />
       <p><a href={`../${id}/`}>{ru ? "Открыть в редакторе" : "Open in the editor"}</a></p>
     </div>
-  : <div class="tour-lesson">
-      <div class="tour-prose">
-        <slot />
-        <p class="tour-contents-link"><a href="../">{ru ? "Содержание тура" : "Tour contents"}</a></p>
+  : <>
+      <div class="learning-rail not-content" data-kind="tour" data-pagefind-ignore>
+        <div class="learning-rail-left">
+          <a class="learning-back" href="../">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+            <span>{ru ? "Тур" : "Tour"}</span>
+          </a>
+          <button type="button" class="learning-menu-btn" popovertarget="learning-syllabus">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <span>{ru ? "Все уроки" : "All lessons"}</span>
+          </button>
+          {currentChapter && <span class="learning-chapter-crumb">{currentChapter.title}</span>}
+        </div>
+        <div class="learning-rail-right">
+          {currentChapter && (
+            <nav class="learning-stepper" aria-label={ru ? "Уроки главы" : "Chapter lessons"}>
+              <span class="learning-stepper-label">
+                {ru ? `${currentIndex + 1} / ${currentChapter.items.length}` : `${currentIndex + 1} / ${currentChapter.items.length}`}
+              </span>
+              <ol class="learning-steps learning-steps-compact">
+                {currentChapter.items.map((item, idx) => (
+                  <li>
+                    <a
+                      href={`../${item.id}/`}
+                      class:list={["learning-step", { "is-current": item.id === id, "is-exercise": item.exerciseKey !== "" }]}
+                      data-step-id={item.id}
+                      data-step-exercise={item.exerciseKey || undefined}
+                      aria-current={item.id === id ? "page" : undefined}
+                      title={item.title.replaceAll("`", "")}
+                    >
+                      <span class="learning-step-mark" aria-hidden="true"></span>
+                      <span>{idx + 1}</span>
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )}
+        </div>
+        <div id="learning-syllabus" popover="auto" class="learning-drawer" aria-label={ru ? "Содержание тура" : "Tour syllabus"}>
+          <div class="learning-drawer-head">
+            <span class="learning-drawer-title">{ru ? "Тур по Flick" : "Tour of Flick"}</span>
+            <button type="button" class="learning-drawer-close" popovertarget="learning-syllabus" popovertargetaction="hide" aria-label={ru ? "Закрыть" : "Close"}>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
+          <ol class="learning-drawer-chapters">
+            {grouped.map((ch, idx) => (
+              <li class:list={[{ "is-current-group": ch.id === currentChapter?.id }]}>
+                <details open={ch.id === currentChapter?.id}>
+                  <summary>
+                    <span class="learning-drawer-num">{pad(idx + 1)}</span>
+                    <span class="learning-drawer-group-title">{ch.title}</span>
+                    <span class="learning-drawer-count">{ch.items.length}</span>
+                  </summary>
+                  <ol class="learning-drawer-items">
+                    {ch.items.map((item) => (
+                      <li data-lesson-id={item.id} data-exercise-key={item.exerciseKey || undefined}>
+                        <a href={`../${item.id}/`} aria-current={item.id === id ? "page" : undefined}>
+                          <span class="learning-dot" aria-hidden="true"></span>
+                          <span><CodeText text={item.title} /></span>
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
-      <div class="tour-editor">
-        {mode === "local"
-          ? <div class="tour-local">
-              <p>{ru ? "Локальный пример. Проверяется в CI; браузер не запускает его." : "Local example. Checked in CI; not run by the browser."}</p>
-              <Code code={source} lang="flick" />
-            </div>
-          : exercise === undefined
-          ? <Playground locale={locale} source={source} id={`tour/${id}`} runMode={mode === "tests" ? "tests" : "main"} />
-          : <Playground locale={locale} lesson={exercise} />}
+      <script is:inline type="application/json" id="learning-rail-input" set:html={JSON.stringify(railInput).replaceAll("<", "\\u003c")}></script>
+
+      <div class:list={["tour-lesson", { "tour-lesson-exercise": exercise !== undefined }]}>
+        <div class="tour-prose">
+          <slot />
+          <p class="tour-contents-link"><a href="../">{ru ? "Содержание тура" : "Tour contents"}</a></p>
+        </div>
+        <div class="tour-editor">
+          {mode === "local"
+            ? <div class="tour-local">
+                <p>{ru ? "Локальный пример. Проверяется в CI; браузер не запускает его." : "Local example. Checked in CI; not run by the browser."}</p>
+                <Code code={source} lang="flick" />
+              </div>
+            : exercise === undefined
+            ? <Playground locale={locale} source={source} id={`tour/${id}`} runMode={mode === "tests" ? "tests" : "main"} />
+            : <Playground locale={locale} lesson={exercise} />}
+        </div>
       </div>
-    </div>}
+
+      <script>
+        import { run } from "@flick-lang/runtime/rt/runner/browser";
+        import { mount_rail } from "../widgets/Progress.fl";
+
+        const text = document.getElementById("learning-rail-input")?.textContent;
+        if (text) void run(mount_rail, JSON.parse(text));
+      </script>
+    </>}

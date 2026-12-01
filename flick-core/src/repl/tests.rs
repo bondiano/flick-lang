@@ -49,7 +49,7 @@ fn each_phrase_kind_checks_as_a_module_of_its_own() {
     let x = accept(&mut session, "let x = 1");
     assert_eq!(x.phrase.module, "Repl.P1");
     assert_eq!(names(&x), ["x : Int"]);
-    let f = accept(&mut session, "let f y = y + x");
+    let f = accept(&mut session, "let f = (+ x)");
     assert_eq!(f.phrase.module, "Repl.P2");
     assert_eq!(names(&f), ["f : Int -> Int"]);
     let shape = accept(&mut session, "type Shape = Circle Float | Square Float");
@@ -104,7 +104,7 @@ fn an_expression_binds_it() {
 fn expressions_ignore_an_unreferenced_constrained_it() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "map");
-    accept(&mut session, "List.map (fun x -> x * 10) [1,2,3,4,5,6]");
+    accept(&mut session, "List.map (* 10) [1,2,3,4,5,6]");
     assert_eq!(type_of(&session, "it"), "List Int");
 
     accept(&mut session, "map");
@@ -112,7 +112,7 @@ fn expressions_ignore_an_unreferenced_constrained_it() {
     assert!(task.is_task);
 
     accept(&mut session, "map");
-    accept(&mut session, "it (fun x -> x * 10) [1, 2]");
+    accept(&mut session, "it (* 10) [1, 2]");
     assert!(type_of(&session, "it").contains("List Int"));
 }
 
@@ -150,7 +150,7 @@ fn shadowed_constructors_imports_and_classes_raise_no_ambiguity() {
     accept(&mut session, "let new = Red");
     assert_eq!(type_of(&session, "new"), "Signal");
     accept(&mut session, "import List exposing (reverse)");
-    accept(&mut session, "let reverse x = x + 1");
+    accept(&mut session, "let reverse = (+ 1)");
     assert_eq!(type_of(&session, "reverse"), "Int -> Int");
     accept(&mut session, "import List exposing (..)");
     assert_eq!(type_of(&session, "reverse"), "List a -> List a");
@@ -297,7 +297,7 @@ fn vm_target_session_metadata_rollback_and_commands() {
     assert!(session.rollback_last());
 
     let handle = session
-        .enter_handle("fun body -> try body () with | Ask.ask () -> 42")
+        .enter_handle("(try _ () with | Ask.ask () -> 42)")
         .unwrap_or_else(|d| panic!("handle rejected: {}", shown(&d)));
     assert_eq!(
         handle.style,
@@ -384,7 +384,7 @@ fn let_bang_checks_tasks_effects_patterns_shadowing_and_errors() {
     assert!(session.value("v").is_none());
 
     let _ = session
-        .enter_handle("fun body -> try body () with | Ask.ask () -> 99")
+        .enter_handle("(try _ () with | Ask.ask () -> 99)")
         .unwrap_or_else(|d| panic!("handle rejected: {}", shown(&d)));
     let handled = accept(&mut session, "let! v = Ask.ask ()");
     assert!(handled.is_task);

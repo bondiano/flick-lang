@@ -136,7 +136,7 @@ func promptProcessService(tty *promptProcessTty) *Record {
 			return Eff(func(*Fiber) Value {
 				outMu.Lock()
 				defer outMu.Unlock()
-				stdout.Flush()
+				flushStdout()
 				if _, err := tty.output.WriteString(wellFormed(text.(string))); err != nil {
 					panic(Defect{"Cli.Prompt terminal output: " + err.Error()})
 				}

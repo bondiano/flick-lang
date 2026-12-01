@@ -13,7 +13,7 @@ for (const locale of ["", "ru/"]) {
     await page.addInitScript(() => {
       localStorage.setItem("flick.lesson.tour.loops.draft", "module Main exposing (main)\nmain : Unit ->{} Unit\nlet main () = Platform.stdout_line \"old\"\n");
     });
-    await page.goto(`/flick-lang/${locale}tour/loops/`);
+    await page.goto(`/${locale}tour/loops/`);
     await ready(page);
     await expect(page.locator(".cm-content")).toContainText("Host.Console");
     const entry = shown.find((lesson) => lesson.id === "loops")!;
@@ -25,7 +25,7 @@ for (const locale of ["", "ru/"]) {
 for (const [id, exercise] of [["guards", "guarantees/01"], ["cache", "laziness/01"], ["green", "testing/01"]] as const) {
   test(`the ${id} exercise rejects its starter and wrong output, then accepts the solution`, async ({ page }) => {
     const fixture = loadExercise(exercise);
-    await page.goto(`/flick-lang/tour/${id}/`);
+    await page.goto(`/tour/${id}/`);
     await ready(page);
     await expect(page.locator(".fp-problems-panel")).toContainText(fixture.starter_error, { timeout: 30_000 });
     await page.getByRole("button", { name: "Check answer", exact: true }).click();
@@ -76,7 +76,7 @@ const shows = async (page: Page, entry: Lesson): Promise<void> => {
 
 test("Next leads from the contents through every lesson, and each runs as it opens", async ({ page }) => {
   test.setTimeout(all.length * 30_000);
-  await page.goto("/flick-lang/tour/");
+  await page.goto("/tour/");
   await page.locator(".tour-chapters a").first().click();
   for (const [index, entry] of all.entries()) {
     await expect(page).toHaveURL(new RegExp(`/tour/${entry.id}/$`));
@@ -89,7 +89,7 @@ test("Next leads from the contents through every lesson, and each runs as it ope
 test("an edit runs again once typing pauses", async ({ page }) => {
   const entry = shown.find((lesson) => lesson.expect === "run");
   test.skip(entry === undefined, "no lesson runs");
-  await page.goto(`/flick-lang/tour/${entry?.id ?? ""}/`);
+  await page.goto(`/tour/${entry?.id ?? ""}/`);
   await ready(page);
   await shows(page, entry as Lesson);
   await page.locator(".cm-content").click();
@@ -99,7 +99,7 @@ test("an edit runs again once typing pauses", async ({ page }) => {
 });
 
 test("the app's sibling children stay visible while books are finished", async ({ page }) => {
-  await page.goto("/flick-lang/tour/app-ui/");
+  await page.goto("/tour/app-ui/");
   await ready(page);
   const root = page.frameLocator(".fp-frame iframe").locator("#app");
   await expect(root.locator("ul + p")).toHaveText("pages left: 886", { timeout: 60_000 });
@@ -113,7 +113,7 @@ test("the app's sibling children stay visible while books are finished", async (
 });
 
 test("a Russian native-only lesson shows checked code, not a runnable editor", async ({ page }) => {
-  await page.goto("/flick-lang/ru/tour/companions/");
+  await page.goto("/ru/tour/companions/");
   await ready(page);
   await expect(page.locator(".tour-local")).toContainText("Локальный пример. Проверяется в CI");
   await expect(page.locator(".tour-local")).toContainText("module Main");
@@ -123,7 +123,7 @@ test("a Russian native-only lesson shows checked code, not a runnable editor", a
 test("an edit made on the JavaScript tab runs on the way back to the output", async ({ page }) => {
   const entry = shown.find((lesson) => lesson.expect === "run");
   test.skip(entry === undefined, "no lesson runs");
-  await page.goto(`/flick-lang/tour/${entry?.id ?? ""}/`);
+  await page.goto(`/tour/${entry?.id ?? ""}/`);
   await ready(page);
   await shows(page, entry as Lesson);
   await page.getByRole("button", { name: "JavaScript", exact: true }).click();
@@ -139,7 +139,7 @@ test("an edit made on the JavaScript tab runs on the way back to the output", as
 test("code from a link waits for Run on a page of the tour", async ({ page }) => {
   const entry = shown.find((lesson) => lesson.expect === "run");
   test.skip(entry === undefined, "no lesson runs");
-  await page.goto(`/flick-lang/tour/${entry?.id ?? ""}/`);
+  await page.goto(`/tour/${entry?.id ?? ""}/`);
   await ready(page);
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+a");
@@ -160,7 +160,7 @@ test("code from a link waits for Run on a page of the tour", async ({ page }) =>
 
 for (const locale of ["", "ru/"]) {
   test(`the whole tour is one page of text and code, without an editor (${locale || "en/"})`, async ({ page }) => {
-    await page.goto(`/flick-lang/${locale}tour/all/`);
+    await page.goto(`/${locale}tour/all/`);
     await expect(page.locator(".tour-all-lesson")).toHaveCount(all.length);
     await expect(page.locator("#flick-playground")).toHaveCount(0);
     const open = page.locator(`.tour-all-lesson a[href="../${all[0]?.id ?? ""}/"]`);
@@ -172,7 +172,27 @@ for (const locale of ["", "ru/"]) {
 test("a Russian lesson leads to the next Russian lesson", async ({ page }) => {
   const [first, second] = all;
   test.skip(second === undefined, "the tour has one lesson");
-  await page.goto(`/flick-lang/ru/tour/${first?.id ?? ""}/`);
+  await page.goto(`/ru/tour/${first?.id ?? ""}/`);
   await page.locator('a[rel="next"]').click();
   await expect(page).toHaveURL(new RegExp(`/ru/tour/${second?.id ?? ""}/$`));
+});
+
+test("the tour remembers where you stopped and shows resume progress without a fixed sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/tour/pipes/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".learning-rail[data-kind='tour']")).toBeVisible();
+  await page.locator(".learning-menu-btn").click();
+  await expect(page.locator("#learning-syllabus")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto("/tour/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".tour-progress")).toContainText("Lessons visited: 1 of", { timeout: 30_000 });
+  await expect(page.locator(".tour-progress")).toContainText("Where you stopped");
+  await expect(page.locator(".tour-progress a.lp-cta-tour")).toHaveAttribute("href", "./pipes/");
+
+  await page.goto("/ru/tour/");
+  await expect(page.locator(".tour-progress")).toContainText("Вы остановились", { timeout: 30_000 });
+  await expect(page.locator(".tour-progress a.lp-cta-tour")).toHaveAttribute("href", "./pipes/");
 });

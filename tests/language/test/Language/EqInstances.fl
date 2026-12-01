@@ -37,10 +37,10 @@ type MapBox = MapBox (HashMap.HashMap EqHash.Canonical Int Int)
 type Plain = Plain Int
 
 same_eq : Eq a => a -> a -> Bool
-let same_eq a b = a == b
+let same_eq = (==)
 
 diff_eq : Eq a => a -> a -> Bool
-let diff_eq a b = a != b
+let diff_eq = (!=)
 
 decimal : String -> BigDecimal.BigDecimal
 let decimal text = Result.with_default (BigDecimal.from_integer 0) (BigDecimal.from_string text)
@@ -111,8 +111,8 @@ let tests = [
       let om2 =
         List.fold_left (fun m k -> OrderedMap.insert k (k * 10) m) OrderedMap.empty [5, 3, 1, 4, 2]
       let om3 = OrderedMap.insert 9 90 om2
-      let os1 = List.fold_left (fun s k -> OrderedSet.insert k s) OrderedSet.empty [1, 2, 3, 4, 5]
-      let os2 = List.fold_left (fun s k -> OrderedSet.insert k s) OrderedSet.empty [5, 3, 1, 4, 2]
+      let os1 = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty [1, 2, 3, 4, 5]
+      let os2 = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty [5, 3, 1, 4, 2]
       let os3 = OrderedSet.insert 9 os2
       let t1 = Trie.from_list [("alpha", 1), ("beta", 2), ("ab", 3)]
       let t2 = Trie.from_list [("ab", 3), ("beta", 2), ("alpha", 1)]

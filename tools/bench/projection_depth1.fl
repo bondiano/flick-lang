@@ -20,5 +20,5 @@ let rec rounds rows left acc =
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
   let size = Option.with_default 100000 (Option.bind Int.parse (List.head (Platform.args ())))
-  let rows = List.map (fun i -> { value = i }) (List.range 0 size)
+  let rows = List.map ({ value = _ }) (List.range 0 size)
   Platform.stdout_line (show (rounds rows (total / size) 0))

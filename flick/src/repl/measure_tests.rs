@@ -59,7 +59,7 @@ fn alloc_list_map_range_1000_matches_standalone_tier0_exact_counts() {
 
     use crate::vm::lower;
 
-    let expr = "List.map (fun x -> x + 1) (List.range 0 1000)";
+    let expr = "List.map (+ 1) (List.range 0 1000)";
 
     // Reference standalone tier-0 execution of the exact same lowered expression.
     let mut ref_session = Session::with_target("vm");

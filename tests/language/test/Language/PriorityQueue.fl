@@ -85,8 +85,7 @@ let tests = [
     ),
     Test.test "equal priorities leave in insertion order" (fun () ->
       let mixed = queue_of [(2, "x"), (1, "a"), (2, "y"), (1, "b"), (2, "z"), (1, "c")]
-      let same =
-        List.fold_left (fun q i -> PriorityQueue.push 0 i q) PriorityQueue.empty (List.range 0 20)
+      let same = List.fold_left (PriorityQueue.push 0 _2 _1) PriorityQueue.empty (List.range 0 20)
       Test.equal ([(1, "a"), (1, "b"), (1, "c"), (2, "x"), (2, "y"), (2, "z")], List.range 0 20) (
         drained mixed,
         List.map (fun (_, i) -> i) (drained same),

@@ -21,9 +21,7 @@ const tagFlickExample = {
   },
 };
 
-// GitHub Pages serves the site under the repository name.
-const site = "https://bondiano.github.io";
-const base = "/flick-lang";
+const site = "https://flick-lang.dev";
 
 const output = {
   // Effect's cyclic modules must keep their execution order across chunks.
@@ -39,15 +37,13 @@ const output = {
 
 export default defineConfig({
   site,
-  base,
   output: "static",
   redirects: {
-    // Astro adds the base to where a redirect is served, not to where it leads
-    "/start/upgrading/": `${base}/handbook/upgrading/`,
-    "/ru/start/upgrading/": `${base}/ru/handbook/upgrading/`,
+    "/start/upgrading/": "/handbook/upgrading/",
+    "/ru/start/upgrading/": "/ru/handbook/upgrading/",
     // Transpile became the playground's JavaScript tab
-    "/transpile/": `${base}/play/?tab=js`,
-    "/ru/transpile/": `${base}/ru/play/?tab=js`,
+    "/transpile/": "/play/?tab=js",
+    "/ru/transpile/": "/ru/play/?tab=js",
     // pages that gave way to the start pages and the reference, and reference pages merged into
     // others: to the section that holds them now, whose anchor the Russian page spells in Russian
     ...Object.fromEntries(
@@ -64,8 +60,8 @@ export default defineConfig({
         ["reference/row-indices/", "reference/gadts/#row-indices", "reference/gadts/#индексы-строк"],
         ["reference/effect-surface/", "reference/runtime/#effect-coverage", "reference/runtime/#покрытие-effect"],
       ].flatMap(([from, to, ru = to]) => [
-        [`/${from}`, `${base}/${to}`],
-        [`/ru/${from}`, `${base}/ru/${ru}`],
+        [`/${from}`, `/${to}`],
+        [`/ru/${from}`, `/ru/${ru}`],
       ]),
     ),
   },
@@ -100,15 +96,15 @@ export default defineConfig({
       description: "A language for whole apps, where every function does what it says",
       favicon: "/favicon.ico",
       head: [
-        { tag: "link", attrs: { rel: "icon", type: "image/svg+xml", href: `${base}/favicon.svg` } },
-        { tag: "link", attrs: { rel: "apple-touch-icon", href: `${base}/apple-touch-icon.png`, sizes: "180x180" } },
+        { tag: "link", attrs: { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" } },
         // the query makes link previews that cached the old card by URL fetch the new one
-        { tag: "meta", attrs: { property: "og:image", content: `${site}${base}/social.png?v=2` } },
+        { tag: "meta", attrs: { property: "og:image", content: `${site}/social.png?v=4` } },
         { tag: "meta", attrs: { property: "og:image:type", content: "image/png" } },
         { tag: "meta", attrs: { property: "og:image:width", content: "1200" } },
         { tag: "meta", attrs: { property: "og:image:height", content: "630" } },
         { tag: "meta", attrs: { property: "og:image:alt", content: "Flick: functions that do what they say." } },
-        { tag: "meta", attrs: { name: "twitter:image", content: `${site}${base}/social.png?v=2` } },
+        { tag: "meta", attrs: { name: "twitter:image", content: `${site}/social.png?v=4` } },
         { tag: "meta", attrs: { name: "twitter:image:alt", content: "Flick: functions that do what they say." } },
       ],
       disable404Route: true,

@@ -78,34 +78,63 @@ type alias WriteOptions = { flag : Option OpenFlag; mode : Option Int }
 
 /// The operations of `FileSystem`; the functions below call them.
 service FileSystem =
+  /// Checks that the path exists and permits the requested access.
   access : AccessOptions -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Copies a file or directory tree from the first path to the second.
   copy : CopyOptions -> String -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Copies a single file from the first path to the second.
   copy_file : String -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Sets the permission bits for the path.
   chmod : Int -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Sets the owner and group IDs for the path, in that order.
   chown : Float -> Float -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Finds paths that match a pattern under the given options.
   glob : GlobOptions -> String ->{Async; PlatformError.PlatformError} List String
+  /// Whether the path exists.
   exists : String ->{Async; PlatformError.PlatformError} Bool
+  /// Creates a hard link at the second path pointing to the first.
   link : String -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Creates the directory with the requested options.
   make_directory : MakeDirectoryOptions -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Creates a directory under the system's temporary directory and returns its path.
   make_temp_directory : TempDirectoryOptions ->{Async; PlatformError.PlatformError} String
+  /// Creates a temporary directory and returns its path. Closing the owning
+  /// scope removes the directory and its contents.
   make_temp_directory_scoped :
     forall s. TempDirectoryOptions ->{Async, Scope s; PlatformError.PlatformError} String
+  /// Creates an empty file under the system's temporary directory and returns its path.
   make_temp_file : TempFileOptions ->{Async; PlatformError.PlatformError} String
+  /// Creates a temporary file and returns its path. Closing the owning scope removes it.
   make_temp_file_scoped :
     forall s. TempFileOptions ->{Async, Scope s; PlatformError.PlatformError} String
+  /// Opens a file with the requested flags. Closing the owning scope closes the handle.
   open : forall s. OpenOptions -> String ->{Async, Scope s; PlatformError.PlatformError} File s
+  /// Lists directory entries. A `true` flag also includes entries of subdirectories.
   read_directory : Bool -> String ->{Async; PlatformError.PlatformError} List String
+  /// Reads the file as a list of bytes, each between 0 and 255.
   read_file : String ->{Async; PlatformError.PlatformError} List Int
+  /// Reads the file as UTF-8 text.
   read_file_string : String ->{Async; PlatformError.PlatformError} String
+  /// Reads the target of a symbolic link.
   read_link : String ->{Async; PlatformError.PlatformError} String
+  /// Returns the canonical absolute path with symbolic links resolved.
   real_path : String ->{Async; PlatformError.PlatformError} String
+  /// Removes a path. Nonempty directories require `recursive`, and `force`
+  /// ignores a missing path.
   remove : RemoveOptions -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Moves a path from the first location to the second.
   rename : String -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Reads the type, size, timestamps, and other metadata for the path.
   stat : String ->{Async; PlatformError.PlatformError} Info
+  /// Creates a symbolic link at the second path pointing to the first.
   symlink : String -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Cuts or extends the file to the requested length. `None` truncates it to zero bytes.
   truncate : Option Float -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Sets access time then modification time in milliseconds since the epoch.
   utimes : Float -> Float -> String ->{Async; PlatformError.PlatformError} Unit
+  /// Writes the list of bytes using the supplied flags and permissions.
   write_file : WriteOptions -> String -> List Int ->{Async; PlatformError.PlatformError} Unit
+  /// Writes UTF-8 text using the supplied flags and permissions.
   write_file_string : WriteOptions -> String -> String ->{Async; PlatformError.PlatformError} Unit
 
 /// Fails unless the path exists and allows what the options ask.
@@ -140,6 +169,8 @@ let exists path = FileSystem.exists path
 link : String -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let link from_path to_path = FileSystem.link from_path to_path
 
+/// Creates a directory using the current filesystem service and the given
+/// options.
 make_directory :
   MakeDirectoryOptions -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let make_directory options path = FileSystem.make_directory options path
@@ -197,6 +228,7 @@ let remove options path = FileSystem.remove options path
 rename : String -> String ->{Async, FileSystem; PlatformError.PlatformError} Unit
 let rename old_path new_path = FileSystem.rename old_path new_path
 
+/// Reads metadata for a path using the current filesystem service.
 stat : String ->{Async, FileSystem; PlatformError.PlatformError} Info
 let stat path = FileSystem.stat path
 
@@ -291,6 +323,7 @@ foreign effect write_all from "flick:FileSystem" "flickWriteAll"
   arity 2
   retention call
 
+/// Provides the Node.js filesystem implementation under the supplied tag.
 node_of : ServiceTag {FileSystem} -> Layer none none {FileSystem}
 foreign pure node_of from "flick:FileSystem" "flickNode"
 

@@ -115,6 +115,8 @@ let apply_record_defaults defaults node =
       Fln.SpannedRecord sp (add_missing defaults [])
     | _ -> node
 
+/// Replaces an item by zero-based index and returns the updated list and the callback's extra
+/// result. Out-of-range indices return `None`.
 replace_nth : Int -> (a -> (a, b)) -> List a -> Option (List a, b)
 let replace_nth idx f xs =
   go : Int -> List a -> List a -> Option (List a, b)
@@ -129,6 +131,8 @@ let replace_nth idx f xs =
         go (i - 1) t ([h] ++ rev_pre)
   if idx < 0 then None else go idx xs []
 
+/// Removes the first matching field, preserving the other fields' order and spans, and returns the
+/// removed value without spans.
 remove_record_key :
   String ->
   List (String, Fln.Span, Fln.SpannedValue) ->
@@ -148,6 +152,8 @@ let remove_record_key key fields =
         go t ([(k, ks, fv)] ++ rev_pre)
   go fields []
 
+/// Applies a fallible update to the first matching field value, preserving its key span. Returns
+/// `None` if the field is missing or the update declines.
 update_record_field :
   String ->
   (Fln.SpannedValue -> Option (Fln.SpannedValue, Fln.Value)) ->
@@ -170,6 +176,8 @@ let update_record_field key f fields =
         go t ([(k, ks, fv)] ++ rev_pre)
   go fields []
 
+/// Removes the record field at the supplied path and returns the updated tree, a key, and the
+/// removed value. The final flag is true for a field removed directly from the root record.
 strip_unknown_at_steps :
   List Fln.PathStep -> Fln.SpannedValue -> Option (Fln.SpannedValue, String, Fln.Value, Bool)
 let rec strip_unknown_at_steps steps node =

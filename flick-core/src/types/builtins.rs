@@ -296,7 +296,10 @@ const ALLOWED: [Code; 2] = [codes::T059, codes::R012];
 /// dependency order.
 #[cfg(test)]
 pub(crate) fn check_sources(modules: &[(&str, &str)]) -> Vec<Interface> {
-    check_allowing(modules, &ALLOWED, false, true, |_, _| {})
+    // a renamed core module loses the lint exemption of its name, and the
+    // core keeps its public functions in the form they have
+    let allowed = [&ALLOWED[..], &[codes::T097]].concat();
+    check_allowing(modules, &allowed, false, true, |_, _| {})
 }
 
 /// [`check_sources`], also giving each module with its typing to `each`.

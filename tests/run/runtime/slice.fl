@@ -46,7 +46,7 @@ fail_fast : Ref (List String) ->{Async} String
 let fail_fast stopped =
   let slow = task {
     Effect.ensuring
-      (task { Ref.modify stopped (fun xs -> ((), xs ++ ["slow branch stopped"])) })
+      (task { Ref.modify stopped ((), _ ++ ["slow branch stopped"]) })
       (task {
         nap 2000
         "slow"
@@ -67,13 +67,13 @@ let main () =
   let shapes = List.map (scaled 2) [Circle 1, Rect 2 3]
   say (show shapes ++ " " ++ show (total shapes) ++ " " ++ show (shapes == [Circle 2, Rect 4 6]))
   let runs = Ref.make 0
-  let counted = task { Ref.modify runs (fun n -> (n + 1, n + 1)) }
+  let counted = task { Ref.modify runs (_1 + 1, _1 + 1) }
   say ("built, runs: " ++ show (Ref.get runs))
   let first = await counted
   let second = await counted
   say ("awaited twice: " ++ show (first, second))
   let shared = Ref.make 0
-  let bump = task { for _ <- List.range 0 100 do Ref.modify shared (fun n -> ((), n + 1)) }
+  let bump = task { for _ <- List.range 0 100 do Ref.modify shared ((), _ + 1) }
   let _ = parallel_all 8 (List.repeat 50 bump)
   say ("shared: " ++ show (Ref.get shared))
   say ("tail calls: " ++ show (count_down 0 10000000))

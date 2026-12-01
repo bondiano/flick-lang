@@ -10,7 +10,7 @@ test("JS backend component loads lazily on emit and refuses tampered bytes witho
       componentRequests.push(req.url());
     }
   });
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   // Checking alone never loads the backend component.
   expect(componentRequests).toEqual([]);

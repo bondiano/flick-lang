@@ -320,7 +320,7 @@ import Wow.Events as Events exposing (Bus)
 install_player_watch : s -> Bus -> Ref Int ->{} Unit
 let install_player_watch addon_scope bus aura_updates =
   Events.subscribe_unit_scoped addon_scope bus "UNIT_AURA" "player" (fun _unit ->
-    Ref.update aura_updates (fun n -> n + 1)
+    Ref.update aura_updates (+ 1)
   )
 ```
 

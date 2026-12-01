@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: 8929aebf48e3f24c
+source_hash: 44ed3f7cdf089d32
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -38,8 +38,7 @@ let read_config path =
 # import File exposing (File, Path, FileSystem, OpenError)
 #
 open_two : forall s. Path ->{Async, FileSystem, Scope s; OpenError} (File s, File s)
-let open_two path =
-  (File.open_scoped path, File.open_scoped path)
+let open_two = (File.open_scoped _1, File.open_scoped _1)
 ```
 
 `scope s { … }` вводит имя региона `s` для типов внутри тела и значение
@@ -572,7 +571,8 @@ from_acquire :
 собственный регион `t`, который заканчивается с освобождением ресурса:
 значение типа, называющего свой регион, например `File t`, в них хранить
 нельзя. `RcRef`, `RcMap` и `Pool` одалживают значение области вызова
-(`Scope t`) до её закрытия, поэтому их `get` даёт `a^{t}`.
+(`Scope t`) до её закрытия, поэтому их `get` даёт `a^{t}`; `Pool.use`
+одалживает элемент функции в аренду, как `ScopedRef.use`.
 
 `RcRef.make` также приобретает каждый ресурс в новом регионе. Его поле
 `acquire` имеет тип `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: приобретение

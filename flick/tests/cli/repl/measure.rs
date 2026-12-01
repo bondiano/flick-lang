@@ -21,7 +21,7 @@ fn repl_time_alloc_and_profile_commands_work_end_to_end_on_vm() {
             "--eval",
             ":time --runs 5 fib 12",
             "--eval",
-            ":alloc --check-leaks List.map (fun x -> x + 1) (List.range 0 100)",
+            ":alloc --check-leaks List.map (+ 1) (List.range 0 100)",
             "--eval",
             &format!(
                 ":profile --interval 16 --folded {} fib 14",

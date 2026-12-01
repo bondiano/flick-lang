@@ -101,7 +101,7 @@ let fingerprint s =
   String.slice 0 16 (Ts.sha256 text)
 
 entry : String -> Ts.Symbol -> (String, String)
-let entry key s = (key, kind_of s ++ " " ++ fingerprint s)
+let entry = (_1, kind_of _2 ++ " " ++ fingerprint _2)
 
 by_key : List (String, v) -> List (String, v)
 let by_key pairs = List.sort_by (fun (a, _) (b, _) -> compare a b) pairs
@@ -169,7 +169,7 @@ let snapshot dir =
           "."
         else
           "./" ++ String.slice (String.length name + 1) (String.length entrypoint) entrypoint
-      Option.map (fun js -> (entrypoint, js)) (Option.bind declarations_file (lookup sub targets))
+      Option.map (entrypoint, _) (Option.bind declarations_file (lookup sub targets))
     let files =
       List.filter_map declared (List.filter (fun e -> List.contains e entrypoints) wrapped)
     let modules =

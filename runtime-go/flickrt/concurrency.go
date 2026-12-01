@@ -1,11 +1,10 @@
 package flickrt
 
 import (
-	"fmt"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // Each fiber is a goroutine. A child ends with its value or the cause it
@@ -36,7 +35,10 @@ func (c *child) observe(f func(*child)) {
 // fork runs `task` as a child of `fb` in `owner`, calling `ended` when it
 // ends.
 // concurrent tells whether a fiber has run beside main.
-var concurrent atomic.Bool
+var (
+	concurrent       atomic.Bool
+	fiberMetricsHook atomic.Pointer[func(*Fiber) func(*Cause)]
+)
 
 func fork(fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
 	concurrent.Store(true)
@@ -47,15 +49,19 @@ func fork(fb *Fiber, owner *Owner, task Value, ended func(*child)) *child {
 	tc := counted(fb)
 	if tc != nil {
 		c.state.clock = tc
-		tc.running.Add(1)
+		tc.addRunning(1)
 	}
-	recorded := fiberMetrics(&inner)
+	var recorded func(*Cause)
+	if record := fiberMetricsHook.Load(); record != nil {
+		recorded = (*record)(&inner)
+	}
+	armSignals()
 	go func() {
 		if stressing {
 			stress()
 		}
 		if tc != nil {
-			defer tc.running.Add(-1)
+			defer tc.addRunning(-1)
 		}
 		c.value, c.cause = catch(func() Value { return Run(&inner, task) })
 		if recorded != nil {
@@ -133,6 +139,8 @@ func (c *child) result() Value {
 	return c.value
 }
 
+func (c *child) exit() *Exit { return &Exit{c.value, c.cause} }
+
 // Supervised is the `Failure` a supervisor sees: the cause of a child, and
 // whether its owner's closing interrupted it.
 type Supervised struct {
@@ -197,6 +205,9 @@ func FiberSpawn(fb *Fiber, owner, supervisor, task Value) Value {
 			o.report(failed)
 		}
 	})
+	if o.children == nil {
+		o.children = map[*child]struct{}{}
+	}
 	o.children[c] = struct{}{}
 	if traced {
 		traceEvent("spawn", "o", o.trace, "f", traceChild(c))
@@ -290,7 +301,7 @@ func ParallelPair(fb *Fiber, a, b Value) Value { return all(fb, []Value{a, b}, 0
 func ParallelAll(fb *Fiber, limit, tasks Value) Value {
 	n := limit.(int32)
 	if n <= 0 {
-		panic(Defect{fmt.Sprintf("RangeError: parallel_all needs a positive finite integer limit, not %d", n)})
+		panic(Defect{"RangeError: parallel_all needs a positive finite integer limit, not " + strconv.Itoa(int(n))})
 	}
 	return all(fb, List(tasks), int(n))
 }
@@ -348,59 +359,6 @@ func race(fb *Fiber, a, b Value, success bool) Value {
 
 func RaceSuccess(fb *Fiber, a, b Value) Value { return race(fb, a, b, true) }
 func RaceFirst(fb *Fiber, a, b Value) Value   { return race(fb, a, b, false) }
-
-// timeoutAfter is the task's result, or `late()` when `millis` pass first,
-// the task interrupted and awaited.
-func timeoutAfter(fb *Fiber, millis Value, task Value, done func(Value) Value, late func() Value) Value {
-	timer, cancel := clockOf(fb).timer(time.Duration(millis.(float64) * float64(time.Millisecond)))
-	defer cancel()
-	c := fork(fb, fb.owner, task, nil)
-	switch firstClosed(fb, c.done, timer, signalOf(fb)) {
-	case 0:
-		return done(c.result())
-	case 1:
-		stop(fb, c)
-		return late()
-	}
-	stop(fb, c)
-	panic(fb.state.stopped())
-}
-
-var timeoutError = NewData(Tag("Prelude.TimeoutError.TimeoutError"))
-
-func Timeout(fb *Fiber, millis, task Value) Value {
-	return timeoutAfter(fb, millis, task, func(v Value) Value { return v }, func() Value { return Fail(timeoutError) })
-}
-
-func TimeoutOption(fb *Fiber, millis, task Value) Value {
-	return timeoutAfter(fb, millis, task, Some, func() Value { return None })
-}
-
-// sleep blocks for `d` of the fiber's clock.
-func sleep(fb *Fiber, d time.Duration) {
-	ch, cancel := clockOf(fb).timer(d)
-	defer cancel()
-	wait(fb, ch)
-}
-
-// sleepFor sleeps for a duration: one that is not positive yields, an
-// infinite one never ends.
-func sleepFor(fb *Fiber, d *Duration) {
-	switch {
-	case !DurationIsPositive(d).(bool):
-		EffectYieldNow(fb)
-	case d.infinite():
-		wait(fb, nil)
-	default:
-		sleep(fb, idleDuration(d))
-	}
-}
-
-// EffectSleep is `Effect.sleep duration`.
-func EffectSleep(fb *Fiber, d Value) Value {
-	sleepFor(fb, dur(d))
-	return Unit
-}
 
 func EffectNever(fb *Fiber) Value {
 	wait(fb, nil)

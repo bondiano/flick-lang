@@ -6,7 +6,7 @@ module App.Main exposing (main)
 issues : SchemaError -> String
 let issues (SchemaError found) =
   let first : List SchemaIssue = found
-  "err " ++ String.join "; " (List.map (fun i -> i.message) first)
+  "err " ++ String.join "; " (List.map .message first)
 
 wire : Result SchemaError Json -> String
 let wire result =

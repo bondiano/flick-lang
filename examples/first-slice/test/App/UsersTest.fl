@@ -15,7 +15,7 @@ users_test : Layer none none {Users}
 let users_test =
   Layer.succeed Users {
     get = fun id ->
-      match List.find (fun user -> eq user.id id) [ada, grace] with
+      match List.find (eq _.id id) [ada, grace] with
       | Some user -> user
       | None -> Fail.fail (NotFound id)
   }

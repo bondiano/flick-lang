@@ -1,7 +1,7 @@
 ---
 title: Проектирование программы с эффектами
 description: Отделите логику предметной области от внешних вызовов, выберите реализации сервисов в точке входа и предоставьте тестовые реализации в тестах.
-source_hash: 43fe09dc9d174624
+source_hash: 4111e370138b9929
 ---
 
 Поиск пользователя можно написать одной функцией: вызвать поиск из учебного
@@ -362,7 +362,7 @@ let users_live =
   }
 
 log_live : Layer none none {Log}
-let log_live = Layer.succeed Log { info = fun line -> console_log "[log] \{line}" }
+let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 ```
 
 `Layer.succeed Users` принимает запись с реализациями операций сервиса `Users`.
@@ -522,7 +522,7 @@ let load_two first_id second_id =
 #   }
 #
 # log_live : Layer none none {Log}
-# let log_live = Layer.succeed Log { info = fun line -> console_log "[log] \{line}" }
+# let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }
 #
 describe : String ->{Async, Users, Log} String
 let describe raw =
@@ -613,7 +613,7 @@ users_test : Layer none none {Users}
 let users_test =
   Layer.succeed Users {
     get = fun id ->
-      match List.find (fun user -> eq user.id id) [ada, grace] with
+      match List.find (eq _.id id) [ada, grace] with
       | Some user -> user
       | None -> Fail.fail (NotFound id);
   }
@@ -689,7 +689,7 @@ let log_test lines =
 # let users_test =
 #   Layer.succeed Users {
 #     get = fun id ->
-#       match List.find (fun user -> eq user.id id) [ada, grace] with
+#       match List.find (eq _.id id) [ada, grace] with
 #       | Some user -> user
 #       | None -> Fail.fail (NotFound id);
 #   }

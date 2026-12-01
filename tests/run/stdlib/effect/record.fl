@@ -15,8 +15,8 @@ let main () =
   line
     "from"
     (show (
-      Record.from_iterable_with (fun s -> (s, String.length s)) ["ab", "c"],
-      Record.from_iterable_by (fun s -> "k" ++ s) ["ab", "c"],
+      Record.from_iterable_with (_1, String.length _1) ["ab", "c"],
+      Record.from_iterable_by ("k" ++) ["ab", "c"],
     ))
   line
     "size"
@@ -38,13 +38,11 @@ let main () =
       Record.pop "b" d,
       Record.pop "z" d,
     ))
-  line
-    "modify"
-    (show (Record.modify "a" (fun n -> n * 10) d, Record.replace "z" 0 d, Record.replace "c" 0 d))
+  line "modify" (show (Record.modify "a" (* 10) d, Record.replace "z" 0 d, Record.replace "c" 0 d))
   line
     "map"
     (show (
-      Record.map (fun v k -> k ++ show v) d,
+      Record.map (_2 ++ show _1) d,
       Record.map_keys (fun k v -> k ++ show v) d,
       Record.map_entries (fun v k -> (String.trim (" " ++ k ++ k), v * 2)) d,
     ))
@@ -78,7 +76,7 @@ let main () =
   line
     "union"
     (show (
-      Record.union other (fun a b -> a + b) d,
+      Record.union other (+) d,
       Record.intersection other (fun a b -> (a, b)) d,
       Record.difference other d,
     ))
@@ -96,7 +94,7 @@ let main () =
   line
     "eq"
     (show (
-      Record.make_equivalence (fun a b -> a == b) d d,
+      Record.make_equivalence (==) d d,
       d == Record.from_entries [("c", 3), ("b", 2), ("a", 1)],
       d == sub,
     ))

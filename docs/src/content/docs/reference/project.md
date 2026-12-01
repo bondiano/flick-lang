@@ -36,6 +36,7 @@ dialect = "postgresql"
 [lint]
 allow = ["FLICK-T021"]
 no-let-assert = false
+short-functions = "require"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -63,6 +64,7 @@ max-params = 5
 | `sql.dialect` | the SQL dialect of `sql table` and `sql { … }` (see [sql.md](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` and `"oracle"` are recognized but not supported yet | `"postgresql"` |
 | `lint.allow` | warning codes not reported, such as `"FLICK-T021"`; errors cannot be turned off | `[]` |
 | `lint.no-let-assert` | `true` makes every `let assert` an error (`FLICK-T027`), in `flick check`, `build`, `test` and the editor | `false` |
+| `lint.short-functions` | `"require"` makes a `fun` or a section with a shorter equivalent form (an accessor, an operator, an operator or expression section) an error with a safe fix (`FLICK-T097`), `"warn"` a warning, `"off"` reports nothing | `"require"` |
 | `lint.unused-proof-premises` | `true` warns about unused premises in checked proofs (`FLICK-T092`), in `flick prove` and the editor | `false` |
 | `lint.max-function-lines` | lines of a function body past which `FLICK-T036` warns | `60` |
 | `lint.max-nesting` | how deep `if`, `match`, `fun`, `do`, `task` and `for` nest before `FLICK-T037` warns | `4` |
@@ -97,7 +99,15 @@ virtual workspace root (`FLICK-P005`).
 | `target.js.ui` | module specifier rendering and mounting views in place of React (exports every name `Ui` and `Action` bind from `@flick-lang/effect-ts/ui` and `@flick-lang/effect-ts/ui/react`; relative paths are from the project root) | React |
 | `target.go.cgo` | boolean; enable cgo (`CGO_ENABLED=1`) when building Go executables | `false` |
 | `target.go.kind` | `"app"` or `"library"` (`"library"` is declared and currently refused by `flick/go` with `FLICK-P012`) | `"app"` |
-| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, or `"tier2"`; execution tier for the in-process VM (`flick run` and `flick test` default to tier 2 on native builds with `native-regions` enabled, falling back to `"1"` when `native-regions` is disabled; `"1"` / `"tier1"` selects the tier-1 bytecode VM; `"0"` / `"tier0"` selects the tier-0 reference oracle; `flick repl` defaults to tier 0); overridden by `--vm-tier` | `"2"` (native with `native-regions`) / `"1"` |
+| `target.vm.tier` | `"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, or `"tier2"`; execution tier for the VM (`flick run`, `flick test`, and `flick build --target vm --exe` default to tier 2 on native builds with `native-regions` enabled, falling back to `"1"` when `native-regions` is disabled; `"1"` / `"tier1"` selects the tier-1 bytecode VM; `"0"` / `"tier0"` selects the tier-0 reference oracle; `flick repl` defaults to tier 0); overridden by `--vm-tier` / `--tier` | `"2"` (native with `native-regions`) / `"1"` |
+| `target.vm.exe` | boolean; pack each `flick build --target vm` entry onto the matching `flick-vm` runtime as a standalone Quickbin executable (`flick-<entry>`) | `false` |
+| `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset embedded into `--exe` executables | `"all"` |
+| `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `--exe` | `[]` |
+| `target.vm.deny-capability` | list of capability names revoked in `--exe` | `[]` |
+| `target.vm.fuel` | positive integer string; maximum VM instruction/step fuel embedded into `--exe` | none |
+| `target.vm.heap-bytes` | positive integer string; maximum live VM heap byte budget embedded into `--exe` | none |
+| `target.vm.wall-time` | positive duration string (`"500ms"`, `"5s"`, `"2m"`, or milliseconds); wall-clock limit embedded into `--exe` | none |
+| `target.vm.max-stack-depth` | positive integer string; maximum VM call-frame depth embedded into `--exe` | none |
 
 `flick new` takes its template files from the selected target backend (`--target js` by default creates an RT project with `[tools] "flick/js" = ["pnpm"]`, `@flick-lang/runtime` and no Effect dependency; `--target go` creates a Go project with `[build] target = "go"`, `[tools] "flick/go" = ["go"]`, and no `package.json`), or from a third-party package via `--from`. Pass `--runtime rt` to `build`, `run`, `dev`, `test` or `inspect` to select RT for one invocation of an Effect project. Set `[target.js] runtime = "effect"` explicitly when a project needs the Effect adapter and add `@flick-lang/effect-ts` to its dependencies.
 

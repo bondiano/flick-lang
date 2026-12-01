@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 
 use crate::diagnostics::{Edit, Severity, codes};
 use crate::source::SourceMap;
+use crate::types::lint_tests::check;
 
 /// `signature` of the foreign function `f` after the fixes of its T059, with
 /// the metadata line `meta`, and what the check says of the result.
@@ -127,4 +128,22 @@ fn a_method_signature_stays_when_the_body_names_its_binders() {
         "over : (forall v. a^v -> b)^c -> (Box a)^d -> (Box b)^(c + d)",
         body
     ));
+}
+
+#[test]
+fn a_function_whose_body_does_not_check_gets_no_signature() {
+    let text = "module Probe exposing (..)\n\nlet broken x = x + \"a\"\n\nlet fine x = x + 1\n";
+    let diagnostics = check(text);
+    let fixes = |name: &str| {
+        diagnostics
+            .iter()
+            .filter(|d| d.code == codes::T004 && d.message.contains(name))
+            .flat_map(|d| d.fixes.iter().map(|f| f.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(fixes("`broken`").is_empty(), "{diagnostics:?}");
+    assert!(
+        fixes("`fine`").iter().any(|m| m.contains("Int -> Int")),
+        "{diagnostics:?}"
+    );
 }

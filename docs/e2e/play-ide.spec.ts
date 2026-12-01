@@ -30,7 +30,7 @@ let main () =
 `;
 
 test("the editor shows what the checker knows, over non-ASCII text", async ({ page }) => {
-  await page.goto("/flick-lang/play/");
+  await page.goto("/play/");
   await ready(page);
   await replaceSource(page, SOURCE);
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });

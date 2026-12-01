@@ -24,7 +24,7 @@ type Packed (r : ServiceRow) =
   | Packed (Eff s none Int) : Packed {Db | s}
 
 provided : Packed {Db} ->{} Int
-let provided packed = provide (Layer.succeed Db { get = fun key -> key + 5 }) {
+let provided packed = provide (Layer.succeed Db { get = (+ 5) }) {
   match packed with
   | Packed work -> await work
 }
@@ -44,7 +44,7 @@ let closed () = scope s {
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (show (execute (Value 42)))
-  let read = provide (Layer.succeed Db { get = fun key -> key + 100 }) { execute (Read 7) }
+  let read = provide (Layer.succeed Db { get = (+ 100) }) { execute (Read 7) }
   Platform.stdout_line (show read)
   Platform.stdout_line (show (provided (Packed (task { Db.get 4 }))))
   let recovered =

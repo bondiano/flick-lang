@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: c333e34afa758729
+source_hash: 498ed73dac735705
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -230,7 +230,7 @@ component counter_view () = ui {
   button
     {
       disabled = false;
-      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) });
+      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (+ 1) });
     }
     (text (Atom.value count |> show))
 }
@@ -284,7 +284,7 @@ remove : Action.Action (Float, Ui.ClickSnapshot)
 let remove =
   Action.exhaust (fun (id, _) ->
     task {
-      Atom.update items (List.filter (fun i -> i != id))
+      Atom.update items (List.filter (!= id))
       Atom.forget drafts id
     })
 ```
@@ -327,7 +327,7 @@ props, рендер — текущие. Наведение на `component` по
 ```flick
 component counter (start : Float) =
   let count = Atom.local start
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
   ui {
     let n = Atom.value count
     button { on_click = bump; disabled = false } (text (show n))
@@ -362,7 +362,7 @@ component clock () =
         Effect.forever
           (task {
             Effect.sleep second
-            Atom.update seconds (fun n -> n + 1)
+            Atom.update seconds (+ 1)
           })
       })
   ui { text (show (Atom.value seconds)) }
@@ -501,7 +501,7 @@ let place = Atom.mutation ["orders"] Shop.place
 # let count = Atom.make 0
 #
 increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 ```
 
 `Action.with action arg` передаёт действию аргумент как данные: каждый

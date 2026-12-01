@@ -61,7 +61,8 @@ function defaultRoomServer(): string {
   if (typeof window === "undefined") return "";
   const config = document.getElementById("flick-repl")?.dataset.roomServer;
   if (config) return roomServerOrigin(config, location.href) ?? "";
-  return location.hostname.endsWith(".github.io") ? PIPE_ORIGIN : location.origin;
+  const { hostname, origin } = location;
+  return hostname === "flick-lang.dev" || hostname.endsWith(".github.io") ? PIPE_ORIGIN : origin;
 }
 
 async function roomConnector(origin: string) {

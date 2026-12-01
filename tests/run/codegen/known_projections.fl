@@ -29,7 +29,7 @@ summarize : Pokemon -> Summary
 let summarize pokemon = {
   id = pokemon.id
   name = pokemon.name
-  types = List.map (fun item -> item.info.name) pokemon.types
+  types = List.map .info.name pokemon.types
 }
 
 // Small enough to be inlined at each full application; `List.map` takes it

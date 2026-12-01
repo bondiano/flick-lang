@@ -101,7 +101,7 @@ problems : Problems -> Ui
 let problems found = ui {
   let lines =
     List.flat_map
-      (fun (subject, messages) -> List.map (fun m -> String.trim "\{subject} \{m}") messages)
+      (fun (subject, messages) -> List.map (String.trim "\{subject} \{_}") messages)
       found
   if lines == [] then
     empty

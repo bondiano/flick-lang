@@ -1,0 +1,195 @@
+/// Character classification, Unicode encoding, and string layout for the FLN lexer.
+private module Fln.Lex.Text exposing (..)
+
+import Bytes
+
+is_upper : Int -> Bool
+let is_upper ch = ch >= 65 && ch <= 90
+
+is_lower : Int -> Bool
+let is_lower ch = ch >= 97 && ch <= 122
+
+is_digit : Int -> Bool
+let is_digit ch = ch >= 48 && ch <= 57
+
+is_ident_start : Int -> Bool
+let is_ident_start ch = is_upper ch || is_lower ch || ch == 95
+
+is_ident_cont : Int -> Bool
+let is_ident_cont ch = is_ident_start ch || is_digit ch
+
+hex_val : Int -> Int
+let hex_val ch =
+  if ch >= 48 && ch <= 57 then
+    ch - 48
+  else if ch >= 65 && ch <= 70 then
+    ch - 55
+  else if ch >= 97 && ch <= 102 then
+    ch - 87
+  else
+    -1
+
+reserved_keywords : List String
+let reserved_keywords = [
+  "_",
+  "as",
+  "assert",
+  "await",
+  "break",
+  "class",
+  "continue",
+  "deriving",
+  "do",
+  "else",
+  "error",
+  "exposing",
+  "false",
+  "for",
+  "forall",
+  "foreign",
+  "from",
+  "fun",
+  "if",
+  "ignore",
+  "import",
+  "in",
+  "instance",
+  "kind",
+  "lazy",
+  "let",
+  "match",
+  "module",
+  "mut",
+  "none",
+  "not",
+  "opaque",
+  "provide",
+  "rec",
+  "scope",
+  "service",
+  "task",
+  "then",
+  "true",
+  "try",
+  "type",
+  "when",
+  "where",
+  "with",
+  "yield",
+]
+
+encode_codepoint : Int -> Option String
+let encode_codepoint cp =
+  if cp < 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) then
+    None
+  else
+    let bytes =
+      if cp < 128 then
+        [cp]
+      else if cp < 2048 then
+        [192 + cp / 64, 128 + cp % 64]
+      else if cp < 65536 then
+        [224 + cp / 4096, 128 + (cp / 64) % 64, 128 + cp % 64]
+      else
+        [240 + cp / 262144, 128 + (cp / 4096) % 64, 128 + (cp / 64) % 64, 128 + cp % 64]
+    match Bytes.from_list bytes with
+    | Ok packed -> Bytes.decode_utf8 packed
+    | Err _ -> None
+
+split_lines_lf : String -> List String
+let split_lines_lf text =
+  let n = String.length text
+  go : Int -> Int -> List String -> List String
+  let rec go i start acc =
+    if i >= n then
+      List.reverse ([String.slice start n text] ++ acc)
+    else
+      let ch = Option.with_default (-1) (String.char_code_at i text)
+      if ch == 13 && i + 1 < n && String.char_code_at (i + 1) text == Some 10 then
+        go (i + 2) (i + 2) ([String.slice start i text] ++ acc)
+      else if ch == 10 then
+        go (i + 1) (i + 1) ([String.slice start i text] ++ acc)
+      else
+        go (i + 1) start acc
+  go 0 0 []
+
+count_leading_spaces : String -> Int
+let count_leading_spaces s =
+  let n = String.length s
+  go : Int -> Int
+  let rec go i = if i < n && String.char_code_at i s == Some 32 then go (i + 1) else i
+  go 0
+
+dedent_multiline : String -> String
+let dedent_multiline raw =
+  let n = String.length raw
+  let trimmed_lead =
+    if n >= 2 && String.char_code_at 0 raw == Some 13 && String.char_code_at 1 raw == Some 10 then
+      String.slice 2 n raw
+    else if n >= 1 && String.char_code_at 0 raw == Some 10 then
+      String.slice 1 n raw
+    else
+      raw
+  let lines = split_lines_lf trimmed_lead
+  let count = List.length lines
+  let last_line = Option.with_default "" (List.get (count - 1) lines)
+  let last_spaces = count_leading_spaces last_line
+  let closing_only_spaces = count > 1 && last_spaces == String.length last_line
+  let body_lines = if closing_only_spaces then List.take (count - 1) lines else lines
+  min_of : Int -> List String -> Int
+  let rec min_of cur xs =
+    match xs with
+    | [] -> cur
+    | [line, ...rest] ->
+      let ln = String.length line
+      let sp = count_leading_spaces line
+      if ln == 0 || sp == ln then
+        min_of cur rest
+      else
+        min_of (if cur < 0 || sp < cur then sp else cur) rest
+  let base_min = if closing_only_spaces then last_spaces else -1
+  let indent =
+    let m = min_of base_min body_lines
+    if m < 0 then 0 else m
+  let stripped =
+    List.map
+      (fun line ->
+        let ln = String.length line
+        if ln <= indent then "" else String.slice indent ln line
+      )
+      body_lines
+  String.join "\n" stripped
+
+hex_digit : Int -> String
+let hex_digit d = String.slice d (d + 1) "0123456789abcdef"
+
+hex_escape : Int -> String
+let hex_escape cp =
+  if cp < 16 then
+    "\\u{" ++ hex_digit cp ++ "}"
+  else
+    "\\u{" ++ hex_digit (cp / 16) ++ hex_digit (cp % 16) ++ "}"
+
+has_dot_or_exp : String -> Bool
+let has_dot_or_exp s =
+  let n = String.length s
+  go : Int -> Bool
+  let rec go i =
+    if i >= n then
+      false
+    else
+      let ch = Option.with_default 0 (String.char_code_at i s)
+      if ch == 46 || ch == 101 || ch == 69 then true else go (i + 1)
+  go 0
+
+spaces : Int -> String
+let spaces n =
+  go : Int -> List String -> String
+  let rec go k acc = if k <= 0 then String.join "" acc else go (k - 1) ([" "] ++ acc)
+  go n []
+
+format_con_name : List String -> String -> String
+let format_con_name path name =
+  match path with
+  | [] -> name
+  | _ -> String.join "." path ++ "." ++ name

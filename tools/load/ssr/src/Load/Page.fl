@@ -43,7 +43,7 @@ clicks : Atom.Writable Int
 let clicks = Atom.make 0
 
 click : Action.Action Ui.ClickSnapshot
-let click = Action.exhaust (fun _ -> task { Atom.update clicks (fun n -> n + 1) })
+let click = Action.exhaust (fun _ -> task { Atom.update clicks (+ 1) })
 
 shown : Ui.View Unit
 let shown =

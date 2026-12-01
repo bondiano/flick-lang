@@ -55,7 +55,7 @@ func TestParseTestArgsProgress(t *testing.T) {
 
 func TestWriteTestResultFlushes(t *testing.T) {
 	outMu.Lock()
-	previous := stdout
+	previous := outWriter()
 	previous.Flush()
 	defer func() {
 		stdout = previous

@@ -10,6 +10,9 @@
 
 mod config;
 mod eval;
+mod image;
+
+use image::SaveSummary;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::Arc;
@@ -43,6 +46,7 @@ pub struct ReplVmSession {
     sandbox: SandboxConfig,
     program_args: Vec<String>,
     active: Option<ActiveReplEval>,
+    last_save: SaveSummary,
     #[cfg(target_arch = "wasm32")]
     host_js: Option<JsValue>,
 }
@@ -63,6 +67,7 @@ impl ReplVmSession {
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
             active: None,
+            last_save: SaveSummary::default(),
             #[cfg(target_arch = "wasm32")]
             host_js: None,
         })
@@ -170,15 +175,7 @@ impl ReplVmSession {
     pub fn reset(&mut self) {
         self.active = None;
         let _ = self.inner.shutdown();
-        let mut fresh = InnerSession::with_sandbox(self.host_mode, self.sandbox.clone());
-        fresh.set_program_args(self.program_args.clone());
-        #[cfg(target_arch = "wasm32")]
-        if let Some(host) = self.host_js.as_ref() {
-            let boxed =
-                JsHostCallbacks::new(host.clone()).map(|cb| Box::new(cb) as Box<dyn HostCallbacks>);
-            fresh.set_host_callbacks(boxed);
-        }
-        self.inner = fresh;
+        self.inner = self.fresh_inner();
     }
 
     /// Returns `true` if a cooperative phrase evaluation is suspended.
@@ -221,6 +218,17 @@ impl ReplVmSession {
     pub fn shutdown(&mut self) -> Result<(), JsValue> {
         self.active = None;
         self.inner.shutdown().map_err(|err| JsValue::from_str(&err))
+    }
+    pub(super) fn fresh_inner(&self) -> InnerSession {
+        let mut fresh = InnerSession::with_sandbox(self.host_mode, self.sandbox.clone());
+        fresh.set_program_args(self.program_args.clone());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(host) = self.host_js.as_ref() {
+            let boxed =
+                JsHostCallbacks::new(host.clone()).map(|cb| Box::new(cb) as Box<dyn HostCallbacks>);
+            fresh.set_host_callbacks(boxed);
+        }
+        fresh
     }
 }
 
@@ -279,6 +287,7 @@ impl ReplVmSession {
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
             active: None,
+            last_save: SaveSummary::default(),
         })
     }
 }

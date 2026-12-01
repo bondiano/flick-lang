@@ -2,7 +2,7 @@
 module App.Hygiene exposing (..)
 
 inc : Float -> Float
-let inc n = n + 1
+let inc = (+ 1)
 
 all : List Float -> List Float
 let all xs = List.map (fun x -> inc x) xs

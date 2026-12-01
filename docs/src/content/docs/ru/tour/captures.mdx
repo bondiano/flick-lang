@@ -2,7 +2,7 @@
 title: Переменные в задаче
 description: "`task` и `fun` не могут использовать `let mut`; компилятор подсказывает, что использовать вместо неё."
 tableOfContents: false
-source_hash: 4d6eb27715afd358
+source_hash: bac4b55b9b69040b
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -21,7 +21,7 @@ import TourLesson from "../../../../components/TourLesson.astro";
 указанного типа, который вызывают, как `action` ниже, считается чистой
 функцией. Поэтому ему нельзя передать `say`, которая печатает:
 
-```flick fail FLICK-T003
+```flick fail FLICK-T003 FLICK-T097
 say : Unit ->{Host.Console} Unit
 let say () = Platform.stdout_line "hi"
 

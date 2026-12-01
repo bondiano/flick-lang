@@ -360,7 +360,7 @@ fn t051_fix_does_not_eagerly_evaluate_field_receiver_fallback() {
 
 fallback : Ref Int ->{} { value : Int }
 let fallback calls =
-  Ref.update calls (fun n -> n + 1)
+  Ref.update calls (+ 1)
   { value = 2 }
 
 pick : Ref Int -> Option Int ->{} Int

@@ -74,6 +74,26 @@ fn offset(n: usize) -> u32 {
     u32::try_from(n).expect("source offsets fit in u32")
 }
 
+/// The largest index a numbered placeholder may have: `_255`.
+pub const MAX_PLACEHOLDER_INDEX: u32 = 255;
+
+/// The digits of a numbered placeholder `_1`, `_02`, …: exact `_` plus ASCII
+/// digits. `_1_value` and `value_1` stay names.
+pub fn placeholder_digits(text: &str) -> Option<&str> {
+    let digits = text.strip_prefix('_')?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
+/// The index of a well-formed placeholder: no leading zero, at most
+/// [`MAX_PLACEHOLDER_INDEX`].
+pub fn placeholder_index(text: &str) -> Option<u32> {
+    let digits = placeholder_digits(text)?;
+    if digits.starts_with('0') || digits.len() > 3 {
+        return None;
+    }
+    digits.parse().ok().filter(|&n| n <= MAX_PLACEHOLDER_INDEX)
+}
+
 #[inline]
 const fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -220,6 +240,9 @@ impl Lexer<'_> {
         };
         if text == "_" {
             K::Underscore
+        } else if let Some(digits) = placeholder_digits(text) {
+            self.check_placeholder(start, digits);
+            K::Placeholder
         } else if lead.is_ascii_uppercase() {
             K::Con
         } else if let Some(kind) = keyword(text) {
@@ -231,6 +254,23 @@ impl Lexer<'_> {
         } else {
             K::Ident
         }
+    }
+
+    /// Reports a placeholder whose index has a leading zero or is too large;
+    /// its token stays a placeholder, never a name.
+    fn check_placeholder(&mut self, start: usize, digits: &str) {
+        let text = &self.text[start..self.pos];
+        if placeholder_index(text).is_some() {
+            return;
+        }
+        let message = if digits.starts_with('0') {
+            format!("`{text}` is not a placeholder: indices start at `_1` and have no leading zero")
+        } else {
+            format!(
+                "`{text}` is not a placeholder: the largest index is `_{MAX_PLACEHOLDER_INDEX}`"
+            )
+        };
+        self.error(codes::S020, start, self.pos, message);
     }
 
     fn scan_whitespace_with_tabs(&mut self) {

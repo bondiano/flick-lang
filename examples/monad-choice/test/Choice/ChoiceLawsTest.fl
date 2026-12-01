@@ -50,13 +50,13 @@ let tests = [
     (fun (n, (f, g)) ->
       let tree = covariant_pair n
       u : Covariant.Choice Choices (Int -> Int)
-      let u = map (fun k x -> f x + k) (choose (Choices 1 [2]))
+      let u = map (f _2 + _1) (choose (Choices 1 [2]))
       v : Covariant.Choice Choices (Int -> Int)
-      let v = map (fun k x -> g x - k) (choose (Choices 3 [4]))
+      let v = map (g _2 - _1) (choose (Choices 3 [4]))
       step : Int -> Covariant.Choice Choices Int
-      let step x = map (fun d -> f x + d) (choose (Choices 0 [5]))
+      let step x = map (f x +) (choose (Choices 0 [5]))
       next : Int -> Covariant.Choice Choices Int
-      let next x = map (fun d -> g x * d) (choose (Choices 1 [2]))
+      let next x = map (g x *) (choose (Choices 1 [2]))
       let ap = fun mf mx -> map2 (fun fn x -> fn x) mf mx
       let comp = ap (ap (pure (fun fn gn x -> fn (gn x))) u) v
       Test.all [
@@ -65,7 +65,7 @@ let tests = [
         Test.equal (run_cov_all tree) (run_cov_all (ap (pure identity) tree)),
         Test.equal (run_cov_all (ap comp tree)) (run_cov_all (ap u (ap v tree))),
         Test.equal (run_cov_all (pure (f n))) (run_cov_all (ap (pure f) (pure n))),
-        Test.equal (run_cov_all (ap u (pure n))) (run_cov_all (ap (pure (fun fn -> fn n)) u)),
+        Test.equal (run_cov_all (ap u (pure n))) (run_cov_all (ap (pure (_ n)) u)),
         Test.equal (run_cov_all (step n)) (run_cov_all (flat_map step (pure n))),
         Test.equal (run_cov_all tree) (run_cov_all (flat_map pure tree)),
         Test.equal
@@ -80,9 +80,9 @@ let tests = [
       let cov = covariant_pair n
       let inv = invariant_pair n
       step : Int -> Invariant.ChoiceT Choices Choices Int
-      let step x = map (fun d -> f x + d) (choose (Choices 0 [5]))
+      let step x = map (f x +) (choose (Choices 0 [5]))
       next : Int -> Invariant.ChoiceT Choices Choices Int
-      let next x = map (fun d -> g x * d) (choose (Choices 1 [2]))
+      let next x = map (g x *) (choose (Choices 1 [2]))
       base : Choices Int
       let base = Choices n [n + 1]
       let lifted : Invariant.ChoiceT Choices Choices Int = lift base

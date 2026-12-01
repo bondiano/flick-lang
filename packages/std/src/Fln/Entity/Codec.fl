@@ -43,6 +43,8 @@ let decode_component_with opts doc_ver (Registry m) node =
         span = Some (Fln.spanned_span node)
       })
 
+/// Adds decoded components to a bag and rejects duplicate tags. Error paths count items from the
+/// supplied starting index.
 decode_bag_items :
   SceneOptions ->
   Int ->
@@ -70,6 +72,7 @@ let rec decode_bag_items opts doc_ver registry idx rem bag =
       else
         decode_bag_items opts doc_ver registry (idx + 1) rest (set_component comp bag)
 
+/// Decodes a spanned list with the scene options, document version, and registry. Tags must be unique.
 decode_bag_spanned :
   SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError ComponentBag
 let decode_bag_spanned opts doc_ver registry node =
@@ -94,6 +97,7 @@ let decode_bag_with opts doc_ver registry text =
 decode_bag : Registry -> String -> Result Fln.Error ComponentBag
 let decode_bag registry text = decode_bag_with default_scene_options 1 registry text
 
+/// Adds missing fields to a record and canonicalizes the result.
 merge_record_extras : List (String, Fln.Value) -> Fln.Value -> Fln.Value
 let merge_record_extras extras val =
   match extras with
@@ -154,6 +158,7 @@ let encode_bag_pretty bag =
 
 // --- Entity & Scene Decoding / Encoding ---
 
+/// Returns the first matching field's key span and spanned value.
 find_spanned_field :
   String -> List (String, Fln.Span, Fln.SpannedValue) -> Option (Fln.Span, Fln.SpannedValue)
 let find_spanned_field key fields =
@@ -161,6 +166,7 @@ let find_spanned_field key fields =
   | Some (_, ks, fv) -> Some (ks, fv)
   | None -> None
 
+/// Strict mode reports the first unknown key's span. Preserve mode canonicalizes extras and sorts by key.
 check_record_extras :
   Fln.Codec.UnknownFields ->
   List String ->
@@ -186,6 +192,7 @@ let check_record_extras policy known fields =
           go rest ([(k, Fln.canonicalize (Fln.spanned_value fv))] ++ rev_extras)
   go fields []
 
+/// Extracts a string or reports a type error at the value's span.
 decode_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError String
 let decode_string_spanned node =
   match node with
@@ -198,6 +205,7 @@ let decode_string_spanned node =
         span = Some (Fln.spanned_span node)
       })
 
+/// Decodes nullary `None` or `Some` with one string. Errors retain the offending span.
 decode_opt_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError (Option String)
 let decode_opt_string_spanned node =
   match node with
@@ -211,6 +219,7 @@ let decode_opt_string_spanned node =
         span = Some (Fln.spanned_span node)
       })
 
+/// Decodes a string list in order. Invalid items report their zero-based index and span.
 decode_string_list_spanned : Fln.SpannedValue -> Result Fln.DecodeError (List String)
 let decode_string_list_spanned node =
   match node with
@@ -232,9 +241,12 @@ let decode_string_list_spanned node =
         span = Some (Fln.spanned_span node)
       })
 
+/// Keys recognized by the entity decoder.
 entity_known_fields : List String
 let entity_known_fields = ["id", "name", "tags", "components", "children"]
 
+/// Decodes an entity tree. Requires `id` and supplies empty defaults for name, tags, components,
+/// and children.
 decode_entity_spanned :
   SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError Entity
 let rec decode_entity_spanned opts doc_ver registry node =
@@ -378,9 +390,11 @@ let encode_entity_pretty ent =
     | Ok s -> Ok s
     | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
 
+/// Keys recognized by the scene decoder.
 scene_known_fields : List String
 let scene_known_fields = ["version", "entities"]
 
+/// Decodes a scene with required `entities` and `version` defaulting to 1. Errors carry paths and spans.
 decode_scene_spanned : SceneOptions -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError Scene
 let decode_scene_spanned opts registry node =
   match node with

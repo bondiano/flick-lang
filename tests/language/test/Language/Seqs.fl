@@ -34,7 +34,7 @@ let tests = [
     ),
     Test.test "iterate, repeat, cycle, unfold" (fun () ->
       Test.equal ([1, 2, 4, 8], [7, 7, 7], [1, 2, 1, 2, 1], ([] : List Int), [3, 2, 1]) (
-        Seq.to_list (Seq.take 4 (Seq.iterate (fun x -> x * 2) (same 1))),
+        Seq.to_list (Seq.take 4 (Seq.iterate (* 2) (same 1))),
         Seq.to_list (Seq.take 3 (Seq.repeat (same 7))),
         Seq.to_list (Seq.take 5 (Seq.cycle (same [1, 2]))),
         Seq.to_list (Seq.take 5 (Seq.cycle (same ([] : List Int)))),
@@ -44,17 +44,16 @@ let tests = [
   ],
   Test.group "laziness and restart" [
     Test.test "restartable across multiple consumptions" (fun () ->
-      let s = Seq.map (fun x -> x * 10) (Seq.filter (fun x -> x % 2 == 0) (Seq.range 0 6))
+      let s = Seq.map (* 10) (Seq.filter (_ % 2 == 0) (Seq.range 0 6))
       Test.equal ([0, 20, 40], [0, 20, 40], Some 0, 60) (
         Seq.to_list s,
         Seq.to_list s,
         Seq.first s,
-        Seq.fold (fun a x -> a + x) 0 s,
+        Seq.fold (+) 0 s,
       )
     ),
     Test.test "infinite sequences stop without over-pulling" (fun () ->
-      let fail_after_zero =
-        Seq.iterate (fun n -> if n == 0 then 1 else Flick.Defect.defect "over-pulled") 0
+      let fail_after_zero = Seq.iterate (if _ == 0 then 1 else Flick.Defect.defect "over-pulled") 0
       let unfold_lazy =
         Seq.unfold
           (fun n -> if n > 1 then Flick.Defect.defect "over-unfolded" else Some (n, n + 1))
@@ -63,9 +62,9 @@ let tests = [
         Seq.to_list (Seq.take 1 (Seq.iterate (fun _ -> Flick.Defect.defect "boom") 0)),
         Seq.to_list (Seq.take 2 fail_after_zero),
         Seq.first unfold_lazy,
-        Seq.find (fun x -> x >= 5) (Seq.from 0),
-        Seq.any (fun x -> x == 4) (Seq.from 0),
-        Seq.all (fun x -> x < 3) (Seq.from 0),
+        Seq.find (>= 5) (Seq.from 0),
+        Seq.any (== 4) (Seq.from 0),
+        Seq.all (< 3) (Seq.from 0),
       )
     ),
     Test.test "take and drop handle zero and negative counts" (fun () ->
@@ -88,21 +87,20 @@ let tests = [
       let b = Seq.of_list (same [3, 4])
       Test.equal ([1, 2, 3, 4], [2, 4, 6, 8], [2, 4], [20, 40], [1, 10, 2, 20]) (
         Seq.to_list (Seq.append a b),
-        Seq.to_list (Seq.map (fun x -> x * 2) (Seq.append a b)),
-        Seq.to_list (Seq.filter (fun x -> x % 2 == 0) (Seq.append a b)),
+        Seq.to_list (Seq.map (* 2) (Seq.append a b)),
+        Seq.to_list (Seq.filter (_ % 2 == 0) (Seq.append a b)),
         Seq.to_list
           (Seq.filter_map (fun x -> if x % 2 == 0 then Some (x * 10) else None) (Seq.append a b)),
-        Seq.to_list (Seq.flat_map (fun x -> Seq.of_list [x, x * 10]) a),
+        Seq.to_list (Seq.flat_map (Seq.of_list [_1, _1 * 10]) a),
       )
     ),
     Test.test "take_while, drop_while, zip, zip_with, enumerate" (fun () ->
       let s = Seq.of_list (same [1, 2, 3, 2, 1])
       Test.equal ([1, 2], [3, 2, 1], [(1, "a"), (2, "b")], [11, 22], [(0, "x"), (1, "y")]) (
-        Seq.to_list (Seq.take_while (fun x -> x < 3) s),
-        Seq.to_list (Seq.drop_while (fun x -> x < 3) s),
+        Seq.to_list (Seq.take_while (< 3) s),
+        Seq.to_list (Seq.drop_while (< 3) s),
         Seq.to_list (Seq.zip (Seq.from 1) (Seq.of_list ["a", "b"])),
-        Seq.to_list
-          (Seq.zip_with (fun x y -> x + y) (Seq.of_list [1, 2, 3]) (Seq.of_list [10, 20])),
+        Seq.to_list (Seq.zip_with (+) (Seq.of_list [1, 2, 3]) (Seq.of_list [10, 20])),
         Seq.to_list (Seq.enumerate (Seq.of_list ["x", "y"])),
       )
     ),
@@ -117,7 +115,7 @@ let tests = [
           ([] : List (List Int)),
         )
         (
-          Seq.to_list (Seq.scan (fun a x -> a + x) 0 (Seq.of_list [1, 2, 3])),
+          Seq.to_list (Seq.scan (+) 0 (Seq.of_list [1, 2, 3])),
           Seq.to_list (Seq.chunks 2 s),
           Seq.to_list (Seq.chunks 0 s),
           Seq.to_list (Seq.windows 3 s),
@@ -130,13 +128,13 @@ let tests = [
       Test.equal ([13, 14, 23, 24], [1, 2, 3], 6) (
         Seq.to_list pairs,
         Seq.to_list combined,
-        fold (fun a x -> a + x) 0 combined,
+        fold (+) 0 combined,
       )
     ),
   ],
   Test.group "hash collections" [
     Test.test "HashMap.from_seq and to_seq round-trip and restart" (fun () ->
-      let input = Seq.map (fun n -> (n, n * 10)) (Seq.range 0 12)
+      let input = Seq.map (_1, _1 * 10) (Seq.range 0 12)
       let m = HashMap.from_seq EqHash.canonical input
       let s = HashMap.to_seq m
       Test.equal (12, Some 70, List.sort (Seq.to_list s), List.sort (Seq.to_list s)) (

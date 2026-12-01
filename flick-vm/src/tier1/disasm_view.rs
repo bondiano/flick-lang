@@ -81,6 +81,7 @@ pub struct DisasmInstr {
     pub fused: Option<&'static str>,
     pub loop_region: bool,
     pub perceus: Option<&'static str>,
+    /// Referenced function code, including the initializer of a global read.
     pub target_fn: Option<usize>,
     pub jumps: Vec<usize>,
 }
@@ -170,8 +171,8 @@ pub fn inspect_disassembly(prepared: &Prepared, phrase_module: &str) -> DisasmVi
 
     DisasmView {
         phrase_module: phrase_module.to_owned(),
-        entry: prepared.entry,
-        root: prepared.root,
+        entry: prepared.entry_code(),
+        root: prepared.root_code(),
         stats,
         functions,
         pools,
@@ -220,8 +221,8 @@ fn inspect_function(
         index: idx,
         ir_code,
         in_phrase,
-        is_entry: idx == prepared.entry,
-        is_root: prepared.root == Some(idx),
+        is_entry: idx == prepared.entry_code(),
+        is_root: prepared.root_code() == Some(idx),
         symbol,
         params: func.params.clone(),
         slots: func.slots,
@@ -283,7 +284,10 @@ fn inspect_instr(
         fused,
         loop_region,
         perceus,
-        target_fn: direct_code_ref(instr),
+        target_fn: match instr {
+            Instr::Global { global, .. } => prepared.globals.get(*global).copied(),
+            _ => direct_code_ref(instr),
+        },
         jumps: instr_jumps(instr),
     }
 }

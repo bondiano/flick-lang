@@ -29,8 +29,8 @@ singles : Unit ->{Host.Console} Unit
 let singles () =
   line "as" (each (Option.as_ "b"))
   line "as_void" (each Option.as_void)
-  line "exists" (each (Option.exists (fun n -> n > 0)))
-  line "filter" (each (Option.filter (fun n -> n > 0)))
+  line "exists" (each (Option.exists (> 0)))
+  line "filter" (each (Option.filter (> 0)))
   line "filter_map" (each (Option.filter_map half))
   line "tap" (each (Option.tap positive))
   line "or_else_some" (each (Option.or_else_some (fun () -> 9)))
@@ -39,10 +39,10 @@ let singles () =
   line "partition_map" (each (Option.partition_map half))
   line "match" (each described)
   line "contains" (each (Option.contains 1))
-  line "contains_with" (each (Option.contains_with (fun value x -> value > x) 0))
+  line "contains_with" (each (Option.contains_with (>) 0))
   line "flatten" (each (fun value -> Option.flatten (Some value)))
   line "flatten none" (show (Option.flatten (None : Option (Option Float))))
-  line "lift_predicate" (show (List.map (Option.lift_predicate (fun n -> n > 0)) [-1, 0, 2]))
+  line "lift_predicate" (show (List.map (Option.lift_predicate (> 0)) [-1, 0, 2]))
   line "compose_k" (show (List.map (Option.compose_k positive positive) [1, 0, -1]))
 
 doubles : Unit ->{Host.Console} Unit
@@ -50,8 +50,8 @@ let doubles () =
   line "product" (pairs Option.product)
   line "zip_left" (pairs Option.zip_left)
   line "zip_right" (pairs Option.zip_right)
-  line "zip_with" (pairs (fun that self -> Option.zip_with that (fun a b -> a - b) self))
-  line "lift2" (pairs (Option.lift2 (fun a b -> a - b)))
+  line "zip_with" (pairs (fun that self -> Option.zip_with that (-) self))
+  line "lift2" (pairs (Option.lift2 (-)))
   line "or_else" (pairs Option.or_else)
 
 lists : Unit ->{Host.Console} Unit
@@ -75,9 +75,9 @@ let lists () =
   line
     "reduce_compact"
     (show (
-      Option.reduce_compact 10 (fun acc n -> acc - n) empty,
-      Option.reduce_compact 10 (fun acc n -> acc - n) values,
-      Option.reduce_compact 10 (fun acc n -> acc - n) [None, None],
+      Option.reduce_compact 10 (-) empty,
+      Option.reduce_compact 10 (-) values,
+      Option.reduce_compact 10 (-) [None, None],
     ))
   line "product_many" (each (Option.product_many [Some 2, Some 3]))
   line

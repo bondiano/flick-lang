@@ -128,7 +128,7 @@ SQL/UI используют встроенные операции над стр�
 
 Простой пример: одна переданная функция вызывается при типах `Float` и `String` в одном теле.
 
-```flick
+```flick keep
 apply_twice :
   (forall a. a -> a) -> (Float, String)
 let apply_twice transform =

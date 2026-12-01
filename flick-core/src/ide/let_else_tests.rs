@@ -123,7 +123,7 @@ fn completion_after_let_else_expects_enclosing_block_type() {
 
 #[test]
 fn expand_let_else_moves_full_remainder_preserves_comments_signatures_and_shadowing() {
-    let src = "module App.Main exposing (run)\n\nrun : String -> Option String -> String\nlet run x opt =\n  let Some x = opt else \"outer:\" ++ x // fallback note\n  // remainder note\n  tag : String -> String\n  let tag s = \"inner:\" ++ s\n  tag x\n";
+    let src = "module App.Main exposing (run)\n\nrun : String -> Option String -> String\nlet run x opt =\n  let Some x = opt else \"outer:\" ++ x // fallback note\n  // remainder note\n  tag : String -> String\n  let tag = (\"inner:\" ++)\n  tag x\n";
     let f = fixture_of(&[("src/App/Main.fl", src)]);
     let file = f.file("App.Main");
     let at = f.at("App.Main", "let Some x", 0);
@@ -142,7 +142,7 @@ fn expand_let_else_moves_full_remainder_preserves_comments_signatures_and_shadow
     let expanded = apply(src, expand);
     assert_eq!(
         expanded,
-        "module App.Main exposing (run)\n\nrun : String -> Option String -> String\nlet run x opt =\n  match opt with\n  | Some x ->\n    // remainder note\n    tag : String -> String\n    let tag s = \"inner:\" ++ s\n    tag x\n  | _ -> \"outer:\" ++ x // fallback note\n"
+        "module App.Main exposing (run)\n\nrun : String -> Option String -> String\nlet run x opt =\n  match opt with\n  | Some x ->\n    // remainder note\n    tag : String -> String\n    let tag = (\"inner:\" ++)\n    tag x\n  | _ -> \"outer:\" ++ x // fallback note\n"
     );
     let checked = fixture_of(&[("src/App/Main.fl", &expanded)]);
     assert!(

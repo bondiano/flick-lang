@@ -7,8 +7,13 @@ reference-counted tier-0 executor (`tier0`) specified in
 
 ## Layout
 
-- `src/lib.rs` — crate entry exporting `pub mod stdlib`, `pub mod tier0`,
-  `pub mod tier1`, and `pub mod tier2`.
+- `src/lib.rs` — crate entry exporting `pub mod image`, `pub mod quickbin`,
+  `pub mod record_shapes`, `pub mod runner`, `pub mod sandbox`,
+  `pub mod session`, `pub mod stdlib`, `pub mod tier0`, `pub mod tier1`, and
+  `pub mod tier2`.
+- `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
+  `src/runner.rs` — standalone `flick-vm` runtime executable, `FLKQ` Quickbin
+  trailer pack/unpack, compile-time revision stamp, and standalone image runner.
 - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,

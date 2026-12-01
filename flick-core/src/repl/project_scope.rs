@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::iter::once;
 
 use super::Session;
 use super::let_bang::is_internal_binding;
@@ -11,6 +12,25 @@ use super::render::{Name, Space};
 use crate::iface::{Export, Interface, Namespace};
 use crate::ir::{self, Expr, ExprKind, ItemKind};
 use crate::project::{Compilation, Compiled};
+
+struct OpenExport<'a> {
+    export: &'a Export,
+    members: Vec<&'a Export>,
+}
+
+impl<'a> OpenExport<'a> {
+    fn exposing_item(&self) -> String {
+        if self.members.is_empty() {
+            self.export.entity.name.clone()
+        } else {
+            format!("{}(..)", self.export.entity.name)
+        }
+    }
+
+    fn exports(self) -> impl Iterator<Item = &'a Export> {
+        once(self.export).chain(self.members)
+    }
+}
 
 impl Session {
     /// Builds the full `import` header for a REPL phrase, query, view, or pending
@@ -34,11 +54,21 @@ impl Session {
             if let Some(items) = open_by_module.get(module.as_str())
                 && !items.is_empty()
             {
+                let items: Vec<_> = items.iter().map(OpenExport::exposing_item).collect();
                 let _ = write!(out, " exposing ({})", items.join(", "));
             }
             out.push('\n');
         }
         out
+    }
+
+    /// Project exports brought into the current session by implicit imports.
+    pub(super) fn project_open_exports(&self) -> Vec<&Export> {
+        self.compute_project_open_exports(&BTreeSet::new(), &[])
+            .into_values()
+            .flatten()
+            .flat_map(OpenExport::exports)
+            .collect()
     }
 
     #[expect(
@@ -49,7 +79,7 @@ impl Session {
         &self,
         own: &BTreeSet<Name>,
         again: &[String],
-    ) -> BTreeMap<&str, Vec<String>> {
+    ) -> BTreeMap<&str, Vec<OpenExport<'_>>> {
         let mut providers: BTreeMap<(Space, &str), BTreeSet<&str>> = BTreeMap::new();
         let active = self.active_module.as_deref();
         let mut active_names: BTreeSet<(Space, &str)> = BTreeSet::new();
@@ -99,7 +129,7 @@ impl Session {
                 .is_some_and(|mods| mods.len() == 1 && mods.contains(module))
         };
 
-        let mut per_module: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut per_module = BTreeMap::new();
         for (module, state) in &self.loaded_modules {
             if !is_auto_importable(state)
                 || again.iter().any(|m| m == module)
@@ -135,14 +165,15 @@ impl Session {
                             )
                     });
                 if covered.insert((Space::Con, name)) {
-                    if can_expand_members {
+                    let members = if can_expand_members {
                         for m in &members {
                             covered.insert((Space::of(m.entity.namespace), m.entity.name.as_str()));
                         }
-                        items.push(format!("{name}(..)"));
+                        members
                     } else {
-                        items.push(name.to_owned());
-                    }
+                        Vec::new()
+                    };
+                    items.push(OpenExport { export, members });
                 }
             }
             for export in &iface.exports {
@@ -155,7 +186,10 @@ impl Session {
                     continue;
                 }
                 if covered.insert((space, name)) {
-                    items.push(name.to_owned());
+                    items.push(OpenExport {
+                        export,
+                        members: Vec::new(),
+                    });
                 }
             }
             per_module.insert(module.as_str(), items);

@@ -73,7 +73,7 @@ suite "berry and combinators" {
     let branched =
       choose_m
         (Choices (pure 100) [
-          map (fun x -> x + 1) (choose (Choices 10 [20])),
+          map (+ 1) (choose (Choices 10 [20])),
         ])
     expect (Choices.to_list (Covariant.run_choice_m identity branched)) |> to.equal [100, 11, 21]
   }
@@ -107,7 +107,7 @@ suite "berry and combinators" {
     let log = Ref.make []
     step : String -> Eff none none String
     let step tag = task {
-      Ref.update log (fun items -> items ++ [tag])
+      Ref.update log (++ [tag])
       tag
     }
     workflow : Covariant.ChoiceT Choices (Eff none none) String

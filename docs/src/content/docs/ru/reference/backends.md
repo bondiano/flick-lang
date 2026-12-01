@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: a722fdead2845156
+source_hash: b3c873e254b2dce3
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -321,7 +321,7 @@ import Wow.Events as Events exposing (Bus)
 install_player_watch : s -> Bus -> Ref Int ->{} Unit
 let install_player_watch addon_scope bus aura_updates =
   Events.subscribe_unit_scoped addon_scope bus "UNIT_AURA" "player" (fun _unit ->
-    Ref.update aura_updates (fun n -> n + 1)
+    Ref.update aura_updates (+ 1)
   )
 ```
 

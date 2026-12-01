@@ -3,26 +3,36 @@ module Byte exposing (..)
 
 import UInt8
 
+/// The smallest byte, 0.
 min_value : Byte
 let min_value = UInt8.min_value
 
+/// The largest byte, 255.
 max_value : Byte
 let max_value = UInt8.max_value
 
+/// Writes the unsigned byte in decimal.
 to_string : Byte -> String
 let to_string b = UInt8.to_string b
 
+/// Reads an unsigned byte from a decimal string, or returns `None` on invalid
+/// or out-of-range input.
 parse : String -> Option Byte
 let parse s = UInt8.parse s
 
+/// Widens the byte to an `Int` without changing its value.
 to_int : Byte -> Int
 let to_int b = UInt8.to_int b
 
+/// Converts an integer to a byte when its value is between 0 and 255
+/// inclusive.
 from_int : Int -> Option Byte
 let from_int n = UInt8.from_int n
 
+/// Converts an integer modulo 256 to a byte.
 wrapping_from_int : Int -> Byte
 let wrapping_from_int n = UInt8.wrapping_from_int n
 
+/// Clamps an integer to 0 through 255 and returns the resulting byte.
 saturating_from_int : Int -> Byte
 let saturating_from_int n = UInt8.saturating_from_int n

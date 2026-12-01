@@ -38,7 +38,7 @@ live : Int -> Ref State -> Layer none none {Db}
 let live mode state =
   Layer.succeed Db {
     acquire = fun () ->
-      Ref.update state (fun s -> { ...s; attempts = s.attempts + 1 })
+      Ref.update state ({ ..._1; attempts = _1.attempts + 1 })
       if mode == 1 then
         Fail.fail (Boot "acquire")
       else
@@ -49,9 +49,9 @@ let live mode state =
           )
         {
           release = fun () ->
-            Ref.update state (fun s -> { ...s; active = s.active - 1; closed = s.closed ++ [id] })
+            Ref.update state ({ ..._1; active = _1.active - 1; closed = _1.closed ++ [id] })
           initialize = fun () -> if mode == 2 then Fail.fail (Boot "initialize")
-          fetch = fun key -> "\{id}:\{key}"
+          fetch = ("\{id}:\{_}")
         }
   }
 

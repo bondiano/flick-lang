@@ -165,7 +165,11 @@ impl Ide<'_> {
             local: &local,
             limits: types::Limits::default(),
             no_let_assert: false,
-            thresholds: types::Thresholds::default(),
+            // the edit is checked for meaning, not for style
+            thresholds: types::Thresholds {
+                short_functions: types::ShortFunctions::Off,
+                ..types::Thresholds::default()
+            },
             watched: Watched::none(),
             stages_by_class: false,
             foreign_backend: &self.analysis.foreign_backend,

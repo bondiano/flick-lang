@@ -31,6 +31,8 @@ pub enum Commands {
     Build(BuildArguments),
     /// Format Flick source files in place.
     Fmt(FmtArguments),
+    /// Rewrite sources written before a language change.
+    Migrate(MigrateArguments),
     /// Run the tests of the project's test root.
     Test(TestArguments),
     /// Create a project in a new directory.
@@ -249,6 +251,34 @@ pub enum LabelsArgument {
 pub enum IrFormat {
     Json,
     Cbor,
+}
+
+#[derive(Args)]
+pub struct MigrateArguments {
+    #[command(subcommand)]
+    pub migration: Migration,
+}
+
+#[derive(Subcommand)]
+pub enum Migration {
+    /// Rename names spelled `_1`, `_2`, … from before they became numbered
+    /// placeholders; only prints the edits without `--write`.
+    NumberedPlaceholders(NumberedPlaceholdersArguments),
+}
+
+#[derive(Args)]
+pub struct NumberedPlaceholdersArguments {
+    /// Files, or directories to search for `.fl` files; by default the
+    /// project's source and test roots.
+    pub paths: Vec<String>,
+
+    /// Write the edits.
+    #[arg(long)]
+    pub write: bool,
+
+    /// Print the outcome as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
