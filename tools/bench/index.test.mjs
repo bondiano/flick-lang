@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildRusage, checkNativeCoverage, evaluateRow, measurePair } from "./index.mjs";
+import { buildRusage, checkNativeCoverage, evaluateRow, formatReport, measurePair } from "./index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -108,4 +108,50 @@ func main() { fmt.Println("wrong") }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("formatReport prints Go and native executable sizes in megabytes", () => {
+  const paired = evaluateRow(
+    {
+      name: "startup",
+      jsMs: 32,
+      jsOutput: "ok\n",
+      goStdout: "ok\n",
+      goWallMs: 1.5,
+      goCpuMs: 1.2,
+      goBytes: 2_650_000,
+      hasNative: true,
+      nativeStdout: "ok\n",
+      nativeWallMs: 1.4,
+      nativeCpuMs: 1.1,
+      nativeBytes: 2_355_228,
+    },
+    { startup: 1.3 },
+  );
+  const single = evaluateRow(
+    {
+      name: "exchange",
+      jsMs: 40,
+      jsOutput: "done\n",
+      goStdout: "done\n",
+      goWallMs: 5.0,
+      goCpuMs: 4.5,
+      goBytes: 5_100_000,
+      hasNative: false,
+    },
+    {},
+  );
+  const report = formatReport([paired, single], {
+    cpu: "Test CPU",
+    node: "v24.22.3",
+    go: "go1.27.3 linux/amd64",
+    gogc: "400",
+    jsRuns: 5,
+    goRuns: 11,
+    loadBefore: "0.10 0.10 0.10",
+    loadAfter: "0.10 0.10 0.10",
+  });
+  assert.match(report, /\| Go, MB \| native, MB \|/);
+  assert.match(report, /\| startup \| 32\.0 \| 1\.5 \| 1\.2 \| 1\.4 \| 1\.1 \| 2\.65 \| 2\.36 \| 0\.05 \| 1\.09 \| 1\.3 \|/);
+  assert.match(report, /\| exchange \| 40\.0 \| 5\.0 \| 4\.5 \| — \| — \| 5\.10 \| — \| 0\.13 \| — \| — \|/);
 });

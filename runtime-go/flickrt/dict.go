@@ -1,9 +1,6 @@
 package flickrt
 
-import (
-	"math/big"
-	"sync"
-)
+import "sync"
 
 // Dict is the dictionary of a class instance: its methods, and entries
 // computed on first use (superclass dictionaries `$Class` and default
@@ -13,6 +10,8 @@ type Dict struct {
 	entries map[string]Value
 	lazy    map[string]*lazyEntry
 }
+
+func (*Dict) isGadtDict() {}
 
 type lazyEntry struct {
 	once sync.Once
@@ -94,10 +93,15 @@ func IsClass(v Value, class string) bool {
 		return class == "string"
 	case bool:
 		return class == "boolean"
-	case int64, uint64, *big.Int:
+	case int64, uint64:
 		return class == "bigint"
 	case []Value:
 		return class == "array"
+	}
+	if bigIntEqual != nil {
+		if _, ok := bigIntEqual(v, v); ok {
+			return class == "bigint"
+		}
 	}
 	return false
 }

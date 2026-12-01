@@ -2,11 +2,11 @@ package flickrt
 
 import (
 	"bufio"
-	"fmt"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,16 +15,27 @@ import (
 
 var (
 	outMu  sync.Mutex // fibers write from many goroutines
-	stdout = bufio.NewWriterSize(os.Stdout, 64<<10)
+	stdout *bufio.Writer
 )
+
+func outWriter() *bufio.Writer {
+	if stdout == nil {
+		stdout = bufio.NewWriterSize(os.Stdout, 64<<10)
+	}
+	return stdout
+}
+
+func flushStdout() {
+	if stdout != nil && stdout.Buffered() > 0 {
+		stdout.Flush()
+	}
+}
 
 // idle writes out what stdout holds before a fiber blocks, so what a
 // program printed shows while it waits, as on Node.
 func idle() {
 	outMu.Lock()
-	if stdout.Buffered() > 0 {
-		stdout.Flush()
-	}
+	flushStdout()
 	outMu.Unlock()
 }
 
@@ -35,10 +46,11 @@ func StdoutLine(text string) Value { return StdoutWrite(text + "\n") }
 func StdoutWrite(text string) Value {
 	t := wellFormed(text)
 	outMu.Lock()
-	stdout.WriteString(t)
+	w := outWriter()
+	w.WriteString(t)
 	// a long-running program's lines show as they come once fibers run beside main
 	if concurrent.Load() && strings.HasSuffix(t, "\n") {
-		stdout.Flush()
+		w.Flush()
 	}
 	outMu.Unlock()
 	return Unit
@@ -47,7 +59,7 @@ func StdoutWrite(text string) Value {
 // StderrLine writes a line to stderr, after what stdout holds so far.
 func StderrLine(text string) Value {
 	outMu.Lock()
-	stdout.Flush()
+	flushStdout()
 	os.Stderr.WriteString(wellFormed(text) + "\n")
 	outMu.Unlock()
 	return Unit
@@ -114,7 +126,7 @@ func RaiseDefect(message Value) Value { panic(Defect{"Error: " + message.(string
 // Assert is a failing `let assert`: its place and message, and the value
 // it missed.
 func Assert(message, value Value) Value {
-	panic(Defect{fmt.Sprintf("Error: %s: %s", message.(string), Format(value))})
+	panic(Defect{"Error: " + message.(string) + ": " + Format(value)})
 }
 
 // Echo is `echo`: shows a value and where it was echoed, and returns it.
@@ -138,7 +150,7 @@ func Format(v Value) string {
 	case *Data:
 		out := "{\"_tag\":" + QuoteJSON(x.Tag)
 		for i, f := range x.Fields() {
-			out += fmt.Sprintf(",%q:%s", nativeField(x.Tag, i), Format(f))
+			out += "," + QuoteJSON(nativeField(x.Tag, i)) + ":" + Format(f)
 		}
 		return out + "}"
 	case RecordView:
@@ -154,59 +166,102 @@ func Format(v Value) string {
 	return Show(v).(string)
 }
 
+type hostEntry struct {
+	key    string
+	record onFirstUse[*Record]
+	make   func() *Record
+}
+
+var (
+	rootHostEnv       = env{root: true}
+	hostConsole       onFirstUse[*Record]
+	hostEnvRecord     onFirstUse[*Record]
+	hostArgsRecord    onFirstUse[*Record]
+	hostProviders     [4]hostEntry
+	hostProviderCount int
+)
+
+func registerHost(key string, make func() *Record) bool {
+	hostProviders[hostProviderCount].key = key
+	hostProviders[hostProviderCount].make = make
+	hostProviderCount++
+	return true
+}
+
+func hostRecord(key string) *Record {
+	switch key {
+	case "Host.Console":
+		return hostConsole.get(func() *Record {
+			return record(Rec(
+				"stdout_line", Fn(func(_ *Fiber, text Value) Value {
+					return Eff(func(_ *Fiber) Value { return StdoutLine(text.(string)) })
+				}),
+				"stderr_line", Fn(func(_ *Fiber, text Value) Value {
+					return Eff(func(_ *Fiber) Value { return StderrLine(text.(string)) })
+				}),
+				"stdout_write", Fn(func(_ *Fiber, text Value) Value {
+					return Eff(func(_ *Fiber) Value { return StdoutWrite(text.(string)) })
+				}),
+			))
+		})
+	case "Host.Environment":
+		return hostEnvRecord.get(func() *Record {
+			return record(Rec(
+				"env", Fn(func(_ *Fiber, name Value) Value {
+					return Eff(func(_ *Fiber) Value { return BoxOptString(PlatformEnv(name.(string))) })
+				}),
+				"vars", Fn(func(_ *Fiber, _ Value) Value {
+					return Eff(func(_ *Fiber) Value { return PlatformVars() })
+				}),
+			))
+		})
+	case "Host.Arguments":
+		return hostArgsRecord.get(func() *Record {
+			return record(Rec(
+				"args", Fn(func(_ *Fiber, _ Value) Value {
+					return Eff(func(_ *Fiber) Value { return PlatformArgs() })
+				}),
+			))
+		})
+	}
+	for i := 0; i < hostProviderCount; i++ {
+		if hostProviders[i].key == key {
+			return hostProviders[i].record.get(hostProviders[i].make)
+		}
+	}
+	return nil
+}
+
 func liveHostEnv(e *env) *env {
-	consoleRec := Rec(
-		"stdout_line", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StdoutLine(text.(string)) })
-		}),
-		"stderr_line", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StderrLine(text.(string)) })
-		}),
-		"stdout_write", Fn(func(_ *Fiber, text Value) Value {
-			return Eff(func(_ *Fiber) Value { return StdoutWrite(text.(string)) })
-		}),
-	)
-	clockRec := Rec(
-		"current_time_millis", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeMillis(fb) })
-		}),
-		"current_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockCurrentTimeNanos(fb) })
-		}),
-		"monotonic_time_nanos", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return ClockMonotonicTimeNanos(fb) })
-		}),
-	)
-	randomRec := Rec(
-		"next", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(fb *Fiber) Value { return RandomNext(fb) })
-		}),
-	)
-	envRec := Rec(
-		"env", Fn(func(_ *Fiber, name Value) Value {
-			return Eff(func(_ *Fiber) Value { return BoxOptString(PlatformEnv(name.(string))) })
-		}),
-		"vars", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(_ *Fiber) Value { return PlatformVars() })
-		}),
-	)
-	argsRec := Rec(
-		"args", Fn(func(_ *Fiber, _ Value) Value {
-			return Eff(func(_ *Fiber) Value { return PlatformArgs() })
-		}),
-	)
-	processRec := Rec(
-		"spawn", Fn(func(_ *Fiber, command Value) Value {
-			return Eff(func(fb *Fiber) Value { return ChildProcessSpawn(fb, command) })
-		}),
-	)
-	return e.
-		withHandler("Host.Console", record(consoleRec)).
-		withHandler("Host.Clock", record(clockRec)).
-		withHandler("Host.Random", record(randomRec)).
-		withHandler("Host.Environment", record(envRec)).
-		withHandler("Host.Arguments", record(argsRec)).
-		withHandler("Host.Process", record(processRec))
+	if e == nil {
+		return &rootHostEnv
+	}
+	return &env{next: e, root: true}
+}
+
+var (
+	mainFiber   atomic.Pointer[Fiber]
+	stoppedSig  atomic.Value // the signal that interrupted main
+	signalsOnce sync.Once
+)
+
+// armSignals installs SIGINT and SIGTERM interception for main once a program
+// blocks, forks a fiber, registers owner cleanup, or runs enough checkpoints
+// to outlive immediate startup.
+func armSignals() {
+	fb := mainFiber.Load()
+	if fb == nil {
+		return
+	}
+	signalsOnce.Do(func() {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+		go func(s *fiberState) {
+			sig := <-signals
+			stoppedSig.Store(sig)
+			s.interrupt(0)
+		}(fb.state)
+	})
 }
 
 // Main runs the program: `run` starts `main` in the root fiber, under the
@@ -221,14 +276,7 @@ func Main(run func(*Fiber)) {
 	}
 	fb := rootFiber()
 	fb.env = liveHostEnv(fb.env)
-	var stopped atomic.Value // the signal that interrupted main
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		s := <-signals
-		stopped.Store(s)
-		fb.state.interrupt(0)
-	}()
+	mainFiber.Store(fb)
 	_, cause := catch(func() Value {
 		return region(fb, func(fb *Fiber, owner *Owner) Value {
 			if tracing {
@@ -238,14 +286,16 @@ func Main(run func(*Fiber)) {
 			return Unit
 		})
 	})
-	s, _ := stopped.Load().(os.Signal)
+	s, _ := stoppedSig.Load().(os.Signal)
 	rootDefects.mu.Lock()
 	if tracing {
 		traceEvent("exit", "x", traceExit(cause))
 	}
 	code := conclude(cause, s, rootDefects.causes)
 	rootDefects.mu.Unlock()
-	stdout.Flush()
+	outMu.Lock()
+	flushStdout()
+	outMu.Unlock()
 	os.Exit(code)
 }
 
@@ -254,7 +304,9 @@ func Main(run func(*Fiber)) {
 // stopped it.
 func conclude(cause *Cause, s os.Signal, supervisors []*Cause) int {
 	write := func(text string) {
-		stdout.Flush()
+		outMu.Lock()
+		flushStdout()
+		outMu.Unlock()
 		os.Stderr.WriteString(text)
 	}
 	for _, c := range supervisors {
@@ -293,7 +345,7 @@ func flickFrames() string {
 	for {
 		frame, more := frames.Next()
 		if strings.HasSuffix(frame.File, ".fl") || strings.HasPrefix(frame.File, "<repl:") {
-			at := fmt.Sprintf("    at %s:%d\n", frame.File, frame.Line)
+			at := "    at " + frame.File + ":" + strconv.Itoa(frame.Line) + "\n"
 			if at != last {
 				out.WriteString(at)
 				last = at

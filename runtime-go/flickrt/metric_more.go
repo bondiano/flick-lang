@@ -101,12 +101,18 @@ func MetricWithCurrentAttributes(fb *Fiber, attributes, task Value) Value {
 	return withEnv(fb, metricAttributesKey, attributesOf(attributes), task)
 }
 
-var metricStateTags = map[string]string{
-	"Counter":   Tag("Metric.State.CounterValue"),
-	"Gauge":     Tag("Metric.State.GaugeValue"),
-	"Frequency": Tag("Metric.State.FrequencyValue"),
-	"Histogram": Tag("Metric.State.HistogramValue"),
-	"Summary":   Tag("Metric.State.SummaryValue"),
+var metricStateTags onFirstUse[map[string]string]
+
+func metricStateTag(kind string) string {
+	return metricStateTags.get(func() map[string]string {
+		return map[string]string{
+			"Counter":   Tag("Metric.State.CounterValue"),
+			"Gauge":     Tag("Metric.State.GaugeValue"),
+			"Frequency": Tag("Metric.State.FrequencyValue"),
+			"Histogram": Tag("Metric.State.HistogramValue"),
+			"Summary":   Tag("Metric.State.SummaryValue"),
+		}
+	})[kind]
 }
 
 type metricSnapshot struct {
@@ -148,7 +154,7 @@ func MetricSnapshot(fb *Fiber) Value {
 	out := make([]Value, len(all))
 	for i, s := range all {
 		out[i] = Rec("id", s.id, "description", s.description, "attributes", attributePairs(s.attributes),
-			"state", NewData(metricStateTags[s.kind], s.state))
+			"state", NewData(metricStateTag(s.kind), s.state))
 	}
 	return out
 }
@@ -288,26 +294,35 @@ func MetricExponentialBoundaries(options Value) Value {
 // enabled counts each child fiber it starts and how it ends.
 const runtimeMetricsKey = "effect/Metric/FiberRuntimeMetrics"
 
+type runtimeFiberMetrics struct {
+	active, started, successes, failures *metric
+}
+
 var (
 	runtimeMetricsUsed atomic.Bool
-	fibersActive       = newGauge("child_fibers_active", Some("The current count of active child fibers"), nil)
-	fibersStarted      = newCounter("child_fibers_started", Some("The total number of child fibers that have been started"), nil, true)
-	fiberSuccesses     = newCounter("child_fiber_successes", Some("The total number of child fibers that have succeeded"), nil, true)
-	fiberFailures      = newCounter("child_fiber_failures", Some("The total number of child fibers that have failed"), nil, true)
+	fiberMetricSet     onFirstUse[runtimeFiberMetrics]
+	fiberMetricsFn     = fiberMetrics
 
 	MetricEnableRuntimeMetricsLayer  = runtimeMetricsLayer(true)
 	MetricDisableRuntimeMetricsLayer = runtimeMetricsLayer(false)
 )
 
+func enableFiberMetrics() {
+	fiberMetricsHook.Store(&fiberMetricsFn)
+	runtimeMetricsUsed.Store(true)
+}
+
 func runtimeMetricsLayer(on bool) Value {
 	return fromBuild(func(*Fiber, *MemoMap, *Owner) Services {
-		runtimeMetricsUsed.Store(true)
+		if on {
+			enableFiberMetrics()
+		}
 		return Services{runtimeMetricsKey: on}
 	})
 }
 
 func MetricEnableRuntimeMetrics(fb *Fiber, task Value) Value {
-	runtimeMetricsUsed.Store(true)
+	enableFiberMetrics()
 	return withEnv(fb, runtimeMetricsKey, true, task)
 }
 
@@ -321,15 +336,23 @@ func fiberMetrics(fb *Fiber) func(*Cause) {
 	if !runtimeMetricsUsed.Load() || !envOr(fb, runtimeMetricsKey, false).(bool) {
 		return nil
 	}
+	m := fiberMetricSet.get(func() runtimeFiberMetrics {
+		return runtimeFiberMetrics{
+			active:    newGauge("child_fibers_active", Some("The current count of active child fibers"), nil),
+			started:   newCounter("child_fibers_started", Some("The total number of child fibers that have been started"), nil, true),
+			successes: newCounter("child_fiber_successes", Some("The total number of child fibers that have succeeded"), nil, true),
+			failures:  newCounter("child_fiber_failures", Some("The total number of child fibers that have failed"), nil, true),
+		}
+	})
 	c := metricContextOf(fb)
-	fibersStarted.update(c, 1.0)
-	fibersActive.modify(c, 1.0)
+	m.started.update(c, 1.0)
+	m.active.modify(c, 1.0)
 	return func(cause *Cause) {
-		fibersActive.modify(c, -1.0)
+		m.active.modify(c, -1.0)
 		if cause == nil {
-			fiberSuccesses.update(c, 1.0)
+			m.successes.update(c, 1.0)
 		} else {
-			fiberFailures.update(c, 1.0)
+			m.failures.update(c, 1.0)
 		}
 	}
 }
