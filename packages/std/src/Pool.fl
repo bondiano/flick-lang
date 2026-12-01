@@ -55,8 +55,9 @@ foreign effect get from "flick:Pool" "get"
   retention call
 
 /// Runs `f` with an item, given back when `f` ends; released instead when
-/// `f` ends with a defect or an interruption, as with `get`.
-use : (a ->{r; e2} b)^c -> Pool s e a ->{r; e + e2} b
+/// `f` ends with a defect or an interruption, as with `get`. The item has
+/// the lease's region `t`, so `f` can neither return it nor keep it.
+use : (forall t. a^{t} ->{r; e2} b)^c -> Pool s e a ->{r; e + e2} b
 foreign effect use from "flick:Pool" "use"
   arity 1
   retention call

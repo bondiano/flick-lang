@@ -55,7 +55,7 @@ let main () = scope owner {
     Pool.invalidate item pool
   }
   lease pool "after invalidate" (task { () })
-  say ("use: item " ++ show (Pool.use (fun item -> item) pool))
+  say ("use: item " ++ Pool.use (fun item -> show item) pool)
   ignore (Effect.exit (task { Pool.use (fun _ -> Effect.die "broken") pool }))
-  say ("use after a defect: item " ++ show (Pool.use (fun item -> item) pool))
+  say ("use after a defect: item " ++ Pool.use (fun item -> show item) pool)
 }
