@@ -448,6 +448,11 @@ impl Checker<'_> {
         if op.kind == K::EchoKw {
             return self.echo(node, op, children.first().copied());
         }
+        // a bare `not` is the function `Bool -> Bool`
+        if op.kind == K::NotKw && children.is_empty() {
+            let bool_ = Type::lang(Lang::Bool);
+            return Type::pure_fun(bool_.clone(), bool_);
+        }
         let Some(operand) = children.first() else {
             return Type::Error;
         };

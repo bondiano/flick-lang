@@ -81,7 +81,7 @@ type alias Problems = { model : Atom.Writable Model; m : Model; diagnostics : Li
 // each pane keeps its own filter, which the model does not need to know
 component problems_pane (props : Problems) =
   let errors_only = Atom.local false
-  let toggle = Action.exhaust (fun _ -> task { Atom.update errors_only (fun on -> not on) })
+  let toggle = Action.exhaust (fun _ -> task { Atom.update errors_only not })
   ui {
     let only = Atom.value errors_only
     let shown =
