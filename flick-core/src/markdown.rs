@@ -12,7 +12,8 @@ use crate::source::{FileId, Span};
 
 /// What a block's info string asks of the checker: ```` ```flick ```` must
 /// check without errors, ```` ```flick keep ```` too but is never rewritten
-/// by fixes (it shows the long form a lint would shorten), ```` ```flick
+/// by fixes and may keep the function T097 would shorten (it shows the long
+/// form a lint would shorten), ```` ```flick
 /// ignore ```` is only parsed and is a fragment `docs/error-examples.txt`
 /// explains, and ```` ```flick fail ```` must report errors, the codes it
 /// names (`fail T010`) or any error when it names none.

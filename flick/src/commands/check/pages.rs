@@ -62,7 +62,11 @@ fn check_blocks(page: &str) -> Vec<(Block, Vec<Diagnostic>)> {
         .map(|block| {
             let mut sources = SourceMap::default();
             let file = sources.add("", block.text.as_str());
-            let diagnostics = flick_core::check(&sources, file);
+            let mut diagnostics = flick_core::check(&sources, file);
+            // a `keep` block shows the long form T097 would shorten
+            if block.mode == Mode::Keep {
+                diagnostics.retain(|d| d.code != codes::T097);
+            }
             (block, diagnostics)
         })
         .collect()
