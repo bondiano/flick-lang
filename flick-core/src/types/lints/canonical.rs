@@ -31,6 +31,8 @@ enum Family {
 /// A function: its parameters' uses, in order, and the expression it returns.
 struct Function<'n> {
     family: Family,
+    /// Whether it is a declaration's parameters and body.
+    declaration: bool,
     /// Each parameter's uses in `body`, by range.
     uses: Vec<Vec<(u32, u32)>>,
     body: &'n Node,
@@ -106,7 +108,12 @@ impl Checker<'_> {
             return;
         };
         let params: Vec<&Node> = params.nodes().collect();
-        let function = single(body).and_then(|b| self.function_of(&params, b));
+        let function = single(body)
+            .and_then(|b| self.function_of(&params, b))
+            .map(|f| Function {
+                declaration: true,
+                ..f
+            });
         let (start, _) = params.first().map_or((0, 0), |p| p.range());
         let (_, end) = body.range();
         self.shorten(decl, function, Some((start, end)));
@@ -210,6 +217,7 @@ impl Checker<'_> {
         });
         (!rebound).then_some(Function {
             family: Family::Lambda,
+            declaration: false,
             uses,
             body,
         })
@@ -237,6 +245,7 @@ impl Checker<'_> {
             } else {
                 Family::Anonymous
             },
+            declaration: false,
             uses,
             body: section.nodes().next()?,
         })
@@ -252,8 +261,9 @@ impl Checker<'_> {
             let (s, e) = n.range();
             f.uses.iter().flatten().any(|&(a, b)| s <= a && b <= e)
         };
-        // `x.a.?b` → `.a.?b`
-        if f.uses.len() == 1 && once && body.kind == K::FieldExpr {
+        // `x.a.?b` → `.a.?b`; a declaration keeps `x.a`, which checks its
+        // result against a higher-rank signature as `.a` does not
+        if f.uses.len() == 1 && once && body.kind == K::FieldExpr && !f.declaration {
             let mut receiver = body;
             while receiver.kind == K::FieldExpr {
                 receiver = receiver.nodes().next().unwrap_or(receiver);

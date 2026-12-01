@@ -3,6 +3,8 @@
 // parameter and distinct ones are independent.
 module App.Sections exposing (..)
 
+import Log
+
 type alias Item = { price : Float; name : String }
 
 prices : List Item -> List Float
@@ -41,3 +43,11 @@ let same = (==)
 
 both : Bool
 let both = same 1 1 && same "a" "a"
+
+say_hi : Unit ->{Log} Unit
+let say_hi () = Log.info "hi"
+
+/// Applied where it is written, a section takes the type of its parameter
+/// from the argument, as the `fun` it stands for does.
+applied : Unit ->{Log} Unit
+let applied () = (_ ()) say_hi
