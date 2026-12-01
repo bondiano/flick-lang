@@ -2,9 +2,11 @@
 //! ([`structure`]), conditions that say more than they need
 //! ([`conditions`]), list and option code a library function says
 //! directly ([`collections`]), expressions with a shorter form
-//! ([`hygiene`]) and names and arms that hide something ([`scope`]). They
+//! ([`hygiene`]), functions with a shorter equivalent form ([`canonical`])
+//! and names and arms that hide something ([`scope`]). They
 //! run once the module is solved, beside `sugar_lints`.
 
+mod canonical;
 mod collections;
 mod conditions;
 mod const_eval;
@@ -35,6 +37,7 @@ impl Checker<'_> {
         }
         self.collection_lints(node);
         self.hygiene_lints(node);
+        self.canonical_lints(node);
     }
 
     /// A warning with the fix `fix` of `edits`, safe when `safe`.
