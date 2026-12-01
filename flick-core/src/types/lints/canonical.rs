@@ -97,6 +97,9 @@ impl Checker<'_> {
         // on the parameters, and a public declaration keeps its own
         let written_form = decl.has_token(K::Colon)
             || decl.has_token(K::RecKw)
+            || decl.has_token(K::MutKw)
+            || decl.has_token(K::LazyKw)
+            || decl.has_token(K::AssertKw)
             || decl
                 .nodes()
                 .any(|n| matches!(n.kind, K::Contract | K::Attribute));
@@ -208,6 +211,14 @@ impl Checker<'_> {
         let mut rebound = false;
         walk(body, &mut |n| match n.kind {
             K::VarPat if names.contains(&self.source_of(n).trim()) => rebound = true,
+            // a parameter written to is a variable, not a hole
+            K::AssignStmt
+                if n.nodes()
+                    .next()
+                    .is_some_and(|target| names.contains(&self.source_of(target).trim())) =>
+            {
+                rebound = true;
+            }
             K::NameExpr => {
                 if let Some(i) = names.iter().position(|&x| x == self.source_of(n).trim()) {
                     uses[i].push(n.range());
