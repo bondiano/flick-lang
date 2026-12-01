@@ -33,14 +33,16 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ../Cargo.lock;
 
   # The workspace also holds the wasm bindings, the reference model and the
-  # pretty printer; only the CLI is installed.
+  # pretty printer; install the CLI and standalone VM runtime binaries.
   cargoBuildFlags = [
     "--package"
     "flick"
+    "--package"
+    "flick-vm"
   ];
   # plugins built as WebAssembly components, as in the released binaries;
   # the tests below are of flick-core, which has no such feature
-  buildFeatures = [ "wasm-plugins" ];
+  buildFeatures = [ "flick/wasm-plugins" ];
   checkFeatures = [ ];
 
   # The full suite needs node, pnpm, Docker and network access (CI runs it).

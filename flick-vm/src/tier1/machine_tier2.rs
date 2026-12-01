@@ -185,9 +185,10 @@ impl Machine<'_, '_> {
             return Ok(false);
         }
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        let has_wall_deadline = self.test_wall_deadline.is_some();
+        let has_wall_deadline =
+            self.test_wall_deadline.is_some() || self.sandbox.wall_deadline.is_some();
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-        let has_wall_deadline = false;
+        let has_wall_deadline = self.sandbox.wall_deadline.is_some();
         if !self.run_queue.is_empty()
             || (!self.test_clock_mode && !self.timers.is_empty())
             || self.interrupt_requested.is_some()

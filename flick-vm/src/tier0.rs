@@ -26,7 +26,7 @@ pub use lean_rules::{
 
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 pub use crate::sandbox::{Capability, LimitKind};
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use crate::stdlib::HostBridge;
 use crate::stdlib::cli::{CliMultiplicity, CliSpec};
 pub use crate::stdlib::{DRAW, HostMode, HostServices, MILLIS, MONOTONIC_NANOS, NANOS};
@@ -63,7 +63,7 @@ pub(crate) use program::{
     execute_session_step_ephemeral, shutdown_persistent_state, start_session_eval,
     start_tier0_step, step_session_eval, step_tier0_n,
 };
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use program::{
     execute_main_program_outcome_with_bridge, execute_main_with_bridge_and_inits,
     execute_rooted_main_program_outcome_with_bridge, execute_tests_program_with_bridge,

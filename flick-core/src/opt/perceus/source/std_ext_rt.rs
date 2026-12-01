@@ -31,11 +31,26 @@ pub(super) fn ext_rt_intrinsic(name: &str) -> Option<Intrinsic> {
     if name == "Layer.Succeed" {
         return Some(Intrinsic::LayerSucceed);
     }
+    if name == "Layer.Run" {
+        return Some(Intrinsic::LayerRun);
+    }
     if name == "Prelude.FromResult" {
         return Some(Intrinsic::FromResult);
     }
+    if name == "Prelude.Raise" {
+        return Some(Intrinsic::Raise);
+    }
+    if name == "Effect.Exit" {
+        return Some(Intrinsic::EffectExit);
+    }
+    if name == "ScopeCurrent" {
+        return Some(Intrinsic::ScopeCurrent);
+    }
     if name == "AcquireRelease" {
         return Some(Intrinsic::AcquireRelease);
+    }
+    if name == "String.ToLowerCase" {
+        return Some(Intrinsic::String(StringIntrinsic::ToLower));
     }
     if let Some(op) = name.strip_prefix("HostService.") {
         return super::std_host_vm::host_service_intrinsic_by_name(op).map(Intrinsic::HostService);
@@ -126,6 +141,8 @@ fn duration_intrinsic_by_name(name: &str) -> Option<DurationIntrinsic> {
 fn async_intrinsic_by_name(name: &str) -> Option<AsyncIntrinsic> {
     use AsyncIntrinsic as A;
     Some(match name {
+        "FiberSpawn" => A::FiberSpawn,
+        "FailureInspect" => A::FailureInspect,
         "RaceFirst" => A::RaceFirst,
         "TimeoutOrElse" => A::TimeoutOrElse,
         "EffectYieldNow" => A::EffectYieldNow,

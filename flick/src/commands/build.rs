@@ -511,7 +511,11 @@ pub(crate) fn target_override(
     TargetOverride {
         target: Some(choice.short().to_owned()),
         target_overridden,
-        backend: backend.descriptor().map(|d| options::descriptor_tags(&d)),
+        backend: if matches!(backend, Selected::Vm) {
+            None
+        } else {
+            backend.descriptor().map(|d| options::descriptor_tags(&d))
+        },
         options: resolved.values.clone(),
         rt: Some(rt),
         ui: resolved.get("ui").map(str::to_owned),

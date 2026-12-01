@@ -19,11 +19,11 @@ native-backends-development = []
 wasm-plugins = ["wasm-backends"]
 wasm-backends = ["dep:wasmtime", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
-vm = ["dep:flick-vm", "native-regions"]
-# VM capability sub-features
+vm = ["dep:flick-vm", "http", "ffi", "native-regions"]
+# Optional VM capability sub-features forwarded to flick-vm
 native-regions = ["flick-vm?/native-regions"]
-http = []
-ffi = []
+http = ["flick-vm?/http"]
+ffi = ["flick-vm?/ffi"]
 
 [dependencies]
 anstyle = "1.0.14"

@@ -23,7 +23,6 @@ use crate::commands::inputs::{declared_name, sibling_root};
 use crate::publish;
 use crate::saved;
 use crate::toolchain;
-use flick_backend::Limits;
 
 mod cleanup;
 mod signed;
@@ -263,7 +262,7 @@ fn entry_path(root: &Path, key: &str) -> PathBuf {
 /// The artifacts cached under `key`.
 pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
     let path = entry_path(root, key);
-    if fs::metadata(&path).ok()?.len() > Limits::default().result_bytes as u64 {
+    if fs::metadata(&path).ok()?.len() > artifact::EXECUTABLE_CACHE_BYTES as u64 {
         return None;
     }
     let bytes = fs::read(path).ok()?;

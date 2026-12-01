@@ -45,6 +45,7 @@ pub(crate) use request::path_option_files;
 pub(crate) use tools::Tool;
 
 use crate::artifact::Artifact;
+use std::env;
 #[cfg(feature = "wasm-backends")]
 use std::path::Path;
 #[cfg(feature = "wasm-backends")]
@@ -55,12 +56,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "wasm-backends")]
 use crate::commands::contributed::Contributor;
 use crate::sources::FsHost;
+use crate::vm;
 #[cfg(feature = "wasm-backends")]
 use flick_backend::BackendPin;
 #[cfg(feature = "wasm-backends")]
 use flick_backend::host::WasmBackend;
 #[cfg(feature = "wasm-backends")]
 use flick_backend::host::runtime::Cancellation;
+use flick_backend::{ArtifactKind, Descriptor};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::config;
@@ -104,9 +107,10 @@ pub(crate) fn check_runtime(
 }
 
 impl Selected {
-    pub(crate) fn descriptor(&self) -> Option<flick_backend::Descriptor> {
+    pub(crate) fn descriptor(&self) -> Option<Descriptor> {
         match self {
-            Self::Native | Self::Vm => None,
+            Self::Native => None,
+            Self::Vm => Some(vm::descriptor()),
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => Some(package.descriptor()),
         }
@@ -258,10 +262,28 @@ impl Selected {
 
     pub(crate) fn run_paths(&self, files: &[Artifact]) -> Vec<(String, String)> {
         match self {
-            Self::Native | Self::Vm => {
+            Self::Native => {
                 let _ = files;
                 Vec::new()
             }
+            Self::Vm => files
+                .iter()
+                .filter_map(|file| {
+                    if file.kind == ArtifactKind::Executable {
+                        let stem = file
+                            .path
+                            .strip_suffix(env::consts::EXE_SUFFIX)
+                            .unwrap_or(&file.path);
+                        let name = stem.strip_prefix("flick-")?;
+                        Some((name.to_owned(), file.path.clone()))
+                    } else if file.kind == ArtifactKind::Object {
+                        let name = file.path.strip_suffix(".fvm")?;
+                        Some((name.to_owned(), file.path.clone()))
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => package.run_paths(files),
         }
@@ -274,8 +296,11 @@ impl Selected {
                 "native-baseline".into()
             }
             Self::Vm => {
-                let _ = resolved;
-                "flick/vm".into()
+                if resolved.flag("exe") {
+                    format!("flick/vm:exe:{}", vm::runtime_cache_fingerprint())
+                } else {
+                    "flick/vm".into()
+                }
             }
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => package.cache_identity(&resolved.to_wire()),

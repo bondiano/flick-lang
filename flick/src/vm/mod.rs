@@ -2,6 +2,7 @@
 
 #[cfg(feature = "vm")]
 mod build;
+mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
 #[cfg(feature = "vm")]
@@ -13,22 +14,24 @@ mod test;
 #[cfg(feature = "vm")]
 mod test_report;
 
-#[cfg(feature = "vm")]
+#[cfg(any(test, feature = "vm"))]
 use std::collections::BTreeMap;
 #[cfg(feature = "vm")]
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[cfg(any(test, feature = "vm"))]
+use flick_backend::Verb;
+#[cfg(any(test, feature = "vm"))]
 use flick_core::diagnostics::suggest;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "vm")]
 use flick_core::project::TargetOverride;
-#[cfg(any(test, feature = "vm"))]
-use flick_core::project::config::TargetValue;
 use flick_core::project::{Compilation, Project};
 #[cfg(not(feature = "vm"))]
 use flick_core::source::SourceMap;
+
+pub(crate) use descriptor::{descriptor, runtime_cache_fingerprint};
 
 use crate::args::{GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;
@@ -86,54 +89,26 @@ pub(crate) fn resolve_tier(
     cli_tier: Option<&str>,
     project: Option<&Project>,
 ) -> Result<VmTier, Vec<Diagnostic>> {
-    let mut diagnostics = Vec::new();
-    let mut toml_tier: Option<VmTier> = None;
+    resolve_tier_with_options(Verb::Run, cli_tier, &BTreeMap::new(), project)
+}
 
-    if let Some(table) = project.and_then(|p| p.config.targets.get("vm")) {
-        for (key, entry) in table {
-            if key != "tier" {
-                let mut diag = Diagnostic::error(
-                    codes::P058,
-                    format!("unknown option `{key}` in `[target.vm]` for `flick/vm`"),
-                    entry.key_span,
-                );
-                if let Some(closest) = suggest::closest(key, ["tier"]) {
-                    diag = diag.did_you_mean(entry.key_span, || Some(closest.to_owned()));
-                }
-                diagnostics.push(diag);
-                continue;
-            }
-            match &entry.value {
-                TargetValue::String(text) => {
-                    if let Some(tier) = VmTier::parse(text) {
-                        toml_tier = Some(tier);
-                    } else {
-                        let mut diag = Diagnostic::error(
-                            codes::P058,
-                            format!(
-                                "invalid value `{text}` for option `tier` of `flick/vm`; \
-                                 expected one of: `0`, `tier0`, `1`, `tier1`, `2`, `tier2`"
-                            ),
-                            entry.value_span,
-                        );
-                        if let Some(closest) = suggest::closest(text, VmTier::VALID) {
-                            diag = diag
-                                .did_you_mean(entry.value_span, || Some(format!("\"{closest}\"")));
-                        }
-                        diagnostics.push(diag);
-                    }
-                }
-                _ => {
-                    diagnostics.push(Diagnostic::error(
-                        codes::P058,
-                        "option `tier` of `flick/vm` expects a string \
-                         (`\"0\"`, `\"tier0\"`, `\"1\"`, `\"tier1\"`, `\"2\"`, or `\"tier2\"`)",
-                        entry.value_span,
-                    ));
-                }
-            }
+/// Validates `[target.vm]`, backend CLI options, and `--vm-tier`, returning the active tier.
+#[cfg(any(test, feature = "vm"))]
+pub(crate) fn resolve_tier_with_options(
+    verb: Verb,
+    cli_tier: Option<&str>,
+    backend_options: &BTreeMap<String, Vec<String>>,
+    project: Option<&Project>,
+) -> Result<VmTier, Vec<Diagnostic>> {
+    let desc = descriptor();
+    let mut diagnostics = Vec::new();
+    let resolved = match options::resolve(&desc, verb, project, backend_options) {
+        Ok(resolved) => Some(resolved),
+        Err(mut errs) => {
+            diagnostics.append(&mut errs);
+            None
         }
-    }
+    };
 
     let cli_parsed = match cli_tier {
         Some(raw) => {
@@ -162,8 +137,12 @@ pub(crate) fn resolve_tier(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
+    let resolved_tier = resolved
+        .as_ref()
+        .and_then(|r| r.get("tier"))
+        .and_then(VmTier::parse);
     Ok(cli_parsed
-        .or(toml_tier)
+        .or(resolved_tier)
         .unwrap_or_else(VmTier::default_tier))
 }
 

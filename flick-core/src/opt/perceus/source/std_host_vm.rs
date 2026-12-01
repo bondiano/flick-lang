@@ -307,6 +307,11 @@ pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIn
         "ProcessReadStderr" => H::ProcessReadStderr,
         "ProcessOutputString" => H::ProcessOutputString,
         "ProcessOutputLines" => H::ProcessOutputLines,
+        "HttpBind" => H::HttpBind,
+        "HttpClose" => H::HttpClose,
+        "HttpAccept" => H::HttpAccept,
+        "HttpRespond" => H::HttpRespond,
+        "HttpRouteMatch" => H::HttpRouteMatch,
         _ => return None,
     })
 }

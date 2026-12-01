@@ -72,6 +72,7 @@ pub mod test_fixtures;
 pub mod test_hooks;
 pub mod test_suite;
 pub mod vm;
+pub mod vm_exe;
 pub mod vm_host;
 pub mod vm_image;
 pub mod vm_live_console;
