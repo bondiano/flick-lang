@@ -102,7 +102,7 @@ them on one route; a client entry that names `server place` reaches
 # import App.Db
 # import App.Shop
 #
-serve : forall s. Unit ->{Scope s, Server.Server, App.Db.Db} (ServerRequest ->{Async} ServerResponse)^{s}
+serve : Unit ->{Scope s, Server.Server, App.Db.Db} (ServerRequest ->{Async} ServerResponse)^{s}
 let serve () = Server.handler [server App.Shop.place]
 ```
 

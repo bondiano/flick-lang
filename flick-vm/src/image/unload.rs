@@ -90,6 +90,11 @@ pub fn unload_module(session: &mut VmSession, module: &str) -> Result<UnloadRepo
     // Remove exported interface and global table entries.
     session.modules.remove(module);
     let removed_globals = session.program.unload_module(module);
+    if !removed_globals.is_empty() {
+        let mut affected = removed_globals.clone();
+        affected.extend(session.program.reverse_binding_dependents(&removed_globals));
+        session.invalidate_prepared_caches(&affected);
+    }
 
     // Drop module's cached global values via exact RC.
     let to_remove: Vec<Name> = session

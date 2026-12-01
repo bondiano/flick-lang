@@ -12,8 +12,9 @@ use crate::sandbox::{
 };
 use crate::stdlib::ConsoleSink;
 use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome, Reason, Value};
-use crate::tier2::BailoutHook;
 use crate::tier2::native::CompiledLoopTable;
+use crate::tier2::region::CompiledRegionModule;
+use crate::tier2::{BailoutHook, RegionBailoutHook};
 
 use super::machine::Machine;
 use super::machine_tier2::Tier2Runtime;
@@ -230,6 +231,7 @@ pub(crate) fn execute_prepared_sandboxed_tier2(
     heap: &mut Heap,
     image: &Prepared,
     loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
     arguments: Vec<Value>,
     host_mode: HostMode,
     program_args: Vec<String>,
@@ -240,7 +242,12 @@ pub(crate) fn execute_prepared_sandboxed_tier2(
     execute_prepared_sandboxed(
         heap,
         image,
-        Some(Tier2Runtime::new(loops, BailoutHook::None)),
+        Some(Tier2Runtime::new(
+            loops,
+            regions,
+            BailoutHook::None,
+            RegionBailoutHook::None,
+        )),
         arguments,
         host_mode,
         program_args,

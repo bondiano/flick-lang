@@ -68,13 +68,21 @@ impl Machine<'_, '_> {
     ) -> Result<Option<String>, Error> {
         let g = self.heap.dup(gen_fn)?;
         self.reset_test_state(fuel);
-        self.apply_reg(
-            RegVal::Value(g),
-            RegVal::Value(Value::Int(case_seed)),
-            End::Top,
-            false,
-        )?;
-        let gen_exit = match self.run_with_timeout(deadline)? {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let prev_wall = self.arm_wall_deadline(deadline);
+        let gen_res = self
+            .apply_reg(
+                RegVal::Value(g),
+                RegVal::Value(Value::Int(case_seed)),
+                End::Top,
+                false,
+            )
+            .and_then(|()| self.run_with_timeout(deadline));
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.test_wall_deadline = prev_wall;
+        }
+        let gen_exit = match gen_res? {
             RunWithTimeout::Finished(exit) => exit,
             RunWithTimeout::TimedOut(ms) => return Ok(Some(format_timeout_message(ms))),
         };
@@ -110,11 +118,16 @@ impl Machine<'_, '_> {
             }
         };
         self.reset_test_state(fuel);
-        if let Err(err) = self.apply_reg(RegVal::Value(c), RegVal::Value(drawn), End::Top, false) {
-            self.heap.drop_value(drawn_copy)?;
-            return Err(err);
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let prev_wall = self.arm_wall_deadline(deadline);
+        let check_res = self
+            .apply_reg(RegVal::Value(c), RegVal::Value(drawn), End::Top, false)
+            .and_then(|()| self.run_with_timeout(deadline));
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.test_wall_deadline = prev_wall;
         }
-        let check_exit = match self.run_with_timeout(deadline) {
+        let check_exit = match check_res {
             Ok(RunWithTimeout::Finished(exit)) => exit,
             Ok(RunWithTimeout::TimedOut(ms)) => {
                 self.heap.drop_value(drawn_copy)?;

@@ -16,6 +16,9 @@ use crate::tier1::PreparedStats;
 use crate::tier1::opcode::Prepared;
 use crate::tier1::session as tier1_session;
 use crate::tier1::stepper::{SuspendedTier1, Tier1StepResult};
+use crate::tier2::ExecutionCounters;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tier2::{Prepared as Tier2Prepared, compile_prepared, execute_session_prepared};
 
 use super::hotswap::prepare_verified_tier1;
 use super::hotswap_types::{ExecutionTier, HotSwapError, StepEvalOutcome, StepTaskId};
@@ -49,6 +52,25 @@ impl VmSession {
     #[must_use]
     pub fn tier1_cache_len(&self) -> usize {
         self.tier1_cache.len()
+    }
+
+    /// Returns the number of currently cached compiled tier-2 region images.
+    #[must_use]
+    pub fn tier2_cache_len(&self) -> usize {
+        self.tier2_cache.len()
+    }
+
+    /// Returns the number of tier-2 region invalidations triggered by hot swaps.
+    #[must_use]
+    pub fn tier2_invalidations(&self) -> u64 {
+        self.tier2_cache.invalidations()
+    }
+
+    /// Returns the deterministic tier-2 execution counters from the most recent
+    /// [`ExecutionTier::Tier2`] session evaluation, if any.
+    #[must_use]
+    pub fn last_tier2_counters(&self) -> Option<&ExecutionCounters> {
+        self.last_tier2_counters.as_ref()
     }
 
     /// Evaluates an already-loaded global `entry` on `tier` (reusing verified
@@ -101,6 +123,37 @@ impl VmSession {
                     self.host_mode,
                 );
                 self.classify_value_report(report)
+            }
+            ExecutionTier::Tier2 => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let image = match self.get_or_prepare_tier2(entry, None) {
+                        Ok(img) => img,
+                        Err(err) => {
+                            return EvalOutcome::Fault {
+                                message: err.to_string(),
+                                stdout: String::new(),
+                            };
+                        }
+                    };
+                    let res = execute_session_prepared(
+                        &mut self.heap,
+                        &image,
+                        self.execution,
+                        &mut self.persistent,
+                        entry,
+                        Vec::new(),
+                        self.fuel,
+                        self.host_mode,
+                    );
+                    self.last_tier2_counters = Some(res.counters);
+                    self.classify_value_report(res.report)
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.last_tier2_counters = Some(ExecutionCounters::default());
+                    self.eval_existing_on_tier(ExecutionTier::Tier1, entry)
+                }
             }
         }
     }
@@ -214,7 +267,7 @@ impl VmSession {
                 .map_err(|e| HotSwapError::Vm(e.to_string()))?;
                 SuspendedTask::Tier0(Box::new(t0))
             }
-            ExecutionTier::Tier1 => {
+            ExecutionTier::Tier1 | ExecutionTier::Tier2 => {
                 let extra_codes = self.all_pinned_codes();
                 let prepared =
                     prepare_verified_tier1(self.program.program(), entry, None, &extra_codes)?;
@@ -357,6 +410,27 @@ impl VmSession {
                 deps,
             },
         );
+        Ok(arc)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn get_or_prepare_tier2(
+        &mut self,
+        entry: &Name,
+        root: Option<&Name>,
+    ) -> Result<Arc<Tier2Prepared>, HotSwapError> {
+        if let Some(cached) = self.tier2_cache.get(entry, root) {
+            return Ok(cached);
+        }
+        let extra_codes = self.all_pinned_codes();
+        let bytecode = prepare_verified_tier1(self.program.program(), entry, root, &extra_codes)?;
+        let prepared =
+            compile_prepared(bytecode).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
+        let mut deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
+        deps.extend(prepared.region_deps());
+        let arc = Arc::new(prepared);
+        self.tier2_cache
+            .insert(entry.clone(), root.cloned(), Arc::clone(&arc), deps);
         Ok(arc)
     }
 

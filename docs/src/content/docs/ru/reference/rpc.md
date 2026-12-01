@@ -1,6 +1,6 @@
 ---
 title: "Типизированные RPC"
-source_hash: 1c27842b16b5b283
+source_hash: 8bb86593fe50d800
 ---
 
 Опишите процедуру один раз и используйте это описание по обе стороны
@@ -208,10 +208,10 @@ serve_both : Http.Server.ServeOptions -> Handlers none ->{Host.Console, Async,
 }
   Unit
 let serve_both options handlers =
-  scope s {
-    rpc : (ServerRequest ->{Async} ServerResponse)^{s}
+  scope {
+    rpc : ServerRequest ->{Async} ServerResponse
     let rpc = Rpc.handler Rpc.ndjson users handlers
-#     app : (ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse)^{s}
+#     app : ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse
     let app =
       Http.Router.router Http.Router.config
         [

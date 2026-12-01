@@ -293,7 +293,7 @@ impl VmSession {
         self.modules.values().cloned().collect()
     }
 
-    fn invalidate_prepared_caches(&mut self, affected: &[Name]) {
+    pub(crate) fn invalidate_prepared_caches(&mut self, affected: &[Name]) {
         if affected.is_empty() {
             return;
         }

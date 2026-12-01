@@ -2,6 +2,8 @@
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::mem;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use std::time::Instant;
 
 use crate::stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM};
 use crate::tier0::program::test_helpers::{
@@ -55,6 +57,14 @@ impl Machine<'_, '_> {
         }
         self.check_active_interrupt()?;
         Ok(())
+    }
+
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    pub(super) fn arm_wall_deadline(&mut self, deadline: Option<TestDeadline>) -> Option<Instant> {
+        mem::replace(
+            &mut self.test_wall_deadline,
+            deadline.and_then(TestDeadline::wall_deadline),
+        )
     }
 
     pub(super) fn run_with_timeout(
@@ -129,13 +139,21 @@ impl Machine<'_, '_> {
     ) -> Result<TestCaseResult, Error> {
         self.reset_test_state(fuel);
         let deadline = TestDeadline::start(timeout_ms, None);
-        self.apply_reg(
-            RegVal::Value(body),
-            RegVal::Value(Value::Unit),
-            End::Top,
-            false,
-        )?;
-        match self.run_with_timeout(deadline)? {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let prev_wall = self.arm_wall_deadline(deadline);
+        let run_res = self
+            .apply_reg(
+                RegVal::Value(body),
+                RegVal::Value(Value::Unit),
+                End::Top,
+                false,
+            )
+            .and_then(|()| self.run_with_timeout(deadline));
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.test_wall_deadline = prev_wall;
+        }
+        match run_res? {
             RunWithTimeout::Finished(exit) => self.collect_assertion_outcome(name, exit),
             RunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
         }
@@ -164,15 +182,22 @@ impl Machine<'_, '_> {
         self.current_owner = owner;
         let saved_evidence = self.current_evidence;
         self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(owner)));
-        self.await_task_reg(
-            RegVal::Value(task),
-            End::CloseScope {
-                owner,
-                previous,
-                dst: None,
-            },
-        )?;
-        let run_res = self.run_with_timeout(deadline);
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let prev_wall = self.arm_wall_deadline(deadline);
+        let run_res = self
+            .await_task_reg(
+                RegVal::Value(task),
+                End::CloseScope {
+                    owner,
+                    previous,
+                    dst: None,
+                },
+            )
+            .and_then(|()| self.run_with_timeout(deadline));
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.test_wall_deadline = prev_wall;
+        }
         self.current_evidence = saved_evidence;
         self.test_clock_mode = false;
         match run_res? {
