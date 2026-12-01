@@ -6,13 +6,14 @@
 import {
   acceptCompletion,
   autocompletion,
+  closeCompletion,
   completionKeymap,
   completionStatus,
   startCompletion,
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, temporarilySetTabFocusMode } from "@codemirror/commands";
 import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, type Range } from "@codemirror/state";
 import {
   Decoration,
@@ -303,7 +304,7 @@ export const createReplEditor = (
 
   const handleEnter = (view: EditorView): boolean => {
     if (completionStatus(view.state) === "active") {
-      return acceptCompletion(view);
+      return acceptCompletion(view) || true;
     }
     const text = view.state.doc.toString();
     const trimmed = text.trim();
@@ -341,9 +342,22 @@ export const createReplEditor = (
 
   const handleTab = (view: EditorView): boolean => {
     if (completionStatus(view.state) === "active") {
-      return acceptCompletion(view);
+      return acceptCompletion(view) || true;
     }
+    if (view.state.doc.length === 0) return false;
     return startCompletion(view);
+  };
+
+  const handleEscape = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") {
+      return closeCompletion(view);
+    }
+    const stopBtn = document.getElementById("fr-stop-btn");
+    if (stopBtn instanceof HTMLButtonElement && !stopBtn.disabled) {
+      callbacks.onInterrupt();
+      return true;
+    }
+    return temporarilySetTabFocusMode(view);
   };
 
   const handleUp = (view: EditorView): boolean => {
@@ -377,11 +391,13 @@ export const createReplEditor = (
       signatureField,
       replHover,
       ViewPlugin.fromClass(ReplIdePlugin),
-      autocompletion({ override: [replCompletions] }),
+      EditorView.lineWrapping,
+      autocompletion({ override: [replCompletions], interactionDelay: 0 }),
       keymap.of([
         { key: "Enter", run: handleEnter },
         { key: "Shift-Enter", run: handleShiftEnter },
         { key: "Tab", run: handleTab },
+        { key: "Escape", run: handleEscape },
         { key: "ArrowUp", run: handleUp },
         { key: "ArrowDown", run: handleDown },
         { key: "Ctrl-c", run: handleCtrlC },
@@ -391,6 +407,7 @@ export const createReplEditor = (
       ]),
       EditorView.contentAttributes.of({
         "aria-label": label,
+        "aria-describedby": "fr-prompt-hint",
         autocapitalize: "off",
         autocorrect: "off",
         spellcheck: "false",

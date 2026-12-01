@@ -176,3 +176,23 @@ test("a Russian lesson leads to the next Russian lesson", async ({ page }) => {
   await page.locator('a[rel="next"]').click();
   await expect(page).toHaveURL(new RegExp(`/ru/tour/${second?.id ?? ""}/$`));
 });
+
+test("the tour remembers where you stopped and shows resume progress without a fixed sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/flick-lang/tour/pipes/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".learning-rail[data-kind='tour']")).toBeVisible();
+  await page.locator(".learning-menu-btn").click();
+  await expect(page.locator("#learning-syllabus")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto("/flick-lang/tour/");
+  await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+  await expect(page.locator(".tour-progress")).toContainText("Lessons visited: 1 of", { timeout: 30_000 });
+  await expect(page.locator(".tour-progress")).toContainText("Where you stopped");
+  await expect(page.locator(".tour-progress a.lp-cta-tour")).toHaveAttribute("href", "./pipes/");
+
+  await page.goto("/flick-lang/ru/tour/");
+  await expect(page.locator(".tour-progress")).toContainText("Вы остановились", { timeout: 30_000 });
+  await expect(page.locator(".tour-progress a.lp-cta-tour")).toHaveAttribute("href", "./pipes/");
+});

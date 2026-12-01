@@ -1,0 +1,25 @@
+// Parameterized modules abstract over a module signature (`type module`).
+// Here one functor wraps any module exposing `to_string` or `identity` with
+// checked signatures and zero runtime overhead.
+module Main exposing (main)
+
+type module Identity =
+  identity : forall a. a -> a
+
+type module Wrapper =
+  label : String -> String
+  double_apply : forall a. a -> a
+
+module Make(K : Identity) : Wrapper =
+  label : String -> String
+  let label name = "wrapped(" ++ K.identity name ++ ")"
+
+  double_apply : a -> a
+  let double_apply x = K.identity (K.identity x)
+
+module Wrapped = Make(Prelude)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (Wrapped.label "flick")
+  Platform.stdout_line (show (Wrapped.double_apply 42))

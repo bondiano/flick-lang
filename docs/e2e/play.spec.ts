@@ -419,3 +419,15 @@ for (const lang of ["en", "ru"]) {
     }
   });
 }
+
+for (const prefix of ["", "ru/"]) {
+  test(`the standalone playground fills the viewport without bottom prose or pagination (${prefix || "en"})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/flick-lang/${prefix}play/`);
+    await ready(page);
+    await expect(page.locator(".site-docs-sidebar")).toHaveCount(0);
+    await expect(page.locator(".sl-markdown-content > p")).toHaveCount(0);
+    await expect(page.locator("main footer")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
+  });
+}
