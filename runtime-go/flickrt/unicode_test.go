@@ -52,8 +52,8 @@ func TestUnicodeIsJSs(t *testing.T) {
 }
 
 func TestCapitalizeFirstCodePoint(t *testing.T) {
-	high := Slice(int32(0), int32(1), "\U00010428")
-	low := Slice(int32(1), int32(2), "\U00010428")
+	high := Slice(nil, int32(0), int32(1), "\U00010428")
+	low := Slice(nil, int32(1), int32(2), "\U00010428")
 
 	capCases := [][2]string{
 		{"", ""},

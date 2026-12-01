@@ -9,6 +9,19 @@ let concat a b = a ++ b
 earth : String
 let earth = "a\u{1F30D}b"
 
+scan_units : String -> List (Int, Int, String)
+let scan_units s =
+  let n = String.length s
+  let mut i = 0
+  let mut out = []
+  while i < n do
+    let code = Option.with_default (-1) (String.char_code_at i s)
+    let cp = Option.with_default (-1) (String.code_point_at i s)
+    let span = show (String.slice i (i + 2) s)
+    out = out ++ [(code, cp, span)]
+    i = i + 1
+  out
+
 tests : List Test.Test
 let tests = [
   Test.group "length" [
@@ -53,6 +66,127 @@ let tests = [
     Test.test "split on empty splits units" (fun () ->
       Test.equal 4 (List.length (String.split "" earth))
     ),
+    Test.test "backward reads across astral and BMP units" (fun () ->
+      let s = concat "a\u{1F30D}é" "\u{E000}\u{1F600}z"
+      let n = String.length s
+      let mut i = n - 1
+      let mut codes = []
+      let mut points = []
+      let mut spans = []
+      while i >= 0 do
+        codes = [Option.with_default (-1) (String.char_code_at i s)] ++ codes
+        points = [Option.with_default (-1) (String.code_point_at i s)] ++ points
+        spans = [show (String.slice i (i + 2) s)] ++ spans
+        i = i - 1
+      let mut neg = []
+      let mut k = 1
+      while k <= n do
+        neg = [show (Option.with_default "" (String.at (-k) s))] ++ neg
+        k = k + 1
+      Test.all [
+        Test.equal 8 n,
+        Test.equal [97, 55356, 57101, 233, 57344, 55357, 56832, 122] codes,
+        Test.equal [97, 127757, 57101, 233, 57344, 128512, 56832, 122] points,
+        Test.equal
+          [
+            "\"a\\ud83c\"",
+            "\"🌍\"",
+            "\"\\udf0dé\"",
+            "\"é\u{E000}\"",
+            "\"\u{E000}\\ud83d\"",
+            "\"😀\"",
+            "\"\\ude00z\"",
+            "\"z\"",
+          ]
+          spans,
+        Test.equal
+          [
+            "\"a\"",
+            "\"\\ud83c\"",
+            "\"\\udf0d\"",
+            "\"é\"",
+            "\"\u{E000}\"",
+            "\"\\ud83d\"",
+            "\"\\ude00\"",
+            "\"z\"",
+          ]
+          neg,
+      ]
+    ),
+    Test.test "alternating reads between two strings" (fun () ->
+      // Both strings have 12 UTF-8 bytes (`0123456789ab` vs `a` + globe + `é` + `\uE000` + `z!`).
+      let ascii_s = concat "012345" "6789ab"
+      let utf_s = concat "a\u{1F30D}é" "\u{E000}z!"
+      let mut i = 0
+      let mut fwd = []
+      while i < 7 do
+        let a = Option.with_default (-1) (String.char_code_at i ascii_s)
+        let b = Option.with_default (-1) (String.char_code_at i utf_s)
+        let ch = show (Option.with_default "" (String.char_at i utf_s))
+        let sub_b = show (String.substring (i + 2) i utf_s)
+        fwd = fwd ++ [(a, b, ch, sub_b)]
+        i = i + 1
+      let mut j = 6
+      let mut bwd = []
+      while j >= 0 do
+        let a = Option.with_default (-1) (String.char_code_at j ascii_s)
+        let b = Option.with_default (-1) (String.char_code_at j utf_s)
+        let ch = show (Option.with_default "" (String.char_at j utf_s))
+        let sub_b = show (String.substring (j + 2) j utf_s)
+        bwd = [(a, b, ch, sub_b)] ++ bwd
+        j = j - 1
+      let expected = [
+        (48, 97, "\"a\"", "\"a\\ud83c\""),
+        (49, 55356, "\"\\ud83c\"", "\"🌍\""),
+        (50, 57101, "\"\\udf0d\"", "\"\\udf0dé\""),
+        (51, 233, "\"é\"", "\"é\u{E000}\""),
+        (52, 57344, "\"\u{E000}\"", "\"\u{E000}z\""),
+        (53, 122, "\"z\"", "\"z!\""),
+        (54, 33, "\"!\"", "\"!\""),
+      ]
+      Test.all [
+        Test.equal expected fwd,
+        Test.equal expected bwd,
+      ]
+    ),
+    Test.test "alternating reads across three strings" (fun () ->
+      let ascii_s = concat "012345" "6789ab"
+      let utf_s = concat "a\u{1F30D}é" "\u{E000}z!"
+      let other_s = concat "\u{1F600}é" "abcd!"
+      let mut i = 0
+      let mut pairs = []
+      while i < 7 do
+        let a = Option.with_default (-1) (String.char_code_at i ascii_s)
+        let b = Option.with_default (-1) (String.char_code_at i utf_s)
+        let c = Option.with_default (-1) (String.char_code_at i other_s)
+        let sub_b = show (String.substring (i + 2) i utf_s)
+        pairs = pairs ++ [(a, b, c, sub_b)]
+        i = i + 1
+      Test.all [
+        Test.equal (12, 7, 8) (String.length ascii_s, String.length utf_s, String.length other_s),
+        Test.equal
+          [
+            (48, 97, 55357, "\"a\\ud83c\""),
+            (49, 55356, 56832, "\"🌍\""),
+            (50, 57101, 233, "\"\\udf0dé\""),
+            (51, 233, 97, "\"é\u{E000}\""),
+            (52, 57344, 98, "\"\u{E000}z\""),
+            (53, 122, 99, "\"z!\""),
+            (54, 33, 100, "\"!\""),
+          ]
+          pairs,
+      ]
+    ),
+    Test.effect_test
+      "two fibers indexing different strings"
+      (task {
+        let s_a = String.repeat 20 (concat "a\u{1F30D}é" "\u{E000}z!")
+        let s_b = String.repeat 20 (concat "\u{1F600}ß" "0123\u{10428}")
+        let want_a = scan_units s_a
+        let want_b = scan_units s_b
+        let (got_a, got_b) = parallel (task { scan_units s_a }) (task { scan_units s_b })
+        Test.check (Test.equal (want_a, want_b) (got_a, got_b))
+      }),
   ],
   Test.group "case mapping" [
     Test.test "upper" (fun () ->

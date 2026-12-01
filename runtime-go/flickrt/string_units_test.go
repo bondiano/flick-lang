@@ -19,31 +19,33 @@ var unitStrings = []string{
 func unitsOf(s string) []uint16 { return utf16Units(s) }
 
 func TestPlacesInAStringAreItsUtf16Units(t *testing.T) {
-	for _, s := range unitStrings {
-		units := unitsOf(s)
-		for k := -2; k <= len(units)+1; k++ {
-			code := NoneOpt[int32]()
-			if k >= 0 && k < len(units) {
-				code = SomeOpt(int32(units[k]))
-			}
-			if got := CharCodeAt(int32(k), s); got != code {
-				t.Errorf("CharCodeAt %d of %q: %v, want %v", k, s, got, code)
-			}
-			char := NoneOpt[string]()
-			if k >= 0 && k < len(units) {
-				char = SomeOpt(fromUnits(units[k : k+1]))
-			}
-			if got := CharAt(int32(k), s); got != char {
-				t.Errorf("CharAt %d of %q: %v, want %v", k, s, got, char)
-			}
-			for to := -2; to <= len(units)+1; to++ {
-				from, end := position(int32(k), len(units), true), position(int32(to), len(units), true)
-				want := ""
-				if from < end {
-					want = fromUnits(units[from:end])
+	for _, fb := range []*Fiber{nil, &Fiber{}, rootFiber()} {
+		for _, s := range unitStrings {
+			units := unitsOf(s)
+			for k := -2; k <= len(units)+1; k++ {
+				code := NoneOpt[int32]()
+				if k >= 0 && k < len(units) {
+					code = SomeOpt(int32(units[k]))
 				}
-				if got := Slice(int32(k), int32(to), s); got != want {
-					t.Errorf("Slice %d %d of %q: %q, want %q", k, to, s, got, want)
+				if got := CharCodeAt(fb, int32(k), s); got != code {
+					t.Errorf("CharCodeAt %d of %q: %v, want %v", k, s, got, code)
+				}
+				char := NoneOpt[string]()
+				if k >= 0 && k < len(units) {
+					char = SomeOpt(fromUnits(units[k : k+1]))
+				}
+				if got := CharAt(fb, int32(k), s); got != char {
+					t.Errorf("CharAt %d of %q: %v, want %v", k, s, got, char)
+				}
+				for to := -2; to <= len(units)+1; to++ {
+					from, end := position(int32(k), len(units), true), position(int32(to), len(units), true)
+					want := ""
+					if from < end {
+						want = fromUnits(units[from:end])
+					}
+					if got := Slice(fb, int32(k), int32(to), s); got != want {
+						t.Errorf("Slice %d %d of %q: %q, want %q", k, to, s, got, want)
+					}
 				}
 			}
 		}
