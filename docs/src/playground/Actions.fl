@@ -15,6 +15,7 @@ module Actions exposing (
   runtime_messages,
   report,
   restore_source,
+  open_in_repl,
   share,
   download,
   discard_draft,
@@ -28,6 +29,7 @@ module Actions exposing (
 import Dom exposing (load_markdown, notify, source_value, tab_in_address)
 import Examples exposing (Example)
 import JsError exposing (JsError(..))
+import ReplPhrases exposing (to_repl_phrases)
 import State exposing (
   Diagnostic,
   Execution,
@@ -118,6 +120,11 @@ foreign clear_draft from "./drafts.ts" "clearDraft"
 share_source : String ->{Async; JsError} String
 foreign share_source from "./drafts.ts" "shareSource"
   arity 1
+  catch JsError.from_js
+
+open_repl_session : Bool -> List String ->{Async; JsError} String
+foreign open_repl_session from "./drafts.ts" "openReplSession"
+  arity 2
   catch JsError.from_js
 
 download_source : String ->{} Unit
@@ -351,6 +358,32 @@ let restore_source model =
       })
   with
   | JsError _ -> ()
+
+open_in_repl : Atom.Writable Model ->{Async, Atom.Write} Unit
+let open_in_repl model =
+  let m = Atom.current model
+  let phrases = to_repl_phrases m.source
+  let outcome =
+    try open_repl_session (m.locale == State.Ru) phrases with
+    | JsError _ -> "unavailable"
+  if outcome == "too-large" then
+    update model (fun m -> {
+      ...m
+      storage_notice =
+        tr
+          m.locale
+          "This source is too large to open in the REPL."
+          "Этот код слишком велик для открытия в REPL."
+    })
+  else if outcome != "opened" then
+    update model (fun m -> {
+      ...m
+      storage_notice =
+        tr
+          m.locale
+          "Could not open the REPL in this browser."
+          "Не удалось открыть REPL в этом браузере."
+    })
 
 share : Atom.Writable Model ->{Async, Atom.Write} Unit
 let share model =

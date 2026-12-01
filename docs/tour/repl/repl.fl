@@ -1,0 +1,14 @@
+module Main exposing (main)
+
+type alias Item = { name : String; cents : Int; count : Int }
+
+line_total : Item -> Int
+let line_total item = item.cents * item.count
+
+receipt_line : Item -> String
+let receipt_line item = "\{item.name} x\{item.count}: \{line_total item}c"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let tea = { name = "tea"; cents = 250; count = 2 }
+  Platform.stdout_line (receipt_line tea)
