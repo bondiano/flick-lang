@@ -98,6 +98,30 @@ test("a narrow tour stacks its text and editor without horizontal overflow", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test("playground button labels are vertically centered", async ({ page }) => {
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/flick-lang/play/");
+    await page.evaluate(() => document.fonts.ready);
+    for (const selector of [".fp-gallery-button", ".fp-primary", ".fp-result .fp-choice"]) {
+      const offset = await page.locator(selector).first().evaluate((button) => {
+        const context = document.createElement("canvas").getContext("2d");
+        const label = button.firstChild;
+        if (context === null || label?.nodeType !== Node.TEXT_NODE) throw new Error("missing button label");
+        const style = getComputedStyle(button);
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const capitals = context.measureText("H");
+        const range = document.createRange();
+        range.selectNode(label);
+        const baseline = range.getBoundingClientRect().top + capitals.fontBoundingBoxAscent;
+        const box = button.getBoundingClientRect();
+        return baseline - capitals.actualBoundingBoxAscent / 2 - (box.top + box.height / 2);
+      });
+      expect(Math.abs(offset), `${selector} at ${width}px`).toBeLessThan(1);
+    }
+  }
+});
+
 test("table of contents highlights the section being read across scroll, clicks, and mobile viewports", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/flick-lang/ru/reference/gadts/");
