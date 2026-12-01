@@ -22,6 +22,8 @@ pub enum ExecutionTier {
     Tier0,
     /// Fused, verified register bytecode VM with cached prepared images.
     Tier1,
+    /// Cranelift-compiled native integer loops and pure regions layered over Tier 1.
+    Tier2,
 }
 
 /// Hook notified whenever a live hot swap commits so prepared code caches and

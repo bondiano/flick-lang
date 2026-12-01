@@ -48,9 +48,11 @@ mod machine_sandbox;
 mod machine_scheduler;
 mod machine_scope_close;
 mod machine_scopes;
-mod machine_state;
+pub(crate) mod machine_state;
 mod machine_step_control;
 mod machine_tier2;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+mod machine_tier2_region;
 mod machine_unwind;
 mod machine_unwind_ends;
 pub(crate) mod opcode;
@@ -471,7 +473,9 @@ fn execute_prepared(
 }
 
 pub(crate) use machine_sandbox::execute_prepared_sandboxed_tier2;
-pub(crate) use machine_tier2::execute_prepared_tier2;
+pub(crate) use machine_tier2::execute_prepared_tier2_with_hooks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use session::execute_session_prepared_tier2;
 pub(crate) use test_runner::{
     execute_prepared_tests_tier2, execute_prepared_tests_with_options_tier2,
 };

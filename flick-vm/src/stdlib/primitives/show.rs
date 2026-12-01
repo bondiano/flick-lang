@@ -102,7 +102,7 @@ pub fn show_value(heap: &Heap, value: &Value) -> Result<String, Error> {
     }
 }
 
-fn show_utf16_string(units: &[u16]) -> String {
+pub(crate) fn show_utf16_string(units: &[u16]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(units.len() + 2);
     out.push('"');

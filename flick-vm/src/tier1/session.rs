@@ -12,8 +12,16 @@ use crate::tier0::{
 };
 
 use super::machine::{GlobalState, Machine, RegVal};
+use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared, PreparedOp};
 use super::prepare::{Interner, Lowering, Slots};
+use crate::tier2::ExecutionCounters;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tier2::native::CompiledLoopTable;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tier2::region::CompiledRegionModule;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tier2::{BailoutHook, RegionBailoutHook};
 
 fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
     ops.into_iter()
@@ -262,39 +270,104 @@ pub(crate) fn execute_session_prepared(
     fuel: u64,
     host_mode: HostMode,
 ) -> ExecutionReport {
+    execute_session_prepared_inner(
+        heap, image, None, execution, persistent, entry, arguments, fuel, host_mode,
+    )
+    .0
+}
+
+/// Executes a verified tier-2 session image (compiled loops + pure regions)
+/// against persistent session state and returns deterministic execution counters.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_session_prepared_tier2(
+    heap: &mut Heap,
+    image: &Prepared,
+    loops: &CompiledLoopTable,
+    regions: &CompiledRegionModule,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    entry: &Name,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+) -> (ExecutionReport, ExecutionCounters) {
+    execute_session_prepared_inner(
+        heap,
+        image,
+        Some(Tier2Runtime::new(
+            loops,
+            regions,
+            BailoutHook::None,
+            RegionBailoutHook::None,
+        )),
+        execution,
+        persistent,
+        entry,
+        arguments,
+        fuel,
+        host_mode,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_session_prepared_inner<'p>(
+    heap: &mut Heap,
+    image: &'p Prepared,
+    tier2: Option<Tier2Runtime<'p>>,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    entry: &Name,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+) -> (ExecutionReport, ExecutionCounters) {
     if let Err(err) = verify_bytecode(image) {
         let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            ExecutionCounters::default(),
+        );
     }
     let Some(entry_id) = image.global_names.iter().position(|n| n == entry) else {
         let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(Error::UnknownGlobal(entry.clone())),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(Error::UnknownGlobal(entry.clone())),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            ExecutionCounters::default(),
+        );
     };
     if let Err(err) = heap.ensure_owned(&arguments) {
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(err),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(err),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            ExecutionCounters::default(),
+        );
     }
     if let Err(err) = heap.admit_values(&arguments) {
         let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(err),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
+        return (
+            ExecutionReport {
+                outcome: ProgramOutcome::Fault(err),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+            ExecutionCounters::default(),
+        );
     }
     let mut machine = Machine::new(heap, image, arguments, fuel, host_mode, Vec::new(), false);
     machine.execution = execution;
+    machine.tier2 = tier2;
     load_persistent_into_machine(&mut machine, persistent);
     let result = machine
         .start_global_top(entry_id)
@@ -304,15 +377,19 @@ pub(crate) fn execute_session_prepared(
         Err(error) => ProgramOutcome::Fault(error),
     };
     save_persistent_from_machine(&mut machine, persistent);
+    let counters = machine.tier2.take().map_or_default(|t2| t2.counters);
     let outcome = if let Err(error) = machine.cleanup() {
         let _ = outcome.release(machine.heap);
         ProgramOutcome::Fault(error)
     } else {
         outcome
     };
-    ExecutionReport {
-        outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
-    }
+    (
+        ExecutionReport {
+            outcome,
+            stdout: machine.stdout,
+            stderr: machine.stderr,
+        },
+        counters,
+    )
 }

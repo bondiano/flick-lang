@@ -166,6 +166,19 @@ impl VmSession {
     }
 
     pub(super) fn rollback_module(&mut self, module: &str) {
+        let mut affected: Vec<Name> = self
+            .program
+            .program()
+            .globals
+            .iter()
+            .filter(|g| g.name.module == module)
+            .map(|g| g.name.clone())
+            .collect();
+        if !affected.is_empty() {
+            let dependents = self.program.reverse_binding_dependents(&affected);
+            affected.extend(dependents);
+            self.invalidate_prepared_caches(&affected);
+        }
         self.program.rollback_module(module);
         let to_remove: Vec<Name> = self
             .persistent

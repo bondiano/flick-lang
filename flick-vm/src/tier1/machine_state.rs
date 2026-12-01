@@ -17,7 +17,7 @@ pub(crate) enum RegVal {
     StaticClosure(usize),
 }
 
-pub(super) enum GlobalState {
+pub(crate) enum GlobalState {
     Empty,
     Initializing,
     Ready(RegVal),
