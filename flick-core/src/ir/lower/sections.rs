@@ -81,7 +81,9 @@ impl Lower<'_> {
         let key = node.range();
         let op = node.child_tokens().find(|t| t.kind.is_section_op());
         let operand = children.first();
-        let params = self.section_params(key, if operand.is_some() { 1 } else { 2 });
+        let n = if operand.is_some() { 1 } else { 2 };
+        let params = self.section_params(key, n);
+        let result = result_type(self.ir_type(key), n);
         let local = |p: &Param| match &p.pat {
             Pat::Bind(name) => Box::new(Expr::with_ty(
                 ExprKind::Local(name.clone()),
@@ -97,7 +99,18 @@ impl Lower<'_> {
             }
             Some(operand) => (local(&params[0]), self.boxed(operand)),
         };
-        let body = self.binary_of(key, op.map(|t| t.kind), lhs, rhs, span);
+        let body = self.binary_of(key, op.map(|t| t.kind), lhs, rhs, result, span);
         self.lambda_of(params, body, span)
     }
+}
+
+/// What a function of type `ty` returns after `n` arguments.
+fn result_type(mut ty: Option<TypeRef>, n: usize) -> Option<TypeRef> {
+    for _ in 0..n {
+        ty = match ty.as_deref() {
+            Some(IrType::Fun { result, .. }) => Some(result.clone()),
+            _ => None,
+        };
+    }
+    ty
 }

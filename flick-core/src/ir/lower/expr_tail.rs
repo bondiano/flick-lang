@@ -192,16 +192,19 @@ impl Lower<'_> {
         } else {
             rhs
         });
-        self.binary_of(key, op, lhs, rhs, span)
+        let result = self.ir_type(key);
+        self.binary_of(key, op, lhs, rhs, result, span)
     }
 
-    /// The operator `op` the checker typed at `key` on lowered operands.
+    /// The operator `op` the checker typed at `key` on lowered operands,
+    /// giving a value of type `result`.
     pub(super) fn binary_of(
         &mut self,
         key: Range,
         op: Option<K>,
         lhs: Box<Expr>,
         rhs: Box<Expr>,
+        result: Option<flick_ir::TypeRef>,
         span: Span,
     ) -> Expr {
         if let (Some(kind @ (K::EqEq | K::NotEq)), Some(&identity)) =
@@ -222,12 +225,14 @@ impl Lower<'_> {
             };
             return Expr::new(ExprKind::Binary(op, lhs, rhs), span);
         }
-        if let Some(generic) = op.and_then(|op| self.generic_binary(key, op, &lhs, &rhs, span)) {
+        if let Some(generic) =
+            op.and_then(|op| self.generic_binary(key, op, &lhs, &rhs, result.clone(), span))
+        {
             return generic;
         }
         let op = match op {
             Some(K::PipeGt) => {
-                let res_ty = self.ir_type(key).or_else(|| app_result_type(&rhs));
+                let res_ty = result.or_else(|| app_result_type(&rhs));
                 let app = ExprKind::App {
                     func: rhs,
                     arg: lhs,
