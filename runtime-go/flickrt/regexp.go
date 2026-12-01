@@ -65,7 +65,7 @@ var escaped = lazyRegexp{pattern: `[/\\^$*+?.()|[\]{}]`}
 // RegExpEscape escapes what JS reads as syntax in a pattern.
 func RegExpEscape(s Value) Value { return escaped.re().ReplaceAllString(s.(string), `\$0`) }
 
-func match(s string, loc []int) Value {
+func matchAt(s string, loc []int, idx int32) Value {
 	captures := make([]Value, len(loc)/2-1)
 	for i := range captures {
 		if a := loc[2*i+2]; a < 0 {
@@ -74,13 +74,13 @@ func match(s string, loc []int) Value {
 			captures[i] = Some(s[a:loc[2*i+3]])
 		}
 	}
-	return Rec("matched", s[loc[0]:loc[1]], "index", indexUnits(s, loc[0]), "captures", captures)
+	return Rec("matched", s[loc[0]:loc[1]], "index", idx, "captures", captures)
 }
 
 func RegExpMatch(re, s Value) Value {
 	text := s.(string)
 	if loc := re.(*RegExp).re.FindStringSubmatchIndex(text); loc != nil {
-		return Some(match(text, loc))
+		return Some(matchAt(text, loc, indexUnits(text, loc[0])))
 	}
 	return None
 }
@@ -88,8 +88,9 @@ func RegExpMatch(re, s Value) Value {
 func RegExpMatchAll(re, s Value) Value {
 	text := s.(string)
 	out := []Value{}
+	cur := stringCursor{s: text, utf16Len: -1}
 	for _, loc := range re.(*RegExp).re.FindAllStringSubmatchIndex(text, -1) {
-		out = append(out, match(text, loc))
+		out = append(out, matchAt(text, loc, int32(cur.unitAtByte(loc[0]))))
 	}
 	return out
 }

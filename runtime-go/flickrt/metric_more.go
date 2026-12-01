@@ -200,7 +200,7 @@ func renderState(s metricSnapshot) string {
 
 func padEnd(s string, n int) string { return s + strings.Repeat(" ", max(0, n-utf16Len(s))) }
 
-func utf16Len(s string) int { return int(Length(s)) }
+func utf16Len(s string) int { return int(stringLength(s)) }
 
 // MetricDump is `Metric.dump`: a line per series, by name.
 func MetricDump(fb *Fiber) Value {

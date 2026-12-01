@@ -43,8 +43,8 @@ func MimeGetType(path Value) Value {
 	p := path.(string)
 	last := ToLowerCase(p[strings.LastIndexAny(p, "/\\")+1:])
 	ext := last[strings.LastIndexByte(last, '.')+1:]
-	hasPath := Length(last) < Length(p)
-	hasDot := Length(ext) < Length(last)-1
+	hasPath := stringLength(last) < stringLength(p)
+	hasDot := stringLength(ext) < stringLength(last)-1
 	if !hasDot && hasPath {
 		return None
 	}

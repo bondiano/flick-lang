@@ -71,7 +71,7 @@ func (p *ndjsonParser) decode(data []byte) ([]Value, error) {
 		if nl < 0 {
 			break
 		}
-		if Length(p.buffer[:nl]) > rpcMaxBuffer {
+		if stringLength(p.buffer[:nl]) > rpcMaxBuffer {
 			p.buffer = ""
 			return nil, errMaxBuffer
 		}
@@ -86,7 +86,7 @@ func (p *ndjsonParser) decode(data []byte) ([]Value, error) {
 		}
 		p.buffer = p.buffer[nl+1:]
 	}
-	if Length(p.buffer) > rpcMaxBuffer {
+	if stringLength(p.buffer) > rpcMaxBuffer {
 		p.buffer = ""
 		return nil, errMaxBuffer
 	}

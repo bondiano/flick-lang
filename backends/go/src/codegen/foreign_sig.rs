@@ -246,11 +246,11 @@ pub(super) fn expected_primitive_binding(prim: NativePrimitive) -> (&'static str
             ),
         ),
         NativePrimitive::StringLength => (
-            "flickrt.Length",
+            "*flickrt.Length",
             Types::of(s(Native::Int), &[s(Native::String)]),
         ),
         NativePrimitive::StringSlice => (
-            "flickrt.Slice",
+            "*flickrt.Slice",
             Types::of(
                 s(Native::String),
                 &[s(Native::Int), s(Native::Int), s(Native::String)],

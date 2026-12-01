@@ -52,6 +52,7 @@ type fiberState struct {
 	coro      *coroutine             // the body of a `control` handler the fiber runs now, if any (handle.go)
 	cut       uint64                 // the newest handler a cleanup off the normal path cuts off (handle.go)
 	ops       opCache                // the implementations its operations found last (service.go)
+	str       stringCache            // the last strings its UTF-16 operations indexed (string_cursor.go)
 }
 
 var fibers atomic.Int64

@@ -20,7 +20,7 @@ func win32Relative(from, to string) string {
 	// JS compares by segment once lowercasing changes a length in code
 	// units; positions here are bytes, so a change in bytes does too
 	if len(fromOrig) != len(from) || len(toOrig) != len(to) ||
-		Length(fromOrig) != Length(from) || Length(toOrig) != Length(to) {
+		stringLength(fromOrig) != stringLength(from) || stringLength(toOrig) != stringLength(to) {
 		fromSplit, toSplit := strings.Split(fromOrig, `\`), strings.Split(toOrig, `\`)
 		if fromSplit[len(fromSplit)-1] == "" {
 			fromSplit = fromSplit[:len(fromSplit)-1]
@@ -185,7 +185,7 @@ func win32Basename(path, suffix string) string {
 	if hasDrive(path) {
 		start = 2
 	}
-	if suffix != "" && Length(suffix) <= Length(path) {
+	if suffix != "" && stringLength(suffix) <= stringLength(path) {
 		if suffix == path {
 			return ""
 		}
