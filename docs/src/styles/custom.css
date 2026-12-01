@@ -89,6 +89,7 @@
   --flick-gutter: clamp(1rem, 5vw, 4.5rem);
   --flick-radius-control: 4px;
   --flick-radius-action: 8px;
+  --flick-radius-panel: 16px;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -216,10 +217,10 @@ code, pre, kbd { font-variant-ligatures: none; }
 .doc-nav-token { position: absolute; left: var(--line-x); top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--line); transform: scale(0.5); transition: transform 180ms ease-out, background-color 180ms ease-out; }
 .doc-nav-group[open] > summary .doc-nav-token { background: var(--line); transform: none; }
 .doc-nav-group > summary:hover .doc-nav-token { background: var(--line); }
-/* The line runs from the token, and ends past the last station on a T. */
+/* A terminal ring closes the line below the last page. */
 .doc-nav-nested { position: relative; margin: 0 0 0.5rem; padding: 0 0 0.7rem var(--indent); }
-.doc-nav-nested::before { content: ''; position: absolute; left: calc(var(--line-x) - 2px); top: -0.7rem; bottom: 0; width: 4px; background: var(--line); }
-.doc-nav-nested::after { content: ''; position: absolute; left: calc(var(--line-x) - 8px); bottom: 0; width: 16px; height: 4px; background: var(--line); }
+.doc-nav-nested::before { content: ''; position: absolute; left: calc(var(--line-x) - 2px); top: -0.7rem; bottom: 6px; width: 4px; background: var(--line); }
+.doc-nav-nested::after { content: ''; position: absolute; left: calc(var(--line-x) - 6px); bottom: 0; width: 12px; height: 12px; box-sizing: border-box; border: 3px solid var(--line); border-radius: 50%; background: var(--sl-color-bg); }
 .doc-nav-nested .doc-nav-nested { margin: 0; padding: 0; }
 .doc-nav-nested .doc-nav-nested::before, .doc-nav-nested .doc-nav-nested::after { display: none; }
 .doc-nav-nested .doc-nav-group { margin: 0.1rem 0; }
@@ -230,11 +231,12 @@ code, pre, kbd { font-variant-ligatures: none; }
   padding: 0.15rem 0.35rem 0.4rem 0.35rem;
   background: color-mix(in srgb, var(--line) 8%, var(--flick-panel));
   border: 1px solid color-mix(in srgb, var(--line) 32%, var(--sl-color-hairline));
+  border-radius: var(--flick-radius-action);
 }
 .doc-nav-nested .doc-nav-group[open] > summary { color: var(--sl-color-white); font-weight: 700; padding-bottom: 0.25rem; margin-bottom: 0.15rem; border-bottom: 1px solid color-mix(in srgb, var(--line) 20%, var(--sl-color-hairline)); }
 .doc-nav-nested .doc-nav-group[open] > .doc-nav-nested a { padding-left: 0.45rem; }
-/* A nested section is a square station on the same line. */
-.doc-nav-nested .doc-nav-token { left: calc(var(--line-x) - var(--indent)); width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 0; background: var(--sl-color-gray-4); transform: none; }
+/* Nested stations use a smaller marker. */
+.doc-nav-nested .doc-nav-token { left: calc(var(--line-x) - var(--indent)); width: 12px; height: 12px; margin: -6px 0 0 -6px; background: var(--sl-color-gray-4); transform: none; }
 .doc-nav-nested .doc-nav-group[open] > summary .doc-nav-token { left: calc(var(--line-x) - var(--indent) - 1px); width: 14px; height: 14px; margin: -7px 0 0 -7px; background: var(--line); border: 2px solid var(--sl-color-white); box-shadow: 0 0 0 2px var(--sl-color-bg); }
 .doc-nav-list a { position: relative; display: flex; align-items: center; min-height: 32px; padding: 0.22rem 0.45rem 0.22rem 0.2rem; font-size: 0.91rem; line-height: 1.3; color: var(--sl-color-gray-2); text-decoration: none; transition: background-color 140ms ease-out, color 140ms ease-out; }
 .doc-nav-nested a::before { content: ''; position: absolute; left: calc(var(--line-x) - var(--indent)); top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 2.5px solid var(--sl-color-white); border-radius: 50%; background: var(--sl-color-bg); }

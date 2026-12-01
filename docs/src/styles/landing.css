@@ -1,120 +1,39 @@
-/* The landing page is one line diagram. `--u` is a design pixel of the 1440 wide hero, measured on
-   the hero itself, so the map and what stands on it cannot drift apart at any width. */
-.flick-home { --u: calc(100cqw / 1440); margin: 0; line-height: 1.5; background: var(--sl-color-bg); }
-.flick-home main { padding-top: var(--sl-nav-height); }
+/* The page route and the hero's return line share a gutter and rail position. */
+.flick-home {
+  --u: calc(100cqw / 1440);
+  --home-gutter: max(1rem, var(--flick-gutter));
+  --home-rail-x: 12px;
+  --home-rail-width: 0.5rem;
+  margin: 0;
+  line-height: 1.5;
+  background: var(--sl-color-bg);
+}
+.flick-home main { max-width: 1760px; margin-inline: auto; padding-top: var(--sl-nav-height); }
 .flick-home h1, .flick-home h2, .flick-home h3 { color: var(--sl-color-white); text-wrap: balance; }
 :where(.flick-home) p { margin: 0; }
 .flick-home a { text-underline-offset: 0.2em; }
 .flick-home code { font-family: var(--sl-font-mono); font-size: 0.9em; }
 
-/* Lines, stations and labels of the diagram. */
-.hero-map svg { display: block; width: 100%; height: auto; overflow: visible; }
 .map-lines path { fill: none; stroke-linejoin: round; }
-/* One thickness on the whole map, the same as the rail it hands over to. */
-.hero-map .map-lines path { stroke-width: 8px; vector-effect: non-scaling-stroke; }
 .line-users { stroke: var(--flick-line-cobalt); }
 .line-fails { stroke: var(--flick-line-coral); }
-.line-log { stroke: var(--flick-line-green); transition: stroke 180ms ease-out; }
+.line-log { stroke: var(--flick-line-green); }
 .line-returns { stroke: var(--flick-line-violet); }
-.map-prose { font-family: var(--sl-font); font-size: 14px; font-weight: 400; fill: var(--sl-color-gray-2); }
 .map-station { fill: var(--flick-panel); stroke: var(--sl-color-white); stroke-width: 6; }
 .map-labels { font-family: var(--sl-font-mono); font-size: 19px; font-weight: 600; fill: var(--sl-color-white); }
-.map-corridor .map-labels { font-size: 16px; }
 .map-returns { fill: var(--flick-line-violet); }
 .map-small { font-size: 16px; font-weight: 500; }
 .map-note { font-size: 14px; font-weight: 400; fill: var(--sl-color-gray-2); }
-.map-corridor .map-note { font-size: 13px; }
-.map-stop { opacity: 0; }
-.map-stop circle { fill: var(--flick-line-coral-ink); }
-.map-stop path { fill: none; stroke: var(--sl-color-text-invert); stroke-width: 3.5; stroke-linecap: round; }
-.hero-map[data-broken] .line-log-trunk { stroke: var(--sl-color-gray-5); stroke-dasharray: 3 19; stroke-linecap: round; }
-.hero-map[data-broken] .line-log-cap { stroke: var(--sl-color-gray-5); }
-.hero-map[data-broken] .map-stop { opacity: 1; animation: stop-land 180ms cubic-bezier(0.16, 1, 0.3, 1); transform-box: fill-box; transform-origin: center; }
-@keyframes stop-land { from { transform: scale(0.2); } to { transform: scale(1); } }
-
-/* The sign, the amber action and the compiler's answer. Hero.fl owns their state. */
-.hero-sign { background: var(--flick-sign); color: var(--flick-sign-ink); font-family: var(--sl-font-mono); font-weight: 500; font-variant-ligatures: none; white-space: nowrap; }
-.sign-name { font-weight: 800; }
-.sign-punct { color: var(--flick-sign-muted); }
-.sign-users { color: var(--flick-sign-cobalt); font-weight: 700; }
-.sign-log { color: var(--flick-sign-green); font-weight: 700; }
-.sign-fails { color: var(--flick-sign-coral); font-weight: 700; }
-.sign-returns { color: var(--flick-sign-violet); font-weight: 700; }
-.hero-stem { background: var(--flick-sign); }
-.hero-press button { display: block; width: 100%; min-height: 48px; padding: 0.7rem 1.3rem 0.5rem; border: 0; border-radius: var(--flick-radius-action); background: var(--flick-line-amber); color: #0e1116; font-family: var(--sl-font); font-size: 1.2rem; font-weight: 600; line-height: 1.1; cursor: pointer; }
-.hero-press button:hover:not(:disabled) { background: var(--flick-amber-hover); }
-.hero-press button:disabled { cursor: progress; }
-.hero-status { font-size: 0.98rem; line-height: 1.4; color: var(--sl-color-gray-2); }
-.status-text.is-error { color: var(--sl-color-white); }
-.status-message { font-family: var(--sl-font-mono); font-size: 0.92em; }
-.status-inline-code { padding: 0.06em 0.28em; background: var(--sl-color-bg-inline-code); color: var(--sl-color-white); }
-.status-code { display: inline-block; padding: 0.1rem 0.4rem 0; background: var(--flick-line-coral-ink); color: #fff; font-family: var(--sl-font-mono); font-size: 0.86em; font-weight: 700; }
-:root[data-theme='dark'] .status-code { color: #0e1116; }
-
-/* The primary action uses the same palette as the signature sign. */
-.hero-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-.action { display: inline-flex; align-items: center; gap: 0.6rem; min-height: 52px; padding: 0.55rem 1.35rem 0.35rem; border-radius: var(--flick-radius-action); font-size: 1.15rem; font-weight: 600; line-height: 1.1; text-decoration: none; color: var(--sl-color-white); box-shadow: inset 0 0 0 3px var(--sl-color-white); }
-.action:hover { color: var(--sl-color-accent-high); box-shadow: inset 0 0 0 3px var(--sl-color-accent); }
-.action-primary, .action-primary:hover { background: var(--flick-sign); color: var(--flick-sign-ink); box-shadow: none; }
-.action-primary:hover { background: var(--sl-color-accent); color: #fff; }
-:root[data-theme='dark'] .action-primary:hover { color: #0e1116; }
-.action svg { flex-shrink: 0; margin-top: -0.2rem; }
-.hero-limit a { color: var(--sl-color-gray-3); text-decoration: none; }
-.hero-limit a:hover { color: var(--sl-color-accent-high); text-decoration: underline; }
-.hero-limit svg { display: inline-block; margin-left: 0.3rem; vertical-align: -0.15em; }
-
-/* Phones and tablets: the copy, then the sign, then the diagram as a vertical corridor. */
-.hero { display: flex; flex-direction: column; gap: 2rem; padding: 2.25rem max(1rem, var(--flick-gutter)) 0; }
-.hero-copy { display: grid; gap: 1.5rem; min-width: 0; }
-.hero-copy h1 { margin: 0; font-size: clamp(2.65rem, 10.8vw, 5rem); font-weight: 800; line-height: 1; }
-.hero-support { max-width: 38rem; font-size: 1.15rem; line-height: 1.45; }
-.hero-limit { font-size: 0.92rem; }
-.hero-proof { display: grid; gap: 0.75rem; }
-.hero-sign { padding: 0.8rem 1rem 0.65rem; font-size: clamp(0.82rem, 3.8vw, 1.05rem); line-height: 1.45; }
-.sign-head, .sign-row { display: block; }
-.hero-stem { display: none; }
-.hero-map { order: 3; max-width: 26rem; }
-.map-wide { display: none !important; }
-
-/* Tablets: the corridor stands beside the copy and the sign. */
-@media (min-width: 48rem) and (max-width: 74.99rem) {
-  .hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 2rem 2.5rem; padding-bottom: 2rem; }
-  .hero-copy h1 { font-size: clamp(2.5rem, 5.4vw, 5rem); }
-  .hero-sign { font-size: clamp(0.82rem, 1.9vw, 1.05rem); }
-  .hero-map { grid-column: 2; grid-row: 1 / 3; align-self: center; max-width: none; }
-  .map-corridor .line-returns, .map-corridor .map-returns { display: none; }
-}
-
-/* Desktop: everything takes its place on the one diagram. */
-@media (min-width: 75rem) {
-  .hero { container-type: inline-size; position: relative; display: block; max-width: 1760px; margin-inline: auto; aspect-ratio: 1440 / 792; padding: 0; overflow-x: clip; }
-  .hero-map { position: absolute; inset: 0 0 auto 0; max-width: none; }
-  .map-wide { display: block !important; }
-  .map-corridor { display: none !important; }
-  .hero-copy { display: block; position: absolute; left: calc(var(--u) * 72); top: calc(var(--u) * 26); width: calc(var(--u) * 1040); }
-  .hero-copy h1 { font-size: calc(var(--u) * 112); line-height: 0.98; }
-  .hero-support { width: calc(var(--u) * 560); max-width: none; margin-top: calc(var(--u) * 28); font-size: max(1.05rem, calc(var(--u) * 21)); line-height: 1.42; }
-  .hero-copy .hero-actions { margin-top: calc(var(--u) * 26); }
-  .hero-limit { margin-top: calc(var(--u) * 16); font-size: max(0.88rem, calc(var(--u) * 15)); }
-  .hero-proof { display: block; }
-  .hero-sign { position: absolute; left: calc(var(--u) * 118); top: calc(var(--u) * 528); padding: calc(var(--u) * 15) calc(var(--u) * 26) calc(var(--u) * 12); font-size: calc(var(--u) * 24); line-height: 1.3; }
-  .sign-head, .sign-row { display: inline; }
-  .hero-stem { display: block; position: absolute; left: calc(var(--u) * 754); top: calc(var(--u) * 572); width: calc(var(--u) * 12); height: calc(var(--u) * 28); }
-  .hero-press { position: absolute; left: calc(var(--u) * 640); top: calc(var(--u) * 708); width: calc(var(--u) * 240); }
-  .hero-press button { font-size: max(1rem, calc(var(--u) * 20)); }
-  .home-header .site-header { max-width: 1760px; margin-inline: auto; padding-inline: calc(min(100vw, 1760px) / 20); }
-  .hero-status { position: absolute; left: calc(var(--u) * 900); top: calc(var(--u) * 700); width: calc(var(--u) * 480); font-size: max(0.88rem, calc(var(--u) * 15.5)); }
-}
 
 /* Below the hero, the page is one line and each section a station on it. Each section lays its own
    piece of the line, so the line ends where the last section does. */
-.route { --rail: 0.5rem; --g: max(1rem, var(--flick-gutter)); --rail-x: calc(9 * min(100vw - 2 * var(--g), 26rem) / 358); position: relative; max-width: 1760px; margin-inline: auto; padding: 0.5rem var(--g) 0; }
+.route { --rail: var(--home-rail-width); --g: var(--home-gutter); --rail-x: var(--home-rail-x); position: relative; max-width: 1760px; margin-inline: auto; padding: 0.5rem var(--g) 0; }
 .route::before { content: ''; position: absolute; top: 0; height: 0.5rem; left: calc(var(--g) + var(--rail-x) - var(--rail) / 2); width: var(--rail); background: var(--flick-line-violet); }
 .stop { --pad-top: 1.5rem; --pad-left: 2.5rem; --rail-top: 0px; position: relative; display: grid; gap: 1.25rem; padding: var(--pad-top) 0 4rem var(--pad-left); max-width: 72rem; min-width: 0; }
 .stop::before { content: ''; position: absolute; top: var(--rail-top); bottom: 0; left: calc(var(--rail-x) - var(--rail) / 2); width: var(--rail); background: var(--flick-line-violet); }
 .stop > * { min-width: 0; }
 .route-bend { display: none; }
-.route-bend path { fill: none; stroke: var(--flick-line-violet); stroke-width: var(--rail); stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.route-bend path { fill: none; stroke: var(--flick-line-violet); stroke-width: var(--rail); stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .stop h2 { position: relative; margin: 0; font-size: clamp(2rem, 4.2vw, 3rem); font-weight: 800; line-height: 1.08; }
 .stop h2::before { content: ''; position: absolute; left: calc(var(--rail-x) - var(--pad-left)); translate: -50%; top: 0.1em; width: 1.5rem; height: 1.5rem; border: 5px solid var(--sl-color-white); border-radius: 50%; background: var(--flick-panel); }
 .stop h3 { margin: 0.75rem 0 0; font-size: 1.4rem; font-weight: 800; line-height: 1.2; }
@@ -131,12 +50,12 @@
 .stop.stop-nav { gap: 0.75rem; padding-bottom: 0; }
 .stop-nav p { font-size: 0.95rem; font-weight: 600; color: var(--sl-color-gray-2); }
 .stop-nav ol { display: flex; flex-wrap: wrap; gap: 0.5rem; max-width: 48rem; margin: 0; padding: 0; list-style: none; }
-.stop-nav a { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.3rem 0.85rem 0.15rem; border-radius: var(--flick-radius-control); box-shadow: inset 0 0 0 2px var(--sl-color-gray-5); color: var(--sl-color-white); font-weight: 600; text-decoration: none; }
+.stop-nav a { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.3rem 0.9rem 0.15rem; border-radius: 999px; box-shadow: inset 0 0 0 2px var(--sl-color-gray-5); color: var(--sl-color-white); font-weight: 600; text-decoration: none; }
 .stop-nav a:hover { color: var(--sl-color-accent-high); box-shadow: inset 0 0 0 2px var(--sl-color-accent); }
 
 
 /* Code on the page: one line in focus, the rest quiet. */
-.code-panel { min-width: 0; border: 1px solid var(--sl-color-hairline); background: var(--flick-editor-bg); }
+.code-panel { min-width: 0; border: 1px solid var(--sl-color-hairline); border-radius: var(--flick-radius-panel); background: var(--flick-editor-bg); overflow: clip; }
 .code-panel pre { margin: 0; padding: 1rem 0; overflow-x: auto; background: transparent !important; font-family: var(--sl-font-mono); font-size: 0.92rem; line-height: 1.6; font-variant-ligatures: none; }
 .code-panel code { display: block; width: max-content; min-width: 100%; padding: 0; background: transparent; font-size: inherit; white-space: pre; }
 .code-panel .line { display: inline-block; width: 100%; min-height: 1.6em; padding: 0 1.1rem; }
@@ -149,7 +68,7 @@
 .legend { display: grid; gap: 1.25rem; margin: 0; align-content: start; }
 .legend > div { display: grid; gap: 0.25rem; }
 .legend dt { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.legend .chip { padding: 0.15em 0.45em 0.05em; font-weight: 600; color: #fff; }
+.legend .chip { padding: 0.15em 0.6em 0.05em; border-radius: 999px; font-weight: 600; color: #fff; }
 .legend dd { margin: 0; font-size: 1.0625rem; line-height: 1.5; }
 .legend .chip-users { background: #1560d4; }
 .legend .chip-log { background: #0a7a4c; }
@@ -158,8 +77,9 @@
 .edge-grid { display: grid; gap: 1.5rem; align-items: start; }
 .edge { display: grid; gap: 0.75rem; min-width: 0; }
 .served-map { display: block; width: 100%; max-width: 26rem; height: auto; }
-.served-map .map-lines path { stroke-width: 9; }
-.served-map .map-station { stroke-width: 5; }
+.served-map .map-lines path { stroke-width: 6; stroke-linecap: round; }
+.served-interchange { stroke: var(--sl-color-gray-3); stroke-width: 4; }
+.served-terminals circle { fill: var(--flick-panel); stroke-width: 3; }
 .served-map .map-labels { font-size: 15px; }
 .split { display: grid; gap: 1.5rem; min-width: 0; }
 .split-text { display: grid; gap: 1.25rem; min-width: 0; }
@@ -177,7 +97,8 @@
 .compare p { max-width: 36rem; font-size: 1.0625rem; line-height: 1.5; }
 
 .seam-map { display: block; width: 100%; max-width: 32rem; height: auto; }
-.seam-map path { fill: none; stroke: var(--flick-line-violet); stroke-width: 10; stroke-linejoin: round; }
+.seam-map path { fill: none; stroke: var(--flick-line-violet); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+.seam-junction { fill: var(--flick-panel); stroke: var(--flick-line-violet); stroke-width: 4; }
 .seam-map .map-station { stroke-width: 6; }
 .seam-map text { font-family: var(--sl-font-mono); font-size: 17px; font-weight: 600; fill: var(--sl-color-white); }
 .seam-map .map-prose { font-family: var(--sl-font); font-size: 14px; font-weight: 400; fill: var(--sl-color-gray-2); }
@@ -201,7 +122,7 @@
 /* the line goes on past a branch to the next one */
 .seam-list li:not(:last-child) span::before { content: ''; position: absolute; left: calc(var(--x) - 3.75rem); translate: -50%; top: calc(-1 * var(--gap)); bottom: 0; width: var(--rail); background: var(--flick-line-violet); }
 .seams { display: grid; gap: 1rem; }
-.sign-panel { display: grid; gap: 0.4rem; padding: 0.95rem 1.15rem 0.8rem; background: var(--flick-sign); color: var(--flick-sign-ink); font-family: var(--sl-font-mono); font-size: 0.92rem; font-variant-ligatures: none; line-height: 1.45; overflow-wrap: anywhere; }
+.sign-panel { display: grid; gap: 0.4rem; padding: 0.95rem 1.15rem 0.8rem; border-radius: var(--flick-radius-panel); background: var(--flick-sign); color: var(--flick-sign-ink); font-family: var(--sl-font-mono); font-size: 0.92rem; font-variant-ligatures: none; line-height: 1.45; overflow-wrap: anywhere; }
 .stop .sign-panel code { padding: 0.06em 0.28em; background: color-mix(in srgb, var(--flick-sign-ink) 15%, var(--flick-sign)); color: var(--flick-sign-ink); white-space: normal; }
 .sign-caption { font-family: var(--sl-font); font-size: 0.95rem; font-weight: 600; color: var(--flick-sign-muted); }
 
@@ -229,18 +150,12 @@
   .compare h3 { grid-column: 1 / -1; }
   .compare p { align-self: center; }
 }
-/* Tablets: no violet line reaches the rail here, so it starts at its first station. */
-@media (min-width: 48rem) and (max-width: 74.99rem) {
-  .route::before { display: none; }
-  .stop-nav::before { display: none; }
-  .route > section:first-of-type::before { top: 2.9rem; }
-}
 /* The rail stands where the violet line leaves the diagram, in the hero's own units. A section
    may stand a column or two aside; the line bends into it like the hero's lines do, and the
    section starts below the bend. Columns and the rail sit on whole pixels, so a bend, drawn in
    SVG, meets the straight rail, a box the browser snaps to pixels, without a step. */
 @media (min-width: 75rem) {
-  .route { container-type: inline-size; padding-inline: 0; --rail-x: round(calc(var(--u) * 9), 1px); }
+  .route { container-type: inline-size; padding-inline: 0; }
   .route::before { left: calc(round(calc(var(--u) * 72), 1px) + var(--rail-x) - var(--rail) / 2); }
   /* the rail starts under the end of the bend, which is vertical there, so no hairline shows */
   .stop { --x: round(calc(var(--u) * (72 + 120 * var(--shift, 0))), 1px); --pad-top: calc(var(--u) * var(--bend, 0) + 2rem); --rail-top: max(0px, calc(var(--u) * var(--bend, 0) - 3px)); margin-left: var(--x); margin-right: calc(var(--u) * 72); max-width: min(72rem, calc(var(--u) * (1296 - 120 * var(--shift, 0)))); }
@@ -249,8 +164,4 @@
   .route-bend-left { left: var(--rail-x); width: calc(var(--from-x) - var(--x)); }
   /* the bend is the way to the next section, so the gap before it is the bend itself */
   .stop:has(+ .stop > .route-bend) { padding-bottom: 1.5rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .line-log { transition: none; }
-  .hero-map[data-broken] .map-stop { animation: none; }
 }

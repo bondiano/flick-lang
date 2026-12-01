@@ -6,12 +6,20 @@ const { serves, handled, note } = Astro.props;
 ---
 <svg class="served-map" viewBox={`0 0 360 ${note ? 134 : 116}`} aria-hidden="true" focusable="false">
   <g class="map-lines">
-    <path class="line-users" d="M20 44H300M20 37V51" />
-    <path class="line-log" d="M20 62H300M20 55V69" />
-    <path class="line-fails" d={handled ? "M84 80H300M84 73V87" : "M0 80H300"} />
+    <path class="line-users" d="M20 44H310" />
+    <path class="line-log" d="M20 62H310" />
+    <path class="line-fails" d={handled ? "M84 80H310" : "M0 80H310"} />
   </g>
-  <rect class="map-station" x="296" y="30" width="30" height="64" rx="15" />
-    <g class="map-labels">
+  <path class="served-interchange" d="M310 44V80" />
+  <g class="served-terminals">
+    <circle class="line-users" cx="20" cy="44" r="5" />
+    <circle class="line-log" cx="20" cy="62" r="5" />
+    {handled && <circle class="line-fails" cx="84" cy="80" r="5" />}
+    <circle class="line-users" cx="310" cy="44" r="6" />
+    <circle class="line-log" cx="310" cy="62" r="6" />
+    <circle class="line-fails" cx="310" cy="80" r="6" />
+  </g>
+  <g class="map-labels">
     <text x="346" y="20" text-anchor="end">load_view</text>
     <text x="20" y="108">{serves}</text>
     {handled && <text x="72" y="86" text-anchor="end">try</text>}
