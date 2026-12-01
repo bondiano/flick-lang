@@ -11,6 +11,7 @@ program does, and is an error there.
 ```flick fail T095
 kind Truth = Yes | No
 
+flip : Int -> Int
 let flip x = x
 
 type Not : Truth -> Truth
