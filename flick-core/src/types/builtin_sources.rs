@@ -38,6 +38,10 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Float", builtin_source!("core", "Float.fl")),
     ("Int", builtin_source!("core", "Int.fl")),
     ("Numeric", builtin_source!("core", "Numeric.fl")),
+    (
+        "NonEmpty.Support",
+        builtin_source!("core", "NonEmpty/Support.fl"),
+    ),
     ("NonEmpty", builtin_source!("core", "NonEmpty.fl")),
     ("Result", builtin_source!("core", "Result.fl")),
     ("Fail", builtin_source!("core", "Fail.fl")),

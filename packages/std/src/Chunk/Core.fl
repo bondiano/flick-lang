@@ -1,41 +1,64 @@
 /// An immutable sequence for repeated concatenation.
 module Chunk.Core exposing (..)
 
-type Chunk a
+import Chunk.Tree as Tree
+
+type Chunk a = ChunkTree (Tree.Node a)
+  @native when js || go || vm
 
 /// The chunk without elements.
 empty : Chunk a
-foreign pure empty from "flick:rt" "chunkEmpty"
+let empty = ChunkTree Tree.empty
+  @native "flick:rt" "chunkEmpty" when js || go || vm
 
 /// The chunk of the list's elements.
 from_list : List a -> Chunk a
-foreign pure from_list from "flick:rt" "chunkFromList"
+let from_list xs = ChunkTree (Tree.Leaf xs)
+  @native "flick:rt" "chunkFromList" when js || go || vm
 
 /// The chunk's elements as a list.
 to_list : Chunk a -> List a
-foreign pure to_list from "flick:rt" "chunkToList"
+let to_list chunk =
+  match chunk with
+  | ChunkTree t -> Tree.to_list t
+  @native "flick:rt" "chunkToList" when js || go || vm
 
 /// The chunk with `x` at the end.
 append : a -> Chunk a -> Chunk a
-foreign pure append from "flick:rt" "chunkAppend"
+let append x chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.concat t (Tree.Leaf [x]))
+  @native "flick:rt" "chunkAppend" when js || go || vm
 
 /// `concat c d` is `c` followed by `d`.
 concat : Chunk a -> Chunk a -> Chunk a
-foreign pure concat from "flick:rt" "chunkConcat"
+let concat left right =
+  match (left, right) with
+  | (ChunkTree l, ChunkTree r) -> ChunkTree (Tree.concat l r)
+  @native "flick:rt" "chunkConcat" when js || go || vm
 
 /// How many elements the chunk has.
 size : Chunk a -> Int
-foreign pure size from "flick:rt" "chunkSize"
+let size chunk =
+  match chunk with
+  | ChunkTree t -> Tree.size t
+  @native "flick:rt" "chunkSize" when js || go || vm
 
 /// The element at `index`, counting from 0.
 get : Int -> Chunk a -> Option a
-foreign pure get from "flick:rt" "chunkGet"
+let get index chunk =
+  match chunk with
+  | ChunkTree t -> Tree.get index t
+  @native "flick:rt" "chunkGet" when js || go || vm
 
 /// Applies a pure function to each element.
 map : (a -> b)^c -> Chunk a -> Chunk b
-foreign pure map from "flick:rt" "chunkMap"
-  arity 2
-  retention call
+let map f chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.map f (Tree.to_list t)))
+  @native "flick:rt" "chunkMap" when js || go || vm
+    arity 2
+    retention call
 
 instance Eq a => Eq (Chunk a) =
   let eq x y = eq (to_list x) (to_list y)
@@ -44,146 +67,277 @@ instance Show a => Show (Chunk a) =
   let show x = "Chunk " ++ show (to_list x)
 
 /// A chunk with at least one element.
-type NonEmptyChunk a
+type NonEmptyChunk a = NonEmptyTree (Tree.Node a)
+  @native when js || go || vm
 
 /// The non-empty chunk as a chunk.
 to_chunk : NonEmptyChunk a -> Chunk a
-foreign pure to_chunk from "flick:rt" "identity"
+let to_chunk chunk =
+  match chunk with
+  | NonEmptyTree t -> ChunkTree t
+  @native "flick:rt" "identity" when js || go || vm
 
 /// The chunk as a non-empty one, `None` when it is empty.
 non_empty : Chunk a -> Option (NonEmptyChunk a)
-foreign pure non_empty from "flick:Chunk" "flickNonEmpty"
+let non_empty chunk =
+  match chunk with
+  | ChunkTree t -> if Tree.size t > 0 then Some (NonEmptyTree t) else None
+  @native "flick:Chunk" "flickNonEmpty" when js || go || vm
 
 /// Whether the chunk has no element.
 is_empty : Chunk a -> Bool
-foreign pure is_empty from "flick:Chunk" "isEmpty"
+let is_empty chunk =
+  match chunk with
+  | ChunkTree t -> Tree.size t == 0
+  @native "flick:Chunk" "isEmpty" when js || go || vm
 
 /// The chunk of one element.
 of : a -> NonEmptyChunk a
-foreign pure of from "flick:Chunk" "of"
+let of x = NonEmptyTree (Tree.Leaf [x])
+  @native "flick:Chunk" "of" when js || go || vm
 
 /// The chunk of `x` and then the elements of `rest`.
 make : a -> List a -> NonEmptyChunk a
-foreign pure make from "flick:Chunk" "make"
-  variadic
+let make x rest = NonEmptyTree (Tree.Leaf ([x] ++ rest))
+  @native "flick:Chunk" "make" when js || go || vm
+    variadic
 
 /// `f 0`, …, `f (n - 1)`, with at least `f 0`.
 make_by : Int -> (Int -> a)^c -> NonEmptyChunk a
-foreign pure make_by from "flick:Chunk" "makeBy"
-  retention call
+let make_by n f = NonEmptyTree (Tree.Leaf (NonEmpty.to_list (NonEmpty.make_by n f)))
+  @native "flick:Chunk" "makeBy" when js || go || vm
+    retention call
 
 /// `start` to `end`, both included; `[start]` when `end < start`.
 range : Int -> Int -> NonEmptyChunk Int
-foreign pure range from "flick:Chunk" "range"
+let range start end = NonEmptyTree (Tree.Leaf (NonEmpty.to_list (NonEmpty.range start end)))
+  @native "flick:Chunk" "range" when js || go || vm
 
 /// The first element.
 head : Chunk a -> Option a
-foreign pure head from "flick:Chunk" "head"
+let head chunk =
+  match chunk with
+  | ChunkTree t -> Tree.get 0 t
+  @native "flick:Chunk" "head" when js || go || vm
 
 /// The first element of a non-empty chunk.
 head_non_empty : NonEmptyChunk a -> a
-foreign pure head_non_empty from "flick:Chunk" "headNonEmpty"
+let head_non_empty chunk =
+  match chunk with
+  | NonEmptyTree t -> Tree.unsafe_get 0 t
+  @native "flick:Chunk" "headNonEmpty" when js || go || vm
 
 /// The last element.
 last : Chunk a -> Option a
-foreign pure last from "flick:Chunk" "last"
+let last chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    if len == 0 then None else Tree.get (len - 1) t
+  @native "flick:Chunk" "last" when js || go || vm
 
 /// The last element of a non-empty chunk.
 last_non_empty : NonEmptyChunk a -> a
-foreign pure last_non_empty from "flick:Chunk" "lastNonEmpty"
+let last_non_empty chunk =
+  match chunk with
+  | NonEmptyTree t -> Tree.unsafe_get (Tree.size t - 1) t
+  @native "flick:Chunk" "lastNonEmpty" when js || go || vm
 
 /// Every element after the first; `None` for the empty chunk.
 tail : Chunk a -> Option (Chunk a)
-foreign pure tail from "flick:Chunk" "tail"
+let tail chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    if len == 0 then None else Some (ChunkTree (Tree.slice 1 len t))
+  @native "flick:Chunk" "tail" when js || go || vm
 
 /// Every element of a non-empty chunk after the first.
 tail_non_empty : NonEmptyChunk a -> Chunk a
-foreign pure tail_non_empty from "flick:Chunk" "tailNonEmpty"
+let tail_non_empty chunk =
+  match chunk with
+  | NonEmptyTree t -> ChunkTree (Tree.slice 1 (Tree.size t) t)
+  @native "flick:Chunk" "tailNonEmpty" when js || go || vm
 
 /// The chunk with `x` in front.
 prepend : a -> Chunk a -> NonEmptyChunk a
-foreign pure prepend from "flick:Chunk" "prepend"
-  arity 1
+let prepend x chunk =
+  match chunk with
+  | ChunkTree t -> NonEmptyTree (Tree.concat (Tree.Leaf [x]) t)
+  @native "flick:Chunk" "prepend" when js || go || vm
+    arity 1
 
 /// `c |> append_all d` is `c` followed by `d`.
 append_all : Chunk a -> Chunk a -> Chunk a
-foreign pure append_all from "flick:Chunk" "appendAll"
-  arity 1
+let append_all that self =
+  match (self, that) with
+  | (ChunkTree l, ChunkTree r) -> ChunkTree (Tree.concat l r)
+  @native "flick:Chunk" "appendAll" when js || go || vm
+    arity 1
 
 /// The first `n` elements.
 take : Int -> Chunk a -> Chunk a
-foreign pure take from "flick:Chunk" "take"
-  arity 1
+let take n chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.slice 0 (if n > 0 then n else 0) t)
+  @native "flick:Chunk" "take" when js || go || vm
+    arity 1
 
 /// The last `n` elements.
 take_right : Int -> Chunk a -> Chunk a
-foreign pure take_right from "flick:Chunk" "takeRight"
-  arity 1
+let take_right n chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    let start = len - (if n > 0 then n else 0)
+    ChunkTree (Tree.slice (if start > 0 then start else 0) len t)
+  @native "flick:Chunk" "takeRight" when js || go || vm
+    arity 1
 
 /// Every element but the first `n`.
 drop : Int -> Chunk a -> Chunk a
-foreign pure drop from "flick:Chunk" "drop"
-  arity 1
+let drop n chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.slice (if n > 0 then n else 0) (Tree.size t) t)
+  @native "flick:Chunk" "drop" when js || go || vm
+    arity 1
 
 /// Every element but the last `n`.
 drop_right : Int -> Chunk a -> Chunk a
-foreign pure drop_right from "flick:Chunk" "dropRight"
-  arity 1
+let drop_right n chunk =
+  match chunk with
+  | ChunkTree t ->
+    let end = Tree.size t - (if n > 0 then n else 0)
+    ChunkTree (Tree.slice 0 (if end > 0 then end else 0) t)
+  @native "flick:Chunk" "dropRight" when js || go || vm
+    arity 1
 
 /// The longest prefix whose elements satisfy `p`.
 take_while : (a -> Bool)^c -> Chunk a -> Chunk a
-foreign pure take_while from "flick:Chunk" "takeWhile"
-  arity 1
-  retention call
+let take_while p chunk =
+  match chunk with
+  | ChunkTree t ->
+    let end =
+      match Tree.find_first_indexed (fun x -> not (p x)) t with
+      | Some (_, idx) -> idx
+      | None -> Tree.size t
+    ChunkTree (Tree.slice 0 end t)
+  @native "flick:Chunk" "takeWhile" when js || go || vm
+    arity 1
+    retention call
 
 /// The chunk without its longest prefix whose elements satisfy `p`.
 drop_while : (a -> Bool)^c -> Chunk a -> Chunk a
-foreign pure drop_while from "flick:Chunk" "dropWhile"
-  arity 1
-  retention call
+let drop_while p chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    let start =
+      match Tree.find_first_indexed (fun x -> not (p x)) t with
+      | Some (_, idx) -> idx
+      | None -> len
+    ChunkTree (Tree.slice start len t)
+  @native "flick:Chunk" "dropWhile" when js || go || vm
+    arity 1
+    retention call
 
 /// The first `n` elements, and the rest.
 split_at : Int -> Chunk a -> (Chunk a, Chunk a)
-foreign pure split_at from "flick:Chunk" "splitAt"
-  arity 1
+let split_at n chunk =
+  match chunk with
+  | ChunkTree t ->
+    let idx = if n > 0 then n else 0
+    (ChunkTree (Tree.slice 0 idx t), ChunkTree (Tree.slice idx (Tree.size t) t))
+  @native "flick:Chunk" "splitAt" when js || go || vm
+    arity 1
 
 /// The first `n` elements, at least one, and the rest.
 split_non_empty_at : Int -> NonEmptyChunk a -> (NonEmptyChunk a, Chunk a)
-foreign pure split_non_empty_at from "flick:Chunk" "splitNonEmptyAt"
-  arity 1
+let split_non_empty_at n chunk =
+  match chunk with
+  | NonEmptyTree t ->
+    let idx = if n > 1 then n else 1
+    (NonEmptyTree (Tree.slice 0 idx t), ChunkTree (Tree.slice idx (Tree.size t) t))
+  @native "flick:Chunk" "splitNonEmptyAt" when js || go || vm
+    arity 1
 
 /// The chunk cut into `n` runs of about the same length.
 split : Int -> Chunk a -> Chunk (Chunk a)
-foreign pure split from "flick:Chunk" "split"
-  arity 1
+let split n chunk =
+  match chunk with
+  | ChunkTree t ->
+    ChunkTree
+      (Tree.Leaf
+        (List.map (fun part -> ChunkTree (Tree.Leaf part)) (List.split n (Tree.to_list t))))
+  @native "flick:Chunk" "split" when js || go || vm
+    arity 1
 
 /// The elements before the first one that satisfies `p`, and the rest.
 split_where : (a -> Bool)^c -> Chunk a -> (Chunk a, Chunk a)
-foreign pure split_where from "flick:Chunk" "splitWhere"
-  arity 1
-  retention call
+let split_where p chunk =
+  match chunk with
+  | ChunkTree t ->
+    match Tree.find_first_indexed p t with
+    | None -> (ChunkTree t, ChunkTree Tree.empty)
+    | Some (_, idx) -> (ChunkTree (Tree.slice 0 idx t), ChunkTree (Tree.slice idx (Tree.size t) t))
+  @native "flick:Chunk" "splitWhere" when js || go || vm
+    arity 1
+    retention call
 
 /// Runs of `n` elements; the last one may be shorter.
 chunks_of : Int -> Chunk a -> Chunk (Chunk a)
-foreign pure chunks_of from "flick:Chunk" "chunksOf"
-  arity 1
+let chunks_of n chunk =
+  match chunk with
+  | ChunkTree t ->
+    ChunkTree
+      (Tree.Leaf
+        (List.map
+          (fun ne -> ChunkTree (Tree.Leaf (NonEmpty.to_list ne)))
+          (List.chunks_of n (Tree.to_list t))))
+  @native "flick:Chunk" "chunksOf" when js || go || vm
+    arity 1
 
 /// The chunk without the element at index `i`; out of range, unchanged.
 remove : Int -> Chunk a -> Chunk a
-foreign pure remove from "flick:Chunk" "remove"
-  arity 1
+let remove i chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    if i < 0 || i >= len then
+      ChunkTree t
+    else
+      ChunkTree (Tree.concat (Tree.slice 0 i t) (Tree.slice (i + 1) len t))
+  @native "flick:Chunk" "remove" when js || go || vm
+    arity 1
 
 /// The element at index `i` replaced by `f` of it; `None` out of range.
 modify : Int -> (a -> a)^c -> Chunk a -> Option (Chunk a)
-foreign pure modify from "flick:Chunk" "modify"
-  arity 2
-  retention call
+let modify i f chunk =
+  match chunk with
+  | ChunkTree t ->
+    let len = Tree.size t
+    match Tree.get i t with
+    | None -> None
+    | Some cur ->
+      let updated = f cur
+      Some
+        (ChunkTree
+          (Tree.concat
+            (Tree.concat (Tree.slice 0 i t) (Tree.Leaf [updated]))
+            (Tree.slice (i + 1) len t)))
+  @native "flick:Chunk" "modify" when js || go || vm
+    arity 2
+    retention call
 
 /// The element at index `i` replaced by `x`; `None` out of range.
 replace : Int -> a -> Chunk a -> Option (Chunk a)
-foreign pure replace from "flick:Chunk" "replace"
-  arity 2
+let replace i x chunk = modify i (fun _ -> x) chunk
+  @native "flick:Chunk" "replace" when js || go || vm
+    arity 2
 
 /// The elements in reverse order.
 reverse : Chunk a -> Chunk a
-foreign pure reverse from "flick:Chunk" "reverse"
+let reverse chunk =
+  match chunk with
+  | ChunkTree t -> ChunkTree (Tree.Leaf (List.reverse (Tree.to_list t)))
+  @native "flick:Chunk" "reverse" when js || go || vm

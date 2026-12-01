@@ -7,9 +7,9 @@ RawCause
 Failure
 Exit
 Markdown
+Chunk.Tree
 Chunk.Core
 Chunk.Ops
-Chunk
 BigInt
 Int8
 Int16
@@ -52,6 +52,7 @@ Checks
 Schema
 Route
 Codec
+Chunk
 Fln.Codec
 Open
 Codec.Derive

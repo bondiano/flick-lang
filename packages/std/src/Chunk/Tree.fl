@@ -1,0 +1,220 @@
+/// The weight- and height-balanced concatenation tree of `Chunk` where a
+/// backend has none of its own: the `rt` runtime's, node for node.
+private module Chunk.Tree exposing (..)
+
+/// A leaf of up to 32 concatenated elements (or any list passed to `from_list`),
+/// or a balanced branch caching total length, height, and left subtree length.
+type Node a = Leaf (List a) | Branch Int Int Int (Node a) (Node a)
+
+/// The empty tree.
+empty : Node a
+let empty = Leaf []
+
+/// How many elements the tree holds.
+size : Node a -> Int
+let size node =
+  match node with
+  | Leaf xs -> List.length xs
+  | Branch len _ _ _ _ -> len
+
+/// The height of the tree (`0` for leaves).
+height : Node a -> Int
+let height node =
+  match node with
+  | Leaf _ -> 0
+  | Branch _ h _ _ _ -> h
+
+/// Constructs a branch caching length, height, and left length.
+branch : Node a -> Node a -> Node a
+let branch left right =
+  let left_len = size left
+  let len = left_len + size right
+  let hl = height left
+  let hr = height right
+  let h = 1 + (if hl >= hr then hl else hr)
+  Branch len h left_len left right
+
+/// Restores AVL height balance after joining along the taller spine.
+balance : Node a -> Node a -> Node a
+let balance left right =
+  let rotate_right () =
+    match right with
+    | Branch _ hr _ middle rr ->
+      if hr > height left + 1 then
+        match middle with
+        | Branch _ hm _ ml mr ->
+          if hm > height rr then
+            branch (branch left ml) (branch mr rr)
+          else
+            branch (branch left middle) rr
+        | Leaf _ -> branch (branch left middle) rr
+      else
+        branch left right
+    | Leaf _ -> branch left right
+  match left with
+  | Branch _ hl _ ll middle ->
+    if hl > height right + 1 then
+      match middle with
+      | Branch _ hm _ ml mr ->
+        if hm > height ll then
+          branch (branch ll ml) (branch mr right)
+        else
+          branch ll (branch middle right)
+      | Leaf _ -> branch ll (branch middle right)
+    else
+      rotate_right ()
+  | Leaf _ -> rotate_right ()
+
+/// Concatenates two trees, coalescing small adjacent leaves up to 32 elements.
+concat : Node a -> Node a -> Node a
+let rec concat left right =
+  if size left == 0 then
+    right
+  else if size right == 0 then
+    left
+  else
+    let hl = height left
+    let hr = height right
+    match (left, right) with
+    | (Branch _ _ _ ll lr, _) ->
+      if hl > hr + 1 then
+        balance ll (concat lr right)
+      else
+        match right with
+        | Branch _ _ _ rl rr ->
+          if hr > hl + 1 then balance (concat left rl) rr else branch left right
+        | Leaf _ -> branch left right
+    | (Leaf _, Branch _ _ _ rl rr) ->
+      if hr > 1 then balance (concat left rl) rr else branch left right
+    | (Leaf xs, Leaf ys) ->
+      if List.length xs + List.length ys <= 32 then Leaf (xs ++ ys) else branch left right
+
+at : Int -> Node a -> Option a
+let rec at index node =
+  match node with
+  | Leaf xs -> List.get index xs
+  | Branch _ _ left_len left right ->
+    if index < left_len then at index left else at (index - left_len) right
+
+/// The element at `index`, or `None` out of bounds.
+get : Int -> Node a -> Option a
+let get index node = if index < 0 || index >= size node then None else at index node
+
+/// `get`, preserving any region the tree's elements hold.
+get_held : Int -> (Node a)^d -> Option a
+let rec get_held index node =
+  if index < 0 then
+    None
+  else
+    match node with
+    | Leaf xs -> Seq.first (Seq.drop index (iter xs))
+    | Branch len _ left_len left right ->
+      if index >= len then
+        None
+      else if index < left_len then
+        get_held index left
+      else
+        get_held (index - left_len) right
+
+/// The element at an in-bounds `index`.
+unsafe_get : Int -> Node a -> a
+let unsafe_get index node =
+  match get index node with
+  | Some value -> value
+  | None -> Flick.Defect.defect "Chunk index out of bounds"
+
+/// All elements materialized into a flat list in order.
+to_list : Node a -> List a
+let rec to_list node =
+  match node with
+  | Leaf xs -> xs
+  | Branch _ _ _ left right -> to_list left ++ to_list right
+
+/// `to_list`, preserving any region the tree's elements hold.
+to_list_held : (Node a)^d -> (List a)^d
+let rec to_list_held node =
+  match node with
+  | Leaf xs -> xs
+  | Branch _ _ _ left right -> to_list_held left ++ to_list_held right
+
+/// Half-open slice `[start, end)`, sharing interior subtrees.
+slice : Int -> Int -> Node a -> Node a
+let rec slice start end node =
+  let len = size node
+  let lo = if start < 0 then 0 else start
+  if lo >= end || lo >= len then
+    empty
+  else if lo == 0 && end >= len then
+    node
+  else
+    match node with
+    | Leaf xs -> Leaf (List.slice lo (if end > len then len else end) xs)
+    | Branch _ _ left_len left right ->
+      if end <= left_len then
+        slice lo end left
+      else if lo >= left_len then
+        slice (lo - left_len) (end - left_len) right
+      else
+        concat (slice lo left_len left) (slice 0 (end - left_len) right)
+
+/// Folds leaves from left to right without materializing a temporary list.
+fold_left : (b -> a -> b)^c -> b -> Node a -> b
+let rec fold_left f init node =
+  match node with
+  | Leaf xs -> List.fold_left f init xs
+  | Branch _ _ _ left right -> fold_left f (fold_left f init left) right
+
+/// Folds leaves from right to left (`f acc x`) without materializing a temporary list.
+fold_right : (b -> a -> b)^c -> b -> Node a -> b
+let rec fold_right f init node =
+  match node with
+  | Leaf xs -> List.fold_right (fun x acc -> f acc x) init xs
+  | Branch _ _ _ left right -> fold_right f (fold_right f init right) left
+
+/// First matching `(value, index)` from the left, short-circuiting immediately.
+find_first_indexed : (a -> Bool)^c -> Node a -> Option (a, Int)
+let find_first_indexed p root =
+  walk : Int -> Node a -> Result (a, Int) Int
+  let rec walk base node =
+    match node with
+    | Leaf xs ->
+      match List.find_first_with_index p xs with
+      | Some (value, i) -> Err (value, base + i)
+      | None -> Ok (base + List.length xs)
+    | Branch _ _ _ left right ->
+      match walk base left with
+      | Err found -> Err found
+      | Ok next_base -> walk next_base right
+  match walk 0 root with
+  | Err found -> Some found
+  | Ok _ -> None
+
+/// Last matching index from the right, short-circuiting immediately.
+last_index : (a -> Bool)^c -> Node a -> Option Int
+let rec last_index p node =
+  match node with
+  | Leaf xs -> List.find_last_index p xs
+  | Branch _ _ left_len left right ->
+    match last_index p right with
+    | Some i -> Some (left_len + i)
+    | None -> last_index p left
+
+/// Maps `Ok` prefixes across leaves, stopping at the first `Err`.
+filter_map_while : (a -> Result e b)^c -> Node a -> List b
+let filter_map_while f root =
+  walk : List (List b) -> Node a -> Result (List (List b)) (List (List b))
+  let rec walk parts node =
+    match node with
+    | Leaf xs ->
+      let kept = List.take_while_filter f xs
+      let next = if List.is_empty kept then parts else [kept] ++ parts
+      if List.length kept < List.length xs then Err next else Ok next
+    | Branch _ _ _ left right ->
+      match walk parts left with
+      | Err stopped -> Err stopped
+      | Ok next -> walk next right
+  let rev_parts =
+    match walk [] root with
+    | Ok parts -> parts
+    | Err parts -> parts
+  List.concat (List.reverse rev_parts)

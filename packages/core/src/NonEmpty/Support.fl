@@ -1,0 +1,38 @@
+/// Private indexed copying and power-of-two list building for `NonEmpty`.
+private module NonEmpty.Support exposing (..)
+
+item_at : Int -> List a -> Option a
+foreign pure item_at from "flick:rt" "listGet"
+
+init_list : Int -> (Int -> a)^c -> List a
+foreign pure init_list from "flick:rt" "listInitialize"
+  retention call
+
+at_or : a -> Int -> List a -> a
+let at_or fallback i xs =
+  match item_at i xs with
+  | Some x -> x
+  | None -> fallback
+
+picked : a -> Int -> (Int -> Int) -> List a -> List a
+let picked fallback n at xs = if n <= 0 then [] else init_list n (fun i -> at_or fallback (at i) xs)
+
+type Builder a = BEmpty | BNode (Builder a) Int (List a)
+
+b_push : Int -> List a -> Builder a -> Builder a
+let rec b_push sz xs b =
+  match b with
+  | BEmpty -> BNode BEmpty sz xs
+  | BNode rest rsz rxs -> if rsz == sz then b_push (sz * 2) (rxs ++ xs) rest else BNode b sz xs
+
+b_add : a -> Builder a -> Builder a
+let b_add x b = b_push 1 [x] b
+
+b_done : Builder a -> List a
+let b_done b =
+  finish : List a -> Builder a -> List a
+  let rec finish acc cur =
+    match cur with
+    | BEmpty -> acc
+    | BNode rest _ rxs -> finish (rxs ++ acc) rest
+  finish [] b
