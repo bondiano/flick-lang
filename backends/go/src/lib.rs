@@ -6,6 +6,7 @@ pub mod codegen;
 pub mod exports;
 pub mod foreign_meta;
 pub mod inline;
+pub mod specialize;
 
 #[cfg(feature = "component")]
 mod component;

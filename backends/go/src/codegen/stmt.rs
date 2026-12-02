@@ -85,10 +85,14 @@ impl<'a> Gen<'a> {
                 let l = a.alloc_str(&names::local(name));
                 self.emit(docvec![a, l, " = ", v]);
             }
-            Stmt::Let { pat, value, .. } => {
+            Stmt::Let {
+                pat,
+                binder_types,
+                value,
+            } => {
                 let v = self.expr_typed(value);
                 let v = self.spill_typed(v);
-                self.destructure(pat, v.code.doc, v.ty);
+                self.destructure_with_types(pat, v.code.doc, v.ty, binder_types);
             }
             Stmt::Fun {
                 name,

@@ -6,17 +6,40 @@ package flickrt
 // them so (hamt.go).
 
 // Witness is `EqHash w a`: the equality and hash of a collection.
-type Witness struct{ eq, hash Value }
+type Witness struct {
+	eq     Value
+	hash   Value
+	eqFn   func(*Fiber, Value, Value) bool
+	hashFn func(*Fiber, Value) int32
+}
 
-func (w *Witness) equal(fb *Fiber, a, b Value) bool { return Bool(Apply2(fb, w.eq, a, b)) }
-func (w *Witness) of(fb *Fiber, a Value) int32      { return Apply(fb, w.hash, a).(int32) }
+func (w *Witness) equal(fb *Fiber, a, b Value) bool {
+	if w.eqFn != nil {
+		return w.eqFn(fb, a, b)
+	}
+	return Bool(Apply2(fb, w.eq, a, b))
+}
+
+func (w *Witness) of(fb *Fiber, a Value) int32 {
+	if w.hashFn != nil {
+		return w.hashFn(fb, a)
+	}
+	return Apply(fb, w.hash, a).(int32)
+}
 
 // EqHashWith is `EqHash.with eq hash body`: `body` gets a fresh witness.
-func EqHashWith(fb *Fiber, eq, hash, body Value) Value { return Apply(fb, body, &Witness{eq, hash}) }
+func EqHashWith(fb *Fiber, eq, hash, body Value) Value {
+	return Apply(fb, body, &Witness{eq: eq, hash: hash})
+}
 
 // EqHashCanonical is the witness of a `Hash` instance.
 func EqHashCanonical(fb *Fiber, d Value) Value {
-	return &Witness{Method(fb, Super(fb, d, "Eq"), "eq"), Method(fb, d, "hash")}
+	return &Witness{eq: Method(fb, Super(fb, d, "Eq"), "eq"), hash: Method(fb, d, "hash")}
+}
+
+// EqHashDirect builds a canonical witness from direct Go equality and hash callbacks.
+func EqHashDirect(eqFn func(*Fiber, Value, Value) bool, hashFn func(*Fiber, Value) int32) Value {
+	return &Witness{eqFn: eqFn, hashFn: hashFn}
 }
 
 type entry struct {
@@ -117,6 +140,9 @@ func hmap(m Value) *table  { return m.(HashMap).table }
 
 func HashSetWith(w Value) Value             { return setOf(empty(w)) }
 func HashSetEmpty(fb *Fiber, d Value) Value { return HashSetWith(EqHashCanonical(fb, d)) }
+func HashSetEmptyDirect(eqFn func(*Fiber, Value, Value) bool, hashFn func(*Fiber, Value) int32) Value {
+	return HashSetWith(EqHashDirect(eqFn, hashFn))
+}
 func HashSetSize(s Value) int32    { return set(s).size }
 func HashSetIsEmpty(s Value) bool  { return set(s).size == 0 }
 
