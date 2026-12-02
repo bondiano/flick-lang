@@ -10,7 +10,7 @@ repository = "https://github.com/bondiano/flick-lang"
 # editors/tree-sitter-flick, or at `file:///…/flick-lang` while developing.
 [grammars.flick]
 repository = "https://github.com/bondiano/flick-lang"
-rev = "80ba63410582ad54f912585459bbda4cd119f210"
+rev = "76f676f3b63895a6c0901ec448f7b1d0a2327d9f"
 path = "editors/tree-sitter-flick"
 
 [language_servers.flick]
