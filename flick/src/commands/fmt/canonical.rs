@@ -43,7 +43,7 @@ pub(super) fn canonical(
         for file in files {
             let source = outcome.sources.get(file);
             let path = project::normalize(&host.cwd.join(&source.path));
-            let shorter = shortenings(&outcome.diagnostics, file);
+            let shorter = shortenings(&outcome.diagnostics, file, &source.text);
             if roots.contains(&path) && !shorter.is_empty() {
                 edits.insert(path, apply_fixes(&source.text, shorter));
                 changed = true;

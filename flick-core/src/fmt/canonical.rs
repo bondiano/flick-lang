@@ -11,30 +11,59 @@ use crate::source::FileId;
 /// makes functions strictly shorter, so a fixed point comes long before.
 pub const PASSES: usize = 10;
 
-/// The edits of the safe `FLICK-T097` fixes of `diagnostics` in `file`.
+/// The edits of the safe `FLICK-T097` fixes of `diagnostics` in `file`,
+/// whose source is `text`; a fix checked against another text is left out.
 #[must_use]
-pub fn shortenings(diagnostics: &[Diagnostic], file: FileId) -> Vec<&[Edit]> {
+pub fn shortenings<'d>(diagnostics: &'d [Diagnostic], file: FileId, text: &str) -> Vec<&'d [Edit]> {
     (diagnostics.iter())
         .filter(|d| d.code == codes::T097)
         .flat_map(|d| &d.fixes)
         .filter(|fix| fix.safe && fix.edits.first().is_some_and(|e| e.span.file == file))
+        .filter(|fix| fix.current(text))
         .map(|fix| fix.edits.as_slice())
         .collect()
 }
 
+/// The edits of every safe fix of `diagnostics` in `file`, whose source is
+/// `text`, a fix checked against another text aside: what `flick check
+/// --fix` makes.
+#[must_use]
+pub fn safe_fixes<'d>(diagnostics: &'d [Diagnostic], file: FileId, text: &str) -> Vec<&'d [Edit]> {
+    (diagnostics.iter())
+        .flat_map(|d| &d.fixes)
+        .filter(|fix| fix.safe && fix.edits.first().is_some_and(|e| e.span.file == file))
+        .filter(|fix| fix.current(text))
+        .map(|fix| fix.edits.as_slice())
+        .collect()
+}
+
+/// A text's diagnostics and the file it was read as.
+type Analysis = Option<(Vec<Diagnostic>, FileId)>;
+
 /// `text` in its canonical function forms: `analyze` gives the diagnostics
 /// of a text and the file it read it as. `Err` holds the text the passes
 /// reached when they were not enough.
-pub fn canonical(
+pub fn canonical(text: &str, analyze: impl FnMut(&str) -> Analysis) -> Result<String, String> {
+    settle(text, analyze, shortenings)
+}
+
+/// `text` with every safe fix made, analysed again until none is left, as
+/// [`canonical`] does with the shorter forms.
+pub fn fixed(text: &str, analyze: impl FnMut(&str) -> Analysis) -> Result<String, String> {
+    settle(text, analyze, safe_fixes)
+}
+
+fn settle(
     text: &str,
-    mut analyze: impl FnMut(&str) -> Option<(Vec<Diagnostic>, FileId)>,
+    mut analyze: impl FnMut(&str) -> Analysis,
+    select: for<'d> fn(&'d [Diagnostic], FileId, &str) -> Vec<&'d [Edit]>,
 ) -> Result<String, String> {
     let mut current = text.to_owned();
     for _ in 0..PASSES {
         let Some((diagnostics, file)) = analyze(&current) else {
             return Ok(current);
         };
-        let fixes = shortenings(&diagnostics, file);
+        let fixes = select(&diagnostics, file, &current);
         if fixes.is_empty() {
             return Ok(current);
         }
@@ -46,7 +75,7 @@ pub fn canonical(
 #[cfg(test)]
 mod tests {
     use super::{PASSES, canonical};
-    use crate::diagnostics::{Diagnostic, Edit, Fix, codes};
+    use crate::diagnostics::{Cost, Diagnostic, Edit, Fix, Rewrite, Safety, codes};
     use crate::source::{FileId, SourceMap, Span};
 
     fn shorten(file: FileId, at: u32, with: &str) -> Diagnostic {
@@ -58,6 +87,7 @@ mod tests {
                 replacement: with.into(),
             }],
             safe: true,
+            rewrite: None,
         });
         d
     }
@@ -83,5 +113,35 @@ mod tests {
         });
         assert_eq!(unsettled, Err("a".to_owned()));
         assert_eq!(passes, PASSES);
+    }
+
+    #[test]
+    fn a_rewrite_checked_against_other_text_is_not_made() {
+        let file = SourceMap::default().add("a.fl", "");
+        let stale = |before: &str| {
+            let mut d = shorten(file, 0, "y");
+            d.fixes[0].rewrite = Some(Rewrite {
+                rule: "canonical.operator",
+                safety: Safety::DesugaringEquivalent,
+                costs: [Cost { tokens: 2, rank: 9 }, Cost { tokens: 1, rank: 2 }],
+                before: before.to_owned(),
+            });
+            d
+        };
+        assert_eq!(
+            canonical("x", |_| Some((vec![stale("z")], file))),
+            Ok("x".to_owned())
+        );
+        // the same rewrite on the text it was checked against is made
+        let made = canonical("x", |text| {
+            Some((
+                vec![stale("x")]
+                    .into_iter()
+                    .filter(|_| text == "x")
+                    .collect(),
+                file,
+            ))
+        });
+        assert_eq!(made.as_deref(), Ok("y"));
     }
 }

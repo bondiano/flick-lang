@@ -63,6 +63,14 @@ pub fn use_function(node: &Node) -> Node {
     }
 }
 
+/// `walk` over the application a `use` statement means, in a frame of its
+/// own: the recursive walks that call it keep the node out of theirs, so
+/// each level of nesting costs no more stack than before `use` existed.
+#[inline(never)]
+pub fn on_use_application<T>(node: &Node, walk: impl FnOnce(&Node) -> T) -> T {
+    walk(&use_application(node))
+}
+
 /// `e (fun p … -> statements)` of a `use` statement: a call of `e`'s own
 /// function with `e`'s arguments and then the function when `e` is a call,
 /// as `f a (fun p -> …)` is written; else `e`, in parentheses unless it is

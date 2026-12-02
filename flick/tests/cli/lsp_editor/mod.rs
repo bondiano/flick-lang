@@ -18,6 +18,7 @@ mod proof_lints;
 mod proof_search;
 mod proofs;
 mod quick_fix;
+mod sections;
 mod sql_table;
 mod workspace;
 
