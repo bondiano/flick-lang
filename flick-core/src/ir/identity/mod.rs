@@ -10,7 +10,7 @@ use flick_ir::{Item, ItemKind};
 
 mod body;
 mod closed;
-pub use closed::{CodeHash, CodeRef, ValueId, closed_code};
+pub use closed::{CodeHash, CodeRef, ValueId, closed_code, visit_code_groups};
 #[cfg(test)]
 mod tests;
 

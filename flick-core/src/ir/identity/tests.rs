@@ -77,3 +77,43 @@ fn callee_edit_changes_transitive_code_but_keeps_local_caller_body() {
     }
     assert_eq!(closed_a["other"], closed_b["other"]);
 }
+
+#[test]
+fn reordering_mutual_recursion_preserves_group_bytes_and_member_slots() {
+    const EVEN: &str = "  even : Bool -> Bool\n  let even b = if b then true else odd true\n";
+    const ODD: &str = "  odd : Bool -> Bool\n  let odd b = if b then false else even true\n";
+    let source =
+        |a: &str, b: &str| format!("module Calls exposing (even, odd)\nrec {{\n{a}{b}}}\n");
+    let run = |source: &str| {
+        let module = lower_text("Calls", source).expect("recursive group");
+        let origins = BTreeMap::from([
+            ("Prelude".into(), "std".into()),
+            ("Calls".into(), "workspace:calls".into()),
+        ]);
+        let mut groups = vec![];
+        let refs = super::visit_code_groups(&[module], &origins, |hash, bytes| {
+            groups.push((hash, bytes.to_vec()))
+        });
+        let names = refs
+            .into_iter()
+            .map(|(id, r)| (id.name, r))
+            .collect::<BTreeMap<_, _>>();
+        (groups, names)
+    };
+    let original = run(&source(EVEN, ODD));
+    assert_eq!(original, run(&source(ODD, EVEN)));
+    let (groups, refs) = original;
+    assert_eq!(groups.len(), 1);
+    assert_eq!((refs["even"].member, refs["odd"].member), (0, 1));
+    assert_eq!(refs["even"].group, groups[0].0);
+    assert_eq!(refs["odd"].group, groups[0].0);
+    let revised = source(EVEN, &ODD.replace("then false", "then true"));
+    let (new_groups, new_refs) = run(&revised);
+    assert_ne!(groups[0], new_groups[0]);
+    assert_eq!(new_refs["even"].group, new_groups[0].0);
+    assert_eq!(new_refs["odd"].group, new_groups[0].0);
+    let (local, _) = identities(&source(EVEN, ODD));
+    let (new_local, _) = identities(&revised);
+    assert_eq!(local["even"], new_local["even"]);
+    assert_ne!(local["odd"], new_local["odd"]);
+}
