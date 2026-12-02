@@ -128,3 +128,47 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
         previous = Some(Arc::clone(reader));
     }
 }
+
+#[test]
+fn negative_lookup_survives_an_unrelated_scope_and_tracks_appearance_and_removal() {
+    const READER: &str = "module A.Use exposing (result)\nimport A.Base\nresult : Int\nlet result = A.Base.missing\n";
+    const ABSENT: &str = "module A.Base exposing (value)\nvalue : Int\nlet value = 1\n";
+    const PRESENT: &str = "module A.Base exposing (missing)\nmissing : Int\nlet missing = 2\n";
+    let roots = ["/p/src/A/Use.fl", "/p/src/A/Other.fl"].map(PathBuf::from);
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    for (provider, unrelated, reason) in [
+        (ABSENT, 1, "no earlier entry"),
+        (ABSENT, 1, "reused"),
+        (ABSENT, 2, "reused"),
+        (PRESENT, 2, "import A.Base ← source"),
+        (PRESENT, 2, "reused"),
+        (ABSENT, 2, "import A.Base ← source"),
+    ] {
+        let mut host = with_use(provider, READER);
+        host.0.insert(
+            roots[1].clone(),
+            format!(
+                "module A.Other exposing (missing)\nmissing : Int\nlet missing = {unrelated}\n"
+            ),
+        );
+        let warm = said_for(&host, &roots, Mode::Analyze, Some(&mut cache), 0, |_| {});
+        assert_eq!(
+            warm,
+            said_for(&host, &roots, Mode::Analyze, None, 0, |_| {})
+        );
+        assert!(cache.reasons().contains(&("A.Use".into(), reason.into())));
+        if provider == PRESENT {
+            assert!(warm.0.is_empty(), "{:?}", warm.0);
+        } else {
+            assert_eq!(warm.0.len(), 1, "{:?}", warm.0);
+            let error = &warm.0[0];
+            assert!(
+                error.starts_with("FLICK-R004 ")
+                    && error.contains("missing")
+                    && error.contains("Use.fl:"),
+                "{error}"
+            );
+        }
+    }
+}
