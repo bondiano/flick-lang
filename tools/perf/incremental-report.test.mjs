@@ -4,7 +4,7 @@ import { markdown, pairedResults } from "./incremental/report.mjs";
 
 const environment = { type: "environment", schema: 1, rounds: 3, scenarios: ["wide"] };
 const sample = (round, variant, wallMs) => ({
-  type: "sample", name: "wide", round, variant, steps: [{ label: "edit", wallMs, cleanMatch: true }],
+  type: "sample", name: "wide", round, variant, steps: [{ label: "edit", target: "go", wallMs, cleanMatch: true, observation: { stdout: "2017", diagnostics: [] } }],
 });
 const raw = [
   environment, sample(1, "baseline", 10), sample(1, "candidate", 5),
@@ -33,5 +33,13 @@ test("incomplete or duplicated evidence cannot be reported as a successful run",
   const partial = pairedResults([raw[0], unsupported, ...raw.slice(2, -1), { ...raw.at(-1), unavailable: 1 }]);
   assert.equal(partial.errors.length, 1);
   assert.doesNotMatch(markdown(partial), /≥2× met/);
-  assert.throws(() => pairedResults([raw[0], { ...raw[1], steps: [{ label: "edit", wallMs: 1, cleanMatch: false }] }, ...raw.slice(2)]), /invalid observation/);
+  assert.throws(() => pairedResults([raw[0], { ...raw[1], steps: [{ ...raw[1].steps[0], cleanMatch: false }] }, ...raw.slice(2)]), /invalid observation/);
+});
+
+test("different targets or behavior cannot be paired even when both pass their own clean oracle", () => {
+  const altered = (row, changes) => ({ ...row, steps: [{ ...row.steps[0], ...changes }] });
+  for (const changes of [{ target: "js" }, { observation: { stdout: "wrong", diagnostics: [] } }]) {
+    assert.throws(() => pairedResults([raw[0], raw[1], altered(raw[2], changes), ...raw.slice(3)]), /differ between compilers/);
+    assert.throws(() => pairedResults([raw[0], altered(raw[1], changes), altered(raw[2], changes), ...raw.slice(3)]), /differs between rounds/);
+  }
 });

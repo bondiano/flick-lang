@@ -4,7 +4,7 @@ Measure an unchanged release compiler and a candidate on the same host. Each CLI
 
 ## Reproduce the comparison
 
-The published run compares the RFC baseline `8cf00f968` with `eba2564d0`. Use the Rust and Node versions in the checkouts, pnpm from `package.json`, Git, Go and the platform's `/usr/bin/time` on macOS or GNU/Linux. On Linux install GNU time. Run the following in a shell from the repository root. The alternate compiler for each revision changes one native optimizer setting from two inlining rounds to one. Each pair uses the same standard library, runtime and backend components.
+The published run compares the RFC baseline `8cf00f968` with `eba2564d0`. Use the Rust and Node versions in the checkouts, pnpm from `package.json`, Git, Go and the platform's `/usr/bin/time` on macOS or GNU/Linux. On Linux install GNU time. Run the following in a shell from the repository root. The released JavaScript optimizer executes inside the backend component. The control builds that component with cross-module optimizer summaries disabled. Within each revision, the CLI, runtime, standard library and program source stay fixed.
 
 ```sh
 runner="$PWD"
@@ -15,28 +15,26 @@ do
     baseline) rev=8cf00f968e1ad11bc93f6ec336cff31af88745d5 ;;
     candidate) rev=eba2564d07f89ad8ecb6a3b9a334b09df067d001 ;;
   esac
-  for build in "$variant" "opt-$variant"
-  do
-    checkout="$bench/src-$build"
-    git worktree add --quiet --detach "$checkout" "$rev"
-    if [ "$build" = "opt-$variant" ]; then
-      git -C "$checkout" apply "$runner/tools/perf/incremental/optimizer-control.patch"
-    else
-      (cd "$checkout" && pnpm install --frozen-lockfile && pnpm -C runtime build)
-    fi
-    (cd "$checkout" && CARGO_TARGET_DIR="$bench/target-$build" cargo build --locked --release -p flick)
-    cp "$bench/target-$build/release/flick" "$bench/$build"
-  done
+  checkout="$bench/src-$variant"
+  control="$bench/opt-$variant"
+  git worktree add --quiet --detach "$checkout" "$rev"
+  git worktree add --quiet --detach "$control" "$rev"
+  (cd "$checkout" && pnpm install --frozen-lockfile && pnpm -C runtime build)
+  node tools/perf/incremental/compiler.mjs --source "$checkout" \
+    --target-dir "$bench/target-$variant" --out "$bench/$variant"
+  git -C "$control" apply "$runner/tools/perf/incremental/optimizer-control.patch"
+  (cd "$control" && just update-component js)
 done
 node tools/perf/incremental/run.mjs \
   --baseline "$bench/baseline" --baseline-root "$bench/src-baseline" \
   --candidate "$bench/candidate" --candidate-root "$bench/src-candidate" \
-  --baseline-optimizer "$bench/opt-baseline" --candidate-optimizer "$bench/opt-candidate" \
+  --baseline-optimizer-backends "$bench/opt-baseline/backends" \
+  --candidate-optimizer-backends "$bench/opt-candidate/backends" \
   --rounds 3 --out "$bench/results.jsonl"
 node tools/perf/incremental/report.mjs "$bench/results.jsonl"
 ```
 
-`--cases noop,body,ide-edits` selects individual histories. The output path must be new. Each line records the environment, one sample, or the end of the run. The report accepts plain JSONL and gzip. It checks every requested case, compiler and round before calculating paired ratios. The release executable's SHA-256, Git trees, backend digests, inlining-control patch, harness sources, tool versions, host and one-, five- and fifteen-minute load averages are recorded alongside the observations. The existing whole-build cache observes the executable’s size and modification time. The optimizer switch measures that conservative miss when a binary with different optimizer code is deployed. Rebuilding identical sources can also change the key. When testing a different compiler, supply that revision's executable, checkout and matching control.
+`--cases noop,body,ide-edits` selects individual histories. The output path must be new. Each line records the environment, one sample, or the end of the run. The report accepts plain JSONL and gzip. It checks every requested case, compiler and round before calculating paired ratios. The build helper writes a manifest next to the executable. The runner verifies the binary digest against that manifest and the checkout, standard library, built JS runtime and backend inputs against the recorded revision. It records the optimizer component digest, harness sources, host, tool versions and load averages with the samples. To compare a different compiler, build a release and a matching optimizer control from that revision.
 
 ## Edit histories
 
@@ -46,14 +44,14 @@ node tools/perf/incremental/report.mjs "$bench/results.jsonl"
 | Signature, nominal | The caller receives `FLICK-T003` when the provider changes its result type or replaces a `Ticket` with a different nominal type of the same layout. |
 | Instance body, coherence | Changing the selected method changes 18 to 19. Adding the overlapping list instance produces `FLICK-C003`. |
 | Layout, inline body | Adding a record field preserves the observed value 17. Changing the exported projection changes the caller's result from `["Ada"]` to `["Ada!"]`. |
-| Target, optimizer | Switch JS to Go, or replace the native compiler with its changed optimizer while keeping backend and runtime fixed. The output still has to be 42. |
+| Target, optimizer | Switch JS to Go and observe 42. For the optimizer switch, replace the JS component while keeping the CLI fixed. Inspect the emitted caller to distinguish the inlined projection from the cross-module call and execute both programs. |
 | Independent copies | Separate projects use the same locked package. Both copies print 11. Editing the second prints 37. The compiler trace identifies requests to specialize `Geo.repeat` when the compiler exposes that information. |
 | Branch switch, deletion | Switch actual Git branches A→B→A and observe 42→43→42. Remove the stored build entry, recover the original artifact, and execute it again. |
 | Wide imports, deep imports, generic code | A graph with 64 leaf imports prints 2016 then 2017, a 32-module chain prints 31 then 32, and 32 instantiations with different record types print 496 then 528. The generic project uses Go. |
 | Competing processes | Build two projects at separate paths against one empty shared cache, first sequentially and then concurrently. Time both processes to completion and verify both programs against independent clean outputs. |
 | Editor | Open an integer declaration, insert a comment, change its type to `String`, introduce `FLICK-T003` and repair the source. Compare hover contents, positions and published diagnostics after each edit. |
 
-The runner prewarms the external Wasmtime and Go tool caches. The OS page cache is warm or subject to ordinary eviction. Round order alternates by scenario and compiler. Each measured process starts with the store state established by the preceding step of that history. Clean comparison, execution of emitted programs and disk inventory are outside the build timer. A second request for the same clean snapshot can reuse its recorded oracle. The editor timer runs from an open or full-text edit through diagnostics and the hover reply.
+The runner prewarms the external Wasmtime and Go tool caches. Every timed history receives a private copy of that same seed. Builds within a history can fill their copy. The OS page cache is warm or subject to ordinary eviction. Round order alternates by scenario and compiler. Each measured process starts with the store state established by the preceding step of that history. Clean comparison, execution of emitted programs and disk inventory are outside the build timer. A second request for the same clean snapshot can reuse its recorded oracle. The editor timer runs from an open or full-text edit through diagnostics and the hover reply.
 
 ## Reading the numbers
 

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { runContentionCase } from "./incremental/contention.mjs";
 import { buildCounters, diskUsage } from "./incremental/measure-build.mjs";
-import { withCleanState, writeSnapshot } from "./incremental/projects.mjs";
+import { projectionWitness, withCleanState, writeSnapshot } from "./incremental/projects.mjs";
 
 test("the trace counts repeated backend calls and each module decision independently", () => {
   const traces = {
@@ -105,3 +105,12 @@ const fs = require("node:fs"), path = require("node:path");
       assert.deepEqual(step.processes.map((p) => p.observation.stdout), ["42", "42"]);
     }
   });
+
+test("the optimizer switch witnesses the projection or its imported getter inside main", () => {
+  const js = (body) => 'import * as $m_App$Lib from "./Lib.js";\n' +
+    'export const main = function* ($_) {\n' + body + '\n};\n';
+  assert.equal(projectionWitness(js("  result.push(row.name);"), true), "result.push(row.name);");
+  assert.equal(projectionWitness(js("  return map($m_App$Lib.get, rows);"), false), "return map($m_App$Lib.get, rows);");
+  assert.throws(() => projectionWitness(js("  // $m_App$Lib.get\n  return other.get;"), false), /imported getter/);
+  assert.throws(() => projectionWitness(js("  return rows;") + "const x = row.name;", true), /embedded .name/);
+});

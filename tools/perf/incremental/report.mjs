@@ -17,6 +17,22 @@ function median(values) {
   return sorted.length % 2 ? sorted[i] : (sorted[i - 1] + sorted[i]) / 2;
 }
 
+function observedBehavior(observation) {
+  assert.ok(observation && Array.isArray(observation.diagnostics), "missing correctness observation");
+  const errors = observation.diagnostics.filter((d) => d.severity === "error" || d.severity === 1).map((d) => d.code).sort();
+  if (Object.hasOwn(observation, "stdout")) return { stdout: observation.stdout, errors };
+  assert.ok(Object.hasOwn(observation, "hover"), "missing editor hover");
+  const type = /\banswer\s*:\s*(\w+)/.exec(observation.hover?.contents?.value ?? "")?.[1] ?? null;
+  return { type, errors };
+}
+
+function signature(step) {
+  const behavior = step.processes
+    ? step.processes.map((p) => [p.project, observedBehavior(p.observation)])
+    : observedBehavior(step.observation);
+  return [step.label, step.target ?? null, behavior];
+}
+
 export function pairedResults(records) {
   const [env, ...body] = records;
   assert.ok(env?.type === "environment" && env.schema === 1 && Number.isSafeInteger(env.rounds) && env.rounds > 0, "missing run environment");
@@ -35,7 +51,7 @@ export function pairedResults(records) {
   const rows = [], errors = [];
   for (const name of env.scenarios) {
     const groups = new Map();
-    let expectedLabels;
+    let expectedSignature;
     for (let round = 1; round <= env.rounds; round++) {
       const pair = ["baseline", "candidate"].map((variant) => {
         const sample = samples.get([name, round, variant].join("/"));
@@ -49,8 +65,10 @@ export function pairedResults(records) {
       const labels = pair[0].steps.map((s) => s.label);
       assert.ok(labels.length && new Set(labels).size === labels.length, "missing or repeated steps: " + name);
       assert.deepEqual(pair[1].steps.map((s) => s.label), labels, "compiler steps differ: " + name);
-      expectedLabels ??= labels;
-      assert.deepEqual(labels, expectedLabels, "steps differ between rounds: " + name);
+      const witness = pair[0].steps.map(signature);
+      assert.deepEqual(pair[1].steps.map(signature), witness, "targets or observable behavior differ between compilers: " + name);
+      expectedSignature ??= witness;
+      assert.deepEqual(witness, expectedSignature, "workload differs between rounds: " + name);
       for (const [i, label] of labels.entries()) {
         const steps = pair.map((s) => s.steps[i]);
         assert.ok(steps.every((s) => s.cleanMatch === true && Number.isFinite(s.wallMs) && s.wallMs > 0), "invalid observation: " + name);

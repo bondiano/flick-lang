@@ -138,9 +138,14 @@ let get = .name
   const source = `module App.Main exposing (main)
 import App.Lib
 
+user : String -> App.Lib.User
+let user name =
+  let nick = name ++ "!"
+  { name = name; nick = nick }
+
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
-  let users = List.map ({ name = _1; nick = _1 ++ "!" }) (List.append ["Ada"] (Platform.args ()))
+  let users = List.map user (List.append ["Ada"] (Platform.args ()))
   Platform.stdout_line (show (List.map App.Lib.get users))
 `;
   const before = project(source, { [libPath]: library });

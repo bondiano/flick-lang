@@ -1,21 +1,21 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureNames, makeFixture } from "./fixtures.mjs";
 import { diskUsage, measureBuild } from "./measure-build.mjs";
-import { distinctBinaries, linkRuntime, lockedCopies, prepareBranches, withCleanState, writeSnapshot } from "./projects.mjs";
+import { jsComponentDigest, linkRuntime, lockedCopies, prepareBranches, projectionWitness, withCleanState, writeSnapshot } from "./projects.mjs";
 
 export const cliCaseNames = [...fixtureNames, "target-switch", "optimizer-switch", "separate-copies", "branch-switch", "object-deletion"];
 
 const checkout = fileURLToPath(new URL("../../../", import.meta.url));
 
 /** One ordered edit history in new CLI processes, with the caller supplying an empty scratch root. */
-export async function runCliCase({ name, binary, alternateBinary, alternateStdPath, root }) {
+export async function runCliCase({ name, binary, alternateBackendsPath, root }) {
   assert.ok(cliCaseNames.includes(name), "unknown CLI workload " + name);
-  if (name === "optimizer-switch" && (!alternateBinary || !distinctBinaries(binary, alternateBinary))) {
-    return { name, steps: [], unavailable: "Provide a distinct compiler binary from a revision with changed optimizer code." };
+  if (name === "optimizer-switch" && !alternateBackendsPath) {
+    return { name, steps: [], unavailable: "Provide the backend directory containing the rebuilt JS optimizer control." };
   }
   assert.deepEqual(readdirSync(root), [], "workload needs its own empty directory");
   const project = path.join(root, "project");
@@ -28,6 +28,14 @@ export async function runCliCase({ name, binary, alternateBinary, alternateStdPa
     FLICK_WASMTIME_CACHE_DIR: process.env.FLICK_WASMTIME_CACHE_DIR || path.join(root, "wasmtime"),
   };
   delete env.FLICK_PACKAGE_CACHE_POLICY;
+  let stockDigest, controlDigest;
+  if (name === "optimizer-switch") {
+    delete env.FLICK_BACKENDS_INDEX;
+    env.FLICK_BACKENDS_PATH ||= path.join(checkout, "backends");
+    stockDigest = jsComponentDigest(env.FLICK_BACKENDS_PATH);
+    controlDigest = jsComponentDigest(alternateBackendsPath);
+    assert.notEqual(stockDigest, controlDigest, "the optimizer control must change the bytes of the JS component");
+  }
   const usesGo = ["generic", "target-switch", "separate-copies"].includes(name);
   if (usesGo && !env.GOCACHE) env.GOCACHE = execFileSync("go", ["env", "GOCACHE"], { encoding: "utf8" }).trim();
   linkRuntime(root, process.env.FLICK_RUNTIME_PATH || path.join(checkout, "runtime"));
@@ -40,14 +48,20 @@ export async function runCliCase({ name, binary, alternateBinary, alternateStdPa
   const defaultTarget = name === "generic" || name === "separate-copies" ? "go" : "js";
   const steps = [];
   const references = new Map();
-  function run(label, snapshot, target = defaultTarget, at = project, compiler = binary) {
+  function run(label, snapshot, target = defaultTarget, at = project) {
     const isAfter = snapshot === fixture.after;
-    const sourceEnv = compiler === alternateBinary && alternateStdPath ? { ...env, FLICK_STD_PATH: alternateStdPath } : env;
-    const args = { binary: compiler, project: at, target, env: sourceEnv,
+    const switched = label === "switch-optimizer";
+    const sourceEnv = switched ? { ...env, FLICK_BACKENDS_PATH: alternateBackendsPath } : env;
+    const selectedDigest = switched ? controlDigest : stockDigest;
+    const args = { binary, project: at, target, env: sourceEnv,
       expected: isAfter ? fixture.expectedAfter : fixture.expectedBefore, errorCode: isAfter && fixture.errorAfter };
     const measured = measureBuild(args);
     const disk = diskUsage(at, cacheHome, env.FLICK_STORE, fixture.sourcePackage);
-    const key = JSON.stringify([at, target, compiler, sourceEnv.FLICK_STD_PATH, snapshot]);
+    if (selectedDigest) {
+      const caller = readFileSync(path.join(at, "dist", "App", "Main.js"), "utf8");
+      measured.optimizer = { componentSha256: selectedDigest, callerLine: projectionWitness(caller, !switched) };
+    }
+    const key = JSON.stringify([at, target, binary, selectedDigest, snapshot]);
     if (!references.has(key)) {
       const clean = withCleanState(at, cacheHome, path.join(root, "oracle"), () => measureBuild(args),
         env.FLICK_STORE, fixture.sourcePackage);
@@ -71,8 +85,8 @@ export async function runCliCase({ name, binary, alternateBinary, alternateStdPa
       run("switch-target", fixture.before, "go");
       break;
     case "optimizer-switch": {
-      const changed = run("switch-optimizer", fixture.before, "js", project, alternateBinary);
-      assert.equal(changed.counts.buildCacheHits, 0, "an alternate compiler cannot restore the original build");
+      const changed = run("switch-optimizer", fixture.before);
+      assert.equal(changed.counts.buildCacheHits, 0, "a changed JS optimizer cannot restore the original build");
       assert.equal(changed.counts.backendEmits, 1);
       break;
     }

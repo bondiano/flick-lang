@@ -1,13 +1,14 @@
-diff --git a/flick-backend-support/src/opt/mod.rs b/flick-backend-support/src/opt/mod.rs
-index e5c23142c..d67b5d953 100644
---- a/flick-backend-support/src/opt/mod.rs
-+++ b/flick-backend-support/src/opt/mod.rs
-@@ -69,7 +69,7 @@ pub use specialize::{Generic, names_only};
- use walk::{droppable, each_strict_use, each_use, inert, partial};
-
- /// Rounds of inlining: a body inlined in the first may inline again.
--const ROUNDS: usize = 2;
-+const ROUNDS: usize = 1;
-
- /// How many functions in a row are inlined into each other where that
- /// spares an object, as a chain of combinators is.
+diff --git a/backends/js/src/component/optimize.rs b/backends/js/src/component/optimize.rs
+index 8f75c875c..803cc20e7 100644
+--- a/backends/js/src/component/optimize.rs
++++ b/backends/js/src/component/optimize.rs
+@@ -87,6 +87,9 @@ pub(super) fn module(
+                 .any(|p| p.bindings.iter().any(|n| n == name))
+     };
+     let generics = |owner: &str, name: &str| {
++        if owner != module.name {
++            return None;
++        }
+         let module = data.program.modules.iter().find(|m| m.name == owner)?;
+         let facts = data.facts.get(owner)?;
+         opt::names_only(module, name, &|name| {

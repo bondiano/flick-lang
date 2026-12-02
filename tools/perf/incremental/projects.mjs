@@ -101,8 +101,26 @@ export function prepareBranches(project, fixture) {
   return select;
 }
 
-export function distinctBinaries(a, b) {
-  if (a === b) return false;
-  const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-  return digest(a) !== digest(b);
+// The host verifies the same package pin when it loads the JS component.
+export function jsComponentDigest(backends) {
+  const pkg = path.join(backends, "js", "package");
+  const pin = JSON.parse(readFileSync(path.join(pkg, "backend.json"), "utf8"));
+  const sha256 = createHash("sha256").update(readFileSync(path.join(pkg, "component.wasm"))).digest("hex");
+  if (pin.identity.id !== "flick/js" || pin.sha256 !== sha256) throw new Error("invalid JS component pin in " + pkg);
+  return sha256;
+}
+
+export function projectionWitness(source, embedded) {
+  const main = /^export const main = [\s\S]*?^};/m.exec(source)?.[0];
+  if (!main) throw new Error("could not locate the emitted App.Main.main function");
+  const lines = main.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("//"));
+  const namespace = /^import \* as ([\w$]+) from "\.\/Lib\.js";$/m.exec(source)?.[1];
+  const projection = lines.find((line) => /[\w$]+\.name\b/.test(line));
+  const getter = namespace && lines.find((line) =>
+    Array.from(line.matchAll(/([\w$]+)\.get(?:\$\d+)?\b/g)).some((read) => read[1] === namespace));
+  if (embedded ? !projection || getter : !getter || projection) {
+    throw new Error("expected " + (embedded ? "an embedded .name projection" : "a call using the imported getter") +
+      " in App.Main.main:\n" + lines.join("\n"));
+  }
+  return embedded ? projection : getter;
 }

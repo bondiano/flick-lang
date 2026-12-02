@@ -121,7 +121,7 @@ export function measureBuild({ binary, target, project, env, expected, errorCode
   let stdout = null, artifactSha256 = null;
   if (errorCode) {
     assert.equal(result.status, 1, "expected the edited project to be rejected");
-    assert.ok(errors.some((e) => e.code === errorCode), JSON.stringify(diagnostics));
+    assert.deepEqual(errors.map((e) => e.code), [errorCode], JSON.stringify(diagnostics));
   } else {
     assert.equal(result.status, 0, JSON.stringify(diagnostics));
     assert.deepEqual(errors, []);
@@ -132,8 +132,8 @@ export function measureBuild({ binary, target, project, env, expected, errorCode
       { cwd: project, env, encoding: "utf8", timeout: 60_000 });
     if (run.error) throw run.error;
     assert.equal(run.status, 0, run.stderr);
-    stdout = run.stdout.trimEnd();
-    assert.equal(stdout, expected);
+    assert.equal(run.stdout, expected + "\n");
+    stdout = expected;
     artifactSha256 = artifactHash(directory);
   }
   return {
