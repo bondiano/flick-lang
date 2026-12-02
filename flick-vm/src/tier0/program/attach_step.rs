@@ -29,6 +29,18 @@ impl SuspendedMainTier0 {
             .map_or_default(SuspendedSessionEval::pinned_codes)
     }
 
+    /// Hands the native HTTP servers of this `main` the new values of swapped
+    /// handler bindings.
+    pub(crate) fn relink_host_handlers(
+        &mut self,
+        heap: &mut Heap,
+        relinks: &[(ClosureParts, Value)],
+    ) -> Result<(), Error> {
+        self.state
+            .as_deref_mut()
+            .map_or(Ok(()), |state| state.host_services.relink_http_handlers(heap, relinks))
+    }
+
     /// Updates any `HostBridge` callback slots registered directly from a top-level
     /// global binding when that binding is hot-swapped at a safe point.
     #[cfg_attr(

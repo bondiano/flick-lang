@@ -134,7 +134,7 @@ fn http_handle_req_task(b: &ExprBuilder) -> Expr {
                 "ex",
                 b.app(
                     rt(b, "Effect.Exit"),
-                    b.task(b.app(b.loc("app"), b.loc("req"))),
+                    b.task(b.app(b.loc("handler"), b.loc("req"))),
                 ),
             ),
             b.let_(
@@ -168,13 +168,39 @@ fn http_handle_req_task(b: &ExprBuilder) -> Expr {
     ))
 }
 
+/// Serves one accepted request on a fiber of the server's scope, with the
+/// handler the host holds now.
+fn http_spawn_request(b: &ExprBuilder, supervisor: Expr) -> Expr {
+    b.block(
+        vec![
+            b.let_(
+                "handler",
+                b.app(rt(b, "HostService.HttpHandler"), b.loc("srv_id")),
+            ),
+            b.let_(
+                "_rf",
+                b.app3(
+                    rt(b, "Async.FiberSpawn"),
+                    b.loc("owner"),
+                    supervisor,
+                    http_handle_req_task(b),
+                ),
+            ),
+        ],
+        b.unit(),
+    )
+}
+
 fn http_serve(b: &ExprBuilder) -> Expr {
+    // The host holds the handler, so a hot swap of its binding reaches the
+    // requests that arrive after it.
     let acquire = b.task(unwrap_res(
         b,
-        b.app2(
+        b.app3(
             rt(b, "HostService.HttpBind"),
             b.field(b.loc("opts"), "host"),
             b.field(b.loc("opts"), "port"),
+            b.loc("app"),
         ),
     ));
     let release = b.lam(
@@ -188,7 +214,6 @@ fn http_serve(b: &ExprBuilder) -> Expr {
         ),
     );
     let noop_sup = b.lam(&["_cause"], b.unit());
-    let handle_req_task = http_handle_req_task(b);
 
     let sleep_step = b.match_(
         b.app(rt(b, "Duration.Millis"), b.float(1.0)),
@@ -201,18 +226,7 @@ fn http_serve(b: &ExprBuilder) -> Expr {
         ],
     );
 
-    let spawn_req = b.block(
-        vec![b.let_(
-            "_rf",
-            b.app3(
-                rt(b, "Async.FiberSpawn"),
-                b.loc("owner"),
-                noop_sup.clone(),
-                handle_req_task,
-            ),
-        )],
-        b.unit(),
-    );
+    let spawn_req = http_spawn_request(b, noop_sup.clone());
 
     let poll_once = unwrap_res(b, b.app(rt(b, "HostService.HttpAccept"), b.loc("srv_id")));
     let loop_body = b.match_(

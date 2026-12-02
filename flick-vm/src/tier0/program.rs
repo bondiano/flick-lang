@@ -17,9 +17,10 @@ use flick_core::ir::memory::{
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::HostBridge;
 use super::{
-    ArenaHandle, ArenaView, CellHandle, Data, Error, ExitData, Heap, HostMode, HostServices,
-    IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Locals, ObjectId, ObjectToken,
-    OwnerHandle, SeqData, Value, VarHandle, patterns, peek, tagged_boundary, take,
+    ArenaHandle, ArenaView, CellHandle, ClosureParts, Data, Error, ExitData, Heap, HostMode,
+    HostServices, IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Locals,
+    ObjectId, ObjectToken, OwnerHandle, SeqData, Value, VarHandle, patterns, peek, tagged_boundary,
+    take,
 };
 use crate::stdlib::cli::{CliRunState, CliStep};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
