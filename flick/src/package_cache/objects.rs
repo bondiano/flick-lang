@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use flick_core::project::CachedModule;
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ pub(super) fn decode(expected: &str, bytes: &[u8]) -> Option<Vec<CachedModule>> 
             || !module
                 .path
                 .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
+                .all(|c| matches!(c, Component::Normal(_)))
     }) {
         return None;
     }
@@ -97,7 +97,7 @@ pub(super) fn publish(
 ) -> io::Result<()> {
     let path = objects.join(object);
     // Refresh a missing or damaged object before publishing its mapping.
-    if !bounded_read(&path, LIMIT).is_some_and(|existing| existing == bytes) {
+    if bounded_read(&path, LIMIT).is_none_or(|existing| existing != bytes) {
         saved::write(&path, bytes)?;
     }
     let record = Record {

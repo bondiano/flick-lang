@@ -39,7 +39,11 @@ struct Launch {
     environment: Vec<OptionValue>,
 }
 
-pub(super) fn artifact(pin: &BackendPin, result: &BuildResult) -> Result<Artifact, String> {
+pub(super) fn artifact(
+    pin: &BackendPin,
+    result: &BuildResult,
+    private: &BTreeSet<&str>,
+) -> Result<Artifact, String> {
     let launches = result
         .launches
         .iter()
@@ -65,7 +69,12 @@ pub(super) fn artifact(pin: &BackendPin, result: &BuildResult) -> Result<Artifac
     let manifest = Manifest {
         backend: pin.clone(),
         runtime_dependencies: result.runtime_dependencies.clone(),
-        importers: result.artifacts.iter().map(|a| a.path.clone()).collect(),
+        importers: result
+            .artifacts
+            .iter()
+            .filter(|a| !private.contains(a.id.as_str()))
+            .map(|a| a.path.clone())
+            .collect(),
         launches,
     };
     let mut contents = vec![];
@@ -238,6 +247,7 @@ mod tests {
     use flick_backend::{
         BackendId, BackendPin, BuildResult, Launch, LaunchKind, OptionValue, sha256,
     };
+    use std::collections::BTreeSet;
     use std::path::Path;
     use std::{env, fs, process};
 
@@ -299,7 +309,7 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest = artifact(&pin, &result).expect("manifest");
+        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
         fs::write(root.join(FILE), manifest.contents).expect("launch metadata");
         command(&root, &pin, LaunchKind::Run, "main").expect("matching runtime");
         fs::write(kernel.join("dist/index.js"), "changed")
@@ -349,7 +359,8 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest = artifact(&pin, &result).expect("a launch of a step output");
+        let manifest =
+            artifact(&pin, &result, &BTreeSet::new()).expect("a launch of a step output");
         assert_eq!(
             super::run_paths(&[manifest], &pin),
             [("main".to_owned(), "flick-main".to_owned())]
@@ -399,7 +410,9 @@ mod tests {
         };
         fs::write(
             root.join(FILE),
-            artifact(&pin, &result).expect("manifest").contents,
+            artifact(&pin, &result, &BTreeSet::new())
+                .expect("manifest")
+                .contents,
         )
         .expect("launch metadata");
         command(&root, &pin, LaunchKind::Run, "main").expect("matching resolution");
@@ -458,7 +471,7 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest = artifact(&pin, &result).expect("manifest");
+        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
         for generation in [project.join(".flick/run/1-1"), project.join(".flick/test")] {
             fs::create_dir_all(&generation).expect("generation");
             fs::write(generation.join(FILE), &manifest.contents).expect("launch metadata");

@@ -219,38 +219,40 @@ impl Package {
             reserved_outputs(&prepared, project)
         };
         let environment = tools::settable();
-        let policy = Policy {
-            toolchains: &prepared.request.toolchains,
-            environment: &environment,
-            reserved_paths: &reserved,
-            limits: Limits::default(),
-            authorize_step: &tools::authorize,
-            authorize_launch: &tools::authorize_launch,
-        };
         component::cancel_on_signals();
-        let generation = if timing {
-            match flick_backend::generate_with_timings(
-                &*self.backend,
-                &prepared.request,
-                &policy,
-                |id| prepared.bytes.get(id).cloned(),
-                true,
-            ) {
-                Ok((generated, stages)) => {
-                    attributed = attributed.saturating_add(record_stage_timings(&stages));
-                    Ok(generated)
+        let generation = prepared.with_optional_go_templates(|prepared| {
+            let policy = Policy {
+                toolchains: &prepared.request.toolchains,
+                environment: &environment,
+                reserved_paths: &reserved,
+                limits: Limits::default(),
+                authorize_step: &tools::authorize,
+                authorize_launch: &tools::authorize_launch,
+            };
+            if timing {
+                match flick_backend::generate_with_timings(
+                    &*self.backend,
+                    &prepared.request,
+                    &policy,
+                    |id| prepared.bytes.get(id).cloned(),
+                    true,
+                ) {
+                    Ok((generated, stages)) => {
+                        attributed = attributed.saturating_add(record_stage_timings(&stages));
+                        Ok(generated)
+                    }
+                    Err(err) => Err(err),
                 }
-                Err(err) => Err(err),
+            } else {
+                flick_backend::generate(
+                    &*self.backend,
+                    &prepared.request,
+                    &policy,
+                    |id| prepared.bytes.get(id).cloned(),
+                    true,
+                )
             }
-        } else {
-            flick_backend::generate(
-                &*self.backend,
-                &prepared.request,
-                &policy,
-                |id| prepared.bytes.get(id).cloned(),
-                true,
-            )
-        };
+        });
         let mut steps_dur = Duration::ZERO;
         let mut emission = self.finish_generation(
             generation,

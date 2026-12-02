@@ -4,6 +4,8 @@
 
 #[path = "package_cache/replica.rs"]
 mod replica;
+#[path = "package_cache/templates.rs"]
+mod templates;
 
 #[path = "package_cache/variance.rs"]
 mod variance;

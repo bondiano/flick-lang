@@ -1,0 +1,76 @@
+use super::*;
+
+#[test]
+#[ignore = "requires Go; run with --include-ignored"]
+fn independent_projects_reuse_a_go_specialization_template() {
+    let (a, geo_a) = fetched("specialization-producer");
+    let (b, geo_b) = fetched("specialization-consumer");
+    let slots = ["x"; 80].join(", ");
+    let library =
+        format!("module Geo exposing (repeat)\n\nrepeat : a -> List a\nlet repeat x = [{slots}]\n");
+    fs::write(geo_a, &library).expect("producer library");
+    fs::write(geo_b, &library).expect("consumer library");
+    let shared = a.join("shared-cache");
+    let mut request = None;
+    for (root, value, profile, cache, out, event) in [
+        (
+            &a,
+            11,
+            "release",
+            &shared,
+            "cold",
+            Some("0 reused, 1 built"),
+        ),
+        (
+            &b,
+            37,
+            "release",
+            &shared,
+            "warm",
+            Some("1 reused, 0 built"),
+        ),
+        (&a, 11, "debug", &a.join("generic-cache"), "generic", None),
+        (&b, 37, "debug", &b.join("generic-cache"), "generic", None),
+    ] {
+        let main = format!(
+            "module App.Main exposing (main)\nimport Geo exposing (repeat)\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show (Option.with_default 0 (List.head (repeat {value}))))\n"
+        );
+        fs::write(root.join("app/src/App/Main.fl"), main).expect("project-specific entry");
+        let (status, stderr) = flick_output(
+            root,
+            cache.to_str().expect("UTF-8 test cache directory"),
+            &[
+                "build",
+                "--target",
+                "go",
+                "--profile",
+                profile,
+                "--timings",
+                "--out-dir",
+                out,
+            ],
+        );
+        assert_eq!(status, Some(0), "{stderr}");
+        if let Some(event) = event {
+            let prefix = format!("Go specialization Geo.repeat: {event} [");
+            let key = stderr
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(&prefix)?.strip_suffix(']'))
+                .unwrap_or_else(|| panic!("{stderr}"));
+            assert_eq!(key.len(), 64);
+            if let Some(first) = request.replace(key.to_owned()) {
+                assert_eq!(
+                    first, key,
+                    "both projects requested the same specialization"
+                );
+            }
+        }
+        let dist = root.join("app").join(out);
+        assert!(!dist.join(".flick-templates").exists());
+        let output = Command::new(dist.join(executable(MAIN_ENTRY)))
+            .output()
+            .expect("Go executable");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, format!("{value}\n").as_bytes());
+    }
+}
