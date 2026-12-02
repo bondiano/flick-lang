@@ -1,35 +1,49 @@
-//! `for`: a strict `[for …]` runs its loops at once and appends the
-//! elements to a list; a lazy one is a `flickrt.Seq` whose function runs
-//! the same loops on each iteration and yields the elements, stopping when
-//! the consumer does.
+//! `for`: a strict `[for …]` runs its loops at once and populates a typed
+//! slice `[]T` (or `[]flickrt.Value` when erased); a lazy one is a
+//! `flickrt.Seq` whose function runs the same loops on each iteration and
+//! yields the elements, stopping when the consumer does.
 
 use std::{iter, mem};
 
-use flick_pretty::docvec;
+use flick_ir::{Expr, ExprKind, IrType, Lang, Lit, Pat};
+use flick_pretty::{Document, docvec};
 
 use super::Gen;
 use super::decide::ArmOut;
-use super::go_type::unfold_head;
+use super::go_type::{GoType, Typed, Want, unfold_head};
 use super::layout::{Code, StmtItem, block, call, if_else, single, statement};
-use flick_ir::{Expr, ExprKind, IrType, Lang, Lit, Pat};
 
 /// Where the elements of the `for` being emitted go.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Collector<'a> {
-    /// Appended to the list in this variable.
-    List(&'a str),
+    /// Appended to the slice in this variable (`Some(elem)` for `[]T`, `None` for `[]flickrt.Value`).
+    List(&'a str, Option<GoType>),
+    /// Assigned directly by index (`out[idx] = val`) into a pre-sized slice.
+    Indexed(&'a str, &'a str, Option<GoType>),
     /// Yielded; with a fused limit, its variable and the count's.
     Yield(Option<(Code<'a>, &'a str)>),
 }
 
 impl<'a> Gen<'a> {
-    /// The list a strict `for` with the clauses `body` builds.
-    pub(super) fn strict(&mut self, body: &Expr) -> Code<'a> {
+    /// The typed or erased slice a strict `for` with the clauses `body` builds.
+    pub(super) fn strict_typed(&mut self, e: &Expr, body: &Expr, want: Want<'_>) -> Typed<'a> {
         let a = self.a;
+        let out_elem = match want {
+            Want::Value | Want::Exact(_) => match want {
+                Want::Exact(GoType::List(el)) => Some((**el).clone()),
+                _ => None,
+            },
+            Want::Any => self.list_elem_of(e.ty.as_deref()),
+        };
+        if let Some(ref el) = out_elem {
+            self.register_go_type(el);
+        }
+        let slice_ty = match &out_elem {
+            Some(el) => a.alloc_str(&format!("[]{}", el.go_type())),
+            None => "[]flickrt.Value",
+        };
         let out = self.temp();
-        let saved = self.collector.replace(Collector::List(out));
         match &body.kind {
-            // one element for each of a list: room for all of them at once
             ExprKind::Each {
                 pat,
                 source,
@@ -37,21 +51,43 @@ impl<'a> Gen<'a> {
                 stop: None,
                 ..
             } if matches!(element.kind, ExprKind::Yield(_)) && self.is_list(source) => {
-                let s = self.expr(source);
-                let s = self.spill(s);
-                let len = call(a, "len", [call(a, "flickrt.List", [s.doc])]);
-                self.emit(docvec![a, out, " := make([]flickrt.Value, 0, ", len, ")"]);
-                self.emit_guard(out);
-                self.each(pat, s, true, element, None);
+                let s = self.expr_typed(source);
+                let s = self.spill_typed(s);
+                let range_doc = list_range_doc(a, &s);
+                let len = call(a, "len", [range_doc]);
+                if is_irrefutable_pat(pat) && !matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit)) {
+                    let idx = self.temp();
+                    self.emit(docvec![a, out, " := make(", slice_ty, ", ", len, ")"]);
+                    self.emit_guard(out);
+                    let saved =
+                        self.collector
+                            .replace(Collector::Indexed(out, idx, out_elem.clone()));
+                    self.each_typed(pat, &s, Some(idx), true, element, None);
+                    self.collector = saved;
+                } else {
+                    self.emit(docvec![a, out, " := make(", slice_ty, ", 0, ", len, ")"]);
+                    self.emit_guard(out);
+                    let saved = self
+                        .collector
+                        .replace(Collector::List(out, out_elem.clone()));
+                    self.each_typed(pat, &s, None, true, element, None);
+                    self.collector = saved;
+                }
             }
             _ => {
-                self.emit(docvec![a, out, " := []flickrt.Value{}"]);
+                self.emit(docvec![a, out, " := ", slice_ty, "{}"]);
                 self.emit_guard(out);
+                let saved = self
+                    .collector
+                    .replace(Collector::List(out, out_elem.clone()));
                 self.discard(body);
+                self.collector = saved;
             }
         }
-        self.collector = saved;
-        self.code(out)
+        Typed {
+            code: self.code(out),
+            ty: out_elem.map(|el| GoType::List(Box::new(el))),
+        }
     }
 
     /// The Seq a lazy `for` with the clauses `body` makes; a fused limit is
@@ -97,48 +133,76 @@ impl<'a> Gen<'a> {
         call(a, "flickrt.Seq", [f]).into()
     }
 
-    /// The loop of an `Each` over the evaluated source `s`, a `List` when
-    /// `list`: a list is a slice, which a loop ranges over without a call
-    /// per element.
-    fn each(&mut self, pat: &Pat, s: Code<'a>, list: bool, body: &Expr, stop: Option<&Expr>) {
+    /// The loop of an `Each` over the evaluated source `s`, a `List` when `list`.
+    fn each_typed(
+        &mut self,
+        pat: &Pat,
+        s: &Typed<'a>,
+        idx_var: Option<&'a str>,
+        list: bool,
+        body: &Expr,
+        stop: Option<&Expr>,
+    ) {
         let a = self.a;
         let wild = matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit));
         let var = if wild { "" } else { self.temp() };
+        let src_elem = match &s.ty {
+            Some(GoType::List(el)) => Some((**el).clone()),
+            _ => None,
+        };
         let (inner, ()) = self.block(|g| {
             match pat {
                 Pat::Wild | Pat::Lit(Lit::Unit) => g.discard(body),
                 Pat::Bind(name) => {
-                    g.bind(name, g.code(var));
+                    g.bind_typed(name, g.code(var), src_elem.clone());
                     g.discard(body);
                 }
-                _ => g.arm(a.text(var), None, pat, None, body, Self::discard),
+                _ => g.arm(a.text(var), src_elem, pat, None, body, Self::discard),
             }
             if let Some(stop) = stop {
                 let stop = g.expr_bool(stop).doc;
                 g.emit(docvec![a, "if ", stop, " ", single(a, "break")]);
             }
         });
-        let body = if wild {
+        let body_doc = if wild {
             block(a, inner)
         } else {
             block(a, iter::once(StmtItem::Guard(var)).chain(inner))
         };
-        let loop_ = match (list, wild) {
-            (true, true) => {
-                let range = call(a, "flickrt.List", [s.doc]);
-                docvec![a, "for range ", range, " ", body]
+        let loop_ = match (list, idx_var, wild) {
+            (true, Some(idx), true) => {
+                let range = list_range_doc(a, s);
+                docvec![a, "for ", idx, " := range ", range, " ", body_doc]
             }
-            (true, false) => {
-                let range = call(a, "flickrt.List", [s.doc]);
-                docvec![a, "for _, ", var, " := range ", range, " ", body]
+            (true, Some(idx), false) => {
+                let range = list_range_doc(a, s);
+                docvec![
+                    a,
+                    "for ",
+                    idx,
+                    ", ",
+                    var,
+                    " := range ",
+                    range,
+                    " ",
+                    body_doc
+                ]
             }
-            (false, true) => {
-                let range = call(a, "flickrt.Iter", [self.context(), s.doc]);
-                docvec![a, "for range ", range, " ", body]
+            (true, None, true) => {
+                let range = list_range_doc(a, s);
+                docvec![a, "for range ", range, " ", body_doc]
             }
-            (false, false) => {
-                let range = call(a, "flickrt.Iter", [self.context(), s.doc]);
-                docvec![a, "for ", var, " := range ", range, " ", body]
+            (true, None, false) => {
+                let range = list_range_doc(a, s);
+                docvec![a, "for _, ", var, " := range ", range, " ", body_doc]
+            }
+            (false, _, true) => {
+                let range = call(a, "flickrt.Iter", [self.context(), s.code.doc]);
+                docvec![a, "for range ", range, " ", body_doc]
+            }
+            (false, _, false) => {
+                let range = call(a, "flickrt.Iter", [self.context(), s.code.doc]);
+                docvec![a, "for ", var, " := range ", range, " ", body_doc]
             }
         };
         if let Some(stop) = stop {
@@ -174,8 +238,6 @@ impl<'a> Gen<'a> {
         )
     }
 
-    /// Discards a compiled Go expression in statement position without `_ = `
-    /// when `code` is atomic or a valid Go call statement.
     pub(super) fn discard_code(&mut self, code: Code<'a>) {
         if code.atomic {
             return;
@@ -187,7 +249,6 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Emits `e` solely for its side effects in statement / comprehension position.
     pub(super) fn discard(&mut self, e: &Expr) {
         let a = self.a;
         match &e.kind {
@@ -198,18 +259,34 @@ impl<'a> Gen<'a> {
                 stop,
                 ..
             } => {
-                let s = self.expr(source);
-                let s = if stop.is_some() { self.spill(s) } else { s };
-                self.each(pat, s, self.is_list(source), body, stop.as_deref());
+                if self.is_list(source) {
+                    let s = self.expr_typed(source);
+                    let s = if stop.is_some() {
+                        self.spill_typed(s)
+                    } else {
+                        s
+                    };
+                    self.each_typed(pat, &s, None, true, body, stop.as_deref());
+                } else {
+                    let s = self.expr(source);
+                    let s = if stop.is_some() { self.spill(s) } else { s };
+                    let wrapped = Typed { code: s, ty: None };
+                    self.each_typed(pat, &wrapped, None, false, body, stop.as_deref());
+                }
             }
             ExprKind::Yield(value) => {
-                let v = self.expr(value);
-                match self.collector.expect("a yield is inside a `for`") {
-                    Collector::List(out) => {
+                match self.collector.clone().expect("a yield is inside a `for`") {
+                    Collector::Indexed(out, idx, elem_ty) => {
+                        let v = self.expr_into(value, elem_ty.as_ref());
+                        self.emit(docvec![a, out, "[", idx, "] = ", v.doc]);
+                    }
+                    Collector::List(out, elem_ty) => {
+                        let v = self.expr_into(value, elem_ty.as_ref());
                         let append = call(a, "append", [a.text(out), v.doc]);
                         self.emit(docvec![a, out, " = ", append]);
                     }
                     Collector::Yield(limit) => {
+                        let v = self.expr(value);
                         let go = call(a, "yield", [v.doc]);
                         self.emit(docvec![a, "if !", go, " ", single(a, "return")]);
                         if let Some((n, count)) = limit {
@@ -272,6 +349,22 @@ impl<'a> Gen<'a> {
                 self.discard_code(v);
             }
         }
+    }
+}
+
+fn list_range_doc<'a>(a: &'a flick_pretty::DocumentArena<'a>, s: &Typed<'a>) -> Document<'a> {
+    match &s.ty {
+        Some(GoType::List(_)) => s.code.doc,
+        _ => call(a, "flickrt.List", [s.code.doc]),
+    }
+}
+
+fn is_irrefutable_pat(pat: &Pat) -> bool {
+    match pat {
+        Pat::Wild | Pat::Lit(Lit::Unit) | Pat::Bind(_) => true,
+        Pat::Tuple(items) => items.iter().all(is_irrefutable_pat),
+        Pat::Record(fields) => fields.iter().all(|(_, p)| is_irrefutable_pat(p)),
+        _ => false,
     }
 }
 

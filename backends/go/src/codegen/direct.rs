@@ -74,7 +74,7 @@ pub(super) fn shapes(
                 ExprKind::Lambda { params, body } => {
                     shape::function(input, decls, info.context.len(), params, body).of_values()
                 }
-                _ => Shape::Var,
+                _ => Shape::Var(None),
             };
             (key, shape)
         })
@@ -105,7 +105,7 @@ impl<'a> Gen<'a> {
         let key = (module.clone(), self::name(name, method));
         let direct = match self.shapes.get(&key)? {
             Shape::Func { dicts, .. } => *dicts == args.len(),
-            Shape::Var => args.is_empty(),
+            Shape::Var(_) => args.is_empty(),
         };
         direct.then_some(key)
     }
@@ -170,7 +170,7 @@ impl<'a> Gen<'a> {
             match self.shapes.get(&(self.module.to_owned(), name.clone())) {
                 None => {}
                 // set as the dictionary is built
-                Some(Shape::Var) => {
+                Some(Shape::Var(_)) => {
                     let var = self.a.alloc_str(&names::var(self.module, &name));
                     decls.push((docvec![self.a, "var ", var, " flickrt.Value"], false));
                 }

@@ -436,7 +436,7 @@ impl<'a> Gen<'a> {
             }
             GoType::Ordering => docvec![a, "(", ul, " == ", ur, ")"],
             GoType::Opt(r) => {
-                r.visit_tuples(&mut |t| self.register_tuple(t));
+                r.visit_go_types(&mut |gt| self.register_go_type(gt));
                 r.eq_doc(a, ul, ur)
             }
             GoType::Record(s) => {
@@ -451,6 +451,7 @@ impl<'a> Gen<'a> {
                 self.register_tuple(t);
                 t.eq_doc(a, ul, ur)
             }
+            GoType::List(inner) => super::list_typed::list_eq_doc(self, ul, ur, inner).doc,
         };
         let eq_fn = closure(
             a,

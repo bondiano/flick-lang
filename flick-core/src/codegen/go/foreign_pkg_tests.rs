@@ -140,12 +140,9 @@ let main () =
     );
     assert!(go.contains("flickrt.BytesToGo"), "{go}");
     assert!(go.contains("flickrt.BytesFromGo"), "{go}");
-    assert!(go.contains("flickrt.ListToGo"), "{go}");
-    assert!(go.contains("flickrt.ListFromGo"), "{go}");
-    assert!(
-        go.contains("abi.SumAll(flickrt.ListToGo(a0, flickrt.AsInt)...)"),
-        "{go}"
-    );
+    assert!(go.contains("flickrt.ListMapGo"), "{go}");
+    assert!(go.contains("flickrt.ListCopyGo[int32]"), "{go}");
+    assert!(go.contains("abi.SumAll(flickrt.ListCopyGo(a0)...)"), "{go}");
 }
 
 #[test]

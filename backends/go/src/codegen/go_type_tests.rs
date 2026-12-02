@@ -126,7 +126,7 @@ fn opaque_alias_unfolding_handles_higher_kinded_recursive_and_cyclic_aliases() {
     let bad_opt = alias_decl("BadOpt", &[], opt_of(named_ir("App", "BadOpt", vec![])));
     let mut decls = TypeDecls::new();
     for decl in [&user_id, &maybe, &pair, &stream, &bad_opt] {
-        decls.insert(("App".into(), decl.name.clone()), own_decl(decl));
+        decls.insert(("App", decl.name.as_str()), own_decl(decl));
     }
 
     let uid = named_ir("App", "UserId", vec![]);
@@ -235,11 +235,22 @@ fn record_shape_canonical_order_and_substitution_invariance() {
     let lang = Known::of(&items);
     let user_id = alias_decl("UserId", &[], named_ir("Prelude", "Int", vec![]));
     let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "UserId".into()), own_decl(&user_id));
+    decls.insert(("App", "UserId"), own_decl(&user_id));
 
     let int_ty = TypeRef::new(named_ir("Prelude", "Int", vec![]));
     let float_ty = TypeRef::new(named_ir("Prelude", "Float", vec![]));
-    let list_poly = TypeRef::new(named_ir("Prelude", "List", vec![IrType::Var("a".into())]));
+    let list_poly = named_ir("Prelude", "List", vec![IrType::Var("a".into())]);
+    let fn_ty = IrType::Fun {
+        param: int_ty.clone(),
+        stage: flick_ir::Stage::Pure,
+        result: int_ty.clone(),
+    };
+    let list_fn = TypeRef::new(named_ir("Prelude", "List", vec![fn_ty]));
+    let list_int = TypeRef::new(named_ir(
+        "Prelude",
+        "List",
+        vec![named_ir("Prelude", "Int", vec![])],
+    ));
 
     let empty = IrType::Record {
         fields: vec![],
@@ -253,7 +264,8 @@ fn record_shape_canonical_order_and_substitution_invariance() {
         fields: vec![
             ("b".into(), int_ty.clone()),
             ("10".into(), float_ty),
-            ("2".into(), list_poly),
+            ("2".into(), list_fn),
+            ("xs".into(), list_int),
             ("a".into(), int_ty.clone()),
         ],
         tail: None,
@@ -266,6 +278,10 @@ fn record_shape_canonical_order_and_substitution_invariance() {
             ("10".into(), RecordSlot::Scalar(Native::Float)),
             ("a".into(), RecordSlot::Scalar(Native::Int)),
             ("b".into(), RecordSlot::Scalar(Native::Int)),
+            (
+                "xs".into(),
+                RecordSlot::List(Box::new(GoType::Scalar(Native::Int)))
+            ),
         ]
     );
     assert!(!shape.is_go_comparable());
@@ -291,6 +307,7 @@ fn record_shape_canonical_order_and_substitution_invariance() {
 
     for field_ty in [
         IrType::Var("a".into()),
+        list_poly,
         IrType::Forall {
             vars: vec!["a".into()],
             constraints: vec![],
@@ -413,9 +430,9 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
     };
 
     let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "Shape".into()), own_decl(&shape_decl));
-    decls.insert(("App".into(), "Chain".into()), own_decl(&chain_decl));
-    decls.insert(("App".into(), "Huge".into()), own_decl(&huge_decl));
+    decls.insert(("App", "Shape"), own_decl(&shape_decl));
+    decls.insert(("App", "Chain"), own_decl(&chain_decl));
+    decls.insert(("App", "Huge"), own_decl(&huge_decl));
 
     let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Shape", vec![])))
         .expect("Shape eligible");
@@ -457,7 +474,7 @@ fn concrete_result_and_record_substitution_invariance() {
     };
     let mut decls = TypeDecls::new();
     decls.insert(
-        ("Prelude".into(), "Result".into()),
+        ("Prelude", "Result"),
         TypeDeclInfo {
             decl: &result_decl,
             own: false,
@@ -511,7 +528,7 @@ fn adt_show_strips_flattened_submodule_prefix() {
         foreign_forms: vec![],
     };
     let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "Points$Pair".into()), own_decl(&pair_decl));
+    decls.insert(("App", "Points$Pair"), own_decl(&pair_decl));
     let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Points$Pair", vec![])))
         .expect("Points$Pair eligible");
     let mut shapes = BTreeMap::new();
@@ -552,8 +569,8 @@ fn bigint_scalar_opt_record_and_adt_layouts_emit_math_big_import() {
         foreign_forms: vec![],
     };
     let mut decls = TypeDecls::new();
-    decls.insert(("App".into(), "ByteSize".into()), own_decl(&byte_size));
-    decls.insert(("App".into(), "Box".into()), own_decl(&box_decl));
+    decls.insert(("App", "ByteSize"), own_decl(&byte_size));
+    decls.insert(("App", "Box"), own_decl(&box_decl));
 
     assert_eq!(
         GoType::of(&lang, &decls, Some(&big_ty)),

@@ -51,6 +51,8 @@ struct Package {
 /// fetched, and the libraries it depends on.
 #[derive(Debug)]
 pub struct Library {
+    /// Locked fetch origin, including its resolved revision and subdirectory.
+    pub origin: Option<String>,
     pub checksum: Option<String>,
     pub dependencies: Vec<String>,
     /// The target ecosystem packages it needs under `[target.<name>.dependencies]`.
@@ -403,11 +405,9 @@ impl Libraries<'_> {
             ));
             return None;
         }
-        let checksum = match &dependency.source {
+        let locked = match &dependency.source {
             Source::Path(_) => None,
-            source => (self.fetched.lock)
-                .find(&dependency.name, source)
-                .map(|locked| locked.checksum.clone()),
+            source => self.fetched.lock.find(&dependency.name, source),
         };
         let dependencies = (library.dependencies.iter())
             .filter(|d| !is_implicit_package(&d.name))
@@ -418,7 +418,8 @@ impl Libraries<'_> {
             installed: true,
             source_dir: Some(super::normalize(&at.join(&library.source_dir))),
             library: Some(Library {
-                checksum,
+                origin: locked.map(|entry| entry.source.clone()),
+                checksum: locked.map(|entry| entry.checksum.clone()),
                 dependencies,
                 target_dependencies: library.target_dependencies,
             }),

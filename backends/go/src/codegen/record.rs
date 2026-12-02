@@ -11,7 +11,7 @@ use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::call;
 use super::once::canonical_key_cmp;
-use super::tuple::{TupleShape, is_ordering_type};
+use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
 
 /// The Go storage slot of one field in a closed record shape.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -19,8 +19,10 @@ pub(super) enum RecordSlot {
     Value,
     Scalar(Native),
     Ordering,
+    Record(RecordShape),
     Adt(AdtShape),
     Tuple(TupleShape),
+    List(Box<GoType>),
 }
 
 impl RecordSlot {
@@ -29,8 +31,10 @@ impl RecordSlot {
             RecordSlot::Value => "flickrt.Value".to_owned(),
             RecordSlot::Scalar(n) => n.go().to_owned(),
             RecordSlot::Ordering => "int8".to_owned(),
+            RecordSlot::Record(r) => r.go_type(),
             RecordSlot::Adt(a) => a.go_type(),
             RecordSlot::Tuple(t) => t.go_type(),
+            RecordSlot::List(elem) => format!("[]{}", elem.go_type()),
         }
     }
 
@@ -39,8 +43,10 @@ impl RecordSlot {
             RecordSlot::Value => None,
             RecordSlot::Scalar(n) => Some(GoType::Scalar(*n)),
             RecordSlot::Ordering => Some(GoType::Ordering),
+            RecordSlot::Record(r) => Some(GoType::Record(r.clone())),
             RecordSlot::Adt(a) => Some(GoType::Adt(a.clone())),
             RecordSlot::Tuple(t) => Some(GoType::Tuple(t.clone())),
+            RecordSlot::List(elem) => Some(GoType::List(elem.clone())),
         }
     }
 
@@ -48,14 +54,19 @@ impl RecordSlot {
         match self {
             RecordSlot::Value => true,
             RecordSlot::Scalar(_) | RecordSlot::Ordering | RecordSlot::Adt(_) => false,
+            RecordSlot::Record(r) => r.contains_value(),
             RecordSlot::Tuple(t) => t.contains_value(),
+            RecordSlot::List(elem) => elem.contains_value(),
         }
     }
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            RecordSlot::Value | RecordSlot::Scalar(Native::String | Native::BigInt) => true,
+            RecordSlot::Value
+            | RecordSlot::Scalar(Native::String | Native::BigInt)
+            | RecordSlot::List(_) => true,
             RecordSlot::Scalar(_) | RecordSlot::Ordering => false,
+            RecordSlot::Record(r) => r.has_pointers(),
             RecordSlot::Adt(a) => a.has_pointers(),
             RecordSlot::Tuple(t) => t.has_pointers(),
         }
@@ -66,8 +77,10 @@ impl RecordSlot {
             RecordSlot::Value => (16, 8),
             RecordSlot::Scalar(n) => native_size_align(*n),
             RecordSlot::Ordering => (1, 1),
+            RecordSlot::Record(r) => r.size_align(),
             RecordSlot::Adt(a) => a.size_align(),
             RecordSlot::Tuple(t) => t.size_align(),
+            RecordSlot::List(_) => (24, 8),
         }
     }
 
@@ -76,7 +89,10 @@ impl RecordSlot {
             RecordSlot::Value => 0,
             RecordSlot::Scalar(n) => layout_rank(Some(*n)),
             RecordSlot::Ordering => 5,
-            RecordSlot::Adt(_) | RecordSlot::Tuple(_) => {
+            RecordSlot::Record(_)
+            | RecordSlot::Adt(_)
+            | RecordSlot::Tuple(_)
+            | RecordSlot::List(_) => {
                 if self.has_pointers() {
                     1
                 } else {
@@ -94,8 +110,10 @@ impl RecordSlot {
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
             RecordSlot::Value
-            | RecordSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
+            | RecordSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt)
+            | RecordSlot::List(_) => false,
             RecordSlot::Scalar(_) | RecordSlot::Ordering => true,
+            RecordSlot::Record(r) => r.is_go_comparable(),
             RecordSlot::Adt(a) => a.is_go_comparable(),
             RecordSlot::Tuple(t) => t.is_go_comparable(),
         }
@@ -146,44 +164,6 @@ impl RecordShape {
         Some(RecordShape { fields: out })
     }
 
-    pub(super) fn for_ctor_record(
-        lang: &Known,
-        decls: &TypeDecls,
-        ty: &IrType,
-    ) -> Option<RecordShape> {
-        let IrType::Record { fields, tail: None } = ty else {
-            return None;
-        };
-        if fields.is_empty() {
-            return None;
-        }
-        let mut out: Vec<(String, RecordSlot)> = fields
-            .iter()
-            .map(|(label, field_ty)| {
-                let slot = if let Ok(u) = unfold_head(decls, field_ty)
-                    && u.as_bare_con()
-                        .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
-                {
-                    RecordSlot::Ordering
-                } else if let Some(n) = Native::of_decls(lang, decls, Some(field_ty)) {
-                    RecordSlot::Scalar(n)
-                } else if let Some(adt) = AdtShape::of(lang, decls, Some(field_ty)) {
-                    RecordSlot::Adt(adt)
-                } else if let Some(tup) = TupleShape::of(lang, decls, Some(field_ty)) {
-                    RecordSlot::Tuple(tup)
-                } else {
-                    RecordSlot::Value
-                };
-                (label.clone(), slot)
-            })
-            .collect();
-        out.sort_by(|a, b| canonical_key_cmp(&a.0, &b.0));
-        if out.windows(2).any(|w| w[0].0 == w[1].0) {
-            return None;
-        }
-        Some(RecordShape { fields: out })
-    }
-
     pub(super) fn from_labels(labels: &[String]) -> RecordShape {
         let mut out: Vec<(String, RecordSlot)> = labels
             .iter()
@@ -213,13 +193,42 @@ impl RecordShape {
                 }
                 FieldSlot::Slot(RecordSlot::Value)
             }
-            IrType::Record { .. } | IrType::Fun { .. } => FieldSlot::Slot(RecordSlot::Value),
+            IrType::Record { fields, tail } => {
+                if tail.is_some() {
+                    return FieldSlot::Erased;
+                }
+                if let Some(rec) = RecordShape::of_depth(lang, decls, Some(&unfolded), depth) {
+                    return FieldSlot::Slot(RecordSlot::Record(rec));
+                }
+                if fields.iter().any(|(_, t)| {
+                    matches!(
+                        Self::field_slot(lang, decls, t, depth + 1),
+                        FieldSlot::Erased
+                    )
+                }) {
+                    return FieldSlot::Erased;
+                }
+                FieldSlot::Slot(RecordSlot::Value)
+            }
+            IrType::Fun { .. } => FieldSlot::Slot(RecordSlot::Value),
             IrType::Named { module, name, args } => {
                 if args.is_empty() && is_ordering_type(lang, module, name) {
                     return FieldSlot::Slot(RecordSlot::Ordering);
                 }
                 if let Some(native) = Native::of(lang, Some(&unfolded)) {
                     return FieldSlot::Slot(RecordSlot::Scalar(native));
+                }
+                if lang.is(Lang::List, module, name) {
+                    if args.len() != 1 {
+                        return FieldSlot::Erased;
+                    }
+                    if let Some(elem) = GoType::of_depth(lang, decls, Some(&args[0]), depth + 1) {
+                        return FieldSlot::Slot(RecordSlot::List(Box::new(elem)));
+                    }
+                    if could_be_go_type_under_subst(lang, decls, &args[0], depth + 1) {
+                        return FieldSlot::Erased;
+                    }
+                    return FieldSlot::Slot(RecordSlot::Value);
                 }
                 if lang.is(Lang::Errors, module, name)
                     || lang.is(Lang::ServiceImpl, module, name)
@@ -321,6 +330,16 @@ impl RecordShape {
                 RecordSlot::Tuple(t) => {
                     feed(&[5]);
                     feed(&t.shape_hash().to_le_bytes());
+                }
+                RecordSlot::Record(r) => {
+                    feed(&[6]);
+                    feed(&r.shape_hash().to_le_bytes());
+                }
+                RecordSlot::List(elem) => {
+                    feed(&[7]);
+                    let s = elem.go_type();
+                    feed(&(s.len() as u64).to_le_bytes());
+                    feed(s.as_bytes());
                 }
             }
         }

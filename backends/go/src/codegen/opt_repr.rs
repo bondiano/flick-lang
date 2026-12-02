@@ -9,7 +9,7 @@ use super::adt::align_up;
 use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{Code, call};
-use super::tuple::{TupleShape, is_ordering_type};
+use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
 
 /// Which `Option` constructor a [`Constructor`] is, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,9 @@ pub(super) enum OptPayload {
     Value,
     /// Concrete tuple carried by value as `Tup_...`.
     Tuple(Box<TupleShape>),
+    /// Concrete `List T` carried as a Go slice `[]T` (`Opt[[]T]` distinguishes
+    /// `None` from `Some []` without heap allocation).
+    List(Box<GoType>),
     /// Nested concrete `Option`, distinguishing every level including `Some None`.
     Nested(Box<OptRepr>),
 }
@@ -45,6 +48,7 @@ impl OptPayload {
             OptPayload::Ordering => "int8".to_owned(),
             OptPayload::Value => "flickrt.Value".to_owned(),
             OptPayload::Tuple(t) => t.go_type(),
+            OptPayload::List(elem) => format!("[]{}", elem.go_type()),
             OptPayload::Nested(inner) => inner.go_type(),
         }
     }
@@ -55,6 +59,7 @@ impl OptPayload {
             OptPayload::Int => (4, 4),
             OptPayload::Float | OptPayload::BigInt => (8, 8),
             OptPayload::String | OptPayload::Value => (16, 8),
+            OptPayload::List(_) => (24, 8),
             OptPayload::Tuple(t) => t.size_align(),
             OptPayload::Nested(inner) => inner.size_align(),
         }
@@ -78,7 +83,6 @@ pub(super) enum OptRepr {
 const NON_NIL_LANG: &[Lang] = &[
     Lang::Unit,
     Lang::Bytes,
-    Lang::List,
     Lang::Seq,
     Lang::Ref,
     Lang::Field,
@@ -157,6 +161,18 @@ impl OptRepr {
                     let inner = Self::for_payload(lang, decls, &args[0], depth + 1)?;
                     return Some(OptRepr::Flag(OptPayload::Nested(Box::new(inner))));
                 }
+                if lang.is(Lang::List, module, name) {
+                    if args.len() != 1 {
+                        return None;
+                    }
+                    if let Some(elem) = GoType::of_depth(lang, decls, Some(&args[0]), depth + 1) {
+                        return Some(OptRepr::Flag(OptPayload::List(Box::new(elem))));
+                    }
+                    if could_be_go_type_under_subst(lang, decls, &args[0], depth + 1) {
+                        return None;
+                    }
+                    return Some(OptRepr::RefSentinel);
+                }
                 if lang.is(Lang::Errors, module, name) || lang.is(Lang::ServiceImpl, module, name) {
                     return None;
                 }
@@ -189,7 +205,7 @@ impl OptRepr {
                 if NON_NIL_LANG.iter().any(|&l| lang.is(l, module, name)) {
                     return Some(OptRepr::RefSentinel);
                 }
-                if let Some(info) = decls.get(&(module.clone(), name.clone()))
+                if let Some(info) = decls.get(&(module.as_str(), name.as_str()))
                     && !info.decl.constructors.is_empty()
                     && info.decl.constructors.iter().all(|c| c.rep != Rep::Unboxed)
                 {
@@ -200,10 +216,11 @@ impl OptRepr {
         }
     }
 
-    pub(super) fn visit_tuples(&self, f: &mut impl FnMut(&TupleShape)) {
+    pub(super) fn visit_go_types(&self, f: &mut impl FnMut(&GoType)) {
         match self {
-            OptRepr::Flag(OptPayload::Tuple(t)) => f(t),
-            OptRepr::Flag(OptPayload::Nested(inner)) => inner.visit_tuples(f),
+            OptRepr::Flag(OptPayload::Tuple(t)) => f(&GoType::Tuple((**t).clone())),
+            OptRepr::Flag(OptPayload::List(elem)) => f(elem),
+            OptRepr::Flag(OptPayload::Nested(inner)) => inner.visit_go_types(f),
             OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => {}
         }
     }
@@ -227,7 +244,62 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::BigInt) => Some(GoType::Scalar(Native::BigInt)),
             OptRepr::Flag(OptPayload::Ordering) => Some(GoType::Ordering),
             OptRepr::Flag(OptPayload::Tuple(t)) => Some(GoType::Tuple((**t).clone())),
+            OptRepr::Flag(OptPayload::List(elem)) => Some(GoType::List(elem.clone())),
             OptRepr::Flag(OptPayload::Nested(inner)) => Some(GoType::Opt((**inner).clone())),
+        }
+    }
+
+    pub(super) fn is_go_comparable(&self) -> bool {
+        match self {
+            OptRepr::BoolSentinel
+            | OptRepr::Flag(OptPayload::Int | OptPayload::String | OptPayload::Ordering) => true,
+            OptRepr::RefSentinel
+            | OptRepr::Flag(
+                OptPayload::Float | OptPayload::BigInt | OptPayload::Value | OptPayload::List(_),
+            ) => false,
+            OptRepr::Flag(OptPayload::Tuple(t)) => t.is_go_comparable(),
+            OptRepr::Flag(OptPayload::Nested(inner)) => inner.is_go_comparable(),
+        }
+    }
+
+    pub(super) fn contains_value(&self) -> bool {
+        match self {
+            OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => true,
+            OptRepr::BoolSentinel
+            | OptRepr::Flag(
+                OptPayload::Int
+                | OptPayload::Float
+                | OptPayload::String
+                | OptPayload::BigInt
+                | OptPayload::Ordering,
+            ) => false,
+            OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
+            OptRepr::Flag(OptPayload::List(elem)) => elem.contains_value(),
+            OptRepr::Flag(OptPayload::Nested(inner)) => inner.contains_value(),
+        }
+    }
+
+    pub(super) fn has_pointers(&self) -> bool {
+        match self {
+            OptRepr::RefSentinel
+            | OptRepr::Flag(
+                OptPayload::String | OptPayload::BigInt | OptPayload::Value | OptPayload::List(_),
+            ) => true,
+            OptRepr::BoolSentinel
+            | OptRepr::Flag(OptPayload::Int | OptPayload::Float | OptPayload::Ordering) => false,
+            OptRepr::Flag(OptPayload::Tuple(t)) => t.has_pointers(),
+            OptRepr::Flag(OptPayload::Nested(inner)) => inner.has_pointers(),
+        }
+    }
+
+    pub(super) fn size_align(&self) -> (usize, usize) {
+        match self {
+            OptRepr::BoolSentinel => (1, 1),
+            OptRepr::RefSentinel => (16, 8),
+            OptRepr::Flag(p) => {
+                let (sz, al) = p.size_align();
+                (align_up(sz + 1, al), al)
+            }
         }
     }
 
@@ -287,192 +359,6 @@ impl OptRepr {
         match self {
             OptRepr::BoolSentinel | OptRepr::RefSentinel => docvec![a, subj, ".Unwrap()"],
             OptRepr::Flag(_) => docvec![a, subj, ".Val"],
-        }
-    }
-
-    pub(super) fn box_doc<'a>(&self, a: &'a DocumentArena<'a>, v: Document<'a>) -> Document<'a> {
-        match self {
-            OptRepr::BoolSentinel => call(a, "flickrt.BoxOptBool", [v]),
-            OptRepr::RefSentinel => call(a, "flickrt.BoxOptRef", [v]),
-            OptRepr::Flag(OptPayload::Int) => call(a, "flickrt.BoxOptInt", [v]),
-            OptRepr::Flag(OptPayload::Float) => call(a, "flickrt.BoxOptFloat", [v]),
-            OptRepr::Flag(OptPayload::String) => call(a, "flickrt.BoxOptString", [v]),
-            OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.BoxOptBigInt", [v]),
-            OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.BoxOptOrdering", [v]),
-            OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.BoxOptValue", [v]),
-            OptRepr::Flag(OptPayload::Tuple(t)) => {
-                call(a, "flickrt.BoxOpt", [v, a.text(a.alloc_str(&t.box_fn()))])
-            }
-            OptRepr::Flag(OptPayload::Nested(inner)) => {
-                call(a, "flickrt.BoxOpt", [v, inner.box_fn_doc(a)])
-            }
-        }
-    }
-
-    fn box_fn_doc<'a>(&self, a: &'a DocumentArena<'a>) -> Document<'a> {
-        match self {
-            OptRepr::BoolSentinel => a.text("flickrt.BoxOptBool"),
-            OptRepr::RefSentinel => a.text("flickrt.BoxOptRef"),
-            OptRepr::Flag(OptPayload::Int) => a.text("flickrt.BoxOptInt"),
-            OptRepr::Flag(OptPayload::Float) => a.text("flickrt.BoxOptFloat"),
-            OptRepr::Flag(OptPayload::String) => a.text("flickrt.BoxOptString"),
-            OptRepr::Flag(OptPayload::BigInt) => a.text("flickrt.BoxOptBigInt"),
-            OptRepr::Flag(OptPayload::Ordering) => a.text("flickrt.BoxOptOrdering"),
-            OptRepr::Flag(OptPayload::Value) => a.text("flickrt.BoxOptValue"),
-            OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::Nested(_)) => {
-                let ty = a.alloc_str(&self.go_type());
-                docvec![
-                    a,
-                    "func(v ",
-                    ty,
-                    ") flickrt.Value { return ",
-                    self.box_doc(a, a.text("v")),
-                    " }"
-                ]
-            }
-        }
-    }
-
-    pub(super) fn unbox_doc<'a>(&self, a: &'a DocumentArena<'a>, v: Document<'a>) -> Document<'a> {
-        match self {
-            OptRepr::BoolSentinel => call(a, "flickrt.AsOptBool", [v]),
-            OptRepr::RefSentinel => call(a, "flickrt.AsOptRef", [v]),
-            OptRepr::Flag(OptPayload::Int) => call(a, "flickrt.AsOptInt", [v]),
-            OptRepr::Flag(OptPayload::Float) => call(a, "flickrt.AsOptFloat", [v]),
-            OptRepr::Flag(OptPayload::String) => call(a, "flickrt.AsOptString", [v]),
-            OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.AsOptBigInt", [v]),
-            OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.AsOptOrdering", [v]),
-            OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.AsOptValue", [v]),
-            OptRepr::Flag(OptPayload::Tuple(t)) => call(
-                a,
-                "flickrt.UnboxOpt",
-                [v, a.text(a.alloc_str(&t.unbox_fn()))],
-            ),
-            OptRepr::Flag(OptPayload::Nested(inner)) => {
-                call(a, "flickrt.UnboxOpt", [v, inner.unbox_fn_doc(a)])
-            }
-        }
-    }
-
-    fn unbox_fn_doc<'a>(&self, a: &'a DocumentArena<'a>) -> Document<'a> {
-        match self {
-            OptRepr::BoolSentinel => a.text("flickrt.AsOptBool"),
-            OptRepr::RefSentinel => a.text("flickrt.AsOptRef"),
-            OptRepr::Flag(OptPayload::Int) => a.text("flickrt.AsOptInt"),
-            OptRepr::Flag(OptPayload::Float) => a.text("flickrt.AsOptFloat"),
-            OptRepr::Flag(OptPayload::String) => a.text("flickrt.AsOptString"),
-            OptRepr::Flag(OptPayload::BigInt) => a.text("flickrt.AsOptBigInt"),
-            OptRepr::Flag(OptPayload::Ordering) => a.text("flickrt.AsOptOrdering"),
-            OptRepr::Flag(OptPayload::Value) => a.text("flickrt.AsOptValue"),
-            OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::Nested(_)) => {
-                let ty = a.alloc_str(&self.go_type());
-                docvec![
-                    a,
-                    "func(v flickrt.Value) ",
-                    ty,
-                    " { return ",
-                    self.unbox_doc(a, a.text("v")),
-                    " }"
-                ]
-            }
-        }
-    }
-
-    pub(super) fn is_go_comparable(&self) -> bool {
-        match self {
-            OptRepr::BoolSentinel
-            | OptRepr::Flag(OptPayload::Int | OptPayload::String | OptPayload::Ordering) => true,
-            OptRepr::RefSentinel
-            | OptRepr::Flag(OptPayload::Float | OptPayload::BigInt | OptPayload::Value) => false,
-            OptRepr::Flag(OptPayload::Tuple(t)) => t.is_go_comparable(),
-            OptRepr::Flag(OptPayload::Nested(inner)) => inner.is_go_comparable(),
-        }
-    }
-
-    pub(super) fn eq_doc<'a>(
-        &self,
-        a: &'a DocumentArena<'a>,
-        lhs: Document<'a>,
-        rhs: Document<'a>,
-    ) -> Document<'a> {
-        if self.is_go_comparable() {
-            return docvec![a, "(", lhs, " == ", rhs, ")"];
-        }
-        match self {
-            OptRepr::RefSentinel => call(a, "flickrt.EqOptRef", [lhs, rhs]),
-            OptRepr::Flag(OptPayload::Float) => call(a, "flickrt.EqOptFloat", [lhs, rhs]),
-            OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.EqOptBigInt", [lhs, rhs]),
-            OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.EqOptValue", [lhs, rhs]),
-            OptRepr::Flag(OptPayload::Tuple(t)) => call(
-                a,
-                "flickrt.EqOpt",
-                [lhs, rhs, a.text(a.alloc_str(&t.eq_fn()))],
-            ),
-            OptRepr::Flag(OptPayload::Nested(inner)) => {
-                call(a, "flickrt.EqOpt", [lhs, rhs, inner.eq_fn_doc(a)])
-            }
-            OptRepr::BoolSentinel
-            | OptRepr::Flag(OptPayload::Int | OptPayload::String | OptPayload::Ordering) => {
-                unreachable!("handled by is_go_comparable")
-            }
-        }
-    }
-
-    fn eq_fn_doc<'a>(&self, a: &'a DocumentArena<'a>) -> Document<'a> {
-        match self {
-            OptRepr::RefSentinel => a.text("flickrt.EqOptRef"),
-            OptRepr::Flag(OptPayload::Float) => a.text("flickrt.EqOptFloat"),
-            OptRepr::Flag(OptPayload::BigInt) => a.text("flickrt.EqOptBigInt"),
-            OptRepr::Flag(OptPayload::Value) => a.text("flickrt.EqOptValue"),
-            _ => {
-                let ty = a.alloc_str(&self.go_type());
-                docvec![
-                    a,
-                    "func(a, b ",
-                    ty,
-                    ") bool { return ",
-                    self.eq_doc(a, a.text("a"), a.text("b")),
-                    " }"
-                ]
-            }
-        }
-    }
-
-    pub(super) fn contains_value(&self) -> bool {
-        match self {
-            OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => true,
-            OptRepr::BoolSentinel
-            | OptRepr::Flag(
-                OptPayload::Int
-                | OptPayload::Float
-                | OptPayload::String
-                | OptPayload::BigInt
-                | OptPayload::Ordering,
-            ) => false,
-            OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
-            OptRepr::Flag(OptPayload::Nested(inner)) => inner.contains_value(),
-        }
-    }
-
-    pub(super) fn has_pointers(&self) -> bool {
-        match self {
-            OptRepr::RefSentinel
-            | OptRepr::Flag(OptPayload::String | OptPayload::BigInt | OptPayload::Value) => true,
-            OptRepr::BoolSentinel
-            | OptRepr::Flag(OptPayload::Int | OptPayload::Float | OptPayload::Ordering) => false,
-            OptRepr::Flag(OptPayload::Tuple(t)) => t.has_pointers(),
-            OptRepr::Flag(OptPayload::Nested(inner)) => inner.has_pointers(),
-        }
-    }
-
-    pub(super) fn size_align(&self) -> (usize, usize) {
-        match self {
-            OptRepr::BoolSentinel => (1, 1),
-            OptRepr::RefSentinel => (16, 8),
-            OptRepr::Flag(p) => {
-                let (sz, al) = p.size_align();
-                (align_up(sz + 1, al), al)
-            }
         }
     }
 }

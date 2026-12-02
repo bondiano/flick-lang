@@ -53,8 +53,11 @@ pub struct Gate {
 pub enum Asked {
     File(String),
     Env(String),
-    /// The snapshot of a request, by its key.
-    Fetch(String),
+    /// The request's snapshot and the authority covered by its network grant.
+    Fetch {
+        key: String,
+        authority: String,
+    },
     /// The base type of an enum, as the block's module names it.
     LiteralOf(String),
     /// What the plugin published of a name, as the block's module names it.
@@ -204,6 +207,17 @@ pub struct Grants {
     pub disable: Vec<String>,
     /// Where `[plugins.<package>]` is.
     pub span: Option<Span>,
+}
+
+#[cfg(feature = "native-project")]
+impl Grants {
+    fn allows_file(&self, path: &str) -> bool {
+        inside(path) && self.fs_read.iter().any(|g| Path::new(path).starts_with(g))
+    }
+
+    fn allows_env(&self, name: &str) -> bool {
+        self.env.iter().any(|g| g == name)
+    }
 }
 
 #[cfg(test)]
