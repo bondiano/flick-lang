@@ -15,7 +15,7 @@ import Actions exposing (
 import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import Icons
-import State exposing (Model, Profile(..), RunMode(..), errors, has_tests, tr)
+import State exposing (Model, Profile(..), RunMode(..), Tab(..), errors, has_tests, tr)
 
 choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
 let choice label active disabled act =
@@ -193,7 +193,7 @@ let run_button model m =
           (if m.running then tr m.locale "Stop" "Остановить" else tr m.locale "Run" "Запустить"),
       ])
 
-/// What Run starts: `main`, the module's suites, or only their names, with a filter of the cases.
+/// What Run starts: `main` or the module's test suites, with an optional name filter.
 modes_view : Atom.Writable Model -> Model -> Ui
 let modes_view model m = ui {
   Ui.with_host
@@ -213,13 +213,7 @@ let modes_view model m = ui {
           (m.run_mode == Tests)
           m.running
           (fun () -> set_run_mode model Tests))
-        (choice_icon
-          Icons.list_icon
-          (tr m.locale "List tests" "Список тестов")
-          (m.run_mode == ListTests)
-          m.running
-          (fun () -> set_run_mode model ListTests))
-      if m.run_mode != Main then
+      if m.run_mode == Tests && m.tab != TestList then
         attributes [("aria-label", tr m.locale "Test filter" "Фильтр тестов")]
           input {
             value = m.test_filter
@@ -237,7 +231,7 @@ let more_menu_view model m include_repl_and_share =
   ui {
     div { class_name = "fp-more" }
       attributes
-        [("popoverTarget", more_menu_id), ("title", label)]
+        [("popoverTarget", more_menu_id)]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fp-icon-btn fp-more-trigger"

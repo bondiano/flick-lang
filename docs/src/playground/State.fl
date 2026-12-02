@@ -12,6 +12,7 @@ module State exposing (
   Model,
   empty_generated,
   emit_key,
+  list_key,
   wants_code,
   empty_execution,
   first_source,
@@ -20,6 +21,7 @@ module State exposing (
   generated,
   errors,
   status,
+  source_has_tests,
   has_tests,
   is_stale,
   initial_model,
@@ -34,12 +36,12 @@ type Locale = En | Ru
 type Profile = Debug | Release
   deriving Eq
 
-type RunMode = Main | Tests | ListTests
+type RunMode = Main | Tests
   deriving Eq
 
-/// What the result panel shows: the program's output, the diagnostics, or
-/// what the compiler writes, as JavaScript and as TypeScript declarations.
-type Tab = Output | Problems | Js | Dts
+/// What the result panel shows: the program's output, the read-only test list,
+/// the diagnostics, or what the compiler writes, as JavaScript and `.d.ts`.
+type Tab = Output | TestList | Problems | Js | Dts
   deriving Eq
 
 type alias Configuration = {
@@ -114,6 +116,14 @@ type alias Model = {
   initial_run_mode : RunMode
   run_mode : RunMode
   test_filter : String
+  /// Read-only dry-run test discovery state for the Test list tab (independent of `execution`).
+  listed_loading : Bool
+  listed_status : String
+  listed_names : List String
+  listed_error : String
+  listed_key : String
+  selected_test : String
+  selected_test_tokens : List SyntaxToken
   loading : Bool
   checking : Bool
   highlighting : Bool
@@ -172,6 +182,10 @@ let empty_generated = { code = ""; dts = ""; diagnostics = [] }
 emit_key : Model -> String
 let emit_key m = profile_name m.profile ++ "\n" ++ m.source
 
+/// What a dry-run test listing is filed under.
+list_key : Model -> String
+let list_key m = m.test_filter ++ "\n" ++ m.source
+
 /// Whether the tab shown needs what the compiler writes, not only its check.
 wants_code : Model -> Bool
 let wants_code m = m.tab == Js || m.tab == Dts
@@ -210,13 +224,9 @@ let source_has_tests src =
     || String.starts_with "test \"" src
     || String.starts_with "test." src
 
-/// Whether the Run mode selector (Main / Tests / List tests) belongs on this toolbar.
+/// Whether the Run mode selector (`Main` / `Tests`) and `Test list` tab belong here.
 has_tests : Model -> Bool
-let has_tests m =
-  List.length m.examples > 1
-    || m.initial_run_mode != Main
-    || m.run_mode != Main
-    || source_has_tests m.source
+let has_tests m = m.initial_run_mode != Main || m.run_mode != Main || source_has_tests m.source
 
 /// Whether the last execution no longer matches the current source, profile, mode, or filter.
 is_stale : Model -> Bool
@@ -248,6 +258,7 @@ let status m =
 requested_tab : String -> Tab
 let requested_tab name =
   match name with
+  | "tests" -> TestList
   | "js" -> Js
   | "dts" -> Dts
   | "problems" -> Problems
@@ -302,6 +313,13 @@ let initial_model config =
     initial_run_mode = start_mode
     run_mode = start_mode
     test_filter = ""
+    listed_loading = false
+    listed_status = ""
+    listed_names = []
+    listed_error = ""
+    listed_key = ""
+    selected_test = ""
+    selected_test_tokens = []
     loading = true
     checking = false
     highlighting = false

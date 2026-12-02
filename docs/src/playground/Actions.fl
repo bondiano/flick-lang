@@ -21,6 +21,10 @@ module Actions exposing (
   discard_draft,
   set_run_mode,
   set_test_filter,
+  list_tests,
+  select_test,
+  run_all_tests,
+  run_single_test,
   check_lesson,
   choose_answer,
   reveal_lesson_hint,
@@ -45,11 +49,14 @@ import State exposing (
   errors,
   first_source,
   is_stale,
+  list_key,
   profile_name,
   requested_tab,
+  source_has_tests,
   tr,
   wants_code,
 )
+import TestExtract
 
 load_highlighting : Unit ->{Async; JsError} Unit
 foreign load_highlighting from "./highlight.ts" "loadHighlighting"
@@ -207,12 +214,31 @@ let adopt_source model =
     let source = source_value ()
     if source != m.source then update model ({ ..._; source = source })
 
+paint_selected_test : Atom.Writable Model ->{Atom.Write} Unit
+let paint_selected_test model =
+  let m = Atom.current model
+  if m.selected_test == "" then
+    update model ({ ..._; selected_test_tokens = [] })
+  else if m.highlighting then
+    let code = TestExtract.snippet m.source m.selected_test
+    if code == "" then
+      update model ({ ..._; selected_test_tokens = [] })
+    else
+      try
+        let tokens = highlight code "flick"
+        update model ({ ..._; selected_test_tokens = tokens })
+      with
+      | JsError _ -> update model ({ ..._; selected_test_tokens = [] })
+  else
+    update model ({ ..._; selected_test_tokens = [] })
+
 prepare_highlighting : Atom.Writable Model ->{Async, Atom.Write} Unit
 let prepare_highlighting model =
   try
     load_highlighting ()
     update model ({ ..._; highlighting = true; syntax_error = "" })
     paint_generated model
+    paint_selected_test model
   with
   | JsError failure -> syntax_failure model failure.message
 
@@ -263,6 +289,8 @@ let refresh model =
         let current = Atom.current model
         if wants_code current && not failing && current.emitted_key != emit_key current then
           emit model
+        if current.tab == TestList && not failing && current.listed_key != list_key current then
+          notify "fp-list-tests"
         autorun model
 
 /// Runs a lesson once typing pauses: an edit starts a new check under `latest`,
@@ -279,7 +307,7 @@ rerun : Atom.Writable Model ->{Atom.Write} Unit
 let rerun model =
   let m = Atom.current model
   let fresh = is_stale m
-  let idle = not m.running && not m.checking && not (wants_code m)
+  let idle = not m.running && not m.checking && not (wants_code m) && m.tab != TestList
   if m.autorun && fresh && idle && errors m == 0 then notify "fp-run"
 
 set_run_mode : Atom.Writable Model -> RunMode ->{Atom.Write} Unit
@@ -298,7 +326,90 @@ let set_run_mode model mode =
 set_test_filter : Atom.Writable Model -> String ->{Atom.Write} Unit
 let set_test_filter model filter =
   update model ({ ..._; test_filter = filter })
-  if (Atom.current model).autorun then notify "fp-compile"
+  let cur = Atom.current model
+  if cur.tab == TestList then notify "fp-list-tests" else if cur.autorun then notify "fp-compile"
+
+parse_listed_names : List State.Line -> List String
+let parse_listed_names lines =
+  let raw = String.join "" (List.map .text (List.filter (_.stream == "stdout") lines))
+  let parts = String.split "\n" raw
+  let strip_cr s = if String.ends_with "\r" s then String.slice 0 (String.length s - 1) s else s
+  List.filter (fun s -> String.trim s != "") (List.map strip_cr parts)
+
+apply_listed_error : Atom.Writable Model -> String -> String -> String ->{Atom.Write} Unit
+let apply_listed_error model key status_kind detail =
+  update model (fun st -> {
+    ...st
+    listed_loading = false
+    listed_status = status_kind
+    listed_names = []
+    listed_error = detail
+    listed_key = key
+    selected_test = if status_kind == "no-tests" then "" else st.selected_test
+    selected_test_tokens = if status_kind == "no-tests" then [] else st.selected_test_tokens
+  })
+
+apply_listed_execution : Atom.Writable Model -> String -> Execution ->{Atom.Write} Unit
+let apply_listed_execution model key exec =
+  if exec.status == "no-tests" then
+    apply_listed_error model key "no-tests" ""
+  else if exec.status == "invalid" then
+    apply_listed_error model key "invalid" ""
+  else if exec.status == "exit" then
+    let names = parse_listed_names exec.lines
+    let prev = (Atom.current model).selected_test
+    let keep = if prev != "" && List.contains prev names then prev else ""
+    update model (fun st -> {
+      ...st
+      listed_loading = false
+      listed_status = "ok"
+      listed_names = names
+      listed_error = ""
+      listed_key = key
+      selected_test = keep
+    })
+    paint_selected_test model
+  else
+    apply_listed_error model key "failure" exec.detail
+
+/// Dry-run test discovery for the read-only Test list tab.
+/// Runs neither test bodies nor hooks, and never touches `execution` or `lesson_done`.
+list_tests : Atom.Writable Model ->{Async, Atom.Write} Unit
+let list_tests model =
+  let m = Atom.current model
+  if m.version == "" || m.loading || m.checking || m.compile_error != "" || errors m > 0 then
+    ()
+  else
+    let key = list_key m
+    update model ({ ..._; listed_loading = true; listed_error = "" })
+    let result =
+      try
+        let prepared = prepare_tests m.source (profile_name m.profile) m.test_filter true
+        Ok (timeout 10000 (task { run_prepared prepared }))
+      with
+      | TimeoutError -> Err "Timed out while discovering tests."
+      | JsError failure -> Err failure.message
+    if list_key (Atom.current model) == key then
+      match result with
+      | Err msg -> apply_listed_error model key "failure" msg
+      | Ok exec -> apply_listed_execution model key exec
+
+select_test : Atom.Writable Model -> String ->{Atom.Write} Unit
+let select_test model full_name =
+  let cur = Atom.current model
+  let next = if cur.selected_test == full_name then "" else full_name
+  update model ({ ..._; selected_test = next; selected_test_tokens = [] })
+  if next != "" then paint_selected_test model
+
+run_all_tests : Atom.Writable Model ->{Atom.Write} Unit
+let run_all_tests model =
+  update model ({ ..._; run_mode = Tests; tab = Output })
+  notify "fp-run"
+
+run_single_test : Atom.Writable Model -> String ->{Atom.Write} Unit
+let run_single_test model full_name =
+  update model ({ ..._; run_mode = Tests; test_filter = full_name; tab = Output })
+  notify "fp-run"
 
 /// Emits the current source for the current profile.
 emit : Atom.Writable Model ->{Async, Atom.Write} Unit
@@ -524,12 +635,25 @@ let reset_lesson model =
 choose : Atom.Writable Model -> Example ->{Atom.Write} Unit
 let choose model example =
   close_preview ()
-  update model (fun m -> {
-    ...m
-    revision = m.revision + 1
-    execution = empty_execution
-    tab = Output
-  })
+  update model (fun m ->
+    let next_mode =
+      if m.initial_run_mode != Main || source_has_tests example.source then m.run_mode else Main
+    {
+      ...m
+      revision = m.revision + 1
+      execution = empty_execution
+      run_mode = next_mode
+      test_filter = ""
+      listed_loading = false
+      listed_status = ""
+      listed_names = []
+      listed_error = ""
+      listed_key = ""
+      selected_test = ""
+      selected_test_tokens = []
+      tab = Output
+    }
+  )
   replace model example.source
 
 /// Shows what the code of the diagnostic `key` means, or hides it when it is shown.
@@ -591,7 +715,7 @@ let run_program model =
           if m.run_mode == Main then
             prepare_run m.source (profile_name m.profile)
           else
-            prepare_tests m.source (profile_name m.profile) m.test_filter (m.run_mode == ListTests)
+            prepare_tests m.source (profile_name m.profile) m.test_filter false
         timeout 10000 (task { run_prepared prepared })
       with
       | TimeoutError -> { ...empty_execution; status = "timeout" }
