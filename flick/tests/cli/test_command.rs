@@ -334,11 +334,11 @@ let tests =
           let order = Ref.make []
           let _ = Fiber.spawn s (fun _ -> ()) (task {
             Effect.sleep two_hours
-            Ref.update order (fun xs -> xs ++ ["two"])
+            Ref.update order (++ ["two"])
           })
           let _ = Fiber.spawn s (fun _ -> ()) (task {
             Effect.sleep hour
-            Ref.update order (fun xs -> xs ++ ["one"])
+            Ref.update order (++ ["one"])
           })
           Test.adjust hour
           Test.check (Test.equal ["one"] (Ref.get order))

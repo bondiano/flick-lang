@@ -19,12 +19,12 @@ answer : String -> String
 let answer seed =
   let initial = { text = seed }
   let folded =
-    List.fold_left (fun acc item -> { ...acc; text = acc.text ++ item }) initial ["a", "b", "c"]
+    List.fold_left ({ ..._1; text = _1.text ++ _2 }) initial ["a", "b", "c"]
   let empty = List.fold_left (fun _ _ -> spin ()) "empty" []
   let escaped =
     List.fold_left
       (fun previous item -> fun suffix -> previous (item ++ suffix))
-      (fun suffix -> seed ++ suffix)
+      (seed ++)
       ["a", "b"]
   initial.text ++ "|" ++ folded.text ++ "|" ++ empty ++ "|" ++ escaped "!"
 
@@ -35,7 +35,7 @@ let cold seed =
   seed
 
 generic : String -> String
-let generic seed = fold (fun acc item -> acc ++ item) seed ["a", "b"]
+let generic seed = fold (++) seed ["a", "b"]
 
 fault : String -> Int
 let fault seed =

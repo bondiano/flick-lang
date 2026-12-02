@@ -164,7 +164,7 @@ main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   let checked = scope {
     let (passed, refused) =
-      Stream.partition_effect (fun n -> if n > 2 then Ok n else Err n) (Stream.range 1 4)
+      Stream.partition_effect (if _1 > 2 then Ok _1 else Err _1) (Stream.range 1 4)
     (Stream.run_collect passed, Stream.run_collect refused)
   }
   Platform.stdout_line ("partition_effect: " ++ show checked)

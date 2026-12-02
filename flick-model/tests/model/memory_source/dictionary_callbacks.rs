@@ -224,7 +224,7 @@ type Flag =
 type Ordinary = Ordinary { allow : Int }
 
 equal_flag : Flag -> Flag -> Bool
-let equal_flag left right = left == right
+let equal_flag = (==)
 
 answer : Unit -> String
 let answer () =
