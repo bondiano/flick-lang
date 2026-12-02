@@ -298,6 +298,7 @@ impl Machine<'_, '_> {
             }
         }
         self.detach_root_cells_and_lazies(&mut roots, &mut owner_err);
+        self.host_services.take_http_handlers(&mut roots);
         let released = self.heap.drop_values(roots);
         let _ = self.heap.take_dropped_continuations(self.execution);
         owner_err.map_or(released, Err)

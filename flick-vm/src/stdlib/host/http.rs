@@ -1,6 +1,7 @@
 //! Native Rust nonblocking HTTP/1.1 TCP server host operations for `flick-vm`.
 
 use std::io::{self, ErrorKind, Read as _, Write as _};
+use std::mem;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::thread;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use flick_core::ir::Lit;
 use flick_core::ir::memory::HostServiceIntrinsic;
 
 use crate::stdlib::hooks::VmHooks;
-use crate::tier0::{Error, Heap, Value};
+use crate::tier0::{ClosureParts, Error, Heap, Value};
 
 use super::error_map::{
     bytes_from_int_list, decode_utf8_bom, expect_float, expect_int, int_list_from_bytes,
@@ -27,6 +28,9 @@ const BAD_REQUEST_WIRE: &[u8] =
 pub(crate) struct HttpServerEntry {
     listener: TcpListener,
     conns: Vec<i64>,
+    /// Held here rather than by the accept loop, so a hot swap of the
+    /// handler's binding reaches the next request.
+    handler: Value,
 }
 
 #[derive(Debug)]
@@ -60,10 +64,11 @@ pub(super) fn run(
         ));
     }
     match op {
-        H::HttpBind => http_bind(heap, &args[0], &args[1], hooks),
-        H::HttpClose => http_close(&args[0], hooks),
+        H::HttpBind => http_bind(heap, &args[0], &args[1], &args[2], hooks),
+        H::HttpClose => http_close(heap, &args[0], hooks),
         H::HttpAccept => http_accept(heap, &args[0], hooks),
         H::HttpRespond => http_respond(heap, &args[0], &args[1], hooks),
+        H::HttpHandler => http_handler(heap, &args[0], hooks),
         _ => Err(Error::UnsupportedPrimitive(
             "unexpected http host service op".into(),
         )),
@@ -74,6 +79,7 @@ fn http_bind(
     heap: &mut Heap,
     host_val: &Value,
     port_val: &Value,
+    handler: &Value,
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
     let host = heap.string_lossy(host_val)?;
@@ -115,6 +121,7 @@ fn http_bind(
         HttpServerEntry {
             listener,
             conns: Vec::new(),
+            handler: heap.dup(handler)?,
         },
     );
 
@@ -132,7 +139,11 @@ fn serve_err(heap: &mut Heap, msg: &str) -> Result<Value, Error> {
     heap.construct("Prelude.Result.Err", vec![err_v])
 }
 
-fn http_close(server_val: &Value, hooks: &mut dyn VmHooks) -> Result<Value, Error> {
+fn http_close(
+    heap: &mut Heap,
+    server_val: &Value,
+    hooks: &mut dyn VmHooks,
+) -> Result<Value, Error> {
     let Value::Int64(server_id) = server_val else {
         return Err(Error::UnsupportedPrimitive(
             "expected Int64 server handle".into(),
@@ -146,8 +157,55 @@ fn http_close(server_val: &Value, hooks: &mut dyn VmHooks) -> Result<Value, Erro
                 conn.shutdown();
             }
         }
+        heap.drop_value(entry.handler)?;
     }
     Ok(Value::Unit)
+}
+
+fn http_handler(
+    heap: &mut Heap,
+    server_val: &Value,
+    hooks: &mut dyn VmHooks,
+) -> Result<Value, Error> {
+    let Value::Int64(server_id) = server_val else {
+        return Err(Error::UnsupportedPrimitive(
+            "expected Int64 server handle".into(),
+        ));
+    };
+    let entry = hooks
+        .host_services()
+        .and_then(|services| services.http_servers.get(server_id))
+        .ok_or_else(|| Error::UnsupportedPrimitive("unknown HTTP server handle".into()))?;
+    heap.dup(&entry.handler)
+}
+
+impl super::HostServices {
+    /// Hands each server whose handler is the old function of one of
+    /// `relinks` its new value, so the next request runs the new code.
+    pub(crate) fn relink_http_handlers(
+        &mut self,
+        heap: &mut Heap,
+        relinks: &[(ClosureParts, Value)],
+    ) -> Result<(), Error> {
+        for server in self.http_servers.values_mut() {
+            let Some(held) = heap.closure_parts(&server.handler) else {
+                continue;
+            };
+            if let Some((_, new)) = relinks.iter().find(|(old, _)| *old == held) {
+                let old = mem::replace(&mut server.handler, heap.dup(new)?);
+                heap.drop_value(old)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves the handlers of servers still open into `roots`, for a cleanup
+    /// that releases them with the other roots.
+    pub(crate) fn take_http_handlers(&mut self, roots: &mut Vec<Value>) {
+        for server in self.http_servers.values_mut() {
+            roots.push(mem::replace(&mut server.handler, Value::Unit));
+        }
+    }
 }
 
 fn drain_new_tcp_conns(services: &mut HostServices, server_id: i64) {
@@ -410,4 +468,62 @@ fn write_all_nonblocking(stream: &mut TcpStream, mut data: &[u8]) -> io::Result<
         }
     }
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::super::HostServices;
+    use super::HttpServerEntry;
+    use crate::tier0::{Data, Heap, Value};
+
+    fn function(heap: &mut Heap, code: u32) -> Value {
+        heap.allocate(Data::Closure {
+            execution: 0,
+            code,
+            captures: Vec::new(),
+        })
+    }
+
+    fn server(handler: Value) -> HttpServerEntry {
+        HttpServerEntry {
+            listener: TcpListener::bind("127.0.0.1:0").expect("bind a local port"),
+            conns: Vec::new(),
+            handler,
+        }
+    }
+
+    #[test]
+    fn a_swap_hands_the_new_function_to_a_server_holding_the_old_one() {
+        let mut heap = Heap::new();
+        let mut services = HostServices::new();
+        // the global's object, and the same function allocated again for the server
+        let old = function(&mut heap, 1);
+        let held = function(&mut heap, 1);
+        let other = function(&mut heap, 2);
+        let new = function(&mut heap, 3);
+        services.http_servers.insert(1, server(held));
+        services.http_servers.insert(2, server(other));
+
+        let old_parts = heap.closure_parts(&old).expect("a closure");
+        services
+            .relink_http_handlers(&mut heap, &[(old_parts, new.representation())])
+            .expect("relink");
+
+        let code = |id| {
+            heap.closure_parts(&services.http_servers[&id].handler)
+                .map(|p| p.0)
+        };
+        assert_eq!(
+            code(1),
+            Some(3),
+            "the server of the old function serves the new one"
+        );
+        assert_eq!(code(2), Some(2), "a server of another function keeps it");
+        let mut roots = vec![old, new];
+        services.take_http_handlers(&mut roots);
+        heap.drop_values(roots).expect("release");
+        heap.finish().expect("no object leaks");
+    }
 }

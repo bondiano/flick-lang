@@ -14,9 +14,9 @@ use crate::session::{ExecutionTier, HotSwapError, SessionProgram, VmSession};
 use crate::stdlib::HostBridge;
 use crate::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raised};
 use crate::tier0::{
-    Error, ExecutionReport, Heap, MainTier0SliceResult, ProgramOutcome, SessionRunSpec,
-    SuspendedMainTier0, Value, abort_main_tier0, execute_session_step, start_main_tier0,
-    step_main_tier0,
+    ClosureParts, Error, ExecutionReport, Heap, MainTier0SliceResult, ProgramOutcome,
+    SessionRunSpec, SuspendedMainTier0, Value, abort_main_tier0, execute_session_step,
+    start_main_tier0, step_main_tier0,
 };
 use crate::tier1::opcode::Prepared;
 use crate::tier1::session as tier1_session;
@@ -166,15 +166,29 @@ impl VmSession {
         Ok(Some(ext))
     }
 
+    /// `replaced` holds the functions the swapped globals held before the
+    /// swap; a native server serving one of them gets the new value.
     pub(crate) fn commit_active_main_swap(
         &mut self,
         target_names: &[Name],
         staged_main_ext: Option<Prepared>,
+        replaced: Vec<(Name, ClosureParts)>,
     ) -> Result<(), HotSwapError> {
+        let relinks: Vec<(ClosureParts, Value)> = replaced
+            .into_iter()
+            .filter_map(|(name, old)| {
+                let new = self.persistent.globals.get(&name)?;
+                Some((old, new.representation()))
+            })
+            .collect();
+        let vm_error = |e: Error| HotSwapError::Vm(e.to_string());
         match (&mut self.active_main, staged_main_ext) {
-            (Some(ActiveMainTask::Tier1(t1)), Some(ext)) => {
-                t1.commit_hot_swap(ext);
-                Ok(())
+            (Some(ActiveMainTask::Tier1(t1)), ext) => {
+                if let Some(ext) = ext {
+                    t1.commit_hot_swap(ext);
+                }
+                t1.relink_host_handlers(&mut self.heap, &relinks)
+                    .map_err(vm_error)
             }
             (Some(ActiveMainTask::Tier0(t0)), _) => {
                 let mut swapped_vals: Vec<(Name, Value)> = Vec::new();
@@ -184,7 +198,9 @@ impl VmSession {
                     }
                 }
                 t0.update_swapped_callbacks(&mut self.heap, &swapped_vals)
-                    .map_err(|e| HotSwapError::Vm(e.to_string()))
+                    .map_err(vm_error)?;
+                t0.relink_host_handlers(&mut self.heap, &relinks)
+                    .map_err(vm_error)
             }
             _ => Ok(()),
         }
