@@ -231,6 +231,29 @@ test("an optional step `.?label` reads `.?` as an operator and its label as a me
   assert.equal(covering(range, range.indexOf("..")).text, "..");
 });
 
+test("`_` and numbered placeholders are placeholders; `_0`, `_01` and `_name` stay names", () => {
+  const placeholder = "variable.language.placeholder.flick";
+  for (const [line, at] of [
+    ["let a = List.map (_1.width * _2.height) boxes", "_1"],
+    ["let a = List.map (_1.width * _2.height) boxes", "_2"],
+    ["let n = List.map _.name users", "_"],
+    ["let n = List.find (_.?address) people", "_"],
+    ["let d = List.map (_12 - _3) rows", "_12"],
+    ["  | (_, b) -> b", "_"],
+  ]) {
+    assert.ok(scopesFor(line, at).includes(placeholder), `${at} in ${line}`);
+  }
+  assert.ok(scopesFor("let n = List.map _.name users", "name").includes("variable.other.member.flick"));
+  for (const word of ["_0", "_01", "_1x", "_x1", "_name"]) {
+    const scopes = scopesFor(`let y = ${word} + 1`, word);
+    assert.ok(!scopes.includes(placeholder) && scopes.includes("variable.other.flick"), `${word}: ${JSON.stringify(scopes)}`);
+  }
+  // the operator of a section keeps its scope, unary minus and reversed operands included
+  for (const [line, op] of [["let s = List.fold (+) 0 xs", "+"], ["let h = List.map (/ 2) xs", "/"], ["let t = List.map (10 /) xs", "/"], ["let l = List.map (- 1) xs", "-"]]) {
+    assert.ok(scopesFor(line, op).includes("keyword.operator.flick"), line);
+  }
+});
+
 test("an effect row begins only where `{` touches `->`, as the compiler reads it", () => {
   const begin = new RegExp(grammar.repository["effect-row"].begin);
   assert.ok(begin.test("f : A ->{Log; E} B"));

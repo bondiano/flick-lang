@@ -409,6 +409,11 @@ fn type_children<'a>(ty: &'a Type, pending: &mut Vec<Part<'a>>) {
     }
 }
 
+/// Nominal support needed to interpret a value's scheme in an importer.
+pub(crate) fn scheme_dependencies(scheme: &Type) -> BTreeSet<Entity> {
+    collect(vec![Part::Type(scheme)])
+}
+
 pub(crate) fn definition_dependencies(definition: &TypeDef) -> BTreeSet<Entity> {
     collect(vec![Part::Definition(definition)])
 }

@@ -145,6 +145,7 @@ fn recursive_opaque_fixture_with_prelude_builds_and_lays_out_without_overflow() 
 #[test]
 fn equal_integer_layouts_keep_distinct_nominal_types() {
     use crate::ir::tests::{check_text, check_text_with};
+    use crate::types;
 
     let (module, interface) = check_text(
         "Ids",
@@ -172,7 +173,7 @@ fn equal_integer_layouts_keep_distinct_nominal_types() {
         assert_eq!(engine.layout(&user).expect("user layout"), expected);
         assert_eq!(engine.layout(&order).expect("order layout"), expected);
     }
-    let mut imports = crate::types::builtins().to_vec();
+    let mut imports = types::builtins().to_vec();
     imports.push(interface);
     let consumer = |name| {
         format!(

@@ -89,7 +89,7 @@ fn higher_order_templates_run_offline_without_package_sources_on_js_and_go() {
 
 fn assert_hom_template_interfaces(root: &Path, dist: &Path, emit: &str) {
     let saved: Vec<Value> = if emit == "go" {
-        files(&root.join("cache/flick/packages"))
+        files(&root.join("cache/flick/package-objects"))
             .into_iter()
             .flat_map(|(_, bytes)| {
                 serde_json::from_slice::<Vec<Value>>(&bytes).expect("saved package modules")
