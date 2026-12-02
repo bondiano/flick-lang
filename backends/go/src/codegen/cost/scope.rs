@@ -175,8 +175,12 @@ impl GoInlineCost<'_> {
                 }
             }
             Pat::Tuple(items) => {
-                for item in items {
-                    self.collect_pat_types(item, None, out);
+                for (i, item) in items.iter().enumerate() {
+                    let slot = match subj {
+                        Some(GoType::Tuple(shape)) => shape.field_go_type(i),
+                        _ => None,
+                    };
+                    self.collect_pat_types(item, slot.as_ref(), out);
                 }
             }
             Pat::List(items, rest) => {

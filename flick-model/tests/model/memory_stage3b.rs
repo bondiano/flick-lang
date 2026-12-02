@@ -236,7 +236,7 @@ let main () =
   let ex1 = Effect.exit (task { 42 })
   let ex2 = Effect.exit (task { Fail.fail (Boom 7) })
   let ex3 = Effect.exit (task { Effect.die "boom" })
-  let caught = Effect.catch_defect (fun msg -> "caught:" ++ msg) (task { Effect.die "oops" })
+  let caught = Effect.catch_defect ("caught:" ++) (task { Effect.die "oops" })
   let _ =
     try
       Effect.ensuring

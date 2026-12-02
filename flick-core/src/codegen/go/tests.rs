@@ -63,7 +63,7 @@ fn a_dictionary_built_from_others_is_built_once() {
     assert_eq!(go.matches(made).count(), 1, "{go}");
     // set in `init`: a variable whose own value named an instance that names it is a cycle to Go
     assert!(
-        go.contains("var K_App__1 func() flickrt.Value\n\nfunc init() { K_App__1 = "),
+        go.contains("var K_App__0 func() flickrt.Value\n\nfunc init() { K_App__0 = "),
         "{go}"
     );
     assert_eq!(

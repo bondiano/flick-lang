@@ -24,13 +24,13 @@ log FloatLog(float64) float64
 to_float IntToFloat(int32) float64
 
 [global BigInt]
-to_number FloatOfBigInt
-to_string BigIntString
+to_number FloatOfBigInt(*big.Int) float64
+to_string BigIntString(*big.Int) string
 
 [global Numeric]
-bigint_of BigIntOfInt
-float_of_bigint FloatOfBigInt
+bigint_of BigIntOfInt(int32) *big.Int
+float_of_bigint FloatOfBigInt(*big.Int) float64
 
 [global Instances]
 float_of_int IntToFloat(int32) float64
-bigint_of_int BigIntOfInt
+bigint_of_int BigIntOfInt(int32) *big.Int

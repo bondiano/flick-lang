@@ -14,6 +14,7 @@ use flick_pretty::{Document, docvec};
 
 use super::go_type::{GoType, OptCon, Typed};
 use super::layout::{StmtItem, block, statement};
+use super::tuple::OrdCon;
 use super::{Gen, names};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Test};
 use flick_ir::{Arm, Expr};
@@ -330,6 +331,22 @@ impl<'a> Gen<'a> {
         cases: &[(Vec<Test<'_>>, NodeId)],
     ) -> bool {
         match self.place_type(w, place) {
+            Some(GoType::Ordering) => {
+                let (mut lt, mut eq, mut gt) = (false, false, false);
+                for (tests, _) in cases {
+                    for t in tests {
+                        if let Test::Tag(c) = t {
+                            match self.ord_con(c) {
+                                Some(OrdCon::Lt) => lt = true,
+                                Some(OrdCon::Eq) => eq = true,
+                                Some(OrdCon::Gt) => gt = true,
+                                None => {}
+                            }
+                        }
+                    }
+                }
+                lt && eq && gt
+            }
             Some(GoType::Opt(_)) => {
                 let mut saw_none = false;
                 let mut saw_some = false;

@@ -114,7 +114,7 @@ pub(super) fn function(
     let param_types: Vec<Option<GoType>> = params
         .iter()
         .map(|p| match p.pat {
-            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) => {
+            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_) => {
                 GoType::of(input.lang, decls, p.ty.as_deref())
             }
             _ => None,

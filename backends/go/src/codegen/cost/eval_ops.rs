@@ -1,6 +1,6 @@
 //! Operator, record, block, conditional, and `match` cost evaluation for [`super::GoInlineCost`].
 
-use flick_ir::{Arm, BinOp, Constructor, Expr, Lit, Param, Pat, Stmt};
+use flick_ir::{Arm, BinOp, Constructor, Expr, ExprKind, Lit, Param, Pat, Stmt};
 
 use super::GoInlineCost;
 use super::eval::{CostWant, coerce_cost, finish};
@@ -9,6 +9,7 @@ use crate::codegen::arith::Native;
 use crate::codegen::go_type::GoType;
 use crate::codegen::opt_repr::OptCon;
 use crate::codegen::record::RecordShape;
+use crate::codegen::tuple::ord_con_of;
 
 impl GoInlineCost<'_> {
     pub(super) fn eval_binary(
@@ -21,10 +22,10 @@ impl GoInlineCost<'_> {
     ) -> (Option<GoType>, u32) {
         match op {
             BinOp::Arith(_, num) => {
-                let gt = Native::of_num(num).map(GoType::Scalar);
-                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(gt.as_ref()), env);
-                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(gt.as_ref()), env);
-                finish(gt, c1 + c2, want)
+                let gt = GoType::Scalar(Native::of_num(num));
+                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(Some(&gt)), env);
+                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(Some(&gt)), env);
+                finish(Some(gt), c1 + c2, want)
             }
             BinOp::And | BinOp::Or => {
                 let b = GoType::Scalar(Native::Bool);
@@ -56,6 +57,18 @@ impl GoInlineCost<'_> {
             | BinOp::Le
             | BinOp::Gt
             | BinOp::Ge => {
+                if matches!(op, BinOp::Same | BinOp::NotSame)
+                    && let ExprKind::Field(li, ll) = &lhs.kind
+                    && let ExprKind::Field(ri, rl) = &rhs.kind
+                    && ll.label == "_tag"
+                    && rl.label == "_tag"
+                {
+                    let (lt, c1) = self.eval_any(li, env);
+                    let (rt, c2) = self.eval_any(ri, env);
+                    if matches!(lt, Some(GoType::Ordering | GoType::Adt(_))) && lt == rt {
+                        return finish(Some(GoType::Scalar(Native::Bool)), c1 + c2, want);
+                    }
+                }
                 let (lt, c1) = self.eval_any(lhs, env);
                 let (rt, c2) = self.eval_any(rhs, env);
                 let extra = if lt == rt {
@@ -204,7 +217,14 @@ impl GoInlineCost<'_> {
         let agreed = if t1.is_some() && t1 == t2 {
             t1.clone()
         } else if let Some(gt) = self.go_type_of(e.ty.as_deref())
-            && matches!(gt, GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_))
+            && matches!(
+                gt,
+                GoType::Ordering
+                    | GoType::Opt(_)
+                    | GoType::Record(_)
+                    | GoType::Adt(_)
+                    | GoType::Tuple(_)
+            )
             && (t1.as_ref() == Some(&gt) || t2.as_ref() == Some(&gt))
         {
             Some(gt)
@@ -264,8 +284,14 @@ impl GoInlineCost<'_> {
             })
             .or_else(|| {
                 let gt = self.go_type_of(e.ty.as_deref())?;
-                (matches!(gt, GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_))
-                    && arm_outs.iter().any(|(t, _)| t.as_ref() == Some(&gt)))
+                (matches!(
+                    gt,
+                    GoType::Ordering
+                        | GoType::Opt(_)
+                        | GoType::Record(_)
+                        | GoType::Adt(_)
+                        | GoType::Tuple(_)
+                ) && arm_outs.iter().any(|(t, _)| t.as_ref() == Some(&gt)))
                 .then_some(gt)
             });
         let max_arm = arm_outs
@@ -282,6 +308,13 @@ impl GoInlineCost<'_> {
         c: &Constructor,
         want: CostWant<'_>,
     ) -> (Option<GoType>, u32) {
+        if ord_con_of(self.lang, c).is_some() {
+            return if matches!(want, CostWant::Exact(None)) {
+                (None, 0)
+            } else {
+                finish(Some(GoType::Ordering), 0, want)
+            };
+        }
         if self.opt_con(c) == Some(OptCon::None) {
             return if matches!(want, CostWant::Exact(None)) {
                 (None, 0)
@@ -317,7 +350,9 @@ impl GoInlineCost<'_> {
         let (rt, cr) = self.eval_any(rec, env);
         let actual = match rt {
             Some(GoType::Record(s)) => s.index_of(label).and_then(|i| s.field_go_type(i)),
-            Some(GoType::Adt(_)) if label == "_tag" => Some(GoType::Scalar(Native::String)),
+            Some(GoType::Adt(_) | GoType::Ordering) if label == "_tag" => {
+                Some(GoType::Scalar(Native::String))
+            }
             _ => None,
         };
         finish(actual, cr, want)

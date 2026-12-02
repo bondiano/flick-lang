@@ -1,0 +1,254 @@
+// Concrete tuples and `Ordering`: by-value typed paths, polymorphic `Value`
+// boundary crossings, `==`, `compare`, `show`, `hash`, custom instances,
+// nested `Option` / record / ADT payloads, and canonical JSON codecs across
+// JS and Go.
+module Language.TuplesAndOrdering exposing (tests)
+
+type Mod2 = Mod2 Int
+
+instance Eq Mod2 =
+  let eq (Mod2 a) (Mod2 b) = Int.abs a % 2 == Int.abs b % 2
+
+instance Ord Mod2 =
+  let compare (Mod2 a) (Mod2 b) = compare (Int.abs a % 2) (Int.abs b % 2)
+
+instance Hash Mod2 =
+  let hash (Mod2 a) = hash (Int.abs a % 2)
+
+instance Show Mod2 =
+  let show (Mod2 a) = "M" ++ show (Int.abs a % 2)
+
+type Packet = Empty | Tagged (Int, String) | Ranked Ordering (Int, Bool)
+  deriving Eq, Ord, Hash, Show
+
+type alias WireBundle = {
+  pair : (Int, String)
+  nested : ((Int, Bool), String)
+  opt_pair : Option (Int, String)
+} deriving Schema
+
+ordering_schema : Schema Ordering
+let ordering_schema =
+  Schema.unsafe_adt "Ordering" [
+    Schema.unsafe_case LT [],
+    Schema.unsafe_case EQ [],
+    Schema.unsafe_case GT [],
+  ]
+
+swap : (Int, String) -> (String, Int)
+let swap (a, b) = (b, a)
+
+poly_id : a -> a
+let poly_id x = x
+
+poly_swap : (a, b) -> (b, a)
+let poly_swap (a, b) = (b, a)
+
+poly_show : Show a => a -> String
+let poly_show x = show x
+
+poly_eq : Eq a => a -> a -> Bool
+let poly_eq a b = eq a b
+
+poly_cmp : Ord a => a -> a -> Ordering
+let poly_cmp a b = compare a b
+
+is_lt_int : Int -> Int -> Bool
+let is_lt_int a b = compare a b == LT
+
+describe_ord : Ordering -> String
+let describe_ord o =
+  match o with
+  | LT -> "less"
+  | EQ -> "equal"
+  | GT -> "greater"
+
+match_pair : (Int, Ordering) -> String
+let match_pair p =
+  match p with
+  | (0, LT) | (0, EQ) -> "zero-le"
+  | (0, GT) -> "zero-gt"
+  | (n, EQ) -> "eq:" ++ show n
+  | (n, o) -> show n ++ ":" ++ describe_ord o
+
+fib_pair : Int -> (Int, Int) -> (Int, Int)
+let rec fib_pair n (a, b) = if n <= 0 then (a, b) else fib_pair (n - 1) (b, a + b)
+
+mut_accum : List Int -> (Int, Ordering)
+let mut_accum xs =
+  let mut rem = xs
+  let mut state = (0, EQ)
+  while not (List.is_empty rem) do
+    match rem with
+    | [] -> ()
+    | [x, ...rest] ->
+      let (sum, _) = state
+      let next = sum + x
+      state = (next, compare next 0)
+      rem = rest
+  state
+
+encode_json : Schema a -> a -> String
+let encode_json s v =
+  match Codec.encode_result (Codec.json s) v with
+  | Ok json -> Json.stringify json
+  | Err err -> "err:" ++ show err
+
+roundtrip_json : Schema a -> a -> Result SchemaError a
+let roundtrip_json s v = do {
+  json <- Codec.encode_result (Codec.json s) v
+  parsed <- Json.parse (Json.stringify json)
+  Codec.decode_result (Codec.json s) parsed
+}
+
+tests : List Test.Test
+let tests = [
+  Test.test "Ordering typed and polymorphic roundtrip, Eq, Ord, Hash, Show, and JSON" (fun () ->
+    let typed_ords = [compare 1 2, compare 2 2, compare 3 2]
+    let poly_lt = poly_id LT
+    let poly_eq_v = poly_id EQ
+    let poly_gt = poly_id GT
+    let opt_some = poly_id (Some LT)
+    let opt_none : Option Ordering = poly_id None
+    let opt_nested : Option (Option Ordering) = poly_id (Some None)
+    let hmap =
+      HashMap.insert GT "gt" (HashMap.insert EQ "eq" (HashMap.insert LT "lt" HashMap.empty))
+    Test.all [
+      Test.equal [LT, EQ, GT] typed_ords,
+      Test.equal [LT, LT, EQ, GT] (List.sort [GT, LT, EQ, LT]),
+      Test.equal true (is_lt_int 3 9),
+      Test.equal false (is_lt_int 9 3),
+      Test.equal false (is_lt_int 5 5),
+      Test.equal true (poly_lt == LT && poly_eq_v == EQ && poly_gt == GT),
+      Test.equal true (LT < EQ && EQ < GT && LT <= EQ && GT >= EQ && LT != GT),
+      Test.equal LT (poly_cmp LT GT),
+      Test.equal GT (poly_cmp GT EQ),
+      Test.equal EQ (poly_cmp EQ EQ),
+      Test.equal ["less", "equal", "greater"] (List.map describe_ord [poly_lt, poly_eq_v, poly_gt]),
+      Test.equal ("LT", "EQ", "GT") (show LT, poly_show poly_eq_v, show poly_gt),
+      Test.equal (Some "lt", Some "eq", Some "gt") (
+        HashMap.get poly_lt hmap,
+        HashMap.get poly_eq_v hmap,
+        HashMap.get poly_gt hmap,
+      ),
+      Test.equal (Some LT, None, Some None) (opt_some, opt_none, opt_nested),
+      Test.equal ("Some LT", "None", "Some None") (
+        poly_show opt_some,
+        poly_show opt_none,
+        poly_show opt_nested,
+      ),
+      Test.equal "{\"_tag\":\"LT\"}" (encode_json ordering_schema LT),
+      Test.equal "{\"_tag\":\"EQ\"}" (encode_json ordering_schema poly_eq_v),
+      Test.equal "{\"_tag\":\"GT\"}" (encode_json ordering_schema GT),
+      Test.equal (Ok LT) (roundtrip_json ordering_schema LT),
+      Test.equal (Ok EQ) (roundtrip_json ordering_schema EQ),
+      Test.equal (Ok GT) (roundtrip_json ordering_schema GT),
+      Test.equal "{\"_tag\":\"GT\"}" (encode_json (Schema.option ordering_schema) (Some GT)),
+      Test.equal "null" (encode_json (Schema.option ordering_schema) None),
+      Test.equal (Ok (Some LT)) (roundtrip_json (Schema.option ordering_schema) (Some LT)),
+      Test.equal (Ok None) (roundtrip_json (Schema.option ordering_schema) None),
+    ]
+  ),
+  Test.test
+    "concrete tuples across typed calls, polymorphic boundaries, Eq, Ord, Show, Hash, and JSON"
+    (fun () ->
+      let p = (42, "answer")
+      let swapped = swap p
+      let back = poly_swap (poly_id swapped)
+      let nested = ((1, LT), ("ok", Some true))
+      let nested_back = poly_id nested
+      let nan = 0.0 / 0.0
+      let neg_zero = -1.0 * 0.0
+      let hmap = HashMap.insert (2, "two") 20 (HashMap.insert (1, "one") 10 HashMap.empty)
+      let wire1 : WireBundle = {
+        pair = (7, "seven")
+        nested = ((3, true), "tag")
+        opt_pair = Some (9, "nine")
+      }
+      let wire2 : WireBundle = {
+        pair = (0, "")
+        nested = ((-1, false), "empty")
+        opt_pair = None
+      }
+      Test.all [
+        Test.equal ("answer", 42) swapped,
+        Test.equal (42, "answer") back,
+        Test.equal nested nested_back,
+        Test.equal "(42, \"answer\")" (show p),
+        Test.equal "(42, \"answer\")" (poly_show (poly_id p)),
+        Test.equal "((1, LT), (\"ok\", Some true))" (poly_show nested_back),
+        Test.equal true (poly_eq p back),
+        Test.equal false (poly_eq p (42, "other")),
+        Test.equal true ((neg_zero, "z") == (0.0, "z")),
+        Test.equal true ((nan, 1) == (nan, 1)),
+        Test.equal LT (compare (1, "z") (2, "a")),
+        Test.equal GT (poly_cmp (2, "b") (2, "a")),
+        Test.equal EQ (poly_cmp (3, "same") (3, "same")),
+        Test.equal [(1, "a"), (1, "b"), (2, "a")] (List.sort [(2, "a"), (1, "b"), (1, "a")]),
+        Test.equal (Some 10, Some 20, None) (
+          HashMap.get (poly_id (1, "one")) hmap,
+          HashMap.get (2, "two") hmap,
+          HashMap.get (3, "three") hmap,
+        ),
+        Test.equal
+          "{\"nested\":[[3,true],\"tag\"],\"opt_pair\":[9,\"nine\"],\"pair\":[7,\"seven\"]}"
+          (encode_json WireBundle.schema wire1),
+        Test.equal
+          "{\"nested\":[[-1,false],\"empty\"],\"opt_pair\":null,\"pair\":[0,\"\"]}"
+          (encode_json WireBundle.schema wire2),
+        Test.equal (Ok wire1) (roundtrip_json WireBundle.schema wire1),
+        Test.equal (Ok wire2) (roundtrip_json WireBundle.schema wire2),
+      ]
+    ),
+  Test.test
+    "tuples and Ordering inside Option, closed records, ADTs, loops, and custom instances"
+    (fun () ->
+      let o0 : Option (Option (Int, String)) = poly_id None
+      let o1 : Option (Option (Int, String)) = poly_id (Some None)
+      let o2 = poly_id (Some (Some (5, "five")))
+      let pkt1 = poly_id (Tagged (10, "ten"))
+      let pkt2 = poly_id (Ranked LT (10, true))
+      let pkt3 = Ranked GT (10, false)
+      let c1 = (Mod2 1, "same")
+      let c3 = (Mod2 3, "same")
+      let c2 = (Mod2 2, "same")
+      Test.all [
+        Test.equal (false, false, true) (o0 == o1, o1 == o2, o2 == Some (Some (5, "five"))),
+        Test.equal ("None", "Some None", "Some (Some (5, \"five\"))") (
+          show o0,
+          poly_show o1,
+          show o2,
+        ),
+        Test.equal (8, 13) (fib_pair 6 (0, 1)),
+        Test.equal (4, GT) (mut_accum [3, -5, 6]),
+        Test.equal
+          ["zero-le", "zero-le", "zero-gt", "eq:4", "7:less"]
+          (List.map match_pair [(0, LT), (0, EQ), (0, GT), (4, EQ), (7, LT)]),
+        Test.equal LT (compare pkt1 pkt2),
+        Test.equal LT (compare pkt2 pkt3),
+        Test.equal "Ranked LT (10, true)" (poly_show pkt2),
+        Test.equal true (eq c1 c3),
+        Test.equal true (poly_eq c1 c3),
+        Test.equal false (eq c1 c2),
+        Test.equal EQ (compare c1 c3),
+        Test.equal GT (compare c1 c2),
+        Test.equal (hash c1) (hash c3),
+        Test.equal "(M1, \"same\")" (show c3),
+        Test.equal "(M1, \"same\")" (poly_show c3),
+      ]
+    ),
+  Test.test "BigInt tuples and BigInt Ordering comparisons" (fun () ->
+    let big_a = 1000000000000000000000n
+    let big_b = 1000000000000000000001n
+    let bp1 = poly_id (big_a, BigInt.sign (-42n))
+    let bp2 = (big_b, BigInt.sign 42n)
+    let bopt = poly_id (Some bp1)
+    Test.all [
+      Test.equal (LT, EQ, GT) (BigInt.sign (-9n), BigInt.sign 0n, BigInt.sign 9n),
+      Test.equal (LT, EQ, GT) (compare big_a big_b, compare big_a big_a, compare big_b big_a),
+      Test.equal (true, false, true) (bp1 == (big_a, LT), bp1 == bp2, bp1 < bp2),
+      Test.equal "Some (1000000000000000000000n, LT)" (show bopt),
+      Test.equal (hash (big_a, LT)) (hash bp1),
+    ]
+  ),
+]

@@ -126,7 +126,7 @@ let tuple_cold seed =
 tuple_fault : String -> Bool
 let tuple_fault seed =
   pair_any
-    (fun value -> if seed == "" then false else if value == 0 then Int.unsafe_div 1 0 == 0 else spin ())
+    (if seed == "" then false else if _ == 0 then Int.unsafe_div 1 0 == 0 else spin ())
     (0, 1)
 "#;
 

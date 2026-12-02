@@ -1,13 +1,4 @@
 //! Closed record shapes as dedicated Go structs carried by value.
-//!
-//! Each closed record shape whose fields have substitution- and agreement-
-//! invariant Go representations gets one Go struct `R_...` with fields in
-//! canonical label order (`canonical_key_cmp`) and scalar fields stored in
-//! Go's native scalar types (packed pointer-first to minimize GC `ptrdata`
-//! and alignment padding). Value-receiver methods implement `flickrt.RecordView`
-//! and `flickrt.RecordEqual`, so a struct value crosses into `flickrt.Value`
-//! directly (at most 1 Go interface-boxing allocation) while typed calls,
-//! locals, updates and field reads stay unboxed on the stack (0 allocations).
 
 use std::fmt::Write;
 
@@ -20,13 +11,16 @@ use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::call;
 use super::once::canonical_key_cmp;
+use super::tuple::{TupleShape, is_ordering_type};
 
 /// The Go storage slot of one field in a closed record shape.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum RecordSlot {
     Value,
     Scalar(Native),
+    Ordering,
     Adt(AdtShape),
+    Tuple(TupleShape),
 }
 
 impl RecordSlot {
@@ -34,7 +28,9 @@ impl RecordSlot {
         match self {
             RecordSlot::Value => "flickrt.Value".to_owned(),
             RecordSlot::Scalar(n) => n.go().to_owned(),
+            RecordSlot::Ordering => "int8".to_owned(),
             RecordSlot::Adt(a) => a.go_type(),
+            RecordSlot::Tuple(t) => t.go_type(),
         }
     }
 
@@ -42,15 +38,26 @@ impl RecordSlot {
         match self {
             RecordSlot::Value => None,
             RecordSlot::Scalar(n) => Some(GoType::Scalar(*n)),
+            RecordSlot::Ordering => Some(GoType::Ordering),
             RecordSlot::Adt(a) => Some(GoType::Adt(a.clone())),
+            RecordSlot::Tuple(t) => Some(GoType::Tuple(t.clone())),
+        }
+    }
+
+    pub(super) fn contains_value(&self) -> bool {
+        match self {
+            RecordSlot::Value => true,
+            RecordSlot::Scalar(_) | RecordSlot::Ordering | RecordSlot::Adt(_) => false,
+            RecordSlot::Tuple(t) => t.contains_value(),
         }
     }
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            RecordSlot::Value | RecordSlot::Scalar(Native::String) => true,
-            RecordSlot::Scalar(_) => false,
+            RecordSlot::Value | RecordSlot::Scalar(Native::String | Native::BigInt) => true,
+            RecordSlot::Scalar(_) | RecordSlot::Ordering => false,
             RecordSlot::Adt(a) => a.has_pointers(),
+            RecordSlot::Tuple(t) => t.has_pointers(),
         }
     }
 
@@ -58,7 +65,9 @@ impl RecordSlot {
         match self {
             RecordSlot::Value => (16, 8),
             RecordSlot::Scalar(n) => native_size_align(*n),
+            RecordSlot::Ordering => (1, 1),
             RecordSlot::Adt(a) => a.size_align(),
+            RecordSlot::Tuple(t) => t.size_align(),
         }
     }
 
@@ -66,11 +75,12 @@ impl RecordSlot {
         match self {
             RecordSlot::Value => 0,
             RecordSlot::Scalar(n) => layout_rank(Some(*n)),
-            RecordSlot::Adt(a) => {
-                if a.has_pointers() {
+            RecordSlot::Ordering => 5,
+            RecordSlot::Adt(_) | RecordSlot::Tuple(_) => {
+                if self.has_pointers() {
                     1
                 } else {
-                    match a.size_align().1 {
+                    match self.size_align().1 {
                         8 => 2,
                         4 => 3,
                         2 => 4,
@@ -83,9 +93,11 @@ impl RecordSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            RecordSlot::Value | RecordSlot::Scalar(Native::Float | Native::Float32) => false,
-            RecordSlot::Scalar(_) => true,
+            RecordSlot::Value
+            | RecordSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
+            RecordSlot::Scalar(_) | RecordSlot::Ordering => true,
             RecordSlot::Adt(a) => a.is_go_comparable(),
+            RecordSlot::Tuple(t) => t.is_go_comparable(),
         }
     }
 }
@@ -102,9 +114,6 @@ enum FieldSlot {
 }
 
 impl RecordShape {
-    /// Computes the closed record shape for `ty` when `ty` is a closed
-    /// `IrType::Record` whose every field has a substitution- and
-    /// agreement-invariant Go slot.
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<RecordShape> {
         Self::of_depth(lang, decls, ty, 0)
     }
@@ -137,9 +146,6 @@ impl RecordShape {
         Some(RecordShape { fields: out })
     }
 
-    /// Computes the record shape of a constructor declared over a closed record
-    /// (`Module.types`), unboxing declaration-site scalars and eligible closed
-    /// ADTs while keeping polymorphic / other fields as `flickrt.Value`.
     pub(super) fn for_ctor_record(
         lang: &Known,
         decls: &TypeDecls,
@@ -154,10 +160,17 @@ impl RecordShape {
         let mut out: Vec<(String, RecordSlot)> = fields
             .iter()
             .map(|(label, field_ty)| {
-                let slot = if let Some(n) = Native::of_decls(lang, decls, Some(field_ty)) {
+                let slot = if let Ok(u) = unfold_head(decls, field_ty)
+                    && u.as_bare_con()
+                        .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
+                {
+                    RecordSlot::Ordering
+                } else if let Some(n) = Native::of_decls(lang, decls, Some(field_ty)) {
                     RecordSlot::Scalar(n)
                 } else if let Some(adt) = AdtShape::of(lang, decls, Some(field_ty)) {
                     RecordSlot::Adt(adt)
+                } else if let Some(tup) = TupleShape::of(lang, decls, Some(field_ty)) {
+                    RecordSlot::Tuple(tup)
                 } else {
                     RecordSlot::Value
                 };
@@ -171,8 +184,6 @@ impl RecordShape {
         Some(RecordShape { fields: out })
     }
 
-    /// Fallback record shape from canonicalized label names (all `flickrt.Value`
-    /// slots), used when `Module.types` is absent in synthetic IR.
     pub(super) fn from_labels(labels: &[String]) -> RecordShape {
         let mut out: Vec<(String, RecordSlot)> = labels
             .iter()
@@ -182,9 +193,6 @@ impl RecordShape {
         RecordShape { fields: out }
     }
 
-    /// Determines the Go field slot for `field_ty`, returning `FieldSlot::Erased`
-    /// to reject the whole record if `field_ty` could unify or instantiate to a
-    /// native scalar or by-value ADT on one side and a different slot on another.
     fn field_slot(lang: &Known, decls: &TypeDecls, field_ty: &IrType, depth: usize) -> FieldSlot {
         if depth > MAX_LAYOUT_DEPTH {
             return FieldSlot::Erased;
@@ -196,10 +204,20 @@ impl RecordShape {
             IrType::Var(_) | IrType::App { .. } | IrType::Exists { .. } | IrType::Forall { .. } => {
                 FieldSlot::Erased
             }
-            IrType::Tuple(_) | IrType::Record { .. } | IrType::Fun { .. } => {
+            IrType::Tuple(items) => {
+                if let Some(tup) = TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1) {
+                    return FieldSlot::Slot(RecordSlot::Tuple(tup));
+                }
+                if TupleShape::could_be_tuple_under_subst(lang, decls, items, depth + 1) {
+                    return FieldSlot::Erased;
+                }
                 FieldSlot::Slot(RecordSlot::Value)
             }
-            IrType::Named { module, name, .. } => {
+            IrType::Record { .. } | IrType::Fun { .. } => FieldSlot::Slot(RecordSlot::Value),
+            IrType::Named { module, name, args } => {
+                if args.is_empty() && is_ordering_type(lang, module, name) {
+                    return FieldSlot::Slot(RecordSlot::Ordering);
+                }
                 if let Some(native) = Native::of(lang, Some(&unfolded)) {
                     return FieldSlot::Slot(RecordSlot::Scalar(native));
                 }
@@ -220,10 +238,12 @@ impl RecordShape {
         }
     }
 
+    pub(super) fn contains_value(&self) -> bool {
+        self.fields.iter().any(|(_, s)| s.contains_value())
+    }
+
     pub(super) fn has_value_slots(&self) -> bool {
-        self.fields
-            .iter()
-            .any(|(_, s)| matches!(s, RecordSlot::Value))
+        self.contains_value()
     }
 
     pub(super) fn has_pointers(&self) -> bool {
@@ -243,7 +263,6 @@ impl RecordShape {
         (align_up(offset, max_align), max_align)
     }
 
-    /// Deterministic Go struct type name for this structural shape.
     pub(super) fn go_type(&self) -> String {
         if self.fields.is_empty() {
             return "R_empty".to_owned();
@@ -298,6 +317,11 @@ impl RecordShape {
                     feed(&[2]);
                     feed(&a.shape_hash().to_le_bytes());
                 }
+                RecordSlot::Ordering => feed(&[3]),
+                RecordSlot::Tuple(t) => {
+                    feed(&[5]);
+                    feed(&t.shape_hash().to_le_bytes());
+                }
             }
         }
         h
@@ -309,6 +333,18 @@ impl RecordShape {
 
     pub(super) fn eq_fn(&self) -> String {
         format!("Eq_{}", self.go_type())
+    }
+
+    pub(super) fn cmp_fn(&self) -> String {
+        format!("Cmp_{}", self.go_type())
+    }
+
+    pub(super) fn hash_fn(&self) -> String {
+        format!("Hash_{}", self.go_type())
+    }
+
+    pub(super) fn show_fn(&self) -> String {
+        format!("Show_{}", self.go_type())
     }
 
     pub(super) fn index_of(&self, label: &str) -> Option<usize> {
@@ -342,8 +378,6 @@ impl RecordShape {
             .all(|(label, _)| self.index_of(label).is_some())
     }
 
-    /// Whether Go's built-in `==` matches Flick's `SameValueZero` structural
-    /// equality on this struct.
     pub(super) fn is_go_comparable(&self) -> bool {
         self.fields.iter().all(|(_, slot)| slot.is_go_comparable())
     }
@@ -381,6 +415,7 @@ fn slot_tag(slot: Option<Native>) -> u8 {
         Some(Native::UInt32) => 10,
         Some(Native::UInt64) => 11,
         Some(Native::Float32) => 12,
+        Some(Native::BigInt) => 13,
     }
 }
 
@@ -389,7 +424,7 @@ fn slot_tag(slot: Option<Native>) -> u8 {
 pub(super) fn layout_rank(slot: Option<Native>) -> u8 {
     match slot {
         None => 0,
-        Some(Native::String) => 1,
+        Some(Native::String | Native::BigInt) => 1,
         Some(Native::Float | Native::Int64 | Native::UInt64) => 2,
         Some(Native::Int | Native::UInt32 | Native::Float32) => 3,
         Some(Native::Int16 | Native::UInt16) => 4,
@@ -400,16 +435,5 @@ pub(super) fn layout_rank(slot: Option<Native>) -> u8 {
 /// Go expression comparing two fields with `strictZero` (used in `EqualRecord`
 /// and `EqualConstructed`).
 pub(super) fn equal_with_expr(lhs: &str, rhs: &str, slot: &RecordSlot) -> String {
-    match slot {
-        RecordSlot::Scalar(Native::Float) => {
-            format!("flickrt.EqualFloat({lhs}, {rhs}, strictZero)")
-        }
-        RecordSlot::Scalar(Native::Float32) => {
-            format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
-        }
-        RecordSlot::Scalar(_) => format!("{lhs} == {rhs}"),
-        RecordSlot::Adt(a) if a.is_go_comparable() => format!("{lhs} == {rhs}"),
-        RecordSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
-        RecordSlot::Value => format!("flickrt.EqualWith({lhs}, {rhs}, strictZero)"),
-    }
+    super::slot_ops::record_slot_equal_with_expr(lhs, rhs, slot)
 }

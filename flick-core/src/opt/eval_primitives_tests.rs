@@ -560,9 +560,12 @@ let main () =
         "Go output must never contain U+FFFD:\n{code}"
     );
     assert!(
-        code.contains("flickrt.NewData(\"Some\", int32(36))"),
+        code.contains(
+            "flickrt.ShowOpt(flickrt.Opt[int32]{Val: int32(36), Ok: true}, flickrt.ShowInt)"
+        ),
         "{code}"
     );
+    assert!(!code.contains("flickrt.NewData(\"Some\""), "{code}");
     assert!(
         !code.contains("F_Int__parse"),
         "closed Int.parse should fold in Go:\n{code}"

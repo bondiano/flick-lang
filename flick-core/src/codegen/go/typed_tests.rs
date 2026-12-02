@@ -286,6 +286,16 @@ fn bindings_admitting_go_types_without_typed_signatures_only_shrink() {
         ("HashMap", "is_empty"),
         ("HashSet", "size"),
         ("HashSet", "is_empty"),
+        ("BigInt", "from_number"),
+        ("BigInt", "to_number"),
+        ("BigInt", "to_string"),
+        ("BigInt", "parse"),
+        ("BigInt", "abs"),
+        ("BigInt", "sum"),
+        ("BigInt", "sqrt"),
+        ("BigInt", "to_safe_number"),
+        ("Numeric", "bigint_of"),
+        ("Numeric", "float_of_bigint"),
     ] {
         let module = go_builtins
             .iter()

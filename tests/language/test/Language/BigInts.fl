@@ -14,6 +14,33 @@ let rem = (%)
 pow : BigInt -> BigInt -> BigInt
 let pow = (**)
 
+shared_const : BigInt
+let shared_const = 9007199254740993n
+
+reuse_check : BigInt -> BigInt -> BigInt -> List BigInt
+let reuse_check x a b =
+  let local = a * b
+  let mut v = x
+  let step1 = x * x + x
+  let step2 = a * b % a
+  let step3 = 1000000007n + 1000000007n * x
+  let step4 = x - b * x
+  let step5 = local + a + (local - b)
+  let step6 = -(x * a) + shared_const * 2n - shared_const
+  v = v + (v * a - v)
+  [step1, step2, step3, step4, step5, step6, local, x, a, b, shared_const, v]
+
+zero_temp_div_rem : BigInt -> BigInt -> BigInt -> List BigInt
+let zero_temp_div_rem x a b = [
+  x * a / (b - b),
+  x * a % (b - b),
+  x * a / 0n + 9n,
+  x * a % 0n + 11n,
+  100n / (b - b),
+  100n % (b - b),
+  0n,
+]
+
 tests : List Test.Test
 let tests = [
   Test.test "beyond 64 bits" (fun () ->
@@ -78,5 +105,26 @@ let tests = [
   ),
   Test.test "safe floats" (fun () ->
     Test.equal [None, Some 42n] [BigInt.from_safe_number 1.5, BigInt.from_safe_number 42.0]
+  ),
+  Test.test "literals, parameters and locals read twice keep their values" (fun () ->
+    Test.equal
+      [
+        42n,
+        0n,
+        7000000049n,
+        -36n,
+        158n,
+        9007199254740927n,
+        77n,
+        6n,
+        11n,
+        7n,
+        9007199254740993n,
+        66n,
+      ]
+      (reuse_check 6n 11n 7n)
+  ),
+  Test.test "division and remainder by 0n across compound expressions" (fun () ->
+    Test.equal [0n, 0n, 9n, 11n, 0n, 0n, 0n] (zero_temp_div_rem 13n 17n 29n)
   ),
 ]

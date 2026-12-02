@@ -197,7 +197,7 @@ let main () =
   let args = Platform.args ()
   let greet = Option.with_default \"none\" (Platform.env \"GREETING\")
   Platform.stdout_line (greet ++ \":\" ++ show args)
-  if List.any (fun a -> a == \"--fail\") args then
+  if List.any (== \"--fail\") args then
     App.fail \"requested failure\"
   else ()
 ";
