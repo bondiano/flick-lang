@@ -77,3 +77,87 @@ fn a_placeholder_is_not_renamed_and_is_a_parameter_token() {
     let tokens = ide.semantic_tokens(file);
     assert!(tokens.contains(&(at, at + 2, parameter)), "{tokens:?}");
 }
+
+const MORE: &str = "module App.Main exposing (..)
+
+tenth : Float -> Float
+let tenth = (10.0 /)
+
+scaled : Int -> List Int -> List Int
+let scaled k xs = List.map (_1 * k) xs
+
+later : List (Int, Int) -> List Int
+let later pairs = List.map (fun (a, b) -> a - b) pairs
+
+pick : List Int -> List Int
+let pick xs = List.map2 (_2 - _1) xs xs
+
+doubled : List Int -> List Int
+let doubled xs = List.map (fun x -> x * 2) xs
+";
+
+fn more() -> Fixture {
+    fixture_of(&[("src/App/Main.fl", MORE)])
+}
+
+#[test]
+fn the_operator_of_a_section_says_which_operand_it_gives() {
+    let f = more();
+    let file = f.file("App.Main");
+    let at = f.at("App.Main", "/)", 0);
+    let (markdown, range) = f.ide().hover(file, at).expect("a hover");
+    assert_eq!(range, (at, at + 1));
+    assert!(markdown.contains("(10.0 /) : Float -> Float"), "{markdown}");
+    assert!(markdown.contains("// fun x -> 10.0 / x"), "{markdown}");
+    assert!(markdown.contains("its left operand, `10.0`"), "{markdown}");
+}
+
+#[test]
+fn a_placeholder_hover_names_what_the_section_captures() {
+    let f = more();
+    let at = f.at("App.Main", "_1 * k", 0);
+    let (markdown, _) = f.ide().hover(f.file("App.Main"), at).expect("a hover");
+    assert!(markdown.contains("captures k"), "{markdown}");
+}
+
+#[test]
+fn a_shortened_function_shows_its_form_rule_and_costs() {
+    let f = more();
+    let at = f.at("App.Main", "fun x -> x * 2", 0);
+    let (markdown, range) = f.ide().hover(f.file("App.Main"), at).expect("a hover");
+    assert_eq!(range, (at, at + 3));
+    assert!(markdown.contains("(* 2)"), "{markdown}");
+    assert!(markdown.contains("8 → 4 tokens"), "{markdown}");
+    assert!(markdown.contains("desugaring-equivalent"), "{markdown}");
+    assert!(
+        markdown.contains("canonical.operator-section"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn a_numbered_section_passed_on_gets_its_type_and_its_operator_a_token() {
+    let f = more();
+    let file = f.file("App.Main");
+    let ide = f.ide();
+    let end = f.at("App.Main", "(_2 - _1)", 0) + 9;
+    let hints = ide.inlay_hints(file);
+    assert!(
+        hints.contains(&(end, " : Int -> Int -> Int".to_owned())),
+        "{hints:?}"
+    );
+    // a section that is a whole value has the let's hint, not its own
+    let tenth = f.at("App.Main", "(10.0 /)", 0) + 8;
+    assert!(!hints.iter().any(|(at, _)| *at == tenth), "{hints:?}");
+    let operator = u32::try_from(
+        (super::tokens::TOKEN_TYPES.iter())
+            .position(|t| *t == "operator")
+            .expect("an operator type"),
+    )
+    .expect("small");
+    let slash = f.at("App.Main", "/)", 0);
+    assert!(
+        ide.semantic_tokens(file)
+            .contains(&(slash, slash + 1, operator))
+    );
+}
