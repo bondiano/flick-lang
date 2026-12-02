@@ -21,6 +21,9 @@ import { availableParallelism, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startServer, startupTimes, stopServer } from "../load/server-start.mjs";
+import { perModuleRatio, scaling, stageMillis, timingsEvent } from "./build-scaling.mjs";
+
+export { phaseMillis, stageMillis, timingsEvent } from "./build-scaling.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -112,32 +115,6 @@ export const checkCorpus = (flick) => {
   };
   once();
   return median(Array.from({ length: RUNS }, once));
-};
-
-/** The `timings` event of a `--diagnostics json` stderr, or undefined. */
-export const timingsEvent = (stderr) =>
-  stderr
-    .split("\n")
-    .filter((line) => line.startsWith("{"))
-    .map((line) => {
-      try {
-        return JSON.parse(line);
-      } catch {
-        return undefined;
-      }
-    })
-    .findLast((event) => event?.type === "timings");
-
-/** Milliseconds of the stage `label` of a timings event, NaN when it did not run. */
-export const stageMillis = (event, label) => {
-  const stage = event?.stages?.find((s) => s.label === label);
-  return stage === undefined ? NaN : stage.micros / 1000;
-};
-
-/** Milliseconds of the phases named `label` of a timings event together, NaN when none ran. */
-export const phaseMillis = (event, label) => {
-  const found = (event?.phases ?? []).filter((p) => p.label === label);
-  return found.length === 0 ? NaN : found.reduce((sum, p) => sum + p.micros, 0) / 1000;
 };
 
 /**
@@ -278,7 +255,6 @@ const main = async () => {
     values["build.mtl.hit"] = mtl.hit;
     console.log(`build examples/mtl: rebuild ${mtl.miss} ms (emitting ${mtl.emit} ms), cache hit ${mtl.hit} ms, medians of ${RUNS}`);
 
-    const { scaling, perModuleRatio } = await import("./build-scaling.mjs");
     const widths = scaling(flick, SCALING_WIDTHS);
     for (const w of widths) if (w.error) throw new Error(`build of ${w.width} leaf modules: ${w.error}`);
     values["build.scaling.ratio"] = perModuleRatio(widths);
