@@ -10,6 +10,7 @@ use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
 use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
 use super::ir::{ExprCounts, SpecExpr, count_expr};
+use super::templates::Templates;
 use super::type_util::is_concrete_layout_type;
 use super::types::{
     CanonicalDict, CtorKey, DefKey, DefMode, DefStreamSink, DictSpec, DirectMethodReq,
@@ -30,6 +31,7 @@ pub(crate) struct Specializer<'p> {
     pub layout_engine: Option<LayoutEngine<'p>>,
     pub interner: TypeInterner,
     pub config: SpecializeConfig,
+    pub templates: Option<&'p Templates>,
 
     seen_keys: BTreeMap<InstanceKey, SymbolId>,
     seen_runtime_instances: BTreeMap<DefKey, SymbolId>,
@@ -61,6 +63,7 @@ pub(crate) fn run(
     roots: &[DefKey],
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
+    templates: Option<&Templates>,
 ) -> Result<SpecializedProgram, SpecializeError> {
     let index = ProgramIndex::build(program, roots);
     let layout_engine = if config.compute_layouts {
@@ -68,7 +71,7 @@ pub(crate) fn run(
     } else {
         None
     };
-    run_with(index, layout_engine, roots, config, None)
+    run_with(index, layout_engine, roots, config, None, templates)
 }
 
 /// Entry point invoked by [`super::specialize_modules`].
@@ -85,7 +88,7 @@ pub(crate) fn run_modules<'p>(
     } else {
         None
     };
-    run_with(index, layout_engine, roots, config, None)
+    run_with(index, layout_engine, roots, config, None, None)
 }
 
 /// Streaming entry point invoked by [`super::specialize_modules_streaming`].
@@ -96,6 +99,7 @@ pub(crate) fn run_modules_streaming<'p>(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
     sink: &mut DefStreamSink<'_>,
+    templates: Option<&'p Templates>,
 ) -> Result<SpecializeStats, SpecializeError> {
     let index = ProgramIndex::build_refs(modules, roots);
     let layout_engine = if config.compute_layouts {
@@ -103,7 +107,7 @@ pub(crate) fn run_modules_streaming<'p>(
     } else {
         None
     };
-    let out = run_with(index, layout_engine, roots, config, Some(sink))?;
+    let out = run_with(index, layout_engine, roots, config, Some(sink), templates)?;
     Ok(out.stats)
 }
 
@@ -113,6 +117,7 @@ fn run_with<'p>(
     roots: &[DefKey],
     config: &SpecializeConfig,
     mut sink: Option<&mut DefStreamSink<'_>>,
+    templates: Option<&'p Templates>,
 ) -> Result<SpecializedProgram, SpecializeError> {
     let classification = classify_program(&index);
 
@@ -122,6 +127,7 @@ fn run_with<'p>(
         layout_engine,
         interner: TypeInterner::new(),
         config: config.clone(),
+        templates,
         seen_keys: BTreeMap::new(),
         seen_runtime_instances: BTreeMap::new(),
         seen_foreigns: BTreeMap::new(),

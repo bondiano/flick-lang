@@ -49,12 +49,13 @@ pub(super) fn inspect_module_output(
             let (own, builtins) = split_module_refs(&data.program.modules, is_own);
             specialize::inspect_roots(&own, &builtins, &module)
         };
-        let stats = specialize::specialize_in_place(
+        let stats = specialize::specialize_in_place_with_templates(
             &mut data.program.modules,
             is_own,
             &data.program.lang,
             &roots,
             &config,
+            Some(&data.templates),
         )
         .map_err(|u| vec![diagnostic(u)])?;
         let lang = Known::of(&data.program.lang);
@@ -215,12 +216,13 @@ fn emit_in_place_release(
     let is_test = data.command == Command::Test;
     let config = SpecializeConfig::default();
     let roots = specialize::entry_roots(entry, suites, is_test);
-    let stats = match specialize::specialize_in_place(
+    let stats = match specialize::specialize_in_place_with_templates(
         &mut data.program.modules,
         is_own,
         &data.program.lang,
         &roots,
         &config,
+        Some(&data.templates),
     ) {
         Ok(s) => s,
         Err(u) => {
@@ -282,12 +284,13 @@ fn emit_shared_entry(
     let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
     let (own, builtins) = split_module_refs(&data.program.modules, is_own);
     let output = if request.target.profile == Profile::Release {
-        let spec = match specialize::specialize_program(
+        let spec = match specialize::specialize_program_with_templates(
             &own,
             &builtins,
             &data.program.lang,
             &roots,
             &config,
+            Some(&data.templates),
         ) {
             Ok(s) => s,
             Err(u) => {
