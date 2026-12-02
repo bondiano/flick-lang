@@ -2,9 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::memory::{self, Block, Exit, Function, Instruction, Operation};
-use flick_ir::{
-    Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, Param, Pat, Program, Span, Stage,
-};
+use flick_ir::{Expr, ExprKind, FileId, Item, ItemKind, Module, Param, Pat, Program, Span, Stage};
 
 fn at(kind: ExprKind) -> Expr {
     Expr::new(kind, Span::new(FileId::new(0), 0, 0))
@@ -203,7 +201,7 @@ fn evidence_round_trips_and_rejects_the_previous_semantic_version() {
     assert_eq!(
         serde_json::to_string(&ExprKind::Within(
             "owner".into(),
-            Box::new(at(ExprKind::Lit(Lit::Unit)))
+            Box::new(at(ExprKind::Lit(flick_ir::Lit::Unit)))
         ))
         .expect("old Within shape"),
         "{\"Within\":[\"owner\",{\"kind\":{\"Lit\":\"Unit\"},\"span\":{\"file\":0,\"start\":0,\"end\":0},\"ty\":null}]}"
