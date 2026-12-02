@@ -218,6 +218,8 @@ of five fresh server processes, from spawn to the first successful HTTP response
 with 10 ms readiness polling and no warm-up. Throughput uses separate warmed
 processes. A missing measurement fails the run, even when a later stage fails.
 
+For matched CLI builds and editor edits, the incremental compilation benchmark compares every sample with a fresh compiler and records runtime output, diagnostics, work counts and timing. [Reproduce the workloads](https://github.com/bondiano/flick-lang/blob/main/tools/perf/incremental/README.md)
+
 The build metrics copy `examples/mtl` to `target/perf/build-mtl` and build it
 for JS once to fill the caches. `build.mtl.miss` is the median wall time of five
 fresh `flick build --target js` processes, each after a comment line is appended

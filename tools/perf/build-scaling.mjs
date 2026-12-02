@@ -10,8 +10,33 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { phaseMillis, stageMillis, timingsEvent } from "./index.mjs";
 import { writeWideGraph } from "./wide-graph.mjs";
+
+/** The `timings` event of a `--diagnostics json` stderr, or undefined. */
+export const timingsEvent = (stderr) =>
+  stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return undefined;
+      }
+    })
+    .findLast((event) => event?.type === "timings");
+
+/** Milliseconds of the stage `label` of a timings event, NaN when it did not run. */
+export const stageMillis = (event, label) => {
+  const stage = event?.stages?.find((s) => s.label === label);
+  return stage === undefined ? NaN : stage.micros / 1000;
+};
+
+/** Milliseconds of the phases named `label` of a timings event together, NaN when none ran. */
+export const phaseMillis = (event, label) => {
+  const found = (event?.phases ?? []).filter((p) => p.label === label);
+  return found.length === 0 ? NaN : found.reduce((sum, p) => sum + p.micros, 0) / 1000;
+};
 
 /**
  * Request preparation per own module of the widest graph over that of the
