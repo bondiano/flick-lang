@@ -14,6 +14,7 @@ mod optional_path;
 mod orelse;
 mod qualify;
 mod result_block;
+mod section;
 mod signature;
 mod to_ref;
 
@@ -52,6 +53,7 @@ impl Ide<'_> {
         out.extend(self.try_to_catch(file, start));
         out.extend(self.to_accessor(file, start));
         out.extend(self.to_function(file, start));
+        out.extend(self.expand_section(file, start));
         out.extend(self.expand_optional_path(file, start));
         out.extend(self.to_optional_step(file, start));
         out.extend(self.to_plain_step(file, start));
@@ -102,6 +104,8 @@ mod optional_path_tests;
 mod orelse_tests;
 #[cfg(test)]
 mod result_block_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
