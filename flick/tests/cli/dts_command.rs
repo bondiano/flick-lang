@@ -90,7 +90,7 @@ let maybe xs =
 const HKT: &str = r"module Lib.Abstract exposing (twice)
 
 twice : Functor f => f Float -> f Float
-let twice values = map (fun n -> n * 2) values
+let twice values = map (* 2) values
 ";
 
 const CONSUMER: &str = r#"import type { Effect, Option, Result, Schema } from "@flick-lang/effect-ts";
