@@ -78,7 +78,7 @@ pub(super) fn inspect_module_output(
             &module,
         );
         if let Some(st) = stats {
-            specialize::finish_report(&out.files, st, &config, &own, &roots)
+            specialize::finish_report(&out, st, &config, &own, &roots)
                 .map_err(|u| vec![diagnostic(u)])?;
         }
         out
@@ -247,7 +247,7 @@ fn emit_in_place_release(
             lang: &lang,
         });
         if let Some(st) = stats
-            && let Err(u) = specialize::finish_report(&out.files, st, &config, &own, &roots)
+            && let Err(u) = specialize::finish_report(&out, st, &config, &own, &roots)
         {
             unsupported.push(u);
         }
@@ -319,7 +319,7 @@ fn emit_shared_entry(
             lang: &lang,
         });
         if let Some(s) = spec
-            && let Err(u) = specialize::finish_report(&out.files, s.stats, &config, &own, &roots)
+            && let Err(u) = specialize::finish_report(&out, s.stats, &config, &own, &roots)
         {
             unsupported.push(u);
         }

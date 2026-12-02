@@ -21,6 +21,8 @@ mod foreign_tests;
 #[cfg(test)]
 mod inline_cost_tests;
 #[cfg(test)]
+mod list_typed_tests;
+#[cfg(test)]
 mod loops_tests;
 #[cfg(test)]
 mod option_tests;

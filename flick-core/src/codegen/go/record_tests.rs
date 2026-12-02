@@ -136,14 +136,14 @@ let main () =
     let go = file(&out.files, "m_App.go");
     let records = file(&out.files, "record_types.go");
 
-    // Canonical label order: f0=flag(bool), f1=id(int32), f2=items(Value), f3=label(string).
-    // Struct layout packs pointer-bearing fields first: f2 Value, f3 string, f1 int32, f0 bool.
+    // Canonical label order: f0=flag(bool), f1=id(int32), f2=items([]int32), f3=label(string).
+    // Struct layout packs pointer-bearing fields first: f2 []int32, f3 string, f1 int32, f0 bool.
     assert!(
         records.contains("[]string{\"flag\", \"id\", \"items\", \"label\"}"),
         "{records}"
     );
     assert!(
-        records.contains("\tf2 flickrt.Value\n\tf3 string\n\tf1 int32\n\tf0 bool\n"),
+        records.contains("\tf2 []int32\n\tf3 string\n\tf1 int32\n\tf0 bool\n"),
         "{records}"
     );
     // All non-float scalar shape (`Keys`) uses native Go `(l_x == l_y)` with no Eq helper.

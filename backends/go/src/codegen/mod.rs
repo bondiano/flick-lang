@@ -45,9 +45,17 @@ mod input;
 mod inspect;
 mod items;
 mod layout;
+mod list_cb_emit;
+mod list_conv;
 mod list_fold;
 mod list_loops;
+mod list_ops;
+mod list_ops_cb;
+mod list_ops_more;
+mod list_ops_search;
 mod list_spec;
+mod list_typed;
+mod list_typed_loops;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -83,6 +91,7 @@ pub use foreign::{Bindings, is_relative};
 pub(crate) use go_type::{TypeDecls, type_decls};
 pub use input::Input;
 pub use inspect::{go_module, go_module_release};
+pub use list_conv::{ListConvDirection, ListConversionSite};
 pub use main_file::OPTIONAL;
 pub use runtime::{
     GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
@@ -135,6 +144,8 @@ pub struct Output {
     pub packages: Vec<&'static str>,
     /// Extra Go package import paths emitted across all compiled modules.
     pub go_imports: BTreeSet<String>,
+    /// Recorded `[]T <-> []flickrt.Value` list boundary conversions across reached modules.
+    pub list_conversions: Vec<ListConversionSite>,
 }
 
 /// Compiles the program that runs `main` of `input.entry`, or the tests
@@ -186,6 +197,7 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
             diagnostics,
             packages: Vec::new(),
             go_imports: BTreeSet::new(),
+            list_conversions: Vec::new(),
         };
     };
     let fb = a.text("fb");
@@ -243,6 +255,7 @@ fn compile<'a>(
     let mut files = Vec::new();
     let mut sources = BTreeMap::new();
     let mut go_imports = BTreeSet::new();
+    let mut list_conversions = Vec::new();
     // the modules each module's initialization reads
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut has_init: HashSet<String> = HashSet::new();
@@ -261,6 +274,7 @@ fn compile<'a>(
         }
         let arena = DocumentArena::new();
         let mut g = Gen::new(&module.name, &shapes, input, &arena);
+        g.conv.is_own = m < input.own.len();
         g.specialized = specialized;
         g.settled = Some(&settled);
         g.records = Some(&records);
@@ -288,8 +302,11 @@ fn compile<'a>(
         deps.insert(module.name.clone(), g.modules);
         sources.extend(g.sources);
         go_imports.extend(g.go_imports.into_keys());
+        list_conversions.extend(g.list_conversions);
         files.push((names::file(&module.name), code));
     }
+    list_conversions.sort();
+    list_conversions.dedup();
     let run = main_run_call(
         a,
         input,
@@ -315,6 +332,7 @@ fn compile<'a>(
         &fields,
         diagnostics,
         go_imports,
+        list_conversions,
     )
 }
 
@@ -390,6 +408,8 @@ struct Gen<'a> {
     go_import_idents: HashSet<String>,
     /// Ordered `(optional_alias, import_path)` declarations added during emission.
     go_extra_imports: Vec<(Option<String>, String)>,
+    conv: list_conv::ConvTracker,
+    list_conversions: Vec<ListConversionSite>,
 }
 
 impl<'a> Gen<'a> {
@@ -437,6 +457,8 @@ impl<'a> Gen<'a> {
             go_imports: BTreeMap::new(),
             go_import_idents: HashSet::new(),
             go_extra_imports: Vec::new(),
+            conv: list_conv::ConvTracker::default(),
+            list_conversions: Vec::new(),
         }
     }
 
@@ -490,12 +512,13 @@ impl<'a> Gen<'a> {
         self.shapes
             .get(&(module.to_owned(), name.to_owned()))
             .cloned()
-            .unwrap_or(Shape::Var)
+            .unwrap_or(Shape::Var(None))
     }
 
     /// A `//line` directive before the next statement, which Go's stack
     /// traces then name by the Flick source of `span`.
     fn line(&mut self, span: Span) {
+        self.conv.span = Some(span);
         if let Some(path) = self.input.paths.get(self.module) {
             let starts = self.input.lines[span.file.index() as usize];
             let line = starts.partition_point(|&start| start <= span.start);
