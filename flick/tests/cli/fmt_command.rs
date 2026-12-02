@@ -278,3 +278,22 @@ fn fmt_stdin_shortens_the_editors_text_in_its_project() {
     let disk = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
     assert_eq!(disk, "module App.Main\n", "the file on disk is left alone");
 }
+
+/// A CRLF file with Unicode and a type error elsewhere: the verified form is
+/// still written, the error stays where it is, and the text keeps its
+/// characters (the layout writes LF lines, as it always has).
+#[test]
+fn fmt_shortens_a_crlf_unicode_file_with_an_error_elsewhere() {
+    let source = "module App.Main exposing (run, broken)\r\n\r\n/// «hello» 👋\r\nbump : List Int -> List Int\r\nlet bump xs = List.map (fun x -> x + 1) xs\r\n\r\nrun : List Int -> List Int\r\nlet run xs = bump xs\r\n\r\nbroken : Int\r\nlet broken = \"not an int\"\r\n";
+    let lib = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+    let dir = common::project(
+        "fmt_canonical_crlf",
+        &[("flick.toml", lib), ("src/App/Main.fl", source)],
+    );
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    let written = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
+    let expected = source
+        .replace("\r\n", "\n")
+        .replace("(fun x -> x + 1)", "(+ 1)");
+    assert_eq!(written, expected);
+}
