@@ -201,7 +201,8 @@ impl<'a> Gen<'a> {
                     | GoType::Ordering
                     | GoType::Record(_)
                     | GoType::Adt(_)
-                    | GoType::Tuple(_),
+                    | GoType::Tuple(_)
+                    | GoType::List(_),
                 ) => {
                     unreachable!("`?` only appears in Option-returning functions")
                 }
@@ -229,7 +230,8 @@ impl<'a> Gen<'a> {
                 | GoType::Ordering
                 | GoType::Record(_)
                 | GoType::Adt(_)
-                | GoType::Tuple(_),
+                | GoType::Tuple(_)
+                | GoType::List(_),
             ) => {
                 unreachable!("`?` only unwraps Option")
             }

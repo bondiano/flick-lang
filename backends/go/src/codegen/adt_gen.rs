@@ -34,7 +34,7 @@ fn check_template<'a>(
         return None;
     }
     let is_result = lang.is(Lang::Result, module, name);
-    let info = decls.get(&(module.to_owned(), name.to_owned()))?;
+    let info = decls.get(&(module, name))?;
     if !is_result && !info.own {
         return None;
     }
@@ -78,9 +78,8 @@ fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bo
                 if args.iter().any(|a| walk_type(decls, a, target, seen)) {
                     return true;
                 }
-                let key = (module.clone(), name.clone());
-                if seen.insert(key.clone())
-                    && let Some(info) = decls.get(&key)
+                if let Some(info) = decls.get(&(module.as_str(), name.as_str()))
+                    && seen.insert((module.clone(), name.clone()))
                 {
                     if let Some(alias) = &info.decl.alias
                         && walk_type(decls, alias, target, seen)
@@ -118,7 +117,7 @@ fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bo
         }
     }
 
-    let Some(start) = decls.get(&(start_mod.to_owned(), start_name.to_owned())) else {
+    let Some(start) = decls.get(&(start_mod, start_name)) else {
         return false;
     };
     let mut seen = HashSet::new();

@@ -2,11 +2,16 @@
 //! `with_default`, `or_else`) over concrete allocation-free `OptRepr` layouts,
 //! plus constructor target helpers shared with `call.rs`.
 
-use flick_ir::{Arm, Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Pat, Stage};
+use std::iter;
+
+use flick_backend_support::names as js_names;
+use flick_ir::{Arm, Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Pat, Rep, Stage};
+use flick_pretty::Document;
 
 use super::adt::AdtShape;
 use super::arith::Native;
 use super::closures::{Call, callee};
+use super::expr::enum_literal;
 use super::go_type::{GoType, OptCon, OptRepr, Typed, Want};
 use super::layout::{Code, call};
 use super::shape::Types;
@@ -76,17 +81,21 @@ impl<'a> Gen<'a> {
     }
 
     fn builtin_opt_shape(&self, module: &str, name: &str, depth: usize) -> Option<OptShape> {
-        if depth > 2 || self.input.own_module(module).is_some() {
+        if depth > 2 || name.contains("$s_") || name.contains("$m_") {
             return None;
         }
         let m = self.input.builtins.iter().find(|m| m.name == module)?;
+        if self.input.own_module(module).is_some() {
+            return None;
+        }
         let body = m.items.iter().find_map(|item| match &item.kind {
             ItemKind::Value {
                 name: n,
+                type_params,
                 dicts,
                 body,
                 ..
-            } if n == name && dicts.is_empty() => Some(body),
+            } if n == name && !type_params.is_empty() && dicts.is_empty() => Some(body),
             _ => None,
         })?;
         let ExprKind::Lambda { params, body } = &body.kind else {
@@ -229,6 +238,79 @@ pub(super) struct ResolvedCon<'a> {
 }
 
 impl<'a> Gen<'a> {
+    /// Builds a value of the constructor `c` from its fields, holding the
+    /// dictionaries `held` after them.
+    pub(super) fn construct(&mut self, c: &Constructor, held: Vec<Document<'a>>) -> Call<'a> {
+        let a = self.a;
+        let tag = a.alloc_str(&names::string(&self.tag(c)));
+        let native = self
+            .specialized
+            .then(|| js_names::native(self.input.lang, c))
+            .flatten();
+        match &c.rep {
+            Rep::Literal(l) => {
+                let lit = a.alloc_str(&enum_literal(l));
+                Box::new(move |_, _: &[Code<'a>]| a.text(lit).into())
+            }
+            Rep::Tagged if c.arity == 0 && held.is_empty() => {
+                if let Some((ty, own::Held::Zero)) = self.own_type(c) {
+                    let value = a.alloc_str(&format!("flickrt.Value({ty}{{}})"));
+                    return Box::new(move |_, _: &[Code<'a>]| a.text(value).into());
+                }
+                if native == Some(js_names::Native::None) {
+                    return Box::new(move |_, _: &[Code<'a>]| Code::leaf(a, "flickrt.None"));
+                }
+                let value = self.once(&format!("flickrt.Nullary({tag})"));
+                Box::new(move |_, _: &[Code<'a>]| a.text(value).into())
+            }
+            Rep::Tagged => {
+                let own = held
+                    .is_empty()
+                    .then(|| self.own_type(c))
+                    .flatten()
+                    .and_then(|(ty, held)| match held {
+                        own::Held::Zero => None,
+                        own::Held::Fields(slots) => {
+                            Some((a.alloc_str(&own::make(&ty)), Some(slots)))
+                        }
+                        own::Held::Record(_) => Some((a.alloc_str(&own::of(&ty)), None)),
+                    });
+                let direct_one = (own.is_none() && held.is_empty() && c.arity == 1)
+                    .then_some(native)
+                    .flatten()
+                    .and_then(|n| match n {
+                        js_names::Native::Some => Some("flickrt.Some"),
+                        js_names::Native::Ok => Some("flickrt.Ok"),
+                        js_names::Native::Err => Some("flickrt.Err"),
+                        js_names::Native::None => None,
+                    });
+                Box::new(move |_, args: &[Code<'a>]| match &own {
+                    Some((make, Some(slots))) if slots.iter().any(Option::is_some) => {
+                        let args = args.iter().enumerate().map(|(i, arg)| match slots[i] {
+                            Some(native) => native.field_unbox(a, arg.doc),
+                            None => arg.doc,
+                        });
+                        call(a, *make, args).into()
+                    }
+                    Some((make, _)) => {
+                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
+                        call(a, *make, args).into()
+                    }
+                    None => {
+                        if let Some(helper) = direct_one
+                            && let [only] = args
+                        {
+                            return call(a, helper, [only.doc]).into();
+                        }
+                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
+                        call(a, "flickrt.NewData", iter::once(a.text(tag)).chain(args)).into()
+                    }
+                })
+            }
+            Rep::Unboxed | Rep::Typeof(_) => Box::new(|_, args: &[Code<'a>]| args[0]),
+        }
+    }
+
     pub(super) fn resolve_con_target(
         &mut self,
         c: &Constructor,

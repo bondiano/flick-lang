@@ -192,7 +192,7 @@ impl GoAbiType {
         {
             return None;
         }
-        let Some(info) = decls.get(&(module.to_owned(), name.to_owned())) else {
+        let Some(info) = decls.get(&(module, name)) else {
             return Some(Self::Opaque(None));
         };
         let decl = info.decl;

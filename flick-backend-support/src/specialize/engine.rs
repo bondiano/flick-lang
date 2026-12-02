@@ -2,20 +2,22 @@
 //! and instantiation/output-size budget enforcement.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ptr;
 
-use flick_ir::{Constructor, Dict, Foreign, Program, TypeInterner, TypeRef};
+use flick_ir::{Dict, ExprKind, Foreign, IrType, LangItem, Module, Program, TypeInterner, TypeRef};
 
-use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout, TypeRepr};
+use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
 use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
 use super::ir::{ExprCounts, SpecExpr, count_expr};
-use super::type_util::{is_concrete_layout_type, mentions_any_free_var, subst_dict};
+use super::type_util::is_concrete_layout_type;
 use super::types::{
-    CanonicalDict, CtorKey, DefKey, DefMode, DictSpec, FallbackReason, InstanceKey,
-    SpecializedCtor, SpecializedDef, SpecializedForeign, SpecializedInstance, SymbolId,
-    mangle_foreign, mangle_key, mangle_runtime_instance,
+    CanonicalDict, CtorKey, DefKey, DefMode, DefStreamSink, DictSpec, DirectMethodReq,
+    FallbackReason, InstanceKey, SpecializedCtor, SpecializedDef, SpecializedForeign,
+    SpecializedInstance, StreamSymbolIndex, SymbolId, mangle_foreign, mangle_key,
+    mangle_runtime_instance,
 };
-use super::work::WorkItem;
+use super::work::{WorkItem, can_specialize_direct_method};
 use super::{
     BudgetKind, DiagnosticKind, SpecializeConfig, SpecializeDiagnostic, SpecializeError,
     SpecializeStats, SpecializedProgram,
@@ -25,13 +27,14 @@ use super::{
 pub(crate) struct Specializer<'p> {
     pub index: ProgramIndex<'p>,
     pub classification: Classification,
-    pub layout_engine: LayoutEngine<'p>,
+    pub layout_engine: Option<LayoutEngine<'p>>,
     pub interner: TypeInterner,
     pub config: SpecializeConfig,
 
     seen_keys: BTreeMap<InstanceKey, SymbolId>,
     seen_runtime_instances: BTreeMap<DefKey, SymbolId>,
     seen_foreigns: BTreeMap<(DefKey, bool), SymbolId>,
+    concrete_cache: BTreeMap<usize, (TypeRef, bool)>,
     pending: VecDeque<WorkItem>,
 
     pub definitions: BTreeMap<SymbolId, SpecializedDef>,
@@ -39,10 +42,14 @@ pub(crate) struct Specializer<'p> {
     pub instances: BTreeMap<SymbolId, SpecializedInstance>,
     pub foreigns: BTreeMap<SymbolId, SpecializedForeign>,
     pub layouts: BTreeMap<TypeRef, TypeLayout>,
+    pub stream_index: StreamSymbolIndex,
     diagnostics: Vec<SpecializeDiagnostic>,
     reported_fallbacks: BTreeSet<DefKey>,
 
     pub direct_dict_calls: usize,
+    pub total_counts: ExprCounts,
+    pub dropped_fallbacks: usize,
+    streamed_specialized: usize,
     total_specialized: usize,
     instances_per_def: BTreeMap<DefKey, usize>,
     estimated_bytes: usize,
@@ -55,9 +62,59 @@ pub(crate) fn run(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    let index = ProgramIndex::build(program);
+    let index = ProgramIndex::build(program, roots);
+    let layout_engine = if config.compute_layouts {
+        Some(LayoutEngine::new(program, primitives.clone())?)
+    } else {
+        None
+    };
+    run_with(index, layout_engine, roots, config, None)
+}
+
+/// Entry point invoked by [`super::specialize_modules`].
+pub(crate) fn run_modules<'p>(
+    modules: &[&'p Module],
+    lang: &'p [LangItem],
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+) -> Result<SpecializedProgram, SpecializeError> {
+    let index = ProgramIndex::build_refs(modules, roots);
+    let layout_engine = if config.compute_layouts {
+        Some(LayoutEngine::from_refs(modules, lang, primitives.clone())?)
+    } else {
+        None
+    };
+    run_with(index, layout_engine, roots, config, None)
+}
+
+/// Streaming entry point invoked by [`super::specialize_modules_streaming`].
+pub(crate) fn run_modules_streaming<'p>(
+    modules: &[&'p Module],
+    lang: &'p [LangItem],
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    sink: &mut DefStreamSink<'_>,
+) -> Result<SpecializeStats, SpecializeError> {
+    let index = ProgramIndex::build_refs(modules, roots);
+    let layout_engine = if config.compute_layouts {
+        Some(LayoutEngine::from_refs(modules, lang, primitives.clone())?)
+    } else {
+        None
+    };
+    let out = run_with(index, layout_engine, roots, config, Some(sink))?;
+    Ok(out.stats)
+}
+
+fn run_with<'p>(
+    index: ProgramIndex<'p>,
+    layout_engine: Option<LayoutEngine<'p>>,
+    roots: &[DefKey],
+    config: &SpecializeConfig,
+    mut sink: Option<&mut DefStreamSink<'_>>,
+) -> Result<SpecializedProgram, SpecializeError> {
     let classification = classify_program(&index);
-    let layout_engine = LayoutEngine::new(program, primitives.clone())?;
 
     let mut spec = Specializer {
         index,
@@ -68,15 +125,20 @@ pub(crate) fn run(
         seen_keys: BTreeMap::new(),
         seen_runtime_instances: BTreeMap::new(),
         seen_foreigns: BTreeMap::new(),
+        concrete_cache: BTreeMap::new(),
         pending: VecDeque::new(),
         definitions: BTreeMap::new(),
         constructors: BTreeMap::new(),
         instances: BTreeMap::new(),
         foreigns: BTreeMap::new(),
         layouts: BTreeMap::new(),
+        stream_index: StreamSymbolIndex::default(),
         diagnostics: Vec::new(),
         reported_fallbacks: BTreeSet::new(),
         direct_dict_calls: 0,
+        total_counts: ExprCounts::default(),
+        dropped_fallbacks: 0,
+        streamed_specialized: 0,
         total_specialized: 0,
         instances_per_def: BTreeMap::new(),
         estimated_bytes: 0,
@@ -122,7 +184,17 @@ pub(crate) fn run(
     }
 
     while let Some(item) = spec.pending.pop_front() {
-        spec.process(item)?;
+        if let Some(def) = spec.process(item)? {
+            if let Some(cb) = sink.as_deref_mut() {
+                match def.mode {
+                    DefMode::Specialized => spec.streamed_specialized += 1,
+                    DefMode::Fallback(_) => spec.dropped_fallbacks += 1,
+                }
+                cb(def, &spec.stream_index);
+            } else {
+                spec.definitions.insert(def.symbol.clone(), def);
+            }
+        }
     }
 
     let stats = spec.compute_stats();
@@ -139,120 +211,15 @@ pub(crate) fn run(
 }
 
 impl Specializer<'_> {
-    /// Computes and caches the deterministic [`TypeLayout`] for concrete `ty`.
-    pub(crate) fn ensure_layout(&mut self, ty: &TypeRef) -> Result<&TypeLayout, SpecializeError> {
-        if !self.layouts.contains_key(ty) {
-            let layout = self.layout_engine.layout(ty)?;
-            self.layouts.insert(ty.clone(), layout);
+    /// Cached concreteness check keyed by `TypeRef` allocation address.
+    pub(crate) fn is_concrete(&mut self, ty: &TypeRef) -> bool {
+        let key = ptr::from_ref::<IrType>(&**ty) as usize;
+        if let Some(&(_, ok)) = self.concrete_cache.get(&key) {
+            return ok;
         }
-        Ok(&self.layouts[ty])
-    }
-
-    /// Resolves a closed record field `(index, offset, size)` using
-    /// [`LayoutEngine`].
-    pub(crate) fn record_field_offset(
-        &mut self,
-        rec_ty: &TypeRef,
-        label: &str,
-    ) -> Result<Option<(usize, u64, u64)>, SpecializeError> {
-        let Some(slot) = rec_ty.record_field_slot(label) else {
-            return Ok(None);
-        };
-        if !is_concrete_layout_type(rec_ty, &self.index) {
-            return Ok(None);
-        }
-        let layout = self.ensure_layout(rec_ty)?;
-        let TypeRepr::Record(rec) = &layout.repr else {
-            return Ok(None);
-        };
-        let field = &rec.fields[slot].field;
-        Ok(Some((slot, field.offset, field.size)))
-    }
-
-    /// Returns which field indices of `ctor` must be stored as boxed cells.
-    pub(crate) fn ctor_boxed_fields(&self, ctor: &Constructor, boxed: bool) -> Vec<usize> {
-        if let Some((_, decl)) = self.index.ctor_decl(ctor)
-            && !decl.existentials.is_empty()
-        {
-            let ex: BTreeSet<&str> = decl.existentials.iter().map(String::as_str).collect();
-            return decl
-                .fields
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| (boxed || mentions_any_free_var(f, &ex)).then_some(i))
-                .collect();
-        }
-        if boxed {
-            (0..ctor.arity).collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Registers a reachable constructor and computes its concrete ADT layout
-    /// when monomorphized.
-    pub(crate) fn register_ctor(
-        &mut self,
-        ctor: &Constructor,
-        result_ty: Option<&TypeRef>,
-        boxed: bool,
-    ) {
-        let key = CtorKey {
-            module: ctor.module.clone(),
-            ty: ctor.ty.clone(),
-            name: ctor.name.clone(),
-            type_args: if boxed {
-                Vec::new()
-            } else {
-                ctor.type_args.clone()
-            },
-            boxed,
-        };
-        if self.constructors.contains_key(&key) {
-            return;
-        }
-        let concrete_result = result_ty
-            .filter(|t| is_concrete_layout_type(t, &self.index))
-            .cloned()
-            .or_else(|| {
-                if !boxed
-                    && ctor
-                        .type_args
-                        .iter()
-                        .all(|a| is_concrete_layout_type(a, &self.index))
-                {
-                    let decl_arity = self
-                        .index
-                        .type_decls
-                        .get(&(ctor.module.clone(), ctor.ty.clone()))
-                        .map_or(ctor.type_args.len(), |d| d.params.len());
-                    if decl_arity == ctor.type_args.len() {
-                        Some(self.interner.named(
-                            ctor.module.clone(),
-                            ctor.ty.clone(),
-                            ctor.type_args.clone(),
-                        ))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            });
-        let layout = concrete_result
-            .as_ref()
-            .and_then(|res| self.ensure_layout(res).ok().cloned());
-        let boxed_fields = self.ctor_boxed_fields(ctor, boxed);
-        self.constructors.insert(
-            key.clone(),
-            SpecializedCtor {
-                key,
-                ctor: ctor.clone(),
-                result_ty: concrete_result,
-                layout,
-                boxed_fields,
-            },
-        );
+        let ok = is_concrete_layout_type(ty, &self.index);
+        self.concrete_cache.insert(key, (ty.clone(), ok));
+        ok
     }
 
     /// Enqueues a monomorphized top-level value definition, enforcing
@@ -274,6 +241,7 @@ impl Specializer<'_> {
         self.check_instance_budget(def)?;
         let symbol = mangle_key(&key);
         self.seen_keys.insert(key, symbol.clone());
+        self.stream_index.insert_specialized(&symbol, &def.0);
         self.total_specialized += 1;
         *self.instances_per_def.entry(def.clone()).or_insert(0) += 1;
         self.pending.push_back(WorkItem::SpecializedValue {
@@ -294,6 +262,7 @@ impl Specializer<'_> {
         }
         let symbol = mangle_key(&key);
         self.seen_keys.insert(key, symbol.clone());
+        self.stream_index.defs.insert(symbol.clone(), def.clone());
         if self.reported_fallbacks.insert(def.clone()) {
             self.diagnostics.push(SpecializeDiagnostic {
                 def: def.clone(),
@@ -312,77 +281,64 @@ impl Specializer<'_> {
         symbol
     }
 
-    /// Resolves a statically known [`CanonicalDict`] (including superclass
-    /// chains) to its target `(module, instance_name)` and static context args.
-    pub(crate) fn resolve_static_instance(
-        &self,
-        canon: &CanonicalDict,
-    ) -> Option<(DefKey, Vec<CanonicalDict>)> {
-        match canon {
-            CanonicalDict::Instance { module, name, args } => {
-                let key = (module.clone(), name.clone());
-                matches!(self.index.items.get(&key), Some(ItemEntry::Instance { .. }))
-                    .then_some((key, args.clone()))
-            }
-            CanonicalDict::Super { dict, class } => {
-                let (inst_key, ctx_args) = self.resolve_static_instance(dict)?;
-                let Some(ItemEntry::Instance { info, .. }) = self.index.items.get(&inst_key) else {
-                    return None;
-                };
-                let (_, super_dict) = info.supers.iter().find(|(c, _)| c == class)?;
-                let ctx_env: BTreeMap<String, Dict> = info
-                    .context
-                    .iter()
-                    .cloned()
-                    .zip(ctx_args.iter().map(CanonicalDict::to_dict))
-                    .collect();
-                let resolved_super = subst_dict(super_dict, &ctx_env);
-                let canon_super = CanonicalDict::from_static(&resolved_super)?;
-                self.resolve_static_instance(&canon_super)
-            }
-            _ => None,
-        }
-    }
-
     /// Enqueues a devirtualized direct call to a known class instance method.
     pub(crate) fn enqueue_direct_method(
         &mut self,
-        instance: &DefKey,
-        method: &str,
-        context_dicts: Vec<CanonicalDict>,
-        type_args: Vec<TypeRef>,
-        method_dict_specs: Vec<DictSpec>,
+        req: DirectMethodReq,
     ) -> Result<Option<SymbolId>, SpecializeError> {
-        let Some(ItemEntry::Instance { info, methods, .. }) = self.index.items.get(instance) else {
+        let Some(ItemEntry::Instance { methods, .. }) = self.index.items.get(&req.instance) else {
             return Ok(None);
         };
-        let has_method = methods.iter().any(|(m, _)| m == method)
-            || info.defaults.iter().any(|(m, _, _)| m == method);
-        if !has_method {
+        if !can_specialize_direct_method(&self.index, &req) {
             return Ok(None);
         }
         let key = InstanceKey::InstanceMethod {
-            instance: instance.clone(),
-            method: method.to_owned(),
-            context_dicts: context_dicts.clone(),
-            type_args: type_args.clone(),
-            method_dict_specs: method_dict_specs.clone(),
+            instance: req.instance.clone(),
+            method: req.method.clone(),
+            context_dicts: req.context_dicts.clone(),
+            type_args: req.type_args.clone(),
+            type_subst: req.type_subst.clone(),
+            method_dict_specs: req.method_dict_specs.clone(),
         };
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(Some(existing.clone()));
         }
-        self.check_instance_budget(instance)?;
+        self.check_instance_budget(&req.instance)?;
         let symbol = mangle_key(&key);
         self.seen_keys.insert(key, symbol.clone());
+        self.stream_index
+            .insert_specialized(&symbol, &req.instance.0);
+        if methods
+            .iter()
+            .find(|(m, _)| m == &req.method)
+            .is_some_and(|(_, body)| match &body.kind {
+                ExprKind::Abstract(names, _) => (0..names.len())
+                    .all(|i| matches!(req.method_dict_specs.get(i), Some(DictSpec::Known(_)))),
+                _ => true,
+            })
+        {
+            let dict = Dict::Instance {
+                module: req.instance.0.clone(),
+                name: req.instance.1.clone(),
+                args: req
+                    .context_dicts
+                    .iter()
+                    .map(CanonicalDict::to_dict)
+                    .collect(),
+            };
+            self.stream_index.direct_methods.insert(
+                symbol.clone(),
+                (dict, req.method.clone(), req.call_ty.clone()),
+            );
+        }
         self.total_specialized += 1;
-        *self.instances_per_def.entry(instance.clone()).or_insert(0) += 1;
+        *self
+            .instances_per_def
+            .entry(req.instance.clone())
+            .or_insert(0) += 1;
         self.pending.push_back(WorkItem::DirectMethod {
             symbol: symbol.clone(),
-            instance: instance.clone(),
-            method: method.to_owned(),
-            context_dicts,
-            type_args,
-            method_dict_specs,
+            req,
         });
         Ok(Some(symbol))
     }
@@ -396,6 +352,9 @@ impl Specializer<'_> {
         let symbol = mangle_runtime_instance(module, name);
         self.seen_runtime_instances
             .insert(def.clone(), symbol.clone());
+        self.stream_index
+            .instances
+            .insert(symbol.clone(), def.clone());
         self.pending.push_back(WorkItem::RuntimeInstance {
             symbol: symbol.clone(),
             def,
@@ -460,6 +419,7 @@ impl Specializer<'_> {
     ) -> Result<(), SpecializeError> {
         let mut counts = ExprCounts::default();
         count_expr(expr, &mut counts);
+        self.total_counts.add_assign(&counts);
         self.estimated_bytes = self
             .estimated_bytes
             .saturating_add(counts.estimated_bytes());
@@ -477,22 +437,16 @@ impl Specializer<'_> {
     }
 
     fn compute_stats(&self) -> SpecializeStats {
-        let mut counts = ExprCounts::default();
-        let mut specialized_instances = 0;
-        let mut fallback_definitions = 0;
+        let mut specialized_instances = self.streamed_specialized;
+        let mut fallback_definitions = self.dropped_fallbacks;
 
         for def in self.definitions.values() {
             match def.mode {
                 DefMode::Specialized => specialized_instances += 1,
                 DefMode::Fallback(_) => fallback_definitions += 1,
             }
-            count_expr(&def.body, &mut counts);
         }
-        for inst in self.instances.values() {
-            for body in inst.methods.values() {
-                count_expr(body, &mut counts);
-            }
-        }
+        let counts = &self.total_counts;
         let polymorphic_foreigns = self.foreigns.values().filter(|f| f.polymorphic).count();
 
         SpecializeStats {

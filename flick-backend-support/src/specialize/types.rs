@@ -238,11 +238,49 @@ pub enum InstanceKey {
         method: String,
         context_dicts: Vec<CanonicalDict>,
         type_args: Vec<TypeRef>,
+        type_subst: Vec<(String, TypeRef)>,
         method_dict_specs: Vec<DictSpec>,
     },
     /// Uniform boxed-cell fallback compiled once for `def`.
     Fallback { def: DefKey },
 }
+
+/// Request parameters for enqueuing a devirtualized direct instance method.
+#[derive(Debug, Clone)]
+pub(crate) struct DirectMethodReq {
+    pub instance: DefKey,
+    pub method: String,
+    pub context_dicts: Vec<CanonicalDict>,
+    pub type_args: Vec<TypeRef>,
+    pub type_subst: Vec<(String, TypeRef)>,
+    pub method_dict_specs: Vec<DictSpec>,
+    pub call_ty: Option<TypeRef>,
+}
+
+/// Pre-indexed symbol targets available during streaming materialization.
+#[derive(Debug, Default)]
+pub struct StreamSymbolIndex {
+    pub defs: BTreeMap<SymbolId, DefKey>,
+    pub instances: BTreeMap<SymbolId, DefKey>,
+    pub direct_methods: BTreeMap<SymbolId, (Dict, String, Option<TypeRef>)>,
+}
+
+impl StreamSymbolIndex {
+    pub(crate) fn insert_specialized(&mut self, symbol: &SymbolId, module: &str) {
+        let prefix = format!("{module}.");
+        let item_name = symbol
+            .0
+            .strip_prefix(&prefix)
+            .unwrap_or(&symbol.0)
+            .to_owned();
+        self.defs
+            .insert(symbol.clone(), (module.to_owned(), item_name));
+    }
+}
+
+/// Callback receiving each lowered specialized definition immediately so its
+/// [`SpecExpr`] body can be materialized and freed before lowering the next item.
+pub type DefStreamSink<'a> = dyn FnMut(SpecializedDef, &StreamSymbolIndex) + 'a;
 
 /// Value representation at a parameter, local, or expression boundary.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -260,6 +298,9 @@ pub struct SpecializedDef {
     pub symbol: SymbolId,
     pub source: DefKey,
     pub mode: DefMode,
+    /// When this definition is a devirtualized class instance method, records
+    /// `(instance, method_name, static_context_dicts)`.
+    pub direct_method: Option<(DefKey, String, Vec<CanonicalDict>)>,
     /// Concrete type arguments (`Vec::new()` for fallback definitions).
     pub type_args: Vec<TypeRef>,
     /// Runtime dictionary parameter names remaining after devirtualizing
@@ -349,6 +390,7 @@ pub(crate) fn mangle_key(key: &InstanceKey) -> SymbolId {
             method,
             context_dicts,
             type_args,
+            type_subst,
             method_dict_specs,
         } => {
             let ctx: Vec<String> = context_dicts
@@ -356,7 +398,16 @@ pub(crate) fn mangle_key(key: &InstanceKey) -> SymbolId {
                 .map(CanonicalDict::canonical_text)
                 .collect();
             let sig = format_spec_sig(type_args, method_dict_specs);
-            let payload = format!("M|{module}|{name}|{method}|{}|{sig}", ctx.join(";"));
+            let payload = if type_subst.is_empty() {
+                format!("M|{module}|{name}|{method}|{}|{sig}", ctx.join(";"))
+            } else {
+                let sub: Vec<String> = type_subst.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                format!(
+                    "M|{module}|{name}|{method}|{}|{sig}|S[{}]",
+                    ctx.join(";"),
+                    sub.join(",")
+                )
+            };
             let hash = fnv1a_64(payload.as_bytes());
             SymbolId(format!("{module}.{name}${method}$m_{hash:016x}"))
         }

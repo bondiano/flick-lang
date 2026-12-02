@@ -161,6 +161,7 @@ pub(super) fn finish_output<'a>(
     fields: &own::CtorFields,
     mut diagnostics: Vec<Unsupported>,
     mut go_imports: BTreeSet<String>,
+    list_conversions: Vec<super::ListConversionSite>,
 ) -> Output {
     let packages = main_file::packages(modules, reached);
     let zones = main_file::zones(modules, reached);
@@ -179,6 +180,7 @@ pub(super) fn finish_output<'a>(
         diagnostics,
         packages,
         go_imports,
+        list_conversions,
     }
 }
 

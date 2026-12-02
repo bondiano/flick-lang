@@ -43,7 +43,7 @@ pub fn path(root: &Path) -> PathBuf {
 /// later miss only cannot say what changed.
 pub fn save(root: &Path, key: &Signed) {
     if let Ok(json) = serde_json::to_string(&key.parts) {
-        let _ = fs::write(path(root), json);
+        let _ = crate::saved::write(&path(root), json.as_bytes());
     }
 }
 

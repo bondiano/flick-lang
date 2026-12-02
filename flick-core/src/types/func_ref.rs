@@ -2,11 +2,13 @@
 //! closures takes as a plain function pointer. Where one is expected, the
 //! value is checked against `a -> b` and must then be closed: the name of a
 //! top-level function that takes no class dictionary at its type, or a
-//! lambda that uses no local and no dictionary of the code around it. A
-//! dictionary counts as a capture: it is a value the closure would carry.
+//! lambda, section or application hole that uses no local and no dictionary
+//! of the code around it. A dictionary counts as a capture: it is a value
+//! the closure would carry.
 
 use super::Checker;
 use super::classes::Dict;
+use super::holes::has_hole;
 use super::ty::Type;
 use super::typing::{Range, Ref};
 use crate::diagnostics::codes;
@@ -23,12 +25,18 @@ pub(super) enum FuncRefSite {
     /// The name of a top-level function: any dictionary passed at it is
     /// one the reference would carry.
     Name { range: Range, name: String },
-    /// A lambda checked where the code around it assumes the dictionaries
-    /// `outer`: one of them used inside is a capture.
-    Lambda { range: Range, outer: Vec<Dict> },
+    /// A lambda, section or application hole checked where the code around
+    /// it assumes the dictionaries `outer`: one of them used inside is a
+    /// capture.
+    Lambda {
+        range: Range,
+        outer: Vec<Dict>,
+        what: &'static str,
+    },
 }
 
-const CLOSED: &str = "a `FuncRef` is a top-level function or a lambda that captures nothing";
+const CLOSED: &str =
+    "a `FuncRef` is a top-level function, or a lambda or section that captures nothing";
 
 impl Checker<'_> {
     /// The function type of a `FuncRef`.
@@ -70,7 +78,14 @@ impl Checker<'_> {
             self.check_value(node, fn_ty);
             return expected.clone();
         }
-        if node.kind == K::FunExpr {
+        // a section and an application hole are typed as the lambda they stand for
+        let what = match node.kind {
+            K::FunExpr => Some("lambda"),
+            K::SectionExpr | K::OperatorSection => Some("section"),
+            K::AppExpr if has_hole(node) => Some("application hole"),
+            _ => None,
+        };
+        if let Some(what) = what {
             let (locals, uses) = (self.cx.locals.len(), self.uses_mark());
             let outer = self.outer_dictionaries();
             self.check_value(node, fn_ty);
@@ -81,12 +96,13 @@ impl Checker<'_> {
                     codes::F015,
                     at,
                     format!(
-                        "the lambda captures `{name}`, but {CLOSED}: pass `{name}` as an argument"
+                        "the {what} captures `{name}`, but {CLOSED}: pass `{name}` as an argument"
                     ),
                 );
             }
             let range = node.range();
-            self.func_refs.push(FuncRefSite::Lambda { range, outer });
+            self.func_refs
+                .push(FuncRefSite::Lambda { range, outer, what });
             return expected.clone();
         }
         let actual = self.infer(node);
@@ -211,7 +227,7 @@ impl Checker<'_> {
             let (range, outer) = match &site {
                 FuncRefSite::Name { range, .. } => (*range, None),
                 FuncRefSite::Lambda { outer, .. } if outer.is_empty() => continue,
-                FuncRefSite::Lambda { range, outer } => (*range, Some(outer)),
+                FuncRefSite::Lambda { range, outer, .. } => (*range, Some(outer)),
             };
             let found = self
                 .typing
@@ -227,11 +243,11 @@ impl Checker<'_> {
                 (FuncRefSite::Name { name, .. }, _) => format!(
                     "`{name}` takes class dictionaries at this type, which a `FuncRef` cannot carry: call it from a lambda, `fun x -> {name} x`"
                 ),
-                (FuncRefSite::Lambda { .. }, Dict::Given(given)) => format!(
-                    "the lambda uses the dictionary of `{given}` that the code around it assumes, but {CLOSED}"
+                (FuncRefSite::Lambda { what, .. }, Dict::Given(given)) => format!(
+                    "the {what} uses the dictionary of `{given}` that the code around it assumes, but {CLOSED}"
                 ),
-                (FuncRefSite::Lambda { .. }, _) => format!(
-                    "the lambda uses a class dictionary of the code around it, but {CLOSED}"
+                (FuncRefSite::Lambda { what, .. }, _) => format!(
+                    "the {what} uses a class dictionary of the code around it, but {CLOSED}"
                 ),
             };
             self.error(codes::F015, Span::new(self.file, at.0, at.1), message);

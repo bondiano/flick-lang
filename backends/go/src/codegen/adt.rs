@@ -22,6 +22,7 @@ pub(super) enum AdtSlot {
     Record(RecordShape),
     Adt(Box<AdtShape>),
     Tuple(Box<TupleShape>),
+    List(Box<GoType>),
     Unit,
 }
 
@@ -89,38 +90,46 @@ impl AdtSlot {
             return None;
         }
         let unfolded = unfold_head(decls, ty).ok()?;
-        if unfolded
-            .as_bare_con()
-            .is_some_and(|(m, n)| lang.is(Lang::Unit, m, n))
-        {
-            return Some(AdtSlot::Unit);
+        match &*unfolded {
+            IrType::Tuple(_) => TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                .filter(|t| !t.contains_value())
+                .map(|t| AdtSlot::Tuple(Box::new(t))),
+            IrType::Record { .. } => RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                .filter(|r| !r.has_value_slots())
+                .map(AdtSlot::Record),
+            IrType::Named { module, name, args } => {
+                if args.is_empty() && lang.is(Lang::Unit, module, name) {
+                    return Some(AdtSlot::Unit);
+                }
+                if args.is_empty() && is_ordering_type(lang, module, name) {
+                    return Some(AdtSlot::Ordering);
+                }
+                if let Some(native) = Native::of(lang, Some(&unfolded)) {
+                    return Some(AdtSlot::Scalar(native));
+                }
+                if lang.is(Lang::Option, module, name) {
+                    return OptRepr::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                        .filter(|o| !o.contains_value())
+                        .map(AdtSlot::Opt);
+                }
+                if lang.is(Lang::List, module, name) {
+                    return match super::list_typed::list_of_depth(lang, decls, &unfolded, depth + 1)
+                    {
+                        Some(GoType::List(elem)) if !elem.contains_value() => {
+                            Some(AdtSlot::List(elem))
+                        }
+                        _ => None,
+                    };
+                }
+                AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                    .map(|a| AdtSlot::Adt(Box::new(a)))
+            }
+            IrType::Var(_)
+            | IrType::App { .. }
+            | IrType::Fun { .. }
+            | IrType::Forall { .. }
+            | IrType::Exists { .. } => None,
         }
-        if unfolded
-            .as_bare_con()
-            .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
-        {
-            return Some(AdtSlot::Ordering);
-        }
-        if let Some(native) = Native::of(lang, Some(&unfolded)) {
-            return Some(AdtSlot::Scalar(native));
-        }
-        if let Some(opt) = OptRepr::of_depth(lang, decls, Some(&unfolded), depth + 1)
-            && !opt.contains_value()
-        {
-            return Some(AdtSlot::Opt(opt));
-        }
-        if let Some(rec) = RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-            && !rec.has_value_slots()
-        {
-            return Some(AdtSlot::Record(rec));
-        }
-        if let Some(tup) = TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-            && !tup.contains_value()
-        {
-            return Some(AdtSlot::Tuple(Box::new(tup)));
-        }
-        AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-            .map(|adt| AdtSlot::Adt(Box::new(adt)))
     }
 
     pub(super) fn go_type(&self) -> String {
@@ -131,6 +140,7 @@ impl AdtSlot {
             AdtSlot::Record(r) => r.go_type(),
             AdtSlot::Adt(a) => a.go_type(),
             AdtSlot::Tuple(t) => t.go_type(),
+            AdtSlot::List(elem) => format!("[]{}", elem.go_type()),
             AdtSlot::Unit => "flickrt.UnitType".to_owned(),
         }
     }
@@ -143,13 +153,14 @@ impl AdtSlot {
             AdtSlot::Record(r) => Some(GoType::Record(r.clone())),
             AdtSlot::Adt(a) => Some(GoType::Adt((**a).clone())),
             AdtSlot::Tuple(t) => Some(GoType::Tuple((**t).clone())),
+            AdtSlot::List(elem) => Some(GoType::List(elem.clone())),
             AdtSlot::Unit => None,
         }
     }
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            AdtSlot::Scalar(Native::String | Native::BigInt) => true,
+            AdtSlot::Scalar(Native::String | Native::BigInt) | AdtSlot::List(_) => true,
             AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => false,
             AdtSlot::Opt(r) => r.has_pointers(),
             AdtSlot::Record(r) => r.has_pointers(),
@@ -166,6 +177,7 @@ impl AdtSlot {
             AdtSlot::Record(r) => r.size_align(),
             AdtSlot::Adt(a) => a.size_align(),
             AdtSlot::Tuple(t) => t.size_align(),
+            AdtSlot::List(_) => (24, 8),
             AdtSlot::Unit => (0, 1),
         }
     }
@@ -184,7 +196,8 @@ impl AdtSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            AdtSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
+            AdtSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt)
+            | AdtSlot::List(_) => false,
             AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => true,
             AdtSlot::Opt(r) => r.is_go_comparable(),
             AdtSlot::Record(r) => r.is_go_comparable(),
@@ -215,6 +228,12 @@ impl AdtSlot {
             AdtSlot::Tuple(t) => {
                 feed(&[7]);
                 feed(&t.shape_hash().to_le_bytes());
+            }
+            AdtSlot::List(elem) => {
+                feed(&[8]);
+                let s = elem.go_type();
+                feed(&(s.len() as u64).to_le_bytes());
+                feed(s.as_bytes());
             }
         }
     }

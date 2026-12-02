@@ -3,17 +3,19 @@
 
 use std::collections::BTreeMap;
 
-use flick_ir::{Dict, Expr, ExprKind, TypeRef, default_method};
+use flick_ir::{Constructor, Dict, Expr, ExprKind, TypeRef, default_method};
+
+use crate::layout::{TypeLayout, TypeRepr};
 
 use super::SpecializeError;
-use super::classify::ItemEntry;
+use super::classify::{ItemEntry, ProgramIndex};
 use super::engine::Specializer;
-use super::ir::{SpecDict, SpecExpr, SpecExprKind};
+use super::ir::{SpecDict, SpecExpr, SpecExprKind, count_expr};
 use super::lower::{LowerCtx, LowerMode, coerce};
-use super::type_util::{is_concrete_layout_type, subst_dict, subst_type};
+use super::type_util::{is_concrete_layout_type, respan_expr, subst_dict, subst_type};
 use super::types::{
-    CanonicalDict, DefKey, DefMode, DictSpec, FallbackReason, SpecializedDef, SpecializedInstance,
-    SymbolId, ValueRep,
+    CanonicalDict, CtorKey, DefKey, DefMode, DictSpec, DirectMethodReq, FallbackReason,
+    SpecializedCtor, SpecializedDef, SpecializedInstance, SymbolId, ValueRep,
 };
 
 /// One pending work item processed deterministically in FIFO order.
@@ -26,11 +28,7 @@ pub(crate) enum WorkItem {
     },
     DirectMethod {
         symbol: SymbolId,
-        instance: DefKey,
-        method: String,
-        context_dicts: Vec<CanonicalDict>,
-        type_args: Vec<TypeRef>,
-        method_dict_specs: Vec<DictSpec>,
+        req: DirectMethodReq,
     },
     FallbackValue {
         symbol: SymbolId,
@@ -44,7 +42,10 @@ pub(crate) enum WorkItem {
 }
 
 impl Specializer<'_> {
-    pub(crate) fn process(&mut self, item: WorkItem) -> Result<(), SpecializeError> {
+    pub(crate) fn process(
+        &mut self,
+        item: WorkItem,
+    ) -> Result<Option<SpecializedDef>, SpecializeError> {
         match item {
             WorkItem::SpecializedValue {
                 symbol,
@@ -52,28 +53,15 @@ impl Specializer<'_> {
                 type_args,
                 dict_specs,
             } => self.process_specialized_value(symbol, def, type_args, &dict_specs),
-            WorkItem::DirectMethod {
-                symbol,
-                instance,
-                method,
-                context_dicts,
-                type_args,
-                method_dict_specs,
-            } => self.process_direct_method(
-                symbol,
-                instance,
-                &method,
-                &context_dicts,
-                type_args,
-                &method_dict_specs,
-            ),
+            WorkItem::DirectMethod { symbol, req } => self.process_direct_method(symbol, req),
             WorkItem::FallbackValue {
                 symbol,
                 def,
                 reason,
             } => self.process_fallback_value(symbol, def, reason),
             WorkItem::RuntimeInstance { symbol, def } => {
-                self.process_runtime_instance(symbol, &def)
+                self.process_runtime_instance(symbol, &def)?;
+                Ok(None)
             }
         }
     }
@@ -84,7 +72,7 @@ impl Specializer<'_> {
         def: DefKey,
         type_args: Vec<TypeRef>,
         dict_specs: &[DictSpec],
-    ) -> Result<(), SpecializeError> {
+    ) -> Result<Option<SpecializedDef>, SpecializeError> {
         let Some(ItemEntry::Value {
             type_params,
             dicts,
@@ -93,7 +81,7 @@ impl Specializer<'_> {
             span,
         }) = self.index.items.get(&def).copied()
         else {
-            return Ok(());
+            return Ok(None);
         };
 
         let type_subst: BTreeMap<String, TypeRef> = type_params
@@ -116,9 +104,9 @@ impl Specializer<'_> {
 
         let inst_ty = ty.map(|t| subst_type(t, &type_subst, &mut self.interner));
         if let Some(ref t) = inst_ty
-            && is_concrete_layout_type(t, &self.index)
+            && self.is_concrete(t)
         {
-            let _ = self.ensure_layout(t);
+            self.touch_layout(t);
         }
 
         let mut ctx = LowerCtx::new(self, LowerMode::Specialized, type_subst, dict_env);
@@ -126,21 +114,18 @@ impl Specializer<'_> {
         let rep = lowered_body.rep.clone();
         self.check_output_budget(&def, &lowered_body)?;
 
-        self.definitions.insert(
-            symbol.clone(),
-            SpecializedDef {
-                symbol,
-                source: def,
-                mode: DefMode::Specialized,
-                type_args,
-                runtime_dicts,
-                ty: inst_ty,
-                rep,
-                body: lowered_body,
-                span,
-            },
-        );
-        Ok(())
+        Ok(Some(SpecializedDef {
+            symbol,
+            source: def,
+            mode: DefMode::Specialized,
+            direct_method: None,
+            type_args,
+            runtime_dicts,
+            ty: inst_ty,
+            rep,
+            body: lowered_body,
+            span,
+        }))
     }
 
     fn process_fallback_value(
@@ -148,7 +133,7 @@ impl Specializer<'_> {
         symbol: SymbolId,
         def: DefKey,
         reason: FallbackReason,
-    ) -> Result<(), SpecializeError> {
+    ) -> Result<Option<SpecializedDef>, SpecializeError> {
         let Some(ItemEntry::Value {
             dicts,
             ty,
@@ -157,127 +142,78 @@ impl Specializer<'_> {
             ..
         }) = self.index.items.get(&def).copied()
         else {
-            return Ok(());
+            return Ok(None);
         };
 
         let mut ctx = LowerCtx::new(self, LowerMode::Fallback, BTreeMap::new(), BTreeMap::new());
         let lowered = ctx.lower_expr(body)?;
         let boxed_body = coerce(lowered, &ValueRep::Boxed, span);
         self.check_output_budget(&def, &boxed_body)?;
+        if !self.config.retain_fallback_bodies {
+            self.dropped_fallbacks += 1;
+            return Ok(None);
+        }
 
-        self.definitions.insert(
-            symbol.clone(),
-            SpecializedDef {
-                symbol,
-                source: def,
-                mode: DefMode::Fallback(reason),
-                type_args: Vec::new(),
-                runtime_dicts: dicts.to_vec(),
-                ty: ty.cloned(),
-                rep: ValueRep::Boxed,
-                body: boxed_body,
-                span,
-            },
-        );
-        Ok(())
+        Ok(Some(SpecializedDef {
+            symbol,
+            source: def,
+            mode: DefMode::Fallback(reason),
+            direct_method: None,
+            type_args: Vec::new(),
+            runtime_dicts: dicts.to_vec(),
+            ty: ty.cloned(),
+            rep: ValueRep::Boxed,
+            body: boxed_body,
+            span,
+        }))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn process_direct_method(
         &mut self,
         symbol: SymbolId,
-        instance: DefKey,
-        method: &str,
-        context_dicts: &[CanonicalDict],
-        type_args: Vec<TypeRef>,
-        method_dict_specs: &[DictSpec],
-    ) -> Result<(), SpecializeError> {
+        req: DirectMethodReq,
+    ) -> Result<Option<SpecializedDef>, SpecializeError> {
         let Some(ItemEntry::Instance {
             info,
             methods,
             span,
-        }) = self.index.items.get(&instance).copied()
+        }) = self.index.items.get(&req.instance).copied()
         else {
-            return Ok(());
+            return Ok(None);
         };
 
         let mut dict_env: BTreeMap<String, Dict> = info
             .context
             .iter()
             .cloned()
-            .zip(context_dicts.iter().map(CanonicalDict::to_dict))
+            .zip(req.context_dicts.iter().map(CanonicalDict::to_dict))
             .collect();
 
-        let (method_expr, runtime_dicts): (Expr, Vec<String>) = if let Some((_, body)) =
-            methods.iter().find(|(m, _)| m == method)
-        {
-            match &body.kind {
-                ExprKind::Abstract(names, inner) => {
-                    let mut rt = Vec::new();
-                    for (i, n) in names.iter().enumerate() {
-                        match method_dict_specs.get(i) {
-                            Some(DictSpec::Known(c)) => {
-                                dict_env.insert(n.clone(), c.to_dict());
-                            }
-                            _ => rt.push(n.clone()),
-                        }
-                    }
-                    ((**inner).clone(), rt)
-                }
-                _ => (body.clone(), Vec::new()),
-            }
-        } else if let Some((_, _, extra_dicts)) = info.defaults.iter().find(|(m, _, _)| m == method)
-        {
-            let def_key = (info.class.0.clone(), default_method(&info.class.1, method));
-            let Some(ItemEntry::Value {
-                dicts: def_dicts,
-                body: def_body,
-                ..
-            }) = self.index.items.get(&def_key).copied()
-            else {
-                return Ok(());
-            };
-            let self_dict = Dict::Instance {
-                module: info.module.clone(),
-                name: info.name.clone(),
-                args: context_dicts.iter().map(CanonicalDict::to_dict).collect(),
-            };
-            let mut passed = vec![self_dict];
-            passed.extend(extra_dicts.iter().map(|d| subst_dict(d, &dict_env)));
-            let mut rt = Vec::new();
-            for (i, dname) in def_dicts.iter().enumerate() {
-                if let Some(d) = passed.get(i) {
-                    dict_env.insert(dname.clone(), d.clone());
-                } else {
-                    rt.push(dname.clone());
-                }
-            }
-            (def_body.clone(), rt)
-        } else {
-            return Ok(());
+        let Some((method_expr, runtime_dicts)) =
+            resolve_direct_method_body(&self.index, info, methods, span, &req, &mut dict_env)
+        else {
+            return Ok(None);
         };
 
-        let mut ctx = LowerCtx::new(self, LowerMode::Specialized, BTreeMap::new(), dict_env);
+        let type_subst: BTreeMap<String, TypeRef> = req.type_subst.into_iter().collect();
+        let mut ctx = LowerCtx::new(self, LowerMode::Specialized, type_subst, dict_env);
         let lowered = ctx.lower_expr(&method_expr)?;
         let inst_ty = lowered.ty.clone();
         let rep = lowered.rep.clone();
-        self.check_output_budget(&instance, &lowered)?;
+        self.check_output_budget(&req.instance, &lowered)?;
 
-        self.definitions.insert(
-            symbol.clone(),
-            SpecializedDef {
-                symbol,
-                source: instance,
-                mode: DefMode::Specialized,
-                type_args,
-                runtime_dicts,
-                ty: inst_ty,
-                rep,
-                body: lowered,
-                span,
-            },
-        );
-        Ok(())
+        Ok(Some(SpecializedDef {
+            symbol,
+            source: req.instance.clone(),
+            mode: DefMode::Specialized,
+            direct_method: Some((req.instance, req.method, req.context_dicts)),
+            type_args: req.type_args,
+            runtime_dicts,
+            ty: inst_ty,
+            rep,
+            body: lowered,
+            span,
+        }))
     }
 
     fn process_runtime_instance(
@@ -309,7 +245,9 @@ impl Specializer<'_> {
             let lowered = ctx.lower_expr(mbody)?;
             let boxed = coerce(lowered, &ValueRep::Boxed, mbody.span);
             self.check_output_budget(def, &boxed)?;
-            spec_methods.insert(mname.clone(), boxed);
+            if self.config.retain_fallback_bodies {
+                spec_methods.insert(mname.clone(), boxed);
+            }
         }
 
         for (mname, _, extra_dicts) in &info.defaults {
@@ -337,21 +275,246 @@ impl Specializer<'_> {
                 span,
                 None,
             );
-            spec_methods.insert(mname.clone(), call);
+            count_expr(&call, &mut self.total_counts);
+            if self.config.retain_fallback_bodies {
+                spec_methods.insert(mname.clone(), call);
+            }
         }
 
-        self.instances.insert(
-            symbol.clone(),
-            SpecializedInstance {
-                symbol,
-                module: info.module.clone(),
-                name: info.name.clone(),
-                class: info.class.clone(),
-                context: info.context.clone(),
-                supers: spec_supers,
-                methods: spec_methods,
-            },
-        );
+        if self.config.retain_fallback_bodies {
+            self.instances.insert(
+                symbol.clone(),
+                SpecializedInstance {
+                    symbol,
+                    module: info.module.clone(),
+                    name: info.name.clone(),
+                    class: info.class.clone(),
+                    context: info.context.clone(),
+                    supers: spec_supers,
+                    methods: spec_methods,
+                },
+            );
+        }
         Ok(())
     }
+
+    pub(crate) fn touch_layout(&mut self, ty: &TypeRef) {
+        if self.config.compute_layouts {
+            let _ = self.ensure_layout(ty);
+        }
+    }
+
+    /// Computes and caches the deterministic [`TypeLayout`] for concrete `ty`.
+    pub(crate) fn ensure_layout(&mut self, ty: &TypeRef) -> Option<&TypeLayout> {
+        let engine = self.layout_engine.as_mut()?;
+        if !self.layouts.contains_key(ty) {
+            let layout = engine.layout(ty).ok()?;
+            self.layouts.insert(ty.clone(), layout);
+        }
+        self.layouts.get(ty)
+    }
+
+    /// Resolves a closed record field `(index, offset, size)` using
+    /// [`LayoutEngine`](crate::layout::LayoutEngine).
+    pub(crate) fn record_field_offset(
+        &mut self,
+        rec_ty: &TypeRef,
+        label: &str,
+    ) -> Option<(usize, u64, u64)> {
+        let slot = rec_ty.record_field_slot(label)?;
+        if !self.is_concrete(rec_ty) {
+            return None;
+        }
+        if !self.config.compute_layouts {
+            return Some((slot, 0, 0));
+        }
+        let layout = self.ensure_layout(rec_ty)?;
+        let TypeRepr::Record(rec) = &layout.repr else {
+            return None;
+        };
+        let field = &rec.fields[slot].field;
+        Some((slot, field.offset, field.size))
+    }
+
+    /// Returns which field indices of `ctor` must be stored as boxed cells.
+    pub(crate) fn ctor_boxed_fields(&self, ctor: &Constructor, boxed: bool) -> Vec<usize> {
+        self.index.ctor_boxed_fields(ctor, boxed)
+    }
+
+    /// Registers a reachable constructor and computes its concrete ADT layout
+    /// when monomorphized.
+    pub(crate) fn register_ctor(
+        &mut self,
+        ctor: &Constructor,
+        result_ty: Option<&TypeRef>,
+        boxed: bool,
+    ) {
+        if !self.config.compute_layouts {
+            return;
+        }
+        let key = CtorKey {
+            module: ctor.module.clone(),
+            ty: ctor.ty.clone(),
+            name: ctor.name.clone(),
+            type_args: if boxed {
+                Vec::new()
+            } else {
+                ctor.type_args.clone()
+            },
+            boxed,
+        };
+        if self.constructors.contains_key(&key) {
+            return;
+        }
+        let concrete_result = result_ty
+            .filter(|t| is_concrete_layout_type(t, &self.index))
+            .cloned()
+            .or_else(|| {
+                if !boxed
+                    && ctor
+                        .type_args
+                        .iter()
+                        .all(|a| is_concrete_layout_type(a, &self.index))
+                {
+                    let decl_arity = self
+                        .index
+                        .type_decls
+                        .get(&(ctor.module.clone(), ctor.ty.clone()))
+                        .map_or(ctor.type_args.len(), |d| d.params.len());
+                    if decl_arity == ctor.type_args.len() {
+                        Some(self.interner.named(
+                            ctor.module.clone(),
+                            ctor.ty.clone(),
+                            ctor.type_args.clone(),
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            });
+        let layout = concrete_result
+            .as_ref()
+            .and_then(|res| self.ensure_layout(res).cloned());
+        let boxed_fields = self.ctor_boxed_fields(ctor, boxed);
+        self.constructors.insert(
+            key.clone(),
+            SpecializedCtor {
+                key,
+                ctor: ctor.clone(),
+                result_ty: concrete_result,
+                layout,
+                boxed_fields,
+            },
+        );
+    }
+}
+
+/// Checks whether `req` has matching dictionary arity for direct specialization
+/// on `index` (rejecting unapplied higher-rank method values).
+pub(crate) fn can_specialize_direct_method(
+    index: &ProgramIndex<'_>,
+    req: &DirectMethodReq,
+) -> bool {
+    let Some(ItemEntry::Instance { info, methods, .. }) = index.items.get(&req.instance) else {
+        return false;
+    };
+    if let Some((_, body)) = methods.iter().find(|(m, _)| m == &req.method) {
+        return match &body.kind {
+            ExprKind::Abstract(names, _) => req.method_dict_specs.len() == names.len(),
+            _ => req.method_dict_specs.is_empty(),
+        };
+    }
+    if let Some((_, _, extra_dicts)) = info.defaults.iter().find(|(m, _, _)| m == &req.method) {
+        let def_key = (
+            info.class.0.clone(),
+            default_method(&info.class.1, &req.method),
+        );
+        if let Some(ItemEntry::Value {
+            dicts: def_dicts, ..
+        }) = index.items.get(&def_key)
+        {
+            return 1 + extra_dicts.len() + req.method_dict_specs.len() == def_dicts.len();
+        }
+    }
+    false
+}
+
+fn resolve_direct_method_body(
+    index: &ProgramIndex<'_>,
+    info: &flick_ir::InstanceInfo,
+    methods: &[(String, Expr)],
+    span: flick_ir::Span,
+    req: &DirectMethodReq,
+    dict_env: &mut BTreeMap<String, Dict>,
+) -> Option<(Expr, Vec<String>)> {
+    if let Some((_, body)) = methods.iter().find(|(m, _)| m == &req.method) {
+        return match &body.kind {
+            ExprKind::Abstract(names, inner) => {
+                if req.method_dict_specs.len() != names.len() {
+                    return None;
+                }
+                let mut rt = Vec::new();
+                for (i, n) in names.iter().enumerate() {
+                    match req.method_dict_specs.get(i) {
+                        Some(DictSpec::Known(c)) => {
+                            dict_env.insert(n.clone(), c.to_dict());
+                        }
+                        _ => rt.push(n.clone()),
+                    }
+                }
+                Some(((**inner).clone(), rt))
+            }
+            _ => req
+                .method_dict_specs
+                .is_empty()
+                .then(|| (body.clone(), Vec::new())),
+        };
+    }
+    let (_, _, extra_dicts) = info.defaults.iter().find(|(m, _, _)| m == &req.method)?;
+    let def_key = (
+        info.class.0.clone(),
+        default_method(&info.class.1, &req.method),
+    );
+    let Some(ItemEntry::Value {
+        dicts: def_dicts,
+        body: def_body,
+        ..
+    }) = index.items.get(&def_key).copied()
+    else {
+        return None;
+    };
+    let self_dict = Dict::Instance {
+        module: info.module.clone(),
+        name: info.name.clone(),
+        args: req
+            .context_dicts
+            .iter()
+            .map(CanonicalDict::to_dict)
+            .collect(),
+    };
+    let mut passed = vec![self_dict];
+    passed.extend(extra_dicts.iter().map(|d| subst_dict(d, dict_env)));
+    if passed.len() + req.method_dict_specs.len() != def_dicts.len() {
+        return None;
+    }
+    let mut rt = Vec::new();
+    for (i, dname) in def_dicts.iter().enumerate() {
+        if let Some(d) = passed.get(i) {
+            dict_env.insert(dname.clone(), d.clone());
+        } else {
+            match req.method_dict_specs.get(i - passed.len()) {
+                Some(DictSpec::Known(c)) => {
+                    dict_env.insert(dname.clone(), c.to_dict());
+                }
+                _ => rt.push(dname.clone()),
+            }
+        }
+    }
+    let mut copied = def_body.clone();
+    if info.class.0 != req.instance.0 {
+        respan_expr(&mut copied, span);
+    }
+    Some((copied, rt))
 }

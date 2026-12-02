@@ -1,6 +1,7 @@
 //! Lexical `GoType` environment and pattern binder typing for [`super::GoInlineCost`].
 
 use std::collections::HashMap;
+use std::mem;
 
 use flick_backend_support::names as js_names;
 use flick_backend_support::opt::LocalBinding;
@@ -15,6 +16,7 @@ use crate::codegen::own::Held;
 pub(super) struct TypeEnv<'c, 's> {
     cost: &'c GoInlineCost<'c>,
     outer: &'s [(&'s str, LocalBinding<'s>)],
+    outer_limit: usize,
     memo: HashMap<usize, Option<GoType>>,
     inner: Vec<(String, Option<GoType>)>,
 }
@@ -27,6 +29,7 @@ impl<'c, 's> TypeEnv<'c, 's> {
         Self {
             cost,
             outer,
+            outer_limit: outer.len(),
             memo: HashMap::new(),
             inner: Vec::new(),
         }
@@ -61,7 +64,16 @@ impl<'c, 's> TypeEnv<'c, 's> {
         if let Some((_, gt)) = self.inner.iter().rev().find(|(k, _)| k == name) {
             return gt.clone();
         }
-        self.lookup_outer_in(name, self.outer.len())
+        self.lookup_outer_in(name, self.outer_limit)
+    }
+
+    fn eval_at_outer(&mut self, idx: usize, expr: &flick_ir::Expr) -> Option<GoType> {
+        let prev_limit = mem::replace(&mut self.outer_limit, idx);
+        let saved_inner = mem::take(&mut self.inner);
+        let resolved = self.cost.eval_any(expr, self).0;
+        self.outer_limit = prev_limit;
+        self.inner = saved_inner;
+        resolved
     }
 
     fn lookup_outer_in(&mut self, name: &str, limit: usize) -> Option<GoType> {
@@ -77,37 +89,15 @@ impl<'c, 's> TypeEnv<'c, 's> {
                 GoType::of(self.cost.lang, &self.cost.decls, ty.map(|t| &**t))
             }
             LocalBinding::ErasedParam(_) => None,
-            LocalBinding::Let { value, .. } => {
-                let mut sub = TypeEnv {
-                    cost: self.cost,
-                    outer: &self.outer[..idx],
-                    memo: HashMap::new(),
-                    inner: Vec::new(),
-                };
-                self.cost.eval_any(value, &mut sub).0
-            }
+            LocalBinding::Let { value, .. } => self.eval_at_outer(idx, value),
             LocalBinding::Var { ty, value } => GoType::of(
                 self.cost.lang,
                 &self.cost.decls,
                 ty.map(|t| &**t).or(value.ty.as_deref()),
             )
-            .or_else(|| {
-                let mut sub = TypeEnv {
-                    cost: self.cost,
-                    outer: &self.outer[..idx],
-                    memo: HashMap::new(),
-                    inner: Vec::new(),
-                };
-                self.cost.eval_any(value, &mut sub).0
-            }),
+            .or_else(|| self.eval_at_outer(idx, value)),
             LocalBinding::Pattern { scrutinee, pat, .. } => {
-                let mut sub = TypeEnv {
-                    cost: self.cost,
-                    outer: &self.outer[..idx],
-                    memo: HashMap::new(),
-                    inner: Vec::new(),
-                };
-                let subj = self.cost.eval_any(scrutinee, &mut sub).0;
+                let subj = self.eval_at_outer(idx, scrutinee);
                 self.cost
                     .pat_go_types(pat, subj.as_ref())
                     .into_iter()
@@ -184,8 +174,15 @@ impl GoInlineCost<'_> {
                 }
             }
             Pat::List(items, rest) => {
-                for item in items.iter().chain(rest.as_deref()) {
-                    self.collect_pat_types(item, None, out);
+                let (elem_ty, rest_ty) = match subj {
+                    Some(GoType::List(elem)) => (Some(elem.as_ref()), subj),
+                    _ => (None, None),
+                };
+                for item in items {
+                    self.collect_pat_types(item, elem_ty, out);
+                }
+                if let Some(rest) = rest {
+                    self.collect_pat_types(rest, rest_ty, out);
                 }
             }
             Pat::Record(fields) => {

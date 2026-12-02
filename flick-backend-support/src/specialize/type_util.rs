@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{Constructor, Dict, Expr, ExprKind, IrType, TypeInterner, TypeRef};
+use flick_ir::{
+    Constructor, Dict, Expr, ExprKind, IrType, Span, TypeInterner, TypeRef, default_method,
+};
 
-use super::classify::ProgramIndex;
+use super::classify::{ItemEntry, ProgramIndex};
+use super::types::DefKey;
 
 /// Returns `true` if `arg` is a compound type containing a free type variable
 /// from `src_params` (e.g. `List a`, `(a, a)`, `Option a`, `{ x : a | r }`),
@@ -33,33 +36,30 @@ pub(crate) fn is_local_polymorphic_recursion(
         return true;
     };
     let param_set: BTreeSet<&str> = type_params.iter().map(String::as_str).collect();
-    let mut found = false;
-    walk_expr_for_local_rec(value, name, decl_ty, &param_set, &mut found);
-    found
+    walk_expr_for_local_rec(value, name, decl_ty, &param_set)
 }
 
 fn walk_expr_for_local_rec(
-    expr: &Expr,
+    root: &Expr,
     name: &str,
     decl_ty: &IrType,
     params: &BTreeSet<&str>,
-    found: &mut bool,
-) {
-    if *found {
-        return;
-    }
-    if let ExprKind::Local(local) = &expr.kind
-        && local == name
-        && let Some(call_ty) = &expr.ty
-    {
-        let mut matched = BTreeMap::new();
-        match_type_map(decl_ty, call_ty, &mut matched);
-        if matched.values().any(|arg| is_growing_type_arg(arg, params)) {
-            *found = true;
-            return;
+) -> bool {
+    let mut stack = vec![root];
+    while let Some(expr) = stack.pop() {
+        if let ExprKind::Local(local) = &expr.kind
+            && local == name
+            && let Some(call_ty) = &expr.ty
+        {
+            let mut matched = BTreeMap::new();
+            match_type_map(decl_ty, call_ty, &mut matched);
+            if matched.values().any(|arg| is_growing_type_arg(arg, params)) {
+                return true;
+            }
         }
+        expr.each_child(&mut |child| stack.push(child));
     }
-    expr.each_child(&mut |child| walk_expr_for_local_rec(child, name, decl_ty, params, found));
+    false
 }
 
 /// Whether `ty` has any `IrType::Forall` with non-empty quantified type
@@ -125,15 +125,15 @@ pub(crate) fn contains_open_record(ty: &IrType) -> bool {
 /// Whether `ty` has any free type variable (respecting `Forall` binders) or
 /// open record row tail variable.
 pub(crate) fn has_free_type_vars(ty: &IrType) -> bool {
-    has_free_vars_inner(ty, &BTreeSet::new())
+    has_free_vars_inner(ty, &[])
 }
 
-fn has_free_vars_inner(ty: &IrType, bound: &BTreeSet<&str>) -> bool {
+fn has_free_vars_inner(ty: &IrType, bound: &[&str]) -> bool {
     match ty {
-        IrType::Var(v) => !bound.contains(v.as_str()),
+        IrType::Var(v) => !bound.contains(&v.as_str()),
         IrType::Record { fields, tail } => {
             if let Some(t) = tail
-                && !bound.contains(t.as_str())
+                && !bound.contains(&t.as_str())
             {
                 return true;
             }
@@ -144,7 +144,14 @@ fn has_free_vars_inner(ty: &IrType, bound: &BTreeSet<&str>) -> bool {
             constraints,
             body,
         } => {
-            let mut inner = bound.clone();
+            if vars.is_empty() {
+                return constraints
+                    .iter()
+                    .any(|c| c.args.iter().any(|a| has_free_vars_inner(a, bound)))
+                    || has_free_vars_inner(body, bound);
+            }
+            let mut inner: Vec<&str> = Vec::with_capacity(bound.len() + vars.len());
+            inner.extend_from_slice(bound);
             inner.extend(vars.iter().map(String::as_str));
             constraints
                 .iter()
@@ -164,15 +171,15 @@ fn has_free_vars_inner(ty: &IrType, bound: &BTreeSet<&str>) -> bool {
 }
 
 pub(crate) fn mentions_any_free_var(ty: &IrType, wanted: &BTreeSet<&str>) -> bool {
-    mentions_inner(ty, wanted, &BTreeSet::new())
+    mentions_inner(ty, wanted, &[])
 }
 
-fn mentions_inner(ty: &IrType, wanted: &BTreeSet<&str>, bound: &BTreeSet<&str>) -> bool {
+fn mentions_inner(ty: &IrType, wanted: &BTreeSet<&str>, bound: &[&str]) -> bool {
     match ty {
-        IrType::Var(v) => !bound.contains(v.as_str()) && wanted.contains(v.as_str()),
+        IrType::Var(v) => !bound.contains(&v.as_str()) && wanted.contains(v.as_str()),
         IrType::Record { fields, tail } => {
             if let Some(t) = tail
-                && !bound.contains(t.as_str())
+                && !bound.contains(&t.as_str())
                 && wanted.contains(t.as_str())
             {
                 return true;
@@ -184,7 +191,14 @@ fn mentions_inner(ty: &IrType, wanted: &BTreeSet<&str>, bound: &BTreeSet<&str>) 
             constraints,
             body,
         } => {
-            let mut inner = bound.clone();
+            if vars.is_empty() {
+                return constraints
+                    .iter()
+                    .any(|c| c.args.iter().any(|a| mentions_inner(a, wanted, bound)))
+                    || mentions_inner(body, wanted, bound);
+            }
+            let mut inner: Vec<&str> = Vec::with_capacity(bound.len() + vars.len());
+            inner.extend_from_slice(bound);
             inner.extend(vars.iter().map(String::as_str));
             constraints
                 .iter()
@@ -206,7 +220,52 @@ fn mentions_inner(ty: &IrType, wanted: &BTreeSet<&str>, bound: &BTreeSet<&str>) 
 /// Whether `ty` is completely monomorphic and suitable for `LayoutEngine`
 /// (no free type variables, no open record tails, no `Exists`, no `Module`).
 pub(crate) fn is_concrete_layout_type(ty: &IrType, index: &ProgramIndex<'_>) -> bool {
-    !has_free_type_vars(ty) && !contains_open_record(ty) && !contains_exists_or_module(ty, index)
+    is_concrete_inner(ty, index, &[])
+}
+
+fn is_concrete_inner(ty: &IrType, index: &ProgramIndex<'_>, bound: &[&str]) -> bool {
+    match ty {
+        IrType::Var(v) => bound.contains(&v.as_str()),
+        IrType::Exists { .. } => false,
+        IrType::Named { args, .. } => {
+            !index.is_packed_module_type(ty)
+                && args.iter().all(|a| is_concrete_inner(a, index, bound))
+        }
+        IrType::Record { fields, tail } => {
+            tail.is_none()
+                && fields
+                    .iter()
+                    .all(|(_, f)| is_concrete_inner(f, index, bound))
+        }
+        IrType::Forall {
+            vars,
+            constraints,
+            body,
+        } => {
+            if vars.is_empty() {
+                return constraints
+                    .iter()
+                    .all(|c| c.args.iter().all(|a| is_concrete_inner(a, index, bound)))
+                    && is_concrete_inner(body, index, bound);
+            }
+            let mut inner: Vec<&str> = Vec::with_capacity(bound.len() + vars.len());
+            inner.extend_from_slice(bound);
+            inner.extend(vars.iter().map(String::as_str));
+            constraints
+                .iter()
+                .all(|c| c.args.iter().all(|a| is_concrete_inner(a, index, &inner)))
+                && is_concrete_inner(body, index, &inner)
+        }
+        _ => {
+            let mut ok = true;
+            ty.each_child(&mut |c| {
+                if ok && !is_concrete_inner(c, index, bound) {
+                    ok = false;
+                }
+            });
+            ok
+        }
+    }
 }
 
 /// Deterministic template matching of `template` against `concrete` into a
@@ -353,7 +412,7 @@ pub(crate) fn subst_type(
     subst: &BTreeMap<String, TypeRef>,
     interner: &mut TypeInterner,
 ) -> TypeRef {
-    if subst.is_empty() {
+    if subst.is_empty() || !has_free_type_vars(ty) {
         return ty.clone();
     }
     let pairs: Vec<(&str, &TypeRef)> = subst.iter().map(|(k, v)| (k.as_str(), v)).collect();
@@ -366,16 +425,113 @@ pub(crate) fn subst_constructor(
     subst: &BTreeMap<String, TypeRef>,
     interner: &mut TypeInterner,
 ) -> Constructor {
-    if subst.is_empty() {
+    if subst.is_empty()
+        || (!ctor.fields.iter().any(|f| has_free_type_vars(f))
+            && !ctor.type_args.iter().any(|a| has_free_type_vars(a)))
+    {
         return ctor.clone();
     }
     let pairs: Vec<(&str, &TypeRef)> = subst.iter().map(|(k, v)| (k.as_str(), v)).collect();
     let mut out = ctor.clone();
     for f in &mut out.fields {
-        *f = f.substitute(&pairs, interner);
+        if has_free_type_vars(f) {
+            *f = f.substitute(&pairs, interner);
+        }
     }
     for a in &mut out.type_args {
-        *a = a.substitute(&pairs, interner);
+        if has_free_type_vars(a) {
+            *a = a.substitute(&pairs, interner);
+        }
     }
     out
+}
+
+fn is_method_fn(code: &Expr) -> bool {
+    match &code.kind {
+        ExprKind::Lambda { .. } => true,
+        ExprKind::Abstract(_, inner) => matches!(inner.kind, ExprKind::Lambda { .. }),
+        _ => false,
+    }
+}
+
+/// Computes the concrete type-variable substitution for a direct call to
+/// `method` on `instance` at `call_ty`, or `None` when the method cannot be
+/// devirtualized to a concrete monomorphic specialization.
+pub(crate) fn match_method_subst(
+    index: &ProgramIndex<'_>,
+    instance: &DefKey,
+    method: &str,
+    call_ty: Option<&TypeRef>,
+    interner: &mut TypeInterner,
+) -> Option<Vec<(String, TypeRef)>> {
+    let ItemEntry::Instance { info, methods, .. } = index.items.get(instance).copied()? else {
+        return None;
+    };
+    if !info.context.is_empty() && !methods.iter().all(|(_, code)| is_method_fn(code)) {
+        return None;
+    }
+    let template_ty: Option<&TypeRef> =
+        if let Some((_, body)) = methods.iter().find(|(m, _)| m == method) {
+            match &body.kind {
+                ExprKind::Abstract(_, inner) => inner.ty.as_ref().or(body.ty.as_ref()),
+                _ => body.ty.as_ref(),
+            }
+        } else if info.defaults.iter().any(|(m, _, _)| m == method) {
+            let def_key = (info.class.0.clone(), default_method(&info.class.1, method));
+            match index.items.get(&def_key).copied()? {
+                ItemEntry::Value { ty, body, .. } => ty.or(body.ty.as_ref()),
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+
+    let Some(tmpl) = template_ty else {
+        return call_ty
+            .is_none_or(|t| is_concrete_layout_type(t, index) && !has_higher_rank_param(t))
+            .then_some(Vec::new());
+    };
+    if is_concrete_layout_type(tmpl, index) && !has_higher_rank_param(tmpl) {
+        return Some(Vec::new());
+    }
+    let concrete = call_ty?;
+    if !is_concrete_layout_type(concrete, index) || has_higher_rank_param(concrete) {
+        return None;
+    }
+    let mut subst = BTreeMap::new();
+    match_type_map(tmpl, concrete, &mut subst);
+    if !subst
+        .values()
+        .all(|t| is_concrete_layout_type(t, index) && !has_higher_rank_param(t))
+    {
+        return None;
+    }
+    let inst_ty = subst_type(tmpl, &subst, interner);
+    if !is_concrete_layout_type(&inst_ty, index) || has_higher_rank_param(&inst_ty) {
+        return None;
+    }
+    Some(subst.into_iter().collect())
+}
+
+/// Rewrites every span inside `expr` to `span` when copying a default method
+/// body across modules.
+pub(crate) fn respan_expr(mut expr: &mut Expr, span: Span) {
+    loop {
+        expr.span = span;
+        if !matches!(expr.kind, ExprKind::Binary(..) | ExprKind::App { .. }) {
+            expr.each_child_mut(&mut |c| respan_expr(c, span));
+            return;
+        }
+        match &mut expr.kind {
+            ExprKind::Binary(_, lhs, rhs) => {
+                respan_expr(rhs, span);
+                expr = lhs;
+            }
+            ExprKind::App { func, arg, .. } => {
+                respan_expr(arg, span);
+                expr = func;
+            }
+            _ => unreachable!(),
+        }
+    }
 }
