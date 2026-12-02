@@ -256,6 +256,27 @@ impl<'a> Machine<'a, '_> {
                 }
                 self.step_block(stmts, result, env)
             }
+            FrameKind::Generate { items } => Ok(Control::Return(Value::List(Rc::new(items)))),
+            FrameKind::EachSource { pat, body } => match value {
+                Value::List(items) => self.each_next(pat, body, items, 0, env),
+                _ => Err(StopReason::UnknownOp),
+            },
+            FrameKind::EachNext {
+                pat,
+                body,
+                items,
+                next,
+            } => self.each_next(pat, body, items, next, env),
+            FrameKind::Yield => self.yield_value(value),
+            FrameKind::ShowListMethod { items } => {
+                self.show_list_next(value, items, 0, String::new(), None)
+            }
+            FrameKind::ShowList {
+                show,
+                items,
+                next,
+                text,
+            } => self.show_list_next(show, items, next, text, Some(value)),
             FrameKind::MatchScrutinee { arms } => self.step_match_arm(value, arms, env),
             FrameKind::MatchGuard {
                 scrutinee,
