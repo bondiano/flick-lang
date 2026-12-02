@@ -5,11 +5,14 @@
 
 use std::cmp::Reverse;
 
+use std::collections::HashMap;
+
 use super::{Ide, tree};
+use crate::diagnostics::{Safety, codes};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{app_hole, section_arity, section_holes};
+use crate::types::{Ref, app_hole, section_arity, section_holes};
 
 /// A placeholder or hole and its owner.
 pub(super) struct Owned<'t> {
@@ -85,6 +88,12 @@ impl Ide<'_> {
         let whole = (m.typing.types.get(&owned.owner.range())).map_or_else(String::new, |t| {
             format!(" : {}", m.typing.shown(owned.owner.range(), t))
         });
+        let read = captures(owned.owner, &m.typing.names, text);
+        let captured = if read.is_empty() {
+            String::new()
+        } else {
+            format!("\n\ncaptures {}", read.join(", "))
+        };
         let arity = params.len();
         let of = if arity == 1 {
             "the parameter".to_owned()
@@ -93,13 +102,113 @@ impl Ide<'_> {
         };
         Some((
             format!(
-                "```flick\n{written} : {}\n```\n\n{of} of\n\n```flick\n{section}{whole}\n// fun {} -> {body}\n```",
+                "```flick\n{written} : {}\n```\n\n{of} of\n\n```flick\n{section}{whole}\n// fun {} -> {body}\n```{captured}",
                 m.typing.shown(at, ty),
                 params.join(" "),
             ),
             range,
         ))
     }
+}
+
+impl Ide<'_> {
+    /// Markdown for the operator of an operator section at `offset`: the
+    /// section's type, the `fun` it stands for and which operand it gives.
+    pub(super) fn operator_section_hover(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Option<(String, (u32, u32))> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let section = *path.last().filter(|n| n.kind == K::OperatorSection)?;
+        let op = (section.child_tokens())
+            .find(|t| t.kind.is_section_op() && t.start <= offset && offset <= t.end)?;
+        let (params, body) = explicit(section, text, &[])?;
+        let whole = (m.typing.types.get(&section.range())).map_or_else(String::new, |t| {
+            format!(" : {}", m.typing.shown(section.range(), t))
+        });
+        let symbol = op.text(text);
+        let note = match section.nodes().next() {
+            None => format!("`{symbol}` itself: both operands are parameters, in order."),
+            Some(operand) if operand.range().0 < op.start => format!(
+                "Gives `{symbol}` its left operand, `{}`; the right one is the parameter.",
+                operand.text(text)
+            ),
+            Some(operand) => format!(
+                "Gives `{symbol}` its right operand, `{}`; the left one is the parameter.",
+                operand.text(text)
+            ),
+        };
+        Some((
+            format!(
+                "```flick\n{}{whole}\n// fun {} -> {body}\n```\n\n{note}",
+                section.text(text),
+                params.join(" ")
+            ),
+            (op.start, op.end),
+        ))
+    }
+
+    /// Markdown for the `fun` keyword or the `(` of a function `FLICK-T097`
+    /// shortens: the shorter form, the rule and the costs it saves.
+    pub(super) fn rewrite_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
+        let m = self.module(file)?;
+        let path = tree::path_to(&m.tree, offset);
+        let token = (path.last()?.child_tokens()).find(|t| {
+            matches!(t.kind, K::FunKw | K::LParen) && t.start <= offset && offset <= t.end
+        })?;
+        // the innermost report whose function the token begins: its `fun`,
+        // or the `(` it starts with
+        let (fix, rewrite) = (self.analysis.diagnostics.iter())
+            .filter(|d| d.code == codes::T097)
+            .filter_map(|d| Some((d, d.span.filter(|s| s.file == file)?)))
+            .filter(|(_, s)| s.start <= token.start && token.end <= s.end)
+            .filter(|(_, s)| token.kind == K::FunKw || s.start == token.start)
+            .min_by_key(|(_, s)| s.end - s.start)
+            .and_then(|(d, _)| (d.fixes.iter()).find_map(|f| Some((f, f.rewrite.as_ref()?))))?;
+        let form = &fix.edits.first()?.replacement;
+        let [before, after] = rewrite.costs;
+        let safety = match rewrite.safety {
+            Safety::DesugaringEquivalent => "desugaring-equivalent",
+            Safety::ProvenSafe => "proven-safe",
+            Safety::ManualRefactoring => "manual refactoring",
+            Safety::Unsupported => "unsupported",
+        };
+        Some((
+            format!(
+                "```flick\n{form}\n```\n\nThe same function, shorter: {} → {} tokens, rule `{}`, {safety}.",
+                before.tokens, after.tokens, rewrite.rule
+            ),
+            (token.start, token.end),
+        ))
+    }
+}
+
+/// The names `section` reads from around it: locals it does not bind.
+fn captures(section: &Node, names: &HashMap<(u32, u32), Ref>, text: &str) -> Vec<String> {
+    let (start, end) = section.range();
+    let mut bound = Vec::new();
+    let mut stack = vec![section];
+    while let Some(node) = stack.pop() {
+        if node.kind == K::VarPat {
+            bound.extend(
+                node.child_tokens()
+                    .filter(|t| t.kind == K::Ident)
+                    .map(|t| t.text(text)),
+            );
+        }
+        stack.extend(node.nodes());
+    }
+    let mut out: Vec<String> = (names.iter())
+        .filter(|&(&(s, e), r)| start <= s && e <= end && matches!(r, Ref::Local))
+        .map(|(&(s, e), _)| text[s as usize..e as usize].to_owned())
+        .filter(|name| !bound.contains(&name.as_str()) && !name.starts_with('_'))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The parameters and body of the `fun` that `node`, a section, an operator
