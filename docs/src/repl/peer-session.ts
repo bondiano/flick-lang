@@ -75,7 +75,7 @@ async function roomConnector(origin: string) {
 
 export function peerStatus() {
   return {
-    role: role(), phase, code, message: message || (invitation === null ? "room-invalid" : ""), peers: host ? 1 : guests.size,
+    role: role(), phase: host && !host.seeded ? "connecting" : phase, code, message: message || (invitation === null ? "room-invalid" : ""), peers: host ? 1 : guests.size,
     room_link: classroom?.url ?? "", room_server: classroom?.origin ?? invitation?.origin ?? defaultRoomServer(),
     room_invited: !!invitation, room_active: !!classroom?.client,
   };

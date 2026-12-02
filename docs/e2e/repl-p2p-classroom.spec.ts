@@ -125,7 +125,7 @@ test("a Pages classroom shares one VM with twelve guests over native WebRTC", as
       expect(broker.registrations).toHaveLength(joined + 1);
       await Promise.all(batch.map(page => page.locator("#fr-room-join").click()));
       await Promise.all(batch.map(page =>
-        expect(page.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest", { timeout: 45_000 })));
+        expect(page.locator('#fr-peer-status[data-role="guest"]')).toHaveAttribute("data-phase", "idle", { timeout: 45_000 })));
       guests.push(...batch);
     }
 
