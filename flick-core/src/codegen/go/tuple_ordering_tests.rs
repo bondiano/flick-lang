@@ -76,6 +76,7 @@ fn build_release(src: &str) -> Output {
         &mut ir,
         &exported,
         &builtin_generic,
+        &builtin_generic,
         &builtin_arity,
         &primitives,
         cost_ref,

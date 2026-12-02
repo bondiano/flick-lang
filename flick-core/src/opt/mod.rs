@@ -39,13 +39,24 @@ pub fn optimize_with_primitives(
     arity: Arity,
     primitives: &dyn portable::eval::PrimitiveEval,
 ) {
-    let _ = optimize_with_cost(module, exported, generics, arity, primitives, &NoInlineCost);
+    let _ = optimize_with_cost(
+        module,
+        exported,
+        generics,
+        generics,
+        arity,
+        primitives,
+        &NoInlineCost,
+    );
 }
 
+/// The release optimizer, whose evaluator runs the `definitions` of other
+/// modules, also those that name what their module keeps.
 pub fn optimize_with_cost(
     module: &mut Module,
     exported: &dyn Fn(&str) -> bool,
     generics: Generics,
+    definitions: Generics,
     arity: Arity,
     primitives: &dyn portable::eval::PrimitiveEval,
     inline_cost: &dyn InlineCost,
@@ -61,6 +72,7 @@ pub fn optimize_with_cost(
     let ctx = OptimizeContext {
         exported,
         generics,
+        definitions,
         arity,
         lang: &known,
         builtin: &builtin,
@@ -100,6 +112,8 @@ pub fn simplify(expr: &mut Expr) {
 
 #[cfg(all(test, feature = "native-js"))]
 mod compose_tests;
+#[cfg(all(test, feature = "native-js"))]
+mod eval_definitions_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod eval_primitives_tests;
 #[cfg(all(test, feature = "native-js"))]
