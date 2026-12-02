@@ -19,6 +19,8 @@ module Actions exposing (
   share,
   download,
   discard_draft,
+  set_run_mode,
+  set_test_filter,
   check_lesson,
   choose_answer,
   reveal_lesson_hint,
@@ -42,6 +44,7 @@ import State exposing (
   empty_execution,
   errors,
   first_source,
+  is_stale,
   profile_name,
   requested_tab,
   tr,
@@ -275,9 +278,27 @@ let autorun model =
 rerun : Atom.Writable Model ->{Atom.Write} Unit
 let rerun model =
   let m = Atom.current model
-  let fresh = m.ran_source != m.source || m.ran_profile != m.profile
+  let fresh = is_stale m
   let idle = not m.running && not m.checking && not (wants_code m)
   if m.autorun && fresh && idle && errors m == 0 then notify "fp-run"
+
+set_run_mode : Atom.Writable Model -> RunMode ->{Atom.Write} Unit
+let set_run_mode model mode =
+  update model ({ ..._; run_mode = mode; tab = Output })
+  let cur = Atom.current model
+  let ready_to_run =
+    not cur.running
+      && not cur.loading
+      && not cur.checking
+      && cur.version != ""
+      && cur.compile_error == ""
+      && errors cur == 0
+  if ready_to_run && (cur.autorun || cur.execution.status != "") then notify "fp-run"
+
+set_test_filter : Atom.Writable Model -> String ->{Atom.Write} Unit
+let set_test_filter model filter =
+  update model ({ ..._; test_filter = filter })
+  if (Atom.current model).autorun then notify "fp-compile"
 
 /// Emits the current source for the current profile.
 emit : Atom.Writable Model ->{Async, Atom.Write} Unit
@@ -560,6 +581,8 @@ let run_program model =
       execution = empty_execution
       ran_source = m.source
       ran_profile = m.profile
+      ran_mode = m.run_mode
+      ran_filter = m.test_filter
     })
     reveal_output ()
     let execution =
@@ -575,9 +598,9 @@ let run_program model =
       | JsError failure -> { ...empty_execution; status = "failure"; detail = failure.message }
     update model ({ ..._; running = false; execution = execution })
     runtime_messages model
-    // an edit made while this ran waits for its own pause, through a new check
+    // an edit or mode switch made while this ran waits for its own pause, through a new check
     let current = Atom.current model
-    if current.autorun && current.source != m.source then notify "fp-compile"
+    if current.autorun && is_stale current then notify "fp-compile"
 
 /// Receives output and failures after a preview has mounted.
 runtime_messages : Atom.Writable Model ->{Atom.Write} Unit

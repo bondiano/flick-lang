@@ -7,6 +7,8 @@ import Actions exposing (
   reveal_lesson_hint,
   show_lesson_solution,
 )
+import Dom exposing (safe_text)
+import Icons
 import State exposing (Model, tr)
 
 /// The question to answer as well, if the exercise has one: a choice is a
@@ -110,20 +112,21 @@ let hint_button model m =
           disabled = m.lesson_hints_shown >= total
           on_click = Ui.Event.exhaust (fun _ -> task { reveal_lesson_hint model })
         }
+        Icons.hint
         text label
     }
+
+hints_box : List String -> Ui
+let hints_box shown = ui {
+  div { class_name = "fp-lesson-hints" }
+    list (List.map (fun hint -> ui { item (text hint) }) shown)
+}
 
 hints_view : Model -> Ui
 let hints_view m =
   let hints = if m.locale == State.Ru then m.lesson_hints_ru else m.lesson_hints
   let shown = List.take m.lesson_hints_shown hints
-  if shown == [] then
-    Ui.fragment []
-  else
-    ui {
-      div { class_name = "fp-lesson-hints" }
-        list (List.map (fun hint -> ui { item (text hint) }) shown)
-    }
+  if shown == [] then Ui.fragment [] else hints_box shown
 
 check_button : Atom.Writable Model -> Model -> Ui
 let check_button model m =
@@ -136,6 +139,7 @@ let check_button model m =
         on_click = Ui.Event.exhaust (fun _ -> task { check_lesson model })
       }
       [
+        Icons.check_circle,
         Ui.text
           (
             if m.lesson_checking then
@@ -145,12 +149,35 @@ let check_button model m =
           ),
       ])
 
+is_ok_feedback : Model -> Bool
+let is_ok_feedback m =
+  String.starts_with "Correct" m.lesson_result || String.starts_with "Верно" m.lesson_result
+
 feedback_class : Model -> String
 let feedback_class m =
-  if String.starts_with "Correct" m.lesson_result || String.starts_with "Верно" m.lesson_result then
-    "fp-lesson-feedback fp-feedback-ok"
+  if is_ok_feedback m then
+    "fp-lesson-feedback fp-feedback-row fp-feedback-ok"
   else
-    "fp-lesson-feedback fp-feedback-err"
+    "fp-lesson-feedback fp-feedback-row fp-feedback-err"
+
+next_cta : Model -> Ui
+let next_cta m =
+  let href = safe_text m.next_href
+  let title = safe_text m.next_title
+  if href == "" then
+    Ui.fragment []
+  else
+    match Ui.safe_url href with
+    | Some url ->
+      let caption =
+        if title != "" then
+          tr m.locale "Next: " "Дальше: " ++ title
+        else
+          tr m.locale "Next lesson" "Следующий урок"
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fp-next-cta" }
+        (Ui.link { href = url } [Ui.text caption, Icons.arrow_right])
+    | None -> Ui.fragment []
 
 view : Atom.Writable Model -> Model -> Ui
 let view model m = ui {
@@ -158,7 +185,9 @@ let view model m = ui {
     div { class_name = "fp-lesson-head" }
       heading_at H2 (text (tr m.locale m.lesson_title m.lesson_title_ru))
       if m.lesson_done then
-        span { class_name = "fp-done-badge" } (text (tr m.locale "Completed" "Пройдено"))
+        span { class_name = "fp-done-badge" }
+          Icons.check
+          text (tr m.locale "Completed" "Пройдено")
       else
         empty
     Ui.with_host { ...Ui.host; class_name = Some "fp-lesson-task" }
@@ -172,13 +201,15 @@ let view model m = ui {
         disabled = false
         on_click = Ui.Event.exhaust (fun _ -> task { show_lesson_solution model })
       }
+        Icons.eye
         text (tr m.locale "Show solution" "Показать решение")
       button {
         disabled = false
         on_click = Ui.Event.exhaust (fun _ -> task { reset_lesson model })
       }
+        Icons.reset
         text (tr m.locale "Reset" "Сбросить")
-      span { class_name = "fp-shortcut-note" } (text "Ctrl+Enter")
+      span { class_name = "fp-shortcut-note fp-kbd" } (text "Ctrl+Enter")
 
     hints_view m
     if m.lesson_result != "" then
@@ -189,11 +220,19 @@ let view model m = ui {
           role = Some "status"
           aria_live = Some Ui.Polite
         }
-        paragraph (text m.lesson_result)
+        div { class_name = "fp-feedback-row" }
+          span { class_name = "fp-feedback-msg" }
+            (if is_ok_feedback m then Icons.check_circle else Icons.alert)
+            text m.lesson_result
+          if is_ok_feedback m then next_cta m else empty
     else if m.lesson_done then
       Ui.with_host
-        { ...Ui.host; class_name = Some "fp-lesson-feedback fp-feedback-done" }
-        paragraph (text (tr m.locale "Lesson completed." "Урок пройден."))
+        { ...Ui.host; class_name = Some "fp-lesson-feedback fp-feedback-row fp-feedback-done" }
+        div { class_name = "fp-feedback-row" }
+          span { class_name = "fp-feedback-msg" }
+            Icons.check_circle
+            text (tr m.locale "Lesson completed." "Урок пройден.")
+          next_cta m
     else
       empty
 }

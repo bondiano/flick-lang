@@ -30,6 +30,11 @@ const lessons = course.lessons.map((lesson) => ({
 const currentLesson = lessons.find((lesson) => lesson.items.some((item) => item.id === exercise));
 const siblings = currentLesson?.items ?? [];
 const currentIndex = siblings.findIndex((item) => item.id === exercise);
+const allItems = lessons.flatMap((lesson) => lesson.items);
+const allIndex = allItems.findIndex((item) => item.id === exercise);
+const nextItem = allIndex >= 0 && allIndex < allItems.length - 1 ? allItems[allIndex + 1] : undefined;
+const nextHref = nextItem !== undefined ? `../${nextItem.slug}/` : "../";
+const nextTitle = nextItem !== undefined ? nextItem.title : (ru ? "Содержание курса" : "Course contents");
 const railInput = {
   tour_id: "",
   exercise_keys: lessons.flatMap((lesson) => lesson.items.map((item) => item.key)),
@@ -121,7 +126,7 @@ const pad = (n: number): string => String(n).padStart(2, "0");
     <p class="tour-contents-link"><a href="../">{ru ? "Содержание курса" : "Course contents"}</a></p>
   </div>
   <div class="tour-editor">
-    <Playground locale={locale} lesson={exercise} />
+    <Playground locale={locale} lesson={exercise} nextHref={nextHref} nextTitle={nextTitle} />
   </div>
 </div>
 

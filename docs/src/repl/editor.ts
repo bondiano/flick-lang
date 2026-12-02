@@ -85,24 +85,60 @@ const semanticMark = (kind: string): Decoration => {
   return found;
 };
 
+const markFor = (className: string): Decoration => {
+  let mark = lexMarks.get(className);
+  if (mark === undefined) {
+    mark = Decoration.mark({ class: className });
+    lexMarks.set(className, mark);
+  }
+  return mark;
+};
+
 const paintLexical = (text: string): DecorationSet => {
   const builder = new RangeSetBuilder<Decoration>();
   let at = 0;
-  try {
-    for (const token of highlight(text, "flick")) {
-      const end = at + token.text.length;
-      if (token.class_name !== "") {
-        let mark = lexMarks.get(token.class_name);
-        if (mark === undefined) {
-          mark = Decoration.mark({ class: token.class_name });
-          lexMarks.set(token.class_name, mark);
-        }
-        builder.add(at, end, mark);
+  let rest = text;
+  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_-]*)([\s\S]*)$/.exec(text);
+  if (cmdMatch !== null) {
+    const [, lead = "", cmd = "", tail = ""] = cmdMatch;
+    at += lead.length;
+    builder.add(at, at + cmd.length, markFor("fr-token-cmd"));
+    at += cmd.length;
+    rest = tail;
+    if (cmd === ":bc") {
+      const flagRe = /^(\s+)(--(?:all|release))\b([\s\S]*)$/;
+      let m = flagRe.exec(rest);
+      while (m !== null) {
+        at += (m[1] ?? "").length;
+        const flag = m[2] ?? "";
+        builder.add(at, at + flag.length, markFor("fr-token-flag"));
+        at += flag.length;
+        rest = m[3] ?? "";
+        m = flagRe.exec(rest);
       }
-      at = end;
+    } else if (cmd === ":image" || cmd === ":backend") {
+      const m = /^(\s+)(save|load|list|vm|js)\b([\s\S]*)$/.exec(rest);
+      if (m !== null) {
+        at += (m[1] ?? "").length;
+        const sub = m[2] ?? "";
+        builder.add(at, at + sub.length, markFor("fr-token-flag"));
+        at += sub.length;
+        rest = m[3] ?? "";
+      }
     }
-  } catch {
-    // Lexical highlighting is optional; semantic tokens still decorate the input.
+  }
+  if (rest.length > 0) {
+    try {
+      for (const token of highlight(rest, "flick")) {
+        const end = at + token.text.length;
+        if (token.class_name !== "") {
+          builder.add(at, end, markFor(token.class_name));
+        }
+        at = end;
+      }
+    } catch {
+      // Lexical highlighting is optional; semantic tokens still decorate the input.
+    }
   }
   return builder.finish();
 };

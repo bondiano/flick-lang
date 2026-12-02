@@ -20,6 +20,8 @@ export const completeLesson = (): void => {
   }
 };
 
+export const safeText = (value: unknown): string => (typeof value === "string" ? value : "");
+
 /** Page-provided configuration; decoding and all locale behavior belong to Flick. */
 export const configuration = (): Configuration => {
   const root = document.getElementById("flick-playground");
@@ -39,6 +41,8 @@ export const configuration = (): Configuration => {
     done,
     autorun: root.dataset.autorun === "true",
     run_mode: root.dataset.runMode ?? "",
+    next_href: root.dataset.nextHref ?? "",
+    next_title: root.dataset.nextTitle ?? "",
   };
 };
 

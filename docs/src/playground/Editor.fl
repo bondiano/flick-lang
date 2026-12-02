@@ -1,7 +1,9 @@
 module Editor exposing (declarations_pane, generated_pane, source_pane)
 
 import Actions exposing (edit, focus_editor)
-import State exposing (Model, SyntaxToken, errors, generated, tr)
+import Dom exposing (attributes)
+import Icons
+import State exposing (Model, SyntaxToken, errors, generated, status, tr)
 
 /// What the compiler writes for the current profile: `code`, painted with
 /// `tokens` when there are any, or why there is nothing to show.
@@ -54,6 +56,72 @@ let declarations_pane m =
 syntax_nodes : List SyntaxToken -> List Ui
 let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens
 
+info_popover_id : String
+let info_popover_id = "fp-editor-info"
+
+shortcut_row : String -> String -> Ui
+let shortcut_row keys desc = ui {
+  div { class_name = "fp-info-row" }
+    span { class_name = "fp-kbd" } (text keys)
+    span { class_name = "fp-info-desc" } (text desc)
+}
+
+editor_info_view : Model -> Ui
+let editor_info_view m =
+  let label = tr m.locale "Editor info and keyboard shortcuts" "Справка редактора и горячие клавиши"
+  ui {
+    div { class_name = "fp-info-wrap" }
+      attributes
+        [("popoverTarget", info_popover_id), ("title", label)]
+        Ui.with_host {
+          ...Ui.host
+          class_name = Some "fp-info-btn"
+          aria_label = Some label
+        }
+          (button
+            { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) }
+            Icons.info)
+      attributes
+        [("popover", "auto")]
+        Ui.with_host { ...Ui.host; id = Some info_popover_id; aria_label = Some label }
+          div { class_name = "fp-info-popover" }
+            paragraph
+              (text
+                (tr
+                  m.locale
+                  "Checked on every edit and compiled locally in WebAssembly."
+                  "Код проверяется после каждого изменения и компилируется локально в WebAssembly."))
+            div { class_name = "fp-info-shortcuts" }
+              (shortcut_row
+                "Ctrl/⌘ + Enter"
+                (
+                  if m.lesson then
+                    tr m.locale "Check answer" "Проверить ответ"
+                  else
+                    tr m.locale "Run program" "Запустить программу"
+                ))
+              (shortcut_row "Ctrl + Space" (tr m.locale "Autocomplete" "Автодополнение"))
+              (shortcut_row "Esc, Tab" (tr m.locale "Leave editor" "Выйти из редактора"))
+              (shortcut_row
+                (tr m.locale "Hover" "Наведение")
+                (tr m.locale "Inspect inferred type" "Показать выведенный тип"))
+  }
+
+status_badge : Model -> Ui
+let status_badge m =
+  let cls =
+    if m.loading || m.checking then
+      "fp-status fp-status-loading"
+    else if m.version == "" || m.compile_error != "" || errors m > 0 then
+      "fp-status fp-bad"
+    else
+      "fp-status fp-status-ready"
+  ui {
+    Ui.with_host
+      { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
+      span { class_name = cls } (text (status m))
+  }
+
 type alias Source = { model : Atom.Writable Model; m : Model }
 
 // the file name focuses the editor, as an editor's tab does
@@ -71,37 +139,46 @@ component source_pane (props : Source) =
       div { class_name = "fp-pane-header" }
         (Ui.with_host
           { ...Ui.host; class_name = Some "fp-file" }
-          (button { disabled = false; on_click = edit_here } (text "Main.fl")))
+          (button { disabled = false; on_click = edit_here } Icons.file_code (text "Main.fl")))
         (span { class_name = "fp-pane-note" } (text (tr m.locale "Flick source" "Код на Flick")))
 
       // CodeMirror opens in `#fp-cm` after the page; the native field serves until then
       div { class_name = if m.editor_open then "fp-editor fp-editor-open" else "fp-editor" }
-        (Ui.with_host { ...Ui.host; id = Some "fp-cm" } (div { class_name = "fp-cm" } ))
+        (Ui.with_host { ...Ui.host; id = Some "fp-cm" } (div { class_name = "fp-cm" }))
         (keyed
           (show m.revision)
           (Ui.with_host
             {
-              ...Ui.host;
-              aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick");
-              aria_describedby = Some "fp-source-hint";
-              auto_capitalize = Some false;
-              auto_correct = Some false;
-              wrap = Some false;
+              ...Ui.host
+              aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
+              aria_describedby = Some "fp-source-hint"
+              auto_capitalize = Some false
+              auto_correct = Some false
+              wrap = Some false
             }
             (textarea_at field {
-              value = m.source;
-              placeholder = "module Main exposing (main)";
-              on_input = Ui.Event.latest (fun snapshot -> task { edit props.model snapshot.value });
+              value = m.source
+              placeholder = "module Main exposing (main)"
+              on_input = Ui.Event.latest (fun snapshot -> task { edit props.model snapshot.value })
             })))
 
-      Ui.with_host
-        { ...Ui.host; id = Some "fp-source-hint" }
-        (div { class_name = "fp-pane-footer" }
-          (text
-            (tr
-              m.locale
-              "Checked on every edit · compiled locally · Esc, then Tab, leaves the editor"
-              "Проверка после каждого изменения · компиляция в браузере · Esc, затем Tab — выйти из редактора"))
+      div { class_name = "fp-pane-footer" }
+        Ui.with_host
+          { ...Ui.host; id = Some "fp-source-hint" }
+          span { class_name = "fp-sr-only" }
+            (text
+              (tr
+                m.locale
+                "Checked on every edit, compiled locally. Press Esc then Tab to leave the editor."
+                "Проверка после каждого изменения, компиляция в браузере. Esc, затем Tab — выйти из редактора."))
+        status_badge m
+        (
+          if m.storage_notice != "" then
+            Ui.with_host
+              { ...Ui.host; role = Some "status"; aria_live = Some Ui.Polite }
+              span { class_name = "fp-storage-notice" } (text m.storage_notice)
+          else
+            empty
         )
-
+        editor_info_view m
   }

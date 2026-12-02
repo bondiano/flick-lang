@@ -1,0 +1,72 @@
+module Icons exposing (
+  alert,
+  arrow_out,
+  check,
+  clock,
+  edit,
+  help,
+  peers,
+  play,
+  reset,
+  share,
+  stop,
+)
+
+svg_box : String -> String -> Ui
+let svg_box size body =
+  Ui.html
+    (Ui.trusted_html
+      ("<svg class='fr-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='"
+        ++ size
+        ++ "' height='"
+        ++ size
+        ++ "' fill='none' stroke='currentColor' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
+        ++ body
+        ++ "</svg>"))
+
+icon : String -> Ui
+let icon body = svg_box "14" body
+
+play : Ui
+let play =
+  Ui.html
+    (Ui.trusted_html
+      "<svg class='fr-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='13' height='13' fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linejoin='round' aria-hidden='true'><polygon points='6 4 20 12 6 20 6 4'/></svg>")
+
+stop : Ui
+let stop =
+  Ui.html
+    (Ui.trusted_html
+      "<svg class='fr-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='12' height='12' fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linejoin='round' aria-hidden='true'><rect x='5' y='5' width='14' height='14' rx='2'/></svg>")
+
+reset : Ui
+let reset = icon "<path d='M3 12a9 9 0 1 0 3-6.7L3 8'/><path d='M3 3v5h5'/>"
+
+help : Ui
+let help =
+  icon
+    "<circle cx='12' cy='12' r='9'/><path d='M9.2 9.2a3 3 0 0 1 5.6 1.4c0 1.8-2.8 2.2-2.8 3.9'/><path d='M12 17.5h.01'/>"
+
+share : Ui
+let share =
+  icon
+    "<path d='M10 13a5 5 0 0 0 7.54.54l2.92-2.92a5 5 0 0 0-7.07-7.07l-1.67 1.67'/><path d='M14 11a5 5 0 0 0-7.54-.54l-2.92 2.92a5 5 0 0 0 7.07 7.07l1.67-1.67'/>"
+
+peers : Ui
+let peers =
+  icon "<path d='M16 3h5v5'/><path d='M8 21H3v-5'/><path d='M21 3l-7 7'/><path d='M3 21l7-7'/>"
+
+check : Ui
+let check = svg_box "13" "<path d='M20 6 9 17l-5-5'/>"
+
+clock : Ui
+let clock = icon "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>"
+
+alert : Ui
+let alert = icon "<circle cx='12' cy='12' r='9'/><path d='M12 8v4'/><path d='M12 16h.01'/>"
+
+edit : Ui
+let edit = svg_box "13" "<path d='M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'/>"
+
+arrow_out : Ui
+let arrow_out = svg_box "13" "<path d='M4 7v6a4 4 0 0 0 4 4h11'/><path d='m15 13 4 4-4 4'/>"

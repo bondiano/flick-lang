@@ -74,7 +74,7 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
     }
 
     const make = "let! shared = Ref.make 10";
-    const increment = "Ref.update shared (fun n -> n + 32)";
+    const increment = "Ref.update shared (+ 32)";
     await submit(guest, make);
     await expect(cell(host, make).locator(".fr-cell-output")).toContainText("bound shared");
     await submit(guest, increment);
@@ -84,8 +84,8 @@ test("two browsers evaluate in the host's live VM and the guest can return to it
       await expect(cell(page, "Ref.get shared")).toContainText("42 : Int");
     }
 
-    const hostUpdate = "Ref.update shared (fun n -> n + 1)";
-    const guestUpdate = "Ref.update shared (fun n -> n + 10)";
+    const hostUpdate = "Ref.update shared (+ 1)";
+    const guestUpdate = "Ref.update shared (+ 10)";
     await Promise.all([typePhrase(host, hostUpdate), typePhrase(guest, guestUpdate)]);
     await Promise.all([host.locator("#fr-run-btn").click(), guest.locator("#fr-run-btn").click()]);
     for (const page of [host, guest]) {
