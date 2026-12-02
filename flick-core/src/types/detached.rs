@@ -36,6 +36,7 @@ impl Checker<'_> {
                 message: format!("{start}, with no space or line break"),
                 edits: Vec::new(),
                 safe: false,
+                rewrite: None,
             };
         };
         let path: String = accessors.iter().map(|a| self.text_of(a)).collect();
@@ -58,6 +59,7 @@ impl Checker<'_> {
             message: format!("{start}: `{}{path}`", self.text_of(value)),
             edits,
             safe: false,
+            rewrite: None,
         }
     }
 

@@ -236,7 +236,18 @@ with `schema-version`: `diagnostic`, `log` (service messages),
 `code` (`FLICK-…`), `severity` (`error`, `warning`, `note`), `message`, `path` and
 `range` (`start`, `end`: UTF-8 byte offsets, end exclusive; both `null`
 without a location), then `related` locations with their messages and
-`fixes` (a message and edits, each a `path`, a `range` and a `replacement`).
+`fixes` (a message, `safe` when `check --fix` applies it, and edits, each a
+`path`, a `range` and a `replacement`). A canonical rewrite (`FLICK-T097`)
+also has `rewrite`: its stable `rule` (`canonical.accessor`,
+`canonical.operator`, `canonical.operator-section`,
+`canonical.anonymous-section`, `canonical.numbered-section`), its `safety`
+(`desugaring-equivalent` and `proven-safe` are applied without asking,
+`manual-refactoring` and `unsupported` never), the `costs` of the written
+form and of the replacement (`tokens`, then the `rank` of the form's family;
+the second is strictly less) and `before`, the text the edit replaces as it
+was checked. `check --fix`, `fmt` and the editor skip a rewrite whose file
+no longer reads `before` there, and `check --fix` writes no file that
+changed while it was checked (`FLICK-P004`).
 In human mode the app's stderr passes through as it is.
 `test --reporter json` writes its object to stdout, and the stdout of
 `flick lsp` carries only the protocol.

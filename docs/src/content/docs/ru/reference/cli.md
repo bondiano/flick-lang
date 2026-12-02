@@ -243,8 +243,19 @@ declarations не становятся отдельными элементами
 `code` (`FLICK-…`), `severity` (`error`, `warning`, `note`), `message`, `path`
 и `range` (`start`, `end`: смещения в байтах UTF-8, конец не включается;
 оба `null`, если у диагностики нет места в коде); затем `related` — связанные места с их
-сообщениями — и `fixes` (сообщение и правки, каждая из `path`, `range`
-и `replacement`). В режиме human stderr приложения передаётся как есть.
+сообщениями — и `fixes` (сообщение, `safe`, если его применяет
+`check --fix`, и правки, каждая из `path`, `range` и `replacement`). У
+канонического переписывания (`FLICK-T097`) есть ещё `rewrite`: стабильное
+правило `rule` (`canonical.accessor`, `canonical.operator`,
+`canonical.operator-section`, `canonical.anonymous-section`,
+`canonical.numbered-section`), класс `safety` (`desugaring-equivalent` и
+`proven-safe` применяются без вопроса, `manual-refactoring` и `unsupported`
+никогда), цены `costs` записанной формы и замены (`tokens`, затем `rank`
+семейства формы; вторая строго меньше) и `before` — текст, который правка
+заменяет, каким он был при проверке. `check --fix`, `fmt` и редактор
+пропускают переписывание, если файл в этом месте уже не совпадает с
+`before`, а `check --fix` не пишет файл, изменившийся во время проверки
+(`FLICK-P004`). В режиме human stderr приложения передаётся как есть.
 `test --reporter json` пишет свой объект в stdout, а stdout `flick lsp`
 принадлежит только протоколу.
 

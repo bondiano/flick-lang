@@ -37,7 +37,7 @@ impl Server {
             .map(|b| (b.block.head.clone(), Arc::clone(&b.plugin)))
             .collect();
         let shorter = (snapshot.file(&path))
-            .is_some_and(|f| !shortenings(&snapshot.analysis.diagnostics, f).is_empty());
+            .is_some_and(|f| !shortenings(&snapshot.analysis.diagnostics, f, &text).is_empty());
         let canonical = if shorter {
             self.canonical(&path, &text)
         } else {
