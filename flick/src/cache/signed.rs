@@ -1,6 +1,7 @@
 //! A build's key with the digest of each input behind it, and the digests
 //! of the build cached last: what names the input that made the cache miss.
 
+use crate::saved;
 use std::collections::HashSet;
 use std::fs;
 use std::ops::Deref;
@@ -43,7 +44,7 @@ pub fn path(root: &Path) -> PathBuf {
 /// later miss only cannot say what changed.
 pub fn save(root: &Path, key: &Signed) {
     if let Ok(json) = serde_json::to_string(&key.parts) {
-        let _ = crate::saved::write(&path(root), json.as_bytes());
+        let _ = saved::write(&path(root), json.as_bytes());
     }
 }
 

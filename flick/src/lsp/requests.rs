@@ -211,6 +211,7 @@ impl Server {
             }));
         }
         actions.extend(ffi::regenerate(&path, &text, params));
+        actions.extend(self.fix_all(&path, &text, params));
         Ok(Value::Array(actions))
     }
 
@@ -403,7 +404,7 @@ fn capabilities() -> Value {
             "completionProvider": { "triggerCharacters": [".", "?"] },
             "renameProvider": { "prepareProvider": true },
             "codeActionProvider": {
-                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline"],
+                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline", "source.fixAll.flick"],
             },
             "documentFormattingProvider": true,
             "documentSymbolProvider": true,
