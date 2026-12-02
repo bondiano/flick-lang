@@ -4,10 +4,10 @@
 //! instead of checking the library again. The project's own modules are
 //! saved there too, each under a key of everything its checking read.
 
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::{fs, io};
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{
@@ -22,6 +22,19 @@ use crate::cache::files_under;
 use crate::{builtins, fetch, saved, toolchain};
 
 mod objects;
+mod remote;
+
+static REMOTE: OnceLock<remote::Remote> = OnceLock::new();
+
+pub(crate) fn configure_replica(offline: bool) {
+    if let Some(replica) = remote::Remote::configured(offline) {
+        let _ = REMOTE.set(replica);
+    }
+}
+
+pub(crate) fn trust_scope() -> Option<&'static str> {
+    REMOTE.get().map(|replica| replica.scope.as_str())
+}
 
 const PREFIX: &str = "packages-";
 
@@ -34,11 +47,21 @@ const KEPT_MODULES: usize = 1024;
 /// `run` with the modules of packages saved so far, if any, saving the
 /// ones it gives back.
 pub fn with_saved<R>(run: impl FnOnce(Option<&PackageCache>) -> (R, Vec<Fresh>)) -> R {
+    with_saved_from(|path| fs::read(path), None, run)
+}
+
+fn with_saved_from<R>(
+    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+    current: Option<&dyn Fn() -> bool>,
+    run: impl FnOnce(Option<&PackageCache>) -> (R, Vec<Fresh>),
+) -> R {
     let Some(saved) = Saved::new() else {
         return run(None).0;
     };
-    let (result, fresh) = saved.with(|cache| run(Some(cache)));
-    saved.save(fresh);
+    let (result, fresh) = saved.with(read, |cache| run(Some(cache)));
+    if !fresh.is_empty() && current.is_none_or(|valid| valid()) {
+        saved.save(fresh);
+    }
     result
 }
 
@@ -53,12 +76,30 @@ pub fn compile_for(
     target: Option<&TargetOverride>,
     kept: Option<&mut ModuleCache>,
 ) -> (Vec<Diagnostic>, Compilation) {
-    with_modules(kept, |kept| {
-        with_saved(|saved| {
-            let (diagnostics, compilation, fresh) =
-                project::compile_for(host, sources, project, roots, saved, target, kept);
-            ((diagnostics, compilation), fresh)
-        })
+    compile_at(host, sources, project, roots, target, kept, None)
+}
+
+/// Use the build's pinned source bytes for package identity and publish its
+/// newly checked cache records only while that snapshot remains current.
+pub(crate) fn compile_at(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    target: Option<&TargetOverride>,
+    kept: Option<&mut ModuleCache>,
+    current: Option<&dyn Fn() -> bool>,
+) -> (Vec<Diagnostic>, Compilation) {
+    with_modules_at(kept, current, |kept| {
+        with_saved_from(
+            |path| host.read(path),
+            current,
+            |saved| {
+                let (diagnostics, compilation, fresh) =
+                    project::compile_for(host, sources, project, roots, saved, target, kept);
+                ((diagnostics, compilation), fresh)
+            },
+        )
     })
 }
 
@@ -69,10 +110,21 @@ pub fn with_modules<R>(
     kept: Option<&mut ModuleCache>,
     run: impl FnOnce(Option<&mut ModuleCache>) -> R,
 ) -> R {
+    with_modules_at(kept, None, run)
+}
+
+fn with_modules_at<R>(
+    kept: Option<&mut ModuleCache>,
+    current: Option<&dyn Fn() -> bool>,
+    run: impl FnOnce(Option<&mut ModuleCache>) -> R,
+) -> R {
     if let Some(kept) = kept {
         kept.explain(enabled!(Level::DEBUG));
         let result = run(Some(&mut *kept));
         explain(kept);
+        if current.is_some_and(|valid| !valid()) {
+            *kept = ModuleCache::default();
+        }
         return result;
     }
     let Some(saved) = Saved::new() else {
@@ -93,6 +145,24 @@ pub fn with_modules<R>(
         move |path: &str| dir.join(format!("{binary}{path}.json"))
     };
     let (read_inputs, write_inputs) = (inputs_path.clone(), inputs_path);
+    // A check may finish individual modules in parallel. Keep their encoded
+    // records private until the transaction has checked all its reads.
+    let pending = current.map(|_| Arc::new(Mutex::new(Vec::new())));
+    let save_file = {
+        let pending = pending.clone();
+        move |path: PathBuf, bytes: Vec<u8>| {
+            if let Some(queued) = &pending {
+                queued
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((path, bytes));
+                true
+            } else {
+                saved::write(&path, &bytes).is_ok()
+            }
+        }
+    };
+    let save_inputs = save_file.clone();
     let written = Arc::clone(&wrote);
     let mut cache = ModuleCache::stored(ModuleStore {
         inputs: Box::new(move |path| {
@@ -101,7 +171,7 @@ pub fn with_modules<R>(
         }),
         keep_inputs: Box::new(move |path, parts| {
             if let Ok(json) = serde_json::to_vec(parts) {
-                let _ = saved::write(&write_inputs(path), &json);
+                save_inputs(write_inputs(path), json);
             }
         }),
         salt: saved.salt,
@@ -111,7 +181,7 @@ pub fn with_modules<R>(
         }),
         save: Box::new(move |key, module| {
             if let Ok(json) = serde_json::to_vec(module)
-                && saved::write(&save(key), &json).is_ok()
+                && save_file(save(key), json)
             {
                 written.store(true, Ordering::Relaxed);
             }
@@ -120,6 +190,15 @@ pub fn with_modules<R>(
     cache.explain(enabled!(Level::DEBUG));
     let result = run(Some(&mut cache));
     explain(&cache);
+    if let (Some(pending), Some(valid)) = (pending, current) {
+        let mut writes = pending.lock().unwrap_or_else(PoisonError::into_inner);
+        if !writes.is_empty() && !valid() {
+            return result;
+        }
+        for (path, bytes) in writes.drain(..) {
+            let _ = saved::write(&path, &bytes);
+        }
+    }
     if wrote.load(Ordering::Relaxed) {
         // other binaries' modules are stale once this one saves
         for dir in [&dir, &inputs_dir] {
@@ -151,25 +230,31 @@ impl Saved {
     /// `None` without a cache directory or a known binary: nothing is saved.
     fn new() -> Option<Saved> {
         let fingerprint = toolchain::fingerprint()?;
+        let mut root = store::cache_dir()?;
+        if let Some(scope) = trust_scope() {
+            root = root.join("package-trust").join(scope);
+        }
         Some(Saved {
-            dir: store::cache_dir()?.join("packages"),
+            dir: root.join("packages"),
             binary: format!("{PREFIX}{fingerprint}-"),
             salt: format!("{fingerprint} {}", builtins::implicit_hash()),
         })
     }
 
     /// `f` with the modules saved so far.
-    fn with<R>(&self, f: impl FnOnce(&PackageCache) -> R) -> R {
+    fn with<R>(
+        &self,
+        read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+        f: impl FnOnce(&PackageCache) -> R,
+    ) -> R {
         let saved = |key: &str| -> Option<Vec<CachedModule>> {
-            objects::load(
-                &self.path(key),
-                &self.dir.with_file_name("package-objects"),
-                key,
-            )
+            let index = self.path(key);
+            let dir = self.dir.with_file_name("package-objects");
+            objects::load(&index, &dir, key).or_else(|| REMOTE.get()?.load(&index, &dir, key))
         };
         f(&PackageCache {
             salt: &self.salt,
-            identity: &identity,
+            identity: &|dir, checksum| identity(dir, checksum, &read),
             saved: &saved,
         })
     }
@@ -196,7 +281,11 @@ impl Saved {
 /// A fetched package by the checksum `flick.lock` pins, which names its
 /// directory in the package store, where it never changes; a path package
 /// by the names and texts of the modules under its source directory `dir`.
-fn identity(dir: &Path, checksum: Option<&str>) -> Option<String> {
+fn identity(
+    dir: &Path,
+    checksum: Option<&str>,
+    read: &dyn Fn(&Path) -> io::Result<Vec<u8>>,
+) -> Option<String> {
     if let Some(checksum) = checksum {
         return Some(checksum.to_owned());
     }
@@ -209,7 +298,7 @@ fn identity(dir: &Path, checksum: Option<&str>) -> Option<String> {
     {
         hasher.update(file.strip_prefix(dir).ok()?.to_string_lossy().as_bytes());
         hasher.update([0]);
-        hasher.update(fs::read(file).ok()?);
+        hasher.update(read(file).ok()?);
         hasher.update([0]);
     }
     Some(fetch::hex(&hasher.finalize()))

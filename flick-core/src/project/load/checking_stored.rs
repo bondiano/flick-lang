@@ -131,6 +131,7 @@ impl Checking<'_> {
             }
         }
         Output {
+            proof_reads: None,
             diagnostics: Vec::new(),
             #[cfg(feature = "ide")]
             typing: Arc::new(types::Typing::default()),

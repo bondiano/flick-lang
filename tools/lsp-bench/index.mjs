@@ -7,7 +7,10 @@
 // and of a hover after an edit that changes what the module exports, which
 // checks its dependents again, and prints their p50 and p95.
 //
-//   node tools/lsp-bench/index.mjs [--repeat N] <flick binary> <file.fl> <line:character>...
+//   node tools/lsp-bench/index.mjs [--repeat N] [--probe TEXT] <flick binary> <file.fl> <line:character>...
+//
+// `--probe` is the text typed at the end of the file before the completion,
+// `\nlet bench_probe = List.` unless given, such as a section being written.
 //
 // Lines and characters are zero-based, as in LSP.
 import { readFileSync } from "node:fs";
@@ -19,9 +22,12 @@ import { connect } from "./client.mjs";
 import { sampleRss } from "../perf/rss.mjs";
 
 const {
-  values: { repeat },
+  values: { repeat, probe },
   positionals: [binary, file, ...positions],
-} = parseArgs({ options: { repeat: { type: "string", default: "0" } }, allowPositionals: true });
+} = parseArgs({
+  options: { repeat: { type: "string", default: "0" }, probe: { type: "string", default: "\nlet bench_probe = List." } },
+  allowPositionals: true,
+});
 if (!binary || !file || positions.length === 0) {
   console.error("usage: index.mjs [--repeat N] <flick binary> <file.fl> <line:character>...");
   process.exit(2);
@@ -83,7 +89,7 @@ if (Number(repeat) > 0) {
   const change = (version, next) =>
     send({ method: "textDocument/didChange", params: { textDocument: { uri, version }, contentChanges: [{ text: next }] } });
   // a declaration being typed: the module does not parse to its end
-  const typed = `${text}\nlet bench_probe = List.`;
+  const typed = `${text}${probe}`;
   const end = typed.split("\n");
   const afterDot = { line: end.length - 1, character: end.at(-1).length };
   // one more export, for a module whose header lists them on its line

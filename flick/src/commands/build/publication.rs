@@ -23,6 +23,16 @@ pub(in crate::commands) fn publish_artifacts(
     progress: &Progress,
     root: Option<&Path>,
 ) {
+    publish_if(output, emitted, progress, root, &|| Ok(()));
+}
+
+pub(super) fn publish_if(
+    output: &BuildPlan,
+    emitted: &mut Emission,
+    progress: &Progress,
+    root: Option<&Path>,
+    current: &dyn Fn() -> io::Result<()>,
+) {
     if emitted
         .diagnostics
         .iter()
@@ -30,7 +40,7 @@ pub(in crate::commands) fn publish_artifacts(
     {
         return;
     }
-    if let Err(diagnostic) = publish(output, &emitted.artifacts, progress, root) {
+    if let Err(diagnostic) = publish(output, &emitted.artifacts, progress, root, current) {
         emitted.diagnostics.push(*diagnostic);
     }
 }
@@ -45,6 +55,7 @@ fn publish(
     artifacts: &[Artifact],
     progress: &Progress,
     root: Option<&Path>,
+    current: &dyn Fn() -> io::Result<()>,
 ) -> Result<(), Box<Diagnostic>> {
     let failed = |why: String| Box::new(Diagnostic::new(codes::P013, Severity::Error, why));
     let out_dir = output.out_dir.as_path();
@@ -66,7 +77,7 @@ fn publish(
     };
     progress.stage("Writing artifacts");
     let t_pub = timings::enabled().then(Instant::now);
-    let committed = publish::commit(out_dir, artifacts, &removes, manifest);
+    let committed = publish::commit_if(out_dir, artifacts, &removes, manifest, current);
     if let Some(t) = t_pub {
         timings::phase("atomic output publication", t.elapsed());
     }

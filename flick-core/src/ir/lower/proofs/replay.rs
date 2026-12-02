@@ -18,6 +18,7 @@ pub fn lean_replay(
     let proofs = paired(lower_proofs(module, typing), &typing.proofs);
     let own = super::super::lower(module, typing).ok();
     let program = Modules {
+        reads: None,
         own: own.as_ref(),
         project: run.project,
         builtins: (run.builtins)(),

@@ -115,6 +115,18 @@ pub fn specialize_program(
     roots: &[(String, String)],
     config: &SpecializeConfig,
 ) -> Result<Option<SpecializedModules>, Unsupported> {
+    specialize_program_with_templates(own, builtins, lang, roots, config, None)
+}
+
+/// Specializes split modules using compatible templates from a host session.
+pub(super) fn specialize_program_with_templates(
+    own: &[&Module],
+    builtins: &[&Module],
+    lang: &[LangItem],
+    roots: &[(String, String)],
+    config: &SpecializeConfig,
+    templates: Option<&core_spec::templates::Templates>,
+) -> Result<Option<SpecializedModules>, Unsupported> {
     let mut defined_keys = BTreeSet::new();
     for m in own.iter().chain(builtins) {
         for item in &m.items {
@@ -141,7 +153,7 @@ pub fn specialize_program(
     go_cfg.compute_layouts = false;
 
     let mut staged: Vec<(String, String, Item)> = Vec::new();
-    let stats = core_spec::specialize_modules_streaming(
+    let stats = core_spec::stream_with_templates(
         &all_refs,
         lang,
         &existing_roots,
@@ -158,6 +170,7 @@ pub fn specialize_program(
                 staged.push(entry);
             }
         },
+        templates,
     )
     .map_err(|err| error_to_unsupported(&err, own))?;
 
@@ -184,6 +197,18 @@ pub fn specialize_in_place(
     lang: &[LangItem],
     roots: &[(String, String)],
     config: &SpecializeConfig,
+) -> Result<Option<SpecializeStats>, Unsupported> {
+    specialize_in_place_with_templates(modules, is_own, lang, roots, config, None)
+}
+
+/// Specializes in place with a session shared across the entry points of this build.
+pub(super) fn specialize_in_place_with_templates(
+    modules: &mut [Module],
+    is_own: &[bool],
+    lang: &[LangItem],
+    roots: &[(String, String)],
+    config: &SpecializeConfig,
+    templates: Option<&core_spec::templates::Templates>,
 ) -> Result<Option<SpecializeStats>, Unsupported> {
     let mut defined_keys = BTreeSet::new();
     for m in modules.iter() {
@@ -222,7 +247,7 @@ pub fn specialize_in_place(
         go_cfg.retain_fallback_bodies = false;
         go_cfg.compute_layouts = false;
         let mut staged: Vec<(String, String, Item)> = Vec::new();
-        let stats = core_spec::specialize_modules_streaming(
+        let stats = core_spec::stream_with_templates(
             &all_refs,
             lang,
             &existing_roots,
@@ -239,6 +264,7 @@ pub fn specialize_in_place(
                     staged.push(entry);
                 }
             },
+            templates,
         )
         .map_err(|err| error_to_unsupported(&err, &own_refs))?;
         (stats, staged)

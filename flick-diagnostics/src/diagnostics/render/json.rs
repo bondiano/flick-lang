@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, Rewrite, Severity};
 use crate::source::{SourceMap, Span};
 
 /// Version of the NDJSON event schema on stderr (`--diagnostics json`).
@@ -37,6 +37,8 @@ pub fn json_events<'a>(
             .iter()
             .map(|f| JsonFix {
                 message: &f.message,
+                safe: f.safe,
+                rewrite: f.rewrite.as_ref(),
                 edits: f
                     .edits
                     .iter()
@@ -100,6 +102,9 @@ struct Located<'a> {
 #[derive(Serialize)]
 struct JsonFix<'a> {
     message: &'a str,
+    safe: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rewrite: Option<&'a Rewrite>,
     edits: Vec<JsonEdit<'a>>,
 }
 

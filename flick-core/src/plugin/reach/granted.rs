@@ -117,7 +117,7 @@ impl Reach {
                 key,
                 authority: host,
             },
-            answer: answered.as_ref().map(answer).unwrap_or_default(),
+            answer: answered.as_ref().map_or_default(answer),
         });
         answered
     }
@@ -138,8 +138,6 @@ impl Reach {
                         .map_err(|e| e.to_string()),
                 ),
                 Asked::Env(name) if gate.grants.allows_env(name) => answer(&gate.outside.env(name)),
-                // the block's source answers these: `BlockSource::still`
-                Asked::LiteralOf(_) | Asked::Published(_) | Asked::PublishedNames => return false,
                 Asked::Fetch { key, authority } if gate.grants.allows_host(authority) => {
                     if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
                         return false;
@@ -154,7 +152,13 @@ impl Reach {
                         None => return false,
                     }
                 }
-                Asked::File(_) | Asked::Env(_) | Asked::Fetch { .. } => return false,
+                // BlockSource validates literal and published-name queries separately.
+                Asked::File(_)
+                | Asked::Env(_)
+                | Asked::Fetch { .. }
+                | Asked::LiteralOf(_)
+                | Asked::Published(_)
+                | Asked::PublishedNames => return false,
             };
             now == u.answer
         })

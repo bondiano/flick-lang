@@ -164,6 +164,10 @@ impl Ide<'_> {
         }
         let mut items = if dotted {
             self.after_dot(file, offset)
+        } else if let Some(items) =
+            (self.update_fields(file, offset)).or_else(|| self.placeholder_names(file, offset))
+        {
+            items
         } else {
             let expected = self.expected(file, offset);
             let mut items = self.complete_names(file, offset, expected.as_ref());
@@ -337,22 +341,24 @@ impl Ide<'_> {
         }
         // the record a step of a path reads, or a bare `.` that starts an
         // accessor, whose place expects a function of a record
-        let receiver = self.receiver_at_dot(m, offset).or_else(|| {
-            let ty = m
-                .typing
-                .types
-                .iter()
-                .filter(|(r, _)| r.1 == offset)
-                .min_by_key(|(r, _)| r.1 - r.0)
-                .map(|(_, ty)| ty.clone());
-            let ty = ty.or_else(|| self.expected_parameter(file, offset));
-            // a bare `.?` starts an accessor reading inside an `Option`
-            if text[offset as usize..].starts_with(".?") {
-                ty.as_ref().and_then(super::paths::option_item)
-            } else {
-                ty
-            }
-        });
+        let receiver = (self.placeholder_receiver(file, offset))
+            .or_else(|| self.receiver_at_dot(m, offset))
+            .or_else(|| {
+                let ty = m
+                    .typing
+                    .types
+                    .iter()
+                    .filter(|(r, _)| r.1 == offset)
+                    .min_by_key(|(r, _)| r.1 - r.0)
+                    .map(|(_, ty)| ty.clone());
+                let ty = ty.or_else(|| self.expected_parameter(file, offset));
+                // a bare `.?` starts an accessor reading inside an `Option`
+                if text[offset as usize..].starts_with(".?") {
+                    ty.as_ref().and_then(super::paths::option_item)
+                } else {
+                    ty
+                }
+            });
         let Some(ty) = receiver else {
             return Vec::new();
         };
