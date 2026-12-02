@@ -210,6 +210,7 @@ impl VmSession {
             };
 
         // Phase 7: ATOMIC COMMIT.
+        let mut replaced = Vec::new();
         if let Some(staged) = &staged_swap {
             self.program.commit_staged_swap(staged);
         }
@@ -224,7 +225,10 @@ impl VmSession {
             }
             if req.eager_initialize {
                 for (name, new_val) in staged_swap_values {
-                    if let Some(old_val) = self.persistent.globals.insert(name, new_val) {
+                    if let Some(old_val) = self.persistent.globals.insert(name.clone(), new_val) {
+                        if let Some(old) = self.heap.closure_parts(&old_val) {
+                            replaced.push((name, old));
+                        }
                         self.heap
                             .drop_value(old_val)
                             .map_err(|e| HotSwapError::Vm(e.to_string()))?;
@@ -249,7 +253,7 @@ impl VmSession {
             }
         }
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        self.commit_active_main_swap(&target_names, staged_main_ext)?;
+        self.commit_active_main_swap(&target_names, staged_main_ext, replaced)?;
 
         let mut root_changed = target_names.clone();
         for c in &mutated_cells {

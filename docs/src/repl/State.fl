@@ -2,6 +2,7 @@ module State exposing (
   Locale(..),
   Backend(..),
   Configuration,
+  SyntaxToken,
   DocLink,
   DocSectionView,
   BcOperandToken,
@@ -41,6 +42,8 @@ type Backend = Vm | Js
   deriving Eq
 
 type alias Configuration = { locale : String }
+
+type alias SyntaxToken = { text : String; class_name : String }
 
 type alias DocLink = { start : Int; end : Int; target : String; tag : String }
 
@@ -237,6 +240,7 @@ type alias Model = {
   in_flight : String
   loading : Bool
   editor_open : Bool
+  highlighting : Bool
   live_stdout : String
   live_stderr : String
   status_note : String
@@ -342,6 +346,7 @@ let initial_model config = {
   in_flight = ""
   loading = true
   editor_open = false
+  highlighting = false
   live_stdout = ""
   live_stderr = ""
   status_note = ""

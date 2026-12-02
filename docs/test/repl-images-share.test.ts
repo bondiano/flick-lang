@@ -672,7 +672,7 @@ test("compiled wasm ReplSession + ReplVmSession round-trip live Ref state and ph
   const session1 = new compilerMod.ReplSession();
   const vm1 = new vmMod.ReplVmSession();
   assert.equal(runVmExpr(session1, vm1, "let! counter = Ref.make 10").kind, "letBang");
-  assert.equal(runVmExpr(session1, vm1, "Ref.update counter (fun n -> n + 32)").kind, "value");
+  assert.equal(runVmExpr(session1, vm1, "Ref.update counter (+ 32)").kind, "value");
 
   const fvmBytes = vm1.save_repl_image(session1.export_phrase_interfaces(), session1.export_repl_meta());
   assert.ok(fvmBytes.byteLength > 72);

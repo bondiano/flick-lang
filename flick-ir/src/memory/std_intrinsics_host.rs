@@ -76,6 +76,9 @@ pub enum HostServiceIntrinsic {
     HttpAccept,
     HttpRespond,
     HttpRouteMatch,
+    /// The handler a server serves now: the one `HttpBind` was given, or the
+    /// value a hot swap of that handler's binding put in its place.
+    HttpHandler,
 }
 
 impl HostServiceIntrinsic {
@@ -112,7 +115,8 @@ impl HostServiceIntrinsic {
             | Self::ProcessOutputString
             | Self::ProcessOutputLines
             | Self::HttpClose
-            | Self::HttpAccept => 1,
+            | Self::HttpAccept
+            | Self::HttpHandler => 1,
 
             Self::FileWrite
             | Self::FsAccess
@@ -136,7 +140,6 @@ impl HostServiceIntrinsic {
             | Self::ProcessPipeTo
             | Self::ProcessSetStdin
             | Self::ProcessKillWith
-            | Self::HttpBind
             | Self::HttpRespond => 2,
 
             Self::FsCopy
@@ -146,7 +149,8 @@ impl HostServiceIntrinsic {
             | Self::FsWriteFileString
             | Self::FsSeek
             | Self::FsReadAlloc
-            | Self::ProcessPrefix => 3,
+            | Self::ProcessPrefix
+            | Self::HttpBind => 3,
 
             Self::HttpRouteMatch => 4,
         }

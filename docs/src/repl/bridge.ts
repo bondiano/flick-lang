@@ -5,7 +5,7 @@
 
 import type { ReplEditor } from "./editor.ts";
 
-import { loadHighlighting } from "../playground/highlight.ts";
+import { highlight, loadHighlighting } from "../playground/highlight.ts";
 import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown-lazy.ts";
 import { buildValueDisplay, toDiagnosticViews, type DiagnosticView } from "./excerpt.ts";
 import type { BytecodeResult, DocLink, DocSectionPayload, ReplBackend, ReplEvalOutcome } from "./protocol.ts";
@@ -425,11 +425,71 @@ export const bootRuntime = async (): Promise<void> => {
   await getHost().ready();
 };
 
+let highlightingReady = false;
+
+export interface ReplSyntaxToken {
+  readonly text: string;
+  readonly class_name: string;
+}
+
+const highlightSafe = (source: string): ReadonlyArray<ReplSyntaxToken> => {
+  if (!highlightingReady || source.length === 0) return [{ text: source, class_name: "" }];
+  try {
+    return highlight(source, "flick");
+  } catch {
+    return [{ text: source, class_name: "" }];
+  }
+};
+
+/** Highlights a submitted REPL phrase, styling leading `:cmd` and `--flag` tokens too. */
+export const highlightFlick = (source: string): ReadonlyArray<ReplSyntaxToken> => {
+  if (source.length === 0) return [];
+  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_-]*)([\s\S]*)$/.exec(source);
+  if (cmdMatch === null) return highlightSafe(source);
+  const [, lead = "", cmd = "", tail = ""] = cmdMatch;
+  const out: Array<ReplSyntaxToken> = [];
+  if (lead.length > 0) out.push({ text: lead, class_name: "" });
+  out.push({ text: cmd, class_name: "fr-token-cmd" });
+  if (tail.length === 0) return out;
+
+  // Highlight `--flag` options on `:bc` and subcommands on `:image` / `:backend`.
+  let rest = tail;
+  if (cmd === ":bc") {
+    const flagRe = /^(\s+)(--(?:all|release))\b([\s\S]*)$/;
+    let m = flagRe.exec(rest);
+    while (m !== null) {
+      out.push({ text: m[1] ?? "", class_name: "" });
+      out.push({ text: m[2] ?? "", class_name: "fr-token-flag" });
+      rest = m[3] ?? "";
+      m = flagRe.exec(rest);
+    }
+  } else if (cmd === ":image" || cmd === ":backend") {
+    const subRe = /^(\s+)(save|load|list|vm|js)\b([\s\S]*)$/;
+    const m = subRe.exec(rest);
+    if (m !== null) {
+      out.push({ text: m[1] ?? "", class_name: "" });
+      out.push({ text: m[2] ?? "", class_name: "fr-token-flag" });
+      rest = m[3] ?? "";
+    }
+  }
+  if (rest.length > 0) out.push(...highlightSafe(rest));
+  return out;
+};
+
+/** Highlights Flick value expressions and diagnostic code lines. */
+export const highlightValue = (source: string): ReadonlyArray<ReplSyntaxToken> => highlightSafe(source);
+
+export const isHighlightingReady = (): boolean => highlightingReady;
+
 /** Loads CodeMirror + highlighter + Markdown renderer and mounts into `#fr-cm`. */
 export const mountConsoleEditor = async (initialText: string, label: string): Promise<void> => {
   const [loaded] = await Promise.all([
     import("./editor.ts"),
-    loadHighlighting().catch(() => undefined),
+    loadHighlighting()
+      .then(() => {
+        highlightingReady = true;
+      })
+      .catch(() => undefined),
     ensureMarkdownRenderer().catch(() => undefined),
   ]);
   const parent = document.getElementById("fr-cm");

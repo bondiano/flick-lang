@@ -44,6 +44,8 @@ use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 use crate::sandbox::{
     required_capability_for_host_primitive, required_capability_for_host_service,
 };
+#[cfg(not(all(feature = "http", not(target_arch = "wasm32"))))]
+use crate::tier0::ClosureParts;
 use crate::tier0::{Error, Heap, Value};
 
 use super::hooks::VmHooks;
@@ -165,6 +167,29 @@ impl HostServices {
             0
         }
     }
+}
+
+/// Without the `http` feature no server holds a handler.
+#[cfg(not(all(feature = "http", not(target_arch = "wasm32"))))]
+impl HostServices {
+    #[expect(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "the same signature as with the `http` feature"
+    )]
+    pub(crate) fn relink_http_handlers(
+        &mut self,
+        _heap: &mut Heap,
+        _relinks: &[(ClosureParts, Value)],
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "the same signature as with the `http` feature"
+    )]
+    pub(crate) fn take_http_handlers(&mut self, _roots: &mut Vec<Value>) {}
 }
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -315,7 +340,12 @@ pub(crate) fn run_service_with_hooks(
         | H::FsWriteFile
         | H::FsWriteFileString => fs::run(heap, op, args, hooks),
 
-        H::HttpBind | H::HttpClose | H::HttpAccept | H::HttpRespond | H::HttpRouteMatch => {
+        H::HttpBind
+        | H::HttpClose
+        | H::HttpAccept
+        | H::HttpRespond
+        | H::HttpRouteMatch
+        | H::HttpHandler => {
             #[cfg(feature = "http")]
             {
                 http::run(heap, op, args, hooks)

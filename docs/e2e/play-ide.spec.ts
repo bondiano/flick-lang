@@ -17,7 +17,7 @@ const replaceSource = async (page: Page, source: string): Promise<void> => {
   await page.keyboard.insertText(source);
 };
 
-const SOURCE = `module Main exposing (main)
+const SOURCE = `module Main exposing (main, double)
 
 double : Int -> Int
 let double x = x * 2

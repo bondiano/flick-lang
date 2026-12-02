@@ -92,17 +92,18 @@ test("a Pages invitation shares one browser VM with twelve guests over encrypted
     await expect(hostStatus).toHaveAttribute("data-peers", String(size), { timeout: 45_000 });
     await Promise.all(guests.map(page => expect(cell(page, init)).toContainText("bound sharedClassCounter")));
 
-    const updates = guests.map((_, i) => `Ref.update sharedClassCounter (fun n${i} -> n${i} + 1)`);
+    // guest i adds i + 1, so the twelve add 78
+    const updates = guests.map((_, i) => `Ref.update sharedClassCounter (+ ${i + 1})`);
     await Promise.all(guests.map((page, i) => submit(page, updates[i])));
     await Promise.all(updates.map(source => expect(cell(host, source)).toContainText("Unit", { timeout: 30_000 })));
     const read = "Ref.get sharedClassCounter";
     await submit(host, read);
     await Promise.all([host, ...guests].map(async page => {
-      await expect(cell(page, read)).toContainText("12 : Int", { timeout: 30_000 });
+      await expect(cell(page, read)).toContainText("78 : Int", { timeout: 30_000 });
       await expect(page.locator(".fr-cell")).toHaveCount(size + 2);
     }));
     expect(payloads.length).toBeGreaterThan(size);
-    for (const marker of [secret!, "sharedClassCounter", "12 : Int"]) {
+    for (const marker of [secret!, "sharedClassCounter", "78 : Int"]) {
       expect(payloads.some(body => body.includes(marker))).toBe(false);
       expect(fixture.requests.some(request => request.url.includes(marker))).toBe(false);
     }

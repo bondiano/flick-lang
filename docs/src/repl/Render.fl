@@ -1,8 +1,9 @@
-module Render exposing (render_cell_output, render_linked_text)
+module Render exposing (render_cell_output, render_linked_text, syntax_nodes)
 
 import Actions exposing (apply_safe_fix, run_pending_cell, toggle_fold)
-import Bridge exposing (attributes, render_markdown)
+import Bridge exposing (attributes, highlight_value, render_markdown)
 import Bytecode exposing (render_bytecode_body, render_inline_code, render_linked_text)
+import Icons
 import State exposing (
   Cell,
   CellOutput,
@@ -12,15 +13,29 @@ import State exposing (
   DocSectionView,
   Locale(..),
   Model,
+  SyntaxToken,
   is_expanded,
   tr,
 )
 
-excerpt_line : DiagExcerptLine -> Ui
-let excerpt_line line = ui {
+syntax_nodes : List SyntaxToken -> List Ui
+let syntax_nodes tokens =
+  List.map
+    (if _1.class_name == "" then
+      Ui.text _1.text
+    else
+      Ui.span { class_name = _1.class_name } [Ui.text _1.text])
+    tokens
+
+highlighted_value : Model -> String -> List Ui
+let highlighted_value m source =
+  if m.highlighting then syntax_nodes (highlight_value source) else [Ui.text source]
+
+excerpt_line : Model -> DiagExcerptLine -> Ui
+let excerpt_line m line = ui {
   div { class_name = "fr-excerpt-row" }
     span { class_name = "fr-excerpt-gutter" } (text line.line_no)
-    span { class_name = "fr-excerpt-code" } (text line.text)
+    span { class_name = "fr-excerpt-code" } (highlighted_value m line.text)
   if line.caret != "" then
     div { class_name = "fr-excerpt-row fr-excerpt-caret-row" }
       span { class_name = "fr-excerpt-gutter" } (text "")
@@ -47,8 +62,8 @@ let fix_button model locale fix =
         Ui.fragment (render_inline_code "fr-inline-code" fix.message)
     }
 
-render_diagnostic : Atom.Writable Model -> Locale -> DiagnosticView -> Ui
-let render_diagnostic model locale diag =
+render_diagnostic : Atom.Writable Model -> Model -> DiagnosticView -> Ui
+let render_diagnostic model m diag =
   let sev_cls = if diag.severity == "warning" then "fr-diag-warn" else "fr-diag-err"
   ui {
     div { class_name = "fr-diag " ++ sev_cls }
@@ -64,11 +79,11 @@ let render_diagnostic model locale diag =
       if List.is_empty diag.lines then
         empty
       else
-        div { class_name = "fr-excerpt" } (List.map excerpt_line diag.lines)
+        div { class_name = "fr-excerpt" } (List.map (excerpt_line m) diag.lines)
       if List.is_empty diag.fixes then
         empty
       else
-        div { class_name = "fr-diag-fixes" } (List.map (fix_button model locale) diag.fixes)
+        div { class_name = "fr-diag-fixes" } (List.map (fix_button model m.locale) diag.fixes)
   }
 
 render_streams : String -> String -> Ui
@@ -107,9 +122,9 @@ let render_value_body model m cell =
             }
               text (if expanded then "▾" else "▸")
       else
-        empty
+        span { class_name = "fr-value-arrow" } Icons.arrow_out
       pre { class_name = "fr-value-code" }
-        span { class_name = "fr-value-expr" } (text val_shown)
+        span { class_name = "fr-value-expr" } (highlighted_value m val_shown)
         if out.display_type != "" then
           span { class_name = "fr-value-type" }
             text " : "
@@ -134,7 +149,7 @@ let render_doc_section model locale sec = ui {
 render_diagnostics_body : Atom.Writable Model -> Model -> CellOutput -> Ui
 let render_diagnostics_body model m out = ui {
   div { class_name = "fr-diag-list" }
-    Ui.fragment (List.map (render_diagnostic model m.locale) out.diagnostics)
+    Ui.fragment (List.map (render_diagnostic model m) out.diagnostics)
     if out.safe_fix_rewritten != "" then
       div { class_name = "fr-safe-fix-bar" }
         if out.safe_fix_diff != "" then
@@ -156,6 +171,7 @@ let render_diagnostics_body model m out = ui {
 runtime_error_view : String -> String -> Ui
 let runtime_error_view tag_text body = ui {
   div { class_name = "fr-runtime-err" }
+    Icons.alert
     span { class_name = "fr-err-tag" } (text tag_text)
     span { class_name = "fr-err-body" }
       Ui.fragment (render_inline_code "fr-inline-code" body)
@@ -178,18 +194,25 @@ let render_runtime_outcome locale out =
   }
   | _ -> ui {
     div { class_name = "fr-runtime-err" }
+      Icons.alert
       Ui.fragment (render_inline_code "fr-inline-code" out.message)
   }
 
+render_note_box : String -> Ui
+let render_note_box msg = ui {
+  div { class_name = "fr-note" }
+    Ui.fragment (render_inline_code "fr-inline-code" msg)
+}
+
 render_note_if_present : String -> Ui
-let render_note_if_present msg =
-  if msg != "" then
-    ui {
-      div { class_name = "fr-note" }
-        Ui.fragment (render_inline_code "fr-inline-code" msg)
-    }
-  else
-    Ui.fragment []
+let render_note_if_present msg = if msg != "" then render_note_box msg else Ui.fragment []
+
+render_decl_note : String -> Ui
+let render_decl_note msg = ui {
+  div { class_name = "fr-note fr-decl-note" }
+    span { class_name = "fr-decl-icon" } Icons.check
+    span { class_name = "fr-decl-text" } (Ui.fragment (render_inline_code "fr-inline-code" msg))
+}
 
 declaration_note : Locale -> String -> String
 let declaration_note locale msg =
@@ -216,13 +239,16 @@ let render_pending_let_bang model m cell =
         "Фраза let! с эффектами из ссылки — не запущена автоматически."
   ui {
     div { class_name = "fr-pending-let-bang" }
-      span { class_name = "fr-note" } (text note)
+      span { class_name = "fr-note fr-pending-note" }
+        Icons.clock
+        text note
       Ui.with_host
         { ...Ui.host; class_name = Some "fr-btn fr-primary fr-run-pending-btn" }
         button {
           disabled = m.running || m.loading
           on_click = Ui.Event.exhaust (fun _ -> task { run_pending_cell model cell.id })
         }
+          Icons.play
           text (tr m.locale "Run" "Запустить")
   }
 
@@ -241,7 +267,7 @@ let cell_body model m cell =
       Ui.fragment (render_linked_text model out.formatted out.type_links)
   }
   | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
-  | "declaration" -> render_note_if_present (declaration_note m.locale out.message)
+  | "declaration" -> render_decl_note (declaration_note m.locale out.message)
   | "pending_let_bang" -> render_pending_let_bang model m cell
   | "let_bang" | "info" -> render_note_if_present out.message
   | "diagnostics" -> render_diagnostics_body model m out
@@ -251,7 +277,11 @@ render_cell_output : Atom.Writable Model -> Model -> Cell -> Ui
 let render_cell_output model m cell =
   let out = cell.output
   let cell_cls =
-    if out.tag == "bytecode" then "fr-cell-output fr-cell-output-bc" else "fr-cell-output"
+    match out.tag with
+    | "bytecode" -> "fr-cell-output fr-cell-output-bc"
+    | "declaration" -> "fr-cell-output fr-cell-output-decl"
+    | "pending_let_bang" -> "fr-cell-output fr-cell-output-pending"
+    | _ -> "fr-cell-output"
   ui {
     div { class_name = cell_cls }
       render_streams out.stdout out.stderr

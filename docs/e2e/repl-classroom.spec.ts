@@ -91,8 +91,9 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     expect(joins).toBe(size);
     await expect(guests[0].locator("#fr-cm .cm-content")).toHaveText("");
 
-    // Distinct phrases make dropped and duplicated deliveries observable independently.
-    const updates = guests.map((_, i) => `Ref.update shared (fun n${i} -> n${i} + 1)`);
+    // Distinct phrases make dropped and duplicated deliveries observable independently:
+    // guest i adds i + 1, so the twelve add 78.
+    const updates = guests.map((_, i) => `Ref.update shared (+ ${i + 1})`);
     await Promise.all(guests.map((page, i) => typePhrase(page, updates[i])));
     await Promise.all(guests.map(page => page.locator("#fr-run-btn").click()));
     await Promise.all(updates.map(async source => {
@@ -101,7 +102,7 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     }));
     await submit(host, "Ref.get shared");
     await Promise.all([host, ...guests].map(async page => {
-      await expect(cell(page, "Ref.get shared")).toContainText("12 : Int", { timeout: 30_000 });
+      await expect(cell(page, "Ref.get shared")).toContainText("78 : Int", { timeout: 30_000 });
       await expect(page.locator(".fr-cell")).toHaveCount(size + 2);
     }));
 
@@ -111,7 +112,7 @@ test("a class of twelve shares one host VM by invitation even when WebRTC is una
     await expect(host.locator("#fr-peer-status")).toHaveAttribute("data-peers", "11");
     const afterLeave = "Ref.get shared + 1";
     await submit(guests[1], afterLeave);
-    await expect(cell(host, afterLeave)).toContainText("13 : Int");
+    await expect(cell(host, afterLeave)).toContainText("79 : Int");
     await expect(cell(guests[0], afterLeave)).toHaveCount(0);
 
     await host.locator("#fr-peer-leave").click();

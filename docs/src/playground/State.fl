@@ -20,6 +20,8 @@ module State exposing (
   generated,
   errors,
   status,
+  has_tests,
+  is_stale,
   initial_model,
   requested_tab,
 )
@@ -65,6 +67,8 @@ type alias Configuration = {
   /// Whether a clean source runs by itself once typing pauses, as on a page of the tour.
   autorun : Bool
   run_mode : String
+  next_href : String
+  next_title : String
 }
 type alias SyntaxToken = { text : String; class_name : String }
 /// A change a fix makes; `start` and `end` are UTF-16 offsets of the module.
@@ -104,7 +108,10 @@ type alias Model = {
   execution : Execution
   ran_source : String
   ran_profile : Profile
+  ran_mode : RunMode
+  ran_filter : String
   running : Bool
+  initial_run_mode : RunMode
   run_mode : RunMode
   test_filter : String
   loading : Bool
@@ -154,6 +161,8 @@ type alias Model = {
   lesson_checking : Bool
   /// Off for code that came from a link, which runs only on Run.
   autorun : Bool
+  next_href : String
+  next_title : String
 }
 
 empty_generated : Generated
@@ -189,6 +198,34 @@ let generated m = m.emitted
 errors : Model -> Int
 let errors m = List.length (List.filter (_.severity == "error") m.diagnostics)
 
+source_has_tests : String -> Bool
+let source_has_tests src =
+  let markers = [
+    "suite \"",
+    "suite parallel \"",
+    "\ntest \"",
+    "\ntest.",
+  ]
+  List.any (String.contains _ src) markers
+    || String.starts_with "test \"" src
+    || String.starts_with "test." src
+
+/// Whether the Run mode selector (Main / Tests / List tests) belongs on this toolbar.
+has_tests : Model -> Bool
+let has_tests m =
+  List.length m.examples > 1
+    || m.initial_run_mode != Main
+    || m.run_mode != Main
+    || source_has_tests m.source
+
+/// Whether the last execution no longer matches the current source, profile, mode, or filter.
+is_stale : Model -> Bool
+let is_stale m =
+  m.source != m.ran_source
+    || m.profile != m.ran_profile
+    || m.run_mode != m.ran_mode
+    || (m.run_mode != Main && m.test_filter != m.ran_filter)
+
 status : Model -> String
 let status m =
   if m.loading then
@@ -216,37 +253,9 @@ let requested_tab name =
   | "problems" -> Problems
   | _ -> Output
 
-initial_model : Configuration -> Model
-let initial_model config = {
-  locale = if config.locale == "ru" then Ru else En
-  examples = config.examples
-  source = first_source config.examples
-  revision = 0
-  profile = Debug
-  tab = Output
-  diagnostics = []
-  emitted = empty_generated
-  emitted_key = ""
-  execution = empty_execution
-  ran_source = ""
-  ran_profile = Debug
-  running = false
-  run_mode = if config.run_mode == "tests" then Tests else Main
-  test_filter = ""
-  loading = true
-  checking = false
-  highlighting = false
-  generated_tokens = []
-  syntax_error = ""
-  editor_open = false
-  explained = ""
-  explanation = ""
-  explain_revision = 0
-  version = ""
-  load_error = ""
-  compile_error = ""
-  fault = ""
-  storage_notice = ""
+with_lesson : Configuration -> Model -> Model
+let with_lesson config m = {
+  ...m
   lesson = config.lesson
   lesson_title = config.lesson_title
   lesson_title_ru = config.lesson_title_ru
@@ -254,21 +263,83 @@ let initial_model config = {
   lesson_task_ru = config.lesson_task_ru
   lesson_hints = config.lesson_hints
   lesson_hints_ru = config.lesson_hints_ru
-  lesson_hints_shown = 0
   lesson_question = config.lesson_question
   lesson_question_ru = config.lesson_question_ru
   lesson_choices = config.lesson_choices
   lesson_choices_ru = config.lesson_choices_ru
   lesson_answer = config.lesson_answer
-  lesson_choice = -1
   lesson_export = config.lesson_export
   lesson_arguments = config.lesson_arguments
   lesson_returns = config.lesson_returns
   lesson_runs = config.lesson_runs
   lesson_output = config.lesson_output
   lesson_solution = config.solution
-  lesson_result = ""
   lesson_done = config.done
-  lesson_checking = false
   autorun = config.autorun
+  next_href = config.next_href
+  next_title = config.next_title
 }
+
+initial_model : Configuration -> Model
+let initial_model config =
+  let start_mode = if config.run_mode == "tests" then Tests else Main
+  with_lesson config {
+    locale = if config.locale == "ru" then Ru else En
+    examples = config.examples
+    source = first_source config.examples
+    revision = 0
+    profile = Debug
+    tab = Output
+    diagnostics = []
+    emitted = empty_generated
+    emitted_key = ""
+    execution = empty_execution
+    ran_source = ""
+    ran_profile = Debug
+    ran_mode = start_mode
+    ran_filter = ""
+    running = false
+    initial_run_mode = start_mode
+    run_mode = start_mode
+    test_filter = ""
+    loading = true
+    checking = false
+    highlighting = false
+    generated_tokens = []
+    syntax_error = ""
+    editor_open = false
+    explained = ""
+    explanation = ""
+    explain_revision = 0
+    version = ""
+    load_error = ""
+    compile_error = ""
+    fault = ""
+    storage_notice = ""
+    lesson = false
+    lesson_title = ""
+    lesson_title_ru = ""
+    lesson_task = ""
+    lesson_task_ru = ""
+    lesson_hints = []
+    lesson_hints_ru = []
+    lesson_hints_shown = 0
+    lesson_question = ""
+    lesson_question_ru = ""
+    lesson_choices = []
+    lesson_choices_ru = []
+    lesson_answer = -1
+    lesson_choice = -1
+    lesson_export = ""
+    lesson_arguments = []
+    lesson_returns = ""
+    lesson_runs = false
+    lesson_output = ""
+    lesson_solution = ""
+    lesson_result = ""
+    lesson_done = false
+    lesson_checking = false
+    autorun = false
+    next_href = ""
+    next_title = ""
+  }
