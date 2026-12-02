@@ -1,0 +1,36 @@
+// A section has the stages and the effect, error and capture rows of the
+// `fun` it stands for: making one runs nothing, its body runs when it is
+// called, and the errors, `?` and handlers of the body stay in the body.
+module App.SectionEffects exposing (..)
+
+type error Missing = Missing String
+
+service Store =
+  load : String ->{; Missing} Int
+
+/// The service and the typed error of the body stay on the arrow.
+loader : String ->{Store; Missing} Int
+let loader = (Store.load _1 + 1)
+
+/// Made but not called, a section runs nothing: no row of its body reaches
+/// the function that makes it.
+made : Unit -> (String ->{Store; Missing} Int)
+let made () = (Store.load _1 * 2)
+
+/// After a partial application, the body still waits for the last argument.
+staged : String -> (Int ->{Store; Missing} Int)
+let staged key = (Store.load _1 + _2) key
+
+/// A handler in the body catches what the body raises.
+handled : String ->{Store} Int
+let handled = (Store.load _1 catch | Missing _ -> 0)
+
+/// `?` on a `Result` fails the section's body with its error, as it fails
+/// the body of its `fun`.
+unwrapped : Result Missing Int ->{; Missing} Int
+let unwrapped = (_? + 1)
+
+/// An error of the argument belongs to the caller, outside the handler of
+/// the section's body.
+argument : String ->{Store; Missing} Int
+let argument key = (_ catch | Missing _ -> 0) (Store.load key)
