@@ -1,8 +1,8 @@
 use std::io;
 use std::path::Path;
-use std::process::{self, Command};
+use std::process::{self, Child, Command};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs};
 
 use super::write;
@@ -65,7 +65,7 @@ fn competing_publishers_expose_only_complete_files() {
         assert!(bytes[0] <= 2 && bytes.iter().all(|byte| *byte == bytes[0]));
         let done = children
             .iter_mut()
-            .map(|c| c.try_wait())
+            .map(Child::try_wait)
             .collect::<io::Result<Vec<_>>>()
             .expect("writer process status");
         if done.iter().all(Option::is_some) {
@@ -106,7 +106,7 @@ fn retention_collects_abandoned_staging_and_keeps_a_live_writer() {
     fs::create_dir(&dir).expect("directory");
     let active = dir.join(".flick-write-1-1.tmp");
     let orphan = dir.join(".flick-write-1-2.tmp");
-    let past = std::time::SystemTime::now() - Duration::from_hours(2);
+    let past = SystemTime::now() - Duration::from_hours(2);
     let active_file = fs::File::create_new(&active).expect("active file");
     active_file.lock().expect("lock");
     active_file.set_modified(past).expect("old writer");
