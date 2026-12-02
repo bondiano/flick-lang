@@ -14,7 +14,6 @@ export const it = /*#__PURE__*/ (() => {
     }
     if ($t1._tag === "None") {
       $t2 = 0;
-      break $m3;
     }
   }
   return $t2;
