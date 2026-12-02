@@ -159,6 +159,9 @@ pub fn reachable_runtime(
                 .flat_map(|p| p.files.iter().map(|(_, src)| *src)),
         );
     for src in ext_sources {
+        if reached.iter().all(|&r| r) {
+            return RUNTIME.to_vec();
+        }
         if !seed_from_go_source(src, &mut reached, &mut queue, &mut selectors) {
             return RUNTIME.to_vec();
         }
@@ -252,7 +255,7 @@ fn seed_from_go_source(
             let qual_is_rt = i >= start + 2
                 && tokens[i - 2].kind == Kind::Ident
                 && aliases.contains(tokens[i - 2].text);
-            if !qual_is_rt {
+            if !qual_is_rt && TABLES.cross_methods.iter().any(|&(_, m, _)| m == tok.text) {
                 selectors.insert(tok.text.to_owned());
             }
         }

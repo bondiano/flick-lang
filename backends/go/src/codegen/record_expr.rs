@@ -279,6 +279,23 @@ impl<'a> Gen<'a> {
                 ty: shape.field_go_type(place),
             };
         }
+        if label != "_tag"
+            && self.specialized
+            && r.ty.is_none()
+            && let Some(shape) = self.record_shape_of(record.ty.as_deref())
+            && let Some(place) = shape.index_of(label)
+        {
+            self.register_shape(&shape);
+            let recv = shape.unbox_doc(a, r.code.doc);
+            return Typed {
+                code: Code {
+                    doc: docvec![a, recv, ".f", place],
+                    atomic: false,
+                    call_stmt: false,
+                },
+                ty: shape.field_go_type(place),
+            };
+        }
         if label == "_tag"
             && let Some(GoType::Ordering) = r.ty
         {

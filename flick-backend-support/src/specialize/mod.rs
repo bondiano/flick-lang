@@ -30,6 +30,7 @@
 mod classify;
 mod engine;
 mod ir;
+mod ir_walk;
 mod lower;
 mod type_util;
 mod types;
@@ -42,7 +43,7 @@ use std::collections::BTreeMap;
 use std::error;
 use std::fmt;
 
-use flick_ir::{Program, TypeRef};
+use flick_ir::{LangItem, Module, Program, TypeRef};
 
 use crate::layout::{LayoutError, PrimitiveTable, TypeLayout};
 
@@ -51,8 +52,9 @@ pub use ir::{
     SpecPat, SpecStmt,
 };
 pub use types::{
-    CtorKey, DefKey, DefMode, DictSpec, FallbackReason, InstanceKey, SpecializedCtor,
-    SpecializedDef, SpecializedForeign, SpecializedInstance, SymbolId, ValueRep,
+    CanonicalDict, CtorKey, DefKey, DefMode, DefStreamSink, DictSpec, FallbackReason, InstanceKey,
+    SpecializedCtor, SpecializedDef, SpecializedForeign, SpecializedInstance, StreamSymbolIndex,
+    SymbolId, ValueRep,
 };
 
 /// Configuration and budgets for [`specialize`].
@@ -66,6 +68,14 @@ pub struct SpecializeConfig {
     /// Whether statically known class dictionary method calls are rewritten
     /// into direct specialized calls (`true` by default).
     pub devirtualize_known_dicts: bool,
+    /// Whether lowered fallback value bodies and runtime instance method bodies
+    /// are retained in [`SpecializedProgram`] (`true` by default; `false` frees
+    /// them after counting stats for backends that keep original fallback IR).
+    pub retain_fallback_bodies: bool,
+    /// Whether concrete byte layouts (`SpecializedProgram::layouts` and byte
+    /// offsets on record projections/constructors) are computed (`true` by
+    /// default; `false` skips `LayoutEngine` for struct-typed backends like Go).
+    pub compute_layouts: bool,
 }
 
 impl Default for SpecializeConfig {
@@ -74,6 +84,8 @@ impl Default for SpecializeConfig {
             max_instances: 4096,
             max_output_bytes: None,
             devirtualize_known_dicts: true,
+            retain_fallback_bodies: true,
+            compute_layouts: true,
         }
     }
 }
@@ -225,4 +237,29 @@ pub fn specialize(
     config: &SpecializeConfig,
 ) -> Result<SpecializedProgram, SpecializeError> {
     engine::run(program, roots, primitives, config)
+}
+
+/// Runs deterministic whole-program specialization over borrowed `modules` and
+/// `lang` items without cloning [`Program`].
+pub fn specialize_modules(
+    modules: &[&Module],
+    lang: &[LangItem],
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run_modules(modules, lang, roots, primitives, config)
+}
+
+/// Streams each lowered [`SpecializedDef`] into `sink` during specialization so
+/// backends can materialize and free [`SpecExpr`] bodies one definition at a time.
+pub fn specialize_modules_streaming(
+    modules: &[&Module],
+    lang: &[LangItem],
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    sink: &mut DefStreamSink<'_>,
+) -> Result<SpecializeStats, SpecializeError> {
+    engine::run_modules_streaming(modules, lang, roots, primitives, config, sink)
 }

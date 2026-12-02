@@ -144,10 +144,13 @@ fn write_eq_and_adapter(
         )?;
     }
 
+    let slow_fn = format!("asSlow_{ty}");
     writeln!(
         go,
         "\nfunc {as_fn}(v flickrt.Value) {ty} {{\n\
          \tif r, ok := v.({ty}); ok {{\n\t\treturn r\n\t}}\n\
+         \treturn {slow_fn}(v)\n}}\n\n\
+         func {slow_fn}(v flickrt.Value) {ty} {{\n\
          \tif v == nil {{\n\t\treturn {ty}{{}}\n\t}}\n\
          \trv := flickrt.AsRecord(v)\n\
          \treturn {ty}{{"
