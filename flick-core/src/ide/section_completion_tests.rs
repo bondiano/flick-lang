@@ -122,6 +122,15 @@ fn a_placeholder_name_reuses_an_index_or_takes_the_next_one() {
             ),
         ]
     );
+    // an editor asks at the start of the word too
+    let text = format!("{HEAD}matched : List Bool\nlet matched = pairs (_1.total == _)\n");
+    let f = fixture_of(&[("src/App/Main.fl", &text)]);
+    let at = u32::try_from(text.rfind("_)").expect("the word")).expect("small");
+    let labels: Vec<String> = (f.ide().complete(f.file("App.Main"), at, false).into_iter())
+        .filter(|c| c.label.starts_with('_'))
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels, ["_1", "_2"]);
     // a section without one yet starts at `_1`, with no gap
     let first = names("matched : List Bool\nlet matched = pairs (_");
     assert_eq!(

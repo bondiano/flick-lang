@@ -108,14 +108,19 @@ impl Ide<'_> {
     /// one, so no index is skipped.
     pub(super) fn placeholder_names(&self, file: FileId, offset: u32) -> Option<Vec<Completion>> {
         let text = &self.sources.get(file).text;
-        let before = &text[..offset as usize];
-        let word = &before[before
-            .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_')
-            .len()..];
+        // the word around `offset`: an editor asks at its start or its end
+        let ident = |c: char| c.is_alphanumeric() || c == '_';
+        let at = offset as usize;
+        let start = text[..at].trim_end_matches(ident).len();
+        let end = at
+            + text[at..]
+                .find(|c: char| !ident(c))
+                .unwrap_or(text.len() - at);
+        let word = &text[start..end];
         if !word.starts_with('_') || word[1..].contains(|c: char| !c.is_ascii_digit()) {
             return None;
         }
-        let section = &before[..before.len() - word.len()];
+        let section = &text[..start];
         let open = opening(section, '(')? as usize;
         let inner = &section[open..];
         let (tokens, _) = lexer::lex(inner, FileId::default());
