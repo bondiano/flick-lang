@@ -1,4 +1,4 @@
-// Switch the Run mode in the toolbar from Main to Tests (or List tests) to run
+// Switch the Run mode in the toolbar to Tests to run, or open the Test list tab to inspect
 // the built-in test suites right here in the browser.
 module Main exposing (main, slugify)
 

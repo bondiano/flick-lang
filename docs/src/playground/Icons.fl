@@ -4,6 +4,7 @@ module Icons exposing (
   check,
   check_circle,
   chevron_down,
+  chevron_right,
   download,
   eye,
   file_code,
@@ -55,6 +56,9 @@ let check_circle = icon "<circle cx='12' cy='12' r='9'/><path d='m9 12 2 2 4-4'/
 
 chevron_down : Ui
 let chevron_down = svg_box "15" "<path d='m6 9 6 6 6-6'/>"
+
+chevron_right : Ui
+let chevron_right = svg_box "15" "<path d='m9 6 6 6-6 6'/>"
 
 arrow_right : Ui
 let arrow_right = svg_box "15" "<path d='M5 12h14'/><path d='m13 6 6 6-6 6'/>"

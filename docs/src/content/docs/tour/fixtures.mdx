@@ -8,7 +8,7 @@ import TourLesson from "../../../components/TourLesson.astro";
 
 <TourLesson locale="en" id="fixtures">
 
-**Where it runs:** in an isolated browser worker. Tests mode shows the real report; List tests prints names without running bodies or hooks. Locally: a project's `test/Main.fl` and `flick test`. CI checks both.
+**Where it runs:** in an isolated browser worker. Tests mode runs the suite and shows the real report; the Test list tab inspects selected cases without running bodies or hooks. Locally: a project's `test/Main.fl` and `flick test`. CI checks both.
 
 `fixture` is lazy and per case; `fixture shared` is lazy and per suite.
 `await names` opens the store once, and `Fixture.cleanup` releases it after

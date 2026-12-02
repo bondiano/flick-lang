@@ -129,6 +129,50 @@ test("playground button labels are vertically centered", async ({ page }) => {
   }
 });
 
+test("tour toolbar buttons, icons, and pane headers stay vertically aligned", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/tour/app-tests/");
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForSelector(".fp-toolbar button");
+
+  const metrics = await page.evaluate(() => {
+    const leftHeader = document.querySelector(".fp-source .fp-pane-header")?.getBoundingClientRect();
+    const rightHeader = document.querySelector(".fp-result .fp-pane-header")?.getBoundingClientRect();
+    const controls = [...document.querySelectorAll<HTMLElement>(".fp-toolbar > div > button, .fp-toolbar .fp-segmented, .fp-toolbar .fp-more-trigger")]
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { cls: el.className, height: r.height, midY: r.top + r.height / 2 };
+      })
+      .filter((c) => c.height > 0);
+    const icons = [...document.querySelectorAll<HTMLElement>(".fp-toolbar button")]
+      .map((btn) => {
+        const r = btn.getBoundingClientRect();
+        const svg = btn.querySelector("svg")?.getBoundingClientRect();
+        if (r.height === 0 || svg === undefined) return null;
+        return { text: btn.textContent?.trim() || btn.getAttribute("aria-label") || "", delta: (svg.top + svg.height / 2) - (r.top + r.height / 2) };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    return {
+      leftH: leftHeader?.height ?? 0,
+      rightH: rightHeader?.height ?? 0,
+      controls,
+      icons,
+    };
+  });
+
+  expect(Math.abs(metrics.leftH - metrics.rightH), "pane headers match height").toBeLessThan(1);
+  expect(metrics.controls.length).toBeGreaterThan(3);
+  const refMidY = metrics.controls[0]!.midY;
+  const refH = metrics.controls[0]!.height;
+  for (const c of metrics.controls) {
+    expect(Math.abs(c.height - refH), `${c.cls} height`).toBeLessThan(1);
+    expect(Math.abs(c.midY - refMidY), `${c.cls} vertical center`).toBeLessThan(1);
+  }
+  for (const icon of metrics.icons) {
+    expect(Math.abs(icon.delta), `${icon.text} icon center`).toBeLessThan(1);
+  }
+});
+
 test("table of contents highlights the section being read across scroll, clicks, and mobile viewports", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/ru/reference/gadts/");

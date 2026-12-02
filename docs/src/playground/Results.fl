@@ -151,11 +151,9 @@ let execution_status m =
   else
     tr m.locale "Program failed" "Программа завершилась с ошибкой"
 
-test_line_class : Bool -> String -> String
-let test_line_class listing line =
-  if listing then
-    "fp-test-listed"
-  else if String.starts_with "  ✓" line then
+test_line_class : String -> String
+let test_line_class line =
+  if String.starts_with "  ✓" line then
     "fp-test-pass"
   else if String.starts_with "  ✗" line then
     "fp-test-fail"
@@ -171,8 +169,8 @@ let test_line_class listing line =
     "fp-stdout"
 
 /// Styles test runner lines while keeping the exact text and newlines verbatim.
-render_test_chunk : Bool -> String -> List Ui
-let render_test_chunk listing raw =
+render_test_chunk : String -> List Ui
+let render_test_chunk raw =
   let parts = String.split "\n" raw
   let total = List.length parts
   walk : Int -> List String -> List Ui -> List Ui
@@ -185,7 +183,7 @@ let render_test_chunk listing raw =
       if chunk == "" then
         walk (idx + 1) tail acc
       else
-        let node = Ui.span { class_name = test_line_class listing line } [Ui.text chunk]
+        let node = Ui.span { class_name = test_line_class line } [Ui.text chunk]
         walk (idx + 1) tail (acc ++ [node])
   walk 0 parts []
 
@@ -194,7 +192,7 @@ printed : Model -> Ui
 let printed m =
   let render_line line =
     if line.stream == "stdout" && m.ran_mode != Main then
-      Ui.fragment (render_test_chunk (m.ran_mode == ListTests) line.text)
+      Ui.fragment (render_test_chunk line.text)
     else
       Ui.span { class_name = "fp-" ++ line.stream } [Ui.text line.text]
   ui {
