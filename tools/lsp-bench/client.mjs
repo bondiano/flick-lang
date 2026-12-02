@@ -2,8 +2,8 @@
 // replies and notifications in, matched by the caller.
 import { spawn } from "node:child_process";
 
-export const connect = (binary, { onNotification } = {}) => {
-  const server = spawn(binary, ["lsp", "--stdio"], { stdio: ["pipe", "pipe", "ignore"] });
+export const connect = (binary, { onNotification, env = process.env } = {}) => {
+  const server = spawn(binary, ["lsp", "--stdio"], { env, stdio: ["pipe", "pipe", "ignore"] });
   let buffer = Buffer.alloc(0);
   const waiting = [];
   server.stdout.on("data", (chunk) => {

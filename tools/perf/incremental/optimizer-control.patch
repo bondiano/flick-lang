@@ -1,0 +1,13 @@
+diff --git a/flick-backend-support/src/opt/mod.rs b/flick-backend-support/src/opt/mod.rs
+index e5c23142c..d67b5d953 100644
+--- a/flick-backend-support/src/opt/mod.rs
++++ b/flick-backend-support/src/opt/mod.rs
+@@ -69,7 +69,7 @@ pub use specialize::{Generic, names_only};
+ use walk::{droppable, each_strict_use, each_use, inert, partial};
+
+ /// Rounds of inlining: a body inlined in the first may inline again.
+-const ROUNDS: usize = 2;
++const ROUNDS: usize = 1;
+
+ /// How many functions in a row are inlined into each other where that
+ /// spares an object, as a chain of combinators is.
