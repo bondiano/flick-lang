@@ -28,23 +28,24 @@ fn left_first(node: &Node) -> Option<(Token, &Node, &Node)> {
 }
 
 impl Checker<'_> {
-    pub fn binary(&mut self, node: &Node, children: &[&Node]) -> Type {
+    pub fn binary(&mut self, node: &Node) -> Type {
         let Some(op) = node.child_tokens().find(|t| t.kind.is_binary_op()) else {
             return Type::Error;
         };
-        let (Some(lhs), Some(rhs)) = (children.first(), children.get(1)) else {
+        let mut children = node.nodes();
+        let (Some(lhs), Some(rhs)) = (children.next(), children.next()) else {
             return Type::Error;
         };
-        let bool_ = Type::lang(Lang::Bool);
         match op.kind {
             K::LtPipe => {
                 let ty = self.right_apply(lhs, rhs);
                 self.note_type(self.token_span(op), &ty);
                 ty
             }
-            K::OrElse => self.orelse(node, children, None),
+            K::OrElse => self.orelse(node, &[lhs, rhs], None),
             K::GtGt | K::LtLt => self.compose(node, None),
             K::OrOr | K::AndAnd => {
+                let bool_ = Type::lang(Lang::Bool);
                 self.check(lhs, &bool_);
                 // the right runs only after the left gave `true` to `&&`, `false` to `||`
                 let fact = self.proof_condition(lhs);
