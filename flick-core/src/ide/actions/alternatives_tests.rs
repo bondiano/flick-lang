@@ -87,3 +87,28 @@ fn a_composition_is_written_from_its_other_end_and_back() {
     let back = rewritten(&fixed, "double << inc", 8, "write as `inc >> double`");
     assert_eq!(back, PROGRAM);
 }
+
+#[test]
+fn a_part_of_a_section_that_reads_no_placeholder_is_bound_once() {
+    let text = format!(
+        "{PROGRAM}\nscaled : Int -> List Int -> List Int\nlet scaled y xs =\n  List.map (_1 * (y + 1) + _1) xs\n"
+    );
+    let (f, text) = main(&text);
+    let start = f.at("App.Main", "y + 1", 0);
+    let title = "evaluate `y + 1` once";
+    let a = action(&f, start, start + 5, title).expect("the binding");
+    assert_eq!(a.kind, "refactor.extract");
+    let fixed = applied(&text, &a);
+    assert!(
+        fixed.contains("let scaled y xs =\n  let captured = y + 1\n  List.map (_1 * captured + _1) xs"),
+        "{fixed}"
+    );
+    let checked = main(&fixed).0;
+    let errors: Vec<_> = (checked.ide().analysis.diagnostics.iter())
+        .filter(|d| d.severity == Severity::Error && d.code != codes::T097)
+        .collect();
+    assert!(errors.is_empty(), "{fixed}\n{errors:?}");
+    // what reads the placeholder stays in the section
+    let reads = f.at("App.Main", "_1 * (y", 0);
+    assert!(action(&f, reads, reads + 12, "evaluate `").is_none());
+}

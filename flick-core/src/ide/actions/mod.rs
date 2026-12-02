@@ -59,6 +59,7 @@ impl Ide<'_> {
         out.extend(self.to_composition(file, start));
         out.extend(self.reverse_composition(file, start));
         out.extend(self.wrap_hole(file, start));
+        out.extend(self.bind_capture(file, start, end));
         out.extend(self.expand_optional_path(file, start));
         out.extend(self.to_optional_step(file, start));
         out.extend(self.to_plain_step(file, start));
