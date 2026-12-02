@@ -111,7 +111,7 @@ impl CheckCommand {
     }
 
     /// The diagnostics of the files selected by `paths`, and those files.
-    fn check(&self, host: &FsHost, paths: &[String]) -> (Outcome, Vec<PathBuf>) {
+    pub(super) fn check(&self, host: &FsHost, paths: &[String]) -> (Outcome, Vec<PathBuf>) {
         let mut sources = SourceMap::default();
         timings::stage("Resolving project");
         let (project, roots) = match select(host, &mut sources, self.project.as_deref(), paths) {
@@ -210,7 +210,7 @@ pub(super) fn chosen(d: &Diagnostic, only: &[String]) -> bool {
 }
 
 /// `text` with `fixes`, each made whole or not at all.
-fn fixed(text: &str, fixes: Vec<&[Edit]>) -> String {
+pub(super) fn fixed(text: &str, fixes: Vec<&[Edit]>) -> String {
     let mut out = text.to_owned();
     for edit in taken(fixes) {
         out.replace_range(edit.span.range(), &edit.replacement);
