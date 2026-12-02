@@ -182,7 +182,7 @@ pub(super) fn tx_pubsub_template(
         let cap_val = b.if_(
             b.bin(BinOp::Lt, b.loc("cap"), b.int(0)),
             b.float(f64::INFINITY),
-            b.loc("cap"),
+            b.app(b.global("Int", "to_float"), b.loc("cap")),
         );
         return Some(b.lam(&["p"], b.match_(b.loc("p"), [arm(tps_pat(b), cap_val)])));
     }

@@ -10,6 +10,7 @@ use crate::codegen::arith::Native;
 use crate::codegen::go_type::{GoType, OptCon, OptRepr};
 use crate::codegen::predict::lit_go_type;
 use crate::codegen::record::RecordShape;
+use crate::codegen::tuple::TupleShape;
 use crate::codegen::typed::resolve_scalar_method_head;
 
 #[derive(Clone, Copy)]
@@ -29,20 +30,20 @@ pub(super) fn coerce_cost(actual: Option<&GoType>, expected: Option<&GoType>) ->
 
 pub(super) fn box_cost(gt: &GoType) -> u32 {
     match gt {
-        // Heap-allocates `*flickrt.Data` or `*T_*` via `BoxOpt*` / `Box_A_*`.
-        GoType::Opt(_) | GoType::Adt(_) => 3,
+        // Heap-allocates `*flickrt.Data`, `*T_*`, or `[]flickrt.Value` via `BoxOpt*` / `Box_A_*` / `Box_Tup_*`.
+        GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) => 3,
         // Value-receiver `RecordView` interface boxing (0-sized `R_empty` is cheap).
         GoType::Record(r) if r.fields.is_empty() => 1,
         GoType::Record(_) => 2,
-        // Native Go scalar -> `flickrt.Value` interface conversion.
-        GoType::Scalar(_) => 1,
+        // Native Go scalar or preallocated Ordering singleton -> `flickrt.Value`.
+        GoType::Scalar(_) | GoType::Ordering => 1,
     }
 }
 
 pub(super) fn unbox_cost(gt: &GoType) -> u32 {
     match gt {
-        GoType::Opt(_) | GoType::Adt(_) | GoType::Record(_) => 2,
-        GoType::Scalar(_) => 1,
+        GoType::Opt(_) | GoType::Adt(_) | GoType::Record(_) | GoType::Tuple(_) => 2,
+        GoType::Scalar(_) | GoType::Ordering => 1,
     }
 }
 
@@ -272,7 +273,28 @@ impl GoInlineCost<'_> {
                 finish(gt, c1 + c2, want)
             }
             ExprKind::Field(rec, label) => self.eval_field(rec, &label.label, want, env),
-            ExprKind::Tuple(items) | ExprKind::List(items) => {
+            ExprKind::Tuple(items) => {
+                if !matches!(want, CostWant::Exact(None))
+                    && let Some(shape) = TupleShape::of(self.lang, &self.decls, e.ty.as_deref())
+                    && shape.fields.len() == items.len()
+                {
+                    let cost: u32 = items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, it)| {
+                            let ft = shape.field_go_type(i);
+                            self.eval_expr(it, CostWant::Exact(ft.as_ref()), env).1
+                        })
+                        .sum();
+                    return finish(Some(GoType::Tuple(shape)), cost, want);
+                }
+                let cost: u32 = items
+                    .iter()
+                    .map(|it| self.eval_expr(it, CostWant::Exact(None), env).1)
+                    .sum();
+                finish(None, cost, want)
+            }
+            ExprKind::List(items) => {
                 let cost: u32 = items
                     .iter()
                     .map(|it| self.eval_expr(it, CostWant::Exact(None), env).1)
@@ -329,7 +351,7 @@ impl GoInlineCost<'_> {
                 .iter()
                 .map(|(a, _)| self.eval_expr(a, CostWant::Exact(Some(&sg)), env).1)
                 .sum();
-            return finish(sm.result(), cost, want);
+            return finish(Some(sm.result()), cost, want);
         }
         if let Some((module, name, dicts)) = head_global(head)
             && let Some(sig) = self.funcs.get(&(module.to_owned(), name.to_owned()))

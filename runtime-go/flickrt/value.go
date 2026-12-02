@@ -114,10 +114,19 @@ func isOk(v Value) bool   { return opt(v).Tag == "Success" }
 func value(v Value) Value { return opt(v).Fields()[0] }
 
 // Ordering values, tagged as the compiler tags Prelude's constructors.
+const (
+	ltTag = "LT#44d272764a26"
+	eqTag = "EQ#44f183764a41"
+	gtTag = "GT#44ea34764a3a"
+)
+
 var (
-	LT Value = &Data{Tag: "LT#44d272764a26"}
-	EQ Value = &Data{Tag: "EQ#44f183764a41"}
-	GT Value = &Data{Tag: "GT#44ea34764a3a"}
+	ltData       = &Data{Tag: ltTag}
+	eqData       = &Data{Tag: eqTag}
+	gtData       = &Data{Tag: gtTag}
+	LT     Value = ltData
+	EQ     Value = eqData
+	GT     Value = gtData
 )
 
 // Tag is the tag of the constructor with the qualified id `id`: its name
@@ -149,8 +158,15 @@ func ConstructorName(tag string) string {
 // Nullary is the one value of a constructor without fields, as the JS
 // target's is one object.
 func Nullary(tag string) Value {
-	if tag == "None" {
+	switch tag {
+	case "None":
 		return None
+	case ltTag:
+		return LT
+	case eqTag:
+		return EQ
+	case gtTag:
+		return GT
 	}
 	if v, ok := nullaries.Load(tag); ok {
 		return v

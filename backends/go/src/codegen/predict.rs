@@ -70,6 +70,7 @@ impl Gen<'_> {
             ExprKind::Con(c) if self.opt_con(c) == Some(OptCon::None) => {
                 self.opt_repr_of(e.ty.as_deref()).map(GoType::Opt)
             }
+            ExprKind::Con(c) if self.ord_con(c).is_some() => Some(GoType::Ordering),
             ExprKind::Con(c) if c.arity == 0 => self
                 .adt_con_target(c, e.ty.as_deref(), Want::Any)
                 .map(|(shape, _)| GoType::Adt(shape)),
@@ -77,6 +78,10 @@ impl Gen<'_> {
                 self.opt_repr_of(e.ty.as_deref()).map(GoType::Opt)
             }
             ExprKind::App { .. } => self.typed_result_with(e, extra),
+            ExprKind::Tuple(items) => self
+                .tuple_shape_of(e.ty.as_deref())
+                .filter(|s| s.fields.len() == items.len())
+                .map(GoType::Tuple),
             ExprKind::Record(fields) => self
                 .record_shape_of(e.ty.as_deref())
                 .filter(|s| s.matches_literal(fields))
@@ -96,7 +101,7 @@ impl Gen<'_> {
                 Some(GoType::Record(shape)) => {
                     shape.index_of(label).and_then(|i| shape.field_go_type(i))
                 }
-                Some(GoType::Adt(_)) if label.label == "_tag" => {
+                Some(GoType::Adt(_) | GoType::Ordering) if label.label == "_tag" => {
                     Some(GoType::Scalar(Native::String))
                 }
                 _ => None,
@@ -106,25 +111,40 @@ impl Gen<'_> {
                 _ => None,
             },
             ExprKind::Block(stmts, result) => self.predict_block(stmts, result, extra),
-            ExprKind::If(_, then, other) => {
-                let a = self.predict_go_type(then, extra);
-                let b = self.predict_go_type(other, extra);
-                if a.is_some() && a == b {
-                    a
-                } else if let Some(gt) = self.go_type_of(e.ty.as_deref())
-                    && matches!(gt, GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_))
-                    && (a.as_ref() == Some(&gt) || b.as_ref() == Some(&gt))
-                {
-                    Some(gt)
-                } else {
-                    None
-                }
-            }
+            ExprKind::If(_, then, other) => self.predict_if(e, then, other, extra),
             ExprKind::Match(scrutinee, arms) => {
                 let s_ty = self.predict_go_type(scrutinee, extra);
                 self.match_go_type(e, s_ty.as_ref(), arms, extra)
             }
             _ => None,
+        }
+    }
+
+    fn predict_if(
+        &self,
+        e: &Expr,
+        then: &Expr,
+        other: &Expr,
+        extra: &[(&str, Option<GoType>)],
+    ) -> Option<GoType> {
+        let a = self.predict_go_type(then, extra);
+        let b = self.predict_go_type(other, extra);
+        if a.is_some() && a == b {
+            a
+        } else if let Some(gt) = self.go_type_of(e.ty.as_deref())
+            && matches!(
+                gt,
+                GoType::Ordering
+                    | GoType::Opt(_)
+                    | GoType::Record(_)
+                    | GoType::Adt(_)
+                    | GoType::Tuple(_)
+            )
+            && (a.as_ref() == Some(&gt) || b.as_ref() == Some(&gt))
+        {
+            Some(gt)
+        } else {
+            None
         }
     }
 
@@ -175,102 +195,115 @@ impl Gen<'_> {
         pat: &'p Pat,
         subj: Option<&GoType>,
     ) -> Vec<(&'p str, GoType)> {
-        fn collect<'p>(
-            g: &Gen<'_>,
-            pat: &'p Pat,
-            subj: Option<&GoType>,
-            out: &mut Vec<(&'p str, GoType)>,
-        ) {
-            match pat {
-                Pat::Wild | Pat::Lit(_) => {}
-                Pat::Bind(name) => {
-                    if let Some(gt) = subj {
-                        out.push((name.as_str(), gt.clone()));
-                    }
-                }
-                Pat::Tuple(items) => {
-                    for item in items {
-                        collect(g, item, None, out);
-                    }
-                }
-                Pat::List(items, rest) => {
-                    for item in items {
-                        collect(g, item, None, out);
-                    }
-                    if let Some(rest) = rest {
-                        collect(g, rest, None, out);
-                    }
-                }
-                Pat::Record(fields) => {
-                    for (label, p) in fields {
-                        let slot = match subj {
-                            Some(GoType::Record(shape)) => {
-                                shape.index_of(label).and_then(|i| shape.field_go_type(i))
-                            }
-                            _ => None,
-                        };
-                        collect(g, p, slot.as_ref(), out);
-                    }
-                }
-                Pat::Con(c, args) => {
-                    if let Some(GoType::Opt(repr)) = subj {
-                        if g.opt_con(c) == Some(OptCon::Some)
-                            && let Some(arg) = args.first()
-                        {
-                            let inner = repr.payload_go_type();
-                            collect(g, arg, inner.as_ref(), out);
-                        }
-                        return;
-                    }
-                    if let Some(GoType::Adt(shape)) = subj {
-                        if let Some(vi) = shape.variant_index(c) {
-                            for (i, arg) in args.iter().enumerate() {
-                                let slot = shape.field_go_type(vi, i);
-                                collect(g, arg, slot.as_ref(), out);
-                            }
-                        }
-                        return;
-                    }
-                    if c.rep == Rep::Tagged
-                        && let Some(own::Held::Record(shape)) = g.own_held(c)
-                    {
-                        if let Some(arg) = args.first() {
-                            let rec_ty = GoType::Record(shape);
-                            collect(g, arg, Some(&rec_ty), out);
-                        }
-                        return;
-                    }
-                    let held = (c.rep == Rep::Tagged)
-                        .then(|| g.own_held(c))
-                        .flatten()
-                        .filter(own::Held::has_scalars);
-                    for (i, arg) in args.iter().enumerate() {
-                        let slot = held
-                            .as_ref()
-                            .and_then(|h| h.field_native(i))
-                            .map(GoType::Scalar);
-                        collect(g, arg, slot.as_ref(), out);
-                    }
-                }
-                Pat::Or(alts) => {
-                    let mut iter = alts.iter();
-                    let Some(first) = iter.next() else {
-                        return;
-                    };
-                    let mut common = Vec::new();
-                    collect(g, first, subj, &mut common);
-                    for alt in iter {
-                        let mut other = Vec::new();
-                        collect(g, alt, subj, &mut other);
-                        common.retain(|pair| other.contains(pair));
-                    }
-                    out.extend(common);
+        let mut out = Vec::new();
+        self.collect_pat_go_types(pat, subj, &mut out);
+        out
+    }
+
+    fn collect_pat_go_types<'p>(
+        &self,
+        pat: &'p Pat,
+        subj: Option<&GoType>,
+        out: &mut Vec<(&'p str, GoType)>,
+    ) {
+        match pat {
+            Pat::Wild | Pat::Lit(_) => {}
+            Pat::Bind(name) => {
+                if let Some(gt) = subj {
+                    out.push((name.as_str(), gt.clone()));
                 }
             }
+            Pat::Tuple(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    let slot = match subj {
+                        Some(GoType::Tuple(shape)) => shape.field_go_type(i),
+                        _ => None,
+                    };
+                    self.collect_pat_go_types(item, slot.as_ref(), out);
+                }
+            }
+            Pat::List(items, rest) => {
+                for item in items {
+                    self.collect_pat_go_types(item, None, out);
+                }
+                if let Some(rest) = rest {
+                    self.collect_pat_go_types(rest, None, out);
+                }
+            }
+            Pat::Record(fields) => {
+                for (label, p) in fields {
+                    let slot = match subj {
+                        Some(GoType::Record(shape)) => {
+                            shape.index_of(label).and_then(|i| shape.field_go_type(i))
+                        }
+                        _ => None,
+                    };
+                    self.collect_pat_go_types(p, slot.as_ref(), out);
+                }
+            }
+            Pat::Con(c, args) => self.collect_con_pat_go_types(c, args, subj, out),
+            Pat::Or(alts) => {
+                let mut iter = alts.iter();
+                let Some(first) = iter.next() else {
+                    return;
+                };
+                let mut common = Vec::new();
+                self.collect_pat_go_types(first, subj, &mut common);
+                for alt in iter {
+                    let mut other = Vec::new();
+                    self.collect_pat_go_types(alt, subj, &mut other);
+                    common.retain(|pair| other.contains(pair));
+                }
+                out.extend(common);
+            }
         }
-        let mut out = Vec::new();
-        collect(self, pat, subj, &mut out);
-        out
+    }
+
+    fn collect_con_pat_go_types<'p>(
+        &self,
+        c: &flick_ir::Constructor,
+        args: &'p [Pat],
+        subj: Option<&GoType>,
+        out: &mut Vec<(&'p str, GoType)>,
+    ) {
+        if let Some(GoType::Opt(repr)) = subj {
+            if self.opt_con(c) == Some(OptCon::Some)
+                && let Some(arg) = args.first()
+            {
+                let inner = repr.payload_go_type();
+                self.collect_pat_go_types(arg, inner.as_ref(), out);
+            }
+            return;
+        }
+        if let Some(GoType::Adt(shape)) = subj {
+            if let Some(vi) = shape.variant_index(c) {
+                for (i, arg) in args.iter().enumerate() {
+                    let slot = shape.field_go_type(vi, i);
+                    self.collect_pat_go_types(arg, slot.as_ref(), out);
+                }
+            }
+            return;
+        }
+        if c.rep == Rep::Tagged
+            && let Some(own::Held::Record(shape)) = self.own_held(c)
+        {
+            if let Some(arg) = args.first() {
+                let rec_ty = GoType::Record(shape);
+                self.collect_pat_go_types(arg, Some(&rec_ty), out);
+            }
+            return;
+        }
+        let held = (c.rep == Rep::Tagged)
+            .then(|| self.own_held(c))
+            .flatten()
+            .filter(own::Held::has_scalars);
+        for (i, arg) in args.iter().enumerate() {
+            let slot = held
+                .as_ref()
+                .and_then(|h| h.field_native(i))
+                .map(GoType::Scalar);
+            self.collect_pat_go_types(arg, slot.as_ref(), out);
+        }
     }
 
     /// The Go type a non-tail `match` produces when its arms agree on a typed
@@ -311,7 +344,14 @@ impl Gen<'_> {
             return Some(gt.clone());
         }
         if let Some(gt) = self.go_type_of(e.ty.as_deref())
-            && matches!(gt, GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_))
+            && matches!(
+                gt,
+                GoType::Ordering
+                    | GoType::Opt(_)
+                    | GoType::Record(_)
+                    | GoType::Adt(_)
+                    | GoType::Tuple(_)
+            )
             && arm_types.iter().any(|t| t.as_ref() == Some(&gt))
         {
             return Some(gt);

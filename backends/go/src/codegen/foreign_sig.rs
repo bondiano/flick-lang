@@ -52,6 +52,7 @@ fn parse_opt_payload(ty: &str) -> Option<OptPayload> {
         "float64" => Some(OptPayload::Float),
         "string" => Some(OptPayload::String),
         "*big.Int" => Some(OptPayload::BigInt),
+        "flickrt.Ord" => Some(OptPayload::Ordering),
         "flickrt.Value" => Some(OptPayload::Value),
         other => match parse_slot(other)? {
             SigSlot::Go(GoType::Opt(inner)) => Some(OptPayload::Nested(Box::new(inner))),
@@ -65,6 +66,7 @@ fn parse_slot(ty: &str) -> Option<SigSlot> {
     match ty {
         "flickrt.Unit" => return Some(SigSlot::Unit),
         "flickrt.Value" => return Some(SigSlot::Value),
+        "flickrt.Ord" => return Some(SigSlot::Go(GoType::Ordering)),
         "flickrt.OptBool" => return Some(SigSlot::Go(GoType::Opt(OptRepr::BoolSentinel))),
         "flickrt.OptRef" => return Some(SigSlot::Go(GoType::Opt(OptRepr::RefSentinel))),
         _ => {}
@@ -153,16 +155,27 @@ pub(super) fn is_unit_type(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool
     )
 }
 
+fn opt_has_tuple(opt: &OptRepr) -> bool {
+    match opt {
+        OptRepr::Flag(OptPayload::Tuple(_)) => true,
+        OptRepr::Flag(OptPayload::Nested(inner)) => opt_has_tuple(inner),
+        OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => false,
+    }
+}
+
 /// Canonical `SigSlot` expected by `flickrt` for a Flick parameter or result `IrType`:
-/// scalars and allocation-free `Option` layouts use their Go types, `Unit` uses
-/// `flickrt.Unit`, and generated/erased types (`Record`, `Adt`, `List`, ...) use `flickrt.Value`.
+/// scalars, `Ordering`, and `flickrt`-resident `Option` layouts use their Go types,
+/// `Unit` uses `flickrt.Unit`, and `package main` generated or erased types use `flickrt.Value`.
 pub(super) fn expected_flickrt_slot(lang: &Known, decls: &TypeDecls, ty: &IrType) -> SigSlot {
     if is_unit_type(lang, decls, ty) {
         return SigSlot::Unit;
     }
     match GoType::of(lang, decls, Some(ty)) {
-        Some(gt @ (GoType::Scalar(_) | GoType::Opt(_))) => SigSlot::Go(gt),
-        Some(GoType::Record(_) | GoType::Adt(_)) | None => SigSlot::Value,
+        Some(gt @ (GoType::Scalar(_) | GoType::Ordering)) => SigSlot::Go(gt),
+        Some(GoType::Opt(opt)) if !opt_has_tuple(&opt) => SigSlot::Go(GoType::Opt(opt)),
+        Some(GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_)) | None => {
+            SigSlot::Value
+        }
     }
 }
 
@@ -278,18 +291,24 @@ fn is_scalar_opt(opt: &OptRepr) -> bool {
     match opt {
         OptRepr::BoolSentinel
         | OptRepr::Flag(
-            OptPayload::Int | OptPayload::Float | OptPayload::String | OptPayload::BigInt,
+            OptPayload::Int
+            | OptPayload::Float
+            | OptPayload::String
+            | OptPayload::BigInt
+            | OptPayload::Ordering,
         ) => true,
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => false,
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value | OptPayload::Tuple(_)) => false,
         OptRepr::Flag(OptPayload::Nested(inner)) => is_scalar_opt(inner),
     }
 }
 
 fn slot_is_scalar_opt_or_unit(slot: &SigSlot) -> bool {
     match slot {
-        SigSlot::Unit | SigSlot::Go(GoType::Scalar(_)) => true,
+        SigSlot::Unit | SigSlot::Go(GoType::Scalar(_) | GoType::Ordering) => true,
         SigSlot::Go(GoType::Opt(opt)) => is_scalar_opt(opt),
-        SigSlot::Go(GoType::Record(_) | GoType::Adt(_)) | SigSlot::Value => false,
+        SigSlot::Go(GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_)) | SigSlot::Value => {
+            false
+        }
     }
 }
 

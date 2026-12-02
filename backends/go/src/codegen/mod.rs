@@ -22,6 +22,7 @@ mod closures;
 mod cost;
 mod decide;
 mod decide_place;
+mod derive_ops;
 mod direct;
 mod effects;
 mod expr;
@@ -52,6 +53,7 @@ mod opt_repr;
 mod order;
 mod own;
 mod pattern;
+mod pattern_or;
 mod predict;
 mod record;
 mod record_emit;
@@ -59,10 +61,15 @@ mod record_expr;
 #[cfg(test)]
 mod record_overlay_tests;
 mod runtime;
+mod scalar_ops;
 pub mod session;
 mod session_main;
 mod shape;
+mod slot_ops;
+mod slot_opt_ops;
 mod stmt;
+mod tuple;
+mod tuple_emit;
 mod typed;
 
 pub use cost::{GO_MODULE_GROWTH_BUDGET_BYTES, GoInlineCost, ModuleSizeEntry, ModuleSizeReport};
@@ -218,10 +225,8 @@ fn compile<'a>(
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut has_init: HashSet<String> = HashSet::new();
     let mut seen = HashSet::new();
-    let (mut owned, mut record_shapes, mut adt_shapes, records, fields) = (
-        own::Owned::new(),
-        BTreeSet::new(),
-        BTreeMap::<adt::AdtShape, adt::AdtOps>::new(),
+    let (mut type_shapes, records, fields) = (
+        order::TypeShapes::default(),
         own::records(modules, input.lang, decls),
         own::fields(input.own, input.lang, decls),
     );
@@ -247,19 +252,17 @@ fn compile<'a>(
         let order = item_order(module, &items, index);
         let code = g.module(module, &order);
         // the spans of a built-in module are in no source of the build
-        diagnostics.extend((g.errors.into_iter()).map(|(message, span)| Unsupported {
-            message,
-            span: span.filter(|_| m < input.own.len()),
+        diagnostics.extend(mem::take(&mut g.errors).into_iter().map(|(message, span)| {
+            Unsupported {
+                message,
+                span: span.filter(|_| m < input.own.len()),
+            }
         }));
         if g.has_init {
             has_init.insert(module.name.clone());
         }
+        type_shapes.absorb_gen(&mut g);
         deps.insert(module.name.clone(), g.modules);
-        owned.extend(g.owned);
-        record_shapes.extend(g.record_shapes);
-        for (shape, ops) in g.adt_shapes {
-            adt_shapes.entry(shape).or_default().merge(ops);
-        }
         sources.extend(g.sources);
         go_imports.extend(g.go_imports.into_keys());
         files.push((names::file(&module.name), code));
@@ -284,9 +287,7 @@ fn compile<'a>(
         run,
         files,
         sources,
-        owned,
-        record_shapes,
-        adt_shapes,
+        type_shapes,
         &records,
         &fields,
         diagnostics,
@@ -350,9 +351,11 @@ struct Gen<'a> {
     /// Derived `Eq`/`Ord`/`Hash`/`Show` instances across all modules.
     derived: Option<&'a adt_derive::DerivedInstances>,
     /// Closed record shapes referenced by the module's generated Go code.
-    record_shapes: BTreeSet<record::RecordShape>,
+    record_shapes: BTreeMap<record::RecordShape, adt::AdtOps>,
     /// Closed ADT shapes referenced by the module's generated Go code and requested helpers.
     adt_shapes: BTreeMap<adt::AdtShape, adt::AdtOps>,
+    /// Concrete tuple shapes referenced by the module's generated Go code and requested helpers.
+    tuple_shapes: BTreeMap<tuple::TupleShape, adt::AdtOps>,
     /// Extra Go package imports collected while emitting qualified global bindings:
     /// `import_path -> local package identifier`.
     go_imports: BTreeMap<String, String>,
@@ -399,8 +402,9 @@ impl<'a> Gen<'a> {
             fields: None,
             decls: None,
             derived: None,
-            record_shapes: BTreeSet::new(),
+            record_shapes: BTreeMap::new(),
             adt_shapes: BTreeMap::new(),
+            tuple_shapes: BTreeMap::new(),
             go_imports: BTreeMap::new(),
             go_import_idents: HashSet::new(),
             go_extra_imports: Vec::new(),

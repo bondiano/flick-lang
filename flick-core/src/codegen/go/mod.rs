@@ -38,4 +38,6 @@ mod scalar_fields_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tuple_ordering_tests;
+#[cfg(test)]
 mod typed_tests;

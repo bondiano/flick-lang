@@ -66,7 +66,7 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
          area : Shape -> Float\n\
          let rec area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0), area (Circle 1.0), Some 1))\n",
+         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0), area (Circle 1.0), [Some 1]))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
@@ -233,7 +233,7 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
          depth : Tree -> Int\n\
          let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), (None : Option Int), LT))\n",
+         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), [(None : Option Int)], [LT]))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
@@ -266,9 +266,9 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
     assert!(!go.contains("flickrt.IsTag("), "{go}");
     assert!(!go.contains("\"Leaf#"), "{go}");
     assert!(!go.contains("\"Node#"), "{go}");
-    // Built-in nullary constructors (`None`, `LT`) keep their runtime values.
+    // Built-in nullary constructors (`None`, `LT`) keep their runtime `*flickrt.Data` values.
     assert!(go.contains("flickrt.Nullary(\"None\")"), "{go}");
-    assert!(go.contains("flickrt.Nullary(\"LT#"), "{go}");
+    assert!(go.contains("flickrt.LT"), "{go}");
     assert!(!types.contains("None"), "{types}");
     assert!(!types.contains("LT"), "{types}");
 }
@@ -302,15 +302,20 @@ fn a_nullary_gadt_witness_retains_its_dictionary_representation() {
 fn all_nullary_equality_reads_tags_through_tag_field() {
     let go = app("module App exposing (main)\n\n\
          type Color = Red | Green | Blue\n\n\
+         type Tag a =\n  | RedTag : Tag Int\n  | BlueTag : Tag Bool\n\n\
          same_color : Color -> Color -> Bool\n\
          let same_color a b = a == b\n\n\
          same_ord : Ordering -> Ordering -> Bool\n\
          let same_ord a b = a == b\n\n\
+         same_tag : Tag a -> Tag a -> Bool\n\
+         let same_tag a b = a == b\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (same_color Red Green, same_ord LT GT))\n");
+         let main () = Platform.stdout_line (show (same_color Red Green, same_ord LT GT, same_tag RedTag RedTag))\n");
     // By-value closed all-nullary ADT compares `.tag` directly without boxing.
     assert!(go.contains("return (l_a.tag == l_b.tag)"), "{go}");
-    // Erased all-nullary ADT (built-in `Ordering`) still compares through `TagField`.
+    // Typed `Ordering` compares its `int8` discriminants directly.
+    assert!(go.contains("return (l_a == l_b)"), "{go}");
+    // Erased all-nullary ADT still compares through `TagField`.
     assert!(
         go.contains("flickrt.Same(flickrt.TagField(l_a), flickrt.TagField(l_b))"),
         "{go}"

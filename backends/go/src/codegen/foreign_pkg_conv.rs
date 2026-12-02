@@ -157,11 +157,11 @@ pub(super) fn go_to_flick<'a>(
 ) -> Document<'a> {
     match abi {
         GoAbiType::Unit => a.text("flickrt.Unit"),
-        GoAbiType::Bool
-        | GoAbiType::Int
-        | GoAbiType::Float
-        | GoAbiType::String
-        | GoAbiType::Opaque(_) => doc,
+        GoAbiType::Bool | GoAbiType::Int | GoAbiType::Float | GoAbiType::String => doc,
+        GoAbiType::Opaque(_) => match want {
+            Some(gt) => gt.unbox_doc(a, doc),
+            None => doc,
+        },
         GoAbiType::Bytes => call(a, "flickrt.BytesFromGo", [doc]),
         GoAbiType::List(elem) => call(a, "flickrt.ListFromGo", [doc, go_to_erased_fn(a, elem)]),
         GoAbiType::OptionPtr(inner) => match want {
@@ -299,6 +299,56 @@ pub(super) fn go_to_erased_fn<'a>(a: &'a DocumentArena<'a>, abi: &GoAbiType) -> 
             let in_ty = a.alloc_str(&abi.go_type());
             let body = go_to_flick(a, abi, None, a.text("v"));
             docvec![a, "func(v ", in_ty, ") flickrt.Value { return ", body, " }"]
+        }
+    }
+}
+
+pub(super) enum ReturnShape<'t> {
+    /// Go function returns nothing (or bare `error` with `catch`).
+    Void,
+    /// Go function returns 1 value `r0` (or `(r0, error)` with `catch`).
+    Single(&'t GoAbiType),
+    /// Go function returns 1 nullable opaque handle `r0` (or `(r0, error)` with `catch`).
+    NullableOpaque,
+    /// Go function returns `(r0, bool)` (or `(r0, bool, error)` with `catch`).
+    CommaOk(&'t GoAbiType),
+}
+
+pub(super) fn emit_catch_body<'a>(
+    a: &'a DocumentArena<'a>,
+    go_call: Document<'a>,
+    return_shape: &ReturnShape<'_>,
+) -> Vec<Document<'a>> {
+    match return_shape {
+        ReturnShape::Void => vec![
+            docvec![a, "err := ", go_call],
+            a.text("return flickrt.Unit, err"),
+        ],
+        ReturnShape::Single(abi) => {
+            let converted = go_to_flick(a, abi, None, a.text("r0"));
+            vec![
+                docvec![a, "r0, err := ", go_call],
+                a.text("if err != nil { return nil, err }"),
+                docvec![a, "return ", converted, ", nil"],
+            ]
+        }
+        ReturnShape::NullableOpaque => vec![
+            docvec![a, "r0, err := ", go_call],
+            a.text("if err != nil { return nil, err }"),
+            docvec![
+                a,
+                "return ",
+                call(a, "flickrt.FromNullableGo", [a.text("r0")]),
+                ", nil"
+            ],
+        ],
+        ReturnShape::CommaOk(inner) => {
+            let converted = comma_ok_to_flick(a, inner, None, a.text("r0"), a.text("r1"));
+            vec![
+                docvec![a, "r0, r1, err := ", go_call],
+                a.text("if err != nil { return nil, err }"),
+                docvec![a, "return ", converted, ", nil"],
+            ]
         }
     }
 }

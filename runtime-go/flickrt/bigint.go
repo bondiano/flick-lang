@@ -106,6 +106,7 @@ func EqBigInt(a, b *big.Int) bool {
 }
 
 func CmpBigInt(a, b *big.Int) int       { return normBig(a).Cmp(normBig(b)) }
+func OrdBigInt(a, b *big.Int) int8      { return int8(CmpBigInt(a, b)) }
 func CompareBigInt(a, b *big.Int) Value { return ordering(CmpBigInt(a, b)) }
 func HashBigInt(x *big.Int) int32       { return hashString(normBig(x).String()) }
 func ShowBigInt(x *big.Int) string      { return normBig(x).String() + "n" }

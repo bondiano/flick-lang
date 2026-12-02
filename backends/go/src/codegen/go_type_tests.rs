@@ -1,6 +1,6 @@
 //! Unit tests for `OptRepr::of` layout selection and substitution invariance.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use flick_backend_support::Known;
 use flick_ir::{
@@ -575,9 +575,9 @@ fn bigint_scalar_opt_record_and_adt_layouts_emit_math_big_import() {
     let rec_shape = RecordShape::of(&lang, &decls, Some(&rec_ty)).expect("BigInt record");
     assert!(!rec_shape.is_go_comparable());
     assert!(rec_shape.has_pointers());
-    let mut rec_set = BTreeSet::new();
-    rec_set.insert(rec_shape);
-    let rec_go = super::record_emit::file(&rec_set);
+    let mut rec_map = BTreeMap::new();
+    rec_map.insert(rec_shape, super::adt::AdtOps::default());
+    let rec_go = super::record_emit::file(&rec_map);
     assert!(rec_go.contains("import \"math/big\""), "{rec_go}");
     assert!(rec_go.contains("*big.Int"), "{rec_go}");
     assert!(rec_go.contains("flickrt.EqBigInt("), "{rec_go}");

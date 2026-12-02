@@ -109,4 +109,4 @@ clamp BigIntClamp(flickrt.Value, *big.Int) *big.Int
 toNumber BigIntToNumber(*big.Int) flickrt.Opt[float64]
 fromNumber BigIntFromNumber(float64) flickrt.Opt[*big.Int]
 fromString BigIntFromString(string) flickrt.Opt[*big.Int]
-flickSign BigIntSign(*big.Int) flickrt.Value
+flickSign BigIntSign(*big.Int) flickrt.Ord

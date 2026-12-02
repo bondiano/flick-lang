@@ -145,14 +145,14 @@ impl Gen<'_> {
     pub(super) fn own_type(&mut self, c: &Constructor) -> Option<(String, Held)> {
         let held = self.own_held(c)?;
         let ty = names::own_type(&c.module, &c.name);
-        if let Some((_, existing)) = self.owned.get(&ty) {
-            if let Held::Record(shape) = existing {
-                self.record_shapes.insert(shape.clone());
+        if let Some((_, existing)) = self.owned.get(&ty).cloned() {
+            if let Held::Record(ref shape) = existing {
+                self.register_shape(shape);
             }
-            return Some((ty, existing.clone()));
+            return Some((ty, existing));
         }
         if let Held::Record(ref shape) = held {
-            self.record_shapes.insert(shape.clone());
+            self.register_shape(shape);
         }
         let tag = names::string(&self.tag(c));
         self.owned.insert(ty.clone(), (tag, held.clone()));
