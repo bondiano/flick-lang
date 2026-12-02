@@ -11,7 +11,7 @@ use flick_backend_support::opt::InlineCost;
 use flick_backend_support::opt::eval::ReviewedPrimitives;
 use flick_ir::Module;
 
-use super::tests::build;
+use super::tests::{build, run_fixture};
 use super::{GoInlineCost, Input, Output, RUNTIME, go, go_mod};
 use crate::build::builtin_modules;
 use crate::build::go::bindings;
@@ -123,20 +123,18 @@ fn write_go_project(out: &Output, extra_files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-fn run_go(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("go")
-        .args(args)
-        .current_dir(dir)
-        .env("CGO_ENABLED", "0")
-        .output()
-        .expect("spawn `go`");
+fn run_go(dir: &Path) -> String {
+    let out = run_fixture(dir, &[("CGO_ENABLED", "0")]);
+    output_text(dir, &out)
+}
+
+fn output_text(dir: &Path, out: &process::Output) -> String {
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let _ = fs::remove_dir_all(dir);
     assert!(
         out.status.success(),
-        "`go {}` failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        args.join(" ")
+        "Go fixture failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     stdout
 }
@@ -229,10 +227,13 @@ func TestSwapAndOrderingZeroAllocs(t *testing.T) {{
 "#
     );
     let dir = write_go_project(&out, &[("alloc_test.go", &alloc_test)]);
-    let test_out = run_go(
-        &dir,
-        &["test", "-v", "-run", "TestSwapAndOrderingZeroAllocs", "."],
-    );
+    let test = Command::new("go")
+        .args(["test", "-v", "-run", "TestSwapAndOrderingZeroAllocs", "."])
+        .current_dir(&dir)
+        .env("CGO_ENABLED", "0")
+        .output()
+        .expect("run Go allocation test");
+    let test_out = output_text(&dir, &test);
     assert!(test_out.contains("PASS"), "{test_out}");
 }
 
@@ -476,8 +477,8 @@ let main () =
         "expected GoInlineCost to eliminate boundary boxing in use_helpers:\n{helpers}"
     );
 
-    let debug_stdout = run_go(&write_go_project(&debug_out, &[]), &["run", "."]);
-    let rel_stdout = run_go(&write_go_project(&rel_out, &[]), &["run", "."]);
+    let debug_stdout = run_go(&write_go_project(&debug_out, &[]));
+    let rel_stdout = run_go(&write_go_project(&rel_out, &[]));
     let expected = "((\"seven\", 7, LT), (\"none\", 0, EQ), [(1, \"a\"), (1, \"c\"), (2, \"b\")], [LT, LT, EQ, GT], (9, GT), Some None, (true, \"(C5, 2)\"))\n";
     assert_eq!(debug_stdout, expected, "unexpected debug stdout");
     assert_eq!(rel_stdout, expected, "release stdout diverged from debug");
@@ -509,7 +510,7 @@ let main () =
         tuples.contains("import \"math/big\"") && tuples.contains("*big.Int"),
         "expected math/big import in tuple_types.go:\n{tuples}"
     );
-    let stdout = run_go(&write_go_project(&out, &[]), &["run", "."]);
+    let stdout = run_go(&write_go_project(&out, &[]));
     assert!(
         stdout.starts_with("(true, GT, ")
             && stdout.ends_with(", Some (100000000000000000001n, LT))\n"),
