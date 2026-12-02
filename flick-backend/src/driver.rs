@@ -54,6 +54,19 @@ impl Generated {
     }
 }
 
+/// Where one `check_target` or `generate` of a host that measures its calls
+/// spent its time ([`Backend::last_call_timings`]).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CallTimings {
+    /// Reading and hashing the declared inputs again and converting the request.
+    pub prepare: Duration,
+    /// A fresh store and instance of the component.
+    pub instantiate: Duration,
+    /// The guest's own work, from the call to its return.
+    pub guest: Duration,
+}
+
 /// Per-stage durations collected by [`generate_with_timings`].
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +89,12 @@ pub struct StageTimings {
     pub replay_validation: Duration,
     /// Deterministic request cache key computation (`cache_key`).
     pub cache_key: Duration,
+    /// The parts of `check_target`, when the backend measures its calls.
+    pub check_target_call: Option<CallTimings>,
+    /// The parts of the first `generate`, when the backend measures its calls.
+    pub generate_first_call: Option<CallTimings>,
+    /// The parts of the replayed `generate`, when the backend measures its calls.
+    pub generate_replay_call: Option<CallTimings>,
 }
 
 /// Run static handshake, target preflight and generation in that order.
@@ -219,6 +238,7 @@ fn generate_inner(
     }
     if let (Some(t), Some(record)) = (t_check, timings.as_deref_mut()) {
         record.check_target = t.elapsed();
+        record.check_target_call = backend.last_call_timings();
     }
 
     let t_gen1 = timings.is_some().then(Instant::now);
@@ -227,6 +247,7 @@ fn generate_inner(
         .map_err(|d| refused(d, &mut inputs))?;
     if let (Some(t), Some(record)) = (t_gen1, timings.as_deref_mut()) {
         record.generate_first = t.elapsed();
+        record.generate_first_call = backend.last_call_timings();
     }
 
     let t_val1 = timings.is_some().then(Instant::now);
@@ -250,6 +271,7 @@ fn generate_inner(
             .map_err(|d| refused(d, &mut inputs))?;
         if let (Some(t), Some(record)) = (t_gen2, timings.as_deref_mut()) {
             record.generate_replay = t.elapsed();
+            record.generate_replay_call = backend.last_call_timings();
         }
 
         let t_val2 = timings.is_some().then(Instant::now);

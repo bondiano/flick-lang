@@ -4,13 +4,14 @@
 // Run while other builds/benchmarks are idle. Each round starts a fresh server
 // for each variant, alternating their order; all sessions replay the same edits.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { connect } from "../lsp-bench/client.mjs";
 import { sampleRss } from "./rss.mjs";
+import { writeWideGraph } from "./wide-graph.mjs";
 
 const { values, positionals } = parseArgs({
   options: {
@@ -39,19 +40,8 @@ console.log(JSON.stringify({ cpu: cpus()[0]?.model, platform: process.platform, 
 try {
   for (const width of widths) {
     const project = path.join(directory, String(width));
-    const src = path.join(project, "src", "Bench");
-    mkdirSync(src, { recursive: true });
-    writeFileSync(path.join(project, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\nsource-dir = "src"\n');
-    const imports = [];
-    for (let i = 0; i < width; i++) {
-      const name = `Leaf${String(i).padStart(4, "0")}`;
-      imports.push(`import Bench.${name}`);
-      writeFileSync(path.join(src, `${name}.fl`), `module Bench.${name} exposing (value)\nvalue : Int\nlet value = ${i}\n`);
-    }
-    const text = `module Bench.Main exposing (answer)\n${imports.join("\n")}\nanswer : Int\nlet answer = 1\n`;
-    const file = path.join(src, "Main.fl");
+    const { file, text } = writeWideGraph(project, width);
     const uri = pathToFileURL(file).href;
-    writeFileSync(file, text);
     const results = [[], []];
     const peaks = [[], []];
     let expected;

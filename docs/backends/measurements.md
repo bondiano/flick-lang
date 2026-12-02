@@ -26,6 +26,18 @@ node tools/backend-bench/measure.mjs --samples 5
    matched sources, and verifies identical execution stdout across JS RT, JS
    Effect, and Go.
 
+The tables below were measured before #1086. Since then `--timings` also splits
+`backend prepare: projections & inputs` into foreign bindings and exports,
+source inputs, interface inputs, Go facts, JavaScript facts, and resources and
+environment; splits each component call into `host inputs & request`,
+`instantiate` and `guest call`; names the work of resolving the project and
+checking the build cache (`backend component read`, `backend component digest`,
+`backend descriptor cache`, `backend packages report`, `build cache key`); and
+reports `inputs_bytes` by kind of input with `request_bytes`, their total with
+the program. `just perf` holds `build.mtl.miss`, `build.mtl.emit` and
+`build.mtl.hit` to budgets ([reference/cli.md](../src/content/docs/reference/cli.md),
+Timings).
+
 ## Pinned environment
 
 - **Host OS / CPU:** Linux `6.6.87.2-microsoft-standard-WSL2` x64 — AMD Ryzen 9 9950X3D 16-Core Processor (32 threads, 47.0 GiB RAM)

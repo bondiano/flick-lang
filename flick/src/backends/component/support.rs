@@ -100,6 +100,24 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
         attributed = attributed.saturating_add(duration);
         timings::phase(label, duration);
     }
+    // nested in the calls above, so not attributed again
+    for (call, parts) in [
+        ("backend check-target", stages.check_target_call),
+        ("backend generate #1", stages.generate_first_call),
+        (
+            "backend determinism replay generate #2",
+            stages.generate_replay_call,
+        ),
+    ] {
+        let Some(parts) = parts else { continue };
+        for (part, duration) in [
+            ("host inputs & request", parts.prepare),
+            ("instantiate", parts.instantiate),
+            ("guest call", parts.guest),
+        ] {
+            timings::phase(&format!("{call}: {part}"), duration);
+        }
+    }
     attributed
 }
 
