@@ -208,6 +208,7 @@ pub fn check_contracts(
 
     let own = super::lower(module, typing).ok();
     let program = Modules {
+        reads: None,
         own: own.as_ref(),
         project: run.project,
         builtins: (run.builtins)(),

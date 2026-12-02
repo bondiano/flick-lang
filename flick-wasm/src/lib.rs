@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use flick_core::build;
 use flick_core::diagnostics::render::json_events;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::fmt;
 use flick_core::ide::{CompletionKind, Ide};
 use flick_core::project::config::Config;
 use flick_core::project::{self, Analysis, Host, ModuleCache, Project};
@@ -30,9 +29,12 @@ use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 mod component;
+mod format;
 mod ide;
 mod repl;
 mod utf16;
+
+pub use format::format;
 
 pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
@@ -101,16 +103,7 @@ impl Session {
     /// diagnostics as a JSON array of the events `flick check --diagnostics
     /// json` writes, positions in UTF-16 (see [`positions`]).
     pub fn update(&mut self, source: &str) -> String {
-        if source != self.text {
-            source.clone_into(&mut self.text);
-            self.sources = SourceMap::default();
-            self.emitted = RefCell::new(None);
-            self.prepared = RefCell::new(None);
-            let text = &self.text;
-            let sources = &mut self.sources;
-            let (rt, cache) = (&self.rt, &mut self.cache);
-            self.analysis = project::analyze_with(&Demo(text), sources, Some(rt), &[path()], cache);
-        }
+        self.analyse(source);
         self.diagnostics(&self.sources, &self.analysis.diagnostics)
             .to_string()
     }
@@ -264,6 +257,20 @@ impl Session {
 }
 
 impl Session {
+    /// Analyses `source`, unless it is the text analysed last.
+    fn analyse(&mut self, source: &str) {
+        if source != self.text {
+            source.clone_into(&mut self.text);
+            self.sources = SourceMap::default();
+            self.emitted = RefCell::new(None);
+            self.prepared = RefCell::new(None);
+            let text = &self.text;
+            let sources = &mut self.sources;
+            let (rt, cache) = (&self.rt, &mut self.cache);
+            self.analysis = project::analyze_with(&Demo(text), sources, Some(rt), &[path()], cache);
+        }
+    }
+
     /// The cold analysis of the current text, made once for each revision.
     fn emitted_mut(&self) -> RefMut<'_, Emitted> {
         let stale = self
@@ -425,25 +432,6 @@ impl Session {
         positions(&self.text, &mut events);
         events
     }
-}
-
-/// `{ "text" }`, the module `source` formatted, or `{ "diagnostics" }` when it
-/// does not parse.
-#[wasm_bindgen]
-pub fn format(source: &str) -> String {
-    let mut sources = SourceMap::default();
-    let file = sources.add(Demo("").display(&path()), source);
-    match fmt::format(source, file) {
-        Ok(text) => json!({ "text": text }),
-        Err(diagnostics) => {
-            let mut events =
-                serde_json::to_value(json_events(&sources, &diagnostics).collect::<Vec<_>>())
-                    .expect("diagnostic events serialize");
-            positions(source, &mut events);
-            json!({ "diagnostics": events })
-        }
-    }
-    .to_string()
 }
 
 /// What a diagnostic code means and what to do about it, as Markdown; empty

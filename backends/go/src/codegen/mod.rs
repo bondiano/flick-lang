@@ -40,10 +40,22 @@ mod go_type;
 #[cfg(test)]
 mod go_type_tests;
 mod handle;
+mod hash_spec;
 mod input;
 mod inspect;
 mod items;
 mod layout;
+mod list_cb_emit;
+mod list_conv;
+mod list_fold;
+mod list_loops;
+mod list_ops;
+mod list_ops_cb;
+mod list_ops_more;
+mod list_ops_search;
+mod list_spec;
+mod list_typed;
+mod list_typed_loops;
 mod loops;
 mod main_file;
 pub(crate) mod names;
@@ -72,15 +84,20 @@ mod tuple;
 mod tuple_emit;
 mod typed;
 
+pub(crate) use adt_derive::{DerivedInstances, derived_instances};
 pub use cost::{GO_MODULE_GROWTH_BUDGET_BYTES, GoInlineCost, ModuleSizeEntry, ModuleSizeReport};
+pub(crate) use derive_ops::is_native_derived_eq_ord_hash;
 pub use foreign::{Bindings, is_relative};
+pub(crate) use go_type::{TypeDecls, type_decls};
 pub use input::Input;
-pub use inspect::go_module;
+pub use inspect::{go_module, go_module_release};
+pub use list_conv::{ListConvDirection, ListConversionSite};
 pub use main_file::OPTIONAL;
 pub use runtime::{
     GO_BINDING_TABLES, GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps,
     merge_go_sum, reachable_runtime,
 };
+pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -127,11 +144,22 @@ pub struct Output {
     pub packages: Vec<&'static str>,
     /// Extra Go package import paths emitted across all compiled modules.
     pub go_imports: BTreeSet<String>,
+    /// Recorded `[]T <-> []flickrt.Value` list boundary conversions across reached modules.
+    pub list_conversions: Vec<ListConversionSite>,
 }
 
 /// Compiles the program that runs `main` of `input.entry`, or the tests
 /// of `input.suites`.
 pub fn go(input: &Input) -> Output {
+    go_with_mode(input, false)
+}
+
+/// Compiles `input` with release specialization lowerings enabled.
+pub fn go_release(input: &Input) -> Output {
+    go_with_mode(input, true)
+}
+
+fn go_with_mode(input: &Input, specialized: bool) -> Output {
     let modules: Vec<&Module> = input.own.iter().chain(input.builtins).copied().collect();
     let modules = &modules[..];
     let decls = go_type::type_decls(input.own, input.builtins);
@@ -140,7 +168,14 @@ pub fn go(input: &Input) -> Output {
     let a = &DocumentArena::new();
     if input.test || !input.suites.is_empty() {
         let start = tests_start(a, input.suites);
-        return compile(input, modules, &decls, &index, a, start, input.suites);
+        return compile(
+            input,
+            modules,
+            &decls,
+            &index,
+            a,
+            (start, input.suites, specialized),
+        );
     }
     let main: Key = (input.entry.to_owned(), "main".to_owned());
     let mut diagnostics = Vec::new();
@@ -162,6 +197,7 @@ pub fn go(input: &Input) -> Output {
             diagnostics,
             packages: Vec::new(),
             go_imports: BTreeSet::new(),
+            list_conversions: Vec::new(),
         };
     };
     let fb = a.text("fb");
@@ -174,8 +210,7 @@ pub fn go(input: &Input) -> Output {
         &decls,
         &index,
         a,
-        start,
-        slice::from_ref(&entry),
+        (start, slice::from_ref(&entry), specialized),
     )
 }
 
@@ -200,8 +235,7 @@ fn compile<'a>(
     decls: &go_type::TypeDecls<'_>,
     index: &HashMap<Key, (usize, usize)>,
     a: &'a DocumentArena<'a>,
-    start: Document<'a>,
-    roots: &[String],
+    (start, roots, specialized): (Document<'a>, &[String], bool),
 ) -> Output {
     let mut diagnostics = Vec::new();
     let (reached, missing) = reach::reachable(modules, index, &root_keys(input, roots));
@@ -217,10 +251,11 @@ fn compile<'a>(
         .map(|&(m, i)| (&*modules[m].name, &modules[m].items[i]));
     let settled = shape::settled(reached_items, &shapes);
     let derived = adt_derive::derived_instances(modules, input.lang);
-    let item_initializers = modules.iter().any(|m| !m.initialization.is_empty());
+    let item_initializers = specialized || modules.iter().any(|m| !m.initialization.is_empty());
     let mut files = Vec::new();
     let mut sources = BTreeMap::new();
     let mut go_imports = BTreeSet::new();
+    let mut list_conversions = Vec::new();
     // the modules each module's initialization reads
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut has_init: HashSet<String> = HashSet::new();
@@ -239,6 +274,8 @@ fn compile<'a>(
         }
         let arena = DocumentArena::new();
         let mut g = Gen::new(&module.name, &shapes, input, &arena);
+        g.conv.is_own = m < input.own.len();
+        g.specialized = specialized;
         g.settled = Some(&settled);
         g.records = Some(&records);
         g.fields = Some(&fields);
@@ -265,8 +302,11 @@ fn compile<'a>(
         deps.insert(module.name.clone(), g.modules);
         sources.extend(g.sources);
         go_imports.extend(g.go_imports.into_keys());
+        list_conversions.extend(g.list_conversions);
         files.push((names::file(&module.name), code));
     }
+    list_conversions.sort();
+    list_conversions.dedup();
     let run = main_run_call(
         a,
         input,
@@ -292,6 +332,7 @@ fn compile<'a>(
         &fields,
         diagnostics,
         go_imports,
+        list_conversions,
     )
 }
 
@@ -299,6 +340,7 @@ fn compile<'a>(
 struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
+    specialized: bool,
     init_mode: InitMode,
     has_init: bool,
     shapes: &'a HashMap<Key, Shape>,
@@ -334,6 +376,9 @@ struct Gen<'a> {
     /// The locals of the definition being emitted whose Go type is not
     /// `flickrt.Value` (native scalars or typed `Option` layouts).
     go_types: HashMap<String, go_type::GoType>,
+    /// Erased `flickrt.Value` loop element temporaries from which immutable
+    /// locals were unboxed, reused directly in `Want::Value` position.
+    raw_origins: HashMap<String, &'a str>,
     /// What the module makes once, each a package variable (`once.rs`).
     once: Vec<String>,
     /// The instances whose dictionary is the same whoever builds it.
@@ -363,6 +408,8 @@ struct Gen<'a> {
     go_import_idents: HashSet<String>,
     /// Ordered `(optional_alias, import_path)` declarations added during emission.
     go_extra_imports: Vec<(Option<String>, String)>,
+    conv: list_conv::ConvTracker,
+    list_conversions: Vec<ListConversionSite>,
 }
 
 impl<'a> Gen<'a> {
@@ -375,6 +422,7 @@ impl<'a> Gen<'a> {
         Gen {
             a,
             module,
+            specialized: false,
             init_mode: InitMode::ModuleWhenNonEmpty,
             has_init: false,
             shapes,
@@ -394,6 +442,7 @@ impl<'a> Gen<'a> {
             grouped: HashMap::new(),
             sources: BTreeMap::new(),
             go_types: HashMap::new(),
+            raw_origins: HashMap::new(),
             once: Vec::new(),
             settled: None,
             returns: None,
@@ -408,6 +457,8 @@ impl<'a> Gen<'a> {
             go_imports: BTreeMap::new(),
             go_import_idents: HashSet::new(),
             go_extra_imports: Vec::new(),
+            conv: list_conv::ConvTracker::default(),
+            list_conversions: Vec::new(),
         }
     }
 
@@ -461,12 +512,13 @@ impl<'a> Gen<'a> {
         self.shapes
             .get(&(module.to_owned(), name.to_owned()))
             .cloned()
-            .unwrap_or(Shape::Var)
+            .unwrap_or(Shape::Var(None))
     }
 
     /// A `//line` directive before the next statement, which Go's stack
     /// traces then name by the Flick source of `span`.
     fn line(&mut self, span: Span) {
+        self.conv.span = Some(span);
         if let Some(path) = self.input.paths.get(self.module) {
             let starts = self.input.lines[span.file.index() as usize];
             let line = starts.partition_point(|&start| start <= span.start);

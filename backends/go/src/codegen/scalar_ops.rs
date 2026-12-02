@@ -85,6 +85,10 @@ pub(super) fn scalar_instance_head<'d>(
     Some((class, scalar))
 }
 
+pub(crate) fn is_scalar_method_head(head: &Expr, lang: &flick_backend_support::Known<'_>) -> bool {
+    resolve_scalar_method_head(head, lang).is_some()
+}
+
 pub(super) fn resolve_scalar_method_head(
     head: &Expr,
     lang: &flick_backend_support::Known<'_>,

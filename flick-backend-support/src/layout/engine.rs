@@ -39,7 +39,25 @@ impl<'p> LayoutEngine<'p> {
         primitives: PrimitiveTable,
     ) -> Result<LayoutEngine<'p>, LayoutError> {
         primitives.validate()?;
-        let catalog = TypeCatalog::new(modules, lang);
+        let catalog = TypeCatalog::new(modules.iter(), lang);
+        let static_ind = StaticIndirection::analyze(&catalog);
+        Ok(LayoutEngine {
+            catalog,
+            primitives,
+            static_ind,
+            interner: TypeInterner::new(),
+            cache: BTreeMap::new(),
+        })
+    }
+
+    /// Creates an engine from borrowed module references without cloning modules.
+    pub fn from_refs(
+        modules: &'p [&'p Module],
+        lang: &'p [LangItem],
+        primitives: PrimitiveTable,
+    ) -> Result<LayoutEngine<'p>, LayoutError> {
+        primitives.validate()?;
+        let catalog = TypeCatalog::new(modules.iter().copied(), lang);
         let static_ind = StaticIndirection::analyze(&catalog);
         Ok(LayoutEngine {
             catalog,

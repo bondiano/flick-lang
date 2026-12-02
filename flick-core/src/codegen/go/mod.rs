@@ -2,6 +2,7 @@
 //! compiler's own parity tests and its development adapter.
 
 pub use flick_backend_go::codegen::*;
+pub use flick_backend_go::specialize;
 
 #[cfg(test)]
 mod adt_tests;
@@ -20,6 +21,8 @@ mod foreign_tests;
 #[cfg(test)]
 mod inline_cost_tests;
 #[cfg(test)]
+mod list_typed_tests;
+#[cfg(test)]
 mod loops_tests;
 #[cfg(test)]
 mod option_tests;
@@ -35,6 +38,10 @@ mod record_tests;
 mod runtime_reach_tests;
 #[cfg(test)]
 mod scalar_fields_tests;
+#[cfg(test)]
+mod specialize_fallback_tests;
+#[cfg(test)]
+mod specialize_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

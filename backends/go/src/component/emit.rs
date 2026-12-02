@@ -5,129 +5,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, Launch, LaunchKind,
-    ModuleRole, OptionValue, Profile, Severity, Span, StepOutput, Toolchain, ToolchainStep,
+    OptionValue, Profile, Severity, Span, StepOutput, Toolchain, ToolchainStep,
 };
-use flick_backend_support::Known;
-use flick_backend_support::opt::ModuleInlineStats;
-use flick_ir::Module;
 
 use super::data::{BuildKind, Command, Data};
-use super::{failure, optimize};
+use super::emit_entry::{emit_program_entry, inspect_module_output, prepare_modules_in_place};
+use super::failure;
 use crate::codegen::{
-    self, GO_SUM, Input, PACKAGES, Package, Unsupported, go_mod_with_deps, merge_go_sum,
-    reachable_runtime,
+    GO_SUM, PACKAGES, Package, Unsupported, go_mod_with_deps, merge_go_sum, reachable_runtime,
 };
 
 /// The name of the program that runs a project's tests.
 const TEST: &str = "test";
 
-fn inspect(
-    request: &BuildRequest,
-    data: &Data,
-    own: &[&Module],
-    builtins: &[&Module],
-    paths: &BTreeMap<String, String>,
-    lines: &[&[u32]],
-    lang: &Known,
-) -> Result<BuildResult, Vec<Diagnostic>> {
-    let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
-    let module = data
-        .inspect_module
-        .as_deref()
-        .or(request.module_root.as_deref())
-        .ok_or_else(|| failure("P012", "inspect requires a module name"))?;
-    let output = codegen::go_module(
-        &Input {
-            own,
-            builtins,
-            entry: "",
-            suites: &[],
-            test: false,
-            paths,
-            lines,
-            sources: &sources,
-            foreign: &data.foreign,
-            bindings: &data.bindings,
-            lang,
-        },
-        module,
-    );
-    if !output.diagnostics.is_empty() {
-        return Err(output.diagnostics.into_iter().map(diagnostic).collect());
-    }
-    Ok(BuildResult {
-        artifacts: output
-            .files
-            .into_iter()
-            .map(|(path, contents)| Artifact {
-                id: format!("go:inspect/{path}"),
-                path,
-                kind: ArtifactKind::Source,
-                bytes: contents.into_bytes(),
-            })
-            .collect(),
-        steps: vec![],
-        runtime_dependencies: vec![],
-        launches: vec![],
-        diagnostics: vec![],
-    })
-}
-
-fn prepare_modules<'a>(
-    request: &BuildRequest,
-    data: &'a Data,
-    lang: &Known<'a>,
-) -> (
-    Vec<Module>,
-    Vec<&'a Module>,
-    BTreeMap<String, ModuleInlineStats>,
-) {
-    let role = |m: &Module| {
-        (request.modules.iter())
-            .find(|i| i.name == m.name)
-            .map(|i| i.role)
-    };
-    let raw_own: Vec<&Module> = (data.program.modules.iter())
-        .filter(|m| role(m) == Some(ModuleRole::Own))
-        .collect();
-    let builtins: Vec<&Module> = (data.program.modules.iter())
-        .filter(|m| role(m) == Some(ModuleRole::Builtin))
-        .collect();
-    if request.target.profile != Profile::Release {
-        return (
-            raw_own.iter().copied().cloned().collect(),
-            builtins,
-            BTreeMap::new(),
-        );
-    }
-    let prims = optimize::primitives(request, data, lang);
-    let cost = codegen::GoInlineCost::new(lang, &raw_own, &builtins, &data.bindings);
-    let mut inline_stats = BTreeMap::new();
-    let own_owned = raw_own
-        .iter()
-        .map(|&m| {
-            let (opt_mod, stats) = optimize::module(request, data, m, lang, &prims, &cost);
-            inline_stats.insert(opt_mod.name.clone(), stats);
-            opt_mod
-        })
-        .collect();
-    (own_owned, builtins, inline_stats)
-}
-
 pub(super) fn generate(
     request: &BuildRequest,
-    data: &Data,
+    mut data: Data,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
-    let lang = Known::of(&data.program.lang);
-    let (own_owned, builtins, inline_stats) = prepare_modules(request, data, &lang);
-    let own: Vec<&Module> = own_owned.iter().collect();
+    let (is_own, inline_stats) = prepare_modules_in_place(request, &mut data);
     // a built-in module has no source of the build to name
-    let paths: BTreeMap<String, String> = (own.iter())
-        .filter_map(|m| Some((m.name.clone(), data.facts.get(&m.name)?.line_path.clone())))
+    let paths: BTreeMap<String, String> = (data.program.modules.iter())
+        .zip(&is_own)
+        .filter(|&(_, &own)| own)
+        .filter_map(|(m, _)| Some((m.name.clone(), data.facts.get(&m.name)?.line_path.clone())))
         .collect();
-    let lines: Vec<&[u32]> = data.lines.iter().map(Vec::as_slice).collect();
     if data.command == Command::Inspect {
-        return inspect(request, data, &own, &builtins, &paths, &lines, &lang);
+        return inspect_module_output(request, &mut data, &is_own, &paths);
     }
     if data.kind == BuildKind::Library {
         return Err(failure(
@@ -135,7 +38,6 @@ pub(super) fn generate(
             "Go library artifacts (`[target.go] kind = \"library\"`) are not implemented yet",
         ));
     }
-    let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
     let programs: Vec<(&str, &str)> = if data.command == Command::Test {
         vec![(TEST, "")]
     } else {
@@ -170,32 +72,21 @@ pub(super) fn generate(
         diagnostics: vec![],
     };
     let mut unsupported = Vec::new();
+    let single_release = programs.len() == 1 && request.target.profile == Profile::Release;
     for (name, entry) in programs {
-        let output = codegen::go(&Input {
-            own: &own,
-            builtins: &builtins,
-            entry,
-            suites: &suites,
-            test: data.command == Command::Test,
-            paths: &paths,
-            lines: &lines,
-            sources: &sources,
-            foreign: &data.foreign,
-            bindings: &data.bindings,
-            lang: &lang,
-        });
-        let size_report = codegen::ModuleSizeReport::from_output(&output, &own, &inline_stats);
-        debug_assert!(
-            size_report.modules.iter().all(|m| {
-                m.inline_stats
-                    .is_none_or(|s| s.inline_node_growth <= s.max_module_growth)
-            }),
-            "module inline growth exceeded configured budget: {size_report:?}"
-        );
-        unsupported.extend(output.diagnostics);
+        let Some(output) = emit_program_entry(
+            request,
+            &mut data,
+            (&is_own, &inline_stats, single_release),
+            &paths,
+            (entry, &suites),
+            &mut unsupported,
+        ) else {
+            continue;
+        };
         add(
             &mut result,
-            data,
+            &data,
             go,
             name,
             output.files,
@@ -338,7 +229,7 @@ fn push_build_and_launch(
     });
 }
 
-fn diagnostic(unsupported: Unsupported) -> Diagnostic {
+pub(super) fn diagnostic(unsupported: Unsupported) -> Diagnostic {
     Diagnostic {
         code: "P012".into(),
         severity: Severity::Error,
