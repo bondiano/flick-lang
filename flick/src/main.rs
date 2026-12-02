@@ -105,6 +105,7 @@ fn main() -> ExitCode {
 
 /// Runs the command of `args` on its project, or on each member of its workspace.
 fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
+    package_cache::configure_replica(args.global.offline);
     plugins::set_offline(args.global.offline || env::var_os("CI").is_some());
     backends::allow_tools(args.global.allow_tool.clone());
     backends::set_offline(args.global.offline);

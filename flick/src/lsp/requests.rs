@@ -2,19 +2,15 @@
 //! fixes and formatting, answered from the current analysis; built-in
 //! modules are materialized as read-only `.fl` files for every editor.
 
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::Arc;
 
 use flick_core::diagnostics::Edit;
-use flick_core::fmt;
 use flick_core::ide::{CompletionKind, Ide, Location, TOKEN_TYPES, Target};
-use flick_core::plugin::Expander;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::syntax::{kind::SyntaxKind as K, lexer};
 use flick_core::types::builtin_sources;
@@ -30,6 +26,8 @@ use crate::fln_files;
 mod ffi;
 #[path = "foreign.rs"]
 mod foreign;
+#[path = "formatting.rs"]
+mod formatting;
 #[path = "proofs.rs"]
 mod proofs;
 
@@ -52,36 +50,7 @@ impl Server {
                 self.registered = super::registration::registrations(params);
                 Ok(capabilities())
             }
-            "textDocument/formatting" => {
-                let (path, text) = self.document(params)?;
-                if fln_files::is_fln_path(&path) {
-                    let name = path.to_string_lossy();
-                    let Ok(formatted) =
-                        fln_files::format_fln(FileId::default(), name.as_ref(), &text)
-                    else {
-                        return Ok(Value::Null);
-                    };
-                    let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
-                    return Ok(
-                        json!([{ "range": protocol::range(&text, 0, end), "newText": formatted }]),
-                    );
-                }
-                // the plugins of the module's blocks, as the analysis loaded them
-                let snapshot = self.snapshot_for(&path);
-                let plugins: HashMap<String, Arc<dyn Expander>> = (snapshot.file(&path))
-                    .and_then(|file| snapshot.analysis.modules.iter().find(|m| m.file == file))
-                    .map(|m| m.editing.iter())
-                    .into_iter()
-                    .flatten()
-                    .map(|b| (b.block.head.clone(), Arc::clone(&b.plugin)))
-                    .collect();
-                let plugin_of = |head: &str| plugins.get(head).cloned();
-                let Ok(formatted) = fmt::format_with(&text, FileId::default(), &plugin_of) else {
-                    return Ok(Value::Null);
-                };
-                let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
-                Ok(json!([{ "range": protocol::range(&text, 0, end), "newText": formatted }]))
-            }
+            "textDocument/formatting" => self.formatting(params),
             "flick/proofAt" => self.proof_at(params),
             "flick/validateProofSearch" => self.validate_proof_search(params),
             "textDocument/completion" => self.completion(params),

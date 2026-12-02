@@ -6,7 +6,7 @@ use flick_pretty::{Document, docvec};
 use super::arith::Native;
 use super::decide::ArmOut;
 use super::go_type::{GoType, Typed, Want};
-use super::layout::{Code, StmtItem, call, if_else, list, statement};
+use super::layout::{Code, StmtItem, call, if_else, statement};
 use super::{Gen, names};
 use flick_ir::{Arm, BinOp, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
 
@@ -129,11 +129,6 @@ impl<'a> Gen<'a> {
         self.code(t)
     }
 
-    /// Declares the local `name` as an erased `flickrt.Value`.
-    pub(super) fn bind(&mut self, name: &str, value: Code<'a>) {
-        self.bind_typed(name, value, None);
-    }
-
     /// Compiles `e` to an expression valid as `flickrt.Value` (never an
     /// unconverted typed `Option`).
     pub(super) fn expr(&mut self, e: &Expr) -> Code<'a> {
@@ -161,6 +156,13 @@ impl<'a> Gen<'a> {
     /// - `Want::Any` preserves the natural Go representation (scalars and typed `Option`).
     /// - `Want::Exact(gt)` guarantees the returned code has Go type `gt`.
     pub(super) fn eval(&mut self, e: &Expr, want: Want<'_>) -> Typed<'a> {
+        let prev_span = self.conv.span.replace(e.span);
+        let out = self.eval_inner(e, want);
+        self.conv.span = prev_span;
+        out
+    }
+
+    fn eval_inner(&mut self, e: &Expr, want: Want<'_>) -> Typed<'a> {
         let a = self.a;
         let raw = match &e.kind {
             ExprKind::Block(stmts, result) => {
@@ -199,9 +201,15 @@ impl<'a> Gen<'a> {
                     ty,
                 }
             }
-            ExprKind::Local(name) => Typed {
-                code: self.code(&names::local(name)),
-                ty: self.go_types.get(name).cloned(),
+            ExprKind::Local(name) => match want {
+                Want::Value if self.raw_origins.contains_key(name) => Typed {
+                    code: self.code(self.raw_origins[name]),
+                    ty: None,
+                },
+                _ => Typed {
+                    code: self.code(&names::local(name)),
+                    ty: self.go_types.get(name).cloned(),
+                },
             },
             // not atomic: an operand after it that assigns it is ordered after the read
             ExprKind::Var(name) => Typed {
@@ -217,9 +225,14 @@ impl<'a> Gen<'a> {
             ExprKind::Neg(num, inner) => self.neg(*num, inner),
             ExprKind::Record(fields) => self.record_typed(e, fields, want),
             ExprKind::Tuple(items) => self.tuple_typed(e, items, want),
+            ExprKind::List(items) => self.list_literal_typed(e, items, want),
+            ExprKind::Generate {
+                body, strict: true, ..
+            } => self.strict_typed(e, body, want),
             ExprKind::Update(base, fields) => self.update_typed(e, base, fields, want),
             ExprKind::RecordOverlay(left, right) => self.record_overlay(e, left, right),
             ExprKind::Field(record, label) => self.field_typed(record, label),
+            ExprKind::Global { module, name, .. } => self.global_typed(module, name),
             _ => Typed {
                 code: self.erased_expr(e),
                 ty: None,
@@ -250,16 +263,17 @@ impl<'a> Gen<'a> {
             ExprKind::ControlLoop { .. } | ExprKind::LoopExit { .. } | ExprKind::Loop { .. } => {
                 self.loop_expr(e)
             }
-            ExprKind::Global { module, name, .. } => self.global_value(module, name, Vec::new()),
             ExprKind::Method { dict, name, .. } => self.method(dict, name),
-            ExprKind::Dicts(inner, dicts) => self.given(inner, dicts),
+            ExprKind::Dicts(inner, dicts) => {
+                if self.specialized
+                    && let Some(direct) = self.try_direct_eq_hash(e, inner, dicts)
+                {
+                    return direct;
+                }
+                self.given(inner, dicts)
+            }
             ExprKind::Abstract(shown, inner) => self.abstraction(shown, inner),
             ExprKind::Lambda { params, body } => self.lambda(params, body, None),
-            ExprKind::List(items) => {
-                let items: Vec<&Expr> = items.iter().collect();
-                let items = self.ordered(&items).into_iter().map(|item| item.doc);
-                list(a, "[]flickrt.Value{", items, "}").into()
-            }
             ExprKind::Dictionary(fields) => {
                 let all: Vec<&Expr> = fields.iter().map(|(_, value)| value).collect();
                 let values = self.ordered(&all);
@@ -286,7 +300,6 @@ impl<'a> Gen<'a> {
             ExprKind::Generate { strict: false, .. } => {
                 self.unsupported(e.span, "a lazy `for` that reads services")
             }
-            ExprKind::Generate { body, .. } => self.strict(body),
             ExprKind::Perform {
                 effect: service,
                 op: name,
@@ -344,6 +357,7 @@ impl<'a> Gen<'a> {
                             | GoType::Record(_)
                             | GoType::Adt(_)
                             | GoType::Tuple(_)
+                            | GoType::List(_)
                     )
                     && (then_val.ty.as_ref() == Some(&gt) || other_val.ty.as_ref() == Some(&gt))
                 {
@@ -458,13 +472,13 @@ fn plain(e: &Expr) -> bool {
 
 /// Whether `e` reads a `let mut` variable where it is evaluated.
 fn reads_variable(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Var(_) => true,
-        ExprKind::Lambda { .. } | ExprKind::Task(_) => false,
-        _ => {
-            let mut found = false;
-            e.each_child(&mut |c| found |= reads_variable(c));
-            found
+    let mut stack = vec![e];
+    while let Some(cur) = stack.pop() {
+        match &cur.kind {
+            ExprKind::Var(_) => return true,
+            ExprKind::Lambda { .. } | ExprKind::Task(_) => {}
+            _ => cur.each_child(&mut |c| stack.push(c)),
         }
     }
+    false
 }

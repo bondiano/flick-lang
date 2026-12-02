@@ -18,9 +18,10 @@ use flick_core::ir::memory::{CodeId, Name, Program};
 
 use crate::stdlib::ConsoleSink;
 use crate::tier0::causes::StepFailure;
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+use crate::tier0::{ClosureParts, Value};
 use crate::tier0::{
-    ClosureParts, Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome,
-    SessionPersistentState, Value,
+    Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome, SessionPersistentState,
 };
 
 use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
@@ -259,6 +260,7 @@ impl SuspendedTier1 {
     /// and invalidates its per-task effect-handler lookup cache.
     /// Hands the native HTTP servers of this computation the new values of
     /// swapped handler bindings.
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(crate) fn relink_host_handlers(
         &mut self,
         heap: &mut Heap,

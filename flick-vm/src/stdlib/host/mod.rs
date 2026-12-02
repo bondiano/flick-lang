@@ -44,7 +44,11 @@ use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 use crate::sandbox::{
     required_capability_for_host_primitive, required_capability_for_host_service,
 };
-#[cfg(not(all(feature = "http", not(target_arch = "wasm32"))))]
+#[cfg(all(
+    feature = "native-host",
+    not(feature = "http"),
+    not(target_arch = "wasm32")
+))]
 use crate::tier0::ClosureParts;
 use crate::tier0::{Error, Heap, Value};
 
@@ -172,6 +176,7 @@ impl HostServices {
 /// Without the `http` feature no server holds a handler.
 #[cfg(not(all(feature = "http", not(target_arch = "wasm32"))))]
 impl HostServices {
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     #[expect(
         clippy::unused_self,
         clippy::unnecessary_wraps,

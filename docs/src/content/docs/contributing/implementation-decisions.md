@@ -353,6 +353,11 @@ filesystem, network, clock, randomness or process authority, and CLI `SIGINT` /
 `SIGTERM` signals cooperatively cancel in-flight component calls and external
 tools before anything is published.
 
+An imported function's error row can change while its lowered instructions
+and calling convention stay identical. The module cache then rechecks the
+caller against the new interface. The fields that govern reuse and an executable
+example are in the [checker dependency map](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checker-dependencies.md).
+
 <figure class="arch-figure">
 <div class="arch-scroll">
 <svg viewBox="0 0 820 342" role="img" aria-label="User-level and project-level caches feeding the validated BuildRequest, Wasmtime sandboxed backend guest with two-run determinism check, granted host tools and browser worker parity">

@@ -75,6 +75,7 @@ pub(super) enum TupleSlot {
     Record(RecordShape),
     Adt(Box<AdtShape>),
     Tuple(Box<TupleShape>),
+    List(Box<GoType>),
 }
 
 impl TupleSlot {
@@ -88,26 +89,38 @@ impl TupleSlot {
             return None;
         }
         let unfolded = unfold_head(decls, ty).ok()?;
-        if unfolded
-            .as_bare_con()
-            .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
-        {
-            return Some(TupleSlot::Ordering);
+        match &*unfolded {
+            IrType::Tuple(_) => TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                .map(|t| TupleSlot::Tuple(Box::new(t))),
+            IrType::Record { .. } => RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                .map(TupleSlot::Record),
+            IrType::Named { module, name, args } => {
+                if args.is_empty() && is_ordering_type(lang, module, name) {
+                    return Some(TupleSlot::Ordering);
+                }
+                if let Some(n) = Native::of(lang, Some(&unfolded)) {
+                    return Some(TupleSlot::Scalar(n));
+                }
+                if lang.is(Lang::Option, module, name) {
+                    return OptRepr::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                        .map(TupleSlot::Opt);
+                }
+                if lang.is(Lang::List, module, name) {
+                    return match super::list_typed::list_of_depth(lang, decls, &unfolded, depth + 1)
+                    {
+                        Some(GoType::List(elem)) => Some(TupleSlot::List(elem)),
+                        _ => None,
+                    };
+                }
+                AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                    .map(|a| TupleSlot::Adt(Box::new(a)))
+            }
+            IrType::Var(_)
+            | IrType::App { .. }
+            | IrType::Fun { .. }
+            | IrType::Forall { .. }
+            | IrType::Exists { .. } => None,
         }
-        if let Some(n) = Native::of(lang, Some(&unfolded)) {
-            return Some(TupleSlot::Scalar(n));
-        }
-        if let Some(opt) = OptRepr::of_depth(lang, decls, Some(&unfolded), depth + 1) {
-            return Some(TupleSlot::Opt(opt));
-        }
-        if let Some(rec) = RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1) {
-            return Some(TupleSlot::Record(rec));
-        }
-        if let Some(adt) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1) {
-            return Some(TupleSlot::Adt(Box::new(adt)));
-        }
-        TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-            .map(|t| TupleSlot::Tuple(Box::new(t)))
     }
 
     pub(super) fn go_type(&self) -> String {
@@ -118,6 +131,7 @@ impl TupleSlot {
             TupleSlot::Record(r) => r.go_type(),
             TupleSlot::Adt(a) => a.go_type(),
             TupleSlot::Tuple(t) => t.go_type(),
+            TupleSlot::List(elem) => format!("[]{}", elem.go_type()),
         }
     }
 
@@ -129,6 +143,7 @@ impl TupleSlot {
             TupleSlot::Record(r) => GoType::Record(r.clone()),
             TupleSlot::Adt(a) => GoType::Adt((**a).clone()),
             TupleSlot::Tuple(t) => GoType::Tuple((**t).clone()),
+            TupleSlot::List(elem) => GoType::List(elem.clone()),
         }
     }
 
@@ -138,12 +153,13 @@ impl TupleSlot {
             TupleSlot::Opt(r) => r.contains_value(),
             TupleSlot::Record(r) => r.contains_value(),
             TupleSlot::Tuple(t) => t.contains_value(),
+            TupleSlot::List(elem) => elem.contains_value(),
         }
     }
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            TupleSlot::Scalar(Native::String | Native::BigInt) => true,
+            TupleSlot::Scalar(Native::String | Native::BigInt) | TupleSlot::List(_) => true,
             TupleSlot::Scalar(_) | TupleSlot::Ordering => false,
             TupleSlot::Opt(r) => r.has_pointers(),
             TupleSlot::Record(r) => r.has_pointers(),
@@ -160,6 +176,7 @@ impl TupleSlot {
             TupleSlot::Record(r) => r.size_align(),
             TupleSlot::Adt(a) => a.size_align(),
             TupleSlot::Tuple(t) => t.size_align(),
+            TupleSlot::List(_) => (24, 8),
         }
     }
 
@@ -177,7 +194,8 @@ impl TupleSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            TupleSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
+            TupleSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt)
+            | TupleSlot::List(_) => false,
             TupleSlot::Scalar(_) | TupleSlot::Ordering => true,
             TupleSlot::Opt(r) => r.is_go_comparable(),
             TupleSlot::Record(r) => r.is_go_comparable(),
@@ -206,6 +224,7 @@ impl TupleSlot {
             TupleSlot::Record(_) => "rec",
             TupleSlot::Adt(_) => "adt",
             TupleSlot::Tuple(_) => "tup",
+            TupleSlot::List(_) => "lst",
         }
     }
 
@@ -230,6 +249,12 @@ impl TupleSlot {
             TupleSlot::Tuple(t) => {
                 feed(&[6]);
                 feed(&t.shape_hash().to_le_bytes());
+            }
+            TupleSlot::List(elem) => {
+                feed(&[7]);
+                let s = elem.go_type();
+                feed(&(s.len() as u64).to_le_bytes());
+                feed(s.as_bytes());
             }
         }
     }
@@ -401,7 +426,7 @@ impl TupleShape {
     }
 }
 
-fn could_be_go_type_under_subst(
+pub(super) fn could_be_go_type_under_subst(
     lang: &Known,
     decls: &TypeDecls,
     ty: &IrType,
@@ -418,9 +443,13 @@ fn could_be_go_type_under_subst(
         IrType::Forall { constraints, .. } => constraints.is_empty(),
         IrType::Fun { .. } => false,
         IrType::Tuple(items) => TupleShape::could_be_tuple_under_subst(lang, decls, items, depth),
-        IrType::Named { module, name, .. } => {
+        IrType::Named { module, name, args } => {
             lang.is(Lang::Option, module, name)
                 || lang.is(Lang::Field, module, name)
+                || (lang.is(Lang::List, module, name)
+                    && args.len() == 1
+                    && (GoType::of_depth(lang, decls, Some(&args[0]), depth + 1).is_some()
+                        || could_be_go_type_under_subst(lang, decls, &args[0], depth + 1)))
                 || AdtShape::could_be_adt_under_subst(lang, decls, &unfolded)
         }
     }
@@ -442,12 +471,13 @@ pub(super) fn reaches_recursive_alias(decls: &TypeDecls<'_>, ty: &IrType) -> boo
                     if args.iter().any(|a| walk(decls, a, target, seen)) {
                         return true;
                     }
-                    let key = (module.clone(), name.clone());
-                    seen.insert(key.clone())
-                        && decls
-                            .get(&key)
-                            .and_then(|info| info.decl.alias.as_deref())
-                            .is_some_and(|alias| walk(decls, alias, target, seen))
+                    let Some(alias) = decls
+                        .get(&(module.as_str(), name.as_str()))
+                        .and_then(|info| info.decl.alias.as_deref())
+                    else {
+                        return false;
+                    };
+                    seen.insert((module.clone(), name.clone())) && walk(decls, alias, target, seen)
                 }
                 IrType::Var(_) => false,
                 IrType::App { head, args } => {
@@ -468,7 +498,7 @@ pub(super) fn reaches_recursive_alias(decls: &TypeDecls<'_>, ty: &IrType) -> boo
             }
         }
         decls
-            .get(&(m.to_owned(), n.to_owned()))
+            .get(&(m, n))
             .and_then(|info| info.decl.alias.as_deref())
             .is_some_and(|alias| walk(decls, alias, (m, n), &mut HashSet::new()))
     }
@@ -480,12 +510,13 @@ pub(super) fn reaches_recursive_alias(decls: &TypeDecls<'_>, ty: &IrType) -> boo
                 {
                     return true;
                 }
-                let key = (module.clone(), name.clone());
-                visited.insert(key.clone())
-                    && decls
-                        .get(&key)
-                        .and_then(|info| info.decl.alias.as_deref())
-                        .is_some_and(|alias| scan(decls, alias, visited))
+                let Some(alias) = decls
+                    .get(&(module.as_str(), name.as_str()))
+                    .and_then(|info| info.decl.alias.as_deref())
+                else {
+                    return false;
+                };
+                visited.insert((module.clone(), name.clone())) && scan(decls, alias, visited)
             }
             IrType::Var(_) => false,
             IrType::App { head, args } => {

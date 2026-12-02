@@ -170,6 +170,36 @@ func ListSortBy(fb *Fiber, cmp, xs Value) Value {
 	return out
 }
 
+func ListEqualsWith(a, b Value, eq func(x, y Value) bool) bool {
+	xs, ys := List(a), List(b)
+	if len(xs) != len(ys) {
+		return false
+	}
+	for i := range xs {
+		if !eq(xs[i], ys[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func ListCompareWith(a, b Value, cmp func(x, y Value) int8) int8 {
+	xs, ys := List(a), List(b)
+	for i := 0; i < len(xs) && i < len(ys); i++ {
+		if o := cmp(xs[i], ys[i]); o != 0 {
+			return o
+		}
+	}
+	switch {
+	case len(xs) < len(ys):
+		return -1
+	case len(xs) > len(ys):
+		return 1
+	default:
+		return 0
+	}
+}
+
 // sortStable sorts `xs` in place and keeps the order of equal elements: a
 // merge sort from runs of eight into one buffer. The order of a list is a
 // Flick function, so what counts is how few times it is asked; a sort in

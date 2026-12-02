@@ -55,18 +55,25 @@ pub fn dict_uses(d: &Dict, out: &mut Vec<Key>) {
     d.each_global(&mut |_, module, name| out.push((module.to_owned(), name.to_owned())));
 }
 
-fn expr_uses(e: &Expr, out: &mut Vec<Key>) {
-    match &e.kind {
-        ExprKind::Global { module, name, .. } => out.push((module.clone(), name.clone())),
-        ExprKind::Method { dict, .. } => dict_uses(dict, out),
-        ExprKind::Dicts(_, dicts) => {
-            for d in dicts {
-                dict_uses(d, out);
+fn expr_uses(root: &Expr, out: &mut Vec<Key>) {
+    let mut stack = vec![root];
+    let mut children = Vec::new();
+    while let Some(e) = stack.pop() {
+        match &e.kind {
+            ExprKind::Global { module, name, .. } => out.push((module.clone(), name.clone())),
+            ExprKind::Method { dict, .. } => dict_uses(dict, out),
+            ExprKind::Dicts(_, dicts) => {
+                for d in dicts {
+                    dict_uses(d, out);
+                }
             }
+            _ => {}
         }
-        _ => {}
+        e.each_child(&mut |c| children.push(c));
+        while let Some(c) = children.pop() {
+            stack.push(c);
+        }
     }
-    e.each_child(&mut |c| expr_uses(c, out));
 }
 
 /// Where each top-level name of `modules` is defined: module and item index.

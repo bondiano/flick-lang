@@ -40,9 +40,14 @@ impl<'a> Gen<'a> {
                 self.register_tuple(shape);
             }
             GoType::Opt(repr) => {
-                repr.visit_tuples(&mut |t| {
-                    self.tuple_shapes.entry(t.clone()).or_default();
-                });
+                let mut children = Vec::new();
+                repr.visit_go_types(&mut |gt| children.push(gt.clone()));
+                for child in children {
+                    self.register_go_type(&child);
+                }
+            }
+            GoType::List(elem) => {
+                self.register_go_type(elem);
             }
             GoType::Scalar(_) | GoType::Ordering => {}
         }
@@ -274,6 +279,23 @@ impl<'a> Gen<'a> {
                 code: Code {
                     doc: docvec![a, recv, ".f", place],
                     atomic: r.code.atomic,
+                    call_stmt: false,
+                },
+                ty: shape.field_go_type(place),
+            };
+        }
+        if label != "_tag"
+            && self.specialized
+            && r.ty.is_none()
+            && let Some(shape) = self.record_shape_of(record.ty.as_deref())
+            && let Some(place) = shape.index_of(label)
+        {
+            self.register_shape(&shape);
+            let recv = shape.unbox_doc(a, r.code.doc);
+            return Typed {
+                code: Code {
+                    doc: docvec![a, recv, ".f", place],
+                    atomic: false,
                     call_stmt: false,
                 },
                 ty: shape.field_go_type(place),

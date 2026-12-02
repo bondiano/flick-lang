@@ -379,6 +379,9 @@ fn try_inline_call(st: &mut WalkState<'_, '_>, e: &mut Expr, scope: &CostScope<'
             return false;
         }
     }
+    if !st.env.inline_cost.may_save_boundary(e, scope) {
+        return false;
+    }
     let mut trial_fresh = *st.fresh;
     let mut trial = build_trial_expr(e, &raw, callee, st.env, &mut trial_fresh);
     st.active.push((raw.module.to_owned(), raw.name.to_owned()));

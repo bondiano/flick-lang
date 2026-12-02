@@ -3,6 +3,7 @@
 mod data;
 mod doctor;
 mod emit;
+mod emit_entry;
 mod ffi;
 #[cfg(feature = "guest")]
 mod guest;
@@ -62,6 +63,19 @@ fn go_options() -> Vec<OptionDescriptor> {
             verbs: vec![Verb::Build],
         },
     ]
+}
+
+impl Go {
+    #[cfg(feature = "guest")]
+    pub(crate) fn generate_owned(
+        mut request: BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        let data = data::Data::read(&request, inputs)?;
+        request.program = Vec::new();
+        data.check(&request)?;
+        emit::generate(&request, data)
+    }
 }
 
 impl Backend for Go {
@@ -221,6 +235,6 @@ impl Backend for Go {
     ) -> Result<BuildResult, Vec<Diagnostic>> {
         let data = data::Data::read(request, inputs)?;
         data.check(request)?;
-        emit::generate(request, &data)
+        emit::generate(request, data)
     }
 }

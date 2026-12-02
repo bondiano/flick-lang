@@ -77,7 +77,7 @@ impl Artifact {
 /// (such as a debug-profile `flick-vm` binary with an appended `.fvm` image).
 pub const EXECUTABLE_ARTIFACT_BYTES: usize = 256 << 20;
 
-/// Maximum serialized `.flick/cache/*.cbor` entry size when executable
+/// Maximum serialized build-cache payload size when executable
 /// artifacts are present.
 pub const EXECUTABLE_CACHE_BYTES: usize = 512 << 20;
 

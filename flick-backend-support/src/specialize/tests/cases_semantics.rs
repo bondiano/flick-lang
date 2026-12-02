@@ -199,16 +199,16 @@ fn polymorphic_foreign_boxes_at_boundary_while_monomorphic_foreign_does_not() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
+fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
     let int_t = bare("Prelude", "Int");
     let str_t = bare("Prelude", "String");
     let a = var("a");
 
-    let tag_inst = Item {
+    let tag_instance = |name: &str, label: &str| Item {
         kind: ItemKind::Instance {
             info: Box::new(InstanceInfo {
                 module: "App".into(),
-                name: "$i_Tag_Int".into(),
+                name: name.into(),
                 class: ("App".into(), "Tag".into()),
                 span: (0, 0),
                 context: Vec::new(),
@@ -224,7 +224,7 @@ fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
                     "_n",
                     int_t.clone(),
                     Expr::with_ty(
-                        ExprKind::Lit(Lit::String("G".into())),
+                        ExprKind::Lit(Lit::String(label.into())),
                         span(),
                         Some(str_t.clone()),
                     ),
@@ -311,6 +311,13 @@ fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
         )
     };
 
+    let static_call = |name: &str| {
+        call_wrap(Dict::Instance {
+            module: "App".into(),
+            name: name.into(),
+            args: Vec::new(),
+        })
+    };
     let concat = |l: Expr, r: Expr| {
         Expr::with_ty(
             ExprKind::Binary(BinOp::Concat, Box::new(l), Box::new(r)),
@@ -327,11 +334,7 @@ fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
             ty: Some(str_t.clone()),
             body: concat(
                 concat(
-                    call_wrap(Dict::Instance {
-                        module: "App".into(),
-                        name: "$i_Tag_Int".into(),
-                        args: Vec::new(),
-                    }),
+                    concat(static_call("tag_first"), static_call("tag_second")),
                     call_wrap(Dict::Value {
                         module: "App".into(),
                         name: "d1".into(),
@@ -349,7 +352,8 @@ fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
     let program = base_program(vec![empty_mod(
         "App",
         vec![
-            tag_inst,
+            tag_instance("tag_first", "A"),
+            tag_instance("tag_second", "B"),
             wrap_item,
             make_local_dict("d1", "L1"),
             make_local_dict("d2", "L2"),
@@ -364,15 +368,40 @@ fn static_dict_is_devirtualized_while_two_local_dicts_stay_distinct() {
         &PrimitiveTable::target_64(),
         &SpecializeConfig::default(),
     )
-    .expect("foreign specialization succeeds");
+    .expect("dictionary specialization succeeds");
 
-    assert!(spec.stats.direct_dict_calls >= 1);
+    let wrappers: Vec<_> = spec
+        .definitions
+        .values()
+        .filter(|d| d.source.1 == "wrap")
+        .collect();
+    assert_eq!(
+        wrappers.len(),
+        3,
+        "two static wrappers and one dynamic wrapper"
+    );
+    assert!(wrappers.iter().all(|d| d.type_args == [int_t.clone()]));
+    assert_eq!(
+        wrappers
+            .iter()
+            .filter(|d| d.runtime_dicts == ["dTag"])
+            .count(),
+        1
+    );
+    assert_eq!(
+        wrappers
+            .iter()
+            .filter(|d| d.runtime_dicts.is_empty())
+            .count(),
+        2
+    );
+    assert!(spec.stats.direct_dict_calls >= 2);
     assert!(spec.stats.runtime_dict_calls >= 1);
 
     let mut ev = FixtureEval::new(&spec);
     let res = ev.eval_root("App", "main");
     assert!(
-        matches!(res, Val::String(ref s) if s == "GL1L2"),
+        matches!(res, Val::String(ref s) if s == "ABL1L2"),
         "got {res:?}"
     );
 }
