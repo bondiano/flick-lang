@@ -4,7 +4,7 @@
 import { tag } from "../tags.ts";
 import { type Cause, type Exit, hasDies, hasInterruptsOnly, isDie, isFail } from "./cause.ts";
 import { currentCtx, fork } from "./fiber.ts";
-import { env, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
+import { env, flushStdout, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
 import { reportedDefects, traceExit, withOwner } from "./owner.ts";
 import { traceEvent, tracing } from "./trace.ts";
 
@@ -102,6 +102,7 @@ export const runMain = async (main: (input: undefined) => unknown): Promise<void
     fiber.observe(resolve);
   });
   await Promise.all(mainHooks.map(async (finish) => finish()));
+  flushStdout();
   clearTimeout(timer);
   clearInterval(keepAlive);
   for (const [name, handler] of handlers) offSignal(name, handler);
