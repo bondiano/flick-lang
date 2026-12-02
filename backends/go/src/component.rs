@@ -15,10 +15,11 @@ mod value_abi;
 
 use flick_backend::{
     Abi, AdapterArg, AdapterArgKind, AdapterWord, Backend, BackendId, BuildRequest, BuildResult,
-    Descriptor, Diagnostic, Environment, EnvironmentServices, Inputs, Mode, NamedRange,
+    Capability, Descriptor, Diagnostic, Environment, EnvironmentServices, Inputs, Mode, NamedRange,
     OptionDescriptor, OptionValue, Packages, Parameter, Profile, ProjectFile, Severity, TagAxis,
     TargetSupport, TypeFormAttribute, ValueKind, Verb, VersionRange, command,
 };
+use flick_backend_support::specialize::templates::CAPABILITY;
 
 /// The same implementation serves the component and development parity tests.
 #[derive(Default)]
@@ -32,6 +33,13 @@ pub(super) fn failure(code: &str, message: impl Into<String>) -> Vec<Diagnostic>
         span: None,
         notes: vec![],
     }]
+}
+
+fn template_capability() -> Capability {
+    Capability {
+        name: CAPABILITY.into(),
+        version: "1.0.0".into(),
+    }
 }
 
 fn go_options() -> Vec<OptionDescriptor> {
@@ -154,7 +162,7 @@ impl Backend for Go {
             }],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
-            capabilities: vec![],
+            capabilities: vec![template_capability()],
             options: go_options(),
             launch_runtimes: vec![],
             host_tools: vec!["go".into()],
@@ -224,7 +232,7 @@ impl Backend for Go {
         let data = data::Data::read(request, inputs)?;
         data.check(request)?;
         Ok(TargetSupport {
-            capabilities: vec![],
+            capabilities: vec![template_capability()],
         })
     }
 

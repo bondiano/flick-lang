@@ -13,8 +13,8 @@ use flick_ir::{Expr, ExprKind, Item, ItemKind, Param, Pat, Stage};
 /// How a top-level name is held in Go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Shape {
-    /// A variable assigned at initialization.
-    Var,
+    /// A variable assigned at initialization, holding a typed Go value when concrete.
+    Var(Option<GoType>),
     /// A Go function of the fiber, dictionaries, then parameters; `effects`
     /// has bit `i` set when parameter `i`'s language stage runs effects
     /// (Sync or Runtime), independently of the hidden execution context.
@@ -84,7 +84,7 @@ impl Shape {
                 effects,
                 types: Types::default(),
             },
-            Shape::Var => Shape::Var,
+            Shape::Var(_) => Shape::Var(None),
         }
     }
 
@@ -114,9 +114,12 @@ pub(super) fn function(
     let param_types: Vec<Option<GoType>> = params
         .iter()
         .map(|p| match p.pat {
-            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_) => {
-                GoType::of(input.lang, decls, p.ty.as_deref())
-            }
+            Pat::Bind(_)
+            | Pat::Wild
+            | Pat::Record(_)
+            | Pat::Con(_, _)
+            | Pat::Tuple(_)
+            | Pat::List(_, _) => GoType::of(input.lang, decls, p.ty.as_deref()),
             _ => None,
         })
         .collect();
@@ -133,9 +136,25 @@ pub(super) fn function(
 
 pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemKind) -> Shape {
     match kind {
-        ItemKind::Value { dicts, body, .. } => match &body.kind {
+        ItemKind::Value {
+            name,
+            type_params,
+            dicts,
+            body,
+            ..
+        } => match &body.kind {
             ExprKind::Lambda { params, body } => function(input, decls, dicts.len(), params, body),
-            _ if dicts.is_empty() => Shape::Var,
+            _ if dicts.is_empty() => {
+                let ty = if type_params.is_empty()
+                    && !module.starts_with("Repl.")
+                    && !(input.test && name == "tests")
+                {
+                    GoType::of(input.lang, decls, body.ty.as_deref())
+                } else {
+                    None
+                };
+                Shape::Var(ty)
+            }
             _ => Shape::Func {
                 dicts: dicts.len(),
                 params: 0,
@@ -146,7 +165,7 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
         ItemKind::Foreign(f) => {
             let params = input.bindings.parameters(module, f);
             if f.dicts == 0 && params == 0 {
-                Shape::Var
+                Shape::Var(None)
             } else {
                 Shape::Func {
                     dicts: f.dicts,
@@ -173,7 +192,7 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
             effects: 0,
             types: Types::default(),
         },
-        _ => Shape::Var,
+        _ => Shape::Var(None),
     }
 }
 

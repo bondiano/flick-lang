@@ -1,7 +1,7 @@
 //! What a generation leaves behind: the launch manifest, the artifacts and
 //! the outputs of the steps the backend asks the host to run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use flick_backend::Generated;
@@ -12,6 +12,7 @@ use super::super::{execute, failure, launch};
 use super::Package;
 use super::support::required_launches;
 use crate::artifact::Artifact;
+use crate::cache::go_templates;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::component;
 use crate::timings;
@@ -35,10 +36,23 @@ impl Package {
             .any(|id| !self.tools.iter().any(|t| t.pin.id == *id));
         let require_runs = !(output.purpose == Purpose::Build && missing_runtime);
         required_launches(result, output, require_runs).map_err(|why| Box::new(failure(why)))?;
-        let manifest = launch::artifact(&self.pin, result).map_err(|why| Box::new(failure(why)))?;
+        let private: BTreeSet<_> = result
+            .artifacts
+            .iter()
+            .filter(|artifact| prepared.go_template_action(artifact).is_some())
+            .map(|a| a.id.as_str())
+            .collect();
+        let manifest =
+            launch::artifact(&self.pin, result, &private).map_err(|why| Box::new(failure(why)))?;
         let outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
         prepared.shared.push(manifest);
-        (prepared.shared).extend(result.artifacts.iter().cloned().map(Artifact::from));
+        for artifact in &result.artifacts {
+            if let Some((module, action)) = prepared.go_template_action(artifact) {
+                go_templates::publish(module, action, &artifact.bytes);
+            } else {
+                prepared.shared.push(Artifact::from(artifact.clone()));
+            }
+        }
         prepared.shared.extend(outputs);
         Ok(())
     }

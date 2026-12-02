@@ -388,6 +388,23 @@ impl<'a> Gen<'a> {
                 }
                 covered.into_iter().all(|b| b)
             }
+            Some(GoType::List(_)) => {
+                let (mut empty, mut non_empty) = (false, false);
+                for (tests, _) in cases {
+                    for t in tests {
+                        match t {
+                            Test::Len { n: 0, rest: false } => empty = true,
+                            Test::Len { n: 0, rest: true } => {
+                                empty = true;
+                                non_empty = true;
+                            }
+                            Test::Len { n: 1, rest: true } => non_empty = true,
+                            _ => {}
+                        }
+                    }
+                }
+                empty && non_empty
+            }
             _ => false,
         }
     }

@@ -55,6 +55,10 @@ impl<'b> Env<'b> {
             .flat_map(iface_support::dependencies)
             .map(|e| e.module)
             .collect();
+        // The interface map has no iteration order. Consult support owners
+        // in a reproducible order before recording lookups or diagnostics.
+        pending.sort_unstable();
+        pending.dedup();
         let mut visited = HashSet::new();
         while let Some(owner) = pending.pop() {
             if !visited.insert(owner.clone())

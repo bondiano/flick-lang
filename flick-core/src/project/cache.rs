@@ -45,6 +45,22 @@ impl Key {
         self.signed().0
     }
 
+    /// A collision-resistant action key for data exchanged between stores.
+    #[cfg(feature = "native-project")]
+    pub fn sha256(mut self) -> String {
+        use sha2::{Digest, Sha256};
+        self.parts.sort();
+        let mut hash = Sha256::new();
+        hash.update(b"flick/checked-package/action/v1\0");
+        for (label, bytes) in self.parts {
+            for part in [label.as_bytes(), bytes.as_slice()] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part);
+            }
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// [`Key::finish`], with the digest of each part by its label: what
     /// tells which input differs between two keys.
     pub fn signed(mut self) -> (String, Vec<(String, String)>) {

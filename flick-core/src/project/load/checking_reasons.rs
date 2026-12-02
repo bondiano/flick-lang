@@ -135,6 +135,7 @@ impl Checking<'_> {
         contracts: &dyn Fn(&str) -> Option<Interface>,
     ) -> Key {
         let known = |name: &str| self.visible_interface(loaded, interfaces, name);
+        let names = reads::value_names(loaded, self.text_of(loaded));
         Key {
             file: loaded.file,
             // the code of its blocks too, which other modules' blocks change
@@ -172,6 +173,10 @@ impl Checking<'_> {
                                 None => self.from_packages.get(&i.module).map(comparable_copy),
                             }
                         };
+                    let interface = interface.map(|whole| {
+                        names.as_ref().and_then(|names| reads::project(&whole, names))
+                            .map_or(whole, Arc::new)
+                    });
                     (interface, self.by_name.contains_key(&i.module))
                 })
                 .collect(),

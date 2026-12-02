@@ -147,6 +147,15 @@ digest of a host tool, and that of an installed runtime package,
 are kept there too, and computed again when a file's path, size,
 modification time or inode differs.
 
+Checked packages can also come from a read-only replica. Set
+`FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
+file containing `endpoint`, `namespace`, `builder` and `catalog_sha256`.
+Flick verifies the pinned catalog, the compiler binary, the locked package
+action and the object's digest before reuse. A miss builds from local
+inputs. `--offline` uses previously admitted objects from the same policy.
+The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
+describes the catalog and its publication.
+
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
 

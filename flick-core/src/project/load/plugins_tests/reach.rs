@@ -1,6 +1,8 @@
 //! What a plugin reaches outside its blocks: only what the project grants,
 //! and a kept expansion only while what it read stays the same.
 
+#[cfg(feature = "ide")]
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -11,6 +13,8 @@ use flick_plugin::{ReachError, Request, Response};
 use super::{Memory, host, library, roots, show};
 use crate::ir;
 use crate::plugin::reach::Outside;
+#[cfg(feature = "ide")]
+use crate::project::Host;
 use crate::project::config::Grants;
 use crate::project::load::compile;
 use crate::source::SourceMap;
@@ -51,6 +55,22 @@ impl Outside for World {
     fn replay(&self, _: &Path) -> Option<Response> {
         None
     }
+}
+
+/// A new host for exactly one revision, with no disk cache shared between
+/// the baseline and retained runs. The caller owns any retained `ModuleCache`.
+#[cfg(feature = "ide")]
+pub(in crate::project::load) fn history_host(
+    files: BTreeMap<PathBuf, String>,
+    resource: &str,
+) -> impl Host {
+    let world = Arc::new(World::default());
+    world.write("/p/message.txt", resource);
+    let mut snapshot = host("");
+    snapshot.store = None;
+    snapshot.files.get_mut().extend(files);
+    snapshot.outside = Some(world);
+    snapshot
 }
 
 fn reaching(value: &str, world: &Arc<World>) -> Memory {
@@ -116,6 +136,12 @@ fn a_granted_file_is_read_and_a_change_to_it_expands_again() {
     let (ir, _) = built(&host, reads(&["notes"]));
     assert!(ir.contains("\"second\""), "{ir}");
     assert_eq!(host.calls(), (1, 2));
+    let (_, found) = built(&host, Grants::default());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("FLICK-P038 "), "{found:?}");
+    let (ir, found) = built(&host, reads(&["notes"]));
+    assert!(found.is_empty(), "{found:?}");
+    assert!(ir.contains("\"second\""), "{ir}");
 }
 
 #[test]
