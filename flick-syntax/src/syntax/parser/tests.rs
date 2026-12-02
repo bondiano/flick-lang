@@ -489,3 +489,21 @@ fn record_spreads_preserve_entry_order_and_reject_legacy_updates() {
     assert!(!errors("let r = { ... }\n").is_empty());
     assert!(errors("let r = {\n  ...base\n  left = 1\n  ...next ()\n}\n").is_empty());
 }
+
+/// `not` without an operand, and every `not` argument of an application, is
+/// the function; `not` that starts an expression with an operand negates it.
+#[test]
+fn a_bare_not_is_the_function() {
+    assert!(sexp("let f = not").contains("(Block (PrefixExpr not))"));
+    let mapped = sexp("let ys = List.map not xs");
+    assert!(
+        mapped.contains("(AppExpr (NameExpr List . map) (PrefixExpr not) (NameExpr xs))"),
+        "{mapped}"
+    );
+    assert!(sexp("let y = not x").contains("(PrefixExpr not (NameExpr x))"));
+    let negated = sexp("let y = f (not x)");
+    assert!(
+        negated.contains("(PrefixExpr not (NameExpr x))"),
+        "{negated}"
+    );
+}

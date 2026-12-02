@@ -32,6 +32,7 @@ codegen/accessor_shapes
 codegen/optional_paths
 codegen/apply_order
 codegen/applicative_do
+codegen/bare_not
 codegen/call_site
 codegen/category_classes
 codegen/classes

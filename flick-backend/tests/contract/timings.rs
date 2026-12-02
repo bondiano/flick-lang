@@ -106,3 +106,67 @@ fn timed_generation_records_stages_and_detects_unstable_replay() {
         Err(Failure::Unstable)
     ));
 }
+
+/// Reports the number of `generate` calls so far as its guest time.
+struct MeasuredMock(TimedMock);
+
+impl Backend for MeasuredMock {
+    fn last_call_timings(&self) -> Option<CallTimings> {
+        Some(CallTimings {
+            guest: Duration::from_micros(self.0.calls.get() as u64),
+            ..CallTimings::default()
+        })
+    }
+
+    fn describe(&self) -> Descriptor {
+        self.0.describe()
+    }
+
+    fn check_target(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<TargetSupport, Vec<Diagnostic>> {
+        self.0.check_target(request, inputs)
+    }
+
+    fn generate(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+    ) -> Result<BuildResult, Vec<Diagnostic>> {
+        self.0.generate(request, inputs)
+    }
+}
+
+#[test]
+fn each_timed_call_keeps_the_parts_its_backend_measured_right_after_it() {
+    let request = request();
+    let policy = Policy {
+        authorize_step: &common::authorize,
+        authorize_launch: &common::authorize_launch,
+        toolchains: &[],
+        environment: &[],
+        reserved_paths: &[],
+        limits: Limits::default(),
+    };
+    let read = |_: &str| Some(common::TEXT.as_bytes().to_vec());
+    let mock = |unstable| TimedMock {
+        calls: Cell::new(0),
+        unstable,
+    };
+    let (_, timings) =
+        generate_with_timings(&MeasuredMock(mock(false)), &request, &policy, read, true)
+            .expect("timed generation");
+    let guest = |call: Option<CallTimings>| call.expect("measured").guest.as_micros();
+    assert_eq!(guest(timings.check_target_call), 0);
+    assert_eq!(guest(timings.generate_first_call), 1);
+    assert_eq!(guest(timings.generate_replay_call), 2);
+
+    // a backend that does not measure its calls leaves them out
+    let (_, timings) = generate_with_timings(&mock(false), &request, &policy, read, true)
+        .expect("timed generation");
+    assert_eq!(timings.check_target_call, None);
+    assert_eq!(timings.generate_first_call, None);
+    assert_eq!(timings.generate_replay_call, None);
+}

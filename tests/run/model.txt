@@ -10,6 +10,7 @@ bootstrap/inline_pack
 bootstrap/inline_pack_nominals
 bootstrap/packed_module
 bootstrap/stderr
+codegen/bare_not
 codegen/enums
 codegen/bigints
 codegen/fixed_width

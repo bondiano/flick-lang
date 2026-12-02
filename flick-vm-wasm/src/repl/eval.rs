@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use flick_core::ir::memory::Name;
-use flick_core::repl::PrintLimits;
-use flick_vm::session::{HandlerKind, ReplStepOutcome};
+use flick_core::repl::{PrintLimits, TypePrintContext};
+use flick_vm::session::{HandlerKind, PrintableEvalOutcome, ReplStepOutcome};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -280,6 +280,72 @@ impl ReplVmSession {
             self.inner
                 .install_layer(&program, &entry, root.as_ref(), provided_services, None);
         encode_eval_outcome(&outcome).to_string()
+    }
+
+    /// Evaluates one ephemeral expression on tier-0 and measures exact
+    /// allocations, frees, FBIP reuse, RC ops, peak live objects, and leaks
+    /// without mutating committed session bindings or globals.
+    pub fn measure_alloc(&mut self, cbor_b64: &str, request_json: &str) -> String {
+        if self.active.is_some() {
+            return start_fault_json(
+                "cannot measure while another REPL phrase evaluation is active",
+            );
+        }
+        let req: StartPhraseRequest = match serde_json::from_str(request_json) {
+            Ok(parsed) => parsed,
+            Err(err) => return start_fault_json(&format!("invalid measure_alloc JSON: {err}")),
+        };
+        let Some(entry) = req.entry.map(NameJson::into_name) else {
+            return start_fault_json("measure_alloc request missing `entry`");
+        };
+        let program = match decode_memory_program_b64(cbor_b64) {
+            Ok(prog) => prog,
+            Err(err) => return start_fault_json(&err),
+        };
+        let root = req.root.map(NameJson::into_name);
+        let limits = req.limits.map_or_else(PrintLimits::default, Into::into);
+        let report = self.inner.measure_alloc(
+            &program,
+            &entry,
+            None,
+            &TypePrintContext::default(),
+            &limits,
+            root.as_ref(),
+            req.await_task,
+            None,
+        );
+        let stats = &report.stats;
+        let stats_json = json!({
+            "allocations": stats.allocations,
+            "frees": stats.frees,
+            "reuses": stats.reuses,
+            "reuse_fallbacks": stats.reuse_fallbacks,
+            "dups": stats.dups,
+            "drops": stats.drops,
+            "peak_live_objects": stats.peak_live_objects,
+            "leaked_objects": stats.leaked_objects,
+        });
+        match report.outcome {
+            PrintableEvalOutcome::Value { value, stdout } => {
+                let masked = apply_type_descriptor(value, req.type_descriptor.as_ref());
+                json!({
+                    "outcome": {
+                        "kind": "value",
+                        "wireValue": encode_wire_value(&masked),
+                        "stdout": stdout,
+                    },
+                    "stats": stats_json,
+                    "leak_check_error": report.leak_check_error,
+                })
+                .to_string()
+            }
+            PrintableEvalOutcome::Other(other) => json!({
+                "outcome": encode_eval_outcome(&other),
+                "stats": stats_json,
+                "leak_check_error": report.leak_check_error,
+            })
+            .to_string(),
+        }
     }
 }
 

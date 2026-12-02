@@ -160,10 +160,14 @@ impl Prepared {
         if let Some(t) = t_cbor {
             timings::phase("backend prepare: program CBOR encode", t.elapsed());
         }
-        let t_proj = timing.then(Instant::now);
-        let inline_foreign = collect_inline_foreign(&program);
-        let host_exports = exports::collect_own_host_exports(&program, compilation);
-        let headers = exports::header_request(output, descriptor);
+        let (inline_foreign, host_exports, headers) =
+            timings::timed("backend prepare: foreign & exports", || {
+                (
+                    collect_inline_foreign(&program),
+                    exports::collect_own_host_exports(&program, compilation),
+                    exports::header_request(output, descriptor),
+                )
+            });
         let mut data = Self {
             request: BuildRequest {
                 target: target_request,
@@ -198,28 +202,30 @@ impl Prepared {
             shared: vec![],
             diagnostics: preflight_diagnostics,
         };
-        for (i, name) in program.files.into_iter().enumerate() {
-            let file = sources.get(data.files[i]);
-            let input = data.input(
-                format!("source/{i}"),
-                InputKind::Source,
-                file.text.as_bytes().to_vec(),
-            );
-            data.request.sources.push(Source {
-                name,
-                input,
-                line_starts: file.line_starts().to_vec(),
-            });
-        }
-        match data
-            .modules(
-                host,
-                compilation,
-                project,
-                package.as_deref(),
-                output,
-                descriptor,
-            )
+        timings::timed("backend prepare: source inputs", || {
+            for (i, name) in program.files.into_iter().enumerate() {
+                let file = sources.get(data.files[i]);
+                let input = data.input(
+                    format!("source/{i}"),
+                    InputKind::Source,
+                    file.text.as_bytes().to_vec(),
+                );
+                data.request.sources.push(Source {
+                    name,
+                    input,
+                    line_starts: file.line_starts().to_vec(),
+                });
+            }
+        });
+        let modules = data.modules(
+            host,
+            compilation,
+            project,
+            package.as_deref(),
+            output,
+            descriptor,
+        );
+        timings::timed("backend prepare: resources & environment", || match modules
             .and_then(|()| data.path_option_resources(project, output, descriptor))
         {
             Ok(()) => data.fill_environment_facts(descriptor, package.as_deref()),
@@ -228,16 +234,9 @@ impl Prepared {
                 data.diagnostics
                     .push(Diagnostic::new(codes::P010, Severity::Error, error));
             }
-        }
-        if let Some(t) = t_proj {
-            timings::phase("backend prepare: projections & inputs", t.elapsed());
-            let inputs_bytes: u64 = data
-                .request
-                .inputs
-                .iter()
-                .fold(0_u64, |acc, input| acc.saturating_add(input.size));
-            timings::bytes("program_bytes", program_bytes);
-            timings::bytes("inputs_bytes", inputs_bytes);
+        });
+        if timing {
+            record_sizes(program_bytes, &data.request.inputs);
         }
 
         data
@@ -253,6 +252,7 @@ impl Prepared {
         output: &BuildPlan,
         descriptor: &Descriptor,
     ) -> Result<(), String> {
+        let started = timings::enabled().then(Instant::now);
         let interfaces = build::published_interfaces(
             compilation,
             package,
@@ -316,12 +316,19 @@ impl Prepared {
                 interface: Some(input),
             });
         }
+        if let Some(started) = started {
+            timings::phase("backend prepare: interface inputs", started.elapsed());
+        }
         let wants = |name: &str| descriptor.projections.iter().any(|p| p.name == name);
         if wants("flick.go") {
-            self.go(host, project, compilation, output, descriptor);
+            timings::timed("backend prepare: Go facts", || {
+                self.go(host, project, compilation, output, descriptor);
+            });
         }
         if wants("flick.javascript") || wants("flick.typescript") {
-            self.javascript(host, project, compilation, output, &interfaces, descriptor);
+            timings::timed("backend prepare: JavaScript facts", || {
+                self.javascript(host, project, compilation, output, &interfaces, descriptor);
+            });
         } else if !wants("flick.go")
             && let Some(value_abi) = &descriptor.value_abi
         {
@@ -419,6 +426,31 @@ impl Prepared {
             )
             .collect();
     }
+}
+
+/// The request's byte counts for `--timings`: the program, every input by
+/// kind, the inputs together and the whole request.
+fn record_sizes(program_bytes: u64, inputs: &[Input]) {
+    let mut by_kind = BTreeMap::<&str, u64>::new();
+    for input in inputs {
+        let label = match input.kind {
+            InputKind::Source => "source_bytes",
+            InputKind::Foreign => "foreign_bytes",
+            InputKind::Interface => "interface_bytes",
+            InputKind::TargetFacts => "target_facts_bytes",
+            InputKind::Resource => "resource_bytes",
+            InputKind::Lockfile => "lockfile_bytes",
+        };
+        let total = by_kind.entry(label).or_default();
+        *total = total.saturating_add(input.size);
+    }
+    let inputs_bytes = by_kind.values().fold(0_u64, |n, b| n.saturating_add(*b));
+    timings::bytes("program_bytes", program_bytes);
+    timings::bytes("inputs_bytes", inputs_bytes);
+    for (label, bytes) in by_kind {
+        timings::bytes(label, bytes);
+    }
+    timings::bytes("request_bytes", program_bytes.saturating_add(inputs_bytes));
 }
 
 fn declared_dependencies(

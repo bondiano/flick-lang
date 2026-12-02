@@ -360,7 +360,10 @@ effect operations, dictionary fields, and loop descriptors), with live toggles
 between `Debug` and `Release`, `Phrase` and `All` session functions, and the
 structured `Inspector` or CLI `Raw` text. `:doc <name>` renders `///`
 documentation comments as formatted Markdown with highlighted code blocks and
-clickable type signatures.
+clickable type signatures. The browser REPL also supports `:t`/`:type`,
+`:k`/`:kind`, `:i`/`:info`, `:browse`/`:b`, `:ls`, `:search [--all]`,
+`:ir [--opt] [--all]`, `:alloc [--check-leaks]` (VM backend), `:time [--runs N]`,
+`:fix`/`:fix!`, `:handle`, `:provide`, and `:backend [vm|js]`.
 
 #### Browser images, reload persistence, and share links
 

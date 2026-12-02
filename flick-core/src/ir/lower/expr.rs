@@ -190,6 +190,9 @@ impl Lower<'_> {
             K::PrefixExpr if node.has_token(K::EchoKw) => {
                 return self.echo(node, children.first().copied());
             }
+            K::PrefixExpr if node.has_token(K::NotKw) && children.is_empty() => {
+                return self.bare_not(node, span);
+            }
             K::PrefixExpr if self.negative_int(node, &children) => {
                 ExprKind::Lit(self.signed_literal(children[0], true))
             }

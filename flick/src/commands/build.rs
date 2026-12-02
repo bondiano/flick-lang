@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -9,7 +8,7 @@ use flick_core::build::Extras;
 use flick_core::codegen::Labels;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::project::config::{Build, Kind, MAIN_ENTRY, Profile};
-use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project, TargetOverride};
+use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
 
 use super::check::select;
@@ -25,6 +24,7 @@ use crate::command::{Command, Outcome};
 use crate::package_cache;
 use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
+use crate::timings;
 use crate::vm;
 
 mod cached;
@@ -39,6 +39,7 @@ pub(super) use publication::{paths as publication_paths, publish_artifacts, writ
 #[cfg(test)]
 mod publication_tests;
 pub(crate) mod settings;
+pub(crate) use settings::target_override;
 #[cfg(any(
     test,
     feature = "wasm-backends",
@@ -140,12 +141,14 @@ impl Command for BuildCommand {
         let mut sources = SourceMap::default();
         let host = FsHost::new();
         progress.stage("Resolving project");
-        let selected = select(
-            &host,
-            &mut sources,
-            self.project.as_deref(),
-            &self.options.paths,
-        );
+        let selected = timings::timed("project resolved", || {
+            select(
+                &host,
+                &mut sources,
+                self.project.as_deref(),
+                &self.options.paths,
+            )
+        });
         let (project, roots) = match selected {
             Ok(selected) => selected,
             Err(diagnostic) => {
@@ -248,7 +251,7 @@ impl Command for BuildCommand {
         let initial_key = project
             .as_ref()
             .zip(cached_plan.as_ref())
-            .map(|(p, output)| self.key(p, &roots, output));
+            .map(|(p, output)| timings::timed("build cache key", || self.key(p, &roots, output)));
         // a cached build has no IR to write
         let cached = project
             .as_ref()
@@ -495,38 +498,6 @@ pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool
     match profile {
         Some(p) => p == ProfileArgument::Release,
         None => config.is_some_and(|b| b.profile == Profile::Release),
-    }
-}
-
-/// Builds a core `TargetOverride` from the selected backend and resolved options.
-pub(crate) fn target_override(
-    backend: &Selected,
-    choice: &TargetChoice,
-    target_overridden: bool,
-    resolved: &ResolvedOptions,
-    rt: bool,
-    for_tests: bool,
-    test_paths: Vec<PathBuf>,
-) -> TargetOverride {
-    TargetOverride {
-        target: Some(choice.short().to_owned()),
-        target_overridden,
-        backend: if matches!(backend, Selected::Vm) {
-            None
-        } else {
-            backend.descriptor().map(|d| options::descriptor_tags(&d))
-        },
-        options: resolved.values.clone(),
-        rt: Some(rt),
-        ui: resolved.get("ui").map(str::to_owned),
-        effect_adapter: None,
-        for_tests,
-        test_paths,
-        skip_backend_check_target: false,
-        disable_native_overrides: false,
-        repl_private_access: BTreeMap::new(),
-        external_interfaces: BTreeMap::new(),
-        external_privates: BTreeMap::new(),
     }
 }
 

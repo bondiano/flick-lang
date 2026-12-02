@@ -18,7 +18,10 @@ module Bridge exposing (
   take_live_streams,
   eval_phrase,
   inspect_query,
+  ir_query,
   bytecode_query,
+  measure_alloc,
+  measure_time,
   preview_last_fix,
   interrupt_eval,
   switch_engine,
@@ -119,9 +122,24 @@ foreign inspect_query from "./bridge.ts" "inspectQuery"
   arity 2
   catch JsError.from_js
 
+ir_query : String -> Bool -> Bool ->{Async; JsError} CellOutput
+foreign ir_query from "./bridge.ts" "irQuery"
+  arity 3
+  catch JsError.from_js
+
 bytecode_query : String -> Bool -> String ->{Async; JsError} CellOutput
 foreign bytecode_query from "./bridge.ts" "bytecodeQuery"
   arity 3
+  catch JsError.from_js
+
+measure_alloc : String -> Bool ->{Async; JsError} CellOutput
+foreign measure_alloc from "./bridge.ts" "measureAlloc"
+  arity 2
+  catch JsError.from_js
+
+measure_time : String -> Int ->{Async; JsError} CellOutput
+foreign measure_time from "./bridge.ts" "measureTime"
+  arity 2
   catch JsError.from_js
 
 preview_last_fix : Unit ->{Async; JsError} CellOutput

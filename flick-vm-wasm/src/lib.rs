@@ -15,6 +15,8 @@ mod repl;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repl_image_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repl_measure_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repl_tests;
 mod wire;
 

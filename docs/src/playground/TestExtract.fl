@@ -1,0 +1,325 @@
+module TestExtract exposing (
+  TestPreview,
+  TestOutcome,
+  empty_preview,
+  inspect,
+  snippet,
+  outcomes,
+  find_outcome,
+)
+
+import State exposing (Line)
+
+type alias TestPreview = {
+  start_line : Int
+  end_line : Int
+  snippet : String
+  tags : List String
+  hooks : List String
+}
+
+type alias TestOutcome = {
+  name : String
+  status : String
+  detail : String
+}
+
+empty_preview : TestPreview
+let empty_preview = { start_line = 0; end_line = 0; snippet = ""; tags = []; hooks = [] }
+
+/// Advance past the closing quote of a string literal starting at `i` (after opening `"`).
+skip_string : String -> Int -> Int -> Bool -> Int
+let rec skip_string line i n esc =
+  if i >= n then
+    n
+  else
+    let ch = String.slice i (i + 1) line
+    if esc then
+      skip_string line (i + 1) n false
+    else if ch == "\\" then
+      skip_string line (i + 1) n true
+    else if ch == "\"" then
+      i + 1
+    else
+      skip_string line (i + 1) n false
+
+/// Count net `{` minus `}` on a source line, ignoring string literals and `//` comments.
+line_brace_delta : String -> (Int, Bool)
+let line_brace_delta line =
+  let n = String.length line
+  scan : Int -> Int -> Bool -> (Int, Bool)
+  let rec scan i delta saw_open =
+    if i >= n then
+      (delta, saw_open)
+    else
+      let ch = String.slice i (i + 1) line
+      if ch == "/" && i + 1 < n && String.slice (i + 1) (i + 2) line == "/" then
+        (delta, saw_open)
+      else if ch == "\"" then
+        scan (skip_string line (i + 1) n false) delta saw_open
+      else if ch == "{" then
+        scan (i + 1) (delta + 1) true
+      else if ch == "}" then
+        scan (i + 1) (delta - 1) saw_open
+      else
+        scan (i + 1) delta saw_open
+  scan 0 0 false
+
+/// Extract the first quoted string literal `"..."` on a line, or `""`.
+first_quoted : String -> String
+let first_quoted line =
+  match String.index_of "\"" line with
+  | None -> ""
+  | Some start ->
+    let n = String.length line
+    walk : Int -> Bool -> String
+    let rec walk i esc =
+      if i >= n then
+        ""
+      else
+        let ch = String.slice i (i + 1) line
+        if esc then
+          walk (i + 1) false
+        else if ch == "\\" then
+          walk (i + 1) true
+        else if ch == "\"" then
+          String.slice (start + 1) i line
+        else
+          walk (i + 1) false
+    walk (start + 1) false
+
+leading_spaces : String -> Int
+let leading_spaces line = String.length line - String.length (String.trim_start line)
+
+dedent_line : Int -> String -> String
+let dedent_line margin line =
+  if margin <= 0 || String.trim line == "" then
+    line
+  else
+    let spaces = leading_spaces line
+    let cut = if spaces < margin then spaces else margin
+    String.slice cut (String.length line) line
+
+is_suite_header : String -> Bool
+let is_suite_header trimmed =
+  String.starts_with "suite \"" trimmed || String.starts_with "suite parallel \"" trimmed
+
+is_test_header : String -> Bool
+let is_test_header trimmed =
+  String.starts_with "test \"" trimmed || String.starts_with "test." trimmed
+
+starts_hook : String -> String -> Bool
+let starts_hook name trimmed =
+  String.starts_with (name ++ " ") trimmed || String.starts_with (name ++ "{") trimmed
+
+fixture_label : String -> String
+let fixture_label trimmed =
+  let rest = String.trim (String.slice 8 (String.length trimmed) trimmed)
+  let body =
+    if String.starts_with "shared " rest then
+      String.trim (String.slice 7 (String.length rest) rest)
+    else
+      rest
+  match String.index_of " " body with
+  | Some idx -> "fixture " ++ String.slice 0 idx body
+  | None ->
+    match String.index_of "=" body with
+    | Some idx -> "fixture " ++ String.trim (String.slice 0 idx body)
+    | None -> "fixture"
+
+hook_label : String -> String
+let hook_label trimmed =
+  if starts_hook "before_all" trimmed then
+    "before_all"
+  else if starts_hook "before_each" trimmed then
+    "before_each"
+  else if starts_hook "after_each" trimmed then
+    "after_each"
+  else if starts_hook "after_all" trimmed then
+    "after_all"
+  else if String.starts_with "fixture " trimmed then
+    fixture_label trimmed
+  else
+    ""
+
+extract_tags : String -> List String
+let extract_tags trimmed =
+  let base =
+    if String.starts_with "test.only " trimmed then
+      ["only"]
+    else if String.starts_with "test.skip " trimmed then
+      ["skip"]
+    else if String.starts_with "test.each " trimmed then
+      ["each"]
+    else
+      []
+  if String.contains " timeout " trimmed then base ++ ["timeout"] else base
+
+matches_case : String -> String -> String -> Bool
+let matches_case trimmed case_name pattern =
+  if pattern == "" then
+    false
+  else if pattern == case_name then
+    true
+  else if String.starts_with "test.each " trimmed then
+    match String.index_of "{" pattern with
+    | Some idx ->
+      let prefix = String.slice 0 idx pattern
+      prefix == "" || String.starts_with prefix case_name
+    | None -> false
+  else
+    false
+
+type alias SuiteFrame = { name : String; depth : Int; hooks : List String }
+
+pop_closed : Int -> List SuiteFrame -> List SuiteFrame
+let rec pop_closed depth stack =
+  match stack with
+  | [] -> []
+  | [top, ...rest] -> if depth < top.depth then pop_closed depth rest else stack
+
+add_hook : String -> List SuiteFrame -> List SuiteFrame
+let add_hook label stack =
+  if label == "" then
+    stack
+  else
+    match stack with
+    | [] -> []
+    | [top, ...rest] ->
+      let hooks = if List.contains label top.hooks then top.hooks else top.hooks ++ [label]
+      [{ ...top; hooks = hooks }] ++ rest
+
+stack_names : List SuiteFrame -> List String
+let stack_names stack = List.reverse (List.map .name stack)
+
+stack_hooks : List SuiteFrame -> List String
+let stack_hooks stack = List.flat_map .hooks (List.reverse stack)
+
+take_block : Int -> Int -> Bool -> List String -> List String -> (List String, Int)
+let rec take_block target_depth depth opened rest acc =
+  match rest with
+  | [] -> (acc, 0)
+  | [line, ...tail] ->
+    let (delta, saw_open) = line_brace_delta line
+    let next_depth = depth + delta
+    let next_opened = opened || saw_open
+    let next_acc = acc ++ [line]
+    if next_opened && next_depth <= target_depth then
+      (next_acc, List.length next_acc)
+    else
+      take_block target_depth next_depth next_opened tail next_acc
+
+drop_last : List a -> List a
+let rec drop_last xs =
+  match xs with
+  | [] -> []
+  | [_] -> []
+  | [x, ...rest] -> [x] ++ drop_last rest
+
+split_full_name : String -> (List String, String)
+let split_full_name full_name =
+  let parts = String.split " > " full_name
+  match parts with
+  | [] -> ([], full_name)
+  | [only] -> ([], only)
+  | [_, ...rest] ->
+    let case_name = Option.with_default full_name (List.last rest)
+    (drop_last rest, case_name)
+
+/// Extract read-only source preview, line range, modifier tags, and enclosing suite hooks.
+inspect : String -> String -> TestPreview
+let inspect source full_name =
+  let (wanted_suites, case_name) = split_full_name full_name
+  let lines = String.split "\n" source
+  walk : Int -> Int -> List SuiteFrame -> List String -> TestPreview
+  let rec walk line_no depth stack rest =
+    match rest with
+    | [] -> empty_preview
+    | [line, ...tail] ->
+      let trimmed = String.trim line
+      let (delta, saw_open) = line_brace_delta line
+      let next_depth = depth + delta
+      if is_test_header trimmed && stack_names stack == wanted_suites then
+        let pattern = first_quoted trimmed
+        if matches_case trimmed case_name pattern then
+          let (captured, count) = take_block depth depth false ([line] ++ tail) []
+          let margin = leading_spaces line
+          let dedented = List.map (dedent_line margin) captured
+          {
+            start_line = line_no
+            end_line = line_no + count - 1
+            snippet = String.join "\n" dedented
+            tags = extract_tags trimmed
+            hooks = stack_hooks stack
+          }
+        else
+          walk (line_no + 1) next_depth (pop_closed next_depth stack) tail
+      else if is_suite_header trimmed && saw_open then
+        let name = first_quoted trimmed
+        let next_stack =
+          if name != "" && next_depth > depth then
+            [{ name = name; depth = depth + 1; hooks = [] }] ++ stack
+          else
+            pop_closed next_depth stack
+        walk (line_no + 1) next_depth next_stack tail
+      else
+        let h = hook_label trimmed
+        let updated = if h != "" then add_hook h stack else stack
+        walk (line_no + 1) next_depth (pop_closed next_depth updated) tail
+  walk 1 0 [] lines
+
+snippet : String -> String -> String
+let snippet source full_name = (inspect source full_name).snippet
+
+strip_duration : String -> String
+let strip_duration raw =
+  match String.last_index_of "  (" raw with
+  | Some idx -> String.trim (String.slice 0 idx raw)
+  | None -> String.trim raw
+
+strip_counter_and_duration : String -> String
+let strip_counter_and_duration rest =
+  let after_counter =
+    if String.starts_with "[" rest then
+      match String.index_of "] " rest with
+      | Some idx -> String.slice (idx + 2) (String.length rest) rest
+      | None -> rest
+    else
+      rest
+  strip_duration after_counter
+
+append_detail : String -> List TestOutcome -> List TestOutcome
+let append_detail detail items =
+  match List.reverse items with
+  | [] -> []
+  | [last, ...rev_rest] ->
+    let merged = if last.detail == "" then detail else last.detail ++ "\n" ++ detail
+    List.reverse ([{ ...last; detail = merged }] ++ rev_rest)
+
+/// Parse the latest `Tests` run stdout into per-test outcomes (passed / failed / skipped).
+outcomes : List Line -> List TestOutcome
+let outcomes lines =
+  let raw = String.join "" (List.map .text (List.filter (_.stream == "stdout") lines))
+  let all_lines = String.split "\n" raw
+  walk : List String -> Bool -> List TestOutcome -> List TestOutcome
+  let rec walk rest in_failure acc =
+    match rest with
+    | [] -> acc
+    | [line, ...tail] ->
+      if String.starts_with "  ✓ " line then
+        let name = strip_counter_and_duration (String.slice 4 (String.length line) line)
+        walk tail false (acc ++ [{ name = name; status = "passed"; detail = "" }])
+      else if String.starts_with "  ✗ " line then
+        let name = strip_counter_and_duration (String.slice 4 (String.length line) line)
+        walk tail true (acc ++ [{ name = name; status = "failed"; detail = "" }])
+      else if String.starts_with "  - " line then
+        let name = strip_duration (String.slice 4 (String.length line) line)
+        walk tail false (acc ++ [{ name = name; status = "skipped"; detail = "" }])
+      else if in_failure && String.starts_with "    " line then
+        walk tail true (append_detail (String.slice 4 (String.length line) line) acc)
+      else
+        walk tail false acc
+  walk all_lines false []
+
+find_outcome : String -> List TestOutcome -> Option TestOutcome
+let find_outcome name items = List.find (_.name == name) items
