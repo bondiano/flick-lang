@@ -9,6 +9,8 @@
 //! by [`lower`]; printed for tests by [`print`].
 
 mod exports;
+#[cfg(feature = "native-project")]
+pub mod identity;
 mod lower;
 mod print;
 #[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
