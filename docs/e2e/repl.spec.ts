@@ -176,7 +176,7 @@ test("the WASM VM REPL evaluates List.map after a polymorphic result", async ({ 
     timeout: 20_000,
   });
 
-  await page.keyboard.insertText("List.map (fun x -> x * 10) [1,2,3,4,5,6]");
+  await page.keyboard.insertText("List.map (* 10) [1,2,3,4,5,6]");
   await page.keyboard.press("Enter");
   const result = page.locator(".fr-cell").nth(1);
   await expect(result.locator(".fr-cell-engine")).toHaveText("vm");
@@ -423,7 +423,7 @@ test(":image save and :image load survive a page reload, and opening a share lin
   await submitRepl(page, ":image save snap");
   await expect(page.locator(".fr-cell").nth(2)).toContainText('Saved image "snap"', { timeout: 20_000 });
 
-  await submitRepl(page, "Ref.update box (fun n -> n + 100)");
+  await submitRepl(page, "Ref.update box (+ 100)");
   await expect(page.locator(".fr-cell").nth(3)).toContainText("() : Unit", { timeout: 20_000 });
 
   await page.reload();
@@ -529,7 +529,7 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(page.locator("#fr-cm .cm-tooltip-autocomplete")).toContainText("filter", { timeout: 15_000 });
   await page.keyboard.press("Tab");
   await expect(editor).toHaveText("List.filter");
-  await page.keyboard.insertText(" (fun x -> x > 1) [1, 2, 3, 4, 5, 6]");
+  await page.keyboard.insertText(" (> 1) [1, 2, 3, 4, 5, 6]");
   await page.keyboard.press("Enter");
   await expect(page.locator(".fr-cell").nth(2).locator(".fr-fold-btn")).toBeVisible({ timeout: 20_000 });
   await expect(editor).toBeFocused();
