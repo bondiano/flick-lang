@@ -1,6 +1,6 @@
-// Expression holes follow the same region and capture rules as `fun`:
-// an escaping capture holding a scoped resource is rejected like `fun`, and
-// a hole closure cannot capture a `let mut` variable.
+// Expression holes and sections follow the same region and capture rules
+// as `fun`: an escaping capture holding a scoped resource is rejected like
+// `fun`, and their closures cannot capture a `let mut` variable.
 module App.HolesRegions exposing (..)
 
 type alias Path = String
@@ -37,6 +37,25 @@ let mut_capture start =
   let f = add count _
   f 1
 
+escaping_section : Path ->{FileSystem; OpenError} (String ->{FileSystem; ReadError} String)
+let escaping_section path = scope {
+  let file = FileSystem.open_scoped path
+  (FileSystem.read_labeled file _1)
+// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-G002 this uses region `s`
+}
+
+mut_section : Int -> Int
+let mut_section start =
+  let mut count = start
+  count = count + 1
+  let f = (+ count)
+//           ^^^^^ FLICK-G005
+  f 1
+
 //~ FLICK-G002 @21:3-21:33 this uses region `s`
 //~ FLICK-G002 @27:17-27:52 this uses region `s`
 //~ FLICK-G005 @37:15-37:20
+
+// The section this case checks keeps its form, which `short-functions`
+// reports (FLICK-T097).
+//~ FLICK-T097 @43:3-43:36

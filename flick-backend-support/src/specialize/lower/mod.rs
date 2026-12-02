@@ -1,20 +1,20 @@
 //! Expression lowering core (`LowerCtx`, `LowerMode`, control flow, blocks,
 //! lambdas, and `Box`/`Unbox` coercions).
 
+mod boxed_abi;
 mod calls;
 mod data;
 mod pat;
 
 use std::collections::BTreeMap;
+use std::ptr;
 
-use flick_ir::{Arm, Dict, Expr, ExprKind, Param, Pat, Span, Stmt, TypeRef};
+use flick_ir::{Arm, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stmt, TypeRef};
 
 use super::SpecializeError;
 use super::engine::Specializer;
 use super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecParam, SpecStmt};
-use super::type_util::{
-    has_free_type_vars, is_concrete_layout_type, is_local_polymorphic_recursion, subst_type,
-};
+use super::type_util::{has_free_type_vars, is_local_polymorphic_recursion, subst_type};
 use super::types::ValueRep;
 
 /// Active representation mode while lowering an expression body.
@@ -37,6 +37,7 @@ pub(crate) struct LowerCtx<'a, 'p> {
     pub local_reps: BTreeMap<String, ValueRep>,
     /// Local functions (`Stmt::Fun`) forced into boxed fallback.
     pub boxed_local_funs: BTreeMap<String, bool>,
+    subst_cache: BTreeMap<usize, (TypeRef, TypeRef)>,
 }
 
 impl<'a, 'p> LowerCtx<'a, 'p> {
@@ -53,11 +54,25 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             dict_env,
             local_reps: BTreeMap::new(),
             boxed_local_funs: BTreeMap::new(),
+            subst_cache: BTreeMap::new(),
         }
     }
 
+    pub(crate) fn subst_ty(&mut self, ty: &TypeRef) -> TypeRef {
+        if self.type_subst.is_empty() {
+            return ty.clone();
+        }
+        let key = ptr::from_ref::<IrType>(&**ty) as usize;
+        if let Some((_, cached)) = self.subst_cache.get(&key) {
+            return cached.clone();
+        }
+        let out = subst_type(ty, &self.type_subst, &mut self.spec.interner);
+        self.subst_cache.insert(key, (ty.clone(), out.clone()));
+        out
+    }
+
     pub(crate) fn subst_opt(&mut self, ty: Option<&TypeRef>) -> Option<TypeRef> {
-        ty.map(|t| subst_type(t, &self.type_subst, &mut self.spec.interner))
+        ty.map(|t| self.subst_ty(t))
     }
 
     pub(crate) fn rep_for_ty(&mut self, ty: Option<&TypeRef>) -> ValueRep {
@@ -65,8 +80,8 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             return ValueRep::Boxed;
         }
         match ty {
-            Some(t) if is_concrete_layout_type(t, &self.spec.index) => {
-                let _ = self.spec.ensure_layout(t);
+            Some(t) if self.spec.is_concrete(t) => {
+                self.spec.touch_layout(t);
                 ValueRep::Unboxed(t.clone())
             }
             _ => ValueRep::Boxed,
@@ -91,6 +106,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
 
         if matches!(expr.kind, ExprKind::App { .. }) {
             return self.lower_app(expr, ty.as_ref());
+        }
+        if matches!(expr.kind, ExprKind::Binary(..)) {
+            return self.lower_binary_chain(expr);
         }
         if let ExprKind::Dicts(inner, dicts) = &expr.kind {
             return self.lower_dicts_expr(inner, dicts, span, ty);
@@ -221,7 +239,6 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
                 Ok(coerce(union, &rep, span))
             }
             ExprKind::Field(rec, label) => self.lower_field(rec, label, span, ty),
-            ExprKind::Binary(op, lhs, rhs) => self.lower_binary(*op, lhs, rhs, span, ty),
             ExprKind::Handle(h) => self.lower_handle(h, span, ty),
             _ => self.lower_misc(expr, span, ty),
         }

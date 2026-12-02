@@ -1,0 +1,247 @@
+// Whole-program polymorphic specialization and #743 fallback forms across JS,
+// Go (debug and release), and VM: specialized List.sort stability, concrete
+// Option/Record/Tuple/ADT specialization, contextual class instances, local
+// dictionary precedence, and all non-finite fallback boundaries.
+module Language.WholeProgramSpecialize exposing (tests)
+
+import EqHash
+import HashSet
+import Test
+
+// 1. Recursive generic search tree specialized across multiple concrete types.
+type SearchTree a = EmptyTree | TreeNode (SearchTree a) a (SearchTree a)
+  deriving Eq, Show
+
+tree_insert : Ord a => a -> SearchTree a -> SearchTree a
+let rec tree_insert x tree =
+  match tree with
+  | EmptyTree -> TreeNode EmptyTree x EmptyTree
+  | TreeNode left val right ->
+    match compare x val with
+    | LT -> TreeNode (tree_insert x left) val right
+    | EQ -> tree
+    | GT -> TreeNode left val (tree_insert x right)
+
+tree_member : Ord a => a -> SearchTree a -> Bool
+let rec tree_member target tree =
+  match tree with
+  | EmptyTree -> false
+  | TreeNode left val right ->
+    match compare target val with
+    | LT -> tree_member target left
+    | EQ -> true
+    | GT -> tree_member target right
+
+type Entry = Entry Int String
+  deriving Eq, Ord, Show
+
+// 2. Fallback #1: Polymorphic recursion under a full `forall` signature.
+type Nested a = Flat a | Nest (Nested (List a))
+
+nested_depth : forall a. Nested a -> Int
+let rec nested_depth value =
+  match value with
+  | Flat _ -> 0
+  | Nest inner -> 1 + nested_depth inner
+
+// 3. Fallback #2: Higher-rank callbacks (unconstrained and constrained).
+apply_both : (forall a. a -> a) -> (Int, String) -> (Int, String)
+let apply_both f (n, s) = (f n, f s)
+
+format_both : (forall a. Show a => a -> String) -> Int -> Option Bool -> String
+let format_both render n flag = render n ++ ":" ++ render flag
+
+// 4. Fallback #3: Packed first-class modules and existential types.
+type module Boxed =
+  type T
+  seed : T
+  step : T -> T
+  describe : T -> String
+
+module IntBoxed exposing (T, seed, step, describe) =
+  type alias T = Int
+
+  seed : T
+  let seed = 20
+
+  step : T -> T
+  let step = (+ 22)
+
+  describe : T -> String
+  let describe n = "int=" ++ show n
+
+module PairBoxed exposing (T, seed, step, describe) =
+  type alias T = (String, Bool)
+
+  seed : T
+  let seed = ("ok", false)
+
+  step : T -> T
+  let step (s, b) = (s ++ "!", not b)
+
+  describe : T -> String
+  let describe (s, b) = s ++ ":" ++ show b
+
+run_boxed : Module Boxed -> String
+let run_boxed m =
+  unpack m as B in B.describe (B.step B.seed)
+
+// 5. Fallback #4: GADT constructors holding dictionaries and existentials.
+type AnyShown =
+  | Show b => AnyShown b : AnyShown
+
+type ShowWitness a =
+  | Show a => ShowWitness : ShowWitness a
+
+render_any : AnyShown -> String
+let render_any item =
+  match item with
+  | AnyShown x -> show x
+
+render_with_witness : ShowWitness a -> a -> String
+let render_with_witness w value =
+  match w with
+  | ShowWitness -> show value
+
+// 6. Open-row record functions specialized at closed rows and via higher-rank fallback.
+read_x : { x : Int | r } -> Int
+let read_x row = row.x
+
+add_to_x : Int -> { x : Int | r } -> { x : Int | r }
+let add_to_x = ({ ..._2; x = _2.x + _1 })
+
+sum_open_rows : (forall r. { x : Int | r } -> Int) -> Int
+let sum_open_rows f = f { x = 15; tag = "a" } + f { flag = true; x = 27; z = 0 }
+
+// 7. Dictionary precedence: two local packed dictionaries at `Int` vs global `Show Int`,
+// plus custom class dictionary forwarding at concrete `Int`.
+type module CustomShow =
+  type Item = Int
+  class Show = Prelude.Show
+  dict : Show.Dict Item
+  instance Show Item from dict
+
+module HashShow exposing (Item, Show(..), dict) =
+  import Prelude exposing (Show(..))
+
+  type alias Item = Int
+
+  dict : Show.Dict Item
+  let dict = Show.dictionary { show = fun n -> "#" ++ show n }
+
+module StarShow exposing (Item, Show(..), dict) =
+  import Prelude exposing (Show(..))
+
+  type alias Item = Int
+
+  dict : Show.Dict Item
+  let dict = Show.dictionary { show = fun n -> "*" ++ show n }
+
+packed_hash : Module CustomShow
+let packed_hash = pack HashShow as CustomShow
+
+packed_star : Module CustomShow
+let packed_star = pack StarShow as CustomShow
+
+bracket_show : Show a => a -> String
+let bracket_show x = "<" ++ show x ++ ">"
+
+run_dict_precedence : Unit -> (String, String, String)
+let run_dict_precedence () =
+  let hashed =
+    unpack packed_hash as H in show 5 ++ " " ++ bracket_show 6 ++ " " ++ show (Some 5)
+  let starred =
+    unpack packed_star as S in show 5 ++ " " ++ bracket_show 6 ++ " " ++ show (Some 5)
+  let canonical = show 5 ++ " " ++ bracket_show 6 ++ " " ++ show (Some 5)
+  (hashed, starred, canonical)
+
+set_size_with : (Int -> Int -> Bool) -> (Int -> Int) -> List Int -> Int
+let set_size_with eq_fn hash_fn xs =
+  EqHash.with eq_fn hash_fn (fun w ->
+    let s = List.fold_left (HashSet.insert _2 _1) (HashSet.with w) xs
+    HashSet.size s
+  )
+
+tests : List Test.Test
+let tests = [
+  Test.test
+    "specialized List.sort stability, concrete Option/Tree/Entry, and contextual Show"
+    (fun () ->
+      let sorted_ints = List.sort [9, -3, 4, 0, -3, 7, 4, 1]
+      let sorted_big = List.sort [30n, -5n, 12n, -5n, 0n]
+      let def_big = Option.with_default 99n (Some 42n)
+      let tagged = [
+        { key = 2; label = "first-2" },
+        { key = 1; label = "first-1" },
+        { key = 2; label = "second-2" },
+        { key = 1; label = "second-1" },
+      ]
+      let sorted_tagged = List.sort_by (fun a b -> compare a.key b.key) tagged
+      let int_tree = List.fold_left (tree_insert _2 _1) EmptyTree [5, 2, 8, 1, 3]
+      let entry_tree =
+        List.fold_left (tree_insert _2 _1) EmptyTree [
+          Entry 2 "b",
+          Entry 1 "a",
+          Entry 2 "a",
+        ]
+      let def_some = Option.with_default 99 (Some 42)
+      let def_none = Option.with_default 99 None
+      Test.all [
+        Test.equal [-3, -3, 0, 1, 4, 4, 7, 9] sorted_ints,
+        Test.equal [-5n, -5n, 0n, 12n, 30n] sorted_big,
+        Test.equal (42n, "Some 42n") (def_big, show (Some 42n)),
+        Test.equal ["first-1", "second-1", "first-2", "second-2"] (List.map .label sorted_tagged),
+        Test.equal (true, false, true) (
+          tree_member 3 int_tree,
+          tree_member 6 int_tree,
+          tree_member (Entry 2 "a") entry_tree,
+        ),
+        Test.equal (42, 99) (def_some, def_none),
+        Test.equal ("Some 7", "None") (show (Some 7), show (None : Option Int)),
+      ]
+    ),
+  Test.test
+    "fallback forms: polymorphic recursion, higher-rank, packed modules, GADTs, open rows, and polymorphic foreigns"
+    (fun () ->
+      let d = nested_depth (Nest (Nest (Nest (Flat [[[10], [20]]]))))
+      let (n, s) = apply_both (fun x -> x) (17, "kept")
+      let hr_shown = format_both (show _) 12 (Some true)
+      let boxed_out =
+        run_boxed (pack IntBoxed as Boxed) ++ " | " ++ run_boxed (pack PairBoxed as Boxed)
+      let gadt_out =
+        String.join "," [
+          render_any (AnyShown 11),
+          render_any (AnyShown "hi"),
+          render_any (AnyShown (Some 3)),
+          render_with_witness ShowWitness 88,
+        ]
+      let closed1 = add_to_x 5 { x = 10; label = "left" }
+      let closed2 = add_to_x 7 { active = true; x = 20 }
+      let open_sum = read_x closed1 + read_x closed2 + sum_open_rows read_x
+      let foreign_opts = List.reverse [Some 1, None, Some 3]
+      Test.all [
+        Test.equal 3 d,
+        Test.equal (17, "kept") (n, s),
+        Test.equal "12:Some true" hr_shown,
+        Test.equal "int=42 | ok!:true" boxed_out,
+        Test.equal "11,\"hi\",Some 3,88" gadt_out,
+        Test.equal (15 + 27 + 42) open_sum,
+        Test.equal [Some 3, None, Some 1] foreign_opts,
+      ]
+    ),
+  Test.test
+    "dictionary precedence: distinct local dictionaries at Int and unpack override"
+    (fun () ->
+      let (hashed, starred, canonical) = run_dict_precedence ()
+      let exact_sz = set_size_with (==) (fun a -> a) [1, 11, 21, 2]
+      let mod10_sz = set_size_with (fun a b -> a % 10 == b % 10) (% 10) [1, 11, 21, 2]
+      let canon_sz =
+        HashSet.size (List.fold_left (HashSet.insert _2 _1) HashSet.empty [1, 11, 21, 2])
+      Test.all [
+        Test.equal "#5 <#6> Some #5" hashed,
+        Test.equal "*5 <*6> Some *5" starred,
+        Test.equal "5 <6> Some 5" canonical,
+        Test.equal (4, 2, 4) (exact_sz, mod10_sz, canon_sz),
+      ]
+    ),
+]

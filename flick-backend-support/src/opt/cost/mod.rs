@@ -142,6 +142,14 @@ pub trait InlineCost {
         InlineBudget::default()
     }
 
+    /// Fast pre-check before constructing and simplifying a trial body: returns
+    /// `false` when `call` cannot possibly yield positive [`Self::boundary_savings`]
+    /// in `scope`.
+    fn may_save_boundary(&self, call: &Expr, scope: &CostScope<'_>) -> bool {
+        let _ = (call, scope);
+        true
+    }
+
     /// Positive boundary cost saved (`before - after`) when replacing `call`
     /// with `inlined` in `scope`, or `0` when inlining is not cheaper.
     fn boundary_savings(&self, call: &Expr, inlined: &Expr, scope: &CostScope<'_>) -> u32 {

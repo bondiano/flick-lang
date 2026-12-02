@@ -13,13 +13,13 @@ use std::iter;
 
 use super::super::super::Checker;
 use super::super::super::holes::{app_hole, has_hole};
+use super::super::super::kinds::Kind;
 use super::super::super::pipes::composition;
 use super::super::super::sugar_lints::unparen;
-use super::super::super::kinds::Kind;
 use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
-use crate::iface::{Entity, Namespace};
 use super::{Family, Function};
+use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -138,7 +138,8 @@ impl Checker<'_> {
                 };
                 scheme.is_some_and(|t| plain(&t))
                     && (applied.is_empty()
-                        || (*module == self.env.module && self.written_params(name) > applied.len()))
+                        || (*module == self.env.module
+                            && self.written_params(name) > applied.len()))
             }
             _ => false,
         }
@@ -214,7 +215,9 @@ fn plain(t: &Type) -> bool {
         }
     }
     match t {
-        Type::Forall { vars, body, .. } => vars.iter().all(|v| v.kind != Kind::Region) && inner(body),
+        Type::Forall { vars, body, .. } => {
+            vars.iter().all(|v| v.kind != Kind::Region) && inner(body)
+        }
         _ => inner(t),
     }
 }

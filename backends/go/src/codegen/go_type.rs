@@ -100,16 +100,16 @@ pub(super) fn unfold_head<'t>(
 
 /// Metadata for a module's `TypeDecl` needed for layout and tag computation.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct TypeDeclInfo<'a> {
+pub(crate) struct TypeDeclInfo<'a> {
     pub(super) decl: &'a TypeDecl,
     pub(super) own: bool,
     pub(super) package: Option<&'a str>,
 }
 
 /// Type declarations indexed by `(module, type_name)`.
-pub(super) type TypeDecls<'a> = HashMap<(String, String), TypeDeclInfo<'a>>;
+pub(crate) type TypeDecls<'a> = HashMap<(String, String), TypeDeclInfo<'a>>;
 
-pub(super) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> TypeDecls<'a> {
+pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> TypeDecls<'a> {
     let mut out = HashMap::new();
     for (is_own, slice) in [(true, own), (false, builtins)] {
         for m in slice {

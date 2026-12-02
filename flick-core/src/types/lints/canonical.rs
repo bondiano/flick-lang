@@ -103,7 +103,8 @@ impl Checker<'_> {
     fn shorten_expression(&mut self, whole: &Node, expr: &Node) {
         match expr.kind {
             K::FunExpr => self.shorten(whole, self.lambda_function(expr), None),
-            K::AppExpr if has_hole(expr) => {
+            // where a `FuncRef` is expected, the hole may be needed as written
+            K::AppExpr if has_hole(expr) && !self.is_func_ref_lambda(expr) => {
                 self.shorten(whole, forwarding::hole_function(expr), None);
             }
             K::BinExpr if composes(expr) => {
@@ -361,6 +362,19 @@ impl Checker<'_> {
                     ));
                 }
             }
+        }
+        // `not x` → `not`, the function `Bool -> Bool` a bare `not` is
+        if body.kind == K::PrefixExpr
+            && body
+                .child_tokens()
+                .next()
+                .is_some_and(|t| t.kind == K::NotKw)
+            && let [operand] = body.nodes().collect::<Vec<_>>()[..]
+            && f.uses.len() == 1
+            && once
+            && is_use(operand, 0)
+        {
+            out.push(("not".to_owned(), Family::Operator));
         }
         out.extend(self.forwarding_forms(f));
         let placeable = |anonymous: bool| {

@@ -4,74 +4,17 @@
 
 use std::{iter, mem};
 
-use flick_pretty::Document;
-
 use super::adt::AdtShape;
 use super::closures::{Call, at_once, callee, curried, quiet, returning};
 use super::derive_ops::TypedMethod;
-use super::expr::enum_literal;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, closure};
 use super::opt_builtin::OptBuiltin;
 use super::shape::Types;
-use super::{Gen, Shape, names, own};
-use flick_ir::{Constructor, Expr, ExprKind, IrType, Rep, Stage, operation_arity};
+use super::{Gen, Shape, names};
+use flick_ir::{Expr, ExprKind, IrType, Stage, operation_arity};
 
 impl<'a> Gen<'a> {
-    /// Builds a value of the constructor `c` from its fields, holding the
-    /// dictionaries `held` after them.
-    pub(super) fn construct(&mut self, c: &Constructor, held: Vec<Document<'a>>) -> Call<'a> {
-        let a = self.a;
-        let tag = a.alloc_str(&names::string(&self.tag(c)));
-        match &c.rep {
-            Rep::Literal(l) => {
-                let lit = a.alloc_str(&enum_literal(l));
-                Box::new(move |_, _: &[Code<'a>]| a.text(lit).into())
-            }
-            Rep::Tagged if c.arity == 0 && held.is_empty() => {
-                if let Some((ty, own::Held::Zero)) = self.own_type(c) {
-                    let value = a.alloc_str(&format!("flickrt.Value({ty}{{}})"));
-                    return Box::new(move |_, _: &[Code<'a>]| a.text(value).into());
-                }
-                let value = self.once(&format!("flickrt.Nullary({tag})"));
-                Box::new(move |_, _: &[Code<'a>]| a.text(value).into())
-            }
-            Rep::Tagged => {
-                let own = held
-                    .is_empty()
-                    .then(|| self.own_type(c))
-                    .flatten()
-                    .and_then(|(ty, held)| match held {
-                        own::Held::Zero => None,
-                        own::Held::Fields(slots) => {
-                            Some((a.alloc_str(&own::make(&ty)), Some(slots)))
-                        }
-                        own::Held::Record(_) => Some((a.alloc_str(&own::of(&ty)), None)),
-                    });
-                Box::new(move |_, args: &[Code<'a>]| match &own {
-                    // a Go type of its own, which is its tag; a curried value
-                    // unboxes scalar fields nil-safely so `tagOf` can probe it
-                    Some((make, Some(slots))) if slots.iter().any(Option::is_some) => {
-                        let args = args.iter().enumerate().map(|(i, arg)| match slots[i] {
-                            Some(native) => native.field_unbox(a, arg.doc),
-                            None => arg.doc,
-                        });
-                        call(a, *make, args).into()
-                    }
-                    Some((make, _)) => {
-                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
-                        call(a, *make, args).into()
-                    }
-                    None => {
-                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
-                        call(a, "flickrt.NewData", iter::once(a.text(tag)).chain(args)).into()
-                    }
-                })
-            }
-            Rep::Unboxed | Rep::Typeof(_) => Box::new(|_, args: &[Code<'a>]| args[0]),
-        }
-    }
-
     /// A top-level value of `module` with `dicts` given: a function of
     /// parameters becomes a curried value.
     pub(super) fn global_value(
@@ -389,6 +332,12 @@ impl<'a> Gen<'a> {
             head = func;
         }
         let (head, args) = head.spine();
+        if self.specialized
+            && let Some(spec) =
+                self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())
+        {
+            return spec;
+        }
         let total_args = args.len() + usize::from(first.is_some());
         let first_arg = args.first().map(|(a, _)| *a);
         let first_ty = if args.is_empty() {

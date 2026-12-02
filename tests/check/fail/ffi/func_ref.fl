@@ -16,6 +16,14 @@ captured : Int -> Int
 let captured by = apply (fun n -> n + by) 1
 //                                    ^^ FLICK-F015 the lambda captures `by`
 
+captured_section : Int -> Int
+let captured_section by = apply (+ by) 1
+//                                 ^^ FLICK-F015 the section captures `by`
+
+captured_hole : Int -> Int
+let captured_hole by = apply (add by _) 1
+//                                ^^ FLICK-F015 the application hole captures `by`
+
 partial : Int
 let partial = apply (add 1) 2
 //                   ^^^^^ FLICK-F015 as a partial application does
@@ -41,6 +49,10 @@ dictionary : Show a => a -> String
 let dictionary value = show_any (fun x -> show x) value
 //                                        ^^^^ FLICK-F015 the dictionary of `Show a`
 
+section_dictionary : Show a => a -> String
+let section_dictionary value = show_any (show _1 ++ "!") value
+//                                       ^^^^ FLICK-F015 the section uses the dictionary of `Show a`
+
 not_a_function : FuncRef Int
 let not_a_function = 1
 //                   ^ FLICK-F015 not to `Int`
@@ -51,4 +63,4 @@ let constrained_lambda = fun x -> show x
 
 // The functions these cases check keep their long form, which
 // `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @49:26-49:41
+//~ FLICK-T097 @61:26-61:41

@@ -138,4 +138,4 @@ let get_and_decrement ref = get_and_update ref (fun n -> n - 1)
 
 /// Negates the flag.
 toggle : Ref Bool ->{} Unit
-let toggle ref = update ref (fun b -> not b)
+let toggle ref = update ref not
