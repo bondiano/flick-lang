@@ -3,12 +3,14 @@
 //! The caller supplies locked origins for every referenced module. These keys
 //! describe executable code; checker interfaces and runtime state carry their
 //! own dependencies. Unsupported forms cannot be admitted to the store.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ciborium::Value;
 use flick_ir::{Item, ItemKind};
 
 mod body;
+mod closed;
+pub use closed::{CodeHash, CodeRef, ValueId, closed_code};
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +30,7 @@ impl BodyHash {
 pub struct CanonicalBody {
     bytes: Vec<u8>,
     hash: BodyHash,
+    references: BTreeSet<ValueId>,
 }
 
 impl CanonicalBody {
@@ -83,5 +86,9 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
         ]),
     )?;
     let hash = BodyHash(*blake3::hash(&bytes).as_bytes());
-    Some(CanonicalBody { bytes, hash })
+    Some(CanonicalBody {
+        bytes,
+        hash,
+        references: encoder.references,
+    })
 }
