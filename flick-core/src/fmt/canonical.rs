@@ -24,19 +24,46 @@ pub fn shortenings<'d>(diagnostics: &'d [Diagnostic], file: FileId, text: &str) 
         .collect()
 }
 
+/// The edits of every safe fix of `diagnostics` in `file`, whose source is
+/// `text`, a fix checked against another text aside: what `flick check
+/// --fix` makes.
+#[must_use]
+pub fn safe_fixes<'d>(diagnostics: &'d [Diagnostic], file: FileId, text: &str) -> Vec<&'d [Edit]> {
+    (diagnostics.iter())
+        .flat_map(|d| &d.fixes)
+        .filter(|fix| fix.safe && fix.edits.first().is_some_and(|e| e.span.file == file))
+        .filter(|fix| fix.current(text))
+        .map(|fix| fix.edits.as_slice())
+        .collect()
+}
+
+/// A text's diagnostics and the file it was read as.
+type Analysis = Option<(Vec<Diagnostic>, FileId)>;
+
 /// `text` in its canonical function forms: `analyze` gives the diagnostics
 /// of a text and the file it read it as. `Err` holds the text the passes
 /// reached when they were not enough.
-pub fn canonical(
+pub fn canonical(text: &str, analyze: impl FnMut(&str) -> Analysis) -> Result<String, String> {
+    settle(text, analyze, shortenings)
+}
+
+/// `text` with every safe fix made, analysed again until none is left, as
+/// [`canonical`] does with the shorter forms.
+pub fn fixed(text: &str, analyze: impl FnMut(&str) -> Analysis) -> Result<String, String> {
+    settle(text, analyze, safe_fixes)
+}
+
+fn settle(
     text: &str,
-    mut analyze: impl FnMut(&str) -> Option<(Vec<Diagnostic>, FileId)>,
+    mut analyze: impl FnMut(&str) -> Analysis,
+    select: for<'d> fn(&'d [Diagnostic], FileId, &str) -> Vec<&'d [Edit]>,
 ) -> Result<String, String> {
     let mut current = text.to_owned();
     for _ in 0..PASSES {
         let Some((diagnostics, file)) = analyze(&current) else {
             return Ok(current);
         };
-        let fixes = shortenings(&diagnostics, file, &current);
+        let fixes = select(&diagnostics, file, &current);
         if fixes.is_empty() {
             return Ok(current);
         }
