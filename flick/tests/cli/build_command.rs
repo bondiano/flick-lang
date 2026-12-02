@@ -9,6 +9,8 @@ use crate::common;
 mod ir;
 #[path = "build_command/modules.rs"]
 mod modules;
+#[path = "build_command/relink.rs"]
+mod relink;
 #[path = "build_command/schema_aot.rs"]
 mod schema_aot;
 #[path = "build_command/target_preflight.rs"]
