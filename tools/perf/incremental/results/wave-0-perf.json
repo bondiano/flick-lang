@@ -1,0 +1,130 @@
+{
+  "compilerSourceRevision": "eba2564d07f89ad8ecb6a3b9a334b09df067d001",
+  "driverRevision": "cae1b2d89a3ce65ee081907214d9900ffbc6365d",
+  "compilerSha256": "00eaaf5a41c3a43bcb8a0af30c4eaae8dc960e7470e0e37e42bef8458dbedf81",
+  "command": "just perf",
+  "goToolchainForBinaryBudget": "go1.23.0",
+  "environment": {
+    "node": "24.18.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4 Max",
+    "workers": 8,
+    "coldStart": "median of 5 fresh processes, spawn to first successful HTTP response, 10 ms polling",
+    "rss": "sampled RSS (ps): LSP every 250 ms, servers during soak"
+  },
+  "metrics": [
+    {
+      "metric": "check.corpus",
+      "value": 27355,
+      "unit": "ms"
+    },
+    {
+      "metric": "build.mtl.miss",
+      "value": 3408,
+      "unit": "ms"
+    },
+    {
+      "metric": "build.mtl.emit",
+      "value": 642,
+      "unit": "ms"
+    },
+    {
+      "metric": "build.mtl.hit",
+      "value": 144,
+      "unit": "ms"
+    },
+    {
+      "metric": "build.scaling.ratio",
+      "value": 0.1,
+      "unit": "x"
+    },
+    {
+      "metric": "lsp.hover.p95",
+      "value": 0.4,
+      "unit": "ms"
+    },
+    {
+      "metric": "lsp.hover_after_edit.p95",
+      "value": 80.1,
+      "unit": "ms"
+    },
+    {
+      "metric": "lsp.completion_after_dot.p95",
+      "value": 309,
+      "unit": "ms"
+    },
+    {
+      "metric": "lsp.hover_after_interface_edit.p95",
+      "value": 298.3,
+      "unit": "ms"
+    },
+    {
+      "metric": "load.json.go.rps",
+      "value": 48864,
+      "unit": "req/s"
+    },
+    {
+      "metric": "load.json.go.binary",
+      "value": 9301778,
+      "unit": "bytes"
+    },
+    {
+      "metric": "vm.runtime.binary",
+      "value": 17323904,
+      "unit": "bytes"
+    },
+    {
+      "metric": "load.ssr.rps",
+      "value": 7770,
+      "unit": "req/s"
+    },
+    {
+      "metric": "lsp.rss.peak",
+      "value": 226.2,
+      "unit": "MiB"
+    },
+    {
+      "metric": "lsp.soak.rss.growth",
+      "value": 0,
+      "unit": "MiB"
+    },
+    {
+      "metric": "load.json.go.rss.peak",
+      "value": 37.4,
+      "unit": "MiB"
+    },
+    {
+      "metric": "load.ssr.rss.peak",
+      "value": 443,
+      "unit": "MiB"
+    },
+    {
+      "metric": "load.json.go.cold_start",
+      "value": 14,
+      "unit": "ms"
+    },
+    {
+      "metric": "load.ssr.cold_start",
+      "value": 327,
+      "unit": "ms"
+    },
+    {
+      "metric": "console.go",
+      "value": 10.5,
+      "unit": "ms"
+    },
+    {
+      "metric": "console.rt",
+      "value": 112.6,
+      "unit": "ms"
+    }
+  ],
+  "errors": [
+    "check.corpus is 27355 ms, past its budget of 3400 ms with a tolerance of 25%",
+    "build.mtl.miss is 3408 ms, past its budget of 700 ms with a tolerance of 50%",
+    "build.mtl.hit is 144 ms, past its budget of 60 ms with a tolerance of 50%",
+    "lsp.hover_after_edit.p95 is 80.1 ms, past its budget of 55 ms with a tolerance of 25%",
+    "lsp.rss.peak is 226.2 MiB, past its budget of 120 MiB with a tolerance of 25%"
+  ]
+}
