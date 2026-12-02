@@ -61,3 +61,14 @@ let constrained value =
 
 sorted : List Int ->{} List Int
 let sorted xs = sort_by (fun a b -> a - b) xs
+
+// a section or an application hole that captures nothing is closed, as the
+// lambda it stands for
+add : Int -> Int -> Int
+let add = (+)
+
+sections : Int
+let sections = apply (+ 1) (apply (_1 * _1) (apply (add 1 _) 2))
+
+section_ref : FuncRef (Int -> Int)
+let section_ref = (_ * 2 + 1)
