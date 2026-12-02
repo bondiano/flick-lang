@@ -139,15 +139,61 @@ fn the_plugin_template_checks_and_pins_this_compiler() {
     assert!(agents.contains("flick run plugin"), "{agents}");
 }
 
+/// A new project runs the canonical workflow with its own scripts: `lint`
+/// accepts its sources, rejects a function with a shorter form, and `fix`
+/// restores the short form.
+#[test]
+fn the_workflow_scripts_reject_a_long_function_and_fix_restores_it() {
+    for target in ["js", "go"] {
+        let root = project(&format!("workflow_{target}"), &[]);
+        fs::create_dir_all(&root).expect("dir");
+        let made = flick_in(
+            &root,
+            &["new", "demo", "--template", "lib", "--target", target],
+        );
+        assert!(made.status.success(), "{made:?}");
+        let dir = root.join("demo");
+        let config = fs::read_to_string(dir.join("flick.toml")).expect("config");
+        assert!(config.contains("short-functions = \"require\""), "{config}");
+        let lint = |dir: &Path| flick_in(dir, &["run", "lint"]);
+        let clean = lint(&dir);
+        assert!(clean.status.success(), "{target}: {clean:?}");
+        let source = dir.join("src/Lib/Greeting.fl");
+        let long =
+            "\ndoubled : List Int -> List Int\nlet doubled xs = List.map (fun x -> x * 2) xs\n";
+        let mut text = fs::read_to_string(&source).expect("source");
+        text = text.replace("exposing (greet)", "exposing (greet, doubled)") + long;
+        fs::write(&source, &text).expect("write");
+        let rejected = lint(&dir);
+        assert!(!rejected.status.success(), "{target}: {rejected:?}");
+        // `flick fmt --check` sees the shorter form first, `flick check` too
+        let stderr = String::from_utf8_lossy(&rejected.stderr);
+        assert!(
+            stderr.contains("FLICK-P002") || stderr.contains("FLICK-T097"),
+            "{target}: {rejected:?}"
+        );
+        let fixed = flick_in(&dir, &["run", "fix"]);
+        assert!(fixed.status.success(), "{target}: {fixed:?}");
+        let restored = fs::read_to_string(&source).expect("source");
+        assert!(restored.contains("List.map (* 2) xs"), "{restored}");
+        let again = lint(&dir);
+        assert!(again.status.success(), "{target}: {again:?}");
+    }
+}
+
 #[test]
 fn agents_md_names_the_checks_and_init_keeps_a_repositorys_own() {
     let dir = cli_project("agents_md_new");
     let agents = fs::read_to_string(dir.join("AGENTS.md")).expect("agents");
     for check in [
-        "flick fmt",
+        "flick run fix",
+        "flick run lint",
+        "flick run ci",
         "flick check --warnings-as-errors",
         "flick test",
         "flick doc --std",
+        "(_2 - _1)",
+        "FLICK-T097",
     ] {
         assert!(agents.contains(check), "no `{check}` in {agents}");
     }
