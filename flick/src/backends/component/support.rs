@@ -1,8 +1,10 @@
 //! Command contributor forwarding and host build policy helpers for a
 //! loaded backend component.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use flick_backend::host::WasmBackend;
 use flick_backend::host::runtime::Cancellation;
 use flick_backend::{Backend, StageTimings, command};
 use flick_core::build::go::FILES;
@@ -19,14 +21,14 @@ use crate::timings;
 
 impl Contributor for Package {
     fn describe(&self) -> Result<Vec<command::Descriptor>, String> {
-        Ok(self.backend.commands())
+        Ok(self.backend.wasm()?.commands())
     }
 
     fn run(
         &self,
         invocation: &command::Invocation,
     ) -> Result<command::Plan, Vec<command::Diagnostic>> {
-        Backend::run(&*self.backend, invocation)
+        Backend::run(&**self.loaded()?, invocation)
     }
 
     fn resume(
@@ -35,14 +37,14 @@ impl Contributor for Package {
         outputs: Vec<command::File>,
         answers: Vec<command::Answer>,
     ) -> Result<command::Plan, Vec<command::Diagnostic>> {
-        Backend::resume(&*self.backend, state, outputs, answers)
+        Backend::resume(&**self.loaded()?, state, outputs, answers)
     }
 
     fn open(
         &self,
         invocation: &command::Invocation,
     ) -> Result<command::Opened, Vec<command::Diagnostic>> {
-        Backend::open(&*self.backend, invocation)
+        Backend::open(&**self.loaded()?, invocation)
     }
 
     fn handle(
@@ -52,23 +54,32 @@ impl Contributor for Package {
         answers: &[command::Answer],
         cancel: &Cancellation,
     ) -> Result<command::Handled, String> {
-        self.backend
-            .handle_cancellable(&state, &request, answers, cancel)
+        (self.backend.wasm()?).handle_cancellable(&state, &request, answers, cancel)
     }
 
     fn close(&self, state: Vec<u8>) -> command::Plan {
-        Backend::close(&*self.backend, state)
+        match self.backend.wasm() {
+            Ok(backend) => Backend::close(&**backend, state),
+            Err(_) => command::Plan::empty(),
+        }
     }
 
     fn templates(&self) -> Result<Vec<command::TemplateDescriptor>, String> {
-        self.backend.try_templates()
+        self.backend.wasm()?.try_templates()
     }
 
     fn scaffold(
         &self,
         request: &command::TemplateRequest,
     ) -> Result<command::Plan, Vec<command::Diagnostic>> {
-        Backend::scaffold(&*self.backend, request)
+        Backend::scaffold(&**self.loaded()?, request)
+    }
+}
+
+impl Package {
+    /// The loaded component, or why a command of it cannot run.
+    fn loaded(&self) -> Result<&Arc<WasmBackend>, Vec<command::Diagnostic>> {
+        (self.backend.wasm()).map_err(|why| vec![command::Diagnostic::error("P013", why)])
     }
 }
 

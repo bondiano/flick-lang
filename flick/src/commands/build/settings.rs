@@ -9,7 +9,7 @@ use flick_core::codegen::EffectBridge;
 use flick_core::project::TargetOverride;
 use flick_core::project::{self, Compilation, Project};
 use flick_core::source::FileId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn with_settings<R>(
@@ -23,27 +23,24 @@ pub(crate) fn with_settings<R>(
     let out_dir = output.out_dir.as_path();
     let modules = &compilation.modules;
     let package = project.and_then(|p| project::project_name(host, p));
-    let paths: Vec<(FileId, PathBuf)> = modules.iter().map(|m| (m.file, m.path.clone())).collect();
-    let source_path = |file: FileId| {
+    // indexed: request preparation asks for every file of every module; the
+    // first module of a file names it, as a search in order would
+    let mut paths = HashMap::<FileId, String>::new();
+    for m in modules {
         paths
-            .iter()
-            .find(|(f, _)| *f == file)
-            .map_or_else(String::new, |(_, p)| p.display().to_string())
-    };
-    let dirs: Vec<(String, PathBuf)> = modules
-        .iter()
+            .entry(m.file)
+            .or_insert_with(|| m.path.display().to_string());
+    }
+    let source_path = |file: FileId| paths.get(&file).cloned().unwrap_or_default();
+    let dirs: HashMap<&str, PathBuf> = (modules.iter())
         .map(|m| {
             (
-                m.name.clone(),
+                m.name.as_str(),
                 m.path.parent().map_or_default(Path::to_path_buf),
             )
         })
         .collect();
-    let source_dir = |module: &str| {
-        dirs.iter()
-            .find(|(name, _)| name == module)
-            .map(|(_, dir)| dir.clone())
-    };
+    let source_dir = |module: &str| dirs.get(module).cloned();
     let runners: Vec<(String, String)> = project
         .iter()
         .flat_map(|p| &p.config.entries)

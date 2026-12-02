@@ -10,6 +10,8 @@ use std::{env, fs, io};
 use flick_backend::{Launch, OptionValue, Toolchain, ToolchainStep};
 use sha2::{Digest, Sha256};
 
+use super::stamps;
+
 /// What the host knows of one tool.
 struct Adapter {
     id: &'static str,
@@ -232,6 +234,8 @@ pub(crate) struct Tool {
 
 impl Tool {
     /// The tool `id` first on `PATH`; with `expected`, only that exact pin.
+    /// Its digest and version are taken from the store while `stat` says
+    /// the executable is unchanged (see `stamps`).
     pub(crate) fn find(id: &str, expected: Option<&Toolchain>) -> Result<Self, String> {
         let paths = env::var_os("PATH").unwrap_or_default();
         Self::on_path(id, &paths, expected)
@@ -250,7 +254,43 @@ impl Tool {
             .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
             .find(|path| executable(path))
             .ok_or_else(|| format!("cannot find `{id}` on PATH"))?;
-        Self::at(&path, adapter, expected)
+        Self::stamped(&path, adapter, expected)
+    }
+
+    /// [`Self::at`], remembered in the store under the executable's stamp.
+    fn stamped(
+        path: &Path,
+        adapter: &'static Adapter,
+        expected: Option<&Toolchain>,
+    ) -> Result<Self, String> {
+        let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let key = format!("{} {}", adapter.id, path.display());
+        let stamp = fs::metadata(&path).ok().as_ref().and_then(stamps::of);
+        let kept = (stamp.as_deref())
+            .and_then(|stamp| stamps::recall("tool", &key, stamp))
+            .and_then(|kept| {
+                let (sha256, version) = kept.split_once('\n')?;
+                Some(Toolchain {
+                    id: adapter.id.into(),
+                    version: version.to_owned(),
+                    sha256: sha256.to_owned(),
+                })
+            });
+        if let Some(pin) = kept {
+            if expected.is_some_and(|expected| expected != &pin) {
+                return Err(format!(
+                    "`{}` differs from its pinned version and digest",
+                    adapter.id
+                ));
+            }
+            return Ok(Self { pin, path, adapter });
+        }
+        let tool = Self::at(&path, adapter, expected)?;
+        if let Some(stamp) = stamp {
+            let value = format!("{}\n{}", tool.pin.sha256, tool.pin.version);
+            stamps::remember("tool", &key, &stamp, &value);
+        }
+        Ok(tool)
     }
 
     /// A candidate with another digest is refused before it ever runs.

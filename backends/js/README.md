@@ -30,8 +30,9 @@ It uses `wasm32-unknown-unknown` and the workspace's pinned component encoder;
 no WASI adapter is attached. The WASI standard library's HashMap seed would
 otherwise request ambient randomness, which this world deliberately lacks.
 
-The component requires `flick.javascript@0.1.0` for export visibility,
-entry classification and physical output/source-map paths. TS additionally
+The component requires `flick.javascript@0.2.0` for export visibility,
+entry classification and physical output paths, and the shared
+`javascript/source-paths` input for the source-map paths they index. TS additionally
 requires `flick.typescript@0.2.0`; foreign bindings use
 `flick.javascript-ffi@0.1.0`. Release optimization and worker/direct-method
 exports are computed from reference IR and these facts, with explicit

@@ -125,7 +125,7 @@ declarations. Their file identities are remapped into the request's source
 table alongside the project's files; cached lowering preserves this provenance.
 For JS/TS, the bridge supplies host-resolved foreign specifiers, declared
 library file bytes, effective runtime/bridge options and versioned TypeScript
-projections (`flick.typescript@0.2.0`, `flick.javascript@0.1.0`) for all
+projections (`flick.typescript@0.2.0`, `flick.javascript@0.2.0`) for all
 physical files; shared `.d.ts` declarations and Promise facades remain host
 outputs. For Go, the bridge supplies `flick.go@0.1.0` projections, sibling
 `.go` foreign inputs (`flick.go-ffi@0.1.0`), and `go/bindings/` resource tables.

@@ -26,9 +26,10 @@ export const renderMarkdown = (markdown: string, document: Document): HTMLElemen
     if (node.type === "code" || node.type === "inlineCode") {
       const code = document.createElement("code");
       const language = node.type === "inlineCode" ? "" : node.lang;
-      if (language === "flick" || language === "javascript" || language === "js") {
+      if (language === "flick" || language === "javascript" || language === "js" || language === "typescript" || language === "ts") {
+        const lang = language === "flick" ? "flick" : language === "typescript" || language === "ts" ? "typescript" : "javascript";
         try {
-          for (const token of highlight(node.value, language === "flick" ? "flick" : "javascript")) {
+          for (const token of highlight(node.value, lang)) {
             const span = document.createElement("span");
             if (token.class_name) span.className = token.class_name;
             span.textContent = token.text;
@@ -80,9 +81,10 @@ export const markdownToUi = (markdown: string): Ui => {
     if (node.type === "code" || node.type === "inlineCode") {
       const language = node.type === "inlineCode" ? "" : node.lang;
       let children: ReadonlyArray<Ui>;
-      if (language === "flick" || language === "javascript" || language === "js") {
+      if (language === "flick" || language === "javascript" || language === "js" || language === "typescript" || language === "ts") {
+        const lang = language === "flick" ? "flick" : language === "typescript" || language === "ts" ? "typescript" : "javascript";
         try {
-          children = highlight(node.value, language === "flick" ? "flick" : "javascript").map((token) =>
+          children = highlight(node.value, lang).map((token) =>
             token.class_name
               ? element("span", { className: token.class_name }, {}, [uiText(token.text)])
               : uiText(token.text),

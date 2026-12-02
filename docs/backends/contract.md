@@ -171,12 +171,17 @@ are sorted by key. The earlier `0.1.0` contract probe used a single
 decoding. These plain data records do not change the world's function
 signatures. The checker and projection rules remain shared.
 
-The CLI also supplies `flick.javascript@0.1.0`, CBOR of
+The CLI also supplies `flick.javascript@0.2.0`, CBOR of
 `javascript-projection`. It records builtin-name classification (including
 own modules replacing builtin names), independently of role or output path,
 exported value names, entry names with
 the defining module and pure/effect classification, and every physical file's
-output path and source-map paths indexed by `Program.files`. Entry validation
+output path with the index of its source-map paths. Those paths come once, in
+the shared input `javascript/source-paths` (CBOR of `javascript-source-paths`):
+one table for each directory a source map is written to, indexed by
+`Program.files`, since a path depends only on that directory. A request of
+`n` files with outputs in `d` directories carries `n × d` paths, not one list
+per output file. Entry validation
 and P026 spans use the same frontend function as the native development
 adapter. Source byte offsets and line starts remain in the source manifest;
 the component calculates UTF-16 columns from declared source bytes. These
@@ -487,8 +492,23 @@ not cover files the build does not own: they are never moved.
 descriptor's id and version before accepting requests. Incompatible backend
 imports are rejected from the compiled component's actual import types.
 Compiled code is retained by digest and engine, with Wasmtime's disk cache
-available for later processes. Every operation creates a fresh store and
-instance; mutable guest state is never cached between operations.
+available for later processes, and linked once per compiled component
+(`BackendPre`). Every operation creates a fresh store and instance from it;
+mutable guest state is never cached between operations.
+
+The CLI reads and loads a component only when a build calls it. Its
+descriptor comes from the descriptor cache by the pinned digest, and its
+answers to `package-files` and to `packages` from
+`<store>/backends/<sha256>/`, keyed by the exact input of the call (the
+project files with their paths and bytes, the dependencies and the options):
+a component answers the same input the same way. A failed call is never
+kept. So a build that hits its cache reads no `component.wasm`, loads no
+compiled code and calls no component; a changed pin or package file is
+another key. The digest and version of a host tool, and the digest of an
+installed runtime package, are kept in `<store>/stamps/` under what `stat`
+says of their files (canonical path, size, modification time and inode) and
+computed again when one of these differs; a file changed in the last two
+seconds is not kept. Steps and launches still hash a tool before they run it.
 
 The host grants only declared, digest-checked `inputs.read` data. Other
 imports, including WASI filesystem, clock, random and process operations,

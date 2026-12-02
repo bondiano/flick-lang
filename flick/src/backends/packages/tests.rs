@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs, process};
 
@@ -513,4 +513,39 @@ fn the_backend_in_process_reports_as_its_component() {
         component.try_package_files().expect("patterns")
     );
     fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// The stamp of an installed runtime holds while its files are unchanged,
+/// and moves with a file's size, so its digest is hashed again.
+#[test]
+fn a_runtime_stamp_moves_with_its_files() {
+    use std::time::{Duration, SystemTime};
+
+    let dir = env::temp_dir().join(format!("flick-tree-stamp-{}", process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("lib")).expect("dir");
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::write(&path, text).expect("write");
+        let past = SystemTime::now() - Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(past))
+            .expect("mtime");
+    };
+    write("package.json", "{}");
+    write("lib/index.js", "export {}");
+    let files = [PathBuf::from("lib/index.js"), PathBuf::from("package.json")];
+    let before = super::tree_stamp(&dir, &files).expect("settled files have a stamp");
+    assert_eq!(super::tree_stamp(&dir, &files), Some(before.clone()));
+    write("lib/index.js", "export const x = 1");
+    assert_ne!(super::tree_stamp(&dir, &files), Some(before));
+    fs::write(dir.join("package.json"), "{ }").expect("a fresh write");
+    assert_eq!(
+        super::tree_stamp(&dir, &files),
+        None,
+        "a file of this tick has no stamp"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: ca140f6ca963f689
+source_hash: 09a392d110c20ce0
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -1036,7 +1036,7 @@ WebAssembly-компонент `flick/js` (`backends/js/package/component.wasm`,
 - **Архитектура браузерного хоста:** фронтенд песочницы (`flick-wasm`)
   разбирает и проверяет типы в памяти без статической линковки
   `flick-backend-js`. При генерации `prepare_emit` собирает `BuildRequest`
-  (CBOR `Program`, проекции `flick.javascript@0.1.0`, исходники и манифест
+  (CBOR `Program`, проекции `flick.javascript@0.2.0`, исходники и манифест
   входов с адресацией по содержимому) и передаёт его выделенному изолированному
   Web Worker (`backend.worker.ts`), который лениво загружает и проверяет
   `component.wasm`. `finish_emit` проверяет возвращённый `BuildResult` через

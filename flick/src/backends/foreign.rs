@@ -17,6 +17,7 @@ use flick_core::project::target::Wanted;
 use flick_core::project::{Foreign, ForeignPackage, Project, store};
 use flick_core::source::{FileId, Span};
 
+use super::component::{Lazy, Source};
 use super::options::{self, TargetChoice};
 use super::{foreign_cache, native, official, packages, runtimes};
 use crate::{cache, component, saved, toolchain};
@@ -133,20 +134,10 @@ pub(crate) fn package_inputs(
     target_override: Option<&str>,
     backend_options: &[OptionValue],
 ) -> Vec<PathBuf> {
-    let Some((pin, bytes)) = selected_bytes(project, target_override) else {
+    let Some(backend) = selected_component(project, target_override) else {
         return Vec::new();
     };
-    if let Some(patterns) = cached(&pin.sha256)
-        && patterns.is_empty()
-    {
-        return Vec::new();
-    }
-    let Some(backend) = load(&pin, &bytes) else {
-        return Vec::new();
-    };
-    let Some(patterns) = package_patterns(&pin, &backend) else {
-        return Vec::new();
-    };
+    let patterns = backend.package_files();
     if patterns.is_empty() {
         return Vec::new();
     }
@@ -160,7 +151,7 @@ pub(crate) fn package_inputs(
         value: "true".into(),
     });
     options.extend(backend_options.iter().cloned());
-    let Ok(report) = packages::report(&*backend, &project.root, &[], &options) else {
+    let Ok(report) = packages::report(&backend, &project.root, &[], &options) else {
         return Vec::new();
     };
     let mut files: Vec<PathBuf> = if report.inputs.is_empty() {
@@ -193,21 +184,10 @@ pub(crate) fn package_inputs(
 
 /// Top-level package directories the backend of `project` reads.
 pub(crate) fn package_dirs(project: &Project) -> Vec<String> {
-    let Some((pin, bytes)) = selected_bytes(project, None) else {
+    let Some(backend) = selected_component(project, None) else {
         return Vec::new();
     };
-    let patterns = if let Some(patterns) = cached(&pin.sha256) {
-        patterns
-    } else {
-        let Some(backend) = load(&pin, &bytes) else {
-            return Vec::new();
-        };
-        let Some(patterns) = package_patterns(&pin, &backend) else {
-            return Vec::new();
-        };
-        patterns
-    };
-    packages::top_dirs(&patterns)
+    packages::top_dirs(&backend.package_files())
 }
 
 /// The name of the `[target]` of the backend `project` selects: the last
@@ -261,9 +241,7 @@ pub(crate) fn verify_for_target(
             format!("cannot check the packages `[target]` asks for: {why}"),
         )]
     };
-    let Some(backend) =
-        selected_bytes(project, target_override).and_then(|(pin, bytes)| load(&pin, &bytes))
-    else {
+    let Some(backend) = selected_component(project, target_override) else {
         return unavailable("the project's backend is not available offline".into());
     };
     let mut options = vec![
@@ -283,7 +261,7 @@ pub(crate) fn verify_for_target(
         });
     }
     let dependencies = asked_for(target.as_deref(), wanted);
-    match packages::report(&*backend, &project.root, &dependencies, &options) {
+    match packages::report(&backend, &project.root, &dependencies, &options) {
         Ok(report) => (report.diagnostics.iter())
             .map(|d| {
                 let code =
@@ -306,7 +284,7 @@ pub(crate) fn verify_for_target(
 
 /// Checks the runtime ABI and adapter contract through `backend`'s `packages` export.
 pub(crate) fn check_runtime_with(
-    backend: &WasmBackend,
+    backend: &dyn Backend,
     root: &Path,
     backend_options: &[OptionValue],
 ) -> Option<Diagnostic> {
@@ -337,15 +315,14 @@ pub(crate) fn check_runtime_with(
 
 /// Checks the runtime contract of `project` using its selected backend.
 pub(crate) fn check_runtime_project(project: &Project) -> Option<Diagnostic> {
-    let (pin, bytes) = selected_bytes(project, None)?;
-    let backend = load(&pin, &bytes)?;
+    let backend = selected_component(project, None)?;
     let wire = options::project_wire_options(project, None);
     check_runtime_with(&backend, &project.root, &wire)
 }
 
 /// Backend-owned installed package checks for `flick doctor`: `(ok, what, detail)`.
 pub(crate) fn doctor_packages(
-    backend: &WasmBackend,
+    backend: &dyn Backend,
     root: &Path,
 ) -> Vec<(Option<bool>, String, String)> {
     if backend.package_files().is_empty() {
@@ -415,10 +392,21 @@ fn packages_backend(project: &Project) -> Option<(BackendPin, Vec<String>, Arc<d
         });
         return Some((pin, patterns, own));
     }
-    let (pin, bytes) = selected_bytes(project, None)?;
-    let backend = load(&pin, &bytes)?;
-    let patterns = package_patterns(&pin, &backend)?;
-    Some((pin, patterns, backend))
+    let backend = selected_component(project, None)?;
+    let patterns = backend.package_files();
+    Some((pin, patterns, Arc::new(backend)))
+}
+
+/// The component `project` selects, read and loaded only when a call needs
+/// it: its descriptor and its answers about packages come from the store.
+fn selected_component(project: &Project, target_override: Option<&str>) -> Option<Lazy> {
+    let pin = selected_pin(project, target_override)?;
+    let source = match selected_choice(project, target_override)? {
+        TargetChoice::Pinned { package, .. } => Source::File(project.root.join(&package.component)),
+        TargetChoice::Vm => return None,
+        TargetChoice::Official { id, .. } => official::local_source(id, Some(project))?,
+    };
+    Lazy::new(pin, source).ok()
 }
 
 /// The pin of the component `project` selects, read without its bytes: the
@@ -488,7 +476,7 @@ fn patterns_path(sha256: &str) -> Option<PathBuf> {
     store::store_dir().map(|d| d.join("backends").join(format!("{sha256}.files.json")))
 }
 
-fn cached(sha256: &str) -> Option<Vec<String>> {
+pub(super) fn cached(sha256: &str) -> Option<Vec<String>> {
     if let Some(patterns) = foreign_cache::get_patterns(sha256) {
         return Some(patterns);
     }
@@ -500,7 +488,7 @@ fn cached(sha256: &str) -> Option<Vec<String>> {
 
 /// The package file patterns of `backend`, kept by its digest only when it
 /// answered: a failed call is not an answer that it reads no files.
-fn package_patterns(pin: &BackendPin, backend: &WasmBackend) -> Option<Vec<String>> {
+pub(super) fn package_patterns(pin: &BackendPin, backend: &WasmBackend) -> Option<Vec<String>> {
     let patterns = backend.try_package_files().ok()?;
     keep(&pin.sha256, &patterns);
     Some(patterns)

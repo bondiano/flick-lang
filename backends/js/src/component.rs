@@ -316,7 +316,7 @@ impl Backend for Javascript {
             projections: vec![
                 Abi {
                     name: "flick.javascript".into(),
-                    version: "0.1.0".into(),
+                    version: "0.2.0".into(),
                 },
                 Abi {
                     name: "flick.typescript".into(),

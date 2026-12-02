@@ -236,9 +236,14 @@ interface types {
     /// `host` lists the `Host` services main's row names, `Host.Console`: the
     /// launcher of an entry without a runner provides only those as its root.
     record javascript-entry { name: string, module: string, pure: bool, host: list<string> }
-    /// Source-map paths indexed by Program.files, for one physical output file.
-    record javascript-file { module: string, output: string, source-paths: list<string> }
-    /// Schema flick.javascript@0.1.0; visibility, entry rules and source paths.
+    /// One physical output file. `source-paths` is the index of its table
+    /// in `javascript-source-paths`: the files written to one directory share it.
+    record javascript-file { module: string, output: string, source-paths: u32 }
+    /// The shared input `javascript/source-paths` of flick.javascript@0.2.0:
+    /// for each directory a source map is written to, the source path of
+    /// every file of the program, indexed by Program.files.
+    record javascript-source-paths { tables: list<list<string>> }
+    /// Schema flick.javascript@0.2.0; visibility, entry rules and source paths.
     record javascript-projection {
         /// Historical builtin-name classification, including own replacements.
         /// Suppresses barrel exports independently of role and output path.

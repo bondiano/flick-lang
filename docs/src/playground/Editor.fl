@@ -51,7 +51,11 @@ let generated_pane m =
 
 declarations_pane : Model -> Ui
 let declarations_pane m =
-  code_pane m (tr m.locale "TypeScript declarations" "Объявления TypeScript") (generated m).dts []
+  code_pane
+    m
+    (tr m.locale "TypeScript declarations" "Объявления TypeScript")
+    (generated m).dts
+    m.dts_tokens
 
 syntax_nodes : List SyntaxToken -> List Ui
 let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens

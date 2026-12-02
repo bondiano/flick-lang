@@ -666,3 +666,276 @@ test(":alloc, :time, :search, :ls, :ir, and unknown colon commands never fall th
   await expect(jsTimeCell.locator(".fr-inspect")).toContainText("0 : Int", { timeout: 20_000 });
   await expect(jsTimeCell.locator(".fr-inspect")).toContainText("(backend: js)");
 });
+
+test("all browser REPL commands and aliases work end-to-end, while typos like :dc and bad args never leak FLICK-S007", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  let cellIndex = 0;
+  const run = async (phrase: string) => {
+    await submitRepl(page, phrase);
+    const cell = page.locator(".fr-cell").nth(cellIndex++);
+    await expect(cell).toBeVisible({ timeout: 25_000 });
+    return cell;
+  };
+
+  // Seed declarations matching the Birds example (record + function + doc comment).
+  await expect(await run("type alias Bird = { name : String; seen : Int }")).toContainText(
+    "Added to the session",
+    { timeout: 25_000 },
+  );
+  await expect(
+    await run('/// Describes a bird sighting.\nlet describe b = b.name ++ ": " ++ show b.seen'),
+  ).toContainText("Added to the session", { timeout: 25_000 });
+  await expect(await run('describe { name = "test"; seen = 2 }')).toContainText('"test: 2" : String', {
+    timeout: 25_000,
+  });
+
+  // :help, :h, :?
+  for (const helpCmd of [":help", ":h", ":?"]) {
+    const cell = await run(helpCmd);
+    await expect(cell.locator(".fr-help")).toContainText("Flick web REPL commands:", { timeout: 15_000 });
+  }
+
+  // :t and :type
+  await expect((await run(':t describe { name = "test"; seen = 2 }')).locator(".fr-inspect")).toHaveText(
+    "String",
+    { timeout: 20_000 },
+  );
+  await expect((await run(":type 1 + 2")).locator(".fr-inspect")).toHaveText("Int", { timeout: 20_000 });
+
+  // :k and :kind
+  await expect((await run(":k Option")).locator(".fr-inspect")).toHaveText("Type -> Type", {
+    timeout: 20_000,
+  });
+  await expect((await run(":kind Result")).locator(".fr-inspect")).toHaveText("Type -> Type -> Type", {
+    timeout: 20_000,
+  });
+
+  // :i and :info
+  await expect((await run(":i describe")).locator(".fr-inspect")).toContainText("describe :", {
+    timeout: 20_000,
+  });
+  await expect((await run(":info Bird")).locator(".fr-inspect")).toContainText("Bird", { timeout: 20_000 });
+
+  // :browse and :b (session and module)
+  await expect((await run(":browse")).locator(".fr-inspect")).toContainText("describe", { timeout: 20_000 });
+  await expect((await run(":b")).locator(".fr-inspect")).toContainText("describe", { timeout: 20_000 });
+  await expect((await run(":browse List")).locator(".fr-inspect")).toContainText("map :", {
+    timeout: 20_000,
+  });
+  await expect((await run(":b List")).locator(".fr-inspect")).toContainText("map :", { timeout: 20_000 });
+
+  // :doc
+  const docCell = await run(":doc describe");
+  await expect(docCell.locator(".fr-doc-body")).toContainText("Describes a bird sighting.", {
+    timeout: 20_000,
+  });
+
+  // :bc and :bytecode (including --all --release --debug flags on record call)
+  const bcCell = await run(':bc describe { name="test"; seen=2 }');
+  await expect(bcCell.locator(".fr-bc-station")).toContainText("TIER-1 VM", { timeout: 25_000 });
+  const bytecodeCell = await run(':bytecode --release --all describe { name = "test"; seen = 2 }');
+  await expect(bytecodeCell.locator(".fr-bc-profile")).toHaveText("RELEASE", { timeout: 25_000 });
+
+  // :fix (unsafe-only fix must display readable report, not empty output)
+  await expect(await run("describ")).toContainText("FLICK-T001", { timeout: 20_000 });
+  const unsafeFixCell = await run(":fix");
+  await expect(unsafeFixCell.locator(".fr-inspect")).toContainText("no safe fixes", { timeout: 20_000 });
+
+  // :fix (preview) and :fix! (apply immediately) on a safe-fixable error
+  await expect(await run("if true then { a = 1 } else ({ a = 2 })")).toContainText("FLICK-T074", {
+    timeout: 20_000,
+  });
+  const fixPreviewCell = await run(":fix");
+  await expect(fixPreviewCell.locator(".fr-fix-diff")).toContainText(
+    "+ if true then ({ a = 1 }) else ({ a = 2 })",
+    { timeout: 20_000 },
+  );
+  const fixBangCell = await run(":fix!");
+  await expect(fixBangCell).toContainText("{ a = 1 } : { a : Int }", { timeout: 25_000 });
+
+  // :handle (single-line and multi-line)
+  await expect(await run("effect Ask =\n  ask : Unit ->{} Int")).toContainText("Added to the session", {
+    timeout: 25_000,
+  });
+  await expect(await run(":handle (try _ () with | Ask.ask () -> 42)")).toContainText("handling Ask", {
+    timeout: 25_000,
+  });
+  await expect(await run("Ask.ask ()")).toContainText("42 : Int", { timeout: 25_000 });
+
+  // :provide
+  await expect(await run("service Cfg =\n  port : Unit ->{} Int")).toContainText("Added to the session", {
+    timeout: 25_000,
+  });
+  await expect(await run(":provide Layer.succeed Cfg { port = fun () -> 8080 }")).toContainText(
+    "provided Cfg",
+    { timeout: 25_000 },
+  );
+  await expect(await run("Cfg.port ()")).toContainText("8080 : Int", { timeout: 25_000 });
+
+  // :rerun
+  await expect(await run(":rerun 3")).toContainText('"test: 2" : String', { timeout: 25_000 });
+
+  // :image save / list / load
+  await expect(await run(":image save cmd_snap")).toContainText('Saved image "cmd_snap"', {
+    timeout: 25_000,
+  });
+  await expect((await run(":image list")).locator(".fr-inspect")).toContainText("cmd_snap", {
+    timeout: 20_000,
+  });
+  await expect(await run(":image load cmd_snap")).toContainText('Loaded image "cmd_snap"', {
+    timeout: 25_000,
+  });
+
+  // :backend (query, switch to js, query, switch back to vm)
+  await expect(await run(":backend")).toContainText("Active backend: vm", { timeout: 15_000 });
+  await expect(await run(":backend js")).toContainText("Switched backend to js", { timeout: 30_000 });
+  await expect(await run(":backend")).toContainText("Active backend: js", { timeout: 15_000 });
+  await expect(await run(":backend vm")).toContainText("Switched backend to vm", { timeout: 30_000 });
+
+  // Typo `:dc` must NOT highlight as a valid command and must suggest `:bc` / `:doc` instead of FLICK-S007.
+  const editor = page.locator("#fr-cm .cm-content");
+  await editor.click();
+  await page.keyboard.insertText(':dc describe { name="test"; seen=2 }');
+  await expect(page.locator("#fr-cm .fr-token-cmd")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  const dcCell = page.locator(".fr-cell").nth(cellIndex++);
+  await expect(dcCell).toContainText("unknown command", { timeout: 15_000 });
+  await expect(dcCell).toContainText(":bc");
+  await expect(dcCell).toContainText(":doc");
+  await expect(dcCell).not.toContainText("FLICK-S007");
+  await expect(dcCell.locator(".fr-cell-code .fr-token-cmd")).toHaveCount(0);
+
+  // CLI-only commands give a clear terminal-only notice instead of FLICK-S007.
+  const loadCell = await run(":load demo.fl");
+  await expect(loadCell).toContainText("only available in the terminal REPL", { timeout: 15_000 });
+  await expect(loadCell).not.toContainText("FLICK-S007");
+
+  // Missing/invalid args for commands give usage/error messages, never FLICK-S007.
+  for (const [badCmd, expectedText] of [
+    [":t", "usage: :t <expr>"],
+    [":type", "usage: :t <expr>"],
+    [":k", "usage: :k <type>"],
+    [":kind", "usage: :k <type>"],
+    [":i", "usage: :i <name>"],
+    [":info", "usage: :i <name>"],
+    [":doc", "usage: :doc <name>"],
+    [":search", "usage: :search"],
+    [":ir", "usage: :ir"],
+    [":bc", "usage: :bc"],
+    [":bytecode", "usage: :bc"],
+    [":alloc", "usage: :alloc"],
+    [":time", "usage: :time"],
+    [":handle", "usage: :handle <expr>"],
+    [":provide", "usage: :provide <expr>"],
+    [":image", "usage: :image"],
+    [":rerun", "usage: :rerun"],
+    [":backend go", "only available in the terminal REPL"],
+    [":backend foo", "unknown backend foo"],
+  ] as const) {
+    const cell = await run(badCmd);
+    await expect(cell).toContainText(expectedText, { timeout: 15_000 });
+    await expect(cell).not.toContainText("FLICK-S007");
+  }
+
+  // Tab completion on `:` only offers browser-supported commands (never CLI-only `:load` / `:quit`).
+  await editor.click();
+  await page.keyboard.insertText(":");
+  await page.keyboard.press("Tab");
+  const popup = page.locator("#fr-cm .cm-tooltip-autocomplete");
+  await expect(popup).toBeVisible({ timeout: 15_000 });
+  const popupText = await popup.textContent();
+  expect(popupText).toContain(":bc");
+  expect(popupText).toContain(":bytecode");
+  expect(popupText).toContain(":alloc");
+  expect(popupText).toContain(":time");
+  expect(popupText).toContain(":search");
+  expect(popupText).toContain(":ls");
+  expect(popupText).toContain(":ir");
+  expect(popupText).toContain(":fix!");
+  expect(popupText).not.toContain(":load");
+  expect(popupText).not.toContain(":quit");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Backspace");
+
+  // :clear and :reset both clear the transcript cleanly.
+  await submitRepl(page, ":clear");
+  await expect(page.locator(".fr-welcome")).toBeVisible({ timeout: 20_000 });
+  await submitRepl(page, "1 + 1");
+  await expect(page.locator(".fr-cell").first()).toContainText("2 : Int", { timeout: 20_000 });
+  await submitRepl(page, ":reset");
+  await expect(page.locator(".fr-welcome")).toBeVisible({ timeout: 20_000 });
+});
+
+test("editing an earlier cell embeds CodeMirror with syntax highlighting, keyboard shortcuts, and a lower Run button", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  await submitRepl(page, "1 + 2");
+  await expect(page.locator(".fr-cell").nth(0)).toContainText("3 : Int", { timeout: 20_000 });
+
+  await submitRepl(page, 'let! () =\n  let birds = [{ name = "sparrow"; seen = 3 }]\n  ()');
+  await expect(page.locator(".fr-cell").nth(1)).toBeVisible({ timeout: 20_000 });
+
+  // Open inline CodeMirror editor on the multiline cell.
+  await page.locator(".fr-cell").nth(1).locator(".fr-cell-input-btn").click();
+  const cellEditor = page.locator("#fr-cell-edit-cm .cm-content");
+  await expect(cellEditor).toBeVisible({ timeout: 15_000 });
+  await expect(cellEditor).toBeFocused();
+  await expect(page.locator("#fr-cell-edit-fallback")).toBeHidden();
+  // Syntax highlighting tokens are active inside the inline CodeMirror editor.
+  expect(await page.locator("#fr-cell-edit-cm [class*='fp-token-'], #fr-cell-edit-cm [class*='fp-ide-']").count()).toBeGreaterThan(0);
+
+  // The Run as new phrase button sits clearly below the inline editor.
+  const editorBox = await page.locator(".fr-cell-editor").boundingBox();
+  const runBtnBox = await page.locator(".fr-cell-run-btn").boundingBox();
+  if (editorBox === null || runBtnBox === null) throw new Error("missing inline cell editor or Run button");
+  expect(runBtnBox.y - (editorBox.y + editorBox.height)).toBeGreaterThanOrEqual(16);
+
+  // Pressing Enter in a multiline inline cell inserts a newline instead of prematurely submitting.
+  const linesBefore = await page.locator("#fr-cell-edit-cm .cm-line").count();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#fr-cell-edit-cm .cm-line")).toHaveCount(linesBefore + 1);
+
+  // Zero axe accessibility violations while the inline editor is open (light & dark).
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((t) => {
+      localStorage.setItem("starlight-theme", t);
+      document.documentElement.dataset.theme = t;
+    }, theme);
+    expect(await scanAccessibility(page), `inline cell editor ${theme} a11y`).toEqual([]);
+  }
+
+  // Pressing Escape cancels editing and returns focus to the main prompt.
+  await cellEditor.click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#fr-cell-edit-cm")).toHaveCount(0);
+  await expect(page.locator("#fr-cm .cm-content")).toBeFocused();
+
+  // Edit single-line cell [1] and submit via button click.
+  await page.locator(".fr-cell").nth(0).locator(".fr-cell-input-btn").click();
+  await expect(cellEditor).toBeVisible({ timeout: 15_000 });
+  await expect(cellEditor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("20 + 22");
+  await page.locator(".fr-cell-run-btn").click();
+  await expect(page.locator("#fr-cell-edit-cm")).toHaveCount(0);
+  await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+
+  // Edit cell [1] again and submit via Ctrl/Meta+Enter.
+  await page.locator(".fr-cell").nth(0).locator(".fr-cell-input-btn").click();
+  await expect(cellEditor).toBeVisible({ timeout: 15_000 });
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("6 * 7");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.locator("#fr-cell-edit-cm")).toHaveCount(0);
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("42 : Int", { timeout: 20_000 });
+});

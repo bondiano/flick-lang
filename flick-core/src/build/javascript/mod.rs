@@ -3,7 +3,7 @@
 mod module;
 pub use module::shared_files;
 #[cfg(feature = "native-project")]
-pub use module::source_path;
+pub use module::{map_dir, source_path, source_path_in};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 

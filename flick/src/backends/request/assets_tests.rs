@@ -180,7 +180,7 @@ fn javascript_declarations_and_facades_remain_shared_host_outputs() {
             (
                 m.name.clone(),
                 "flick.javascript".to_owned(),
-                "0.1.0".to_owned(),
+                "0.2.0".to_owned(),
             )
         })
         .collect();
