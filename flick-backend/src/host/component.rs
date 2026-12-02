@@ -44,7 +44,8 @@ impl Default for Budget {
         Self {
             // a whole-program emitter, as Go's, spends billions on a large module
             fuel: 10_000_000_000,
-            memory: 64 << 20,
+            // fits the inputs and output it may move
+            memory: 256 << 20,
             output: 128 << 20,
             inputs: 256 << 20,
             input_calls: 100_000,
