@@ -1,0 +1,34 @@
+---
+title: Sections
+description: "`(+)`, `(10.0 /)`, `(_.price * 0.5)` and `(_2 - _1)`: a function written as its body."
+tableOfContents: false
+---
+
+import TourLesson from "../../../components/TourLesson.astro";
+
+<TourLesson locale="en" id="sections">
+
+A short function needs no `fun`. `.name` reads a field and `(+)` is the
+operator itself. A section gives an operator one operand: `(10.0 /)` takes
+the right one and divides `10.0` by it, `(/ 2.0)` takes the left one and
+divides it by `2.0`.
+
+Parentheses with a `_` in them make their body a function of it:
+`(_.price * 0.5)` is `fun item -> item.price * 0.5`. Number the parameters
+when one is used twice or they come in another order: `(_2 - _1)` is
+`fun a b -> b - a`, so `(_2 - _1) 3 10` is `7`. The number is the
+parameter's place, not the order in which the body reads it.
+
+Making a section runs nothing. Its arguments are evaluated once, before its
+body, in the order of the call: `(_1 * _1)` reads its argument twice, and
+`argument` is printed once.
+
+`flick fmt` writes each function in its shortest form and `flick check`
+reports a longer one (`FLICK-T097`); an example kept long on purpose is
+marked `flick keep`. A `_` outside parentheses or two `_` in one section
+is an error: number them.
+
+**Try:** write `fun item -> item.price * 0.5` and press Format, or swap
+`(_2 - _1)` for `(_1 - _2)`.
+
+</TourLesson>

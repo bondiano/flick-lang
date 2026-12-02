@@ -6,6 +6,21 @@ break programs.
 
 ## Unreleased
 
+- **Breaking: canonical functions.** `_1`, `_2`, … are numbered placeholders,
+  never names (`FLICK-S020`–`FLICK-S022`); `flick migrate
+  numbered-placeholders` renames old names spelled that way. Operator
+  sections `(+)`, `(* 2)`, `(10 /)` and expression sections `(_.price * 0.9)`
+  and `(_2 - _1)` stand for the functions they spell, with the same types,
+  effects, captures and order of evaluation, and build to the same code.
+  `[lint] short-functions = "require"`, the default, reports a `fun` a
+  shorter form spells (`FLICK-T097`, with its rule, safety and costs in the
+  JSON fix); `flick fmt` writes the shortest forms before the layout
+  (`--layout-only` skips them), as do the editor's formatting and
+  `source.fixAll.flick`. Editors highlight placeholders, hover and find a
+  placeholder's parameter, expand a section into its `fun`, and complete the
+  fields of a section being written. New projects start with the policy and
+  `fix`, `lint`, `test` and `ci` scripts.
+
 - **`use p … <- e`: the rest of a block as a callback.** A block statement
   `use c <- ScopedRef.use r` passes the statements after it to `e` as a
   function of its atom patterns: it means `e (fun c -> rest)`, and `use <- e`
