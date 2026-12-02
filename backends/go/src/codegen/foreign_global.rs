@@ -81,8 +81,9 @@ impl<'a> Gen<'a> {
         if let Some(pkg) = self.go_imports.get(import_path) {
             return self.a.alloc_str(pkg);
         }
-        let used =
-            self.go_import_idents.contains(default_pkg) || is_reserved_go_import_ident(default_pkg);
+        let used = self.go_import_idents.contains(default_pkg)
+            || is_reserved_go_import_ident(default_pkg)
+            || (default_pkg == "big" && import_path != "math/big");
         let (alias, ident) = if used {
             let mut n = 0usize;
             let chosen = loop {

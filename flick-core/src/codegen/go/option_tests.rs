@@ -308,10 +308,11 @@ let capture_in_closure o = fun () -> o
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let a = take_int (id_poly (mk_int 7))
-  let b = show (mk_nested 9)
+  let b = show (id_poly (mk_nested 9))
+  let c_show = show (mk_nested 9)
   let f = capture_in_closure (Some 3)
   let c = take_int (f ())
-  Platform.stdout_line (show a ++ b ++ show c)
+  Platform.stdout_line (show a ++ b ++ c_show ++ show c)
 ",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
@@ -324,6 +325,10 @@ let main () =
     assert!(go.contains("flickrt.AsOptInt(F_App__id_poly("), "{go}");
     assert!(
         go.contains("flickrt.BoxOpt(F_App__mk_nested(fb, int32(9)), flickrt.BoxOptInt)"),
+        "{go}"
+    );
+    assert!(
+        go.contains("flickrt.ShowOpt(F_App__mk_nested(fb, int32(9)),"),
         "{go}"
     );
     assert!(go.contains("return flickrt.BoxOptInt(l_o)"), "{go}");

@@ -66,12 +66,21 @@ impl Machine<'_, '_> {
     fn run(&mut self) -> Result<LanguageExit, Error> {
         match self.run_slice(u64::MAX)? {
             SliceExit::Completed(exit) => Ok(exit),
-            SliceExit::Yielded => Err(Error::OutOfFuel),
+            SliceExit::Yielded | SliceExit::Idle => Err(Error::OutOfFuel),
         }
     }
 
     fn run_slice(&mut self, mut slice_budget: u64) -> Result<SliceExit, Error> {
+        if let Some(active_finished) = self.idle_yield.take() {
+            self.schedule_next(active_finished)?;
+            if self.idle_yield.is_some() {
+                return Ok(SliceExit::Idle);
+            }
+        }
         loop {
+            if self.idle_yield.is_some() {
+                return Ok(SliceExit::Idle);
+            }
             if self.drain_pending_transitions()? {
                 continue;
             }
@@ -248,10 +257,14 @@ impl Machine<'_, '_> {
 
     fn interrupt_active_fiber(&mut self) -> Result<(), Error> {
         if self.interrupt_requested.is_none() {
-            let target = self.active_fiber;
-            self.request_interrupt(target, 0)?;
-            if target != 1 {
-                self.request_interrupt(1, 0)?;
+            if self.fiber_table.is_empty() {
+                self.interrupt_requested = Some(0);
+            } else {
+                let target = self.active_fiber;
+                self.request_interrupt(target, 0)?;
+                if target != 1 {
+                    self.request_interrupt(1, 0)?;
+                }
             }
         }
         self.check_active_interrupt()?;

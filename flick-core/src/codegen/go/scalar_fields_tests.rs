@@ -130,10 +130,10 @@ fn derived_eq_ord_hash_show_use_unboxed_fields_without_reboxing() {
     assert!(!go.contains("F_Instances__Hash_x20_"), "{go}");
     assert!(!go.contains("F_Instances__Show_x20_"), "{go}");
     assert!(go.contains("flickrt.EqFloat("), "{go}");
-    assert!(go.contains("flickrt.CompareInt("), "{go}");
-    assert!(go.contains("flickrt.CompareFloat("), "{go}");
-    assert!(go.contains("flickrt.CompareBool("), "{go}");
-    assert!(go.contains("flickrt.CompareString("), "{go}");
+    assert!(go.contains("flickrt.OrdInt("), "{go}");
+    assert!(go.contains("flickrt.OrdFloat("), "{go}");
+    assert!(go.contains("flickrt.OrdBool("), "{go}");
+    assert!(go.contains("flickrt.OrdString("), "{go}");
     assert!(go.contains("flickrt.HashInt("), "{go}");
     assert!(go.contains("flickrt.HashFloat("), "{go}");
     assert!(go.contains("flickrt.HashBool("), "{go}");

@@ -14,11 +14,11 @@ fn a_method_of_a_known_instance_is_a_function_called_directly() {
     let go = app(&format!(
         "{WEIGHT}type Chain = End | Step Chain\n  deriving Show\n\n\
          main : Unit ->{{Host.Console; AppError}} Unit\n\
-         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show LT)\n"
+         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show () ++ show LT)\n"
     ));
     // a method written in the instance, a derived one on an erased ADT, a
-    // derived one on a by-value closed ADT, a non-scalar core one, and a
-    // scalar core one lowered straight to its typed runtime helper
+    // derived one on a by-value closed ADT, a non-scalar core one, and
+    // scalar/Ordering core ones lowered straight to typed runtime helpers
     let written = "F_App__Weight_x20_Color_x24_weight";
     assert!(
         go.contains(&format!(
@@ -42,9 +42,11 @@ fn a_method_of_a_known_instance_is_a_function_called_directly() {
     );
     // non-scalar core instance method still calls its direct Go function
     assert!(
-        go.contains("F_Instances__Show_x20_Ordering_x24_show(fb, "),
+        go.contains("F_Instances__Show_x20_Unit_x24_show(fb, flickrt.Unit)"),
         "{go}"
     );
+    // `Show Ordering` lowers directly to `flickrt.ShowOrdering` on `int8`
+    assert!(go.contains("flickrt.ShowOrdering(int8(-1))"), "{go}");
     // scalar `Show Int` lowers directly to `flickrt.ShowInt` without reboxing
     assert!(
         flat.contains("flickrt.ShowInt(flickrt.AsInt(F_App__Weight"),

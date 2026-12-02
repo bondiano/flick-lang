@@ -401,7 +401,7 @@ impl Machine<'_, '_> {
                         other => break Ok(test_helpers::RunWithTimeout::Finished(other)),
                     }
                 }
-                Ok(SliceExit::Yielded) => {
+                Ok(SliceExit::Yielded | SliceExit::Idle) => {
                     if timed_out {
                         unwind_steps = unwind_steps.saturating_add(slice);
                         if unwind_steps >= test_helpers::TEST_TIMEOUT_UNWIND_GRACE_STEPS {

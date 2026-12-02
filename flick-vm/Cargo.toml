@@ -13,7 +13,7 @@ workspace = true
 
 [features]
 default = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
-native-host = []
+native-host = ["dep:rustix"]
 record-shapes = []
 http = ["native-host"]
 ffi = ["native-host"]
@@ -39,6 +39,9 @@ unicode-normalization = "0.1.26"
 wasm-encoder = { version = "=0.262.0", default-features = false, optional = true }
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"], optional = true }
 wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "net", "process"], optional = true }
 
 [dev-dependencies]
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std"] }

@@ -49,6 +49,7 @@ impl BuiltinModules {
 pub struct LoweredBuiltin {
     pub module: ir::Module,
     pub source: BuiltinSource,
+    pub declarations: Arc<Interface>,
 }
 
 /// Lowers and caches the built-in module at `idx` in [`types::builtin_sources`]
@@ -69,6 +70,7 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
                     name: format!("<builtin>/{}.fl", module.name),
                     text: module.text.to_owned(),
                 },
+                declarations: typing.declarations.clone(),
             }
         })
         .expect("built-in index checked")
@@ -218,6 +220,7 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
         sources: vec![],
         alternatives: vec![],
     };
+    let mut declarations = Vec::new();
     for idx in 0..types::builtin_sources().len() {
         let lowered = builtin_module_at(idx, stages_by_class).expect("built-in index checked");
         let file = FileId::new(u32::try_from(idx).expect("built-in source count fits u32"));
@@ -229,8 +232,9 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
             text: lowered.source.text.clone(),
         });
         bundle.alternatives.push(Vec::new());
+        declarations.push(lowered.declarations.clone());
     }
-    (bundle, Vec::new())
+    (bundle, declarations)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -327,6 +331,20 @@ mod tests {
                 lazy.module, normalized,
                 "IR mismatch for lazy-lowered builtin `{}`",
                 expected.name
+            );
+        }
+        let full_decls = builtin_declarations();
+        for (i, expected_decl) in full_decls.iter().enumerate() {
+            let lazy = builtin_module_at(i, false).expect("builtin exists");
+            assert_eq!(
+                lazy.declarations.exports, expected_decl.exports,
+                "exports mismatch for lazy-lowered builtin `{}`",
+                expected_decl.module
+            );
+            assert_eq!(
+                lazy.declarations.support_types, expected_decl.support_types,
+                "support_types mismatch for lazy-lowered builtin `{}`",
+                expected_decl.module
             );
         }
     }

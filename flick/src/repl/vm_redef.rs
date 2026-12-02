@@ -465,7 +465,10 @@ impl VmReplEngine {
     }
 }
 
-fn remap_program_globals(program: &mut Program, remap: &BTreeMap<MemoryName, MemoryName>) {
+pub(super) fn remap_program_globals(
+    program: &mut Program,
+    remap: &BTreeMap<MemoryName, MemoryName>,
+) {
     if remap.is_empty() {
         return;
     }
@@ -496,7 +499,7 @@ fn remap_block_globals(block: &mut Block, remap: &BTreeMap<MemoryName, MemoryNam
     }
 }
 
-fn format_value_swap_summary(
+pub(super) fn format_value_swap_summary(
     targets: &[ValueRedefTarget],
     dependents: &[DependentPhrase],
     project_dependents: &[String],

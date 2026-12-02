@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use super::let_bang::has_top_let_bang;
 use super::project_scope::{build_private_view, collect_ir_global_deps};
@@ -330,6 +331,7 @@ impl Session {
 
     /// Updates committed session metadata after a live `:redef` value swap succeeds.
     pub fn commit_redef_value(&mut self, targets: &[ValueRedefTarget]) {
+        let mut touched_loaded = false;
         for t in targets {
             for phrase in &mut self.phrases {
                 if phrase.module != t.target_module {
@@ -346,6 +348,28 @@ impl Session {
                     }
                 }
             }
+            if let Some(state) = self.loaded_modules.get_mut(&t.target_module) {
+                touched_loaded = true;
+                for exp in &mut state.interface.exports {
+                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
+                        exp.scheme = Some(t.new_scheme.clone());
+                    }
+                }
+                for exp in &mut state.private_view.exports {
+                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
+                        exp.scheme = Some(t.new_scheme.clone());
+                    }
+                }
+                let decls = Arc::make_mut(&mut state.declarations);
+                for exp in &mut decls.exports {
+                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
+                        exp.scheme = Some(t.new_scheme.clone());
+                    }
+                }
+            }
+        }
+        if touched_loaded {
+            self.rebuild_extra_interfaces();
         }
     }
 

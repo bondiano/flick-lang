@@ -8,6 +8,7 @@
 mod aggregates;
 mod app_fail;
 mod cli;
+mod code_builder;
 pub use aggregates::{AggregatePolicy, FallbackTarget};
 mod core_lists;
 mod core_lists_array;
@@ -239,8 +240,10 @@ pub fn lower<'a>(
         &[entry],
         None,
         false,
+        false,
         true,
         BTreeMap::new(),
+        BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
@@ -258,8 +261,10 @@ pub fn lower_with_aggregates<'a>(
         &[entry],
         None,
         false,
+        false,
         true,
         BTreeMap::new(),
+        BTreeSet::new(),
         aggregates,
     )
 }
@@ -277,7 +282,9 @@ pub fn lower_without_reuse<'a>(
         None,
         false,
         false,
+        false,
         BTreeMap::new(),
+        BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
@@ -308,8 +315,10 @@ pub fn lower_roots_with_declarations<'a>(
         roots,
         Some(declarations),
         false,
+        false,
         true,
         BTreeMap::new(),
+        BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
@@ -361,8 +370,10 @@ pub fn lower_roots_with_aggregates<'a>(
         roots,
         Some(declarations),
         false,
+        false,
         true,
         BTreeMap::new(),
+        BTreeSet::new(),
         aggregates,
     )
 }
@@ -382,7 +393,9 @@ pub fn lower_roots_with_declarations_without_reuse<'a>(
         Some(declarations),
         false,
         false,
+        false,
         BTreeMap::new(),
+        BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
@@ -404,19 +417,75 @@ pub fn lower_roots_with_foreign_bridge<'a>(
         roots,
         Some(declarations),
         true,
+        false,
         true,
         module_dirs,
+        BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
 
+/// Lowers `roots` bridging only built-in `flick:*` foreign declarations (such
+/// as `flick:http/*`) while continuing to reject unknown user foreign modules.
+pub fn lower_roots_with_stdlib_bridge<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+    module_dirs: BTreeMap<String, String>,
+    aggregates: AggregatePolicy,
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        true,
+        true,
+        true,
+        module_dirs,
+        BTreeSet::new(),
+        aggregates,
+    )
+}
+
+/// Lowers client-side REPL attach phrases or redefinitions referencing
+/// `external_globals` already resident in a remote VM session.
+pub fn lower_roots_for_attach_client<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+    external_globals: BTreeSet<Name>,
+    allow_stdlib_bridge: bool,
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        allow_stdlib_bridge,
+        allow_stdlib_bridge,
+        true,
+        BTreeMap::new(),
+        external_globals,
+        AggregatePolicy::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal Perceus lowering entry point shared by all public wrappers"
+)]
 fn lower_in<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     roots: &[&Name],
     declarations: Option<scalar_context::ScalarContext<'a>>,
     allow_foreign_bridge: bool,
+    stdlib_foreign_only: bool,
     enable_reuse: bool,
     module_dirs: BTreeMap<String, String>,
+    external_globals: BTreeSet<Name>,
     aggregates: AggregatePolicy,
 ) -> Result<Program, LowerError> {
     let mut sources = BTreeMap::new();
@@ -455,6 +524,7 @@ fn lower_in<'a>(
     let mut lower = Lower {
         declarations,
         allow_foreign_bridge,
+        stdlib_foreign_only,
         enable_reuse,
         aggregates,
         current_in_fallback: false,
@@ -462,6 +532,7 @@ fn lower_in<'a>(
         bridge_families,
         module_dirs,
         sources,
+        external_globals,
         initializers: BTreeMap::new(),
         program: Program::default(),
         next: 0,
@@ -476,13 +547,19 @@ fn lower_in<'a>(
     if allow_foreign_bridge {
         foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
     }
-    memory::validate_program(&lower.program).map_err(LowerError::Program)?;
+    memory::validate_program_with_externals(&lower.program, &lower.external_globals)
+        .map_err(LowerError::Program)?;
     Ok(lower.program)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "internal lowering mode flags"
+)]
 struct Lower<'a> {
     declarations: Option<scalar_context::ScalarContext<'a>>,
     allow_foreign_bridge: bool,
+    stdlib_foreign_only: bool,
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     current_in_fallback: bool,
@@ -490,6 +567,7 @@ struct Lower<'a> {
     bridge_families: foreign_bridge::BridgeFamilies,
     module_dirs: BTreeMap<String, String>,
     sources: BTreeMap<Name, &'a Item>,
+    external_globals: BTreeSet<Name>,
     initializers: BTreeMap<Name, CodeId>,
     program: Program,
     next: CodeId,
@@ -499,100 +577,7 @@ struct Lower<'a> {
     in_for_each_body: BTreeSet<String>,
 }
 
-/// A lowered memory-IR block paired with pre-order source spans for each `emit`.
-struct SpannedBlock {
-    block: Block,
-    spans: Vec<MemorySpan>,
-}
-
-/// A lowered memory-IR function paired with pre-order source spans for each `emit`.
-struct SpannedFunction {
-    params: Vec<Local>,
-    body: SpannedBlock,
-}
-
-/// One ANF function under construction. Branches get their own builders,
-/// never copies of the caller's continuation.
-struct Code {
-    params: Vec<Local>,
-    next: Local,
-    instructions: Vec<Instruction>,
-    spans: Vec<MemorySpan>,
-}
-
-impl Code {
-    fn new(params: Vec<Local>) -> Self {
-        let next = params
-            .iter()
-            .copied()
-            .max()
-            .map_or(0, |last| last.saturating_add(1));
-        Self {
-            params,
-            next,
-            instructions: Vec::new(),
-            spans: Vec::new(),
-        }
-    }
-
-    fn emit(&mut self, value: Operation, span: Span) -> Result<Local, LowerError> {
-        let binding = self.next;
-        self.next = self.next.checked_add(1).ok_or(LowerError::Limit(span))?;
-        self.instructions.push(Instruction::Let { binding, value });
-        self.spans.push(MemorySpan {
-            file: span.file.index(),
-            start: span.start,
-            end: span.end,
-        });
-        Ok(binding)
-    }
-
-    fn finish(self, value: Local) -> SpannedFunction {
-        SpannedFunction {
-            params: self.params,
-            body: SpannedBlock {
-                block: Block {
-                    instructions: self.instructions,
-                    exit: Exit::Return(value),
-                },
-                spans: self.spans,
-            },
-        }
-    }
-
-    fn branch(
-        mut self,
-        condition: Local,
-        then_: SpannedBlock,
-        else_: SpannedBlock,
-    ) -> SpannedBlock {
-        self.spans.extend(then_.spans);
-        self.spans.extend(else_.spans);
-        SpannedBlock {
-            block: Block {
-                instructions: self.instructions,
-                exit: Exit::Branch {
-                    condition,
-                    then_: Box::new(then_.block),
-                    else_: Box::new(else_.block),
-                },
-            },
-            spans: self.spans,
-        }
-    }
-
-    /// A successor inherits the allocated local namespace, but not the
-    /// instructions or continuation of its predecessor.
-    fn successor(&self) -> Self {
-        Self {
-            params: self.params.clone(),
-            next: self.next,
-            instructions: vec![],
-            spans: vec![],
-        }
-    }
-}
-
+use code_builder::{Code, SpannedBlock, SpannedFunction};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");

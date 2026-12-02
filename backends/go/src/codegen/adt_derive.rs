@@ -1,20 +1,20 @@
-//! Typed derived operations (`Eq`, `Ord`, `Hash`, `Show`, and `Ord`
-//! comparison operators) on by-value closed ADTs and concrete `Result`
-//! instantiations, verifying every field dictionary so custom hand-written
-//! instances are never bypassed.
+//! Dictionary verification for compiler-derived and built-in `Eq`, `Ord`,
+//! `Hash`, and `Show` instances across closed ADTs, concrete `Result` and
+//! `Option` layouts, closed records, concrete tuples, and `Ordering`.
+//!
+//! Every field and context dictionary is checked against its canonical derived
+//! or `Instances` origin so custom user-written instances are never bypassed.
 
 use std::collections::HashMap;
 
 use flick_backend_support::Known;
-use flick_ir::{Dict, Expr, ExprKind, ItemKind, Lang, Module, STRUCTURAL};
-use flick_pretty::docvec;
+use flick_ir::{Dict, ItemKind, Lang, Module, STRUCTURAL};
 
-use super::Gen;
-use super::adt::{AdtOps, AdtShape, AdtSlot};
+use super::adt::{AdtShape, AdtSlot};
 use super::arith::Native;
-use super::go_type::{GoType, OptPayload, OptRepr, Typed};
-use super::layout::{Code, call};
+use super::go_type::{OptPayload, OptRepr};
 use super::record::{RecordShape, RecordSlot};
+use super::tuple::{TupleShape, TupleSlot, prelude_mod};
 
 /// Recorded metadata for a compiler-derived `Eq`/`Ord`/`Hash`/`Show` instance.
 pub(super) struct DerivedEntry {
@@ -64,42 +64,8 @@ pub(super) fn derived_instances(modules: &[&Module], lang: &Known) -> DerivedIns
     out
 }
 
-/// A verified derived/built-in operation lowered directly on a by-value `AdtShape`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum AdtMethod {
-    Eq(AdtShape),
-    Compare(AdtShape),
-    OrdCmp(AdtShape, &'static str),
-    Hash(AdtShape),
-    Show(AdtShape),
-}
-
-impl AdtMethod {
-    pub(super) fn arity(&self) -> usize {
-        match self {
-            AdtMethod::Eq(_) | AdtMethod::Compare(_) | AdtMethod::OrdCmp(_, _) => 2,
-            AdtMethod::Hash(_) | AdtMethod::Show(_) => 1,
-        }
-    }
-
-    pub(super) fn shape(&self) -> &AdtShape {
-        match self {
-            AdtMethod::Eq(s)
-            | AdtMethod::Compare(s)
-            | AdtMethod::OrdCmp(s, _)
-            | AdtMethod::Hash(s)
-            | AdtMethod::Show(s) => s,
-        }
-    }
-
-    pub(super) fn result(&self) -> Option<GoType> {
-        match self {
-            AdtMethod::Eq(_) | AdtMethod::OrdCmp(_, _) => Some(GoType::Scalar(Native::Bool)),
-            AdtMethod::Compare(_) => None,
-            AdtMethod::Hash(_) => Some(GoType::Scalar(Native::Int)),
-            AdtMethod::Show(_) => Some(GoType::Scalar(Native::String)),
-        }
-    }
+pub(super) fn class_short_name<'a>(lang: &Known<'a>, class: Lang) -> Option<&'a str> {
+    lang.get(class).map(|(_, n)| n)
 }
 
 fn subst_dict(dict: &Dict, env: &[(&str, &Dict)]) -> Option<Dict> {
@@ -132,10 +98,6 @@ fn subst_dict(dict: &Dict, env: &[(&str, &Dict)]) -> Option<Dict> {
         }
         _ => None,
     }
-}
-
-fn class_short_name<'a>(lang: &Known<'a>, class: Lang) -> Option<&'a str> {
-    lang.get(class).map(|(_, n)| n)
 }
 
 /// Unwraps `Dict::Super` chains when the superclass is a known derived or built-in
@@ -171,7 +133,6 @@ fn resolve_dict(
                         let resolved = subst_dict(super_dict, &env)?;
                         return resolve_dict(&resolved, expected_class, lang, derived);
                     }
-                    // Built-in scalar/Unit/Option/Result superclasses live in `Instances`.
                     let instances_mod = lang.get(Lang::Instances)?.0;
                     if module == instances_mod
                         && let Some((_, tail)) = name.split_once(' ')
@@ -240,11 +201,34 @@ fn scalar_lang_name<'a>(lang: &Known<'a>, n: Native) -> Option<&'a str> {
         Native::UInt32 => Lang::UInt32,
         Native::UInt64 => Lang::UInt64,
         Native::Float32 => Lang::Float32,
+        Native::BigInt => Lang::BigInt,
     };
     lang.get(role).map(|(_, name)| name)
 }
 
-fn dict_matches_adt(
+pub(super) fn dict_matches_ordering(
+    dict: &Dict,
+    class: Lang,
+    lang: &Known,
+    derived: &DerivedInstances,
+) -> bool {
+    let Some(resolved) = resolve_dict(dict, class, lang, derived) else {
+        return false;
+    };
+    let Dict::Instance { module, name, args } = &resolved else {
+        return false;
+    };
+    let Some((instances_mod, _)) = lang.get(Lang::Instances) else {
+        return false;
+    };
+    let Some(cls_name) = class_short_name(lang, class) else {
+        return false;
+    };
+    let _ = prelude_mod(lang);
+    module == instances_mod && args.is_empty() && name == &format!("{cls_name} Ordering")
+}
+
+pub(super) fn dict_matches_adt(
     dict: &Dict,
     class: Lang,
     shape: &AdtShape,
@@ -326,7 +310,7 @@ fn dict_matches_adt(
     offset == entry.field_dicts.len()
 }
 
-fn dict_matches_opt(
+pub(super) fn dict_matches_opt(
     dict: &Dict,
     class: Lang,
     repr: &OptRepr,
@@ -359,13 +343,18 @@ fn dict_matches_opt(
         OptRepr::Flag(OptPayload::Int) => AdtSlot::Scalar(Native::Int),
         OptRepr::Flag(OptPayload::Float) => AdtSlot::Scalar(Native::Float),
         OptRepr::Flag(OptPayload::String) => AdtSlot::Scalar(Native::String),
-        OptRepr::Flag(OptPayload::Nested(inner)) => AdtSlot::Opt((**inner).clone()),
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => return false,
+        OptRepr::Flag(OptPayload::BigInt) => AdtSlot::Scalar(Native::BigInt),
+        OptRepr::Flag(OptPayload::Ordering) => AdtSlot::Ordering,
+        OptRepr::Flag(OptPayload::Tuple(t)) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
+        OptRepr::Flag(OptPayload::Nested(inner)) if !inner.contains_value() => {
+            AdtSlot::Opt((**inner).clone())
+        }
+        OptRepr::RefSentinel | OptRepr::Flag(_) => return false,
     };
     dict_matches_slot(&args[0], class, &inner_slot, lang, derived)
 }
 
-fn dict_matches_record(
+pub(super) fn dict_matches_record(
     dict: &Dict,
     class: Lang,
     rec: &RecordShape,
@@ -388,7 +377,6 @@ fn dict_matches_record(
     if dcls != cls_name || fields.len() != rec.fields.len() {
         return false;
     }
-    // Structural record field dictionaries are ordered by UTF-16 label order.
     let mut order: Vec<usize> = (0..rec.fields.len()).collect();
     order.sort_by(|&a, &b| {
         rec.fields[a]
@@ -399,8 +387,50 @@ fn dict_matches_record(
     for (dict_field, idx) in fields.iter().zip(order) {
         let slot = match &rec.fields[idx].1 {
             RecordSlot::Scalar(n) => AdtSlot::Scalar(*n),
+            RecordSlot::Ordering => AdtSlot::Ordering,
             RecordSlot::Adt(a) => AdtSlot::Adt(Box::new(a.clone())),
-            RecordSlot::Value => return false,
+            RecordSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(Box::new(t.clone())),
+            RecordSlot::Value | RecordSlot::Tuple(_) => return false,
+        };
+        if !dict_matches_slot(dict_field, class, &slot, lang, derived) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn dict_matches_tuple(
+    dict: &Dict,
+    class: Lang,
+    tup: &TupleShape,
+    lang: &Known,
+    derived: &DerivedInstances,
+) -> bool {
+    let Some(resolved) = resolve_dict(dict, class, lang, derived) else {
+        return false;
+    };
+    let Dict::Structural {
+        class: dcls,
+        fields,
+    } = &resolved
+    else {
+        return false;
+    };
+    let Some(cls_name) = class_short_name(lang, class) else {
+        return false;
+    };
+    if dcls != cls_name || fields.len() != tup.fields.len() {
+        return false;
+    }
+    for (dict_field, tslot) in fields.iter().zip(&tup.fields) {
+        let slot = match tslot {
+            TupleSlot::Scalar(n) => AdtSlot::Scalar(*n),
+            TupleSlot::Ordering => AdtSlot::Ordering,
+            TupleSlot::Opt(r) if !r.contains_value() => AdtSlot::Opt(r.clone()),
+            TupleSlot::Record(r) if !r.contains_value() => AdtSlot::Record(r.clone()),
+            TupleSlot::Adt(a) => AdtSlot::Adt(a.clone()),
+            TupleSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
+            TupleSlot::Opt(_) | TupleSlot::Record(_) | TupleSlot::Tuple(_) => return false,
         };
         if !dict_matches_slot(dict_field, class, &slot, lang, derived) {
             return false;
@@ -435,6 +465,7 @@ fn dict_matches_slot(
             };
             module == instances_mod && args.is_empty() && name == &format!("{cls_name} {ty_name}")
         }
+        AdtSlot::Ordering => dict_matches_ordering(dict, class, lang, derived),
         AdtSlot::Unit => {
             let Some(resolved) = resolve_dict(dict, class, lang, derived) else {
                 return false;
@@ -456,94 +487,6 @@ fn dict_matches_slot(
         AdtSlot::Opt(r) => dict_matches_opt(dict, class, r, lang, derived),
         AdtSlot::Record(r) => dict_matches_record(dict, class, r, lang, derived),
         AdtSlot::Adt(a) => dict_matches_adt(dict, class, a, lang, derived),
-    }
-}
-
-impl<'a> Gen<'a> {
-    /// Recognizes a derived `Eq`/`Ord`/`Hash`/`Show` method or `Ord` comparison
-    /// operator on a by-value closed ADT operand.
-    pub(super) fn adt_method_head(
-        &self,
-        head: &Expr,
-        operand: Option<&Expr>,
-        operand_ty: Option<&GoType>,
-    ) -> Option<AdtMethod> {
-        let derived = self.derived?;
-        let lang = self.input.lang;
-        let shape = if let Some(GoType::Adt(s)) = operand_ty {
-            s.clone()
-        } else {
-            let op = operand?;
-            match self.predict_go_type(op, &[]) {
-                Some(GoType::Adt(s)) => s,
-                _ => self.adt_shape_of(op.ty.as_deref())?,
-            }
-        };
-        match &head.kind {
-            ExprKind::Method { dict, name, .. } => {
-                let (class, method) = if name == "eq" {
-                    (Lang::Eq, AdtMethod::Eq(shape.clone()))
-                } else if name == "compare" {
-                    (Lang::Ord, AdtMethod::Compare(shape.clone()))
-                } else if name == "hash" {
-                    (Lang::Hash, AdtMethod::Hash(shape.clone()))
-                } else if lang.get(Lang::ShowMethod).is_some_and(|(_, m)| m == name) {
-                    (Lang::Show, AdtMethod::Show(shape.clone()))
-                } else {
-                    return None;
-                };
-                dict_matches_adt(dict, class, &shape, lang, derived).then_some(method)
-            }
-            ExprKind::Dicts(inner, dicts) if dicts.len() == 1 => {
-                let ExprKind::Global { module, name, .. } = &inner.kind else {
-                    return None;
-                };
-                let op = if lang.is(Lang::OrdLt, module, name) {
-                    "< 0"
-                } else if lang.is(Lang::OrdLe, module, name) {
-                    "<= 0"
-                } else if lang.is(Lang::OrdGt, module, name) {
-                    "> 0"
-                } else if lang.is(Lang::OrdGe, module, name) {
-                    ">= 0"
-                } else {
-                    return None;
-                };
-                dict_matches_adt(&dicts[0], Lang::Ord, &shape, lang, derived)
-                    .then_some(AdtMethod::OrdCmp(shape, op))
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn adt_method_call(&mut self, method: &AdtMethod, all: &[Code<'a>]) -> Typed<'a> {
-        let a = self.a;
-        let code = match method {
-            AdtMethod::Eq(s) => {
-                self.register_adt(s);
-                s.eq_doc(a, all[0].doc, all[1].doc).into()
-            }
-            AdtMethod::Compare(s) => {
-                self.register_adt_ops(s, AdtOps::ORD);
-                call(a, a.alloc_str(&s.ord_fn()), [all[0].doc, all[1].doc]).into()
-            }
-            AdtMethod::OrdCmp(s, op) => {
-                self.register_adt_ops(s, AdtOps::ORD);
-                let c = call(a, a.alloc_str(&s.cmp_fn()), [all[0].doc, all[1].doc]);
-                docvec![a, "(", c, " ", *op, ")"].into()
-            }
-            AdtMethod::Hash(s) => {
-                self.register_adt_ops(s, AdtOps::HASH);
-                call(a, a.alloc_str(&s.hash_fn()), [all[0].doc]).into()
-            }
-            AdtMethod::Show(s) => {
-                self.register_adt_ops(s, AdtOps::SHOW);
-                call(a, a.alloc_str(&s.show_fn()), [all[0].doc]).into()
-            }
-        };
-        Typed {
-            code,
-            ty: method.result(),
-        }
+        AdtSlot::Tuple(t) => dict_matches_tuple(dict, class, t, lang, derived),
     }
 }

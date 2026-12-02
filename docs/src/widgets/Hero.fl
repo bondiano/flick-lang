@@ -74,7 +74,7 @@ let press model =
     try
       let diagnostics =
         timeout 30000 (task { check (if lying then lying_source else honest_source) })
-      match List.find (fun diagnostic -> diagnostic.severity == "error") diagnostics with
+      match List.find (_.severity == "error") diagnostics with
       | Some diagnostic -> Caught diagnostic
       | None -> Holds
     with

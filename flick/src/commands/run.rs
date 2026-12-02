@@ -382,6 +382,15 @@ pub fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
     if vm::is_vm_target(options.target.as_deref(), found.as_ref().ok()) {
         return vm::run(options, global);
     }
+    if options.attach.is_some() || options.attach_token_file.is_some() {
+        let diag = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`--attach` requires `--target vm`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return ExitCode::from(2);
+    }
     let project = match found {
         Ok(p) => p,
         Err((sources, diagnostics)) => {

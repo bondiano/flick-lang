@@ -99,7 +99,7 @@ server : Config.Config Server
 let server =
   Config.string "HOST"
   |> Config.flat_map (fun host ->
-    Config.port "PORT" |> Config.map (fun port -> { host = host; port = port })
+    Config.port "PORT" |> Config.map ({ host = host; port = _ })
   )
 
 even : Int ->{; Config.ConfigError} Int
@@ -121,7 +121,7 @@ let own =
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
-  Platform.stdout_line (read server (fun s -> s.host ++ ":" ++ show s.port))
+  Platform.stdout_line (read server (_1.host ++ ":" ++ show _1.port))
   Platform.stdout_line (read (Config.boolean "DEBUG") show)
   Platform.stdout_line (read (Config.all [Config.number "RATIO", Config.finite "RATIO", Config.map Int.to_float (Config.int "COUNT")]) show)
   Platform.stdout_line (read (Config.number "NAN") show)
@@ -251,7 +251,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 simple : Logger.Logger String
-let simple = Logger.make (fun o -> show o.logLevel ++ " " ++ String.join " " o.message)
+let simple = Logger.make (show _1.logLevel ++ " " ++ String.join " " _1.message)
 
 replace : Logger.LayerOptions
 let replace = { mergeWithExisting = false }
@@ -307,7 +307,7 @@ let main () =
     seed = Some 7
     replay = None
   }
-  let res = Arbitrary.check opts (fun pt -> pt.x < 5) (Arbitrary.from_schema Pt.schema)
+  let res = Arbitrary.check opts (_.x < 5) (Arbitrary.from_schema Pt.schema)
   let _ = Arbitrary.format_check_failure res
   ()
 "#;

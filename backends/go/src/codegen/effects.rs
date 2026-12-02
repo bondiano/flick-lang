@@ -196,7 +196,13 @@ impl<'a> Gen<'a> {
             match &self.returns {
                 Some(GoType::Opt(r)) => docvec![a, "return ", r.none_code(a)],
                 None => a.text("return flickrt.None"),
-                Some(GoType::Scalar(_) | GoType::Record(_) | GoType::Adt(_)) => {
+                Some(
+                    GoType::Scalar(_)
+                    | GoType::Ordering
+                    | GoType::Record(_)
+                    | GoType::Adt(_)
+                    | GoType::Tuple(_),
+                ) => {
                     unreachable!("`?` only appears in Option-returning functions")
                 }
             }
@@ -218,7 +224,13 @@ impl<'a> Gen<'a> {
                     ty: None,
                 }
             }
-            Some(GoType::Scalar(_) | GoType::Record(_) | GoType::Adt(_)) => {
+            Some(
+                GoType::Scalar(_)
+                | GoType::Ordering
+                | GoType::Record(_)
+                | GoType::Adt(_)
+                | GoType::Tuple(_),
+            ) => {
                 unreachable!("`?` only unwraps Option")
             }
         }

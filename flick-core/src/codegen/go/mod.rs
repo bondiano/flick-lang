@@ -6,6 +6,8 @@ pub use flick_backend_go::codegen::*;
 #[cfg(test)]
 mod adt_tests;
 #[cfg(test)]
+mod bigint_tests;
+#[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
 mod decide_tests;
@@ -35,5 +37,7 @@ mod runtime_reach_tests;
 mod scalar_fields_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tuple_ordering_tests;
 #[cfg(test)]
 mod typed_tests;

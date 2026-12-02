@@ -158,9 +158,9 @@ fn lazy_seq_generators_zip_and_early_break_release_roots_at_every_fuel_prefix() 
 
 answer : Unit ->{} String
 let answer () =
-  let evens = Seq.from 0 |> Seq.map (fun n -> n * 2) |> Seq.take 4
+  let evens = Seq.from 0 |> Seq.map (* 2) |> Seq.take 4
   let pairs = Seq.zip evens (Seq.of_list ["a", "b", "c"]) |> Seq.to_list
-  let folded = Seq.from 1 |> Seq.take 5 |> Seq.fold (fun a x -> a + x) 0
+  let folded = Seq.from 1 |> Seq.take 5 |> Seq.fold (+) 0
   show pairs ++ "|" ++ show folded
 "#;
     assert_all_fuel_prefixes(

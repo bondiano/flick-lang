@@ -124,14 +124,14 @@ func NumberMultiplyAll(xs Value) float64 {
 }
 
 // NumberSign is `Float.sign`: NaN is less.
-func NumberSign(x float64) Value {
+func NumberSign(x float64) Ord {
 	switch {
 	case x > 0:
-		return GT
+		return OrdGT
 	case x == 0:
-		return EQ
+		return OrdEQ
 	}
-	return LT
+	return OrdLT
 }
 
 // NumberNextPow2 is the least power of two at least n and at least 2, NaN
@@ -214,127 +214,142 @@ func exactInt(x float64) *big.Int {
 	return n
 }
 
-func big2(f func(z, x, y *big.Int) *big.Int, a, b Value) Value {
-	return f(new(big.Int), a.(*big.Int), b.(*big.Int))
+func BigIntSum(a, self *big.Int) *big.Int      { return AddBig(self, a) }
+func BigIntSubtract(a, self *big.Int) *big.Int { return SubBig(self, a) }
+func BigIntMultiply(a, self *big.Int) *big.Int { return MulBig(self, a) }
+func BigIntIncrement(n *big.Int) *big.Int      { return newBig().Add(n, bigOne) }
+func BigIntDecrement(n *big.Int) *big.Int      { return newBig().Sub(n, bigOne) }
+func BigIntAbs(n *big.Int) *big.Int            { return newBig().Abs(n) }
+
+func BigIntMin(a, self *big.Int) *big.Int {
+	if self.Cmp(a) < 1 {
+		return self
+	}
+	return a
 }
 
-func BigIntSum(a, self Value) Value      { return big2((*big.Int).Add, self, a) }
-func BigIntSubtract(a, self Value) Value { return big2((*big.Int).Sub, self, a) }
-func BigIntMultiply(a, self Value) Value { return big2((*big.Int).Mul, self, a) }
-func BigIntIncrement(n Value) Value      { return new(big.Int).Add(n.(*big.Int), bigOne) }
-func BigIntDecrement(n Value) Value      { return new(big.Int).Sub(n.(*big.Int), bigOne) }
-func BigIntAbs(n Value) Value            { return new(big.Int).Abs(n.(*big.Int)) }
-func BigIntMin(a, self Value) Value      { return orderMin(bigOrder, self, a) }
-func BigIntMax(a, self Value) Value      { return orderMax(bigOrder, self, a) }
-func BigIntLess(a, self Value) Value     { return less(bigOrder, a, self) }
-func BigIntLessEq(a, self Value) Value   { return lessEq(bigOrder, a, self) }
-func BigIntGreater(a, self Value) Value  { return greater(bigOrder, a, self) }
-func BigIntGreaterEq(a, self Value) Value {
-	return greaterEq(bigOrder, a, self)
+func BigIntMax(a, self *big.Int) *big.Int {
+	if self.Cmp(a) > -1 {
+		return self
+	}
+	return a
 }
-func BigIntBetween(options, x Value) Value { return between(bigOrder, options, x) }
-func BigIntClamp(options, x Value) Value   { return clamp(bigOrder, options, x) }
-func BigIntSign(n Value) Value             { return ordering(n.(*big.Int).Sign()) }
+
+func BigIntLess(a, self *big.Int) bool      { return self.Cmp(a) < 0 }
+func BigIntLessEq(a, self *big.Int) bool    { return self.Cmp(a) <= 0 }
+func BigIntGreater(a, self *big.Int) bool   { return self.Cmp(a) > 0 }
+func BigIntGreaterEq(a, self *big.Int) bool { return self.Cmp(a) >= 0 }
+
+func BigIntBetween(options Value, x *big.Int) bool {
+	lo, hi := bounds(options)
+	return x.Cmp(lo.(*big.Int)) >= 0 && x.Cmp(hi.(*big.Int)) <= 0
+}
+
+func BigIntClamp(options Value, x *big.Int) *big.Int {
+	lo, hi := bounds(options)
+	return BigIntMin(hi.(*big.Int), BigIntMax(lo.(*big.Int), x))
+}
+
+func BigIntSign(n *big.Int) Ord { return Ord(n.Sign()) }
 
 func bigintError(message string) Value { return Err(NewData(arithmeticTagOf(), message)) }
 
 // BigIntDivide and BigIntRemainder truncate towards zero; by zero they are
 // an error.
-func BigIntDivide(a, b Value) Value {
-	if b.(*big.Int).Sign() == 0 {
+func BigIntDivide(a, b *big.Int) Value {
+	if b.Sign() == 0 {
 		return bigintError("division by zero")
 	}
-	return Ok(big2((*big.Int).Quo, a, b))
+	return Ok(newBig().Quo(a, b))
 }
 
-func BigIntRemainder(a, b Value) Value {
-	if b.(*big.Int).Sign() == 0 {
+func BigIntRemainder(a, b *big.Int) Value {
+	if b.Sign() == 0 {
 		return bigintError("division by zero")
 	}
-	return Ok(big2((*big.Int).Rem, a, b))
+	return Ok(remInto(newBig(), a, b))
 }
 
-func BigIntGcd(a, self Value) Value { return new(big.Int).Abs(gcd(self.(*big.Int), a.(*big.Int))) }
+func BigIntGcd(a, self *big.Int) *big.Int { return newBig().Abs(gcd(self, a)) }
 
 func gcd(a, b *big.Int) *big.Int {
-	x, y := new(big.Int).Set(a), new(big.Int).Set(b)
+	x, y := newBig().Set(a), newBig().Set(b)
 	for y.Sign() != 0 {
-		x, y = y, new(big.Int).Rem(x, y)
+		x, y = y, remInto(x, x, y)
 	}
 	return x
 }
 
-func BigIntLcm(a, self Value) Value {
-	x, y := self.(*big.Int), a.(*big.Int)
-	if x.Sign() == 0 || y.Sign() == 0 {
-		return new(big.Int)
+func BigIntLcm(a, self *big.Int) *big.Int {
+	if self.Sign() == 0 || a.Sign() == 0 {
+		return bigZero
 	}
-	p := new(big.Int).Mul(x, y)
-	return p.Abs(p.Quo(p, new(big.Int).Abs(gcd(x, y))))
+	p := newBig().Mul(self, a)
+	return p.Abs(p.Quo(p, newBig().Abs(gcd(self, a))))
 }
 
 // BigIntSqrt is the floor of the square root, nothing below zero.
-func BigIntSqrt(n Value) Value {
-	x := n.(*big.Int)
-	if x.Sign() < 0 {
-		return None
+func BigIntSqrt(n *big.Int) Opt[*big.Int] {
+	if n.Sign() < 0 {
+		return Opt[*big.Int]{}
 	}
-	return Some(new(big.Int).Sqrt(x))
+	return Opt[*big.Int]{Val: newBig().Sqrt(n), Ok: true}
 }
 
-func BigIntSumAll(xs Value) Value {
-	out := new(big.Int)
+func BigIntSumAll(xs Value) *big.Int {
+	out := newBig()
 	for _, x := range List(xs) {
 		out.Add(out, x.(*big.Int))
 	}
 	return out
 }
 
-func BigIntMultiplyAll(xs Value) Value {
-	out := big.NewInt(1)
+func BigIntMultiplyAll(xs Value) *big.Int {
+	out := newBig().SetInt64(1)
 	for _, x := range List(xs) {
 		if x.(*big.Int).Sign() == 0 {
-			return new(big.Int)
+			return bigZero
 		}
 		out.Mul(out, x.(*big.Int))
 	}
 	return out
 }
 
-var maxSafeBig = big.NewInt(maxSafe)
+var (
+	maxSafeBig = big.NewInt(maxSafe)
+	minSafeBig = big.NewInt(-maxSafe)
+)
 
-func BigIntToNumber(n Value) Value {
-	x := n.(*big.Int)
-	if new(big.Int).Abs(x).Cmp(maxSafeBig) > 0 {
-		return None
+func BigIntToNumber(n *big.Int) Opt[float64] {
+	if n.Cmp(maxSafeBig) > 0 || n.Cmp(minSafeBig) < 0 {
+		return Opt[float64]{}
 	}
-	return Some(float64(x.Int64()))
+	return Opt[float64]{Val: float64(n.Int64()), Ok: true}
 }
 
-func BigIntFromNumber(n Value) Value {
-	x := n.(float64)
+func BigIntFromNumber(x float64) Opt[*big.Int] {
 	if math.Abs(x) > maxSafe || x != math.Trunc(x) {
-		return None
+		return Opt[*big.Int]{}
 	}
-	return Some(big.NewInt(int64(x)))
+	return Opt[*big.Int]{Val: bigFromInt64(int64(x)), Ok: true}
 }
 
 // BigIntFromString is JS `BigInt(s)`: decimal with a sign, or unsigned
 // `0x`/`0o`/`0b` digits, in white space.
-func BigIntFromString(s Value) Value {
-	text := strings.TrimFunc(s.(string), isJSSpace)
+func BigIntFromString(s string) Opt[*big.Int] {
+	text := strings.TrimFunc(s, isJSSpace)
 	if text == "" {
-		return None
+		return Opt[*big.Int]{}
 	}
 	if radix.re().MatchString(text) {
-		n, _ := new(big.Int).SetString(text, 0)
-		return Some(n)
+		n, _ := newBig().SetString(text, 0)
+		return Opt[*big.Int]{Val: n, Ok: true}
 	}
-	if !finiteInt.re().MatchString(text) {
-		return None
+	if !isDecimalInt(text) {
+		return Opt[*big.Int]{}
 	}
-	n, _ := new(big.Int).SetString(strings.TrimPrefix(text, "+"), 10)
-	return Some(n)
+	n, _ := newBig().SetString(strings.TrimPrefix(text, "+"), 10)
+	return Opt[*big.Int]{Val: n, Ok: true}
 }
 
 func DecimalMin(a, self Value) Value        { return orderMin(decOrder, self, a) }

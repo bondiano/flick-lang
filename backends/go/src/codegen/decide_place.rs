@@ -4,6 +4,7 @@ use flick_backend_support::decision::{Place, Step, Test};
 use flick_ir::{JsClass, Lit, Rep};
 use flick_pretty::{Document, Documentable, docvec};
 
+use super::arith::Native;
 use super::decide::Walk;
 use super::expr::enum_literal;
 use super::go_type::{GoType, OptCon};
@@ -46,7 +47,11 @@ impl<'a> Gen<'a> {
                 }
                 _ => None,
             },
-            Step::Item(_) | Step::Rest(_) => None,
+            Step::Item(i) => match self.place_type(w, *from) {
+                Some(GoType::Tuple(shape)) => shape.field_go_type(*i),
+                _ => None,
+            },
+            Step::Rest(_) => None,
         }
     }
 
@@ -101,7 +106,12 @@ impl<'a> Gen<'a> {
             }
             Step::Item(i) => {
                 let of = self.place(w, from);
-                call(a, "flickrt.At", [of, i.to_doc(a)])
+                if let Some(GoType::Tuple(shape)) = self.place_type(w, from) {
+                    self.register_tuple(&shape);
+                    docvec![a, of, ".f", *i]
+                } else {
+                    call(a, "flickrt.At", [of, i.to_doc(a)])
+                }
             }
             Step::Rest(n) => {
                 let of = self.place(w, from);
@@ -138,6 +148,12 @@ impl<'a> Gen<'a> {
         let subject = self.place(w, place);
         match test {
             Test::Tag(c) => {
+                if matches!(self.place_type(w, place), Some(GoType::Ordering)) {
+                    let oc = self
+                        .ord_con(c)
+                        .expect("Ordering value tested with Ordering constructor");
+                    return docvec![a, "(", subject, " == ", oc.go_lit(), ")"];
+                }
                 if let Some(GoType::Opt(repr)) = self.place_type(w, place) {
                     return match self.opt_con(c) {
                         Some(OptCon::Some) => repr.is_some_doc(a, subject),
@@ -192,7 +208,12 @@ impl<'a> Gen<'a> {
             // compares a value with one: by its type, then by what it holds
             Test::Lit(lit @ Lit::BigInt(_)) => {
                 let lit = self.literal(lit).to_doc(a);
-                call(a, "flickrt.Same", [subject, lit])
+                let f = if self.place_type(w, place) == Some(GoType::Scalar(Native::BigInt)) {
+                    "flickrt.EqBigInt"
+                } else {
+                    "flickrt.Same"
+                };
+                call(a, f, [subject, lit])
             }
             Test::Lit(lit) => {
                 let lit_doc =

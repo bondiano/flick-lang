@@ -231,7 +231,7 @@ main : Float -> String
 let main radius =
   let c = Circle radius
   let r = Rect 2.0 5.0
-  let mapped = opt_map (fun x -> x + 1.5) (Some (area c + area r))
+  let mapped = opt_map (+ 1.5) (Some (area c + area r))
   let opt_val =
     match mapped with
     | Some v -> v

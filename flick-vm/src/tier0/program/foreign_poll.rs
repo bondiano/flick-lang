@@ -31,17 +31,31 @@ impl Machine<'_, '_> {
 
     fn poll_bridge_once(&mut self) -> Result<(), Error> {
         self.flush_released_handles()?;
+        let mut waited = Duration::ZERO;
+        let slice = Duration::from_millis(50);
         loop {
+            self.poll_external_interrupt()?;
+            if self.interrupt_requested.is_some() && self.check_active_interrupt()? {
+                return Ok(());
+            }
+            if !self.run_queue.is_empty() {
+                return Ok(());
+            }
             let Some(msg) = self
                 .bridge
                 .as_deref_mut()
                 .expect("bridge opened")
-                .recv_timeout(Duration::from_secs(10))?
+                .recv_timeout(slice)?
             else {
-                return Err(Error::HostBridge(
-                    "bridge timed out waiting for async event".into(),
-                ));
+                waited = waited.saturating_add(slice);
+                if self.foreign.callbacks.is_empty() && waited >= Duration::from_secs(10) {
+                    return Err(Error::HostBridge(
+                        "bridge timed out waiting for async event".into(),
+                    ));
+                }
+                continue;
             };
+            waited = Duration::ZERO;
             self.dispatch_bridge_event(&msg)?;
             if !self.run_queue.is_empty()
                 || !self.timers.is_empty()
@@ -56,7 +70,11 @@ impl Machine<'_, '_> {
         match msg.get("type").and_then(Json::as_str) {
             Some("stdout") => {
                 if let Some(text) = msg.get("text").and_then(Json::as_str) {
-                    self.stdout.push_str(text);
+                    if let Some(sink) = self.console_sink.as_deref_mut() {
+                        sink.write_stdout(text);
+                    } else {
+                        self.stdout.push_str(text);
+                    }
                 }
             }
             Some("call_done") => {
@@ -338,6 +356,8 @@ impl Machine<'_, '_> {
     fn cleanup_foreign_roots(&mut self, roots: &mut Vec<Value>) {
         roots.extend(mem::take(&mut self.foreign.callbacks).into_values());
         self.foreign.cb_by_obj.clear();
+        self.foreign.cb_globals.clear();
+        self.foreign.pending_global_objs.clear();
         for (d, g) in mem::take(&mut self.foreign.dict_getters).into_values() {
             roots.push(d);
             roots.push(g);

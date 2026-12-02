@@ -85,3 +85,28 @@ failureInspect *FailureInspect
 failureRethrow *FailureRethrow
 rawCauseInspect *RawCauseInspect
 describeReport DescribeReport
+
+[flick:BigInt]
+abs BigIntAbs(*big.Int) *big.Int
+sum BigIntSum(*big.Int, *big.Int) *big.Int
+subtract BigIntSubtract(*big.Int, *big.Int) *big.Int
+multiply BigIntMultiply(*big.Int, *big.Int) *big.Int
+increment BigIntIncrement(*big.Int) *big.Int
+decrement BigIntDecrement(*big.Int) *big.Int
+gcd BigIntGcd(*big.Int, *big.Int) *big.Int
+lcm BigIntLcm(*big.Int, *big.Int) *big.Int
+sqrt BigIntSqrt(*big.Int) flickrt.Opt[*big.Int]
+sumAll BigIntSumAll(flickrt.Value) *big.Int
+multiplyAll BigIntMultiplyAll(flickrt.Value) *big.Int
+min BigIntMin(*big.Int, *big.Int) *big.Int
+max BigIntMax(*big.Int, *big.Int) *big.Int
+isLessThan BigIntLess(*big.Int, *big.Int) bool
+isLessThanOrEqualTo BigIntLessEq(*big.Int, *big.Int) bool
+isGreaterThan BigIntGreater(*big.Int, *big.Int) bool
+isGreaterThanOrEqualTo BigIntGreaterEq(*big.Int, *big.Int) bool
+between BigIntBetween(flickrt.Value, *big.Int) bool
+clamp BigIntClamp(flickrt.Value, *big.Int) *big.Int
+toNumber BigIntToNumber(*big.Int) flickrt.Opt[float64]
+fromNumber BigIntFromNumber(float64) flickrt.Opt[*big.Int]
+fromString BigIntFromString(string) flickrt.Opt[*big.Int]
+flickSign BigIntSign(*big.Int) flickrt.Ord

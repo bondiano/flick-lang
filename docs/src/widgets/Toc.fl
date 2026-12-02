@@ -19,10 +19,7 @@ let margin = 24
 
 last_matching : (Heading -> Bool) -> List Heading -> Option String
 let last_matching predicate headings =
-  List.fold_left
-    (fun found heading -> if predicate heading then Some heading.id else found)
-    None
-    headings
+  List.fold_left (if predicate _2 then Some _2.id else _1) None headings
 
 /// Whether a scroll to `scroll_y` clears a click or hash pin recorded at `pinned_y`.
 release_pin : PinCheck -> Bool
@@ -34,22 +31,17 @@ let active_heading snapshot =
   match snapshot.headings with
   | [] -> ""
   | [first, ..._] ->
-    if snapshot.pinned != ""
-      && List.any (fun heading -> heading.id == snapshot.pinned) snapshot.headings then
+    if snapshot.pinned != "" && List.any (_.id == snapshot.pinned) snapshot.headings then
       snapshot.pinned
     else if snapshot.at_bottom then
-      match
-        last_matching (fun heading -> heading.top < snapshot.viewport_height) snapshot.headings
-      with
+      match last_matching (_.top < snapshot.viewport_height) snapshot.headings with
       | Some slug -> slug
       | None ->
         match List.last snapshot.headings with
         | Some last -> last.id
         | None -> first.id
     else
-      Option.with_default
-        first.id
-        (last_matching (fun heading -> heading.top <= snapshot.line) snapshot.headings)
+      Option.with_default first.id (last_matching (_.top <= snapshot.line) snapshot.headings)
 
 /// Keep a settled anchor only where it landed, including short sections at the page bottom.
 settle_pin : Snapshot -> String

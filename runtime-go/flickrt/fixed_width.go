@@ -285,17 +285,15 @@ func ShowInt64(n int64) string   { return strconv.FormatInt(n, 10) }
 func ShowUInt64(n uint64) string { return strconv.FormatUint(n, 10) }
 
 // 64-bit bitwise and shift primitives (shift counts masked mod 64).
-func Int64BitAnd(a, b int64) int64             { return a & b }
-func Int64BitOr(a, b int64) int64              { return a | b }
-func Int64BitXor(a, b int64) int64             { return a ^ b }
-func Int64BitNot(a int64) int64                { return ^a }
-func Int64ShiftLeft(a int64, n int32) int64    { return a << (uint32(n) & 63) }
-func Int64ShiftRight(a int64, n int32) int64   { return a >> (uint32(n) & 63) }
+func Int64BitAnd(a, b int64) int64           { return a & b }
+func Int64BitOr(a, b int64) int64            { return a | b }
+func Int64BitXor(a, b int64) int64           { return a ^ b }
+func Int64BitNot(a int64) int64              { return ^a }
+func Int64ShiftLeft(a int64, n int32) int64  { return a << (uint32(n) & 63) }
+func Int64ShiftRight(a int64, n int32) int64 { return a >> (uint32(n) & 63) }
 func Int64ShiftRightUnsigned(a int64, n int32) int64 {
 	return int64(uint64(a) >> (uint32(n) & 63))
 }
-
-var mask64 = new(big.Int).SetUint64(math.MaxUint64)
 
 func valueToUint64Wrap(v Value) uint64 {
 	switch x := v.(type) {
@@ -316,7 +314,7 @@ func valueToUint64Wrap(v Value) uint64 {
 	case uint64:
 		return x
 	case *big.Int:
-		return new(big.Int).And(x, mask64).Uint64()
+		return bigToUint64Wrap(x)
 	}
 	panic(Defect{"invalid integer conversion"})
 }
@@ -360,8 +358,7 @@ func ToFloat32(v Value) Value {
 	case float64:
 		return float32(x)
 	case *big.Int:
-		f, _ := new(big.Float).SetInt(x).Float32()
-		return f
+		return BigIntToFloat32(x)
 	}
 	panic(Defect{"invalid Float32 conversion"})
 }
@@ -389,7 +386,7 @@ func ToFloat64(v Value) Value {
 	case float64:
 		return x
 	case *big.Int:
-		f, _ := new(big.Float).SetInt(x).Float64()
+		f, _ := x.Float64()
 		return f
 	}
 	panic(Defect{"invalid Float conversion"})
@@ -398,21 +395,21 @@ func ToFloat64(v Value) Value {
 func ToBigInt(v Value) Value {
 	switch x := v.(type) {
 	case int8:
-		return big.NewInt(int64(x))
+		return bigFromInt64(int64(x))
 	case int16:
-		return big.NewInt(int64(x))
+		return bigFromInt64(int64(x))
 	case int32:
-		return big.NewInt(int64(x))
+		return bigFromInt64(int64(x))
 	case int64:
-		return big.NewInt(x)
+		return bigFromInt64(x)
 	case uint8:
-		return new(big.Int).SetUint64(uint64(x))
+		return bigFromInt64(int64(x))
 	case uint16:
-		return new(big.Int).SetUint64(uint64(x))
+		return bigFromInt64(int64(x))
 	case uint32:
-		return new(big.Int).SetUint64(uint64(x))
+		return bigFromInt64(int64(x))
 	case uint64:
-		return new(big.Int).SetUint64(x)
+		return bigFromUint64(x)
 	case *big.Int:
 		return x
 	}

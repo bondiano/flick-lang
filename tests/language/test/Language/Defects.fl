@@ -31,4 +31,15 @@ let tests = [
       let text = defect_of (task { show (Int.unsafe_div 1 (List.length (same []))) })
       Test.check (Test.equal "Int.unsafe_div: division by zero" text)
     }),
+  Test.effect_test
+    "a negative BigInt exponent is a defect"
+    (task {
+      let is_defect t = Result.is_ok (Exit.find_defect (Effect.exit t))
+      let fresh = is_defect (task { show (same 2n ** same (-1n)) })
+      let into_l = is_defect (task { show ((same 2n * 3n) ** same (-1n)) })
+      let into_r = is_defect (task { show (same 2n ** (same 1n - 2n)) })
+      let order =
+        defect_of (task { show ((Flick.Defect.defect "left-first" : BigInt) ** same (-1n)) })
+      Test.check (Test.equal ([true, true, true], "left-first") ([fresh, into_l, into_r], order))
+    }),
 ]

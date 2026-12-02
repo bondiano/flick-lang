@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use flick_vm::tier1::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmPools, DisasmStats, DisasmView,
 };
@@ -6,6 +6,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
 
+use super::mouse::MouseMap;
 use super::render;
 use super::state::{Explorer, Focus, Mode, Pool};
 use super::{Exit, exit_action};
@@ -38,7 +39,7 @@ fn fixture() -> BytecodeView {
                     "Repl.View.it",
                     vec![
                         instruction(0, "global", "r0, Pkg.helper", Some(1), Vec::new()),
-                        instruction(1, "branch", "r0, 0002, 0003", None, vec![2, 3]),
+                        instruction(1, "branch", "r0, -> 0002, else 0003", None, vec![2, 3]),
                         instruction(2, "return", "r0", None, Vec::new()),
                         instruction(3, "return", "r1", None, Vec::new()),
                     ],
@@ -191,9 +192,7 @@ fn narrow_terminals_keep_the_active_frame_and_controls_visible() {
     let view = fixture();
     let mut explorer = Explorer::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(47, 19)).expect("test terminal");
-    terminal
-        .draw(|frame| render::draw(frame, &mut explorer, true))
-        .expect("render bytecode");
+    let mouse = draw(&mut terminal, &mut explorer);
     let text = screen_text(&terminal);
     assert!(text.contains("Bytecode"));
     assert!(text.contains("global"));
@@ -202,11 +201,108 @@ fn narrow_terminals_keep_the_active_frame_and_controls_visible() {
     assert!(text.contains("Enter → function f1"));
     assert!(text.contains("q Quit"));
 
-    explorer.input(KeyCode::Tab);
-    terminal
-        .draw(|frame| render::draw(frame, &mut explorer, false))
-        .expect("render function list");
+    assert!(mouse.input(click_on(&terminal, "Tab functions"), &mut explorer));
+    let mouse = draw(&mut terminal, &mut explorer);
     assert!(screen_text(&terminal).contains("Functions"));
+    assert!(mouse.input(click_on(&terminal, "entry"), &mut explorer));
+    draw(&mut terminal, &mut explorer);
+    assert!(screen_text(&terminal).contains("global"));
+}
+
+#[test]
+fn mouse_expands_selects_and_follows_the_global_operand() {
+    let view = fixture();
+    let mut explorer = Explorer::new(&view);
+    let mut terminal = Terminal::new(TestBackend::new(100, 19)).expect("test terminal");
+    let mouse = draw(&mut terminal, &mut explorer);
+    assert!(mouse.input(click_on(&terminal, "Show all"), &mut explorer));
+    assert_eq!(explorer.scope, ViewScope::All);
+
+    let mouse = draw(&mut terminal, &mut explorer);
+    let (column, row) = location(&terminal, "f1    Pkg.helper");
+    assert!(mouse.input(click(column, row), &mut explorer));
+    assert_eq!(explorer.function().map(|f| f.index), Some(1));
+    let mouse = draw(&mut terminal, &mut explorer);
+    assert!(mouse.input(click_on(&terminal, "Phrase only"), &mut explorer));
+    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
+
+    let mouse = draw(&mut terminal, &mut explorer);
+    assert!(mouse.input(click_on(&terminal, "Pkg.helper"), &mut explorer));
+    assert_eq!(explorer.function().map(|f| f.index), Some(1));
+    explorer.input(KeyCode::Backspace);
+    assert_eq!(explorer.scope, ViewScope::PhraseOnly);
+    assert_eq!(explorer.instruction().map(|i| i.pc), Some(0));
+}
+
+#[test]
+fn panned_else_operand_branches_and_back_restores_the_reference() {
+    let view = fixture();
+    let mut explorer = Explorer::new(&view);
+    let mut terminal = Terminal::new(TestBackend::new(47, 19)).expect("test terminal");
+    explorer.input(KeyCode::Right);
+    let mouse = draw(&mut terminal, &mut explorer);
+    assert!(mouse.input(click_on(&terminal, "0003"), &mut explorer));
+    assert_eq!(explorer.instruction().map(|i| i.pc), Some(3));
+    explorer.input(KeyCode::Backspace);
+    assert_eq!(explorer.instruction().map(|i| i.pc), Some(1));
+    assert_eq!(explorer.reference, 1);
+}
+
+#[test]
+fn wheel_scrolls_the_list_without_changing_the_function() {
+    let mut view = fixture();
+    for id in 2..20 {
+        view.report
+            .functions
+            .push(function(id, "session", Vec::new()));
+    }
+    view.options.scope = ViewScope::All;
+    let mut explorer = Explorer::new(&view);
+    let mut terminal = Terminal::new(TestBackend::new(100, 19)).expect("test terminal");
+    let mouse = draw(&mut terminal, &mut explorer);
+    let mut event = click_on(&terminal, "Functions");
+    event.kind = MouseEventKind::ScrollDown;
+    assert!(mouse.input(event, &mut explorer));
+    let mouse = draw(&mut terminal, &mut explorer);
+    assert_eq!(explorer.functions.top, 3);
+    assert_eq!(explorer.function().map(|f| f.index), Some(0));
+    assert!(mouse.input(click_on(&terminal, "f3    session"), &mut explorer));
+    assert_eq!(explorer.function().map(|f| f.index), Some(3));
+}
+
+fn draw(terminal: &mut Terminal<TestBackend>, explorer: &mut Explorer<'_>) -> MouseMap {
+    let mut mouse = MouseMap::default();
+    terminal
+        .draw(|frame| mouse = render::draw(frame, explorer, false))
+        .expect("draw mouse test frame");
+    mouse
+}
+
+fn click_on(terminal: &Terminal<TestBackend>, label: &str) -> MouseEvent {
+    let (column, row) = location(terminal, label);
+    click(column, row)
+}
+
+fn click(column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn location(terminal: &Terminal<TestBackend>, label: &str) -> (u16, u16) {
+    let buf = terminal.backend().buffer();
+    let width = usize::from(buf.area.width);
+    for (row, cells) in buf.content.chunks_exact(width).enumerate() {
+        let symbols: String = cells.iter().map(Cell::symbol).collect();
+        if let Some(byte) = symbols.find(label) {
+            let column = symbols[..byte].chars().count();
+            return (u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+        }
+    }
+    panic!("missing {label} in {}", screen_text(terminal));
 }
 
 fn screen_text(terminal: &Terminal<TestBackend>) -> String {

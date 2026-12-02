@@ -1,0 +1,270 @@
+//! Attached VM module interface seeding and session root compilation helpers.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use flick_ir::{Exports, Initialization};
+
+use super::project_load::{LoadedModuleState, SessionHost};
+use super::project_scope::build_private_view;
+use super::{ROOT, Session};
+use crate::diagnostics::Diagnostic;
+use crate::iface::Interface;
+use crate::ir;
+use crate::project::{Compilation, ModuleCache, TargetOverride, compile_for, module_name};
+use crate::types::{Type, builtins};
+
+/// Module interface and declaration metadata reported by a running VM process
+/// to an attaching REPL client.
+#[derive(Debug, Clone)]
+pub struct AttachedModuleSpec {
+    pub name: String,
+    pub package: Option<String>,
+    pub interface: Interface,
+    pub declarations: Interface,
+}
+
+impl Session {
+    /// Seeds module interfaces reported by an attached VM process so phrases,
+    /// `:t`, `:k`, `:i`, `:browse`, `:search`, and `:redef` resolve against the
+    /// remote process without reading source files from disk.
+    pub fn seed_attached_modules(&mut self, modules: &[AttachedModuleSpec]) {
+        let mut referenced_mods = BTreeSet::new();
+        for spec in modules {
+            if spec.name.starts_with("Repl.") {
+                continue;
+            }
+            for exp in spec
+                .interface
+                .exports
+                .iter()
+                .chain(&spec.declarations.exports)
+            {
+                if let Some(scheme) = &exp.scheme {
+                    let _ = scheme.contains(&mut |ty| {
+                        if let Type::Con { module, .. } = ty {
+                            referenced_mods.insert(module.clone());
+                        }
+                        false
+                    });
+                }
+            }
+            let virtual_path = PathBuf::from(format!("<attach:{}>", spec.name));
+            let file = self.sources.add(virtual_path.display().to_string(), "");
+            let mut private_view = build_private_view(&spec.interface, &spec.declarations);
+            private_view.private = false;
+            let empty_ir = Arc::new(ir::Module {
+                name: spec.name.clone(),
+                items: Vec::new(),
+                preambles: Vec::new(),
+                labels: BTreeMap::new(),
+                initialization: Initialization::default(),
+                types: Vec::new(),
+                records: BTreeMap::new(),
+                package: spec.package.clone(),
+                exports: Exports::default(),
+            });
+            self.loaded_modules.insert(
+                spec.name.clone(),
+                LoadedModuleState {
+                    name: spec.name.clone(),
+                    path: virtual_path,
+                    file,
+                    package: spec.package.clone(),
+                    attached: true,
+                    interface: spec.interface.clone(),
+                    declarations: Arc::new(spec.declarations.clone()),
+                    private_view,
+                    ir: empty_ir,
+                },
+            );
+        }
+        let refs_vec: Vec<String> = referenced_mods.into_iter().collect();
+        self.add_qualified_module_imports(&refs_vec);
+        self.rebuild_extra_interfaces();
+    }
+
+    /// Registers qualified `import <M>` headers for built-in/stdlib modules
+    /// referenced by an attached VM process so signature synthesis and qualified
+    /// calls resolve without requiring manual imports first.
+    pub fn add_qualified_module_imports(&mut self, modules: &[String]) {
+        let built = builtins();
+        for mod_name in modules {
+            if mod_name.starts_with("Prelude")
+                || mod_name.starts_with('$')
+                || mod_name.starts_with("Repl.")
+                || self.loaded_modules.contains_key(mod_name)
+            {
+                continue;
+            }
+            if built.iter().any(|b| {
+                b.module == *mod_name
+                    && !b.private
+                    && b.member_of.is_none()
+                    && b.parameterized.is_none()
+            }) {
+                self.scope.modules.entry(mod_name.clone()).or_insert(None);
+            }
+        }
+    }
+
+    /// Returns all declaration interfaces registered for attached modules, used
+    /// when lowering client-compiled phrases against remote globals.
+    #[must_use]
+    pub fn attached_declarations(&self) -> Vec<Interface> {
+        self.loaded_modules
+            .values()
+            .filter(|m| m.attached)
+            .map(|m| (*m.declarations).clone())
+            .collect()
+    }
+
+    /// Builds a [`super::TypePrintContext`] combining `compilation` with all
+    /// loaded/attached module interfaces in this session.
+    #[must_use]
+    pub fn type_print_context(
+        &self,
+        compilation: &Compilation,
+        current_module: &str,
+    ) -> super::TypePrintContext {
+        let mut ifaces: Vec<&Interface> = Vec::new();
+        for compiled in &compilation.modules {
+            ifaces.push(&compiled.interface);
+            ifaces.push(&compiled.declarations);
+        }
+        for state in self.loaded_modules.values() {
+            ifaces.push(&state.interface);
+            ifaces.push(&state.declarations);
+        }
+        for phrase in &self.phrases {
+            ifaces.push(&phrase.interface);
+        }
+        super::TypePrintContext::from_interfaces(ifaces, current_module)
+    }
+
+    pub(super) fn effective_target(
+        &self,
+        current_repl_module: Option<&str>,
+    ) -> Option<TargetOverride> {
+        let mut access = self.focused_phrases.clone();
+        if let (Some(repl_mod), Some(focus)) = (current_repl_module, self.active_module.as_ref()) {
+            access.insert(repl_mod.to_owned(), focus.clone());
+        }
+        let mut ext_ifaces = BTreeMap::new();
+        let mut ext_privates = BTreeMap::new();
+        for state in self.loaded_modules.values() {
+            if state.attached {
+                ext_ifaces.insert(state.name.clone(), state.interface.clone());
+                ext_privates.insert(state.name.clone(), state.private_view.clone());
+            }
+        }
+        let has_extra = !access.is_empty() || !ext_ifaces.is_empty() || !ext_privates.is_empty();
+        match (&self.target, has_extra) {
+            (Some(base), _) => {
+                let mut ov = base.clone();
+                ov.repl_private_access = access;
+                ov.external_interfaces = ext_ifaces;
+                ov.external_privates = ext_privates;
+                Some(ov)
+            }
+            (None, true) => Some(TargetOverride {
+                repl_private_access: access,
+                external_interfaces: ext_ifaces,
+                external_privates: ext_privates,
+                ..TargetOverride::default()
+            }),
+            (None, false) => None,
+        }
+    }
+
+    pub(super) fn compile_roots(
+        &mut self,
+        roots: &[PathBuf],
+        use_session_cache: bool,
+        use_pinned: bool,
+    ) -> (Vec<Diagnostic>, Compilation) {
+        if use_session_cache {
+            let mut cache = mem::take(&mut self.cache);
+            let out = self.compile_roots_with(roots, None, &mut cache, use_pinned);
+            self.cache = cache;
+            out
+        } else {
+            let mut local_cache = ModuleCache::default();
+            self.compile_roots_with(roots, None, &mut local_cache, use_pinned)
+        }
+    }
+
+    pub(super) fn compile_roots_with(
+        &mut self,
+        roots: &[PathBuf],
+        target_override: Option<&TargetOverride>,
+        cache: &mut ModuleCache,
+        use_pinned: bool,
+    ) -> (Vec<Diagnostic>, Compilation) {
+        let current_repl_mod = roots
+            .first()
+            .filter(|r| self.files.contains_key(*r))
+            .and_then(|r| {
+                let rel = r
+                    .strip_prefix(self.project.source_root())
+                    .or_else(|_| r.strip_prefix(ROOT))
+                    .ok()?;
+                module_name(rel)
+            });
+        let target = match target_override {
+            Some(ov) => {
+                let mut cloned = ov.clone();
+                if cloned.repl_private_access.is_empty() {
+                    cloned.repl_private_access.clone_from(&self.focused_phrases);
+                    if let (Some(repl_mod), Some(focus)) =
+                        (current_repl_mod.as_deref(), self.active_module.as_ref())
+                    {
+                        cloned
+                            .repl_private_access
+                            .insert(repl_mod.to_owned(), focus.clone());
+                    }
+                }
+                if cloned.external_interfaces.is_empty() {
+                    for state in self.loaded_modules.values() {
+                        if state.attached {
+                            cloned
+                                .external_interfaces
+                                .insert(state.name.clone(), state.interface.clone());
+                            cloned
+                                .external_privates
+                                .insert(state.name.clone(), state.private_view.clone());
+                        }
+                    }
+                }
+                Some(cloned)
+            }
+            None => self.effective_target(current_repl_mod.as_deref()),
+        };
+        let host = SessionHost {
+            files: &self.files,
+            pinned: use_pinned.then_some(&self.pinned_modules),
+            source_root: self.project.source_root(),
+            external: self.external_host.as_deref(),
+        };
+        let project = if self.has_external_project || self.external_host.is_none() {
+            Some(&self.project)
+        } else {
+            roots
+                .iter()
+                .any(|r| self.files.contains_key(r))
+                .then_some(&self.project)
+        };
+        let (diagnostics, compilation, _) = compile_for(
+            &host,
+            &mut self.sources,
+            project,
+            roots,
+            None,
+            target.as_ref(),
+            Some(cache),
+        );
+        (diagnostics, compilation)
+    }
+}

@@ -1,33 +1,37 @@
 //! Styled instruction rows and lightweight operand tokenization.
 
 use flick_vm::tier1::{DisasmFunction, DisasmInstr};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::render::{Palette, clean, select};
+
+pub(super) struct InstructionLine {
+    pub(super) line: Line<'static>,
+    pub(super) links: Vec<(usize, usize)>,
+}
 
 pub(super) fn instruction_line(
     function: &DisasmFunction,
     instr: &DisasmInstr,
     selected: bool,
     palette: Palette,
-) -> Line<'static> {
+) -> InstructionLine {
     let index = if function.jump_targets.contains(&instr.pc) {
         '●'
     } else {
         ' '
     };
     let row = if selected { '›' } else { ' ' };
-    let mut spans = vec![
-        Span::raw(format!("{row}{index}{:04}  ", instr.pc)),
-        Span::styled(format!("{:<15}", instr.opcode), palette.opcode(instr)),
-    ];
-    spans.extend(operands(&instr.operands, palette));
-    if instr.opcode == "global"
-        && let Some(target) = instr.target_fn
-    {
-        spans.push(Span::styled(format!("  → f{target}"), palette.amber));
-    }
+    let mut row = InstructionLine {
+        line: Line::from(vec![
+            Span::raw(format!("{row}{index}{:04}  ", instr.pc)),
+            Span::styled(format!("{:<15}", instr.opcode), palette.opcode(instr)),
+        ]),
+        links: Vec::new(),
+    };
+    render_operands(&mut row, instr, palette);
+    let spans = &mut row.line.spans;
     if let Some(fused) = instr.fused {
         spans.push(Span::styled(format!("  · fused {fused}"), palette.violet));
     }
@@ -37,7 +41,67 @@ pub(super) fn instruction_line(
     if instr.loop_region {
         spans.push(Span::styled("  · native loop", palette.cobalt));
     }
-    select(Line::from(spans), selected, palette)
+    row.line = select(row.line, selected, palette);
+    row
+}
+
+impl InstructionLine {
+    fn link(&mut self, label: &str, reference: usize, style: Style) {
+        self.links.push((self.line.spans.len(), reference));
+        self.line.spans.push(Span::styled(clean(label), style));
+    }
+}
+
+fn render_operands(row: &mut InstructionLine, instr: &DisasmInstr, palette: Palette) {
+    let link = palette.amber.add_modifier(Modifier::UNDERLINED);
+    let text = &instr.operands;
+    if instr.opcode == "global"
+        && let Some(target) = instr.target_fn
+        && let Some((register, symbol)) = text.split_once(", ")
+    {
+        row.line.spans.extend(operands(register, palette));
+        row.line.spans.push(Span::raw(", "));
+        row.link(symbol, 0, link);
+        row.line.spans.push(Span::raw("  "));
+        row.link(&format!("→ f{target}"), 0, link);
+    } else if let [then_pc, else_pc] = instr.jumps.as_slice()
+        && let Some((before, else_label)) = text.rsplit_once(", else ")
+        && let Some((prefix, then_label)) = before.rsplit_once("-> ")
+        && then_label == format!("{then_pc:04}")
+        && else_label == format!("{else_pc:04}")
+    {
+        row.line.spans.extend(operands(prefix, palette));
+        row.line.spans.push(Span::raw("-> "));
+        row.link(then_label, 0, link);
+        row.line.spans.push(Span::raw(", else "));
+        row.link(else_label, 1, link);
+    } else {
+        row.line.spans.extend(operands(text, palette));
+        if let Some(target) = instr.target_fn {
+            let label = format!("f{target}");
+            if let Some((index, span)) = row
+                .line
+                .spans
+                .iter_mut()
+                .enumerate()
+                .find(|(_, span)| span.content == label)
+            {
+                row.links.push((index, 0));
+                span.style = span.style.add_modifier(Modifier::UNDERLINED);
+            } else {
+                row.line.spans.push(Span::raw("  "));
+                row.link(&format!("→ {label}"), 0, link);
+            }
+        }
+        for (reference, pc) in instr.jumps.iter().enumerate() {
+            row.line.spans.push(Span::raw("  "));
+            row.link(
+                &format!("→ {pc:04}"),
+                reference + usize::from(instr.target_fn.is_some()),
+                link,
+            );
+        }
+    }
 }
 
 fn operands(mut text: &str, palette: Palette) -> Vec<Span<'static>> {

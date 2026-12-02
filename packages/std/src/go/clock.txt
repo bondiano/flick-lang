@@ -1,8 +1,8 @@
 # Clock, and the virtual time of tests.
 [flick:Clock]
 flickCurrentTimeMillis *ClockCurrentTimeMillis
-flickCurrentTimeNanos *ClockCurrentTimeNanos
-flickMonotonicTimeNanos *ClockMonotonicTimeNanos
+flickCurrentTimeNanos *ClockCurrentTimeNanos() *big.Int
+flickMonotonicTimeNanos *ClockMonotonicTimeNanos() *big.Int
 
 [flick:rt]
 testClock TestClock
