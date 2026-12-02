@@ -72,6 +72,18 @@ fn compile(backend: &dyn Backend, request: &BuildRequest) -> Result<Generated, F
     )
 }
 
+/// A backend holds what it may read and write: the Go backend took 64 MiB
+/// to emit a 391-line program with the standard library (#1577).
+#[test]
+fn the_default_memory_budget_holds_the_inputs_and_output() {
+    let budget = Budget::default();
+    assert!(budget.memory >= budget.inputs && budget.memory >= budget.output);
+    assert!(
+        budget.memory >= 4 * (64 << 20),
+        "4x the largest measured need"
+    );
+}
+
 #[test]
 #[ignore = "build the real component fixture with `just wasm-backends`"]
 fn mismatched_request_pin_is_rejected_by_the_driver() {
