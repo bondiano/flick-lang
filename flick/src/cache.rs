@@ -11,13 +11,14 @@ use std::{env, fs, io};
 use flick_core::iface::IFACE_VERSION;
 use flick_core::plugin::reach::{SNAPSHOTS, hash};
 use flick_core::project::cache::{self, Key, Manifest};
+use flick_core::project::lock::{LOCK_FILE, Lock};
 use flick_core::project::{self, Project, config};
-use flick_core::source::SourceMap;
+use flick_core::source::{FileId, SourceMap};
 
 use crate::artifact::{self, Artifact};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
-use crate::backends::options::ResolvedOptions;
+use crate::backends::options::{ResolvedOptions, resolve_target};
 use crate::builtins;
 use crate::commands::inputs::{declared_name, sibling_root};
 use crate::publish;
@@ -83,9 +84,20 @@ pub fn key(
             hash(value.as_deref().map(str::as_bytes)),
         );
     }
-    for path in input_files_for(project, &selected, target_override, Some(backend_options)) {
+    let inputs = input_files_for(project, &selected, target_override, Some(backend_options));
+    let lock = project::normalize(&project.root.join(LOCK_FILE));
+    for path in inputs.files {
         match fs::read(&path) {
-            Ok(bytes) => key.add(format!("input {}", path.display()), bytes),
+            Ok(bytes) => {
+                if path == lock
+                    && !inputs.raw_lock
+                    && let Some(projection) = selected_lock(&bytes, project, target_override)
+                {
+                    key.add("selected package lock", projection);
+                } else {
+                    key.add(format!("input {}", path.display()), bytes);
+                }
+            }
             Err(error) => key.add(
                 format!("unavailable {}", path.display()),
                 error.kind().to_string(),
@@ -93,6 +105,15 @@ pub fn key(
         }
     }
     key.into()
+}
+
+/// Keep package, plugin and template entries in their original lookup order.
+/// Any backend or plugin observing the lockfile itself still keys its exact bytes.
+fn selected_lock(bytes: &[u8], project: &Project, target_override: Option<&str>) -> Option<String> {
+    let (choice, _) = resolve_target(target_override, Some(project)).ok()?;
+    let mut lock = Lock::parse(str::from_utf8(bytes).ok()?, FileId::default()).ok()?;
+    lock.backends.retain(|entry| entry.id == choice.id());
+    Some(format!("{lock:?}"))
 }
 
 /// Whether each input the compiler read still has the bytes it compiled.
@@ -118,7 +139,7 @@ pub fn read_unchanged(
 /// Files that affect a build, including absent manifests whose creation matters.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn input_files(project: &Project, roots: &[PathBuf]) -> Vec<PathBuf> {
-    input_files_for(project, roots, None, None)
+    input_files_for(project, roots, None, None).files
 }
 
 /// Like [`input_files`], honoring an explicit `--target` override when present.
@@ -127,7 +148,12 @@ pub fn input_files_for_target(
     roots: &[PathBuf],
     target_override: Option<&str>,
 ) -> Vec<PathBuf> {
-    input_files_for(project, roots, target_override, None)
+    input_files_for(project, roots, target_override, None).files
+}
+
+struct InputFiles {
+    files: Vec<PathBuf>,
+    raw_lock: bool,
 }
 
 fn input_files_for(
@@ -135,7 +161,7 @@ fn input_files_for(
     roots: &[PathBuf],
     target_override: Option<&str>,
     backend_options: Option<&ResolvedOptions>,
-) -> Vec<PathBuf> {
+) -> InputFiles {
     #[cfg(feature = "wasm-backends")]
     let foreign_suffixes = backends::foreign_suffixes_for(project, target_override);
     #[cfg(not(feature = "wasm-backends"))]
@@ -177,7 +203,7 @@ fn input_files_for(
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e == "fl" || loaded.iter().any(|l| l == e))
     });
-    files.extend([project::CONFIG_FILE, project::lock::LOCK_FILE].map(|f| project.root.join(f)));
+    files.push(project.root.join(project::CONFIG_FILE));
     if let Some(backend) = &project.config.build.backend {
         files.push(project.root.join(&backend.component));
     }
@@ -211,9 +237,12 @@ fn input_files_for(
     for path in &mut files {
         *path = project::normalize(path);
     }
+    let lock = project::normalize(&project.root.join(LOCK_FILE));
+    let raw_lock = files.contains(&lock);
+    files.push(lock);
     files.sort();
     files.dedup();
-    files
+    InputFiles { files, raw_lock }
 }
 
 /// The configuration and modules of the libraries `dependencies` of the

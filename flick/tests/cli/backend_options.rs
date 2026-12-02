@@ -2,6 +2,8 @@
 //! `FLICK-P057` / `FLICK-P058` / `FLICK-P059`, option cache invalidation, and
 //! `inspect --emit output` / `inspect --emit iface`.
 
+#[path = "backend_options/component_revision.rs"]
+mod component_revision;
 #[path = "backend_options/inspect_and_cache.rs"]
 mod inspect_and_cache;
 
