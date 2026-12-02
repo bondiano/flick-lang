@@ -104,3 +104,23 @@ fn playground_handles_orelse_hover_completion_and_emit_with_utf16() {
         "{items}"
     );
 }
+
+#[test]
+fn playground_types_hovers_and_emits_a_numbered_section() {
+    let source = "module Main exposing (main)\nlater : Int -> Int -> Int\nlet later = (_2 - _1)\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (later 3 10))\n";
+    let mut session = Session::new();
+    let diagnostics: Value = serde_json::from_str(&session.update(source)).expect("JSON");
+    assert_eq!(diagnostics, serde_json::json!([]));
+    let at = u32::try_from(source.find("_2").expect("a placeholder")).expect("offset");
+    let hover: Value = serde_json::from_str(&session.hover(at)).expect("JSON");
+    assert!(
+        hover["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("_2 : Int")),
+        "{hover}"
+    );
+    let built: Value = serde_json::from_str(&session.emit("debug")).expect("JSON");
+    // the section is an ordinary curried function, no wrapper of its own
+    let js = built["js"].as_str().expect("JavaScript");
+    assert!(js.contains("later(3)(10)"), "{js}");
+}
