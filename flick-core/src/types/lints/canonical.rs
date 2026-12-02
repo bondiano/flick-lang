@@ -123,8 +123,9 @@ impl Checker<'_> {
         let Some(params) = decl.nodes().find(|n| n.kind == K::Params) else {
             return;
         };
-        // a result annotation, `rec`, a contract or an attribute is written
-        // on the parameters, and a public declaration keeps its own
+        // a result annotation, `rec`, a contract, an attribute or a native
+        // body is written on the parameters, and a public declaration keeps
+        // its own
         let written_form = decl.has_token(K::Colon)
             || decl.has_token(K::RecKw)
             || decl.has_token(K::MutKw)
@@ -132,7 +133,7 @@ impl Checker<'_> {
             || decl.has_token(K::AssertKw)
             || decl
                 .nodes()
-                .any(|n| matches!(n.kind, K::Contract | K::Attribute));
+                .any(|n| matches!(n.kind, K::Contract | K::Attribute | K::NativeOverride));
         let name = decl.nodes().next().map_or("", |n| self.source_of(n).trim());
         if written_form || (top && self.exposes(name)) {
             return;

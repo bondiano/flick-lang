@@ -1,0 +1,40 @@
+// A private declaration with a shorter form takes it (FLICK-T097), keeping
+// its name, signature and documentation: a section, the function itself, a
+// partial application or an application hole. An exposed declaration, a
+// contract on a named parameter, a native body and a comment inside keep
+// the parameters.
+module App.Declarations exposing (exposed)
+
+add : Int -> Int -> Int
+let add a b = a + b
+//~ FLICK-T097 @9:1-9:20 is shorter with `= (+)`
+
+/// One more.
+inc : Int -> Int
+let inc x = add 1 x
+//~ FLICK-T097 @14:1-14:20 is shorter with `= add 1`
+
+lengths : List String -> List Int
+let lengths xs = List.map String.length xs
+//~ FLICK-T097 @18:1-18:43 is shorter with `= List.map String.length _`
+
+measure : String -> Int
+let measure s = String.length s
+//~ FLICK-T097 @22:1-22:32 is shorter with `= String.length`
+
+exposed : Int -> Int
+let exposed x = inc x
+
+checked : Int -> Int
+let checked x
+where
+  require (x > 0)
+=
+  inc x
+
+twice : Int -> Int
+let twice x = x * 2
+  @native "./twice.mjs" "twice" when js
+
+commented : Int -> Int
+let commented x = inc /* the next one */ x

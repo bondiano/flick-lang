@@ -25,6 +25,7 @@ mod opened;
 mod published;
 mod reach;
 mod refined;
+mod short_declarations;
 mod short_functions;
 mod stored;
 mod structure;

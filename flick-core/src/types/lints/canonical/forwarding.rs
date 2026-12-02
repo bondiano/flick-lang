@@ -42,10 +42,7 @@ impl Checker<'_> {
         let mut out = Vec::new();
         let call = unparen(f.body);
         let hole = f.family == Family::ApplicationHole;
-        // a declaration keeps its parameters: its written form is what its
-        // interface and contracts are compared against
-        if f.declaration
-            || call.kind != K::AppExpr
+        if call.kind != K::AppExpr
             || has_hole(call) != hole
             || f.uses.iter().any(|u| u.len() != 1)
             || self.source_of(call).contains('\n')

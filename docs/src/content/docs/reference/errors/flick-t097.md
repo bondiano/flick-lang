@@ -9,7 +9,7 @@ form spells the same is an error, with a safe fix that writes that form;
 
 - the function itself: `fun x -> f x` and `f _` are `f`;
 - an accessor: `fun p -> p.price` is `.price`;
-- an operator: `fun a b -> a + b` is `(+)`, and `fun b -> not b` is `not`;
+- an operator: `fun a b -> a + b` is `(+)`;
 - a partial application: `fun x -> add 1 x` is `add 1`;
 - an operator section: `fun x -> x * 2` is `(* 2)`, `fun x -> 10 / x` is
   `(10 /)`;
@@ -27,10 +27,16 @@ nothing and the function checks the same way as a value: it is a value
 whose type quantifies over no region and holds no capture qualifier, and
 a partial application gives values to a constructor or to a function of
 the same module that names more parameters. `T.prove` and a constructor
-with an invariant are only applied, so they get the hole. `fun x -> add (count ()) x` runs `count ()` at each call, and
-so does the hole; `add (count ())` would run it once. A composition is
-written as a section only when the section's operand is a value. A
-declaration keeps its parameters. A `fun` whose parameter is a pattern, is bound
+with an invariant are only applied, so they get the hole.
+`fun x -> add (count ()) x` runs `count ()` at each call, and so does the
+hole; `add (count ())` would run it once. A composition is written as a
+section only when the section's operand is a value.
+
+A private or local declaration takes the same forms after its `=`:
+`let say line = Platform.stdout_line line` is `let say = Platform.stdout_line`,
+keeping its name, signature and documentation. An exposed declaration,
+`rec`, a result annotation, a contract, an attribute, a native body and a
+comment inside keep their parameters. A `fun` whose parameter is a pattern, is bound
 again inside, sits under another owner of holes or a `task`, `lazy` or
 `fun`, or carries a comment is left alone.
 

@@ -315,7 +315,10 @@ mod tests {
              add_one : Float -> Float\nlet add_one = adder 1\n\
              loop : Float -> Float\nlet rec loop x = loop x\n\
              via_loop : Float -> Float\nlet via_loop x = double (loop x)\n\
-             ratio : Float -> Float\nlet ratio = (/ 2)\n",
+             ratio : Float -> Float\nlet ratio = (/ 2)\n\
+             via_alias : Float -> Float\nlet via_alias x = add_one (adder 2 x)\n\
+             same : Float -> Float\nlet same = quad\n\
+             via_same : Float -> Float\nlet via_same x = same x\n",
         )
         .expect("checks");
         let built =
@@ -335,6 +338,10 @@ mod tests {
             ("loop", true),
             ("via_loop", true),
             ("ratio", false),
+            // a value bound to a function, or to one with arguments given,
+            // is called as that function
+            ("via_alias", false),
+            ("via_same", false),
         ];
         for (name, p) in expected {
             assert!(

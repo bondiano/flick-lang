@@ -192,17 +192,42 @@ fn summaries(
                 continue;
             }
             let total = {
-                let known = |m: &str, name: &str| -> Option<(usize, bool)> {
-                    let summary = if m == module.name {
+                let find = |m: &str, name: &str| -> Option<&Summary> {
+                    if m == module.name {
                         all.iter().map(|(s, _)| s).find(|s| s.name == name)
                     } else {
                         (imported.iter().find(|(n, _)| n == m))?
                             .1
                             .iter()
                             .find(|s| s.name == name)
-                    }?;
-                    (!summary.stages.contains('!'))
-                        .then_some((summary.stages.len(), summary.partial))
+                    }
+                };
+                let known = |m: &str, name: &str| -> Option<(usize, bool)> {
+                    let summary = find(m, name)?;
+                    if summary.stages.contains('!') {
+                        return None;
+                    }
+                    let (params, partial) = (summary.stages.len(), summary.partial);
+                    // `let f = g a` is `g` with one argument given, however it is written
+                    let (mut at, mut given) = ((m, name), 0);
+                    for _ in 0..8 {
+                        let local = at.0 == module.name;
+                        let Some((head, args)) = (all.iter())
+                            .find(|(s, _)| local && s.name == at.1 && s.stages.is_empty() && !s.partial)
+                            .and_then(|(_, body)| alias(body.as_deref()?))
+                        else {
+                            break;
+                        };
+                        let target = find(head.0, head.1)?;
+                        if target.stages.contains('!') {
+                            break;
+                        }
+                        (at, given) = (head, given + args);
+                        if target.stages.len() > given && !target.stages.is_empty() {
+                            return Some((target.stages.len() - given, target.partial));
+                        }
+                    }
+                    Some((params, partial))
                 };
                 !Totality { known: &known }.partial(body)
             };
@@ -219,6 +244,20 @@ fn summaries(
         .map(|(s, _)| s)
         .filter(|s| exported(&s.name))
         .collect()
+}
+
+/// The top-level value a value applies to `n` arguments and nothing else,
+/// as `let f = g` (`n` = 0) or `let f = g a` (`n` = 1): its module and name.
+fn alias(body: &Expr) -> Option<((&str, &str), usize)> {
+    let (mut head, mut args) = (body, 0);
+    while let ExprKind::App { func, .. } = &head.kind {
+        head = func;
+        args += 1;
+    }
+    match &head.kind {
+        ExprKind::Global { module, name, .. } => Some(((module, name), args)),
+        _ => None,
+    }
 }
 
 /// The modules of the top-level values `item` refers to.
