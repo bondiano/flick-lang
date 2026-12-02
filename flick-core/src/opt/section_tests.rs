@@ -2,6 +2,8 @@
 //! release code: the spelling adds no wrapper, allocation or dispatch of its
 //! own, as each lowers to that function before the optimizer sees it.
 
+use std::fmt::Write as _;
+
 use super::projection_tests::{app, definition};
 
 /// `js` with each identifier renamed by its first appearance, so two
@@ -25,7 +27,7 @@ fn alpha(js: &str) -> String {
                 names.push(name.to_owned());
                 names.len() - 1
             });
-            out.push_str(&format!("v{index}"));
+            let _ = write!(out, "v{index}");
         } else {
             out.push(c);
         }
