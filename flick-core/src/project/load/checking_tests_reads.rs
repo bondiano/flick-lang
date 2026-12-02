@@ -80,3 +80,51 @@ fn signature_edit_rechecks_each_reader_and_reports_its_type_mismatch() {
         assert_eq!(warm.0.len(), if ty == "String" { 2 } else { 0 });
     }
 }
+
+#[test]
+fn adding_a_visible_instance_replaces_the_missing_dictionary() {
+    const CLASS: &str = "module A.Base exposing (Sized(..))\nclass Sized a =\n  size : a -> Int\n";
+    const INSTANCE: &str = "instance Sized Int =\n  let size n = n\n";
+    const READER: &str = "module A.Use exposing (result)\nimport A.Base exposing (Sized(..))\nresult : Int\nlet result = size (3 : Int)\n";
+    let mut cache = ModuleCache::default();
+    let mut previous = None;
+    for (count, expect_reuse) in [(0, false), (0, true), (1, false), (1, true), (2, false)] {
+        let host = with_use(&format!("{CLASS}{}", INSTANCE.repeat(count)), READER);
+        let (warm, diagnostics) = analyzed(&host, Some(&mut cache));
+        let (cold, expected) = analyzed(&host, None);
+        assert_eq!(diagnostics, expected);
+        let reader = &warm["A.Use"];
+        assert_eq!(reader.dicts, cold["A.Use"].dicts);
+        match count {
+            0 => assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.contains("Sized") && d.contains("Int")),
+                "{diagnostics:?}"
+            ),
+            1 => {
+                assert!(diagnostics.is_empty(), "{diagnostics:?}");
+                let start = u32::try_from(READER.rfind("size").expect("method site")).unwrap();
+                let evidence = &reader.dicts[&(start, start + 4)];
+                assert!(
+                    matches!(evidence.as_slice(), [types::Dict::Instance {module, name, args}]
+                    if module == "A.Base" && name.contains("Sized") && args.is_empty()),
+                    "{evidence:?}"
+                );
+            }
+            2 => assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.contains("overlap") || d.contains("duplicate")),
+                "{diagnostics:?}"
+            ),
+            _ => unreachable!(),
+        }
+        if let Some(kept) = previous.as_ref() {
+            if count != 2 {
+                assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
+            }
+        }
+        previous = Some(Arc::clone(reader));
+    }
+}
