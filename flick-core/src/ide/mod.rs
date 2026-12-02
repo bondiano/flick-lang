@@ -5,6 +5,7 @@
 mod actions;
 mod complete;
 mod complete_foreign;
+mod complete_section;
 mod enrich;
 mod expect;
 mod fields;
@@ -514,6 +515,8 @@ mod rename_safety_tests;
 mod rename_tests;
 #[cfg(test)]
 mod result_tests;
+#[cfg(test)]
+mod section_completion_tests;
 #[cfg(test)]
 mod set_tests;
 #[cfg(test)]
