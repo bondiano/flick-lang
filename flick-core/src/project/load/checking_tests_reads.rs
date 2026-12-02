@@ -104,7 +104,8 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
             ),
             1 => {
                 assert!(diagnostics.is_empty(), "{diagnostics:?}");
-                let start = u32::try_from(READER.rfind("size").expect("method site")).unwrap();
+                let start = u32::try_from(READER.rfind("size").expect("method site"))
+                    .expect("small fixture");
                 let evidence = &reader.dicts[&(start, start + 4)];
                 assert!(
                     matches!(evidence.as_slice(), [types::Dict::Instance {module, name, args}]
@@ -120,10 +121,10 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
             ),
             _ => unreachable!(),
         }
-        if let Some(kept) = previous.as_ref() {
-            if count != 2 {
-                assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
-            }
+        if let Some(kept) = previous.as_ref()
+            && count != 2
+        {
+            assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
         }
         previous = Some(Arc::clone(reader));
     }
@@ -204,5 +205,88 @@ fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
                 store.reasons()
             );
         }
+    }
+}
+
+#[cfg(feature = "native-project")]
+#[test]
+fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
+    // Panic if validation even tries to read the old branch, including a
+    // file-system miss that would otherwise be hidden by a later rebuild.
+    struct BranchHost {
+        files: Memory,
+        forbidden: Option<PathBuf>,
+    }
+    impl Host for BranchHost {
+        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            assert_ne!(self.forbidden.as_deref(), Some(path), "obsolete file read");
+            self.files.read(path)
+        }
+
+        fn display(&self, path: &Path) -> String {
+            self.files.display(path)
+        }
+    }
+
+    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let roots = [PathBuf::from("/p/src/Use.fl")];
+    let mut store_entries = Vec::new();
+    for (selected, value, restored) in [("A", 1, false), ("B", 2, false), ("B", 2, true)] {
+        let host = BranchHost {
+            files: Memory(BTreeMap::from([
+                (
+                    roots[0].clone(),
+                    format!(
+                        "module Use exposing (result)\nimport {selected} exposing (value)\nresult : Int\nlet result = value\n"
+                    ),
+                ),
+                (
+                    format!("/p/src/{selected}.fl").into(),
+                    format!(
+                        "module {selected} exposing (value)\nvalue : Int\nlet value = {value}\n"
+                    ),
+                ),
+            ])),
+            forbidden: (selected == "B").then(|| "/p/src/A.fl".into()),
+        };
+        let mut sources = SourceMap::default();
+        let project = library(&mut sources);
+        let mut cache = ModuleCache::stored(memory_store("T27", &saved, &taken));
+        cache.explain(true);
+        let warm = run(
+            &host,
+            &mut sources,
+            Some(&project),
+            &roots,
+            Mode::Compile,
+            Some(&mut cache),
+            None,
+        );
+        assert!(warm.diagnostics.is_empty(), "{:?}", warm.diagnostics);
+        assert_eq!(
+            cache
+                .reasons()
+                .contains(&("Use".into(), "taken from the store".into())),
+            restored
+        );
+        let objects = saved.lock().expect("module store");
+        let mut selected_trace = false;
+        for (key, bytes) in objects.iter().filter(|(k, _)| k.ends_with("-i")) {
+            let obj: serde_json::Value = serde_json::from_slice(bytes).expect("stored module JSON");
+            if obj["interface"]["module"] != "Use" || store_entries.contains(key) {
+                continue;
+            }
+            let trace = obj["reads"].as_array().expect("ordered interface reads");
+            let modules: Vec<_> = trace
+                .iter()
+                .map(|record| record[0]["module"].as_str().expect("module name"))
+                .collect();
+            assert!(modules.contains(&selected), "{modules:?}");
+            let inactive = if selected == "A" { "B" } else { "A" };
+            assert!(!modules.contains(&inactive), "{modules:?}");
+            store_entries.push(key.clone());
+            selected_trace = true;
+        }
+        assert_eq!(selected_trace, !restored);
     }
 }

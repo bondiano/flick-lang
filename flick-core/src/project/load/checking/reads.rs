@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use crate::iface::{Export, support};
+
 use super::{Decl, Element, Interface, ItemKind, K, Loaded, Node, types};
 
 /// All identifiers that can name a value, including names brought into scope
@@ -77,12 +79,12 @@ fn collect<'a>(node: &Node, text: &'a str, names: &mut HashSet<&'a str>) -> bool
 /// names remain observable even for a missing lookup (spelling suggestions).
 /// Keep non-Prelude types: their module owners can be extra support reads.
 pub(super) fn project(interface: &Interface, names: &HashSet<&str>) -> Option<Interface> {
-    let omitted = |export: &crate::iface::Export| {
+    let omitted = |export: &Export| {
         export.decl == Decl::Let
             && export.entity.module == interface.module
             && !names.contains(export.entity.name.as_str())
             && export.scheme.as_ref().is_some_and(|scheme| {
-                crate::iface::support::scheme_dependencies(scheme)
+                support::scheme_dependencies(scheme)
                     .iter()
                     .all(|e| e.module == types::lang::prelude())
             })
