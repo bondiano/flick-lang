@@ -179,8 +179,8 @@ fn curried_constructors_use_nil_safe_field_unboxing() {
 fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
     let out = build(
         "module App exposing (main)\n\n\
-         type Pair = Pair Int Float (List Int)\n\
-         type Mix a = Num Int | Any a | Many (List Int)\n\n\
+         type Pair = Pair Int Float (Int -> Int)\n\
+         type Mix a = Num Int | Any a | Many (Int -> Int)\n\n\
          destr : Pair -> Float\n\
          let destr p =\n  let Pair n x _ = p\n  Int.to_float n + x\n\n\
          is_neg_zero : Pair -> Bool\n\
@@ -188,7 +188,7 @@ fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
          extract : Mix Int -> Int\n\
          let extract m =\n  match m with\n  | Num n | Any n -> n\n  | Many _ -> 0\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (destr (Pair 2 3.5 []), is_neg_zero (Pair 0 (-0.0) []), extract (Num 4)))\n",
+         let main () = Platform.stdout_line (show (destr (Pair 2 3.5 (_ + 1)), is_neg_zero (Pair 0 (-0.0) (_ + 1)), extract (Num 4)))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let go = file(&out.files, "m_App.go");

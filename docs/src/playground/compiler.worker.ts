@@ -1,7 +1,7 @@
 // The compiler's JS glue and WASM are loaded only inside this persistent worker.
 // Code generation runs in a separate isolated worker hosting the pinned official
 // `flick/js` WebAssembly component (`backend.worker.ts`), loaded lazily on first emit.
-import init, { Session, compiler_version, explain, format } from "./wasm/flick_wasm.js";
+import init, { Session, compiler_version, explain } from "./wasm/flick_wasm.js";
 import type { BackendPin, BuildRequest } from "./backend-component.ts";
 import type { BackendWorkerPayload, BackendWorkerReply, BackendWorkerRequest } from "./backend.worker.ts";
 
@@ -258,7 +258,9 @@ onmessage = async (event: MessageEvent<Request>) => {
         result = JSON.parse((session as Session).complete(request.at, request.dotted)) as Array<Completion>;
         break;
       case "format":
-        result = JSON.parse(format(request.source)) as { readonly text?: string };
+        // the canonical function forms the session verifies, then the layout
+        session ??= new Session();
+        result = JSON.parse(session.format(request.source)) as { readonly text?: string };
         break;
       case "explain":
         result = explain(request.code);

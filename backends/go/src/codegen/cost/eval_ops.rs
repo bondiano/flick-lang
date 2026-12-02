@@ -34,9 +34,16 @@ impl GoInlineCost<'_> {
                 finish(Some(b), c1 + c2, want)
             }
             BinOp::ListConcat => {
-                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(None), env);
-                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(None), env);
-                finish(None, c1 + c2, want)
+                let (lt, c1) = self.eval_any(lhs, env);
+                let (rt, c2) = self.eval_any(rhs, env);
+                if let Some(gt @ GoType::List(_)) = lt.clone().or_else(|| rt.clone()) {
+                    let extra =
+                        coerce_cost(lt.as_ref(), Some(&gt)) + coerce_cost(rt.as_ref(), Some(&gt));
+                    finish(Some(gt), c1 + c2 + extra, want)
+                } else {
+                    let extra = coerce_cost(lt.as_ref(), None) + coerce_cost(rt.as_ref(), None);
+                    finish(None, c1 + c2 + extra, want)
+                }
             }
             BinOp::Concat => {
                 let s = GoType::Scalar(Native::String);

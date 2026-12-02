@@ -76,12 +76,13 @@ fn a_function_takes_and_returns_numbers_in_their_go_type() {
 fn a_function_inside_a_function_of_a_go_type_returns_its_own_values() {
     let go = app(TYPED);
     // `shout` returns an `int32`; the function it passes on returns a text,
-    // as a value, and is not made to return a number
+    // and is not made to return a number
     assert!(
-        go.contains(
-            "func F_App__shout(fb *flickrt.Fiber, l_n int32, l_words flickrt.Value) int32 {"
-        ),
+        go.contains("func F_App__shout(fb *flickrt.Fiber, l_n int32, l_words []string) int32 {"),
         "{go}"
     );
-    assert!(go.contains("return flickrt.Concat(l_word, \"!\")"), "{go}");
+    assert!(
+        go.contains("return flickrt.ConcatString(l_word, \"!\")"),
+        "{go}"
+    );
 }

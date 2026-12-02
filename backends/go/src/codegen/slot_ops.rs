@@ -3,6 +3,10 @@
 
 use super::adt::AdtSlot;
 use super::arith::Native;
+use super::list_typed::{
+    list_box_expr, list_cmp_expr, list_eq_expr, list_equal_with_expr, list_hash_expr,
+    list_show_expr, list_unbox_expr,
+};
 use super::record::{RecordShape, RecordSlot};
 pub(super) use super::slot_opt_ops::{
     opt_box_expr, opt_cmp_expr, opt_eq_expr, opt_equal_with_expr, opt_hash_expr, opt_show_expr,
@@ -18,6 +22,7 @@ pub(super) fn adt_slot_box_expr(expr: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({expr})", a.box_fn()),
         AdtSlot::Tuple(t) => format!("{}({expr})", t.box_fn()),
         AdtSlot::Opt(r) => opt_box_expr(expr, r),
+        AdtSlot::List(elem) => list_box_expr(expr, elem),
     }
 }
 
@@ -29,6 +34,7 @@ pub(super) fn adt_slot_unbox_expr(expr: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({expr})", a.unbox_fn()),
         AdtSlot::Tuple(t) => format!("{}({expr})", t.unbox_fn()),
         AdtSlot::Opt(r) => opt_unbox_expr(expr, r),
+        AdtSlot::List(elem) => list_unbox_expr(expr, elem, true),
         AdtSlot::Unit => "flickrt.UnitType{}".to_owned(),
     }
 }
@@ -45,6 +51,7 @@ pub(super) fn adt_slot_eq_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
         AdtSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.eq_fn()),
         AdtSlot::Opt(r) => opt_eq_expr(lhs, rhs, r),
+        AdtSlot::List(elem) => list_eq_expr(lhs, rhs, elem),
         _ => format!("{lhs} == {rhs}"),
     }
 }
@@ -63,6 +70,7 @@ pub(super) fn adt_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> 
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
         AdtSlot::Tuple(t) => format!("{}({lhs}, {rhs}, strictZero)", t.equal_with_fn()),
         AdtSlot::Opt(r) => opt_equal_with_expr(lhs, rhs, r),
+        AdtSlot::List(elem) => list_equal_with_expr(lhs, rhs, elem),
         _ => format!("{lhs} == {rhs}"),
     }
 }
@@ -91,6 +99,7 @@ pub(super) fn adt_slot_cmp_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String 
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.cmp_fn()),
         AdtSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.cmp_fn()),
         AdtSlot::Opt(r) => opt_cmp_expr(lhs, rhs, r),
+        AdtSlot::List(elem) => list_cmp_expr(lhs, rhs, elem),
         AdtSlot::Unit => "int8(0)".to_owned(),
     }
 }
@@ -103,6 +112,7 @@ pub(super) fn adt_slot_hash_expr(expr: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({expr})", a.hash_fn()),
         AdtSlot::Tuple(t) => format!("{}({expr})", t.hash_fn()),
         AdtSlot::Opt(r) => opt_hash_expr(expr, r),
+        AdtSlot::List(elem) => list_hash_expr(expr, elem),
         AdtSlot::Unit => "int32(0)".to_owned(),
     }
 }
@@ -115,16 +125,18 @@ pub(super) fn adt_slot_show_expr(expr: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({expr})", a.show_fn()),
         AdtSlot::Tuple(t) => format!("{}({expr})", t.show_fn()),
         AdtSlot::Opt(r) => opt_show_expr(expr, r),
+        AdtSlot::List(elem) => list_show_expr(expr, elem),
         AdtSlot::Unit => "\"()\"".to_owned(),
     }
 }
 
 pub(super) fn record_slot_box_expr(expr: &str, slot: &RecordSlot) -> String {
     match slot {
-        RecordSlot::Scalar(_) | RecordSlot::Value => expr.to_owned(),
+        RecordSlot::Scalar(_) | RecordSlot::Record(_) | RecordSlot::Value => expr.to_owned(),
         RecordSlot::Ordering => format!("flickrt.BoxOrdering({expr})"),
         RecordSlot::Adt(a) => format!("{}({expr})", a.box_fn()),
         RecordSlot::Tuple(t) => format!("{}({expr})", t.box_fn()),
+        RecordSlot::List(elem) => list_box_expr(expr, elem),
     }
 }
 
@@ -132,8 +144,10 @@ pub(super) fn record_slot_unbox_expr(expr: &str, slot: &RecordSlot) -> String {
     match slot {
         RecordSlot::Scalar(n) => format!("flickrt.Field{}({expr})", n.name()),
         RecordSlot::Ordering => format!("flickrt.FieldOrdering({expr})"),
+        RecordSlot::Record(r) => format!("{}({expr})", r.unbox_fn()),
         RecordSlot::Adt(a) => format!("{}({expr})", a.unbox_fn()),
         RecordSlot::Tuple(t) => format!("{}({expr})", t.unbox_fn()),
+        RecordSlot::List(elem) => list_unbox_expr(expr, elem, true),
         RecordSlot::Value => expr.to_owned(),
     }
 }
@@ -146,8 +160,20 @@ pub(super) fn record_slot_eq_expr(lhs: &str, rhs: &str, slot: &RecordSlot) -> St
         RecordSlot::Scalar(Native::Float) => format!("flickrt.EqFloat({lhs}, {rhs})"),
         RecordSlot::Scalar(Native::Float32) => format!("flickrt.EqFloat32({lhs}, {rhs})"),
         RecordSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
+        RecordSlot::Record(r) => format!("{}({lhs}, {rhs})", r.eq_fn()),
         RecordSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
         RecordSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.eq_fn()),
+        RecordSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.Equals({}, {})",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_eq_expr(lhs, rhs, elem)
+            }
+        }
         RecordSlot::Value => format!("flickrt.Equals({lhs}, {rhs})"),
         RecordSlot::Scalar(_) | RecordSlot::Ordering => format!("{lhs} == {rhs}"),
     }
@@ -165,8 +191,20 @@ pub(super) fn record_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &RecordSlo
             format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
         }
         RecordSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
+        RecordSlot::Record(r) => record_inline_equal_with(lhs, rhs, r),
         RecordSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
         RecordSlot::Tuple(t) => format!("{}({lhs}, {rhs}, strictZero)", t.equal_with_fn()),
+        RecordSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.EqualWith({}, {}, strictZero)",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_equal_with_expr(lhs, rhs, elem)
+            }
+        }
         RecordSlot::Value => format!("flickrt.EqualWith({lhs}, {rhs}, strictZero)"),
         RecordSlot::Scalar(_) | RecordSlot::Ordering => format!("{lhs} == {rhs}"),
     }
@@ -179,6 +217,7 @@ pub(super) fn tuple_slot_box_expr(expr: &str, slot: &TupleSlot) -> String {
         TupleSlot::Opt(r) => opt_box_expr(expr, r),
         TupleSlot::Adt(a) => format!("{}({expr})", a.box_fn()),
         TupleSlot::Tuple(t) => format!("{}({expr})", t.box_fn()),
+        TupleSlot::List(elem) => list_box_expr(expr, elem),
     }
 }
 
@@ -190,6 +229,7 @@ pub(super) fn tuple_slot_unbox_expr(expr: &str, slot: &TupleSlot) -> String {
         TupleSlot::Record(r) => format!("{}({expr})", r.unbox_fn()),
         TupleSlot::Adt(a) => format!("{}({expr})", a.unbox_fn()),
         TupleSlot::Tuple(t) => format!("{}({expr})", t.unbox_fn()),
+        TupleSlot::List(elem) => list_unbox_expr(expr, elem, true),
     }
 }
 
@@ -205,6 +245,17 @@ pub(super) fn tuple_slot_eq_expr(lhs: &str, rhs: &str, slot: &TupleSlot) -> Stri
         TupleSlot::Record(r) => format!("{}({lhs}, {rhs})", r.eq_fn()),
         TupleSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
         TupleSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.eq_fn()),
+        TupleSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.Equals({}, {})",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_eq_expr(lhs, rhs, elem)
+            }
+        }
         TupleSlot::Scalar(_) | TupleSlot::Ordering => format!("{lhs} == {rhs}"),
     }
 }
@@ -223,6 +274,17 @@ pub(super) fn tuple_slot_equal_with_expr(lhs: &str, rhs: &str, slot: &TupleSlot)
         TupleSlot::Record(r) => record_inline_equal_with(lhs, rhs, r),
         TupleSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
         TupleSlot::Tuple(t) => format!("{}({lhs}, {rhs}, strictZero)", t.equal_with_fn()),
+        TupleSlot::List(elem) => {
+            if elem.contains_value() {
+                format!(
+                    "flickrt.EqualWith({}, {}, strictZero)",
+                    list_box_expr(lhs, elem),
+                    list_box_expr(rhs, elem)
+                )
+            } else {
+                list_equal_with_expr(lhs, rhs, elem)
+            }
+        }
         TupleSlot::Scalar(_) | TupleSlot::Ordering => format!("{lhs} == {rhs}"),
     }
 }
@@ -235,6 +297,7 @@ pub(super) fn tuple_slot_cmp_expr(lhs: &str, rhs: &str, slot: &TupleSlot) -> Str
         TupleSlot::Record(r) => format!("{}({lhs}, {rhs})", r.cmp_fn()),
         TupleSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.cmp_fn()),
         TupleSlot::Tuple(t) => format!("{}({lhs}, {rhs})", t.cmp_fn()),
+        TupleSlot::List(elem) => list_cmp_expr(lhs, rhs, elem),
     }
 }
 
@@ -246,6 +309,7 @@ pub(super) fn tuple_slot_hash_expr(expr: &str, slot: &TupleSlot) -> String {
         TupleSlot::Record(r) => format!("{}({expr})", r.hash_fn()),
         TupleSlot::Adt(a) => format!("{}({expr})", a.hash_fn()),
         TupleSlot::Tuple(t) => format!("{}({expr})", t.hash_fn()),
+        TupleSlot::List(elem) => list_hash_expr(expr, elem),
     }
 }
 
@@ -257,5 +321,6 @@ pub(super) fn tuple_slot_show_expr(expr: &str, slot: &TupleSlot) -> String {
         TupleSlot::Record(r) => format!("{}({expr})", r.show_fn()),
         TupleSlot::Adt(a) => format!("{}({expr})", a.show_fn()),
         TupleSlot::Tuple(t) => format!("{}({expr})", t.show_fn()),
+        TupleSlot::List(elem) => list_show_expr(expr, elem),
     }
 }

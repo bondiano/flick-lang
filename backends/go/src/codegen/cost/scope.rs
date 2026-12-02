@@ -174,8 +174,15 @@ impl GoInlineCost<'_> {
                 }
             }
             Pat::List(items, rest) => {
-                for item in items.iter().chain(rest.as_deref()) {
-                    self.collect_pat_types(item, None, out);
+                let (elem_ty, rest_ty) = match subj {
+                    Some(GoType::List(elem)) => (Some(elem.as_ref()), subj),
+                    _ => (None, None),
+                };
+                for item in items {
+                    self.collect_pat_types(item, elem_ty, out);
+                }
+                if let Some(rest) = rest {
+                    self.collect_pat_types(rest, rest_ty, out);
                 }
             }
             Pat::Record(fields) => {

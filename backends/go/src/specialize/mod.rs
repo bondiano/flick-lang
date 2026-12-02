@@ -23,7 +23,7 @@ pub use flick_backend_support::specialize::{
 };
 use flick_ir::{Item, ItemKind, LangItem, Module, Span};
 
-use crate::codegen::{Unsupported, derived_instances, type_decls};
+use crate::codegen::{ListConversionSite, Output, Unsupported, derived_instances, type_decls};
 
 /// Per-build specialization and Go output report for one program entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,16 +34,19 @@ pub struct GoSpecializeReport {
     pub go_output_bytes: usize,
     /// Number of generated `.go` source files in the entry's Go module.
     pub go_file_count: usize,
+    /// Recorded `[]T <-> []flickrt.Value` list boundary conversion sites.
+    pub list_conversions: Vec<ListConversionSite>,
 }
 
 impl fmt::Display for GoSpecializeReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} specialized instance(s), {} fallback definition(s), {} direct dict call(s), {} Go bytes across {} file(s)",
+            "{} specialized instance(s), {} fallback definition(s), {} direct dict call(s), {} list conversion site(s), {} Go bytes across {} file(s)",
             self.stats.specialized_instances,
             self.stats.fallback_definitions,
             self.stats.direct_dict_calls,
+            self.list_conversions.len(),
             self.go_output_bytes,
             self.go_file_count,
         )
@@ -304,12 +307,13 @@ fn prune_unreachable_builtin_values(
 /// Returns [`Unsupported`] carrying `#743`'s [`SpecializeError::BudgetExceeded`]
 /// message when total generated `.go` source bytes exceed `max_output_bytes`.
 pub fn finish_report(
-    files: &[(String, String)],
+    output: &Output,
     stats: SpecializeStats,
     config: &SpecializeConfig,
     own: &[&Module],
     roots: &[(String, String)],
 ) -> Result<GoSpecializeReport, Unsupported> {
+    let files = &output.files;
     let is_go_file = |(path, _): &&(String, String)| {
         Path::new(path)
             .extension()
@@ -342,6 +346,7 @@ pub fn finish_report(
         stats,
         go_output_bytes,
         go_file_count,
+        list_conversions: output.list_conversions.clone(),
     })
 }
 
