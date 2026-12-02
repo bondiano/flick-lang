@@ -33,13 +33,13 @@ let rec fold f acc xs =
   | [x, ...rest] -> fold f (f acc x) rest
 
 sum_ints : List Int -> Int
-let sum_ints xs = fold (fun a b -> a + b) 0 xs
+let sum_ints xs = fold (+) 0 xs
 
 run : Unit -> (Int, Option Float, Option Float)
 let run () =
   let total = sum_ints [10, 20, 30, 40]
-  let mapped_some = Option.map (fun x -> x * 2.5) (Some 4.0)
-  let mapped_none = Option.map (fun x -> x * 2.5) None
+  let mapped_some = Option.map (* 2.5) (Some 4.0)
+  let mapped_none = Option.map (* 2.5) None
   (total, mapped_some, mapped_none)
 ";
 
