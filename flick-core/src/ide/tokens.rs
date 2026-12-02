@@ -197,12 +197,19 @@ fn binders(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     }
 }
 
-/// Each placeholder and `_` of an expression: a parameter of its owner.
+/// Each placeholder and `_` of an expression, a parameter of its owner, and
+/// the operator of each operator section.
 fn placeholders(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     for child in node.nodes() {
         if matches!(child.kind, K::PlaceholderExpr | K::HoleExpr) {
             let (start, end) = child.range();
             out.push((start, end, PARAMETER));
+        }
+        // the operator a section turns into a function
+        if child.kind == K::OperatorSection
+            && let Some(op) = child.child_tokens().find(|t| t.kind.is_section_op())
+        {
+            out.push((op.start, op.end, OPERATOR));
         }
         placeholders(child, out);
     }
