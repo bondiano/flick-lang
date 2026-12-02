@@ -69,6 +69,17 @@ pub fn closed_code(
     modules: &[Module],
     origins: &BTreeMap<String, String>,
 ) -> BTreeMap<ValueId, CodeRef> {
+    visit_code_groups(modules, origins, |_, _| {})
+}
+
+/// Visits the canonical bytes of each complete group in dependency order and
+/// returns its declaration-to-member mapping. A store can publish each group
+/// before publishing any group that refers to it.
+pub fn visit_code_groups(
+    modules: &[Module],
+    origins: &BTreeMap<String, String>,
+    mut visit: impl FnMut(CodeHash, &[u8]),
+) -> BTreeMap<ValueId, CodeRef> {
     let mut defs = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
     for module in modules {
@@ -139,6 +150,7 @@ pub fn closed_code(
             continue;
         };
         let hash = CodeHash(*blake3::hash(&bytes).as_bytes());
+        visit(hash, &bytes);
         for (index, &i) in group.iter().enumerate() {
             if let Ok(member) = u32::try_from(index) {
                 closed.insert(
