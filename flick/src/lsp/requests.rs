@@ -24,6 +24,8 @@ use crate::fln_files;
 
 #[path = "ffi.rs"]
 mod ffi;
+#[path = "fix_project.rs"]
+mod fix_project;
 #[path = "foreign.rs"]
 mod foreign;
 #[path = "formatting.rs"]
@@ -212,6 +214,8 @@ impl Server {
         }
         actions.extend(ffi::regenerate(&path, &text, params));
         actions.extend(self.fix_all(&path, &text, params));
+        actions.extend(self.fix_selection(&path, &text, start, end));
+        actions.extend(self.fix_project(&path, params));
         Ok(Value::Array(actions))
     }
 
@@ -404,7 +408,7 @@ fn capabilities() -> Value {
             "completionProvider": { "triggerCharacters": [".", "?"] },
             "renameProvider": { "prepareProvider": true },
             "codeActionProvider": {
-                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline", "source.fixAll.flick"],
+                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline", "source.fixAll.flick", "source.fixAll.flick.canonical", "source.flick.project"],
             },
             "documentFormattingProvider": true,
             "documentSymbolProvider": true,
