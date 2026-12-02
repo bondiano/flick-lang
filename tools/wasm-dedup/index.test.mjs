@@ -98,6 +98,18 @@ test("named functions have the same packaged order in either link order", (t) =>
   assert.deepEqual(outputs[0], outputs[1]);
 });
 
+test("packaging keeps the function order of a stripped constant module", (t) => {
+  const file = join(temporary(t), "stripped.wasm");
+  const functions = Array.from({ length: 12 }, (_, i) =>
+    `(func (export "value${i}") (result i32) (i32.const ${i}))`);
+  execFileSync("wasm-opt", ["-", "-Oz", "--strip-debug", "--strip-producers", "-o", file], {
+    input: `(module ${functions.join("\n")})`,
+  });
+  const before = readFileSync(file);
+  execFileSync(process.execPath, [script, file]);
+  assert.deepEqual(readFileSync(file), before);
+});
+
 test("lost bindgen metadata rejects the output without replacing the input", (t) => {
   const directory = temporary(t);
   const file = join(directory, "compiler.wasm");
