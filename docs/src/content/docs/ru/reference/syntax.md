@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: c585875d61cfaaea
+source_hash: 5d47c6ed8384394d
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -158,6 +158,8 @@ false in when for yield do break continue
   [ui.md](../ui/#компоненты)). Эти блоки `std` есть в каждом модуле без
   импорта;
 - `and` между связками группы `do`, `x <- a and y <- b`;
+- `use` в начале инструкции блока, в которой до её конца есть `<-`,
+  `use c <- ScopedRef.use r` (см. [Выражения](#выражения));
 - `effect` перед именем объявления эффекта, `tail`, `abort` и `control` перед
   операцией сервиса или эффекта и `return` перед образцом ветки `try` (см.
   [effects.md](../effects/#эффекты-и-handlers));
@@ -232,6 +234,7 @@ false in when for yield do break continue
 | `while` | Контекстное слово: повторяет тело типа `Unit`, пока условие истинно | `while i < n do i = i + 1` |
 | `break` | Выходит из ближайшего цикла или из объемлющего, чью метку называет; значение принимает только `loop` | `break 42`, `break 'outer` |
 | `continue` | Пропускает остаток текущей итерации ближайшего цикла или цикла с меткой | `continue 'outer` |
+| `use` | Контекстное слово: в начале инструкции с `<-` передаёт остаток её блока выражению как функцию от её образцов; в других местах имя | `use c <- ScopedRef.use r` |
 
 У цикла может быть метка, `'outer: for x <- xs do …`; `break` и `continue`
 называют её, чтобы выйти из объемлющего цикла или продолжить его (см.
@@ -742,6 +745,7 @@ block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
             | "let" ["lazy"] ["mut"] … | signature | name "=" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
+            | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
@@ -810,6 +814,33 @@ clause      = ("from" | "join" | "left_join") name "in" expr
 это `for…of` внутри её вычисления.
 `<-` вне блока `do` или `for` — `FLICK-S013`; сравнение с отрицательным числом пишется
 `a < -1`.
+
+`use p … <- e` — инструкция, телом которой служит остаток её блока:
+инструкции после неё образуют функцию от её образцов (атомов через пробел,
+как параметры `fun`), и к этой функции применяется `e`. Запись означает
+`e (fun p … -> rest)`, а `use <- e` — `e (fun () -> rest)`, поэтому функция,
+принимающая функцию обратного вызова, как `ScopedRef.use r`, читается как
+строка блока. Типы, эффекты, захваты и регионы — те же, что у записанного
+целиком `fun`, и ограничения тоже: остаток блока не может присвоить `let mut`
+снаружи `use`, выйти через `break` из цикла вокруг него или зарегистрировать
+`defer` в его `scope`, и ошибка тогда указывает на `use`. `use` начинает эту
+инструкцию, только если до её конца за ним идёт `<-`; в остальных местах это
+имя. Если после `use` в блоке ничего нет, это `FLICK-S030`, а `use` в блоке
+`do` или в клаузах `for`, где `<-` связывает через `Monad`, — `FLICK-S031`.
+
+```flick
+bracket : String -> (String -> a) -> a
+let bracket name f = f ("<" ++ name ++ ">")
+
+pair : Unit -> String
+let pair () =
+  use a <- bracket "a"
+  use b <- bracket "b"
+  show (a, b)
+
+pair_written_out : Unit -> String
+let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
+```
 
 Постфиксный `e?`, записанный сразу после операнда, разворачивает его. От
 `Result (Errors e) a` в эффектной функции это `from_result e`: значение или

@@ -1,0 +1,20 @@
+==================
+Contextual use statements and ordinary names
+==================
+
+use c <- ScopedRef.use r
+use <- run
+use (a, b) _ <- pairs
+let use = 1
+use x
+let r = Resource.use res ping
+
+---
+
+(source_file
+  (keyword) (identifier) (operator) (constructor) (member) (identifier)
+  (keyword) (operator) (identifier)
+  (keyword) (parens (identifier) (operator) (identifier)) (identifier) (operator) (identifier)
+  (keyword) (identifier) (operator) (number)
+  (identifier) (identifier)
+  (keyword) (identifier) (operator) (constructor) (member) (identifier) (identifier))

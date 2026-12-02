@@ -14,6 +14,7 @@ mod orelse;
 mod plugins;
 mod sections;
 mod type_let;
+mod use_stmt;
 
 /// The formatted text, checked to be a fixed point of the formatter, to keep
 /// every declaration formatted and to end no line with whitespace.

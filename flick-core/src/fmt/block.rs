@@ -5,9 +5,12 @@ use std::mem;
 use flick_pretty::{NextBreakFitsMode, docvec};
 
 use super::expr::Part;
-use super::printer::{Calls, Doc, INDENT, Printer, node_position, nodes, position, token};
+use super::printer::{
+    Calls, Doc, INDENT, Printer, node_position, nodes, position, statements, token,
+};
 use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::sugar::use_parts;
 
 /// What follows `=`, `->` or `<-`: the block of a body, or one expression.
 #[derive(Clone, Copy)]
@@ -76,7 +79,7 @@ impl<'a> Printer<'a> {
         let a = self.a;
         let inline = mem::take(&mut self.inline_body);
         let statements = match value {
-            Value::Block(block) => nodes(block),
+            Value::Block(block) => statements(block),
             Value::Expr(expr) => vec![expr],
         };
         let end = match closing.first() {
@@ -150,7 +153,7 @@ impl<'a> Printer<'a> {
     pub fn block(&mut self, n: &'a Node) -> Doc<'a> {
         let end = n.range().1;
         let outer = self.lines_again();
-        let items = self.items(&nodes(n), end, Some(';'), &mut |p, n| p.statement(n));
+        let items = self.items(&statements(n), end, Some(';'), &mut |p, n| p.statement(n));
         self.calls = outer;
         self.join_lines(&items)
     }
@@ -239,6 +242,16 @@ impl<'a> Printer<'a> {
         self.body(head, Value::Expr(value), n.range().1, &[])
     }
 
+    /// `use p … <- e`: the statements after it, which its block holds, are
+    /// laid out by the block around it, at its column.
+    pub fn use_(&mut self, n: &'a Node) -> Doc<'a> {
+        let (Some(arrow), Some(value)) = (position(n, K::LArrow), use_parts(n).value) else {
+            return self.generic(n);
+        };
+        let head = self.elements(n, &n.children[..=arrow]);
+        self.body(head, Value::Expr(value), value.range().1, &[])
+    }
+
     /// `p <- a and q <- b`: `and` starts a deeper line when it breaks.
     pub fn bind_group(&mut self, n: &'a Node) -> Doc<'a> {
         let a = self.a;
@@ -292,7 +305,7 @@ impl<'a> Printer<'a> {
         let Some(rbrace) = rbrace else {
             return self.generic(n);
         };
-        let statements = inner.map_or_default(nodes);
+        let statements = inner.map_or_default(statements);
         let members = inner.is_some_and(|i| i.kind == K::Members);
         let always = n.kind == K::RecGroup;
         self.braces_of((lbrace, rbrace), &statements, (members, always), suffix)

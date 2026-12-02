@@ -58,7 +58,9 @@ impl Ide<'_> {
             (p.iter().skip(d)).any(|n| {
                 matches!(n.kind, K::FunExpr | K::TaskExpr | K::DeferStmt)
                     || (n.kind == K::LetDecl && n.nodes().any(|c| c.kind == K::Params))
-            })
+            }) || (p.windows(2).skip(d))
+                // the rest of a block after `use` is a function
+                .any(|w| w[0].kind == K::UseStmt && w[1].kind == K::Block)
         };
         if !uses.iter().any(|&(s, _)| apart(s)) {
             return None;

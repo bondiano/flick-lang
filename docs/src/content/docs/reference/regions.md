@@ -557,6 +557,30 @@ call (`Scope t`) and keep it until that scope closes, so their `get` gives
 `a^{t}`; `Pool.use` lends its item to a callback under a lease, as
 `ScopedRef.use` does.
 
+With [`use`](../syntax/#expressions) the rest of a block is the callback:
+`use c <- ScopedRef.use r` holds the lease to the end of the block, as
+`ScopedRef.use r (fun c -> …)` does, and the same `FLICK-T007` and
+`FLICK-G002` keep its value inside.
+
+```flick
+# type Conn
+#
+# ping : Conn^c ->{} String
+# let ping _ = ""
+#
+written_out : ScopedRef.ScopedRef s Conn ->{} String
+let written_out r =
+  ScopedRef.use r (fun c ->
+    let first = ping c
+    first ++ ping c)
+
+with_use : ScopedRef.ScopedRef s Conn ->{} String
+let with_use r =
+  use c <- ScopedRef.use r
+  let first = ping c
+  first ++ ping c
+```
+
 `RcRef.make` also acquires into a fresh region for each resource. Its
 `acquire` field has type `(forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c`: the
 acquisition cannot store the resource in a cell outside that region.

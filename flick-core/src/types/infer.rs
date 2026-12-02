@@ -15,6 +15,7 @@ use crate::source;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::split_number_suffix;
+use crate::syntax::sugar::use_application;
 use crate::types::lang::Lang;
 
 /// The body of a function the checker types, given the type of its first
@@ -66,6 +67,9 @@ impl<'c> Checker<'c> {
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
+        if node.kind == K::UseStmt {
+            return self.check_value(&use_application(node), expected);
+        }
         let (target, captures) = self.whnf_captured(expected);
         if let Type::Forall { .. } = target {
             return self.check_forall(node, expected, &target, captures);
@@ -353,6 +357,10 @@ impl<'c> Checker<'c> {
     }
 
     pub fn infer(&mut self, node: &Node) -> Type {
+        // `use p <- e` and the rest of its block are `e (fun p -> rest)`
+        if node.kind == K::UseStmt {
+            return self.infer(&use_application(node));
+        }
         let ty = self.synthesize(node);
         self.note_head(node, &ty);
         ty
@@ -645,12 +653,13 @@ impl<'c> Checker<'c> {
         let mark = self.cx.locals.len();
         let givens = self.classes.givens.len();
         let uses = self.uses_mark();
-        self.enter_apart(super::mutation::Apart::Function);
+        let keyword = self.use_keyword(node);
+        self.enter_apart(super::mutation::Apart::Function(keyword));
         self.cx
             .regions
             .defer_owners
             .push(super::regions::DeferOwner::Barrier(
-                super::regions::DeferBarrier::Function,
+                super::regions::DeferBarrier::Function(keyword),
             ));
         self.begin_reader();
         let mut rest = expected.cloned();
@@ -745,6 +754,14 @@ impl<'c> Checker<'c> {
             returns,
             outer,
         })
+    }
+
+    /// The `use` keyword of the function of a `use` statement, the rest of
+    /// a block that names no function.
+    fn use_keyword(&self, node: &Node) -> Option<source::Span> {
+        (node.child_tokens())
+            .find(|t| t.kind == K::UseKw)
+            .map(|t| self.token_span(t))
     }
 
     /// The function's type once its body has `result`.

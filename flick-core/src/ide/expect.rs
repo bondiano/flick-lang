@@ -474,6 +474,10 @@ fn calls<'m>(m: &'m Analyzed, path: &[&Node], text: &str) -> Calls<'m> {
             | K::PluginDecl
             | K::PluginRest
             | K::PluginArgs => return Calls::Any,
+            // the rest of a block after `use` is the body of a function
+            K::UseStmt if path.get(i + 1).is_some_and(|c| c.kind == K::Block) => {
+                return Calls::Any;
+            }
             // the body of a `try` or `catch` may raise what its arms catch
             K::TryExpr | K::CatchExpr
                 if path.get(i + 1).map(|c| c.range()) == node.nodes().next().map(Node::range) =>

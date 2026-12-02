@@ -16,6 +16,7 @@ pub mod literal;
 mod parser;
 pub mod patterns;
 pub mod structure;
+pub mod sugar;
 pub mod ts_mark;
 mod validate;
 mod validate_attrs;

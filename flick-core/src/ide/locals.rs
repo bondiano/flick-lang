@@ -119,6 +119,13 @@ pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32)
                     binders(p, &mut out, text);
                 }
             }
+            // the rest of a block after `use` sees its patterns, its
+            // expression none
+            K::UseStmt if child.kind == K::Block => {
+                for p in scope.nodes().filter(|n| is_pattern(n.kind)) {
+                    binders(p, &mut out, text);
+                }
+            }
             _ => {}
         }
     }

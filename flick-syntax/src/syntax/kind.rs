@@ -445,6 +445,11 @@ syntax_kinds! {
         TodoType,
         CaptureType,
 
+        /// `use` at the head of a `use` statement, a keyword only there.
+        UseKw,
+        /// `use p … <- e` and, in its `Block`, the statements after it in
+        /// its block: `e (fun p … -> statements)`.
+        UseStmt,
         // nodes: type-level functions and index expressions
         /// `type F : K`: the kind of a type-level name, apart from its definition.
         KindSignature,

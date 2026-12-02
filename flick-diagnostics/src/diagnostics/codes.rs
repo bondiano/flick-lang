@@ -49,6 +49,8 @@ codes! {
     S022 = Syntax 22, "a numbered placeholder outside an expression section";
     S023 = Syntax 23, "an operator section the operator table does not allow";
     S024 = Syntax 24, "an expression section whose holes name no function";
+    S030 = Syntax 30, "`use` without statements after it";
+    S031 = Syntax 31, "`use` in a `do` block or `for` clauses";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";

@@ -10,7 +10,7 @@ use super::kind::{FOREIGN_MODES, KEYWORDS, SyntaxKind, describe};
 
 /// Words a grammar or the reference may show as keywords besides the
 /// reserved ones: the parser's contextual words and plugin heads.
-const CONTEXTUAL: [&str; 40] = [
+const CONTEXTUAL: [&str; 41] = [
     "loop",
     "while",
     "defer",
@@ -51,6 +51,7 @@ const CONTEXTUAL: [&str; 40] = [
     "law",
     "require",
     "ensure",
+    "use",
 ];
 
 fn read(path: &str) -> String {

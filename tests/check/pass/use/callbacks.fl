@@ -1,0 +1,55 @@
+// `use p … <- e` passes the rest of its block to `e` as a function of its
+// patterns, `()` without one; a `use` nests in the rest of another.
+module App.UseCallbacks exposing (..)
+
+with_unit : (Unit -> a) -> a
+let with_unit f = f ()
+
+with_pair : (Int -> String -> a) -> a
+let with_pair f = f 1 "one"
+
+with_tuple : ((Int, Int) -> a) -> a
+let with_tuple f = f (2, 3)
+
+times : Int -> (Int -> Int) -> Int
+let times n f = f (f n)
+
+none : Unit -> Int
+let none () =
+  use <- with_unit
+  41 + 1
+
+two : Unit -> String
+let two () =
+  use n name <- with_pair
+  "\{name} is \{n}"
+
+tuple : Unit -> Int
+let tuple () =
+  use (a, b) <- with_tuple
+  a * b
+
+nested : Int -> Int
+let nested start =
+  let base = 10
+  use x <- times start
+  use (a, b) <- with_tuple
+  x + a + b + base
+
+in_task : Unit -> Eff {} none Int
+let in_task () = task {
+  use x <- times 1
+  x + 1
+}
+
+branch : Bool -> Int
+let branch flag =
+  if flag then
+    use x <- times 2
+    x
+  else
+    0
+
+// `use` stays an ordinary name where no `<-` follows it
+use_name : Int -> Int
+let use_name use = use + 1

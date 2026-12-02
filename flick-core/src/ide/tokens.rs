@@ -29,12 +29,12 @@ pub const TOKEN_TYPES: [&str; 11] = [
 const NAMESPACE: u32 = 0;
 const TYPE: u32 = 1;
 const CONSTRUCTOR: u32 = 2;
-const FUNCTION: u32 = 3;
+pub(super) const FUNCTION: u32 = 3;
 const VARIABLE: u32 = 4;
 const METHOD: u32 = 5;
 pub(super) const PARAMETER: u32 = 6;
 /// A word that is a keyword only where it stands.
-const KEYWORD: u32 = 7;
+pub(super) const KEYWORD: u32 = 7;
 /// The head of a plugin's blocks.
 const MACRO: u32 = 8;
 /// A field label, of a record type or where a field is read or given.
@@ -299,6 +299,7 @@ fn contextual_keywords(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
                 | K::DeferKw
                 | K::ErrdeferKw
                 | K::ResultKw
+                | K::UseKw
         ) {
             out.push((t.start, t.end, KEYWORD));
         }

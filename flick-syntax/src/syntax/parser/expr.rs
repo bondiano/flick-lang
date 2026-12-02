@@ -3,15 +3,17 @@
 use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
 use super::handlers::{catch_expr, match_expr, try_expr};
+use super::use_stmt::{at_use, use_in_do, use_stmt};
 use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, sections};
 use crate::diagnostics::codes;
 use crate::syntax::heads::OPEN;
 
-/// A statement of a block: `let`, a local signature, an assignment or an
-/// expression.
+/// A statement of a block: `let`, a local signature, an assignment, `use`
+/// or an expression.
 pub(super) fn stmt(p: &mut Parser) {
     match p.current() {
         K::LetKw => decl::let_decl(p),
+        K::Ident if at_use(p) => use_stmt(p),
         K::Ident if p.nth(1) == K::Colon => decl::signature(p),
         K::Ident if p.nth(1) == K::Eq => assign_stmt(p),
         _ => {
@@ -582,7 +584,9 @@ fn for_clause(p: &mut Parser) {
 /// A statement of `do { … }`: `pattern <- e`, a guard `if c` without `then`,
 /// or a statement of an ordinary block.
 fn do_stmt(p: &mut Parser) {
-    if p.at(K::IfKw) && !ahead(p, K::ThenKw) {
+    if at_use(p) {
+        use_in_do(p);
+    } else if p.at(K::IfKw) && !ahead(p, K::ThenKw) {
         let m = p.start();
         p.bump();
         expr(p);
@@ -616,7 +620,7 @@ fn at_and(p: &Parser) -> bool {
 }
 
 /// Whether `kind` comes before the current statement ends, outside brackets.
-fn ahead(p: &Parser, kind: K) -> bool {
+pub(super) fn ahead(p: &Parser, kind: K) -> bool {
     let mut depth = 0u32;
     for i in p.pos..p.toks.len() {
         if i > p.pos && p.sep_at(i).is_some() {
