@@ -9,7 +9,7 @@ form spells the same is an error, with a safe fix that writes that form;
 
 - the function itself: `fun x -> f x` and `f _` are `f`;
 - an accessor: `fun p -> p.price` is `.price`;
-- an operator: `fun a b -> a + b` is `(+)`;
+- an operator: `fun a b -> a + b` is `(+)`, and `fun b -> not b` is `not`;
 - a partial application: `fun x -> add 1 x` is `add 1`;
 - an operator section: `fun x -> x * 2` is `(* 2)`, `fun x -> 10 / x` is
   `(10 /)`;
