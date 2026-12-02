@@ -375,3 +375,19 @@ test("fln blocks highlight comments, strings without interpolation, suffixes, re
   assert.ok(tokens.some((t) => t.text.includes("localhost") && t.class_name === "fp-token-string"));
   assert.ok(tokens.some((t) => t.text === "8080u16" && t.class_name === "fp-token-string"));
 });
+
+test("playground highlights TypeScript .d.ts declarations", async () => {
+  await loadHighlighting();
+  const dts = [
+    "// generated",
+    'import type { EffectValue as $Effect } from "@flick-lang/runtime";',
+    'export declare const main: (arg: undefined) => $Effect<undefined, never, never>;',
+    "",
+  ].join("\n");
+  const tokens = highlight(dts, "typescript");
+  assert.equal(tokens.map((t) => t.text).join(""), dts);
+  assert.ok(tokens.some((t) => t.text.includes("// generated") && t.class_name === "fp-token-comment"));
+  assert.ok(tokens.some((t) => t.text === "import" && t.class_name === "fp-token-keyword"));
+  assert.ok(tokens.some((t) => t.text === "declare" && t.class_name === "fp-token-keyword"));
+  assert.ok(tokens.some((t) => t.text.includes("@flick-lang/runtime") && t.class_name === "fp-token-string"));
+});

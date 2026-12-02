@@ -193,6 +193,7 @@ let syntax_failure model message =
     ...m
     highlighting = false
     generated_tokens = []
+    dts_tokens = []
     syntax_error = message
   })
 
@@ -202,7 +203,8 @@ let paint_generated model =
   if m.highlighting then
     try
       let tokens = highlight m.emitted.code "javascript"
-      update model ({ ..._; generated_tokens = tokens })
+      let dts_tokens = highlight m.emitted.dts "typescript"
+      update model ({ ..._; generated_tokens = tokens; dts_tokens = dts_tokens })
     with
     | JsError failure -> syntax_failure model failure.message
 
@@ -433,6 +435,7 @@ let emit model =
         emitted_key = emit_key m
         diagnostics = emitted.diagnostics
         generated_tokens = []
+        dts_tokens = []
       })
       mark_diagnostics m.source emitted.diagnostics
       paint_generated model

@@ -3,10 +3,11 @@
 // All console state, cell history, folding state, `:help`, `:bc` inspector
 // controls, and view rendering live in Flick (`docs/src/repl/*.fl`).
 
-import type { ReplEditor } from "./editor.ts";
+import type { ReplCellEditor, ReplEditor } from "./editor.ts";
 
 import { highlight, loadHighlighting } from "../playground/highlight.ts";
 import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown-lazy.ts";
+import { scanReplCommandPrefix } from "./commands.ts";
 import { buildValueDisplay, toDiagnosticViews, type DiagnosticView } from "./excerpt.ts";
 import type {
   BytecodeResult,
@@ -332,9 +333,19 @@ interface RawFixPlan {
   readonly report?: string | undefined;
 }
 
+type EditorModule = typeof import("./editor.ts");
+
 let host: ReplSessionHost | undefined;
 let editor: ReplEditor | undefined;
+let cellEditor: ReplCellEditor | undefined;
+let cellEditMountSeq = 0;
+let editorModulePromise: Promise<EditorModule> | undefined;
 let disposeShellBindings: (() => void) | undefined;
+
+const loadEditorModule = (): Promise<EditorModule> => {
+  editorModulePromise ??= import("./editor.ts");
+  return editorModulePromise;
+};
 let bufferedStdout = "";
 let bufferedStderr = "";
 
@@ -449,46 +460,16 @@ const highlightSafe = (source: string): ReadonlyArray<ReplSyntaxToken> => {
   }
 };
 
-const REPL_FLAG_RE: Readonly<Record<string, RegExp>> = {
-  ":bc": /^(\s+)(--(?:all|release))\b([\s\S]*)$/,
-  ":ir": /^(\s+)(--(?:all|opt))\b([\s\S]*)$/,
-  ":alloc": /^(\s+)(--check-leaks)\b([\s\S]*)$/,
-  ":time": /^(\s+)(--runs)\b([\s\S]*)$/,
-  ":search": /^(\s+)(--all)\b([\s\S]*)$/,
-};
-
-/** Highlights a submitted REPL phrase, styling leading `:cmd` and `--flag` tokens too. */
+/** Highlights a submitted REPL phrase, styling recognized `:cmd` and `--flag` tokens too. */
 export const highlightFlick = (source: string): ReadonlyArray<ReplSyntaxToken> => {
   if (source.length === 0) return [];
-  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_!-]*)([\s\S]*)$/.exec(source);
-  if (cmdMatch === null) return highlightSafe(source);
-  const [, lead = "", cmd = "", tail = ""] = cmdMatch;
-  const out: Array<ReplSyntaxToken> = [];
-  if (lead.length > 0) out.push({ text: lead, class_name: "" });
-  out.push({ text: cmd, class_name: "fr-token-cmd" });
-  if (tail.length === 0) return out;
-
-  // Highlight `--flag` options on colon commands and subcommands on `:image` / `:backend`.
-  let rest = tail;
-  const flagRe = REPL_FLAG_RE[cmd];
-  if (flagRe !== undefined) {
-    let m = flagRe.exec(rest);
-    while (m !== null) {
-      out.push({ text: m[1] ?? "", class_name: "" });
-      out.push({ text: m[2] ?? "", class_name: "fr-token-flag" });
-      rest = m[3] ?? "";
-      m = flagRe.exec(rest);
-    }
-  } else if (cmd === ":image" || cmd === ":backend") {
-    const subRe = /^(\s+)(save|load|list|vm|js)\b([\s\S]*)$/;
-    const m = subRe.exec(rest);
-    if (m !== null) {
-      out.push({ text: m[1] ?? "", class_name: "" });
-      out.push({ text: m[2] ?? "", class_name: "fr-token-flag" });
-      rest = m[3] ?? "";
-    }
-  }
-  if (rest.length > 0) out.push(...highlightSafe(rest));
+  const scan = scanReplCommandPrefix(source);
+  if (scan.command === null) return highlightSafe(source);
+  const out: Array<ReplSyntaxToken> = scan.spans.map((span) => ({
+    text: span.text,
+    class_name: span.className,
+  }));
+  if (scan.rest.length > 0) out.push(...highlightSafe(scan.rest));
   return out;
 };
 
@@ -500,7 +481,7 @@ export const isHighlightingReady = (): boolean => highlightingReady;
 /** Loads CodeMirror + highlighter + Markdown renderer and mounts into `#fr-cm`. */
 export const mountConsoleEditor = async (initialText: string, label: string): Promise<void> => {
   const [loaded] = await Promise.all([
-    import("./editor.ts"),
+    loadEditorModule(),
     loadHighlighting()
       .then(() => {
         highlightingReady = true;
@@ -520,6 +501,83 @@ export const mountConsoleEditor = async (initialText: string, label: string): Pr
     onHistoryDown: () => notify("fr-hist-down"),
     onInterrupt: () => notify("fr-stop"),
   });
+};
+
+const waitForCellEditorHost = (cellId: number, seq: number): Promise<HTMLElement | null> =>
+  new Promise((resolve) => {
+    const targetId = String(cellId);
+    const probe = (attempt: number): void => {
+      if (seq !== cellEditMountSeq) {
+        resolve(null);
+        return;
+      }
+      const el = document.getElementById("fr-cell-edit-cm");
+      if (el instanceof HTMLElement && el.dataset.cellId === targetId) {
+        resolve(el);
+        return;
+      }
+      if (attempt >= 12) {
+        resolve(null);
+        return;
+      }
+      requestAnimationFrame(() => probe(attempt + 1));
+    };
+    probe(0);
+  });
+
+const focusViewWhenVisible = (view: ReplCellEditor["view"], attempt = 0): void => {
+  if (cellEditor?.view !== view) return;
+  if (view.dom.offsetParent === null && attempt < 10) {
+    requestAnimationFrame(() => focusViewWhenVisible(view, attempt + 1));
+    return;
+  }
+  view.requestMeasure();
+  view.focus();
+  view.dom.closest(".fr-cell-editing")?.scrollIntoView({ block: "nearest" });
+};
+
+/** Mounts an inline CodeMirror 6 editor inside the active cell's `#fr-cell-edit-cm` host. */
+export const mountCellEditor = async (
+  cellId: number,
+  initialText: string,
+  label: string,
+): Promise<boolean> => {
+  const seq = ++cellEditMountSeq;
+  cellEditor?.view.destroy();
+  cellEditor = undefined;
+
+  const [loaded, parent] = await Promise.all([
+    loadEditorModule(),
+    waitForCellEditorHost(cellId, seq),
+  ]);
+  if (seq !== cellEditMountSeq || parent === null) return false;
+
+  parent.parentElement?.classList.add("fr-editor-open");
+  parent.replaceChildren();
+  const mounted = loaded.createCellEditor(parent, initialText, label, getHost(), {
+    onChange: () => notify("fr-cell-edit-sync"),
+    onSubmit: () => notify("fr-cell-edit-submit"),
+    onCancel: () => notify("fr-cell-edit-cancel"),
+  });
+  cellEditor = mounted;
+  mounted.view.requestMeasure();
+  mounted.view.focus();
+  focusViewWhenVisible(mounted.view);
+  return true;
+};
+
+/** Destroys the active inline cell CodeMirror instance, if any. */
+export const unmountCellEditor = (): void => {
+  cellEditMountSeq++;
+  cellEditor?.view.destroy();
+  cellEditor = undefined;
+};
+
+/** Returns the current text of the active inline cell editor (or its fallback textarea). */
+export const cellEditorText = (): string => {
+  if (cellEditor !== undefined) return cellEditor.view.state.doc.toString();
+  const field = document.getElementById("fr-cell-edit-fallback");
+  return field instanceof HTMLTextAreaElement ? field.value : "";
 };
 
 export const editorText = (): string => {
@@ -543,6 +601,7 @@ export const useGuestEditor = (guest: boolean, draft: string): void => {
 };
 
 const focusWhenVisible = (attempt = 0): void => {
+  if (cellEditor !== undefined) return;
   const editorView = editor?.view;
   if (editorView === undefined) return;
   if (editorView.dom.offsetParent === null && attempt < 10) {
@@ -554,6 +613,7 @@ const focusWhenVisible = (attempt = 0): void => {
 };
 
 export const focusEditor = (): boolean => {
+  if (cellEditor !== undefined) return false;
   if (editor !== undefined) {
     focusWhenVisible();
     return true;
@@ -810,10 +870,18 @@ export const previewLastFix = async (): Promise<CellOutputRecord> => {
   if (plan === null) {
     return emptyOutput({ tag: "info", message: "No failed phrase with safe fixes to preview." });
   }
+  const rewritten = plan.rewritten ?? "";
+  if (rewritten === "") {
+    const report = plan.report?.trim() ?? "";
+    return emptyOutput({
+      tag: "inspect",
+      formatted: report.length > 0 ? report : "No safe fixes available for the last failed phrase.",
+    });
+  }
   return emptyOutput({
     tag: "diagnostics",
     message: plan.report ?? "",
-    safe_fix_rewritten: plan.rewritten ?? "",
+    safe_fix_rewritten: rewritten,
     safe_fix_diff: plan.diff ?? plan.report ?? "",
   });
 };

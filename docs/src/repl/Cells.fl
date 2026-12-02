@@ -16,11 +16,12 @@ import Actions exposing (
   submit_input,
   submit_pending,
   switch_backend,
+  sync_from_cell_editor,
   sync_from_editor,
   sync_peer,
   update_edit_text,
 )
-import Bridge exposing (highlight_flick)
+import Bridge exposing (attributes, highlight_flick)
 import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
@@ -144,69 +145,96 @@ let cell_class cell =
   | "declaration" -> "fr-cell fr-cell-decl"
   | _ -> "fr-cell"
 
-cell_view : Atom.Writable Model -> Model -> Cell -> Ui
-let cell_view model m cell =
-  let editing = m.editing_cell == cell.id
-  Ui.keyed (show cell.id) (ui {
-    div { class_name = cell_class cell }
-      div { class_name = "fr-cell-input-row" }
-        span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
-        if editing then
-          div { class_name = "fr-cell-edit-form" }
-            Ui.with_host
-              {
-                ...Ui.host
-                aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
-                class_name = Some "fr-cell-edit-area"
-              }
-              textarea {
-                value = m.editing_text
-                placeholder = ""
-                on_input = Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
-              }
-            div { class_name = "fr-cell-edit-actions" }
-              Ui.with_host
-                { ...Ui.host; class_name = Some "fr-btn fr-primary" }
-                button {
-                  disabled = m.running
-                  on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
-                }
-                  Icons.play
-                  text (tr m.locale "Run as new phrase" "Выполнить новой фразой")
-              Ui.with_host
-                { ...Ui.host; class_name = Some "fr-btn" }
-                button {
-                  disabled = false
-                  on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
-                }
-                  text (tr m.locale "Cancel" "Отмена")
-        else
-          Ui.with_host
-            {
-              ...Ui.host
-              class_name = Some "fr-cell-input-btn"
-              aria_label =
-                Some
-                  (cell.input
-                    ++ " — "
-                    ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
-            }
-            button {
-              disabled = m.running
-              on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
-            }
-              span { class_name = "fr-cell-code" } (highlighted_phrase m cell.input)
-              span { class_name = "fr-cell-edit-hint" } Icons.edit
-        span { class_name = "fr-cell-engine" } (text cell.backend)
-      render_cell_output model m cell
-  })
-
 kbd_chip : String -> String -> Ui
 let kbd_chip key desc = ui {
   span { class_name = "fr-hint-item" }
     span { class_name = "fr-kbd" } (text key)
     span { class_name = "fr-hint-label" } (text desc)
 }
+
+cell_edit_form : Atom.Writable Model -> Model -> Cell -> Ui
+let cell_edit_form model m cell = ui {
+  div { class_name = "fr-cell-edit-form" }
+    div {
+      class_name =
+        if m.cell_editor_open then
+          "fr-editor fr-cell-editor fr-editor-open"
+        else
+          "fr-editor fr-cell-editor"
+    }
+      keyed
+        show cell.id
+        attributes
+          [("data-cell-id", show cell.id)]
+          Ui.with_host { ...Ui.host; id = Some "fr-cell-edit-cm" } (div { class_name = "fr-cm" })
+      Ui.with_host
+        {
+          ...Ui.host
+          id = Some "fr-cell-edit-fallback"
+          aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
+          class_name = Some "fr-cell-edit-area"
+          auto_capitalize = Some false
+          auto_correct = Some false
+          wrap = Some false
+        }
+        textarea {
+          value = m.editing_text
+          placeholder = ""
+          on_input = Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
+        }
+    div { class_name = "fr-cell-edit-actions" }
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fr-btn fr-primary fr-cell-run-btn" }
+        button {
+          disabled = m.running
+          on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
+        }
+          Icons.play
+          text (tr m.locale "Run as new phrase" "Выполнить новой фразой")
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fr-btn fr-cell-cancel-btn" }
+        button {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
+        }
+          text (tr m.locale "Cancel" "Отмена")
+      div { class_name = "fr-cell-edit-keys" }
+        kbd_chip "Ctrl/⌘+Enter" (tr m.locale "run" "выполнить")
+        kbd_chip "Esc" (tr m.locale "cancel" "отмена")
+}
+
+cell_view : Atom.Writable Model -> Model -> Cell -> Ui
+let cell_view model m cell =
+  let editing = m.editing_cell == cell.id
+  let outer_class = if editing then cell_class cell ++ " fr-cell-editing" else cell_class cell
+  Ui.keyed
+    (show cell.id)
+    (ui {
+      div { class_name = outer_class }
+        div { class_name = "fr-cell-input-row" }
+          span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
+          if editing then
+            cell_edit_form model m cell
+          else
+            Ui.with_host
+              {
+                ...Ui.host
+                class_name = Some "fr-cell-input-btn"
+                aria_label =
+                  Some
+                    (cell.input
+                      ++ " — "
+                      ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
+              }
+              button {
+                disabled = m.running
+                on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+              }
+                span { class_name = "fr-cell-code" } (highlighted_phrase m cell.input)
+                span { class_name = "fr-cell-edit-hint" } Icons.edit
+          span { class_name = "fr-cell-engine" } (text cell.backend)
+        render_cell_output model m cell
+    })
 
 prompt_area : Atom.Writable Model -> Model -> Ui
 let prompt_area model m = ui {
@@ -288,35 +316,39 @@ let storage_notice m =
   if m.storage_available then
     Ui.fragment []
   else
-    Ui.with_host { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" } (ui {
-      div { class_name = "fr-storage-notice" }
-        text
-          (tr
-            m.locale
-            "Browser storage is unavailable — sessions and VM images are not saved."
-            "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
-    })
+    Ui.with_host
+      { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" }
+      (ui {
+        div { class_name = "fr-storage-notice" }
+          text
+            (tr
+              m.locale
+              "Browser storage is unavailable — sessions and VM images are not saved."
+              "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
+      })
 
 load_error_banner : Atom.Writable Model -> Model -> Ui
 let load_error_banner model m =
   if m.load_error == "" then
     Ui.fragment []
   else
-    Ui.with_host { ...Ui.host; role = Some "alert" } (ui {
-      div { class_name = "fr-load-error" }
-        paragraph
-          text
-            (tr
-              m.locale
-              "Could not initialize the browser REPL engine."
-              "Не удалось загрузить движок веб-REPL.")
-        pre { class_name = "fr-stderr" } (text m.load_error)
-        button {
-          disabled = m.loading
-          on_click = Ui.Event.exhaust (fun _ -> task { boot model })
-        }
-          text (tr m.locale "Retry" "Повторить")
-    })
+    Ui.with_host
+      { ...Ui.host; role = Some "alert" }
+      (ui {
+        div { class_name = "fr-load-error" }
+          paragraph
+            text
+              (tr
+                m.locale
+                "Could not initialize the browser REPL engine."
+                "Не удалось загрузить движок веб-REPL.")
+          pre { class_name = "fr-stderr" } (text m.load_error)
+          button {
+            disabled = m.loading
+            on_click = Ui.Event.exhaust (fun _ -> task { boot model })
+          }
+            text (tr m.locale "Retry" "Повторить")
+      })
 
 sample_chip : Atom.Writable Model -> Model -> String -> Ui
 let sample_chip model m phrase =
@@ -361,6 +393,9 @@ let view model m = ui {
   div { class_name = "fr" }
     hidden_trigger "fr-edit" (fun () -> sync_from_editor model)
     hidden_trigger "fr-submit" (fun () -> submit_pending model)
+    hidden_trigger "fr-cell-edit-sync" (fun () -> sync_from_cell_editor model)
+    hidden_trigger "fr-cell-edit-submit" (fun () -> resubmit_edited_cell model)
+    hidden_trigger "fr-cell-edit-cancel" (fun () -> cancel_edit_cell model)
     hidden_trigger "fr-hist-up" (fun () -> history_up model)
     hidden_trigger "fr-hist-down" (fun () -> history_down model)
     hidden_trigger "fr-stop" (fun () -> stop_running model)
