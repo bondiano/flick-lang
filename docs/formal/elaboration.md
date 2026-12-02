@@ -101,6 +101,8 @@ An expression hole `f a₁ … _ … aₙ` in direct argument position of an app
 
 A section desugars the same way. An operator section `(+)`, `(+ e)` or `(e +)` is `fun a b -> a + b`, `fun a -> a + e` or `fun a -> e + a`, with `e` evaluated inside the body. An expression section, parentheses or a tuple owning `_` or `_1 … _n` (`flick-syntax` `parser/sections.rs`), is `fun h₁ … hₙ -> body` with every `_i` a use of `hᵢ` and `_` a use of `h₁`. Checker: `types/sections.rs` types it with the multi-stage `function_typed` of an explicit `fun`; IR lowering: `ir/lower/sections.rs` emits `ExprKind::Lambda`. As for holes, the model sees an ordinary core λ and no proof obligation is added; the equivalence of a section with its `fun` is pinned by `tests/run/codegen/sections.fl` on the model and both runtimes, not proved.
 
+A statement `use p₁ … pₙ <- e` of an ordinary block and the statements s̄ after it are `e (fun p₁ … pₙ -> s̄)`, and `use <- e; s̄` is `e (fun () -> s̄)`; the parser keeps s̄ in the `use` statement's own block. Checker and IR lowering read the statement as that application (`flick-syntax` `sugar.rs` `use_application`), so the model and Lean, which see the checked IR, meet an ordinary application of a λ and gain no obligation.
+
 ## 2. Dictionaries
 
 ### 2.1 Dictionary types

@@ -80,6 +80,8 @@ mod module_signature;
 mod mutation;
 mod optional_paths;
 mod options;
+#[cfg(test)]
+mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
 mod static_modules;
 pub(crate) use module_contract::{

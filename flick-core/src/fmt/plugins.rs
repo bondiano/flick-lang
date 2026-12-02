@@ -8,7 +8,7 @@ use std::{mem, slice};
 use flick_plugin::{HoleKind, Piece};
 use flick_pretty::docvec;
 
-use super::printer::{Calls, Doc, INDENT, Printer, nodes};
+use super::printer::{Calls, Doc, INDENT, Printer, statements};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, blocks_under, first_party, head_token};
@@ -192,7 +192,7 @@ impl<'a> Printer<'a> {
         {
             let head = head_token(n).map_or("", |t| t.text(self.text));
             let statements = if body.kind == K::Block {
-                nodes(body)
+                statements(body)
             } else {
                 vec![body]
             };

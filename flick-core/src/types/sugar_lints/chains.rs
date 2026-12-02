@@ -280,5 +280,8 @@ fn lexical_exit(node: &Node) -> bool {
     ) {
         return false;
     }
-    node.nodes().any(lexical_exit)
+    // the rest of a block after `use` is a function of its own
+    (node.nodes())
+        .filter(|n| node.kind != K::UseStmt || n.kind != K::Block)
+        .any(lexical_exit)
 }

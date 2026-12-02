@@ -12,9 +12,9 @@ mod validate;
 mod value_abi;
 mod wit;
 
-pub use driver::{Failure, Generated, generate};
 #[cfg(not(target_arch = "wasm32"))]
-pub use driver::{StageTimings, generate_with_timings};
+pub use driver::{CallTimings, StageTimings, generate_with_timings};
+pub use driver::{Failure, Generated, generate};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};
 pub use inputs::{DeclaredInputs, Inputs, sha256};
 pub use request::{validate_request, validate_source_spans};
@@ -178,6 +178,12 @@ pub trait Backend {
     /// Once canceled, a host binding keeps refusing later preparation.
     fn check_cancelled(&self) -> Result<(), Vec<Diagnostic>> {
         Ok(())
+    }
+    /// Where the last `check_target` or `generate` spent its time, from a
+    /// host that measures its calls. It is never part of a request or a key.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn last_call_timings(&self) -> Option<CallTimings> {
+        None
     }
     fn describe(&self) -> Descriptor;
     fn check_target(

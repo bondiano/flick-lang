@@ -591,3 +591,78 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(page.locator(".fr-status")).toContainText("Готов", { timeout: 60_000 });
   expect(await scanAccessibility(page), "ru a11y violations").toEqual([]);
 });
+
+test(":alloc, :time, :search, :ls, :ir, and unknown colon commands never fall through to the parser", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  // Exact scenario from bug report: let test = 10 - 10, then :alloc and :alloc test.
+  await submitRepl(page, "let test = 10 - 10");
+  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+
+  await submitRepl(page, ":alloc");
+  const allocUsage = page.locator(".fr-cell").nth(1);
+  await expect(allocUsage).toContainText("usage: :alloc [--check-leaks] <expr>", { timeout: 20_000 });
+  await expect(allocUsage).not.toContainText("FLICK-S007");
+
+  await submitRepl(page, ":alloc test");
+  const allocTest = page.locator(".fr-cell").nth(2);
+  await expect(allocTest.locator(".fr-inspect")).toContainText("0 : Int", { timeout: 20_000 });
+  await expect(allocTest.locator(".fr-inspect")).toContainText("allocations: 0");
+  await expect(allocTest).not.toContainText("FLICK-S007");
+
+  await submitRepl(page, ":alloc --check-leaks [1, 2, 3]");
+  const allocList = page.locator(".fr-cell").nth(3);
+  await expect(allocList.locator(".fr-inspect")).toContainText("[1, 2, 3] : List Int", { timeout: 20_000 });
+  await expect(allocList.locator(".fr-inspect")).toContainText("leaks: 0 (ok)");
+
+  await submitRepl(page, ":time --runs 2 test");
+  const timeCell = page.locator(".fr-cell").nth(4);
+  await expect(timeCell.locator(".fr-inspect")).toContainText("0 : Int", { timeout: 20_000 });
+  await expect(timeCell.locator(".fr-inspect")).toContainText("runs: 2 | median:");
+
+  await submitRepl(page, ":ls test");
+  await expect(page.locator(".fr-cell").nth(5).locator(".fr-inspect")).toContainText("test", {
+    timeout: 20_000,
+  });
+
+  await submitRepl(page, ":search Int -> Int");
+  await expect(page.locator(".fr-cell").nth(6).locator(".fr-inspect")).toContainText("Int", {
+    timeout: 20_000,
+  });
+
+  await submitRepl(page, ":ir test + 1");
+  await expect(page.locator(".fr-cell").nth(7).locator(".fr-inspect")).toContainText("session code", {
+    timeout: 20_000,
+  });
+
+  await submitRepl(page, ":backend");
+  await expect(page.locator(".fr-cell").nth(8)).toContainText("Active backend: vm", { timeout: 20_000 });
+
+  await submitRepl(page, ":load foo.fl");
+  const cliOnlyCell = page.locator(".fr-cell").nth(9);
+  await expect(cliOnlyCell).toContainText("only available in the terminal REPL", { timeout: 20_000 });
+  await expect(cliOnlyCell).not.toContainText("FLICK-S007");
+
+  await submitRepl(page, ":bogus");
+  const unknownCell = page.locator(".fr-cell").nth(10);
+  await expect(unknownCell).toContainText("unknown command :bogus", { timeout: 20_000 });
+  await expect(unknownCell).not.toContainText("FLICK-S007");
+
+  // Switching to JS backend reports that :alloc requires VM while :time still runs on JS.
+  await submitRepl(page, ":backend js");
+  await expect(page.locator(".fr-cell").nth(11)).toContainText("Switched backend to js", {
+    timeout: 20_000,
+  });
+
+  await submitRepl(page, ":alloc test");
+  await expect(page.locator(".fr-cell").nth(12)).toContainText(":backend vm", { timeout: 20_000 });
+
+  await submitRepl(page, ":time test");
+  const jsTimeCell = page.locator(".fr-cell").nth(13);
+  await expect(jsTimeCell.locator(".fr-inspect")).toContainText("0 : Int", { timeout: 20_000 });
+  await expect(jsTimeCell.locator(".fr-inspect")).toContainText("(backend: js)");
+});

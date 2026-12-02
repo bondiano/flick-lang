@@ -169,3 +169,108 @@ test("compiled wasm ReplSession + ReplVmSession + js-runtime print identical `va
   await jsRt.reset();
   vm.shutdown();
 });
+
+test("compiled wasm32 ReplSession filters CLI-only commands and measures :alloc on declared bindings", async (t) => {
+  const compilerJs = path.join(repo, "docs/src/playground/wasm/flick_wasm.js");
+  const compilerWasm = path.join(repo, "docs/src/playground/wasm/flick_wasm_bg.wasm");
+  const vmJs = path.join(repo, "docs/src/playground/wasm/flick_vm_wasm.js");
+  const vmWasm = path.join(repo, "docs/src/playground/wasm/flick_vm_wasm_bg.wasm");
+  if (!existsSync(compilerJs) || !existsSync(vmJs)) {
+    t.skip("docs-wasm artifacts not generated yet; run `just docs-wasm` first");
+    return;
+  }
+
+  const compilerMod = (await import(compilerJs)) as {
+    default: (bytes: BufferSource) => Promise<unknown>;
+    ReplSession: new () => {
+      submit(input: string): string;
+      complete(input: string, at: number, dotted: boolean): string;
+      compile_measure(expr: string): string;
+    };
+    format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
+  };
+  const vmMod = (await import(vmJs)) as {
+    default: (bytes: BufferSource) => Promise<unknown>;
+    ReplVmSession: new (cfg?: string) => {
+      eval_declarations(cbor: string, mod: string, entries: string, root?: string): string;
+      measure_alloc(cbor: string, req: string): string;
+      shutdown(): void;
+    };
+  };
+
+  await compilerMod.default(readFileSync(compilerWasm));
+  await vmMod.default(readFileSync(vmWasm));
+
+  const compiler = new compilerMod.ReplSession();
+  const vm = new vmMod.ReplVmSession();
+
+  // Command catalog in wasm32 only exposes browser-supported commands and backends.
+  const commands = JSON.parse(compiler.complete(":", 1, false)) as ReadonlyArray<{
+    readonly label: string;
+  }>;
+  const labels = new Set(commands.map((c) => c.label));
+  for (const supported of [":alloc", ":time", ":search", ":ls", ":ir", ":bc", ":bytecode", ":b", ":fix!"]) {
+    assert.ok(labels.has(supported), `expected wasm32 completion to include ${supported}`);
+  }
+  for (const cliOnly of [":load", ":save", ":tui", ":debug", ":go", ":quit", ":q", ":profile", ":bg"]) {
+    assert.ok(!labels.has(cliOnly), `expected wasm32 completion to exclude CLI-only ${cliOnly}`);
+  }
+
+  const backends = JSON.parse(compiler.complete(":backend ", 9, false)) as ReadonlyArray<{
+    readonly label: string;
+  }>;
+  assert.deepEqual(
+    backends.map((b) => b.label),
+    ["vm", "js"],
+  );
+
+  // Reproduces the exact user report: `let test = 10 - 10` followed by `:alloc test`.
+  const p1 = JSON.parse(compiler.submit("let test = 10 - 10")) as {
+    ok: boolean;
+    vm: { module: string; entries: unknown; root: unknown; memory_ir_cbor_b64: string };
+  };
+  assert.equal(p1.ok, true);
+  const d1 = JSON.parse(
+    vm.eval_declarations(
+      p1.vm.memory_ir_cbor_b64,
+      p1.vm.module,
+      JSON.stringify(p1.vm.entries),
+      p1.vm.root == null ? undefined : JSON.stringify(p1.vm.root),
+    ),
+  ) as { kind: string };
+  assert.equal(d1.kind, "declaration");
+
+  const compiled = JSON.parse(compiler.compile_measure("test")) as {
+    ok: boolean;
+    phrase: { is_task: boolean; display_type: string | null; type_descriptor: unknown };
+    vm: { entry: unknown; root: unknown; memory_ir_cbor_b64: string };
+  };
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.phrase.display_type, "Int");
+
+  const measured = JSON.parse(
+    vm.measure_alloc(
+      compiled.vm.memory_ir_cbor_b64,
+      JSON.stringify({
+        entry: compiled.vm.entry,
+        root: compiled.vm.root ?? null,
+        await_task: compiled.phrase.is_task,
+        type_descriptor: compiled.phrase.type_descriptor ?? null,
+      }),
+    ),
+  ) as {
+    outcome: { kind: string; wireValue?: WireValue };
+    stats: { allocations: number; leaked_objects: number };
+    leak_check_error: string | null;
+  };
+  assert.equal(measured.outcome.kind, "value");
+  assert.equal(
+    compilerMod.format_repl_value(JSON.stringify(measured.outcome.wireValue), compiled.phrase.display_type ?? undefined, 80),
+    "0 : Int",
+  );
+  assert.equal(measured.stats.allocations, 0);
+  assert.equal(measured.stats.leaked_objects, 0);
+  assert.equal(measured.leak_check_error, null);
+
+  vm.shutdown();
+});

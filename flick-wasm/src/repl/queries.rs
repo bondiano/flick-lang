@@ -2,10 +2,15 @@
 //! pending-phrase IDE queries (`complete`, `hover`, `signature_help`,
 //! `semantic_tokens`) on [`ReplSession`].
 
+use std::slice;
+
+use flick_core::build;
+use flick_core::ir;
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::project::Compiled;
 use flick_core::repl::{
-    PrintOptions, PrintableValue, REPL_TOKEN_TYPES, format_doc_sections, format_value_with_type,
-    lower_compilation,
+    PrintOptions, PrintableValue, REPL_TOKEN_TYPES, SearchLimit, format_doc_sections,
+    format_value_with_type, lower_compilation,
 };
 use flick_core::types::show_signature;
 use serde::Deserialize;
@@ -15,7 +20,11 @@ use wasm_bindgen::prelude::*;
 use crate::utf16::{byte_offset, utf16_offset};
 
 use super::ReplSession;
-use super::compile::{doc_links_json, encode_memory_ir_cbor_b64, fix_plan_json, memory_name_json};
+use super::compile::{
+    AcceptedMeta, diagnostics_json, doc_links_json, encode_memory_ir_cbor_b64, fix_plan_json,
+    internal_error_json, js_chunk_json, lower_vm_payload, memory_name_json,
+};
+use super::js_emit::{PhraseEmitKind, emit_js_phrase};
 
 #[wasm_bindgen]
 impl ReplSession {
@@ -53,6 +62,81 @@ impl ReplSession {
             Ok(text) => self.inspect_ok(&text),
             Err(diagnostics) => self.inspect_error(&diagnostics),
         }
+    }
+
+    /// `:ls [prefix]` — returns `{ "ok": true, "text", "links" }` listing
+    /// visible names in scope, narrowed by optional module or name prefix.
+    #[must_use]
+    pub fn list_scope(&self, query: &str) -> String {
+        let text = self.session.list_scope(query);
+        self.inspect_ok(&text)
+    }
+
+    /// `:search [--all] <query>` — searches functions by type signature or
+    /// name, returning `{ "ok": true, "text", "links" }` or diagnostics.
+    pub fn search(&mut self, query: &str, all: bool) -> String {
+        let limit = if all {
+            SearchLimit::All
+        } else {
+            SearchLimit::Default
+        };
+        match self.session.search_formatted(query, limit) {
+            Ok(text) => self.inspect_ok(&text),
+            Err(diagnostics) => self.inspect_error(&diagnostics),
+        }
+    }
+
+    /// Non-committing `:ir [--opt] [--all] <phrase>` view against the live
+    /// session without mutating session state.
+    pub fn view_ir(&mut self, expr: &str, opt: bool, all: bool) -> String {
+        let checked = match self.session.check_view(expr, None) {
+            Ok(checked) => checked,
+            Err(diagnostics) => return self.inspect_error(&diagnostics),
+        };
+        let modules = &checked.compilation.modules;
+        let print_one = |module: &Compiled| {
+            if opt {
+                ir::print(&build::optimized(modules, module, false))
+            } else {
+                ir::print(&module.ir)
+            }
+        };
+        let Some(view_module) = modules.iter().find(|m| m.name == checked.module) else {
+            return json!({
+                "ok": false,
+                "message": format!("internal error: missing view module `{}`", checked.module),
+            })
+            .to_string();
+        };
+        let phrase_ir = print_one(view_module);
+        let session_modules: Vec<_> = modules
+            .iter()
+            .filter(|m| m.name != checked.module)
+            .collect();
+        let text = if session_modules.is_empty() {
+            phrase_ir
+        } else if all {
+            let mut out = String::new();
+            for module in session_modules {
+                out.push_str(&print_one(module));
+                out.push('\n');
+            }
+            out.push_str(&phrase_ir);
+            out
+        } else {
+            let folded_lines: usize = session_modules
+                .iter()
+                .map(|m| print_one(m).lines().count())
+                .sum();
+            let noun = if folded_lines == 1 { "line" } else { "lines" };
+            format!("… {folded_lines} {noun} of session code\n{phrase_ir}")
+        };
+        json!({
+            "ok": true,
+            "text": text,
+            "links": [],
+        })
+        .to_string()
     }
 
     /// `:doc <name>` — returns `{ "ok": true, "text", "links", "sections" }`
@@ -147,6 +231,112 @@ impl ReplSession {
             "entry": memory_name_json(&entry),
             "root": lowered.root.as_ref().map(memory_name_json),
             "memory_ir_cbor_b64": cbor_b64,
+        })
+        .to_string()
+    }
+
+    /// Non-committing compilation for `:alloc` and `:time`: checks, lowers VM
+    /// memory IR, and emits an ephemeral JS chunk for `expr`, then rolls back
+    /// the phrase so session state and `it` are never mutated.
+    pub fn compile_measure(&mut self, expr: &str) -> String {
+        let phrase_index = self.session.phrases().len() + 1;
+        let accepted = match self.session.enter(expr) {
+            Ok(accepted) => accepted,
+            Err(diagnostics) => {
+                let events = diagnostics_json(&self.session, &diagnostics);
+                let fix = self.session.plan_last_fix().map(|p| fix_plan_json(&p));
+                return json!({
+                    "ok": false,
+                    "diagnostics": events,
+                    "fix": fix,
+                })
+                .to_string();
+            }
+        };
+
+        let (meta, _own_value_entries, _warnings, compilation) =
+            AcceptedMeta::extract(accepted, phrase_index);
+
+        if let Some(lost) = self
+            .session
+            .check_uses_lost_binding(&compilation, &meta.module)
+        {
+            self.session.rollback_last();
+            return internal_error_json(lost.diagnostic_message()).to_string();
+        }
+
+        if !meta.expression || meta.let_bang.is_some() {
+            self.session.rollback_last();
+            return json!({
+                "ok": false,
+                "message": "measurement commands require an expression, not a declaration",
+            })
+            .to_string();
+        }
+
+        let entry = MemoryName::new(&meta.module, "it");
+        let (memory_ir_cbor_b64, root_layer) =
+            match lower_vm_payload(&compilation, slice::from_ref(&entry)) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.session.rollback_last();
+                    return json!({
+                        "ok": false,
+                        "message": format!("VM lowering failed: {err}"),
+                    })
+                    .to_string();
+                }
+            };
+
+        let next_seq = self.chunk_seq + 1;
+        let js_chunk = match emit_js_phrase(
+            &compilation,
+            &meta.module,
+            PhraseEmitKind::Expression,
+            meta.is_task,
+            Some("it"),
+            &[],
+            &self.js_phrase_paths,
+            next_seq,
+            &self.js_emitted_builtins,
+        ) {
+            Ok(chunk) => {
+                self.chunk_seq = next_seq;
+                chunk
+            }
+            Err(err) => {
+                self.session.rollback_last();
+                return json!({
+                    "ok": false,
+                    "message": format!("JS emit failed: {err}"),
+                })
+                .to_string();
+            }
+        };
+
+        let type_links = meta.display_type.as_deref().map_or_else(
+            || Value::Array(Vec::new()),
+            |ty| doc_links_json(ty, &self.session.doc_links_for(ty)),
+        );
+        self.session.rollback_last();
+
+        json!({
+            "ok": true,
+            "phrase": {
+                "module": meta.module,
+                "is_task": meta.is_task,
+                "display_type": meta.display_type,
+                "err_type": meta.err_type,
+                "type_descriptor": meta.type_descriptor,
+                "type_links": type_links,
+            },
+            "vm": {
+                "module": meta.module,
+                "entry": memory_name_json(&entry),
+                "root": root_layer.as_ref().map(memory_name_json),
+                "memory_ir_cbor_b64": memory_ir_cbor_b64,
+            },
+            "js": js_chunk_json(&js_chunk),
         })
         .to_string()
     }

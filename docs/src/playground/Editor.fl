@@ -78,19 +78,17 @@ let editor_info_view m =
           class_name = Some "fp-info-btn"
           aria_label = Some label
         }
-          (button
-            { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) }
-            Icons.info)
+          button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) } Icons.info
       attributes
         [("popover", "auto")]
         Ui.with_host { ...Ui.host; id = Some info_popover_id; aria_label = Some label }
           div { class_name = "fp-info-popover" }
             paragraph
-              (text
+              text
                 (tr
                   m.locale
                   "Checked on every edit and compiled locally in WebAssembly."
-                  "Код проверяется после каждого изменения и компилируется локально в WebAssembly."))
+                  "Код проверяется после каждого изменения и компилируется локально в WebAssembly.")
             div { class_name = "fp-info-shortcuts" }
               (shortcut_row
                 "Ctrl/⌘ + Enter"
@@ -100,11 +98,11 @@ let editor_info_view m =
                   else
                     tr m.locale "Run program" "Запустить программу"
                 ))
-              (shortcut_row "Ctrl + Space" (tr m.locale "Autocomplete" "Автодополнение"))
-              (shortcut_row "Esc, Tab" (tr m.locale "Leave editor" "Выйти из редактора"))
-              (shortcut_row
-                (tr m.locale "Hover" "Наведение")
-                (tr m.locale "Inspect inferred type" "Показать выведенный тип"))
+              shortcut_row "Ctrl + Space" (tr m.locale "Autocomplete" "Автодополнение")
+              shortcut_row "Esc, Tab" (tr m.locale "Leave editor" "Выйти из редактора")
+              shortcut_row
+                tr m.locale "Hover" "Наведение"
+                tr m.locale "Inspect inferred type" "Показать выведенный тип"
   }
 
 status_badge : Model -> Ui

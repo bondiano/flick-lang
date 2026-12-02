@@ -124,6 +124,27 @@ impl Walker<'_> {
         self.release(mark);
     }
 
+    /// The names of a `for`'s clauses scope over the clauses after them and
+    /// the element.
+    fn for_expr(&mut self, node: &Node) {
+        let mut parts = node.nodes();
+        for clause in parts.next().into_iter().flat_map(Node::nodes) {
+            if clause.kind == K::LetDecl {
+                self.let_decl(clause);
+                continue;
+            }
+            for child in clause.nodes() {
+                self.walk(child);
+            }
+            if clause.kind == K::BindStmt {
+                self.bind_patterns(clause);
+            }
+        }
+        for rest in parts {
+            self.walk(rest);
+        }
+    }
+
     fn walk(&mut self, node: &Node) {
         let mark = self.locals.len();
         match node.kind {
@@ -178,27 +199,12 @@ impl Walker<'_> {
                 return;
             }
             K::ForExpr => {
-                // the names of the clauses scope over the clauses after them and the element
-                let mut parts = node.nodes();
-                for clause in parts.next().into_iter().flat_map(Node::nodes) {
-                    if clause.kind == K::LetDecl {
-                        self.let_decl(clause);
-                        continue;
-                    }
-                    for child in clause.nodes() {
-                        self.walk(child);
-                    }
-                    if clause.kind == K::BindStmt {
-                        self.bind_patterns(clause);
-                    }
-                }
-                for rest in parts {
-                    self.walk(rest);
-                }
+                self.for_expr(node);
                 self.release(mark);
                 return;
             }
             K::FunExpr | K::MatchArm => self.bind_patterns(node),
+            K::UseStmt => return self.use_stmt(node),
             K::TypeLetDecl | K::FunType | K::TypeArm | K::TypeLet => return self.type_level(node),
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
@@ -227,6 +233,19 @@ impl Walker<'_> {
         }
         for child in node.nodes() {
             self.walk(child);
+        }
+        self.release(mark);
+    }
+
+    /// `use p <- e; rest` is `e (fun p -> rest)`: `e` cannot see `p`.
+    fn use_stmt(&mut self, node: &Node) {
+        let mark = self.locals.len();
+        for part in node.nodes().filter(|n| n.kind != K::Block) {
+            self.walk(part);
+        }
+        self.bind_patterns(node);
+        for rest in node.nodes().filter(|n| n.kind == K::Block) {
+            self.walk(rest);
         }
         self.release(mark);
     }

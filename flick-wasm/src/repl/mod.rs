@@ -11,6 +11,8 @@
 mod compile;
 mod js_emit;
 #[cfg(test)]
+mod measure_tests;
+#[cfg(test)]
 mod persistent_spread_tests;
 mod queries;
 mod session_state;

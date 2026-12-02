@@ -26,6 +26,8 @@ pub(crate) use scope::{
     canonical_slashed, is_safe_pattern, is_safe_relative, normalize_canonical_str,
 };
 
+use crate::timings;
+
 /// How many times one report may ask for more files: a level of a runtime
 /// graph takes one.
 const ROUNDS: usize = 128;
@@ -57,6 +59,18 @@ pub(crate) fn report(
 /// Like [`report`], using `scope_root` to bound ancestor lookups (for nested
 /// importers inside a build output directory).
 pub(crate) fn report_in(
+    backend: &dyn Backend,
+    root: &Path,
+    scope_root: &Path,
+    dependencies: &[Dependency],
+    options: &[OptionValue],
+) -> Result<Report, String> {
+    timings::timed("backend packages report", || {
+        asked(backend, root, scope_root, dependencies, options)
+    })
+}
+
+fn asked(
     backend: &dyn Backend,
     root: &Path,
     scope_root: &Path,

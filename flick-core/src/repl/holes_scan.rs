@@ -162,6 +162,12 @@ fn collect_locals_at(root: &Node, text: &str, offset: u32) -> Vec<String> {
                     collect_pattern_binders(pat, text, &mut binders);
                 }
             }
+            // the rest of a block after `use` sees its patterns
+            K::UseStmt if child.kind == K::Block => {
+                for pat in scope.nodes().filter(|n| is_pattern(n.kind)) {
+                    collect_pattern_binders(pat, text, &mut binders);
+                }
+            }
             K::ForExpr
                 if scope
                     .nodes()

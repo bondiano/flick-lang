@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: 9e6877b4f9343b5a
+source_hash: 631f8f7822fc9df8
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -259,9 +259,31 @@ stdout: например, JSON от `build --inputs` или вывод прил�
 Следящая команда сообщает о каждом прогоне: `check` и `build` после него,
 `test --watch` и `dev` после своей сборки.
 С `--diagnostics json` отчёт — одно событие типа `timings` с полями `stages`
-и `phases` (у каждого `label` и `micros`), `modules` (у каждого `module`
-и `micros`, сначала самые медленные) и `cache-misses`. Измерения не входят
-в ключ кэша сборки.
+и `phases` (у каждого `label` и `micros`), `metrics` (у каждого `label`
+и `bytes`), `modules` (у каждого `module` и `micros`, сначала самые медленные)
+и `cache-misses`. Измерения не входят в ключ кэша сборки.
+
+Сборка через компонент бэкенда называет свою работу по фазам. Пока она
+разрешает проект и проверяет кэш сборки: `project resolved`, `backend
+component read`, `backend component digest`, `backend component init`,
+`backend descriptor cache`, `backend component tools discovery`, `backend
+packages report` (по разу на каждый отчёт о пакетах проекта, вместе со всеми
+раундами файлов, которые он запрашивает у компонента) и `build cache key`. Пока она генерирует вывод: `backend prepare request` с частями
+`backend prepare: …` (предварительная проверка и обрезка, программа, её
+кодирование в CBOR, внешние привязки и экспорты, входы-исходники,
+входы-интерфейсы, факты каждой проекции, которую просит бэкенд, ресурсы
+и окружение); затем
+`backend handshake`, `backend host input snapshot` и проверка запроса;
+каждый вызов компонента, `backend check-target`, `backend generate #1`
+и `backend determinism replay generate #2`, с частями `host inputs & request`,
+`instantiate` и `guest call`; проверка каждого результата, `backend cache key`,
+`backend external tool steps`, `backend outputs` и `backend emission
+residual` — время, которое не названо ни одной фазой. `Sizes` в отчёте для
+человека и `metrics` в событии дают число байт в запросе к бэкенду:
+`program_bytes` (программа в CBOR), `inputs_bytes` и байты каждого вида
+входов (`source_bytes`, `interface_bytes`, `target_facts_bytes`,
+`foreign_bytes`, `resource_bytes`, `lockfile_bytes`) и `request_bytes` —
+оба вместе.
 
 Отчёт также говорит, что кэш модулей сделал с каждым модулем прогона:
 `reused` (сохранён в памяти следящей командой), `taken from the store`

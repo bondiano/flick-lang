@@ -68,8 +68,19 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 .fr p { margin: 0; }
 .fr pre { margin: 0; font-family: var(--sl-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-variant-ligatures: none; }
 
+/* `Ui.html` wraps SVG markup in an inline `<span>`; collapse its line box
+   so icons align with exact button centerlines. */
 .fr-icon {
+  display: block;
   flex-shrink: 0;
+}
+
+.fr span:has(> .fr-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
 }
 
 /* REPL command and flag syntax tokens complement Flick's shared `.fp-token-*` classes. */

@@ -115,7 +115,9 @@ pub(super) fn parse_repl_config(raw: Option<&str>) -> Result<ResolvedReplConfig,
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) struct StartPhraseRequest {
+    #[serde(default)]
     pub(super) kind: String,
+    #[serde(default)]
     pub(super) module: String,
     #[serde(default)]
     pub(super) entry: Option<NameJson>,

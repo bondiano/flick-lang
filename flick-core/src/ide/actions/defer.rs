@@ -150,6 +150,8 @@ fn nearest_explicit_scope(path: &[&Node], target: &Node) -> Option<(u32, u32)> {
             K::ScopeExpr => return Some(node.range()),
             K::AppExpr if has_hole(node) => return None,
             K::FunExpr | K::TaskExpr | K::LazyExpr | K::DeferStmt => return None,
+            // the rest of a block after `use` is the body of a function
+            K::UseStmt if path.get(i + 1).is_some_and(|c| c.kind == K::Block) => return None,
             K::LetDecl
                 if node.nodes().any(|c| c.kind == K::Params) || node.has_token(K::LazyKw) =>
             {

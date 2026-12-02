@@ -1,0 +1,321 @@
+module TestsView exposing (view)
+
+import Actions exposing (run_all_tests, run_single_test, select_test, set_test_filter)
+import Dom exposing (attributes)
+import Icons
+import State exposing (Locale(..), Model, RunMode(..), SyntaxToken, errors, is_stale, tr)
+import TestExtract exposing (TestOutcome, TestPreview, find_outcome, inspect, outcomes)
+
+syntax_nodes : List SyntaxToken -> List Ui
+let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens
+
+drop_last : List String -> List String
+let rec drop_last xs =
+  match xs with
+  | [] -> []
+  | [_] -> []
+  | [x, ...rest] -> [x] ++ drop_last rest
+
+split_display : String -> (String, String)
+let split_display full_name =
+  let parts = String.split " > " full_name
+  match parts with
+  | [] -> ("", full_name)
+  | [only] -> ("", only)
+  | _ ->
+    let case_name = Option.with_default full_name (List.last parts)
+    (String.join " › " (drop_last parts), case_name)
+
+count_label : Locale -> Int -> String
+let count_label locale n =
+  if locale == Ru then
+    let mod100 = n % 100
+    let mod10 = n % 10
+    let word =
+      if mod100 >= 11 && mod100 <= 14 then
+        "тестов"
+      else if mod10 == 1 then
+        "тест"
+      else if mod10 >= 2 && mod10 <= 4 then
+        "теста"
+      else
+        "тестов"
+    show n ++ " " ++ word
+  else if n == 1 then
+    "1 test"
+  else
+    show n ++ " tests"
+
+status_badge : Locale -> Option TestOutcome -> Ui
+let status_badge locale outcome =
+  match outcome with
+  | Some o ->
+    if o.status == "passed" then
+      ui { span { class_name = "fp-test-dot fp-test-dot-pass" } Icons.check }
+    else if o.status == "failed" then
+      ui { span { class_name = "fp-test-dot fp-test-dot-fail" } Icons.alert }
+    else
+      ui { span { class_name = "fp-test-dot fp-test-dot-skip" } (text (tr locale "skip" "проп.")) }
+  | None -> ui { span { class_name = "fp-test-dot fp-test-dot-idle" } }
+
+tag_chip : String -> Ui
+let tag_chip tag = ui { span { class_name = "fp-test-tag fp-test-tag-" ++ tag } (text tag) }
+
+location_label : TestPreview -> String
+let location_label preview =
+  if preview.start_line <= 0 then
+    ""
+  else if preview.end_line > preview.start_line then
+    "Main.fl:" ++ show preview.start_line ++ "–" ++ show preview.end_line
+  else
+    "Main.fl:" ++ show preview.start_line
+
+hooks_box : Locale -> List String -> Ui
+let hooks_box locale hooks = ui {
+  div { class_name = "fp-test-hooks" }
+    span { class_name = "fp-test-hooks-label" }
+      text (tr locale "Suite setup:" "Хуки и фикстуры:")
+    span { class_name = "fp-test-hooks-list" } (text (String.join ", " hooks))
+}
+
+code_preview_box : Model -> TestPreview -> Ui
+let code_preview_box m preview =
+  if preview.snippet == "" then
+    ui {
+      paragraph
+        text
+          (tr
+            m.locale
+            "Generated dynamically by this module."
+            "Этот тест формируется модулем динамически.")
+    }
+  else
+    let nodes =
+      if m.highlighting && m.selected_test_tokens != [] then
+        syntax_nodes m.selected_test_tokens
+      else
+        [Ui.text preview.snippet]
+    ui {
+      Ui.with_host
+        {
+          ...Ui.host
+          tab_index = Some 0
+          aria_label = Some (tr m.locale "Read-only test source" "Код теста (только чтение)")
+        }
+        pre { class_name = "fp-test-code" } nodes
+    }
+
+failure_box : Option TestOutcome -> Ui
+let failure_box outcome =
+  match outcome with
+  | Some o ->
+    if o.status == "failed" && o.detail != "" then
+      ui { pre { class_name = "fp-test-failure-note" } (text o.detail) }
+    else
+      Ui.fragment []
+  | None -> Ui.fragment []
+
+viewer_box : Atom.Writable Model -> Model -> String -> Option TestOutcome -> Ui
+let viewer_box model m full_name outcome =
+  let preview = inspect m.source full_name
+  let loc = location_label preview
+  ui {
+    div { class_name = "fp-test-viewer" }
+      div { class_name = "fp-test-viewer-head" }
+        div { class_name = "fp-test-viewer-meta" }
+          span { class_name = "fp-test-fullname" } (text full_name)
+          if loc != "" then span { class_name = "fp-test-loc" } (text loc) else empty
+        Ui.with_host
+          { ...Ui.host; class_name = Some "fp-test-run-one" }
+          (button
+            {
+              disabled = m.running || m.loading || m.checking || errors m > 0
+              on_click = Ui.Event.latest (fun _ -> task { run_single_test model full_name })
+            }
+            Icons.play
+            (text (tr m.locale "Run this test" "Запустить тест")))
+      if preview.hooks == [] then empty else hooks_box m.locale preview.hooks
+      code_preview_box m preview
+      failure_box outcome
+  }
+
+test_row_item : Atom.Writable Model -> Model -> List TestOutcome -> String -> Ui
+let test_row_item model m run_outcomes full_name =
+  let open = m.selected_test == full_name
+  let (crumb, case_name) = split_display full_name
+  let preview = inspect m.source full_name
+  let outcome = find_outcome full_name run_outcomes
+  ui {
+    item
+      Ui.with_host
+        {
+          ...Ui.host
+          class_name = Some (if open then "fp-test-item fp-test-item-open" else "fp-test-item")
+          data = [("test-name", full_name)]
+        }
+        div { class_name = "fp-test-item-inner" }
+          attributes
+            [("aria-expanded", if open then "true" else "false")]
+            Ui.with_host { ...Ui.host; class_name = Some "fp-test-row" }
+              (button
+                {
+                  disabled = false
+                  on_click = Ui.Event.latest (fun _ -> task { select_test model full_name })
+                }
+                (status_badge m.locale outcome)
+                (span
+                  { class_name = "fp-test-row-body" }
+                  (
+                    if crumb != "" then
+                      span { class_name = "fp-test-crumb" } (text crumb)
+                    else
+                      empty
+                  )
+                  (span { class_name = "fp-test-name" } (text case_name)))
+                (
+                  if preview.tags != [] then
+                    span { class_name = "fp-test-tags" } (List.map tag_chip preview.tags)
+                  else
+                    empty
+                )
+                (span
+                  { class_name = "fp-test-chevron" }
+                  (if open then Icons.chevron_down else Icons.chevron_right)))
+          if open then viewer_box model m full_name outcome else empty
+  }
+
+test_row : Atom.Writable Model -> Model -> List TestOutcome -> String -> Ui
+let test_row model m run_outcomes full_name =
+  Ui.keyed full_name (test_row_item model m run_outcomes full_name)
+
+clear_filter_button : Atom.Writable Model -> Model -> Ui
+let clear_filter_button model m =
+  if m.test_filter == "" then
+    Ui.fragment []
+  else
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fp-testlist-clear" }
+      (Ui.button
+        {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { set_test_filter model "" })
+        }
+        [Ui.text (tr m.locale "Clear filter" "Сбросить фильтр")])
+
+empty_state : String -> Ui
+let empty_state message = ui {
+  div { class_name = "fp-testlist-empty" }
+    paragraph (text message)
+}
+
+unavailable_state : Model -> Option Ui
+let unavailable_state m =
+  if m.loading then
+    Some
+      (empty_state
+        (tr
+          m.locale
+          "Test list loads when the compiler is ready."
+          "Список тестов появится после загрузки компилятора."))
+  else if m.checking || m.listed_loading then
+    Some (empty_state (tr m.locale "Discovering tests…" "Поиск тестов…"))
+  else if m.compile_error != "" || errors m > 0 then
+    Some
+      (empty_state
+        (tr
+          m.locale
+          "Fix the diagnostics to list tests."
+          "Исправьте ошибки, чтобы увидеть список тестов."))
+  else if m.listed_status == "no-tests" then
+    Some (empty_state (tr m.locale "No test suites in this module." "В этом модуле нет тестов."))
+  else
+    None
+
+failure_state : Model -> Ui
+let failure_state m = ui {
+  div { class_name = "fp-testlist-empty" }
+    paragraph
+      text
+        tr m.locale "Could not list tests for this module." "Не удалось получить список тестов."
+    if m.listed_error != "" then
+      pre { class_name = "fp-failure-detail" } (text m.listed_error)
+    else
+      empty
+}
+
+list_body : Atom.Writable Model -> Model -> Ui
+let list_body model m =
+  match unavailable_state m with
+  | Some state -> state
+  | None ->
+    if m.listed_status == "failure" then
+      failure_state m
+    else if m.listed_names == [] then
+      ui {
+        div { class_name = "fp-testlist-empty" }
+          paragraph
+            (text
+              (
+                if m.test_filter != "" then
+                  tr m.locale "No tests match this filter." "По этому фильтру тестов не найдено."
+                else
+                  tr m.locale "No tests selected." "Нет выбранных тестов."
+              ))
+          clear_filter_button model m
+      }
+    else
+      let run_outcomes =
+        if m.ran_mode == Tests && m.execution.status == "exit" && not (is_stale m) then
+          outcomes m.execution.lines
+        else
+          []
+      ui {
+        div { class_name = "fp-testlist-scroll" }
+          Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "fp-testlist-items"
+              aria_label = Some (tr m.locale "Test list" "Список тестов")
+            }
+            list (List.map (test_row model m run_outcomes) m.listed_names)
+      }
+
+/// Read-only list of discovered tests: dry-run listing without running bodies or hooks,
+/// with click-to-inspect read-only source preview. Never marks a lesson passed.
+view : Atom.Writable Model -> Model -> Ui
+let view model m =
+  let total = List.length m.listed_names
+  ui {
+    div { class_name = "fp-testlist" }
+      div { class_name = "fp-testlist-bar" }
+        div { class_name = "fp-testlist-filter" }
+          attributes [("aria-label", tr m.locale "Test filter" "Фильтр тестов")]
+            input {
+              value = m.test_filter
+              placeholder = tr m.locale "Filter by name" "Фильтр по имени"
+              on_input = Ui.Event.latest (fun event -> task { set_test_filter model event.value })
+            }
+          span { class_name = "fp-testlist-count" } (text (count_label m.locale total))
+        Ui.with_host
+          { ...Ui.host; class_name = Some "fp-testlist-run" }
+          (button
+            {
+              disabled =
+                m.running
+                  || m.loading
+                  || m.checking
+                  || m.version == ""
+                  || m.compile_error != ""
+                  || errors m > 0
+              on_click = Ui.Event.latest (fun _ -> task { run_all_tests model })
+            }
+            Icons.play
+            (text (tr m.locale "Run tests" "Запустить тесты")))
+      div { class_name = "fp-testlist-hint" }
+        text
+          (tr
+            m.locale
+            "Read-only list · bodies and hooks are not executed. Click a test to inspect its source."
+            "Только просмотр · тела и хуки не запускаются. Нажмите на тест, чтобы посмотреть его код.")
+      list_body model m
+  }

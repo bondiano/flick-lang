@@ -186,12 +186,67 @@ export interface DocSectionPayload {
   readonly markdown: string | null;
 }
 
+export type InspectCommand =
+  | "type"
+  | "kind"
+  | "info"
+  | "browse"
+  | "ls"
+  | "doc"
+  | "search"
+  | "search_all";
+
 export interface InspectResult {
   readonly ok: boolean;
   readonly text?: string | undefined;
   readonly links?: ReadonlyArray<DocLink> | undefined;
   readonly sections?: ReadonlyArray<DocSectionPayload> | undefined;
+  readonly message?: string | undefined;
   readonly diagnostics?: ReadonlyArray<unknown> | undefined;
+}
+
+export interface AllocStats {
+  readonly allocations: number;
+  readonly frees: number;
+  readonly reuses: number;
+  readonly reuse_fallbacks: number;
+  readonly dups: number;
+  readonly drops: number;
+  readonly peak_live_objects: number;
+  readonly leaked_objects: number;
+}
+
+export type MeasureResult =
+  | {
+      readonly ok: true;
+      readonly formatted: string;
+      readonly typeLinks: ReadonlyArray<DocLink>;
+      readonly stdout: string;
+      readonly stderr: string;
+      readonly stats?: AllocStats | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly outcome: ReplEvalOutcome;
+    };
+
+export interface CompiledMeasurePayload {
+  readonly ok: true;
+  readonly phrase: {
+    readonly module: string;
+    readonly is_task: boolean;
+    readonly display_type: string | null;
+    readonly err_type: string | null;
+    readonly type_descriptor: TypeDescriptor | null;
+    readonly type_links: ReadonlyArray<DocLink>;
+  };
+  readonly vm: {
+    readonly module: string;
+    readonly entry: MemoryName;
+    readonly root: MemoryName | null;
+    readonly memory_ir_cbor_b64: string | null;
+  };
+  readonly js: JsChunkPayload;
 }
 
 export interface DisasmStats {
@@ -392,14 +447,38 @@ export type VmWorkerOperation =
     }
   | {
       readonly action: "inspect";
-      readonly command: "type" | "kind" | "info" | "browse" | "doc";
+      readonly command: InspectCommand;
       readonly arg: string;
       readonly width?: number | undefined;
+    }
+  | {
+      readonly action: "view_ir";
+      readonly expr: string;
+      readonly opt: boolean;
+      readonly all: boolean;
     }
   | {
       readonly action: "bytecode";
       readonly expr: string;
       readonly release: boolean;
+    }
+  | {
+      readonly action: "measure_alloc";
+      readonly expr: string;
+      readonly checkLeaks: boolean;
+      readonly width?: number | undefined;
+      readonly limits?: PrintLimits | undefined;
+    }
+  | {
+      readonly action: "measure_time";
+      readonly expr: string;
+      readonly runs: number;
+      readonly width?: number | undefined;
+      readonly limits?: PrintLimits | undefined;
+    }
+  | {
+      readonly action: "compile_measure";
+      readonly expr: string;
     }
   | { readonly action: "complete"; readonly input: string; readonly at: number; readonly dotted: boolean }
   | { readonly action: "hover"; readonly input: string; readonly at: number }

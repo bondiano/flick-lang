@@ -145,6 +145,8 @@ Contextual words are ordinary names everywhere except in one position:
   [server functions](../server-fn/) and [ui.md](../ui/#components)). Every
   module has these blocks of `std` without an import;
 - `and` between the bindings of a `do` group, `x <- a and y <- b`;
+- `use` at the start of a block statement that has `<-` before its end,
+  `use c <- ScopedRef.use r` (see [Expressions](#expressions));
 - `effect` before the name of an effect declaration, `tail`, `abort` and
   `control` before an operation of a service or an effect, and `return`
   before the pattern of an arm of `try` (see
@@ -220,6 +222,7 @@ and [ffi.md](../ffi/).
 | `while` | contextual: repeats a `Unit` body while its condition is true | `while i < n do i = i + 1` |
 | `break` | exits the nearest loop, or the enclosing one its label names; only `loop` takes a value | `break 42`, `break 'outer` |
 | `continue` | skips the rest of the current iteration of the nearest loop, or of the labeled one | `continue 'outer` |
+| `use` | contextual: at the start of a statement with `<-`, passes the rest of its block to the expression as a function of its patterns; a name elsewhere | `use c <- ScopedRef.use r` |
 
 A loop may carry a label, `'outer: for x <- xs do …`, which `break` and
 `continue` name to leave or continue an enclosing loop (see
@@ -712,6 +715,7 @@ block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
             | "let" ["lazy"] ["mut"] … | signature | name "=" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
+            | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
@@ -781,6 +785,34 @@ function, and the loop is a `for…of` inside its computation.
 `<-` outside a `do` or `for` block is `FLICK-S013`; a comparison with a negative number
 is written `a < -1`.
 
+`use p … <- e` is a statement whose body is the rest of its block: the
+statements after it are a function of its patterns, atoms separated by
+spaces as the parameters of `fun` are, and `e` is applied to that function.
+It means `e (fun p … -> rest)`, and `use <- e` means `e (fun () -> rest)`, so
+a function that takes a callback, as `ScopedRef.use r` does, reads as a line
+of the block. The types, effects, captures and regions are those of the
+written-out `fun`, and so are its limits: the rest of the block cannot assign
+a `let mut` around the `use`, `break` out of a loop around it or `defer` into
+its `scope`, and the error then points at the `use`. `use` is the head of this
+statement only where `<-` follows it before the statement ends; elsewhere it
+is a name. Nothing after it in its block is `FLICK-S030`, and a `use` in a
+`do` block or the clauses of `for`, where `<-` binds through `Monad`, is
+`FLICK-S031`.
+
+```flick
+bracket : String -> (String -> a) -> a
+let bracket name f = f ("<" ++ name ++ ">")
+
+pair : Unit -> String
+let pair () =
+  use a <- bracket "a"
+  use b <- bracket "b"
+  show (a, b)
+
+pair_written_out : Unit -> String
+let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
+```
+
 Postfix `e?`, written right after its operand, unwraps it. On a
 `Result (Errors e) a` in a runtime function it is `from_result e`: the value,
 or a failure with the error, which joins the function's errors. On an
@@ -790,7 +822,10 @@ a `None` returns `None` from the function at once. Elsewhere it is an error
 too). `f x?` is `f (x?)`; write `(f x)?`.
 
 `todo` (optionally followed by a string) is an expression of any type, and
-`echo` without an operand is a function, as in `x |> echo`. `_` is a type
+`echo` without an operand is a function, as in `x |> echo`. So is `not`,
+the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As
+an argument of an application `not` is always that function, so `f not x`
+passes it and `f (not x)` negates `x`. `_` is a type
 only in a signature or annotation. As a direct argument of an application, `_`
 is an expression hole capturing one argument: `f a _ c` means `fun h -> f a h c`.
 Because application binds tighter than `|>` and `<|`, `x |> f a _ c` and

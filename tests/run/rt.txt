@@ -32,10 +32,12 @@ codegen/accessor_shapes
 codegen/optional_paths
 codegen/apply_order
 codegen/applicative_do
+codegen/bare_not
 codegen/call_site
 codegen/category_classes
 codegen/classes
 codegen/closures
+codegen/use_callbacks
 codegen/counted_failures
 codegen/counted_patterns
 codegen/composition
@@ -147,6 +149,7 @@ runtime/interrupt_in_finalizer
 runtime/interrupt_skips
 runtime/lazy_abort_and_defect
 runtime/leases
+runtime/use_leases
 runtime/owners
 runtime/owned_close
 runtime/parallel
