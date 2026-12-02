@@ -132,8 +132,8 @@ let profile_group model m = ui {
       aria_label = Some (tr m.locale "Build profile" "Профиль сборки")
     }
     div { class_name = "fp-profiles fp-segmented" }
-      (set_profile model m Debug)
-      (set_profile model m Release)
+      set_profile model m Debug
+      set_profile model m Release
 }
 
 /// The gallery: a button with the current example's name opens a native
@@ -204,9 +204,9 @@ let modes_view model m = ui {
     }
     div { class_name = "fp-modes-wrap" }
       div { class_name = "fp-profiles fp-modes fp-segmented" }
-        (choice (tr m.locale "Main" "main") (m.run_mode == Main) m.running (fun () ->
+        choice (tr m.locale "Main" "main") (m.run_mode == Main) m.running (fun () ->
           set_run_mode model Main
-        ))
+        )
         (choice_icon
           Icons.flask
           (tr m.locale "Tests" "Тесты")
@@ -218,8 +218,7 @@ let modes_view model m = ui {
           input {
             value = m.test_filter
             placeholder = tr m.locale "Filter by name" "Фильтр по имени"
-            on_input =
-              Ui.Event.latest (fun event -> task { set_test_filter model event.value })
+            on_input = Ui.Event.latest (fun event -> task { set_test_filter model event.value })
           }
       else
         empty
@@ -237,9 +236,7 @@ let more_menu_view model m include_repl_and_share =
           class_name = Some "fp-icon-btn fp-more-trigger"
           aria_label = Some label
         }
-          (button
-            { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) }
-            Icons.more)
+          button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { () }) } Icons.more
       attributes
         [("popover", "auto")]
         Ui.with_host { ...Ui.host; id = Some more_menu_id; aria_label = Some label }
@@ -248,7 +245,7 @@ let more_menu_view model m include_repl_and_share =
               (
                 if include_repl_and_share then
                   menu_item
-                    (tr m.locale "Open in REPL" "Открыть в REPL")
+                    tr m.locale "Open in REPL" "Открыть в REPL"
                     Icons.terminal
                     false
                     (fun () -> open_in_repl model)
@@ -258,22 +255,20 @@ let more_menu_view model m include_repl_and_share =
               (
                 if include_repl_and_share then
                   menu_item
-                    (tr m.locale "Share" "Поделиться")
+                    tr m.locale "Share" "Поделиться"
                     Icons.share
                     false
                     (fun () -> share model)
                 else
                   empty
               )
-              (menu_item
-                (tr m.locale "Download .fl" "Скачать .fl")
-                Icons.download
-                false
-                (fun () -> download model))
+              menu_item (tr m.locale "Download .fl" "Скачать .fl") Icons.download false (fun () ->
+                download model
+              )
               (
                 if not m.lesson then
                   menu_item
-                    (tr m.locale "Clear draft" "Удалить черновик")
+                    tr m.locale "Clear draft" "Удалить черновик"
                     Icons.reset
                     false
                     (fun () -> discard_draft model)
@@ -290,56 +285,42 @@ let more_menu_view model m include_repl_and_share =
 gallery_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let gallery_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
-    (labeled_button
-      (tr m.locale "Format" "Форматировать")
-      Icons.format
-      fmt_disabled
-      (fun () -> format model))
-    (labeled_button
-      (tr m.locale "Open in REPL" "Открыть в REPL")
-      Icons.terminal
-      false
-      (fun () -> open_in_repl model))
+    labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
+      format model
+    )
+    labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
+      open_in_repl model
+    )
     div { class_name = "fp-icon-group" }
-      (icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model))
-      (icon_button
-        (tr m.locale "Download .fl" "Скачать .fl")
-        Icons.download
-        false
-        (fun () -> download model))
-      (icon_button
-        (tr m.locale "Clear draft" "Удалить черновик")
-        Icons.reset
-        false
-        (fun () -> discard_draft model))
+      icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
+      icon_button (tr m.locale "Download .fl" "Скачать .fl") Icons.download false (fun () ->
+        download model
+      )
+      icon_button (tr m.locale "Clear draft" "Удалить черновик") Icons.reset false (fun () ->
+        discard_draft model
+      )
     profile_group model m
 }
 
 lesson_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let lesson_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
-    (labeled_button
-      (tr m.locale "Format" "Форматировать")
-      Icons.format
-      fmt_disabled
-      (fun () -> format model))
+    labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
+      format model
+    )
     more_menu_view model m true
 }
 
 tour_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let tour_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
-    (icon_button
-      (tr m.locale "Format" "Форматировать")
-      Icons.format
-      fmt_disabled
-      (fun () -> format model))
-    (labeled_button
-      (tr m.locale "Open in REPL" "Открыть в REPL")
-      Icons.terminal
-      false
-      (fun () -> open_in_repl model))
-    (icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model))
+    icon_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
+      format model
+    )
+    labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
+      open_in_repl model
+    )
+    icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
     more_menu_view model m false
 }
 

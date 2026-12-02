@@ -283,7 +283,7 @@ let exit_bar m passed_run = ui {
       span { class_name = "fp-exit-meta" }
         (if passed_run then Icons.check_circle else Icons.alert)
         span { class_name = "fp-exit-text" }
-          (text (execution_status m ++ " · " ++ profile_name m.ran_profile))
+          text (execution_status m ++ " · " ++ profile_name m.ran_profile)
       if passed_run then tour_next_link m else empty
 }
 
