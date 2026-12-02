@@ -8,7 +8,7 @@ use super::projection_tests::{app, definition};
 
 /// `js` with each identifier renamed by its first appearance, so two
 /// definitions that differ only in the names they bind compare equal.
-fn alpha(js: &str) -> String {
+pub(super) fn alpha(js: &str) -> String {
     let mut names: Vec<String> = Vec::new();
     let mut out = String::new();
     let mut chars = js.char_indices().peekable();
