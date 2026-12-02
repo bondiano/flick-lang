@@ -299,7 +299,8 @@ fn location(terminal: &Terminal<TestBackend>, label: &str) -> (u16, u16) {
         let symbols: String = cells.iter().map(Cell::symbol).collect();
         if let Some(byte) = symbols.find(label) {
             let column = symbols[..byte].chars().count();
-            return (u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+            let fits = |n: usize| u16::try_from(n).expect("a test terminal is narrower than u16");
+            return (fits(column), fits(row));
         }
     }
     panic!("missing {label} in {}", screen_text(terminal));

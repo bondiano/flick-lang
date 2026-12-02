@@ -1,6 +1,7 @@
 module PeerPanel exposing (peer_panel, peer_toggle)
 
 import Bridge exposing (attributes, copy_text)
+import Icons
 import JsError exposing (JsError(..))
 import State exposing (Backend(..), Model, tr)
 
@@ -44,12 +45,22 @@ let has_connection m = m.peer.role != "local" || m.peer.phase != "idle" || m.pee
 peer_toggle : Atom.Writable Model -> Model -> Ui
 let peer_toggle model m =
   let toggle =
-    disclosure
-      "fr-peer-toggle"
-      "fr-peer-panel"
-      (tr m.locale "Connect REPLs" "Связать REPL")
-      m.peer_open
-      (fun () -> Atom.update model ({ ..._1; peer_open = not _1.peer_open }))
+    attributes
+      [
+        ("aria-expanded", if m.peer_open then "true" else "false"),
+        ("aria-controls", "fr-peer-panel"),
+      ]
+      (Ui.with_host
+        { ...Ui.host; id = Some "fr-peer-toggle"; class_name = Some "fr-btn" }
+        (Ui.button
+          {
+            disabled = false
+            on_click =
+              Ui.Event.latest (fun _ -> task {
+                Atom.update model ({ ..._1; peer_open = not _1.peer_open })
+              })
+          }
+          [Icons.peers, Ui.text (tr m.locale "Connect REPLs" "Связать REPL")]))
   Ui.fragment [
     toggle,
     if not m.peer_open && has_connection m then leave_button model m else Ui.empty,
@@ -146,36 +157,34 @@ let code_input model m =
     else
       tr m.locale "Paste an invitation" "Вставьте приглашение"
   let disabled = String.trim m.peer_input == "" || m.loading || m.running
-  Ui.keyed
-    m.peer.phase
-    (ui {
-      div { class_name = "fr-peer-code-row" }
-        Ui.with_host
-          {
-            ...Ui.host
-            id = Some "fr-peer-input"
-            aria_label = Some label
-            auto_capitalize = Some false
-            auto_correct = Some false
-            wrap = Some false
-          }
-          textarea {
-            value = m.peer_input
-            placeholder = label
-            on_input =
-              Ui.Event.latest (fun ev -> task {
-                Atom.update model ({ ..._; peer_input = ev.value })
-              })
-          }
-        if accepting then
-          action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
-              peer_accept m.peer_input
-            )
-        else
-          action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
-            peer_answer m.peer_input
+  Ui.keyed m.peer.phase (ui {
+    div { class_name = "fr-peer-code-row" }
+      Ui.with_host
+        {
+          ...Ui.host
+          id = Some "fr-peer-input"
+          aria_label = Some label
+          auto_capitalize = Some false
+          auto_correct = Some false
+          wrap = Some false
+        }
+        textarea {
+          value = m.peer_input
+          placeholder = label
+          on_input =
+            Ui.Event.latest (fun ev -> task {
+              Atom.update model ({ ..._; peer_input = ev.value })
+            })
+        }
+      if accepting then
+        action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
+            peer_accept m.peer_input
           )
-    })
+      else
+        action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
+          peer_answer m.peer_input
+        )
+  })
 
 invite_controls : Atom.Writable Model -> Model -> Ui
 let invite_controls model m = ui {

@@ -40,6 +40,10 @@ mod record_fields_tests;
 #[cfg(test)]
 mod record_overlay_tests;
 pub(crate) use record_fields::{RecordFields, RecordShape};
+
+/// A closure's code and its captures, as representations
+/// ([`Heap::closure_parts`]).
+pub(crate) type ClosureParts = (memory::CodeId, Vec<Value>);
 mod record_update;
 mod shape_pool;
 pub use program::{

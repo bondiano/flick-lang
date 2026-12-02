@@ -286,7 +286,7 @@ pub fn required_capability_for_host_service(
         H::FileOpen | H::FileClose | H::FileReadHandle | H::FileRead | H::FileWrite => {
             Some((Capability::Fs, format!("File.{op:?}")))
         }
-        H::HttpBind | H::HttpClose | H::HttpAccept | H::HttpRespond => {
+        H::HttpBind | H::HttpClose | H::HttpAccept | H::HttpRespond | H::HttpHandler => {
             Some((Capability::Net, format!("Http.Server.{op:?}")))
         }
         H::HttpRouteMatch => None,

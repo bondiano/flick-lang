@@ -106,8 +106,15 @@ test("playground button labels are vertically centered", async ({ page }) => {
     for (const selector of [".fp-gallery-button", ".fp-primary", ".fp-result .fp-choice"]) {
       const offset = await page.locator(selector).first().evaluate((button) => {
         const context = document.createElement("canvas").getContext("2d");
-        const label = button.firstChild;
-        if (context === null || label?.nodeType !== Node.TEXT_NODE) throw new Error("missing button label");
+        const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+        let label: Node | null = null;
+        while (walker.nextNode()) {
+          if ((walker.currentNode.textContent ?? "").trim().length > 0) {
+            label = walker.currentNode;
+            break;
+          }
+        }
+        if (context === null || label === null) throw new Error("missing button label");
         const style = getComputedStyle(button);
         context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         const capitals = context.measureText("H");

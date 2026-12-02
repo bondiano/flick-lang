@@ -84,6 +84,20 @@ impl Heap {
         (by_module, unattributed, total)
     }
 
+    /// The code and captures of the closure `value`, as representations: two
+    /// objects with equal parts are the same function, allocated twice.
+    pub(crate) fn closure_parts(&self, value: &Value) -> Option<ClosureParts> {
+        let Value::Object(token) = value else {
+            return None;
+        };
+        match &self.object(token.id).ok()?.data {
+            Data::Closure { code, captures, .. } => {
+                Some((*code, captures.iter().map(Value::representation).collect()))
+            }
+            _ => None,
+        }
+    }
+
     /// Collects all `CodeId`s currently referenced by live closures, tasks, or
     /// lazy generators on this heap.
     pub(crate) fn live_code_ids(&self) -> BTreeSet<memory::CodeId> {

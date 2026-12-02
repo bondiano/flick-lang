@@ -18,10 +18,10 @@ test(":image save demo, page reload, and :image load demo restore a live Ref cou
   await submitPhrase(page, "let! counter = Ref.make 0");
   await expect(page.locator(".fr-cell").nth(0)).toContainText("bound counter", { timeout: 20_000 });
 
-  await submitPhrase(page, "Ref.update counter (fun n -> n + 1)");
+  await submitPhrase(page, "Ref.update counter (+ 1)");
   await expect(page.locator(".fr-cell").nth(1)).toContainText("() : Unit", { timeout: 20_000 });
 
-  await submitPhrase(page, "Ref.update counter (fun n -> n + 1)");
+  await submitPhrase(page, "Ref.update counter (+ 1)");
   await expect(page.locator(".fr-cell").nth(2)).toContainText("() : Unit", { timeout: 20_000 });
 
   await submitPhrase(page, "Ref.get counter");
@@ -36,7 +36,7 @@ test(":image save demo, page reload, and :image load demo restore a live Ref cou
   await expect(page.locator(".fr-cell").nth(5)).toContainText("compatible", { timeout: 20_000 });
 
   // 3. Mutate the live counter to 12 so we prove both autosave-on-reload AND `:image load demo`!
-  await submitPhrase(page, "Ref.update counter (fun n -> n + 10)");
+  await submitPhrase(page, "Ref.update counter (+ 10)");
   await expect(page.locator(".fr-cell").nth(6)).toContainText("() : Unit", { timeout: 20_000 });
 
   // 4. Reload the page: autosave restores the last session (counter = 12).
