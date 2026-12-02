@@ -5,6 +5,7 @@ mod cases_semantics;
 mod eval;
 mod eval_ops;
 mod template_relocation;
+mod templates_budget;
 
 use std::collections::BTreeMap;
 
