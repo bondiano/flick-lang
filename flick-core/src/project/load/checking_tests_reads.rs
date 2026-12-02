@@ -290,3 +290,70 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         assert_eq!(selected_trace, !restored);
     }
 }
+
+#[test]
+fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
+    const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nproof returns_true where equal (truth true) true = refl\n";
+    const INDEPENDENT: &str =
+        "module A.Independent\nproof reflexive (x : Bool) where equal x x = refl\n";
+    const SIGNATURE: &str = "module A.Signature exposing (apply_truth)\nimport A.Base exposing (truth)\napply_truth : Bool -> Bool\nlet apply_truth v = truth v\n";
+    let roots = [
+        "/p/src/A/Use.fl",
+        "/p/src/A/Independent.fl",
+        "/p/src/A/Signature.fl",
+    ]
+    .map(PathBuf::from);
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    for (body, spare, repeat, should_prove) in [
+        ("v", 1, false, true),
+        ("v", 1, true, true),
+        ("v", 2, true, true),
+        ("false", 2, false, false),
+        ("v", 2, false, true),
+    ] {
+        let parameter = if should_prove { "v" } else { "_" };
+        let base = format!(
+            "module A.Base exposing (truth, spare)\ntruth : Bool -> Bool\nlet truth {parameter} = {body}\nspare : Int\nlet spare = {spare}\n"
+        );
+        let mut host = with_use(&base, PROOF);
+        host.0.insert(roots[1].clone(), INDEPENDENT.to_owned());
+        host.0.insert(roots[2].clone(), SIGNATURE.to_owned());
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        assert_eq!(warm, clean);
+        if should_prove {
+            assert!(warm.0.is_empty(), "{:?}", warm.0);
+        } else {
+            assert!(
+                warm.0
+                    .iter()
+                    .any(|d| d.starts_with("FLICK-T080 `returns_true` is false")
+                        && d.contains("Use.fl:")),
+                "{:?}",
+                warm.0
+            );
+        }
+        let reasons = cache.reasons();
+        if repeat {
+            assert!(
+                reasons.contains(&("A.Use".into(), "reused".into())),
+                "{reasons:?}"
+            );
+        }
+        if !should_prove {
+            assert!(
+                reasons.contains(&("A.Signature".into(), "reused".into())),
+                "{reasons:?}"
+            );
+            assert!(
+                reasons.contains(&("A.Independent".into(), "reused".into())),
+                "{reasons:?}"
+            );
+            assert!(
+                reasons.iter().any(|(m, r)| m == "A.Use" && r != "reused"),
+                "{reasons:?}"
+            );
+        }
+    }
+}
