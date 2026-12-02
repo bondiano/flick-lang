@@ -129,10 +129,9 @@ fn absolute(root: &Path, path: &str) -> PathBuf {
 }
 
 /// Whether the project at `root` owns `path`: inside it, and neither a
-/// built-in module nor a package or tool it fetched.
+/// built-in module nor a package it fetched into `.flick`.
 fn owned(root: &Path, path: &Path) -> bool {
     builtin_index(path).is_none()
         && path.starts_with(root)
-        && !(path.components())
-            .any(|c| matches!(c.as_os_str().to_str(), Some(".flick" | "node_modules")))
+        && !(path.components()).any(|c| c.as_os_str() == ".flick")
 }
