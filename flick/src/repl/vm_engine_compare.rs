@@ -24,7 +24,7 @@ use crate::vm::lower;
 
 /// Owned execution metadata extracted from [`Accepted`] so `Session` borrows end
 /// before checking lost bindings or driving `VmSession`.
-pub(super) struct VmPhrasePlan {
+pub(crate) struct VmPhrasePlan {
     pub module: String,
     pub compilation: Compilation,
     pub expression: bool,
@@ -41,7 +41,7 @@ pub(super) struct VmPhrasePlan {
 }
 
 impl VmPhrasePlan {
-    pub(super) fn from_accepted(accepted: Accepted<'_>) -> Self {
+    pub(crate) fn from_accepted(accepted: Accepted<'_>) -> Self {
         let module = accepted.phrase.module.clone();
         let let_bang_binders = accepted.let_bang.as_ref().map_or_else(Vec::new, |plan| {
             let_bang_binders_from_accepted(&accepted, &plan.binders)

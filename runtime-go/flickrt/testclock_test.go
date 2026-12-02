@@ -64,7 +64,7 @@ func TestTestClockWakesSleepersInOrderAndSettles(t *testing.T) {
 		for _, f := range []*child{a, b, c} {
 			FiberJoin(fb, f)
 		}
-		if nanos := ClockCurrentTimeNanos(fb).(interface{ Int64() int64 }).Int64(); nanos != 22_000_000 {
+		if nanos := ClockCurrentTimeNanos(fb).Int64(); nanos != 22_000_000 {
 			t.Fatalf("nanos %d", nanos)
 		}
 		TestSetTime(fb, 5.0)

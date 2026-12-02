@@ -65,7 +65,7 @@ answer : String ->{} String
 let answer seed =
   let (saved, mapped, chained, paired) = Layer.run (Layer.succeed Read stale) (fun () ->
     let saved : Eff {Read} none String = pure_eff seed
-    let mapped = map_eff (fun value -> value ++ "m") (task { seed ++ Read.read () })
+    let mapped = map_eff (++ "m") (task { seed ++ Read.read () })
     let chained = flat_map_eff (fun value -> task { value ++ Read.read () }) (task { seed ++ Read.read () })
     let paired = map2_eff (fun left right -> left ++ "/" ++ right) (task { seed ++ "L" ++ Read.read () }) (task { seed ++ "R" ++ Read.read () })
     (saved, mapped, chained, paired))
@@ -211,7 +211,7 @@ let bad_map value = show (Int.unsafe_div 1 0) ++ value
 bad_flat : String -> Eff none {Stop} String
 let bad_flat value = if Int.unsafe_div 1 0 == 0 then task { value } else task { value ++ "!" }
 bad_first : String -> String -> String
-let bad_first _ = if Int.unsafe_div 1 0 == 0 then fun right -> right else fun right -> right ++ "!"
+let bad_first _ = if Int.unsafe_div 1 0 == 0 then fun right -> right else (++ "!")
 map_input : String ->{; Stop} String
 let map_input seed = await (map_eff bad_map (input seed "L" true))
 map_callback : String ->{; Stop} String
@@ -259,7 +259,7 @@ let factory_map () = if Int.unsafe_div 1 0 == 0 then bad_map else fun value -> v
 factory_flat : Unit -> (String -> Eff none {Stop} String)
 let factory_flat () = if Int.unsafe_div 1 0 == 0 then bad_flat else fun value -> task { value }
 factory_pair : Unit -> (String -> String -> String)
-let factory_pair () = if Int.unsafe_div 1 0 == 0 then bad_first else fun left right -> left ++ right
+let factory_pair () = if Int.unsafe_div 1 0 == 0 then bad_first else (++)
 construct_map : String ->{} String
 let construct_map seed =
   let _value = map_eff (factory_map ()) (task_argument "unreachable" (input seed "run" true))

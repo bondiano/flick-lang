@@ -49,10 +49,14 @@ impl Machine<'_, '_> {
 
     pub(in crate::tier1) fn interrupt_active_fiber(&mut self) -> Result<(), Error> {
         if self.interrupt_requested.is_none() {
-            let target = self.active_fiber;
-            self.request_interrupt(target, 0)?;
-            if target != 1 {
-                self.request_interrupt(1, 0)?;
+            if self.fiber_table.is_empty() {
+                self.interrupt_requested = Some(0);
+            } else {
+                let target = self.active_fiber;
+                self.request_interrupt(target, 0)?;
+                if target != 1 {
+                    self.request_interrupt(1, 0)?;
+                }
             }
         }
         self.check_active_interrupt()?;
@@ -120,6 +124,7 @@ impl Machine<'_, '_> {
                         }
                     }
                 }
+                Ok(StepLoopExit::Idle) => {}
                 Err(err) => break Err(err),
             }
         };

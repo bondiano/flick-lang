@@ -11,10 +11,10 @@ use flick_pretty::{Document, DocumentArena, docvec};
 use super::items::Decls;
 use super::layout::{block, call, named_again, print, statement};
 use super::main_file::{dedup, initialization_order, module_inits};
-use super::order::has_initializer;
+use super::order::{TypeShapes, has_initializer};
 use super::{
-    Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt, adt_emit, go_type, loops, main_file,
-    names, order, own, record, record_emit,
+    Gen, Input, Output, RUNTIME_PACKAGE, Unsupported, adt_emit, go_type, loops, main_file, names,
+    order, own, record_emit, tuple_emit,
 };
 use crate::inline::{imported_packages, uses_package_ident};
 
@@ -120,9 +120,12 @@ impl<'a> Gen<'a> {
                 docvec![a, decl, again]
             })
             .collect();
-        let build = |include_runtime: bool| {
-            let mut sections = Vec::with_capacity(2 + extra_imports.len() + decl_docs.len() + 1);
+        let build = |include_runtime: bool, include_big: bool| {
+            let mut sections = Vec::with_capacity(3 + extra_imports.len() + decl_docs.len() + 1);
             sections.push(a.text("package main"));
+            if include_big {
+                sections.push(a.text("import \"math/big\""));
+            }
             if include_runtime {
                 sections.push(docvec![a, "import \"", RUNTIME_PACKAGE, "\""]);
             }
@@ -133,14 +136,14 @@ impl<'a> Gen<'a> {
             }
             docvec![a, a.join(sections, a.lines(2)), a.line()]
         };
-        if self.go_import_idents.contains("flickrt") {
-            return print(build(false));
-        }
-        let with_runtime = print(build(true));
-        if uses_package_ident(&with_runtime, "flickrt") {
-            with_runtime
+        let try_runtime = !self.go_import_idents.contains("flickrt");
+        let first = print(build(try_runtime, false));
+        let need_runtime = try_runtime && uses_package_ident(&first, "flickrt");
+        let need_big = !self.go_import_idents.contains("big") && uses_package_ident(&first, "big");
+        if need_runtime == try_runtime && !need_big {
+            first
         } else {
-            print(build(false))
+            print(build(need_runtime, need_big))
         }
     }
 }
@@ -153,9 +156,7 @@ pub(super) fn finish_output<'a>(
     run: Document<'a>,
     mut files: Vec<(String, String)>,
     sources: BTreeMap<String, String>,
-    mut owned: own::Owned,
-    mut record_shapes: BTreeSet<record::RecordShape>,
-    mut adt_shapes: BTreeMap<adt::AdtShape, adt::AdtOps>,
+    mut type_shapes: TypeShapes,
     records: &own::Records,
     fields: &own::CtorFields,
     mut diagnostics: Vec<Unsupported>,
@@ -171,14 +172,7 @@ pub(super) fn finish_output<'a>(
         go_imports.extend(imported_packages(text));
     }
     files.extend(sources);
-    emit_type_files(
-        &mut files,
-        &mut owned,
-        &mut record_shapes,
-        &mut adt_shapes,
-        records,
-        fields,
-    );
+    emit_type_files(&mut files, &mut type_shapes, records, fields);
     dedup(&mut diagnostics);
     Output {
         files,
@@ -232,26 +226,30 @@ pub(super) fn root_keys(input: &Input, roots: &[String]) -> Vec<Key> {
 
 pub(super) fn emit_type_files(
     files: &mut Vec<(String, String)>,
-    owned: &mut own::Owned,
-    record_shapes: &mut BTreeSet<record::RecordShape>,
-    adt_shapes: &mut BTreeMap<adt::AdtShape, adt::AdtOps>,
+    ts: &mut TypeShapes,
     records: &own::Records,
     fields: &own::CtorFields,
 ) {
-    order::close_shapes(adt_shapes, record_shapes, owned, records, fields);
-    if !owned.is_empty() {
-        files.push(("own_types.go".to_owned(), own::file(owned)));
+    order::close_shapes(ts, records, fields);
+    if !ts.owned.is_empty() {
+        files.push(("own_types.go".to_owned(), own::file(&ts.owned)));
     }
-    if !record_shapes.is_empty() {
+    if !ts.record_shapes.is_empty() {
         files.push((
             "record_types.go".to_owned(),
-            record_emit::file(record_shapes),
+            record_emit::file(&ts.record_shapes),
         ));
     }
-    if !adt_shapes.is_empty() {
+    if !ts.tuple_shapes.is_empty() {
+        files.push((
+            "tuple_types.go".to_owned(),
+            tuple_emit::file(&ts.tuple_shapes),
+        ));
+    }
+    if !ts.adt_shapes.is_empty() {
         files.push((
             "adt_types.go".to_owned(),
-            adt_emit::file(adt_shapes, records, fields),
+            adt_emit::file(&ts.adt_shapes, records, fields),
         ));
     }
 }

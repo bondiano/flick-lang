@@ -191,6 +191,7 @@ impl<'a> Gen<'a> {
                     }
                     Lit::String(_) => Some(GoType::Scalar(Native::String)),
                     Lit::Bool(_) => Some(GoType::Scalar(Native::Bool)),
+                    Lit::BigInt(_) => Some(GoType::Scalar(Native::BigInt)),
                     _ => None,
                 };
                 Typed {
@@ -215,6 +216,7 @@ impl<'a> Gen<'a> {
             ExprKind::Unwrap(inner) => self.unwrap(inner),
             ExprKind::Neg(num, inner) => self.neg(*num, inner),
             ExprKind::Record(fields) => self.record_typed(e, fields, want),
+            ExprKind::Tuple(items) => self.tuple_typed(e, items, want),
             ExprKind::Update(base, fields) => self.update_typed(e, base, fields, want),
             ExprKind::RecordOverlay(left, right) => self.record_overlay(e, left, right),
             ExprKind::Field(record, label) => self.field_typed(record, label),
@@ -253,7 +255,7 @@ impl<'a> Gen<'a> {
             ExprKind::Dicts(inner, dicts) => self.given(inner, dicts),
             ExprKind::Abstract(shown, inner) => self.abstraction(shown, inner),
             ExprKind::Lambda { params, body } => self.lambda(params, body, None),
-            ExprKind::Tuple(items) | ExprKind::List(items) => {
+            ExprKind::List(items) => {
                 let items: Vec<&Expr> = items.iter().collect();
                 let items = self.ordered(&items).into_iter().map(|item| item.doc);
                 list(a, "[]flickrt.Value{", items, "}").into()
@@ -335,7 +337,14 @@ impl<'a> Gen<'a> {
                 if then_val.ty == other_val.ty {
                     then_val.ty.clone()
                 } else if let Some(gt) = self.go_type_of(e.ty.as_deref())
-                    && matches!(gt, GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_))
+                    && matches!(
+                        gt,
+                        GoType::Ordering
+                            | GoType::Opt(_)
+                            | GoType::Record(_)
+                            | GoType::Adt(_)
+                            | GoType::Tuple(_)
+                    )
                     && (then_val.ty.as_ref() == Some(&gt) || other_val.ty.as_ref() == Some(&gt))
                 {
                     Some(gt)

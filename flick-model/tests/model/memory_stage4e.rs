@@ -157,7 +157,7 @@ type error Nope = Nope String
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  let g = { greet = fun who -> "hi " ++ who }
+  let g = { greet = ("hi " ++) }
   let (x, y) = provide Greeter g {
     parallel (task { Greeter.greet "a" }) (task { Greeter.greet "b" })
   }
@@ -181,7 +181,7 @@ let main () =
   let e1 = try await failing with | Nope m -> m
   let e2 = try await failing with | Nope m -> m
   let shared_cnt = Ref.make 0
-  let bump = task { for _ <- List.range 0 20 do Ref.modify shared_cnt (fun n -> ((), n + 1)) }
+  let bump = task { for _ <- List.range 0 20 do Ref.modify shared_cnt ((), _ + 1) }
   let _ = parallel_all 4 (List.repeat 10 bump)
   Platform.stdout_line (show (x, y, r2, e1, e2, Ref.get runs, Ref.get shared_cnt))
 "#;
@@ -283,14 +283,14 @@ let main () =
   let res_ch =
     Channel.acquire_use_release
       (task { 10 })
-      (fun n -> Channel.from_list [n, n + 1])
+      (Channel.from_list [_1, _1 + 1])
       (fun _ _ -> Ref.set log (Ref.get log ++ ["rel"]))
   let xs = Channel.run_collect res_ch
   let par =
     Stream.run_collect
       (Stream.flat_map_par
         { concurrency = Some 2; bufferSize = Some 2 }
-        (fun n -> Stream.make [n, n * 2])
+        (Stream.make [_1, _1 * 2])
         (Stream.make [1, 2]))
   let buf =
     Stream.run_collect

@@ -19,6 +19,8 @@ struct ForeignState {
     next_cell_id: u64,
     callbacks: BTreeMap<u64, Value>,
     cb_by_obj: BTreeMap<(ObjectId, usize), u64>,
+    cb_globals: BTreeMap<u64, (Name, usize)>,
+    pending_global_objs: BTreeMap<ObjectId, Name>,
     dict_getters: BTreeMap<u64, (Value, Value)>,
     dict_getter_by_obj: BTreeMap<(ObjectId, ObjectId), u64>,
     cells: BTreeMap<u64, CellHandle>,
@@ -43,6 +45,8 @@ impl Default for ForeignState {
             next_cell_id: 1,
             callbacks: BTreeMap::new(),
             cb_by_obj: BTreeMap::new(),
+            cb_globals: BTreeMap::new(),
+            pending_global_objs: BTreeMap::new(),
             dict_getters: BTreeMap::new(),
             dict_getter_by_obj: BTreeMap::new(),
             cells: BTreeMap::new(),
@@ -68,6 +72,9 @@ impl WireRegistrar for ForeignState {
         arity: usize,
     ) -> Result<u64, Error> {
         if let Some(&existing) = self.cb_by_obj.get(&(id, arity)) {
+            if let Some(gname) = self.pending_global_objs.get(&id).cloned() {
+                self.cb_globals.entry(existing).or_insert((gname, arity));
+            }
             return Ok(existing);
         }
         let val = heap.dup(&Value::Object(ObjectToken { id }))?;
@@ -75,11 +82,19 @@ impl WireRegistrar for ForeignState {
         self.next_cb_id += 1;
         self.callbacks.insert(cb_id, val);
         self.cb_by_obj.insert((id, arity), cb_id);
+        if let Some(gname) = self.pending_global_objs.get(&id).cloned() {
+            self.cb_globals.insert(cb_id, (gname, arity));
+        }
         Ok(cb_id)
     }
 
     fn register_task(&mut self, heap: &mut Heap, id: ObjectId) -> Result<u64, Error> {
         if let Some(&existing) = self.cb_by_obj.get(&(id, usize::MAX)) {
+            if let Some(gname) = self.pending_global_objs.get(&id).cloned() {
+                self.cb_globals
+                    .entry(existing)
+                    .or_insert((gname, usize::MAX));
+            }
             return Ok(existing);
         }
         let val = heap.dup(&Value::Object(ObjectToken { id }))?;
@@ -87,6 +102,9 @@ impl WireRegistrar for ForeignState {
         self.next_cb_id += 1;
         self.callbacks.insert(cb_id, val);
         self.cb_by_obj.insert((id, usize::MAX), cb_id);
+        if let Some(gname) = self.pending_global_objs.get(&id).cloned() {
+            self.cb_globals.insert(cb_id, (gname, usize::MAX));
+        }
         Ok(cb_id)
     }
 
@@ -197,6 +215,14 @@ impl Machine<'_, '_> {
         } else {
             None
         };
+        self.foreign.pending_global_objs.clear();
+        for (gname, slot) in &self.globals {
+            if let Some(Value::Object(tok)) = slot {
+                self.foreign
+                    .pending_global_objs
+                    .insert(tok.id, gname.clone());
+            }
+        }
         let mut encoded_args = Vec::with_capacity(self.scratch.len());
         for (i, val) in self.scratch.iter().enumerate() {
             let (shape, cb_arity) = if i >= spec.dicts {
@@ -218,6 +244,7 @@ impl Machine<'_, '_> {
             ) {
                 Ok(w) => encoded_args.push(w),
                 Err(err) => {
+                    self.foreign.pending_global_objs.clear();
                     if let Some(cf) = catch_fn {
                         let _ = self.heap.drop_value(cf);
                     }
@@ -225,6 +252,7 @@ impl Machine<'_, '_> {
                 }
             }
         }
+        self.foreign.pending_global_objs.clear();
         let call_id = self.alloc_call_id();
         let (owner, ev_owner) = self.current_owner_context();
         let services = match self.collect_active_services_wire() {

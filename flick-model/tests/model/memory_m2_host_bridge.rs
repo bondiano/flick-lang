@@ -124,7 +124,7 @@ let main () =
     scope {
       let a = Arena.make ()
       let v = Arena.alloc a "pcb-live"
-      let cb = Js.promise_callback (fun tag -> tag ++ ":" ++ Arena.get v)
+      let cb = Js.promise_callback (++ ":" ++ Arena.get v)
       save_promise_cb cb
       let live_res = start_tracked_promise_cb "open"
       Host.raw_stdout_line ("pcb " ++ live_res)

@@ -19,12 +19,12 @@ answer : String -> String
 let answer seed =
   let initial = { text = seed }
   let folded =
-    List.fold_right (fun item acc -> { ...acc; text = acc.text ++ item }) initial ["a", "b", "c"]
+    List.fold_right ({ ..._2; text = _2.text ++ _1 }) initial ["a", "b", "c"]
   let empty = List.fold_right (fun _ -> spin ()) "empty" []
   let escaped =
     List.fold_right
       (fun item previous -> fun suffix -> previous (item ++ suffix))
-      (fun suffix -> seed ++ suffix)
+      (seed ++)
       ["a", "b"]
   initial.text ++ "|" ++ folded.text ++ "|" ++ empty ++ "|" ++ escaped "!"
 

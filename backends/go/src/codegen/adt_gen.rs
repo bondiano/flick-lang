@@ -11,6 +11,7 @@ use super::Gen;
 use super::adt::{AdtField, AdtOps, AdtShape, AdtSlot, AdtVariant, struct_size_align};
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, Typed, Want, unfold_head};
 use super::layout::{Code, list};
+use super::tuple::is_ordering_type;
 
 /// Maximum number of constructors supported by a `uint8` discriminant.
 const MAX_ADT_VARIANTS: usize = 255;
@@ -25,6 +26,7 @@ fn check_template<'a>(
     name: &str,
 ) -> Option<(&'a TypeDecl, Option<&'a str>, bool)> {
     if lang.is(Lang::Option, module, name)
+        || is_ordering_type(lang, module, name)
         || lang.is(Lang::Errors, module, name)
         || lang.is(Lang::ServiceImpl, module, name)
         || lang.is(Lang::Field, module, name)
@@ -272,33 +274,7 @@ impl AdtShape {
             raw_variants.push((ctor.name.clone(), tag, field_slots));
         }
 
-        // Pool non-Unit slots by exact Go slot type across variants (max multiplicity).
-        let mut max_counts: BTreeMap<AdtSlot, usize> = BTreeMap::new();
-        for (_, _, fslots) in &raw_variants {
-            let mut per_variant: BTreeMap<AdtSlot, usize> = BTreeMap::new();
-            for s in fslots {
-                if !matches!(s, AdtSlot::Unit) {
-                    *per_variant.entry(s.clone()).or_insert(0) += 1;
-                }
-            }
-            for (s, count) in per_variant {
-                let entry = max_counts.entry(s).or_insert(0);
-                *entry = (*entry).max(count);
-            }
-        }
-        let mut slots: Vec<AdtSlot> = Vec::new();
-        for (slot, count) in max_counts {
-            for _ in 0..count {
-                slots.push(slot.clone());
-            }
-        }
-        slots.sort_by(|a, b| a.layout_rank().cmp(&b.layout_rank()).then_with(|| a.cmp(b)));
-
-        let has_discriminant = raw_variants.len() > 1;
-        let (size, _) = struct_size_align(&slots, has_discriminant);
-        if size > MAX_ADT_BYTES {
-            return None;
-        }
+        let slots = pool_adt_slots(&raw_variants)?;
 
         let mut variants = Vec::with_capacity(raw_variants.len());
         for (vname, tag, fslots) in raw_variants {
@@ -334,6 +310,31 @@ impl AdtShape {
             slots,
         })
     }
+}
+
+fn pool_adt_slots(raw_variants: &[(String, String, Vec<AdtSlot>)]) -> Option<Vec<AdtSlot>> {
+    let mut max_counts: BTreeMap<AdtSlot, usize> = BTreeMap::new();
+    for (_, _, fslots) in raw_variants {
+        let mut per_variant: BTreeMap<AdtSlot, usize> = BTreeMap::new();
+        for s in fslots {
+            if !matches!(s, AdtSlot::Unit) {
+                *per_variant.entry(s.clone()).or_insert(0) += 1;
+            }
+        }
+        for (s, count) in per_variant {
+            let entry = max_counts.entry(s).or_insert(0);
+            *entry = (*entry).max(count);
+        }
+    }
+    let mut slots: Vec<AdtSlot> = Vec::new();
+    for (slot, count) in max_counts {
+        for _ in 0..count {
+            slots.push(slot.clone());
+        }
+    }
+    slots.sort_by(|a, b| a.layout_rank().cmp(&b.layout_rank()).then_with(|| a.cmp(b)));
+    let (size, _) = struct_size_align(&slots, raw_variants.len() > 1);
+    (size <= MAX_ADT_BYTES).then_some(slots)
 }
 
 impl<'a> Gen<'a> {

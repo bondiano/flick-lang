@@ -5,7 +5,9 @@ use flick_ir::{Foreign, ForeignMode, Span};
 use flick_pretty::{Document, docvec};
 
 use super::foreign::parameters;
-use super::foreign_pkg_conv::{GoAbiType, comma_ok_to_flick, flick_to_go, go_to_flick};
+use super::foreign_pkg_conv::{
+    GoAbiType, ReturnShape, comma_ok_to_flick, emit_catch_body, flick_to_go, go_to_flick,
+};
 pub(super) use super::foreign_pkg_spec::{
     decompose_sig, direct_go_types, is_reserved_go_import_ident, parse_go_package,
 };
@@ -14,17 +16,6 @@ use super::layout::{
     StmtItem, block, call, closure, signature, single, statement, typed_signature,
 };
 use super::{Gen, names};
-
-enum ReturnShape<'t> {
-    /// Go function returns nothing (or bare `error` with `catch`).
-    Void,
-    /// Go function returns 1 value `r0` (or `(r0, error)` with `catch`).
-    Single(&'t GoAbiType),
-    /// Go function returns 1 nullable opaque handle `r0` (or `(r0, error)` with `catch`).
-    NullableOpaque,
-    /// Go function returns `(r0, bool)` (or `(r0, bool, error)` with `catch`).
-    CommaOk(&'t GoAbiType),
-}
 
 #[derive(Clone, Copy)]
 enum DirectTarget<'a> {
@@ -113,6 +104,7 @@ impl<'a> Gen<'a> {
         };
 
         let types = direct_go_types(self.input.lang, decls, f, taken);
+        self.register_types(&types);
         let heads: Vec<String> = (0..f.dicts)
             .map(|i| format!("d{i}"))
             .chain((0..taken).map(|i| format!("a{i}")))
@@ -482,44 +474,5 @@ impl<'a> Gen<'a> {
         let wrapped = call(a, "flickrt.ForeignAsync", [a.text("fb"), run]);
         stmts.push(statement(a, docvec![a, "return ", wrapped]).into());
         block(a, stmts)
-    }
-}
-
-fn emit_catch_body<'a>(
-    a: &'a flick_pretty::DocumentArena<'a>,
-    go_call: Document<'a>,
-    return_shape: &ReturnShape<'_>,
-) -> Vec<Document<'a>> {
-    match return_shape {
-        ReturnShape::Void => vec![
-            docvec![a, "err := ", go_call],
-            a.text("return flickrt.Unit, err"),
-        ],
-        ReturnShape::Single(abi) => {
-            let converted = go_to_flick(a, abi, None, a.text("r0"));
-            vec![
-                docvec![a, "r0, err := ", go_call],
-                a.text("if err != nil { return nil, err }"),
-                docvec![a, "return ", converted, ", nil"],
-            ]
-        }
-        ReturnShape::NullableOpaque => vec![
-            docvec![a, "r0, err := ", go_call],
-            a.text("if err != nil { return nil, err }"),
-            docvec![
-                a,
-                "return ",
-                call(a, "flickrt.FromNullableGo", [a.text("r0")]),
-                ", nil"
-            ],
-        ],
-        ReturnShape::CommaOk(inner) => {
-            let converted = comma_ok_to_flick(a, inner, None, a.text("r0"), a.text("r1"));
-            vec![
-                docvec![a, "r0, r1, err := ", go_call],
-                a.text("if err != nil { return nil, err }"),
-                docvec![a, "return ", converted, ", nil"],
-            ]
-        }
     }
 }

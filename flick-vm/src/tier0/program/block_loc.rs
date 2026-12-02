@@ -65,6 +65,7 @@ impl BlockLoc {
 enum SliceExit {
     Completed(LanguageExit),
     Yielded,
+    Idle,
 }
 
 /// Phase tracking for cooperative session evaluations (direct `main` protocol
@@ -157,6 +158,8 @@ pub(crate) struct SuspendedSessionEval {
     host_mode: HostMode,
     foreign: ForeignState,
     external_interrupt: Option<Arc<AtomicBool>>,
+    yield_on_idle: bool,
+    idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
     phase: EvalCompletionPhase,
     pub(crate) rollback_module: Option<String>,
@@ -271,6 +274,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             host_mode: self.host_mode,
             foreign: self.foreign,
             external_interrupt: self.external_interrupt,
+            yield_on_idle: self.yield_on_idle,
+            idle_yield: self.idle_yield,
             sandbox: self.sandbox,
             phase,
             rollback_module,
@@ -367,6 +372,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             external_interrupt: s.external_interrupt,
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
             test_wall_deadline: None,
+            yield_on_idle: s.yield_on_idle,
+            idle_yield: s.idle_yield,
             sandbox: s.sandbox,
             trace: None,
         };

@@ -29,31 +29,6 @@ flickTruncate DecimalTruncate
 flickCeil DecimalCeil
 flickFloor DecimalFloor
 
-[flick:BigInt]
-abs BigIntAbs
-sum BigIntSum
-subtract BigIntSubtract
-multiply BigIntMultiply
-increment BigIntIncrement
-decrement BigIntDecrement
-gcd BigIntGcd
-lcm BigIntLcm
-sqrt BigIntSqrt
-sumAll BigIntSumAll
-multiplyAll BigIntMultiplyAll
-min BigIntMin
-max BigIntMax
-isLessThan BigIntLess
-isLessThanOrEqualTo BigIntLessEq
-isGreaterThan BigIntGreater
-isGreaterThanOrEqualTo BigIntGreaterEq
-between BigIntBetween
-clamp BigIntClamp
-toNumber BigIntToNumber
-fromNumber BigIntFromNumber
-fromString BigIntFromString
-flickSign BigIntSign
-
 [flick:HashMap]
 flickFromList *HashMapFromList
 flickIsEmpty HashMapIsEmpty(flickrt.Value) bool
@@ -107,7 +82,7 @@ isGreaterThan NumberGreater(float64, float64) bool
 isGreaterThanOrEqualTo NumberGreaterEq(float64, float64) bool
 between NumberBetween(flickrt.Value, float64) bool
 clamp NumberClamp(flickrt.Value, float64) float64
-flickSign NumberSign(float64) flickrt.Value
+flickSign NumberSign(float64) flickrt.Ord
 nextPow2 NumberNextPow2(float64) float64
 round NumberRoundTo(float64, float64) float64
 parse NumberParse(string) flickrt.Opt[float64]
@@ -116,7 +91,7 @@ parse NumberParse(string) flickrt.Opt[float64]
 flickEquivalent *RedactedEquivalent
 
 [flick:String]
-flickLocaleCompare LocaleCompare(string, string, string) flickrt.Value
+flickLocaleCompare LocaleCompare(string, string, string) flickrt.Ord
 flickLines Lines(string) flickrt.Value
 flickLinesWithSeparators LinesWithSeparators(string) flickrt.Value
 stripMargin StripMargin(string) string

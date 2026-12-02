@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
-use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,10 +21,7 @@ use crate::project::ResolvedEnvironment;
 use crate::project::config::BackendEnvironment;
 #[cfg(feature = "native-project")]
 use crate::project::target::Wanted;
-use crate::project::{
-    BackendTags, Compilation, Host, ModuleCache, Project, TargetOverride, compile_for, module_name,
-    normalize,
-};
+use crate::project::{BackendTags, Compilation, Host, Project, normalize};
 use crate::source::{FileId, SourceMap};
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
@@ -35,6 +31,8 @@ pub(super) struct LoadedModuleState {
     pub(super) path: PathBuf,
     pub(super) file: FileId,
     pub(super) package: Option<String>,
+    /// True when registered from an attached VM process without local `.fl` files.
+    pub(super) attached: bool,
     /// Exported interface (normal visibility).
     pub(super) interface: Interface,
     /// Full top-level declarations (including non-exported bindings).
@@ -239,7 +237,7 @@ impl Session {
             all.insert(p.clone());
         }
         for m in self.loaded_modules.values() {
-            if m.package.is_none() {
+            if m.package.is_none() && !m.attached {
                 all.insert(m.path.clone());
             }
         }
@@ -252,7 +250,7 @@ impl Session {
         self.active_module.as_deref()
     }
 
-    /// Returns the [`ModuleCache`] explain reasons from the most recent reload/check.
+    /// Returns the [`crate::project::ModuleCache`] explain reasons from the most recent reload/check.
     #[must_use]
     pub fn last_cache_reasons(&self) -> Vec<(String, String)> {
         self.cache.reasons()
@@ -370,6 +368,7 @@ impl Session {
                     path: norm_path,
                     file: compiled.file,
                     package: compiled.package.clone(),
+                    attached: false,
                     interface: compiled.interface.clone(),
                     declarations: Arc::clone(&compiled.declarations),
                     private_view: view,
@@ -402,105 +401,6 @@ impl Session {
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
         }
-    }
-
-    pub(super) fn effective_target(
-        &self,
-        current_repl_module: Option<&str>,
-    ) -> Option<TargetOverride> {
-        let mut access = self.focused_phrases.clone();
-        if let (Some(repl_mod), Some(focus)) = (current_repl_module, self.active_module.as_ref()) {
-            access.insert(repl_mod.to_owned(), focus.clone());
-        }
-        match (&self.target, access.is_empty()) {
-            (Some(base), _) => {
-                let mut ov = base.clone();
-                ov.repl_private_access = access;
-                Some(ov)
-            }
-            (None, false) => Some(TargetOverride {
-                repl_private_access: access,
-                ..TargetOverride::default()
-            }),
-            (None, true) => None,
-        }
-    }
-
-    pub(super) fn compile_roots(
-        &mut self,
-        roots: &[PathBuf],
-        use_session_cache: bool,
-        use_pinned: bool,
-    ) -> (Vec<Diagnostic>, Compilation) {
-        if use_session_cache {
-            let mut cache = mem::take(&mut self.cache);
-            let out = self.compile_roots_with(roots, None, &mut cache, use_pinned);
-            self.cache = cache;
-            out
-        } else {
-            let mut local_cache = ModuleCache::default();
-            self.compile_roots_with(roots, None, &mut local_cache, use_pinned)
-        }
-    }
-
-    pub(super) fn compile_roots_with(
-        &mut self,
-        roots: &[PathBuf],
-        target_override: Option<&TargetOverride>,
-        cache: &mut ModuleCache,
-        use_pinned: bool,
-    ) -> (Vec<Diagnostic>, Compilation) {
-        let current_repl_mod = roots
-            .first()
-            .filter(|r| self.files.contains_key(*r))
-            .and_then(|r| {
-                let rel = r
-                    .strip_prefix(self.project.source_root())
-                    .or_else(|_| r.strip_prefix(ROOT))
-                    .ok()?;
-                module_name(rel)
-            });
-        let target = match target_override {
-            Some(ov) => {
-                let mut cloned = ov.clone();
-                if cloned.repl_private_access.is_empty() {
-                    cloned.repl_private_access.clone_from(&self.focused_phrases);
-                    if let (Some(repl_mod), Some(focus)) =
-                        (current_repl_mod.as_deref(), self.active_module.as_ref())
-                    {
-                        cloned
-                            .repl_private_access
-                            .insert(repl_mod.to_owned(), focus.clone());
-                    }
-                }
-                Some(cloned)
-            }
-            None => self.effective_target(current_repl_mod.as_deref()),
-        };
-        let host = SessionHost {
-            files: &self.files,
-            pinned: use_pinned.then_some(&self.pinned_modules),
-            source_root: self.project.source_root(),
-            external: self.external_host.as_deref(),
-        };
-        let project = if self.has_external_project || self.external_host.is_none() {
-            Some(&self.project)
-        } else {
-            roots
-                .iter()
-                .any(|r| self.files.contains_key(r))
-                .then_some(&self.project)
-        };
-        let (diagnostics, compilation, _) = compile_for(
-            &host,
-            &mut self.sources,
-            project,
-            roots,
-            None,
-            target.as_ref(),
-            Some(cache),
-        );
-        (diagnostics, compilation)
     }
 
     /// Returns the visible interface for a loaded project/`:load`ed module

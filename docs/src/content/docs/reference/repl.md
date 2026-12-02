@@ -6,7 +6,8 @@ title: "REPL reference"
 declarations, bindings, and live runtime state between prompts. It runs on the
 in-process VM (`--target vm`, default) or on any backend exporting the
 [`flick:backend/session@0.1.0`](../backends/) contract. For a zero-install
-browser session, see the interactive [browser REPL](../../repl/).
+browser session, see the interactive [browser REPL](../../repl/) and the
+[REPL tour chapter](../../tour/repl/).
 
 ## Starting the REPL
 
@@ -30,6 +31,8 @@ printf '1 + 2\nit * 10\n' | flick repl
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a terminal or piped client to a running `flick repl --listen` server. |
+| `--attach [<addr>]` | Connects to a running VM process started with `flick run --target vm --attach` (owner-only Unix socket by default, `<socket-path>`, or `tcp://host:port`). |
+| `--attach-token-file <path>` | Reads the owner-only authentication token file when connecting to a TCP `--attach` endpoint. |
 | `--color auto\|always\|never`, `--diagnostics human\|json` | Controls ANSI styling and diagnostic formatting (see [Command line](../cli/)). |
 
 When stdin is not a TTY or `--eval` is passed, `flick repl` runs
@@ -229,6 +232,10 @@ In the Bytecode tab, press Enter to open the last `:bc` report or inspect the
 latest session phrase. The bytecode inspector works the same way from either
 entry point.
 
+- Click **Show all** or **Phrase only** to change the scope. Click a function
+  to open its instructions and an underlined operand to follow a reference.
+  The mouse wheel scrolls the pane under the pointer. In a narrow terminal,
+  click **Tab functions** in the footer to open the function list.
 - `Tab` switches between the function list and the instructions. Use the
   arrows to move and Enter to follow a reference. A reference into folded
   session code opens All automatically. Backspace returns to the previous
@@ -286,6 +293,20 @@ backends:
   session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`, `eval`,
   `evalBuffer`, `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`,
   `setBackend`, `history`, `shutdown`).
+- **Process attach (`--attach`)**: connects to a live VM process started with
+  `flick run --target vm --attach [addr]` (off by default in all profiles; uses
+  an owner-only `0600` Unix socket checking peer UID by default, or an explicit
+  `tcp://host:port` with a startup-generated `0600` token file read via
+  `--attach-token-file <path>`). The client compiles phrases locally against the
+  interfaces reported by the process and sends verified bytecode over
+  `Content-Length` framed `flick-attach/0.1` messages (`describe`,
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `interrupt`). Evaluations run
+  as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
+  cancels only the attach task, never the host process), `:t`, `:browse`, and
+  value printing inspect live globals, `:redef` and `:migrate` hot-swap
+  definitions and server callbacks without dropping open connections, and
+  process logs record connections, refusals, and swapped symbol names without
+  tokens or values.
 
 ## Backends and the browser REPL
 
@@ -355,12 +376,15 @@ clickable type signatures.
   compiler build change or a `:backend js` session), the page replays
   declarations and marks `let!` bindings as lost without re-running effects
   (recoverable via `:rerun <n>`). `:reset` clears the autosaved session.
-- **Share links (`Share` / `#session=...`)**: compresses the session's phrases
-  and active backend (`vm` or `js`) into a URL-safe `gzip` + `base64url` hash
-  fragment without embedding binary VM images. Opening a share link starts a
-  fresh session, replays declarations and expressions, and renders `let!`
-  phrases as pending cells with an explicit **Run** button so effects never run
-  silently.
+- **Share links (`Share` / `#session=...`) and `Open in REPL`**: compresses the
+  session's phrases and active backend (`vm` or `js`) into a URL-safe `gzip` +
+  `base64url` hash fragment without embedding binary VM images. Opening a share
+  link starts a fresh session, replays declarations and expressions, and renders
+  `let!` phrases as pending cells with an explicit **Run** button so effects
+  never run silently. **Open in REPL** on tour and playground examples uses the
+  same link format: it splits the module's top-level declarations into phrases,
+  leaves `main` out of the replayed declarations, and offers `main`'s body as a
+  pending `let! () = …` phrase.
 - **Storage unavailability**: when `IndexedDB` is blocked or unavailable (such
   as strict private browsing), interactive evaluation and share links still
   work and the toolbar displays a notice that sessions and VM images are not
