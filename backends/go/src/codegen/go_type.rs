@@ -6,12 +6,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, Module, TypeDecl, TypeInterner, TypeRef};
+use flick_ir::{IrType, Lang, Module, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
 use super::arith::Native;
 use super::layout::{Code, call};
+use super::list_typed::{list_box_doc, list_of_depth, list_unbox_doc};
 pub(super) use super::opt_repr::{OptCon, OptPayload, OptRepr};
 use super::record::RecordShape;
 use super::tuple::{TupleShape, is_ordering_type};
@@ -36,7 +37,7 @@ pub(super) fn unfold_head<'t>(
         let IrType::Named { module, name, args } = &*cur else {
             return Ok(cur);
         };
-        let Some(info) = decls.get(&(module.clone(), name.clone())) else {
+        let Some(info) = decls.get(&(module.as_str(), name.as_str())) else {
             return Ok(cur);
         };
         let Some(alias) = &info.decl.alias else {
@@ -100,21 +101,21 @@ pub(super) fn unfold_head<'t>(
 
 /// Metadata for a module's `TypeDecl` needed for layout and tag computation.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct TypeDeclInfo<'a> {
+pub(crate) struct TypeDeclInfo<'a> {
     pub(super) decl: &'a TypeDecl,
     pub(super) own: bool,
     pub(super) package: Option<&'a str>,
 }
 
 /// Type declarations indexed by `(module, type_name)`.
-pub(super) type TypeDecls<'a> = HashMap<(String, String), TypeDeclInfo<'a>>;
+pub(crate) type TypeDecls<'a> = HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>;
 
-pub(super) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> TypeDecls<'a> {
+pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> TypeDecls<'a> {
     let mut out = HashMap::new();
     for (is_own, slice) in [(true, own), (false, builtins)] {
         for m in slice {
             for decl in &m.types {
-                out.entry((m.name.clone(), decl.name.clone()))
+                out.entry((m.name.as_str(), decl.name.as_str()))
                     .or_insert(TypeDeclInfo {
                         decl,
                         own: is_own,
@@ -127,7 +128,7 @@ pub(super) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> Typ
 }
 
 /// A Go value representation more specific than erased `flickrt.Value`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum GoType {
     /// Native Go scalar (`int32`, `float64`, `bool`, `string`, fixed-width): already valid
     /// as a `flickrt.Value` without explicit conversion.
@@ -148,6 +149,9 @@ pub(super) enum GoType {
     /// Concrete non-empty tuple `(T0, T1, ...)` carried by value as `Tup_...`:
     /// converted via `Box_Tup_*` / `As_Tup_*` to/from `[]flickrt.Value` at boundaries.
     Tuple(TupleShape),
+    /// Concrete `List T` carried unboxed as a Go slice `[]T`: converted to/from
+    /// `[]flickrt.Value` at erased boundaries.
+    List(Box<Self>),
 }
 
 /// A compiled Go expression together with its actual Go type (`None` means
@@ -186,39 +190,83 @@ impl GoType {
             | GoType::Opt(_)
             | GoType::Record(_)
             | GoType::Adt(_)
-            | GoType::Tuple(_) => None,
+            | GoType::Tuple(_)
+            | GoType::List(_) => None,
         }
     }
 
     pub(super) fn needs_boxing(&self) -> bool {
         matches!(
             self,
-            GoType::Ordering | GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_)
+            GoType::Ordering | GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) | GoType::List(_)
         )
     }
 
+    pub(super) fn is_go_comparable(&self) -> bool {
+        match self {
+            GoType::Scalar(Native::Float | Native::Float32 | Native::BigInt) | GoType::List(_) => {
+                false
+            }
+            GoType::Scalar(_) | GoType::Ordering => true,
+            GoType::Opt(r) => r.is_go_comparable(),
+            GoType::Record(r) => r.is_go_comparable(),
+            GoType::Adt(a) => a.is_go_comparable(),
+            GoType::Tuple(t) => t.is_go_comparable(),
+        }
+    }
+
+    pub(super) fn contains_value(&self) -> bool {
+        match self {
+            GoType::Scalar(_) | GoType::Ordering | GoType::Adt(_) => false,
+            GoType::Opt(r) => r.contains_value(),
+            GoType::Record(r) => r.contains_value(),
+            GoType::Tuple(t) => t.contains_value(),
+            GoType::List(elem) => elem.contains_value(),
+        }
+    }
+
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<GoType> {
-        let raw = ty?;
-        if let Ok(unfolded) = unfold_head(decls, raw)
-            && unfolded
-                .as_bare_con()
-                .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
-        {
-            return Some(GoType::Ordering);
+        Self::of_depth(lang, decls, ty, 0)
+    }
+
+    pub(super) fn of_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+    ) -> Option<GoType> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return None;
         }
-        if let Some(native) = Native::of_decls(lang, decls, Some(raw)) {
-            return Some(GoType::Scalar(native));
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        match &*unfolded {
+            IrType::Tuple(_) => {
+                TupleShape::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Tuple)
+            }
+            IrType::Record { .. } => {
+                RecordShape::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Record)
+            }
+            IrType::Named { module, name, args } => {
+                if args.is_empty() && is_ordering_type(lang, module, name) {
+                    return Some(GoType::Ordering);
+                }
+                if let Some(native) = Native::of(lang, Some(&unfolded)) {
+                    return Some(GoType::Scalar(native));
+                }
+                if lang.is(Lang::Option, module, name) {
+                    return OptRepr::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Opt);
+                }
+                if lang.is(Lang::List, module, name) {
+                    return list_of_depth(lang, decls, &unfolded, depth);
+                }
+                AdtShape::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Adt)
+            }
+            IrType::Var(_)
+            | IrType::App { .. }
+            | IrType::Fun { .. }
+            | IrType::Forall { .. }
+            | IrType::Exists { .. } => None,
         }
-        if let Some(repr) = OptRepr::of(lang, decls, Some(raw)) {
-            return Some(GoType::Opt(repr));
-        }
-        if let Some(shape) = RecordShape::of(lang, decls, Some(raw)) {
-            return Some(GoType::Record(shape));
-        }
-        if let Some(shape) = TupleShape::of(lang, decls, Some(raw)) {
-            return Some(GoType::Tuple(shape));
-        }
-        AdtShape::of(lang, decls, Some(raw)).map(GoType::Adt)
     }
 
     pub(super) fn go_type(&self) -> String {
@@ -229,6 +277,7 @@ impl GoType {
             GoType::Record(s) => s.go_type(),
             GoType::Adt(s) => s.go_type(),
             GoType::Tuple(s) => s.go_type(),
+            GoType::List(elem) => format!("[]{}", elem.go_type()),
         }
     }
 
@@ -240,6 +289,7 @@ impl GoType {
             GoType::Record(s) => s.unbox_doc(a, v),
             GoType::Adt(s) => s.unbox_doc(a, v),
             GoType::Tuple(s) => s.unbox_doc(a, v),
+            GoType::List(elem) => list_unbox_doc(a, v, elem).doc,
         }
     }
 
@@ -254,6 +304,7 @@ impl GoType {
             GoType::Opt(r) => r.box_doc(a, v),
             GoType::Adt(s) => s.box_doc(a, v),
             GoType::Tuple(s) => s.box_doc(a, v),
+            GoType::List(elem) => list_box_doc(a, v, elem).doc,
         }
     }
 }

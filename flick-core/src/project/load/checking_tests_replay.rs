@@ -250,3 +250,136 @@ fn the_module_cache_retains_only_loaded_paths_in_both_maps() {
         assert_eq!(parsed, expected, "parse cache");
     }
 }
+
+fn effect_row_project(exported_error: &str, caller_error: &str, comment: &str) -> Memory {
+    let caller = format!(
+        "module A.Use exposing (run)\n\
+         import A.Base exposing ({caller_error}, read)\n\
+         run : Int ->{{; {caller_error}}} Int\n\
+         let run x = read x\n"
+    );
+    let base = format!(
+        "module A.Base exposing (Miss, Gone, read)\n\
+         type error Miss = Miss\n\
+         type error Gone = Gone\n\
+         read : Int ->{{; {exported_error}}} Int\n\
+         let read x = x\n{comment}"
+    );
+    Memory(BTreeMap::from([
+        (PathBuf::from("/p/src/A/Base.fl"), base),
+        (PathBuf::from("/p/src/A/Use.fl"), caller),
+    ]))
+}
+
+/// T11: changing an error label in an exported arrow affects callers even
+/// when the complete lowered provider (including source positions) is equal.
+#[test]
+fn effect_row_edit_rechecks_the_importer_with_identical_executable_ir() {
+    use crate::iface::fingerprint;
+
+    const COMMENT: &str = "// comment\n";
+
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    #[cfg(feature = "native-project")]
+    let saved = Saved::default();
+    let mut replay = |host: &Memory, base_reason: &str, use_reason: &str| {
+        let clean = said(host, Mode::Compile, None);
+        assert_eq!(
+            said(host, Mode::Compile, Some(&mut cache)),
+            clean,
+            "in-memory replay"
+        );
+        assert_eq!(
+            cache.reasons(),
+            [
+                ("A.Base".into(), base_reason.into()),
+                ("A.Use".into(), use_reason.into())
+            ]
+        );
+        #[cfg(feature = "native-project")]
+        {
+            let taken = Arc::default();
+            let mut store = ModuleCache::stored(memory_store("T11", &saved, &taken));
+            assert_eq!(
+                said(host, Mode::Compile, Some(&mut store)),
+                clean,
+                "stored replay"
+            );
+            let hits = usize::from(base_reason == "reused") + usize::from(use_reason == "reused");
+            assert_eq!(
+                stored_count(&taken),
+                hits,
+                "modules restored in a fresh run"
+            );
+        }
+        clean
+    };
+    let initial = effect_row_project("Miss", "Miss", "");
+    let commented = effect_row_project("Miss", "Miss", COMMENT);
+    let changed = effect_row_project("Gone", "Miss", COMMENT);
+    let original = replay(&initial, "no earlier entry", "no earlier entry");
+    assert!(original.0.is_empty(), "{:?}", original.0);
+    assert_eq!(replay(&initial, "reused", "reused"), original);
+    assert_eq!(replay(&commented, "source", "reused"), original);
+
+    let (rejected, _) = replay(&changed, "source", "import A.Base ← source");
+    assert_eq!(rejected.len(), 1, "{rejected:?}");
+    assert!(
+        rejected[0].starts_with("FLICK-E002 ") && rejected[0].contains("Use.fl:"),
+        "{rejected:?}"
+    );
+
+    // Updating the caller to accept Gone lets the edited project lower, with
+    // both files in the same positions as in the original build.
+    let (diagnostics, edited) = replay(
+        &effect_row_project("Gone", "Gone", COMMENT),
+        "reused",
+        "source",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (before, before_ir) = &original.1["A.Base"];
+    let (after, after_ir) = &edited["A.Base"];
+    assert_ne!(
+        fingerprint(before).expect("valid original interface"),
+        fingerprint(after).expect("valid edited interface"),
+    );
+    for (interface, error) in [(before, "Miss"), (after, "Gone")] {
+        let export = interface
+            .find(Namespace::Value, "read")
+            .expect("checked read export");
+        let Some(types::Type::Fun {
+            effects: Some(effects),
+            ..
+        }) = &export.scheme
+        else {
+            panic!("expected an effectful read signature: {:?}", export.scheme)
+        };
+        let entry = (
+            types::Elem::named(format!("A.Base.{error}")),
+            types::Type::con("A.Base", error),
+        );
+        assert_eq!(
+            effects.errors,
+            types::Type::Row(types::Row::closed(vec![entry]))
+        );
+    }
+
+    let before_ir = before_ir.as_ref().expect("lowered read provider");
+    let ty = before_ir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            ir::ItemKind::Value { name, ty, .. } if name == "read" => ty.as_ref(),
+            _ => None,
+        })
+        .expect("read has an executable type");
+    let mut types = ir::TypeInterner::new();
+    let int = types.named("Prelude", "Int", vec![]);
+    assert_eq!(*ty, types.fun(int.clone(), ir::Stage::Runtime, int));
+    assert_eq!(
+        before_ir,
+        after_ir.as_ref().expect("lowered edited provider"),
+        "effect labels erase at the IR boundary"
+    );
+}

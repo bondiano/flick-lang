@@ -104,16 +104,7 @@ impl<'a> Gen<'a> {
                 }
             }
             Pat::List(items, rest) => {
-                let op = if rest.is_some() { " >= " } else { " == " };
-                let len = call(a, "flickrt.Len", [subject]);
-                t.conds.push(docvec![a, len, op, items.len()]);
-                for (i, item) in items.iter().enumerate() {
-                    self.test(item, call(a, "flickrt.At", [subject, i.to_doc(a)]), None, t);
-                }
-                if let Some(rest) = rest {
-                    let after = items.len().to_doc(a);
-                    self.test(rest, call(a, "flickrt.Rest", [subject, after]), None, t);
-                }
+                self.test_list_pat(items, rest.as_deref(), subject, subject_ty, t);
             }
             Pat::Record(fields) => {
                 let shape = match &subject_ty {
@@ -150,6 +141,45 @@ impl<'a> Gen<'a> {
             }
             Pat::Con(c, args) => self.tagged(c, args, subject, subject_ty, t),
             Pat::Or(alternatives) => self.test_or(alternatives, subject, subject_ty.as_ref(), t),
+        }
+    }
+
+    fn test_list_pat(
+        &mut self,
+        items: &[Pat],
+        rest: Option<&Pat>,
+        subject: Document<'a>,
+        subject_ty: Option<GoType>,
+        t: &mut Test<'a>,
+    ) {
+        let a = self.a;
+        let op = if rest.is_some() { " >= " } else { " == " };
+        if let Some(GoType::List(elem)) = subject_ty {
+            self.register_go_type(&elem);
+            let len = call(a, "len", [subject]);
+            t.conds.push(docvec![a, len, op, items.len()]);
+            for (i, item) in items.iter().enumerate() {
+                self.test(
+                    item,
+                    docvec![a, subject, "[", i, "]"],
+                    Some((*elem).clone()),
+                    t,
+                );
+            }
+            if let Some(rest) = rest {
+                let slice_tail = docvec![a, subject, "[", items.len(), ":]"];
+                self.test(rest, slice_tail, Some(GoType::List(elem)), t);
+            }
+        } else {
+            let len = call(a, "flickrt.Len", [subject]);
+            t.conds.push(docvec![a, len, op, items.len()]);
+            for (i, item) in items.iter().enumerate() {
+                self.test(item, call(a, "flickrt.At", [subject, i.to_doc(a)]), None, t);
+            }
+            if let Some(rest) = rest {
+                let after = items.len().to_doc(a);
+                self.test(rest, call(a, "flickrt.Rest", [subject, after]), None, t);
+            }
         }
     }
 
@@ -278,14 +308,37 @@ impl<'a> Gen<'a> {
         subject: Document<'a>,
         subject_ty: Option<GoType>,
     ) {
+        self.destructure_with_types(pat, subject, subject_ty, &[]);
+    }
+
+    pub(super) fn destructure_with_types(
+        &mut self,
+        pat: &Pat,
+        subject: Document<'a>,
+        subject_ty: Option<GoType>,
+        binder_types: &[(String, flick_ir::TypeRef)],
+    ) {
         let mut t = Test::default();
         self.test(pat, subject, subject_ty, &mut t);
         if !t.lets.is_empty() {
             self.declare_lets(&t.lets);
             self.emit(docvec![self.a, "_ = ", conjunction(self.a, t.conds)]);
         }
+        let a = self.a;
         for (raw, _, path, go_ty) in t.binds {
-            self.bind_typed(raw, path.into(), go_ty);
+            let (bound_doc, bound_ty) = if self.specialized && go_ty.is_none() {
+                if let Some((_, bty)) = binder_types.iter().find(|(n, _)| n == raw)
+                    && let Some(gt @ GoType::Record(_)) = self.go_type_of(Some(bty))
+                {
+                    self.register_go_type(&gt);
+                    (gt.unbox_doc(a, path), Some(gt))
+                } else {
+                    (path, None)
+                }
+            } else {
+                (path, go_ty)
+            };
+            self.bind_typed(raw, bound_doc.into(), bound_ty);
         }
     }
 

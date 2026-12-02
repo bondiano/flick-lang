@@ -26,6 +26,7 @@ use crate::toolchain;
 
 mod cleanup;
 mod signed;
+mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
 pub use signed::{Signed, missed, path as inputs_path};
@@ -64,6 +65,9 @@ pub fn key(
         key.add("selected-root", path.to_string_lossy().as_bytes());
     }
     key.add("config", format!("{:?}", project.config));
+    if let Some(scope) = crate::package_cache::trust_scope() {
+        key.add("checked package trust", scope.as_bytes());
+    }
     key.add("compiler", toolchain::COMPILER);
     key.add("iface-version", IFACE_VERSION.to_le_bytes());
     key.add("implicit packages", builtins::implicit_hash());
@@ -73,14 +77,20 @@ pub fn key(
     );
     // a variable a plugin may read, by its SHA-256: the key's hash is weak
     for name in project.config.plugins.values().flat_map(|g| &g.env) {
-        let value = env::var(name).unwrap_or_default();
-        key.add(format!("env {name}"), hash([value.as_bytes()]));
+        let value = env::var(name).ok();
+        key.add(
+            format!("env {name}"),
+            hash(value.as_deref().map(str::as_bytes)),
+        );
     }
     for path in input_files_for(project, &selected, target_override, Some(backend_options)) {
-        key.add(
-            format!("input {}", path.display()),
-            fs::read(path).unwrap_or_default(),
-        );
+        match fs::read(&path) {
+            Ok(bytes) => key.add(format!("input {}", path.display()), bytes),
+            Err(error) => key.add(
+                format!("unavailable {}", path.display()),
+                error.kind().to_string(),
+            ),
+        }
     }
     key.into()
 }
@@ -256,16 +266,20 @@ fn library_files(
 fn entry_path(root: &Path, key: &str) -> PathBuf {
     root.join(cache::DIR)
         .join("cache")
-        .join(format!("{key}.cbor"))
+        .join(format!("{key}.entry"))
 }
+
+const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
 
 /// The artifacts cached under `key`.
 pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
     let path = entry_path(root, key);
-    if fs::metadata(&path).ok()?.len() > artifact::EXECUTABLE_CACHE_BYTES as u64 {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
+    let bytes = verified::read(
+        &path,
+        BUILD_ARTIFACTS,
+        key,
+        artifact::EXECUTABLE_CACHE_BYTES,
+    )?;
     let files: Vec<Artifact> = ciborium::from_reader(bytes.as_slice()).ok()?;
     artifact::validate(&files).ok()?;
     Some(files)
@@ -302,7 +316,10 @@ pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
     }
     let path = entry_path(root, key);
     let mut bytes = Vec::new();
-    if ciborium::into_writer(artifacts, &mut bytes).is_ok() && saved::write(&path, &bytes).is_ok() {
+    if ciborium::into_writer(artifacts, &mut bytes).is_ok()
+        && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
+        && verified::write(&path, BUILD_ARTIFACTS, key, bytes).is_ok()
+    {
         signed::save(root, key);
         if let Some(dir) = path.parent() {
             saved::keep_newest(dir, KEPT);

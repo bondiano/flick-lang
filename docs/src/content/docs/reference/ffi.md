@@ -176,8 +176,9 @@ Some functions take no data argument: `qsort`, a `dlsym` result, a JIT entry
 point. For them, `FuncRef (a -> b)` is a function without captures. Where a
 `FuncRef` is expected, the value is checked against `a -> b`, and it must be
 the name of a top-level function that takes no class dictionary at its type,
-or a lambda that uses no local and no class dictionary of the code around
-it. A captured local, a partial application, a local function, a class
+or a lambda, section or application hole that uses no local and no class
+dictionary of the code around it: `(+ 1)` and `(_1 * _1)` are closed,
+`(+ by)` captures `by`. A captured local, a partial application, a local function, a class
 method or a constrained function is `FLICK-F015` at its span. A value that
 is a `FuncRef` already passes on as it is, and `FuncRef.fun r` calls one:
 

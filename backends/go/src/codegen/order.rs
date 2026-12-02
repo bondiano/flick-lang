@@ -7,10 +7,10 @@ use std::mem;
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{ItemKind, Module};
 
-use super::adt::{AdtOps, AdtShape, AdtSlot};
-use super::record::{RecordShape, RecordSlot};
+use super::adt::{AdtOps, AdtShape};
+use super::record::RecordShape;
 use super::shape::{Shape, shape};
-use super::tuple::{TupleShape, TupleSlot};
+use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
 
 /// Accumulated type-level Go struct shapes and erased constructor types across modules.
@@ -61,7 +61,7 @@ pub(super) fn has_initializer(
     item: &ItemKind,
 ) -> bool {
     match item {
-        ItemKind::Value { .. } => matches!(shape(input, decls, "", item), Shape::Var),
+        ItemKind::Value { .. } => matches!(shape(input, decls, "", item), Shape::Var(_)),
         ItemKind::Instance { info, .. } => info.context.is_empty(),
         ItemKind::Destructure { .. } => true,
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => false,
@@ -118,6 +118,35 @@ pub(super) fn close_shapes(ts: &mut TypeShapes, records: &own::Records, fields: 
     }
 }
 
+fn close_go_type(
+    ts: &mut TypeShapes,
+    gt: &go_type::GoType,
+    parent: AdtOps,
+    parent_needs_eq_with: bool,
+) -> bool {
+    use go_type::GoType;
+    match gt {
+        GoType::Record(rec) => merge_entry(&mut ts.record_shapes, rec, derived_flags(parent)),
+        GoType::Adt(adt) => {
+            let prop = child_ops(parent, parent_needs_eq_with, adt.is_go_comparable());
+            merge_entry(&mut ts.adt_shapes, adt, prop)
+        }
+        GoType::Tuple(tup) => {
+            let prop = child_ops(parent, parent_needs_eq_with, tup.is_go_comparable());
+            merge_entry(&mut ts.tuple_shapes, tup, prop)
+        }
+        GoType::Opt(opt) => {
+            let mut changed = false;
+            opt.visit_go_types(&mut |inner| {
+                changed |= close_go_type(ts, inner, parent, parent_needs_eq_with);
+            });
+            changed
+        }
+        GoType::List(elem) => close_go_type(ts, elem, parent, parent_needs_eq_with),
+        GoType::Scalar(_) | GoType::Ordering => false,
+    }
+}
+
 fn close_records(ts: &mut TypeShapes) -> bool {
     let mut changed = false;
     let snapshot: Vec<(RecordShape, AdtOps)> = ts
@@ -127,16 +156,8 @@ fn close_records(ts: &mut TypeShapes) -> bool {
         .collect();
     for (rec, ops) in snapshot {
         for (_, slot) in &rec.fields {
-            match slot {
-                RecordSlot::Adt(adt) => {
-                    let prop = child_ops(ops, true, adt.is_go_comparable());
-                    changed |= merge_entry(&mut ts.adt_shapes, adt, prop);
-                }
-                RecordSlot::Tuple(tup) => {
-                    let prop = child_ops(ops, true, tup.is_go_comparable());
-                    changed |= merge_entry(&mut ts.tuple_shapes, tup, prop);
-                }
-                RecordSlot::Value | RecordSlot::Scalar(_) | RecordSlot::Ordering => {}
+            if let Some(gt) = slot.to_go_type() {
+                changed |= close_go_type(ts, &gt, ops, true);
             }
         }
     }
@@ -153,26 +174,7 @@ fn close_tuples(ts: &mut TypeShapes) -> bool {
     for (tup, ops) in snapshot {
         let eq_w = ops.has(AdtOps::EQ_WITH);
         for slot in &tup.fields {
-            match slot {
-                TupleSlot::Record(rec) => {
-                    changed |= merge_entry(&mut ts.record_shapes, rec, derived_flags(ops));
-                }
-                TupleSlot::Adt(adt) => {
-                    let prop = child_ops(ops, eq_w, adt.is_go_comparable());
-                    changed |= merge_entry(&mut ts.adt_shapes, adt, prop);
-                }
-                TupleSlot::Tuple(inner) => {
-                    let prop = child_ops(ops, eq_w, inner.is_go_comparable());
-                    changed |= merge_entry(&mut ts.tuple_shapes, inner, prop);
-                }
-                TupleSlot::Opt(opt) => {
-                    opt.visit_tuples(&mut |inner| {
-                        let prop = child_ops(ops, eq_w, inner.is_go_comparable());
-                        changed |= merge_entry(&mut ts.tuple_shapes, inner, prop);
-                    });
-                }
-                TupleSlot::Scalar(_) | TupleSlot::Ordering => {}
-            }
+            changed |= close_go_type(ts, &slot.to_go_type(), ops, eq_w);
         }
     }
     changed
@@ -185,25 +187,8 @@ fn close_adts(ts: &mut TypeShapes, records: &own::Records, fields: &own::CtorFie
     for (shape, ops) in snapshot {
         let eq_w = ops.has(AdtOps::EQ_WITH);
         for slot in &shape.slots {
-            match slot {
-                AdtSlot::Record(rec) => {
-                    changed |= merge_entry(&mut ts.record_shapes, rec, derived_flags(ops));
-                }
-                AdtSlot::Adt(inner) => {
-                    let prop = child_ops(ops, eq_w, inner.is_go_comparable());
-                    changed |= merge_entry(&mut ts.adt_shapes, inner, prop);
-                }
-                AdtSlot::Tuple(tup) => {
-                    let prop = child_ops(ops, eq_w, tup.is_go_comparable());
-                    changed |= merge_entry(&mut ts.tuple_shapes, tup, prop);
-                }
-                AdtSlot::Opt(opt) => {
-                    opt.visit_tuples(&mut |tup| {
-                        let prop = child_ops(ops, eq_w, tup.is_go_comparable());
-                        changed |= merge_entry(&mut ts.tuple_shapes, tup, prop);
-                    });
-                }
-                AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => {}
+            if let Some(gt) = slot.to_go_type() {
+                changed |= close_go_type(ts, &gt, ops, eq_w);
             }
         }
         if !shape.is_result {

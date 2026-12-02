@@ -6,6 +6,10 @@ package flickrt
 func HashMapWith(w Value) Value             { return mapOf(empty(w)) }
 func HashMapEmpty(fb *Fiber, d Value) Value { return HashMapWith(EqHashCanonical(fb, d)) }
 
+func HashMapEmptyDirect(eqFn func(*Fiber, Value, Value) bool, hashFn func(*Fiber, Value) int32) Value {
+	return HashMapWith(EqHashDirect(eqFn, hashFn))
+}
+
 func HashMapInsert(fb *Fiber, k, v, m Value) Value {
 	t := hmap(m)
 	return mapOf(t.set(fb, k, v, t.w.of(fb, k), false))

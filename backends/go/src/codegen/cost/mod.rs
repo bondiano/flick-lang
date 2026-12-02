@@ -251,6 +251,10 @@ impl InlineCost for GoInlineCost<'_> {
         self.budget
     }
 
+    fn may_save_boundary(&self, call: &Expr, scope: &CostScope<'_>) -> bool {
+        self.crosses_erased_at_site(call, scope)
+    }
+
     fn boundary_savings(&self, call: &Expr, inlined: &Expr, scope: &CostScope<'_>) -> u32 {
         self.compute_savings(call, inlined, scope)
     }

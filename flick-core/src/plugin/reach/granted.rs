@@ -4,13 +4,12 @@
 
 use std::fmt::Write as _;
 use std::net::Ipv6Addr;
-use std::path::Path;
 
 use flick_plugin::{ReachError, Request, Response};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{Asked, Reach, SNAPSHOTS, Used, inside};
+use super::{Asked, Grants, Reach, SNAPSHOTS, Used};
 use crate::diagnostics::codes;
 
 /// The hex of the hash of `parts`, each delimited.
@@ -30,6 +29,12 @@ fn answer<T: Serialize>(value: &T) -> String {
     hash([serde_json::to_vec(value).unwrap_or_default().as_slice()])
 }
 
+impl Grants {
+    fn allows_host(&self, host: &str) -> bool {
+        self.net.iter().any(|g| grants_host(g, host))
+    }
+}
+
 impl Reach {
     fn denied(&mut self, package: &str, what: &str, line: &str) -> ReachError {
         let message = format!(
@@ -41,9 +46,7 @@ impl Reach {
 
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ReachError> {
         let gate = self.gate()?;
-        let granted =
-            inside(path) && (gate.grants.fs_read.iter()).any(|g| Path::new(path).starts_with(g));
-        if !granted {
+        if !gate.grants.allows_file(path) {
             return Err(self.denied(
                 &gate.package,
                 &format!("to read `{path}`"),
@@ -63,7 +66,7 @@ impl Reach {
 
     pub fn env(&mut self, name: &str) -> Result<Option<String>, ReachError> {
         let gate = self.gate()?;
-        if !gate.grants.env.iter().any(|g| g == name) {
+        if !gate.grants.allows_env(name) {
             return Err(self.denied(
                 &gate.package,
                 &format!("for `{name}`"),
@@ -89,7 +92,7 @@ impl Reach {
             self.problems.push((codes::P038, message.clone()));
             return Err(ReachError::Denied(message));
         };
-        if !gate.grants.net.iter().any(|g| grants_host(g, &host)) {
+        if !gate.grants.allows_host(&host) {
             let name = net_endpoint(&host).map(|(name, _)| name).unwrap_or(host);
             return Err(self.denied(
                 &gate.package,
@@ -107,12 +110,15 @@ impl Reach {
         if let Err(ReachError::Offline(message)) = &answered {
             self.problems.push((codes::P039, message.clone()));
         }
-        if let Ok(response) = &answered {
-            self.used.push(Used {
-                asked: Asked::Fetch(key),
-                answer: answer(response),
-            });
-        }
+        // A plugin can handle a transient failure. The empty fingerprint
+        // cannot match the digest of a successfully replayed snapshot.
+        self.used.push(Used {
+            asked: Asked::Fetch {
+                key,
+                authority: host,
+            },
+            answer: answered.as_ref().map(answer).unwrap_or_default(),
+        });
         answered
     }
 
@@ -125,16 +131,19 @@ impl Reach {
         };
         used.iter().all(|u| {
             let now = match &u.asked {
-                Asked::File(path) => answer(
+                Asked::File(path) if gate.grants.allows_file(path) => answer(
                     &gate
                         .outside
                         .read(&gate.root.join(path))
                         .map_err(|e| e.to_string()),
                 ),
-                Asked::Env(name) => answer(&gate.outside.env(name)),
+                Asked::Env(name) if gate.grants.allows_env(name) => answer(&gate.outside.env(name)),
                 // the block's source answers these: `BlockSource::still`
                 Asked::LiteralOf(_) | Asked::Published(_) | Asked::PublishedNames => return false,
-                Asked::Fetch(key) => {
+                Asked::Fetch { key, authority } if gate.grants.allows_host(authority) => {
+                    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return false;
+                    }
                     let at = gate
                         .root
                         .join(SNAPSHOTS)
@@ -145,6 +154,7 @@ impl Reach {
                         None => return false,
                     }
                 }
+                Asked::File(_) | Asked::Env(_) | Asked::Fetch { .. } => return false,
             };
             now == u.answer
         })

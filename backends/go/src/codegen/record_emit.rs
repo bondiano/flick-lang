@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
 use super::adt::AdtOps;
+use super::list_typed::{list_cmp_expr, list_hash_expr, list_show_expr};
 use super::names;
 use super::record::{RecordShape, RecordSlot, equal_with_expr};
 use super::slot_ops::{record_slot_box_expr, record_slot_eq_expr, record_slot_unbox_expr};
@@ -144,10 +145,13 @@ fn write_eq_and_adapter(
         )?;
     }
 
+    let slow_fn = format!("asSlow_{ty}");
     writeln!(
         go,
         "\nfunc {as_fn}(v flickrt.Value) {ty} {{\n\
          \tif r, ok := v.({ty}); ok {{\n\t\treturn r\n\t}}\n\
+         \treturn {slow_fn}(v)\n}}\n\n\
+         func {slow_fn}(v flickrt.Value) {ty} {{\n\
          \tif v == nil {{\n\t\treturn {ty}{{}}\n\t}}\n\
          \trv := flickrt.AsRecord(v)\n\
          \treturn {ty}{{"
@@ -191,8 +195,10 @@ fn write_record_cmp(go: &mut String, rec: &RecordShape) -> fmt::Result {
         let cmp = match &rec.fields[i].1 {
             RecordSlot::Scalar(n) => format!("flickrt.Ord{}(a.f{i}, b.f{i})", n.name()),
             RecordSlot::Ordering => format!("flickrt.OrdOrdering(a.f{i}, b.f{i})"),
+            RecordSlot::Record(r) => format!("{}(a.f{i}, b.f{i})", r.cmp_fn()),
             RecordSlot::Adt(a) => format!("{}(a.f{i}, b.f{i})", a.cmp_fn()),
             RecordSlot::Tuple(t) => format!("{}(a.f{i}, b.f{i})", t.cmp_fn()),
+            RecordSlot::List(elem) => list_cmp_expr(&format!("a.f{i}"), &format!("b.f{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Ord has no Value slots"),
         };
         writeln!(go, "\tif c := {cmp}; c != 0 {{\n\t\treturn c\n\t}}")?;
@@ -208,8 +214,10 @@ fn write_record_hash(go: &mut String, rec: &RecordShape) -> fmt::Result {
         let h = match &rec.fields[i].1 {
             RecordSlot::Scalar(n) => format!("flickrt.Hash{}(v.f{i})", n.name()),
             RecordSlot::Ordering => format!("flickrt.HashOrdering(v.f{i})"),
+            RecordSlot::Record(r) => format!("{}(v.f{i})", r.hash_fn()),
             RecordSlot::Adt(a) => format!("{}(v.f{i})", a.hash_fn()),
             RecordSlot::Tuple(t) => format!("{}(v.f{i})", t.hash_fn()),
+            RecordSlot::List(elem) => list_hash_expr(&format!("v.f{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Hash has no Value slots"),
         };
         writeln!(go, "\th = flickrt.CombineHash(h, {h})")?;
@@ -231,8 +239,10 @@ fn write_record_show(go: &mut String, rec: &RecordShape) -> fmt::Result {
         let shown = match &rec.fields[i].1 {
             RecordSlot::Scalar(n) => format!("flickrt.Show{}(v.f{i})", n.name()),
             RecordSlot::Ordering => format!("flickrt.ShowOrdering(v.f{i})"),
+            RecordSlot::Record(r) => format!("{}(v.f{i})", r.show_fn()),
             RecordSlot::Adt(a) => format!("{}(v.f{i})", a.show_fn()),
             RecordSlot::Tuple(t) => format!("{}(v.f{i})", t.show_fn()),
+            RecordSlot::List(elem) => list_show_expr(&format!("v.f{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Show has no Value slots"),
         };
         parts.push(format!(

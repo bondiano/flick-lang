@@ -40,6 +40,7 @@ impl Checking<'_> {
 /// What checking one module produces.
 #[derive(Clone)]
 struct Output {
+    proof_reads: Option<Arc<ProofReads>>,
     diagnostics: Vec<Diagnostic>,
     #[cfg(feature = "ide")]
     typing: Arc<types::Typing>,

@@ -79,6 +79,7 @@ use crate::syntax::{HeadCatalog, HeadRule, parse, parse_with_catalog, parse_with
 
 mod binary;
 mod block;
+pub mod canonical;
 mod comments;
 mod conditional;
 mod contract;

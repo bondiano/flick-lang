@@ -124,3 +124,22 @@ fn playground_types_hovers_and_emits_a_numbered_section() {
     let js = built["js"].as_str().expect("JavaScript");
     assert!(js.contains("later(3)(10)"), "{js}");
 }
+
+/// The playground's format writes the canonical function forms the
+/// session's analysis verifies, then the layout, as `flick fmt` does.
+#[test]
+fn playground_format_writes_canonical_function_forms() {
+    let mut session = Session::new();
+    let source = "module Demo exposing (run)\n\nbump : List Int -> List Int\nlet bump xs = List.map (fun x ->   x + 1) xs\n\nrun : List Int -> List Int\nlet run xs = bump xs\n";
+    let reply: Value = serde_json::from_str(&session.format(source)).expect("json");
+    assert_eq!(
+        reply["text"],
+        source.replace("(fun x ->   x + 1)", "(+ 1)"),
+        "{reply}"
+    );
+    let laid_out: Value = serde_json::from_str(&super::format::format(source)).expect("json");
+    assert_eq!(
+        laid_out["text"],
+        source.replace("(fun x ->   x + 1)", "(fun x -> x + 1)")
+    );
+}

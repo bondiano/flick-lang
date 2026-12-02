@@ -4,71 +4,33 @@
 
 use std::{iter, mem};
 
-use flick_pretty::Document;
-
 use super::adt::AdtShape;
 use super::closures::{Call, at_once, callee, curried, quiet, returning};
 use super::derive_ops::TypedMethod;
-use super::expr::enum_literal;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, closure};
 use super::opt_builtin::OptBuiltin;
 use super::shape::Types;
-use super::{Gen, Shape, names, own};
-use flick_ir::{Constructor, Expr, ExprKind, IrType, Rep, Stage, operation_arity};
+use super::{Gen, Shape, names};
+use flick_ir::{Expr, ExprKind, IrType, Stage, operation_arity};
 
 impl<'a> Gen<'a> {
-    /// Builds a value of the constructor `c` from its fields, holding the
-    /// dictionaries `held` after them.
-    pub(super) fn construct(&mut self, c: &Constructor, held: Vec<Document<'a>>) -> Call<'a> {
-        let a = self.a;
-        let tag = a.alloc_str(&names::string(&self.tag(c)));
-        match &c.rep {
-            Rep::Literal(l) => {
-                let lit = a.alloc_str(&enum_literal(l));
-                Box::new(move |_, _: &[Code<'a>]| a.text(lit).into())
-            }
-            Rep::Tagged if c.arity == 0 && held.is_empty() => {
-                if let Some((ty, own::Held::Zero)) = self.own_type(c) {
-                    let value = a.alloc_str(&format!("flickrt.Value({ty}{{}})"));
-                    return Box::new(move |_, _: &[Code<'a>]| a.text(value).into());
+    pub(super) fn global_typed(&mut self, module: &str, name: &str) -> Typed<'a> {
+        self.reads(module);
+        match self.shape_of(module, name) {
+            Shape::Var(ty) => {
+                if let Some(ref gt) = ty {
+                    self.register_go_type(gt);
                 }
-                let value = self.once(&format!("flickrt.Nullary({tag})"));
-                Box::new(move |_, _: &[Code<'a>]| a.text(value).into())
+                Typed {
+                    code: self.code(&names::var(module, name)),
+                    ty,
+                }
             }
-            Rep::Tagged => {
-                let own = held
-                    .is_empty()
-                    .then(|| self.own_type(c))
-                    .flatten()
-                    .and_then(|(ty, held)| match held {
-                        own::Held::Zero => None,
-                        own::Held::Fields(slots) => {
-                            Some((a.alloc_str(&own::make(&ty)), Some(slots)))
-                        }
-                        own::Held::Record(_) => Some((a.alloc_str(&own::of(&ty)), None)),
-                    });
-                Box::new(move |_, args: &[Code<'a>]| match &own {
-                    // a Go type of its own, which is its tag; a curried value
-                    // unboxes scalar fields nil-safely so `tagOf` can probe it
-                    Some((make, Some(slots))) if slots.iter().any(Option::is_some) => {
-                        let args = args.iter().enumerate().map(|(i, arg)| match slots[i] {
-                            Some(native) => native.field_unbox(a, arg.doc),
-                            None => arg.doc,
-                        });
-                        call(a, *make, args).into()
-                    }
-                    Some((make, _)) => {
-                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
-                        call(a, *make, args).into()
-                    }
-                    None => {
-                        let args = args.iter().map(|arg| arg.doc).chain(held.iter().copied());
-                        call(a, "flickrt.NewData", iter::once(a.text(tag)).chain(args)).into()
-                    }
-                })
-            }
-            Rep::Unboxed | Rep::Typeof(_) => Box::new(|_, args: &[Code<'a>]| args[0]),
+            Shape::Func { .. } => Typed {
+                code: self.global_value(module, name, Vec::new()),
+                ty: None,
+            },
         }
     }
 
@@ -84,7 +46,13 @@ impl<'a> Gen<'a> {
         self.reads(module);
         let shape = self.shape_of(module, name);
         match shape {
-            Shape::Var => self.code(&names::var(module, name)),
+            Shape::Var(None) => self.code(&names::var(module, name)),
+            Shape::Var(Some(gt)) => {
+                self.register_go_type(&gt);
+                self.record_boundary_conv(super::list_conv::ListConvDirection::Box, &gt);
+                let v = self.code(&names::var(module, name));
+                Code::from(gt.box_if_needed(a, v.doc))
+            }
             Shape::Func {
                 dicts: n,
                 params,
@@ -110,14 +78,17 @@ impl<'a> Gen<'a> {
                         [a.text(a.alloc_str(&f))],
                     )
                     .into(),
-                    _ => curried(
-                        a,
-                        &callee(a, &f, n, types),
-                        dicts,
-                        params,
-                        effects,
-                        &mut || self.temp(),
-                    ),
+                    _ => {
+                        self.record_types_conv(&types, 0);
+                        curried(
+                            a,
+                            &callee(a, &f, n, types),
+                            dicts,
+                            params,
+                            effects,
+                            &mut || self.temp(),
+                        )
+                    }
                 }
             }
             // a constrained value passed on before its dictionaries
@@ -137,6 +108,7 @@ impl<'a> Gen<'a> {
                         iter::once(a.text("fb")).chain(given.into_iter().map(|d| d.doc)),
                     )
                 } else {
+                    self.record_types_conv(&types, 0);
                     curried(
                         a,
                         &callee(a, &f, n, types),
@@ -389,6 +361,15 @@ impl<'a> Gen<'a> {
             head = func;
         }
         let (head, args) = head.spine();
+        if let Some(typed_list) = self.try_typed_list_call(e, head, &args, first.as_ref()) {
+            return typed_list;
+        }
+        if self.specialized
+            && let Some(spec) =
+                self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())
+        {
+            return spec;
+        }
         let total_args = args.len() + usize::from(first.is_some());
         let first_arg = args.first().map(|(a, _)| *a);
         let first_ty = if args.is_empty() {
@@ -429,6 +410,9 @@ impl<'a> Gen<'a> {
             values.push((self.coerce(first_val, first_want.as_ref()), stage));
         }
         if values.len() < target.arity {
+            if let Some((_, ref types, _)) = typed {
+                self.record_types_conv(types, 0);
+            }
             return self.curried_app(target, values);
         }
         let rest = values.split_off(target.arity);

@@ -37,6 +37,10 @@ impl Gen<'_> {
     ) -> Option<GoType> {
         match &e.kind {
             ExprKind::Lit(lit) => lit_go_type(lit),
+            ExprKind::Global { module, name, .. } => match self.shape_of(module, name) {
+                super::Shape::Var(gt) => gt,
+                super::Shape::Func { .. } => None,
+            },
             ExprKind::Local(name) | ExprKind::Var(name) => {
                 if let Some((_, bound)) = extra.iter().rev().find(|(k, _)| *k == name) {
                     bound.clone()
@@ -47,10 +51,9 @@ impl Gen<'_> {
             ExprKind::Neg(num, _) | ExprKind::Binary(BinOp::Arith(_, num), _, _) => {
                 Some(GoType::Scalar(Native::of_num(*num)))
             }
-            ExprKind::Binary(BinOp::Concat, lhs, rhs) => {
-                let s = Some(GoType::Scalar(Native::String));
-                (self.predict_go_type(lhs, extra) == s && self.predict_go_type(rhs, extra) == s)
-                    .then_some(GoType::Scalar(Native::String))
+            ExprKind::Binary(BinOp::Concat, lhs, rhs) => self.predict_concat(lhs, rhs, extra),
+            ExprKind::Binary(BinOp::ListConcat, lhs, rhs) => {
+                self.predict_list_concat(e, lhs, rhs, extra)
             }
             ExprKind::Not(_)
             | ExprKind::Binary(
@@ -82,6 +85,9 @@ impl Gen<'_> {
                 .tuple_shape_of(e.ty.as_deref())
                 .filter(|s| s.fields.len() == items.len())
                 .map(GoType::Tuple),
+            ExprKind::List(_) | ExprKind::Generate { strict: true, .. } => self
+                .go_type_of(e.ty.as_deref())
+                .filter(|gt| matches!(gt, GoType::List(_))),
             ExprKind::Record(fields) => self
                 .record_shape_of(e.ty.as_deref())
                 .filter(|s| s.matches_literal(fields))
@@ -120,6 +126,55 @@ impl Gen<'_> {
         }
     }
 
+    fn predict_concat(
+        &self,
+        lhs: &Expr,
+        rhs: &Expr,
+        extra: &[(&str, Option<GoType>)],
+    ) -> Option<GoType> {
+        let (mut cur_l, mut cur_r) = (lhs, rhs);
+        let s = Some(GoType::Scalar(Native::String));
+        loop {
+            if self.predict_go_type(cur_r, extra) != s {
+                return None;
+            }
+            match &cur_l.kind {
+                ExprKind::Binary(BinOp::Concat, l2, r2) => {
+                    cur_l = l2;
+                    cur_r = r2;
+                }
+                _ => {
+                    return (self.predict_go_type(cur_l, extra) == s)
+                        .then_some(GoType::Scalar(Native::String));
+                }
+            }
+        }
+    }
+
+    fn predict_list_concat(
+        &self,
+        e: &Expr,
+        lhs: &Expr,
+        rhs: &Expr,
+        extra: &[(&str, Option<GoType>)],
+    ) -> Option<GoType> {
+        self.go_type_of(e.ty.as_deref())
+            .filter(|gt| matches!(gt, GoType::List(_)))
+            .or_else(|| {
+                let (mut cur_l, mut cur_r) = (lhs, rhs);
+                while let ExprKind::Binary(BinOp::ListConcat, l2, r2) = &cur_l.kind {
+                    if let Some(gt @ GoType::List(_)) = self.predict_go_type(cur_r, extra) {
+                        return Some(gt);
+                    }
+                    cur_l = l2;
+                    cur_r = r2;
+                }
+                self.predict_go_type(cur_l, extra)
+                    .or_else(|| self.predict_go_type(cur_r, extra))
+                    .filter(|gt| matches!(gt, GoType::List(_)))
+            })
+    }
+
     fn predict_if(
         &self,
         e: &Expr,
@@ -139,6 +194,7 @@ impl Gen<'_> {
                     | GoType::Record(_)
                     | GoType::Adt(_)
                     | GoType::Tuple(_)
+                    | GoType::List(_)
             )
             && (a.as_ref() == Some(&gt) || b.as_ref() == Some(&gt))
         {
@@ -223,11 +279,15 @@ impl Gen<'_> {
                 }
             }
             Pat::List(items, rest) => {
+                let (elem_ty, rest_ty) = match subj {
+                    Some(GoType::List(elem)) => (Some(elem.as_ref()), subj),
+                    _ => (None, None),
+                };
                 for item in items {
-                    self.collect_pat_go_types(item, None, out);
+                    self.collect_pat_go_types(item, elem_ty, out);
                 }
                 if let Some(rest) = rest {
-                    self.collect_pat_go_types(rest, None, out);
+                    self.collect_pat_go_types(rest, rest_ty, out);
                 }
             }
             Pat::Record(fields) => {
@@ -330,7 +390,18 @@ impl Gen<'_> {
                     let found = bound
                         .iter()
                         .rev()
-                        .find_map(|(k, v)| (*k == b).then(|| v.clone()));
+                        .find_map(|(k, v)| (*k == b).then(|| v.clone()))
+                        .or_else(|| {
+                            let (_, bty) = arm
+                                .binder_types
+                                .iter()
+                                .filter(|_| self.specialized)
+                                .find(|(n, _)| n == b)?;
+                            match self.go_type_of(Some(bty)) {
+                                Some(gt @ GoType::Record(_)) => Some(gt),
+                                _ => None,
+                            }
+                        });
                     scoped.push((b, found));
                 }
                 self.predict_go_type(&arm.body, &scoped)
@@ -351,6 +422,7 @@ impl Gen<'_> {
                     | GoType::Record(_)
                     | GoType::Adt(_)
                     | GoType::Tuple(_)
+                    | GoType::List(_)
             )
             && arm_types.iter().any(|t| t.as_ref() == Some(&gt))
         {

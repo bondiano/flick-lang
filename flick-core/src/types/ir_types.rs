@@ -394,6 +394,9 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
 }
 
 #[cfg(test)]
+mod erasure_tests;
+
+#[cfg(test)]
 mod tests {
     use flick_ir::IrType;
 

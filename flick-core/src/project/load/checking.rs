@@ -51,6 +51,11 @@ use crate::types;
 include!("checking_file.rs");
 
 mod graph;
+mod proof_reads;
+mod reads;
+use proof_reads::ProofReads;
+mod trace;
+use trace::{Observation, Recorder, Trace, View};
 
 pub(super) use graph::levels;
 use graph::parallel;
@@ -62,7 +67,7 @@ use graph::parallel;
 pub struct ModuleCache {
     #[cfg(not(target_arch = "wasm32"))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
-    entries: HashMap<PathBuf, (Key, Output)>,
+    entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
     /// What plugins gave in earlier runs: decoded call results, hole scans, and built expansions.
     #[cfg(feature = "native-project")]
     pub(super) plugins: super::plugins::PluginCache,
@@ -167,7 +172,7 @@ impl ModuleCache {
         edit: impl FnOnce(&mut ir::Module),
     ) {
         let kept = (cache.and_then(|cache| cache.entries.get_mut(path)))
-            .map(|(_, output)| &mut output.ir)
+            .map(|(_, output, _)| &mut output.ir)
             .filter(|kept| kept.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, ir)));
         let Some(kept) = kept else {
             return edit(Arc::make_mut(ir));
@@ -342,11 +347,11 @@ impl Loader<'_> {
         {
             cache.reasons.push((self.modules[i].name.clone(), reason));
         }
-        if let (Some(cache), Some(key)) = (&mut self.cache, key) {
+        if let (Some(cache), Some((key, reads))) = (&mut self.cache, key) {
             known.comparable[i] = Some(comparable_copy(&output.exported));
             cache
                 .entries
-                .insert(self.modules[i].path.clone(), (key, output.clone()));
+                .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
         }
         self.diagnostics.extend(output.diagnostics);
         if i < self.verified_contracts.len() {
@@ -393,7 +398,8 @@ struct Known {
 
 /// A module's output, the key to keep it by in memory, the digest its
 /// importers' keys in a store take, and why it was checked or reused.
-type Outcome = (Output, Option<Key>, Option<String>, Reason);
+type MemoryReads = Trace<Observation<Arc<Interface>>>;
+type Outcome = (Output, Option<(Key, MemoryReads)>, Option<String>, Reason);
 
 /// What checking a module reads of the loader; shared by parallel checks.
 #[allow(clippy::struct_excessive_bools, reason = "one per way a run checks")]

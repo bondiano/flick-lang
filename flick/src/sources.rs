@@ -1,6 +1,7 @@
 //! Loading source files into a `SourceMap`, with read and UTF-8 failures as
 //! diagnostics.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use flick_core::project::Foreign;
 use flick_core::project::config::BackendEnvironment;
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::target::Wanted;
-use flick_core::project::{BackendTags, Host, Project, is_companion};
+use flick_core::project::{self, BackendTags, Host, Project, is_companion};
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::{Compilation, ResolvedEnvironment};
 use flick_core::source::{FileId, SourceMap};
@@ -29,6 +30,8 @@ use crate::plugins;
 pub struct FsHost {
     pub cwd: PathBuf,
     load_backends: bool,
+    /// Texts that stand for files on disk, by normalized path.
+    edits: HashMap<PathBuf, String>,
 }
 
 impl FsHost {
@@ -36,7 +39,15 @@ impl FsHost {
         FsHost {
             cwd: env::current_dir().unwrap_or_default(),
             load_backends: true,
+            edits: HashMap::new(),
         }
+    }
+
+    /// This host, reading `edits` (by normalized path) instead of those files.
+    #[must_use]
+    pub fn with_edits(mut self, edits: HashMap<PathBuf, String>) -> Self {
+        self.edits = edits;
+        self
     }
 
     /// A host for frontend-only commands (`inspect --emit iface`, `build --inputs`)
@@ -50,6 +61,7 @@ impl FsHost {
         FsHost {
             cwd,
             load_backends: true,
+            edits: HashMap::new(),
         }
     }
 
@@ -58,6 +70,7 @@ impl FsHost {
         FsHost {
             cwd,
             load_backends: false,
+            edits: HashMap::new(),
         }
     }
 
@@ -75,7 +88,10 @@ impl FsHost {
 
 impl Host for FsHost {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        fs::read(path)
+        match self.edits.get(&project::normalize(&self.cwd.join(path))) {
+            Some(text) => Ok(text.clone().into_bytes()),
+            None => fs::read(path),
+        }
     }
 
     fn display(&self, path: &Path) -> String {

@@ -1,0 +1,26 @@
+// A section is rejected where the `fun` it stands for is: an effect or a
+// typed error of its body that the arrow does not allow, a `?` that does not
+// fit what the section returns, and a handler of the body asked to catch an
+// error the caller raises.
+module App.SectionEffects exposing (..)
+
+type error Missing = Missing String
+
+service Store =
+  load : String ->{; Missing} Int
+
+pure_arrow : String -> Int
+let pure_arrow = (Store.load _1 + 1)
+//                ^^^^^^^^^^^^^ FLICK-E001 this function must be pure
+
+no_error : String ->{Store} Int
+let no_error = (Store.load _1 + 1)
+//              ^^^^^^^^^^^^^ FLICK-E002 does not allow error `Missing`
+
+bad_question : Option Int -> Int
+let bad_question = (_? + 1)
+//                  ^^ FLICK-T003 returns `None` from the function around it
+
+argument : String ->{Store} Int
+let argument key = (_ catch | Missing _ -> 0) (Store.load key)
+//                                             ^^^^^^^^^^^^^^ FLICK-E002 does not allow error `Missing`
