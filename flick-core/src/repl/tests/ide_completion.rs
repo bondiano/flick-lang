@@ -180,6 +180,36 @@ fn completes_module_paths_records_constructors_services_and_locals() {
 }
 
 #[test]
+fn completes_alloc_and_time_flags_and_expression_arguments() {
+    let mut session = Session::new();
+    session.enter("let test_val = 10 - 10").expect("decl");
+
+    let alloc_flags = session.complete_pending(":alloc --", 9, false);
+    assert!(
+        alloc_flags.iter().any(|c| c.label == "--check-leaks"),
+        "expected --check-leaks flag: {alloc_flags:?}"
+    );
+
+    let alloc_expr = session.complete_pending(":alloc --check-leaks test_", 26, false);
+    assert!(
+        alloc_expr.iter().any(|c| c.label == "test_val"),
+        "expected test_val after :alloc --check-leaks: {alloc_expr:?}"
+    );
+
+    let time_flags = session.complete_pending(":time --", 8, false);
+    assert!(
+        time_flags.iter().any(|c| c.label == "--runs"),
+        "expected --runs flag: {time_flags:?}"
+    );
+
+    let time_expr = session.complete_pending(":time --runs 5 test_", 20, false);
+    assert!(
+        time_expr.iter().any(|c| c.label == "test_val"),
+        "expected test_val after :time --runs 5: {time_expr:?}"
+    );
+}
+
+#[test]
 fn completes_repl_commands_and_typed_arguments() {
     let mut session = Session::with_target("vm");
     accept(&mut session, "let counter = 1");

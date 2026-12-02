@@ -486,3 +486,168 @@ test("tokenizeOperands classifies registers, function refs, jumps, tags, strings
   assert.ok(branchTokens.some((t) => t.tok_kind === "str" && t.text === '"ok"'));
   assert.equal(branchTokens.filter((t) => t.tok_kind === "jump").length, 2);
 });
+
+test("measure.ts formats :alloc and :time summaries and shifts type links cleanly", async () => {
+  const {
+    formatAllocSummary,
+    formatMeasuredOutput,
+    formatSeconds,
+    formatTimeSummary,
+    medianAndIqr,
+    shiftTypeLinksForValue,
+  } = await import("../src/repl/measure.ts");
+
+  assert.equal(formatSeconds(5e-7), "500 ns");
+  assert.equal(formatSeconds(2.5e-4), "250.0 µs");
+  assert.equal(formatSeconds(0.0123), "12.30 ms");
+  assert.equal(formatSeconds(1.25), "1.250 s");
+
+  const [med, iqr] = medianAndIqr([0.04, 0.01, 0.02, 0.03, 0.05]);
+  assert.ok(Math.abs(med - 0.03) < 1e-9);
+  assert.ok(Math.abs(iqr - 0.02) < 1e-9);
+
+  assert.equal(formatTimeSummary("vm", [0.002]), "wall: 2.00 ms (backend: vm)");
+  assert.equal(
+    formatTimeSummary("js", [0.001, 0.002, 0.003]),
+    "runs: 3 | median: 2.00 ms | IQR: 1.00 ms (backend: js)",
+  );
+
+  const stats = {
+    allocations: 3,
+    frees: 3,
+    reuses: 1,
+    reuse_fallbacks: 0,
+    dups: 2,
+    drops: 2,
+    peak_live_objects: 2,
+    leaked_objects: 0,
+  };
+  assert.equal(
+    formatAllocSummary(stats, false),
+    "allocations: 3 | frees: 3 | reuse (FBIP): 1 | RC inc: 2 | RC dec: 2 | peak live: 2",
+  );
+  assert.equal(
+    formatAllocSummary(stats, true),
+    "allocations: 3 | frees: 3 | reuse (FBIP): 1 | RC inc: 2 | RC dec: 2 | peak live: 2 | leaks: 0 (ok)",
+  );
+  assert.equal(
+    formatMeasuredOutput("0 : Int", "allocations: 0"),
+    "0 : Int\nallocations: 0",
+  );
+
+  const shifted = shiftTypeLinksForValue("0 : Int", "Int", [
+    { from: 0, to: 3, target: "Int", kind: "type" },
+  ]);
+  assert.deepEqual(shifted, [{ from: 4, to: 7, target: "Int", kind: "type" }]);
+});
+
+test("ReplSessionHost measureAlloc requires VM backend and measureTime works across VM and JS", async () => {
+  const vmActions: Array<string> = [];
+  const makeVm = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
+    const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {},
+      postMessage(req: VmWorkerRequest) {
+        vmActions.push(req.action);
+        const reply = (result: unknown): void => {
+          queueMicrotask(() => {
+            port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>);
+          });
+        };
+        if (req.action === "init") return reply({ ready: true });
+        if (req.action === "switch_backend") return reply({ backend: req.backend });
+        if (req.action === "measure_alloc") {
+          return reply({
+            ok: true,
+            formatted: "0 : Int\nallocations: 0 | frees: 0 | reuse (FBIP): 0 | RC inc: 0 | RC dec: 0 | peak live: 0",
+            typeLinks: [],
+            stdout: "",
+            stderr: "",
+          });
+        }
+        if (req.action === "measure_time") {
+          return reply({
+            ok: true,
+            formatted: "0 : Int\nwall: 10.0 µs (backend: vm)",
+            typeLinks: [],
+            stdout: "",
+            stderr: "",
+          });
+        }
+        if (req.action === "compile_measure") {
+          return reply({
+            ok: true,
+            phrase: {
+              module: "Repl.P1",
+              is_task: false,
+              display_type: "Int",
+              err_type: null,
+              type_descriptor: { display: "Int" },
+              type_links: [],
+            },
+            vm: { module: "Repl.P1", entry: { module: "Repl.P1", name: "it" }, root: null, memory_ir_cbor_b64: null },
+            js: { module: "Repl.P1", path: "Repl/P1.js", code: "", imports: [], entry_symbol: "it", builtins: {} },
+          });
+        }
+        if (req.action === "format_value") return reply("0 : Int");
+        return reply({});
+      },
+    };
+    return port;
+  };
+
+  let jsRuns = 0;
+  const makeJs = (): WorkerPort<JsWorkerRequest, JsWorkerEvent> => {
+    const port: WorkerPort<JsWorkerRequest, JsWorkerEvent> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {},
+      postMessage(req: JsWorkerRequest) {
+        const reply = (result: unknown): void => {
+          queueMicrotask(() => {
+            port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<JsWorkerEvent>);
+          });
+        };
+        if (req.action === "init") return reply({ ready: true });
+        if (req.action === "eval_chunk") {
+          jsRuns++;
+          return reply({
+            kind: "value",
+            wireValue: { kind: "number", text: "0" },
+            formatted: "",
+            displayType: "Int",
+            typeLinks: [],
+            stdout: "",
+            stderr: "",
+          });
+        }
+        return reply({});
+      },
+    };
+    return port;
+  };
+
+  const host = new ReplSessionHost({ createVmWorker: makeVm, createJsWorker: makeJs });
+  const allocVm = await host.measureAlloc("test", false);
+  assert.equal(allocVm.ok, true);
+  assert.ok(allocVm.formatted.includes("allocations: 0"));
+
+  const timeVm = await host.measureTime("test", 1);
+  assert.equal(timeVm.ok, true);
+  assert.ok(timeVm.formatted.includes("backend: vm"));
+
+  await host.switchBackend("js");
+  const allocJs = await host.measureAlloc("test", false);
+  assert.equal(allocJs.ok, false);
+  assert.equal(allocJs.outcome.kind, "fault");
+  assert.ok(allocJs.outcome.message.includes(":backend vm"));
+
+  const timeJs = await host.measureTime("test", 3);
+  assert.equal(timeJs.ok, true);
+  assert.equal(jsRuns, 3);
+  assert.ok(timeJs.formatted.includes("runs: 3"));
+  assert.ok(timeJs.formatted.includes("backend: js"));
+
+  host.dispose();
+});

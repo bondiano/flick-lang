@@ -8,7 +8,15 @@ import type { ReplEditor } from "./editor.ts";
 import { highlight, loadHighlighting } from "../playground/highlight.ts";
 import { ensureMarkdownRenderer, renderMarkdownUi } from "../playground/markdown-lazy.ts";
 import { buildValueDisplay, toDiagnosticViews, type DiagnosticView } from "./excerpt.ts";
-import type { BytecodeResult, DocLink, DocSectionPayload, ReplBackend, ReplEvalOutcome } from "./protocol.ts";
+import type {
+  BytecodeResult,
+  DocLink,
+  DocSectionPayload,
+  InspectCommand,
+  MeasureResult,
+  ReplBackend,
+  ReplEvalOutcome,
+} from "./protocol.ts";
 import { ReplSessionHost } from "./session-host.ts";
 import {
   SHARE_PARAM,
@@ -441,10 +449,18 @@ const highlightSafe = (source: string): ReadonlyArray<ReplSyntaxToken> => {
   }
 };
 
+const REPL_FLAG_RE: Readonly<Record<string, RegExp>> = {
+  ":bc": /^(\s+)(--(?:all|release))\b([\s\S]*)$/,
+  ":ir": /^(\s+)(--(?:all|opt))\b([\s\S]*)$/,
+  ":alloc": /^(\s+)(--check-leaks)\b([\s\S]*)$/,
+  ":time": /^(\s+)(--runs)\b([\s\S]*)$/,
+  ":search": /^(\s+)(--all)\b([\s\S]*)$/,
+};
+
 /** Highlights a submitted REPL phrase, styling leading `:cmd` and `--flag` tokens too. */
 export const highlightFlick = (source: string): ReadonlyArray<ReplSyntaxToken> => {
   if (source.length === 0) return [];
-  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_-]*)([\s\S]*)$/.exec(source);
+  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_!-]*)([\s\S]*)$/.exec(source);
   if (cmdMatch === null) return highlightSafe(source);
   const [, lead = "", cmd = "", tail = ""] = cmdMatch;
   const out: Array<ReplSyntaxToken> = [];
@@ -452,10 +468,10 @@ export const highlightFlick = (source: string): ReadonlyArray<ReplSyntaxToken> =
   out.push({ text: cmd, class_name: "fr-token-cmd" });
   if (tail.length === 0) return out;
 
-  // Highlight `--flag` options on `:bc` and subcommands on `:image` / `:backend`.
+  // Highlight `--flag` options on colon commands and subcommands on `:image` / `:backend`.
   let rest = tail;
-  if (cmd === ":bc") {
-    const flagRe = /^(\s+)(--(?:all|release))\b([\s\S]*)$/;
+  const flagRe = REPL_FLAG_RE[cmd];
+  if (flagRe !== undefined) {
     let m = flagRe.exec(rest);
     while (m !== null) {
       out.push({ text: m[1] ?? "", class_name: "" });
@@ -679,7 +695,7 @@ export const evalPhrase = async (input: string): Promise<CellOutputRecord> => {
 };
 
 export const inspectQuery = async (command: string, arg: string): Promise<CellOutputRecord> => {
-  const cmd = command as "type" | "kind" | "info" | "browse" | "doc";
+  const cmd = command as InspectCommand;
   if (cmd === "doc") {
     await ensureMarkdownRenderer().catch(() => undefined);
   }
@@ -693,10 +709,74 @@ export const inspectQuery = async (command: string, arg: string): Promise<CellOu
       doc_sections: sections,
     });
   }
+  if (res.diagnostics !== undefined && res.diagnostics.length > 0) {
+    return emptyOutput({
+      tag: "diagnostics",
+      diagnostics: toDiagnosticViews(arg, res.diagnostics),
+    });
+  }
   return emptyOutput({
-    tag: "diagnostics",
-    diagnostics: toDiagnosticViews(arg, res.diagnostics ?? []),
+    tag: "fault",
+    message: res.message ?? "Inspection failed.",
   });
+};
+
+export const irQuery = async (
+  expr: string,
+  opt: boolean,
+  all: boolean,
+): Promise<CellOutputRecord> => {
+  const res = await getHost().viewIr(expr, opt, all);
+  if (res.ok) {
+    return emptyOutput({
+      tag: "inspect",
+      formatted: res.text ?? "",
+      type_links: mapDocLinks(res.links ?? []),
+    });
+  }
+  if (res.diagnostics !== undefined && res.diagnostics.length > 0) {
+    return emptyOutput({
+      tag: "diagnostics",
+      diagnostics: toDiagnosticViews(expr, res.diagnostics),
+    });
+  }
+  return emptyOutput({
+    tag: "fault",
+    message: res.message ?? "IR emission failed.",
+  });
+};
+
+const mapMeasureResult = (expr: string, res: MeasureResult): CellOutputRecord => {
+  if (res.ok) {
+    return emptyOutput({
+      tag: "inspect",
+      formatted: res.formatted,
+      type_links: mapDocLinks(res.typeLinks),
+      stdout: res.stdout,
+      stderr: res.stderr,
+    });
+  }
+  return mapOutcome(expr, res.outcome);
+};
+
+export const measureAlloc = async (
+  expr: string,
+  checkLeaks: boolean,
+): Promise<CellOutputRecord> => {
+  bufferedStdout = "";
+  bufferedStderr = "";
+  const res = await getHost().measureAlloc(expr, checkLeaks, 80);
+  return mapMeasureResult(expr, res);
+};
+
+export const measureTime = async (
+  expr: string,
+  runs: number,
+): Promise<CellOutputRecord> => {
+  bufferedStdout = "";
+  bufferedStderr = "";
+  const res = await getHost().measureTime(expr, runs, 80);
+  return mapMeasureResult(expr, res);
 };
 
 export const bytecodeQuery = async (
