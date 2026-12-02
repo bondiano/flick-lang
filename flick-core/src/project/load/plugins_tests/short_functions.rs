@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use super::{check, host, library};
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{Cost, Diagnostic, Safety, Severity, codes};
 use crate::source::SourceMap;
 use crate::types::{ShortFunctions, Thresholds};
 
@@ -106,6 +106,14 @@ fn each_family_is_fixed_to_its_shortest_form() {
         (
             "f : List Int -> List Int\nlet f xs = List.map (fun x -> x * 2) xs\n",
             "f : List Int -> List Int\nlet f xs = List.map (* 2) xs\n",
+        ),
+        (
+            "f : List Bool -> List Bool\nlet f xs = List.map (fun b -> not b) xs\n",
+            "f : List Bool -> List Bool\nlet f xs = List.map not xs\n",
+        ),
+        (
+            "f : Bool -> Bool\nlet f = (not _)\n",
+            "f : Bool -> Bool\nlet f = not\n",
         ),
     ] {
         let out = fixed(written);
@@ -245,6 +253,44 @@ fn a_long_or_wide_function_keeps_its_names() {
         "f : Int -> List Int -> List Int\nlet f = fun n xs -> List.take n xs\n",
         "f : Int -> String -> Int\nlet f = fun acc s -> acc + String.length s\n",
         "f : Int -> Int\nlet f = fun x ->\n  x\n    * 2\n    - 1\n",
+    ] {
+        let reports = run(kept, ShortFunctions::Require);
+        assert!(
+            reports.iter().all(|d| d.code != codes::T097),
+            "{kept}: {reports:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fix_carries_its_rule_safety_costs_and_the_text_it_was_checked_against() {
+    let body = "f : Float -> Float\nlet f = fun x -> 10.0 / x\n";
+    let source = format!("{HEAD}{body}");
+    let reports = run(body, ShortFunctions::Require);
+    let [fix] = &reports[0].fixes[..] else {
+        panic!("{reports:?}")
+    };
+    let rewrite = fix.rewrite.as_ref().expect("a rewrite");
+    assert_eq!(rewrite.rule, "canonical.operator-section");
+    assert_eq!(rewrite.safety, Safety::DesugaringEquivalent);
+    assert!(fix.safe);
+    assert_eq!(rewrite.before, "fun x -> 10.0 / x");
+    assert_eq!(rewrite.costs[1], Cost { tokens: 4, rank: 4 });
+    assert!(rewrite.costs[1] < rewrite.costs[0], "{rewrite:?}");
+    assert!(fix.current(&source));
+    // the same source checks to the same rewrite again
+    assert_eq!(run(body, ShortFunctions::Require), reports);
+    // a source changed where the edit goes no longer takes it
+    assert!(!fix.current(&source.replace("10.0 / x", "10.0 / (x)")));
+}
+
+#[test]
+fn neither_direction_of_a_one_operand_operator_is_rewritten_to_the_other() {
+    // `(10.0 /)` and `(/) 10.0` are four tokens each: the lambda becomes the
+    // section, and neither written form is turned into the other
+    for kept in [
+        "f : Float -> Float\nlet f = (10.0 /)\n",
+        "f : Float -> Float\nlet f = (/) 10.0\n",
     ] {
         let reports = run(kept, ShortFunctions::Require);
         assert!(

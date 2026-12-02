@@ -4,6 +4,7 @@
 //! interfaces and sources of dependencies), and the manifest of what each
 //! build wrote, which `flick clean` follows.
 
+use crate::package_cache;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -11,13 +12,14 @@ use std::{env, fs, io};
 use flick_core::iface::IFACE_VERSION;
 use flick_core::plugin::reach::{SNAPSHOTS, hash};
 use flick_core::project::cache::{self, Key, Manifest};
+use flick_core::project::lock::{LOCK_FILE, Lock};
 use flick_core::project::{self, Project, config};
-use flick_core::source::SourceMap;
+use flick_core::source::{FileId, SourceMap};
 
 use crate::artifact::{self, Artifact};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
-use crate::backends::options::ResolvedOptions;
+use crate::backends::options::{ResolvedOptions, resolve_target};
 use crate::builtins;
 use crate::commands::inputs::{declared_name, sibling_root};
 use crate::publish;
@@ -25,7 +27,10 @@ use crate::saved;
 use crate::toolchain;
 
 mod cleanup;
+#[cfg(feature = "wasm-backends")]
+pub(crate) mod go_templates;
 mod signed;
+mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
 pub use signed::{Signed, missed, path as inputs_path};
@@ -55,6 +60,25 @@ pub fn key(
     target_override: Option<&str>,
     backend_options: &ResolvedOptions,
 ) -> Signed {
+    key_from(
+        project,
+        roots,
+        settings,
+        target_override,
+        backend_options,
+        |path| fs::read(path),
+    )
+}
+
+/// Compute the build key from the same file view as the compiler.
+pub fn key_from(
+    project: &Project,
+    roots: &[PathBuf],
+    settings: &str,
+    target_override: Option<&str>,
+    backend_options: &ResolvedOptions,
+    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+) -> Signed {
     let mut key = Key::default();
     key.add("settings", settings);
     let mut selected: Vec<PathBuf> = roots.iter().map(|p| project::normalize(p)).collect();
@@ -64,6 +88,9 @@ pub fn key(
         key.add("selected-root", path.to_string_lossy().as_bytes());
     }
     key.add("config", format!("{:?}", project.config));
+    if let Some(scope) = package_cache::trust_scope() {
+        key.add("checked package trust", scope.as_bytes());
+    }
     key.add("compiler", toolchain::COMPILER);
     key.add("iface-version", IFACE_VERSION.to_le_bytes());
     key.add("implicit packages", builtins::implicit_hash());
@@ -73,16 +100,42 @@ pub fn key(
     );
     // a variable a plugin may read, by its SHA-256: the key's hash is weak
     for name in project.config.plugins.values().flat_map(|g| &g.env) {
-        let value = env::var(name).unwrap_or_default();
-        key.add(format!("env {name}"), hash([value.as_bytes()]));
-    }
-    for path in input_files_for(project, &selected, target_override, Some(backend_options)) {
+        let value = env::var(name).ok();
         key.add(
-            format!("input {}", path.display()),
-            fs::read(path).unwrap_or_default(),
+            format!("env {name}"),
+            hash(value.as_deref().map(str::as_bytes)),
         );
     }
+    let inputs = input_files_for(project, &selected, target_override, Some(backend_options));
+    let lock = project::normalize(&project.root.join(LOCK_FILE));
+    for path in inputs.files {
+        match read(&path) {
+            Ok(bytes) => {
+                if path == lock
+                    && !inputs.raw_lock
+                    && let Some(projection) = selected_lock(&bytes, project, target_override)
+                {
+                    key.add("selected package lock", projection);
+                } else {
+                    key.add(format!("input {}", path.display()), bytes);
+                }
+            }
+            Err(error) => key.add(
+                format!("unavailable {}", path.display()),
+                error.kind().to_string(),
+            ),
+        }
+    }
     key.into()
+}
+
+/// Keep package, plugin and template entries in their original lookup order.
+/// Any backend or plugin observing the lockfile itself still keys its exact bytes.
+fn selected_lock(bytes: &[u8], project: &Project, target_override: Option<&str>) -> Option<String> {
+    let (choice, _) = resolve_target(target_override, Some(project)).ok()?;
+    let mut lock = Lock::parse(str::from_utf8(bytes).ok()?, FileId::default()).ok()?;
+    lock.backends.retain(|entry| entry.id == choice.id());
+    Some(format!("{lock:?}"))
 }
 
 /// Whether each input the compiler read still has the bytes it compiled.
@@ -108,7 +161,7 @@ pub fn read_unchanged(
 /// Files that affect a build, including absent manifests whose creation matters.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn input_files(project: &Project, roots: &[PathBuf]) -> Vec<PathBuf> {
-    input_files_for(project, roots, None, None)
+    input_files_for(project, roots, None, None).files
 }
 
 /// Like [`input_files`], honoring an explicit `--target` override when present.
@@ -117,7 +170,12 @@ pub fn input_files_for_target(
     roots: &[PathBuf],
     target_override: Option<&str>,
 ) -> Vec<PathBuf> {
-    input_files_for(project, roots, target_override, None)
+    input_files_for(project, roots, target_override, None).files
+}
+
+struct InputFiles {
+    files: Vec<PathBuf>,
+    raw_lock: bool,
 }
 
 fn input_files_for(
@@ -125,7 +183,7 @@ fn input_files_for(
     roots: &[PathBuf],
     target_override: Option<&str>,
     backend_options: Option<&ResolvedOptions>,
-) -> Vec<PathBuf> {
+) -> InputFiles {
     #[cfg(feature = "wasm-backends")]
     let foreign_suffixes = backends::foreign_suffixes_for(project, target_override);
     #[cfg(not(feature = "wasm-backends"))]
@@ -167,7 +225,7 @@ fn input_files_for(
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e == "fl" || loaded.iter().any(|l| l == e))
     });
-    files.extend([project::CONFIG_FILE, project::lock::LOCK_FILE].map(|f| project.root.join(f)));
+    files.push(project.root.join(project::CONFIG_FILE));
     if let Some(backend) = &project.config.build.backend {
         files.push(project.root.join(&backend.component));
     }
@@ -201,9 +259,12 @@ fn input_files_for(
     for path in &mut files {
         *path = project::normalize(path);
     }
+    let lock = project::normalize(&project.root.join(LOCK_FILE));
+    let raw_lock = files.contains(&lock);
+    files.push(lock);
     files.sort();
     files.dedup();
-    files
+    InputFiles { files, raw_lock }
 }
 
 /// The configuration and modules of the libraries `dependencies` of the
@@ -256,16 +317,20 @@ fn library_files(
 fn entry_path(root: &Path, key: &str) -> PathBuf {
     root.join(cache::DIR)
         .join("cache")
-        .join(format!("{key}.cbor"))
+        .join(format!("{key}.entry"))
 }
+
+const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
 
 /// The artifacts cached under `key`.
 pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
     let path = entry_path(root, key);
-    if fs::metadata(&path).ok()?.len() > artifact::EXECUTABLE_CACHE_BYTES as u64 {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
+    let bytes = verified::read(
+        &path,
+        BUILD_ARTIFACTS,
+        key,
+        artifact::EXECUTABLE_CACHE_BYTES,
+    )?;
     let files: Vec<Artifact> = ciborium::from_reader(bytes.as_slice()).ok()?;
     artifact::validate(&files).ok()?;
     Some(files)
@@ -302,7 +367,10 @@ pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
     }
     let path = entry_path(root, key);
     let mut bytes = Vec::new();
-    if ciborium::into_writer(artifacts, &mut bytes).is_ok() && saved::write(&path, &bytes).is_ok() {
+    if ciborium::into_writer(artifacts, &mut bytes).is_ok()
+        && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
+        && verified::write(&path, BUILD_ARTIFACTS, key, bytes).is_ok()
+    {
         signed::save(root, key);
         if let Some(dir) = path.parent() {
             saved::keep_newest(dir, KEPT);
@@ -338,8 +406,17 @@ pub fn recorded(
 
 /// Removes obsolete build-owned files and records a successful publication.
 pub fn record(root: &Path, out_dir: &Path, files: Vec<String>) -> io::Result<()> {
+    record_if(root, out_dir, files, &|| Ok(()))
+}
+
+pub fn record_if(
+    root: &Path,
+    out_dir: &Path,
+    files: Vec<String>,
+    current: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     let (stale, path, manifest) = recorded(root, out_dir, files)?;
-    publish::commit(out_dir, &[], &stale, Some((path, manifest)))
+    publish::commit_if(out_dir, &[], &stale, Some((path, manifest)), current)
 }
 
 /// Removes the directories of `path` up to `top` that are left empty.

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -6,7 +7,7 @@ use std::time::Duration;
 use flick_backend::Verb;
 use flick_core::build::Extras;
 use flick_core::codegen::Labels;
-use flick_core::diagnostics::{Diagnostic, Severity};
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::{Build, Kind, MAIN_ENTRY, Profile};
 use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
@@ -39,6 +40,8 @@ pub(super) use publication::{paths as publication_paths, publish_artifacts, writ
 #[cfg(test)]
 mod publication_tests;
 pub(crate) mod settings;
+#[cfg(test)]
+mod snapshot_tests;
 pub(crate) use settings::target_override;
 #[cfg(any(
     test,
@@ -145,15 +148,31 @@ impl Command for BuildCommand {
 }
 
 impl BuildCommand {
-    #[allow(clippy::too_many_lines)]
     fn build(&self) -> Outcome {
+        let host = FsHost::snapshot();
+        let outcome = self.build_from(&host);
+        if !outcome.diagnostics.is_empty() && !host.inputs_current() {
+            return self.stale(&stale_inputs());
+        }
+        outcome
+    }
+
+    fn stale(&self, error: &io::Error) -> Outcome {
+        self.built.take();
+        Outcome {
+            sources: SourceMap::default(),
+            diagnostics: vec![stale_diagnostic(error)],
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build_from(&self, host: &FsHost) -> Outcome {
         let progress = self.progress();
         let mut sources = SourceMap::default();
-        let host = FsHost::new();
         progress.stage("Resolving project");
         let selected = timings::timed("project resolved", || {
             select(
-                &host,
+                host,
                 &mut sources,
                 self.project.as_deref(),
                 &self.options.paths,
@@ -178,7 +197,7 @@ impl BuildCommand {
             );
         }
         let (backend, choice, target_overridden) =
-            match Selected::load_target(&host, project.as_ref(), self.options.target.as_deref()) {
+            match Selected::load_target(host, project.as_ref(), self.options.target.as_deref()) {
                 Ok(loaded) => loaded,
                 Err(diagnostic) => {
                     return Outcome {
@@ -223,7 +242,7 @@ impl BuildCommand {
             };
         }
         let plan = self.plan(
-            &host,
+            host,
             project.as_ref(),
             Vec::new(),
             &backend,
@@ -244,7 +263,7 @@ impl BuildCommand {
         let is_library = resolved.get("kind") == Some("library");
         let cached_plan = project.as_ref().map(|p| {
             self.plan(
-                &host,
+                host,
                 Some(p),
                 if is_library {
                     Vec::new()
@@ -261,15 +280,35 @@ impl BuildCommand {
         let initial_key = project
             .as_ref()
             .zip(cached_plan.as_ref())
-            .map(|(p, output)| timings::timed("build cache key", || self.key(p, &roots, output)));
+            .map(|(p, output)| {
+                timings::timed("build cache key", || self.key(host, p, &roots, output))
+            });
+        let current = || {
+            // Rescan membership and settings against this build's pinned files,
+            // then compare every observed path (including absences) with disk.
+            if let Some(((project, plan), initial)) = project
+                .as_ref()
+                .zip(cached_plan.as_ref())
+                .zip(initial_key.as_ref())
+                && self.key(host, project, &roots, plan) != *initial
+            {
+                return Err(stale_inputs());
+            }
+            host.inputs_current().then_some(()).ok_or_else(stale_inputs)
+        };
         // a cached build has no IR to write
         let cached = project
             .as_ref()
             .zip(cached_plan.as_ref())
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none())
-            .and_then(|((p, output), key)| self.cached(p, output, &progress, key));
+            .and_then(|((p, output), key)| self.cached(p, output, &progress, key, &current));
         if let Some(diagnostics) = cached {
+            if !diagnostics.is_empty()
+                && let Err(error) = current()
+            {
+                return self.stale(&error);
+            }
             return Outcome {
                 sources,
                 diagnostics,
@@ -293,15 +332,19 @@ impl BuildCommand {
         );
         target_override.skip_backend_check_target = true;
         target_override.disable_native_overrides = self.options.no_native_overrides;
-        let (mut diagnostics, mut compilation) = package_cache::compile_for(
-            &host,
+        let (mut diagnostics, mut compilation) = package_cache::compile_at(
+            host,
             &mut sources,
             project.as_ref(),
             &roots,
             Some(&target_override),
             kept.as_deref_mut(),
+            Some(&|| current().is_ok()),
         );
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            if let Err(error) = current() {
+                return self.stale(&error);
+            }
             return Outcome {
                 sources,
                 diagnostics,
@@ -310,6 +353,9 @@ impl BuildCommand {
         compilation.modules.retain(|c| !c.test);
         hooks::ir(project.as_ref(), &mut compilation, &mut diagnostics);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+            if let Err(error) = current() {
+                return self.stale(&error);
+            }
             return Outcome {
                 sources,
                 diagnostics,
@@ -336,7 +382,7 @@ impl BuildCommand {
             }
         };
         let output = self.plan(
-            &host,
+            host,
             project.as_ref(),
             entries,
             &backend,
@@ -346,7 +392,7 @@ impl BuildCommand {
             stages_by_class,
         );
         progress.stage("Emitting backend output");
-        let mut emitted = artifacts(&host, &mut sources, project.as_ref(), &compilation, &output);
+        let mut emitted = artifacts(host, &mut sources, project.as_ref(), &compilation, &output);
         self.record(
             &output,
             Some(modules.len()),
@@ -357,25 +403,26 @@ impl BuildCommand {
             .options
             .emit_ir
             .map(|format| emit_ir::artifact(&compilation, &mut sources, &output, format));
-        self.publish(project.as_ref(), &output, &mut emitted, extra, &progress);
+        self.publish(
+            project.as_ref(),
+            &output,
+            &mut emitted,
+            extra,
+            &progress,
+            &current,
+        );
         let clean = diagnostics.is_empty() && emitted.diagnostics.is_empty();
         diagnostics.extend(emitted.diagnostics);
+        if !clean && let Err(error) = current() {
+            return self.stale(&error);
+        }
         if let Some(p) = &project
             && clean
             && self.options.emit_ir.is_none()
         {
             progress.stage("Saving build cache");
-            let key = self.key(p, &roots, &output);
-            let read = (&roots[..], &*host.cwd, &sources);
             if let Some(before) = &initial_key {
-                cache::store_built(
-                    p,
-                    read,
-                    self.options.target.as_deref(),
-                    before,
-                    &key,
-                    &emitted.artifacts,
-                );
+                cache::store(&p.root, before, &emitted.artifacts);
             }
         }
         Outcome {
@@ -467,40 +514,14 @@ impl BuildCommand {
             release: release(self.options.profile, config),
         }
     }
+}
 
-    fn key(&self, project: &Project, roots: &[PathBuf], output: &BuildPlan) -> cache::Signed {
-        // generations sit at one depth, so their artifacts are the same
-        let out_dir = if self.generation {
-            project.root.join(".flick/run/*")
-        } else {
-            output.out_dir.clone()
-        };
-        let package = project::project_name(&FsHost::new(), project).unwrap_or_default();
-        let backend = format!(
-            "{} {:?} {} {}",
-            output.backend.cache_identity(&output.options),
-            output.purpose,
-            output.target,
-            output.options.cache_key(),
-        );
-        let settings = format!(
-            "{} {:?} {} {} {:?} {} {} {package} {backend}",
-            out_dir.display(),
-            output.entries,
-            output.typescript,
-            output.stages_by_class,
-            output.extras,
-            output.release,
-            self.options.no_native_overrides
-        );
-        cache::key(
-            project,
-            roots,
-            &settings,
-            self.options.target.as_deref(),
-            &output.options,
-        )
-    }
+fn stale_inputs() -> io::Error {
+    io::Error::other("build inputs changed during compilation")
+}
+
+fn stale_diagnostic(error: &io::Error) -> Diagnostic {
+    Diagnostic::new(codes::P013, Severity::Error, error.to_string())
 }
 
 /// Whether the build optimizes: `--profile`, else `build.profile`.

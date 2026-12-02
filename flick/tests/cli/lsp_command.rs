@@ -5,6 +5,8 @@
 use crate::common;
 #[path = "lsp_command/conduit.rs"]
 mod conduit;
+#[path = "lsp_command/format.rs"]
+mod format;
 #[path = "lsp_command/isolation.rs"]
 mod isolation;
 #[path = "lsp_command/logging.rs"]

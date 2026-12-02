@@ -34,7 +34,7 @@ and [Contributed commands](../commands/)).
 | `run [name] [--target <name>] [--vm-tier <tier>] [--attach [addr]] [--attach-token-file <path>] [--entry M] [--profile] [--no-native-overrides] [<backend options>] -- args` | builds with the selected target backend and runs the `main` of the entry `name` (the only one when left out), or with `--target vm` runs a project entry, standalone `.fl` file, or built `.fvm` image in process on the VM (with optional `--attach` opening an authenticated `flick-attach/0.1` REPL socket — off by default in all profiles); a `name` that is not an entry runs a script of [`[scripts]`](../project/#scripts), its shell commands in order until one fails, with `args` as their `"$@"`; a client entry (`target = "client"`) delegates to the selected backend's client runner (`FLICK-P067` if the backend has none) |
 | `dev [name] [--target <name>] [--entry M] [--profile] [--no-native-overrides] [<backend options>] -- args` | rebuilds on changes and replaces the running app; in a project with several entries and none named, it runs every non-client entry and, if any entry has `target = "client"`, delegates the client runner to the selected backend |
 | `test [paths] [--target <name>] [--vm-tier <tier>] [--filter] [--list] [--forbid-only] [--jobs] [--seed] [--timeout] [--reporter human\|json] [--watch] [--profile] [--no-native-overrides] [<backend options>]` | runs the tests of the test root with the selected target backend (see [testing](../testing/)) |
-| `fmt [paths] [--check] [--stdin --stdin-filepath f]` | writes the canonical layout ([formatting](../syntax/#formatting)) for Flick sources and explicit `.fln` files (or `--stdin --stdin-filepath *.fln`); without paths the source and test roots |
+| `fmt [paths] [--check] [--layout-only] [--stdin --stdin-filepath f]` | writes Flick sources in their canonical form: first the shorter function forms `[lint] short-functions` asks for (the safe fixes of `FLICK-T097`, checked again in the project until none is left, in at most 10 passes; `FLICK-P003` reports forms that do not settle, and the files are then only laid out), then the canonical layout ([formatting](../syntax/#formatting)); `--layout-only` lays files out only, `--check` writes nothing and fails on either difference, and `--stdin-filepath` checks the editor's text in its project in place of the file; explicit `.fln` files (or `--stdin --stdin-filepath *.fln`) are laid out; without paths the source and test roots |
 | `migrate numbered-placeholders [paths] [--write] [--json]` | renames names spelled `_1`, `_2`, … from before they became numbered placeholders, with their uses, to fresh names such as `legacy_1`; a free `_1` in an expression is a placeholder and stays, an exposed name is reported for coordination with its dependents, and parentheses mixing both are reported as ambiguous; prints the edits, writes them with `--write` and then reports what still spells a name `_1`; without paths the source and test roots |
 | `clean [--cache]` | removes the build artifacts; `--cache` also the build cache |
 | `install [--locked]` | installs Flick `[dependencies]` from `flick.lock` and delegates target package installation to the selected backend; at a workspace root, each member's |
@@ -123,6 +123,22 @@ anything is created. `flick init` keeps unrelated files and any existing
 `AGENTS.md`, merges new lockfile pins into an existing `flick.lock`, and
 refuses any other colliding file with `FLICK-P019` before writing.
 
+Every bundled template starts the project with the strict policy
+`[lint] short-functions = "require"` and the canonical workflow as
+scripts, which the generated `AGENTS.md` explains with the function forms,
+and which agents, hooks and CI run alike:
+
+```toml
+[scripts]
+fix = "flick fmt"
+lint = ["flick fmt --check", "flick check --warnings-as-errors"]
+test = "flick test"
+ci = ["@lint", "@test"]
+```
+
+`flick run lint` then rejects a function written longer than its shorter
+form, and `flick run fix` writes the shorter one.
+
 ## Outputs and the cache
 
 A build writes into `build.out-dir` (or `--out-dir`) and records the files
@@ -146,6 +162,15 @@ by the component's digest and the exact files they were asked about. The
 digest of a host tool, and that of an installed runtime package,
 are kept there too, and computed again when a file's path, size,
 modification time or inode differs.
+
+Checked packages can also come from a read-only replica. Set
+`FLICK_PACKAGE_CACHE_POLICY` to the absolute path of an operator-owned JSON
+file containing `endpoint`, `namespace`, `builder` and `catalog_sha256`.
+Flick verifies the pinned catalog, the compiler binary, the locked package
+action and the object's digest before reuse. A miss builds from local
+inputs. `--offline` uses previously admitted objects from the same policy.
+The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
+describes the catalog and its publication.
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
@@ -236,7 +261,18 @@ with `schema-version`: `diagnostic`, `log` (service messages),
 `code` (`FLICK-…`), `severity` (`error`, `warning`, `note`), `message`, `path` and
 `range` (`start`, `end`: UTF-8 byte offsets, end exclusive; both `null`
 without a location), then `related` locations with their messages and
-`fixes` (a message and edits, each a `path`, a `range` and a `replacement`).
+`fixes` (a message, `safe` when `check --fix` applies it, and edits, each a
+`path`, a `range` and a `replacement`). A canonical rewrite (`FLICK-T097`)
+also has `rewrite`: its stable `rule` (`canonical.accessor`,
+`canonical.operator`, `canonical.operator-section`,
+`canonical.anonymous-section`, `canonical.numbered-section`), its `safety`
+(`desugaring-equivalent` and `proven-safe` are applied without asking,
+`manual-refactoring` and `unsupported` never), the `costs` of the written
+form and of the replacement (`tokens`, then the `rank` of the form's family;
+the second is strictly less) and `before`, the text the edit replaces as it
+was checked. `check --fix`, `fmt` and the editor skip a rewrite whose file
+no longer reads `before` there, and `check --fix` writes no file that
+changed while it was checked (`FLICK-P004`).
 In human mode the app's stderr passes through as it is.
 `test --reporter json` writes its object to stdout, and the stdout of
 `flick lsp` carries only the protocol.

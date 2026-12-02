@@ -49,9 +49,13 @@ impl<'a> Gen<'a> {
             },
             Step::Item(i) => match self.place_type(w, *from) {
                 Some(GoType::Tuple(shape)) => shape.field_go_type(*i),
+                Some(GoType::List(elem)) => Some(*elem),
                 _ => None,
             },
-            Step::Rest(_) => None,
+            Step::Rest(_) => match self.place_type(w, *from) {
+                Some(gt @ GoType::List(_)) => Some(gt),
+                _ => None,
+            },
         }
     }
 
@@ -106,16 +110,25 @@ impl<'a> Gen<'a> {
             }
             Step::Item(i) => {
                 let of = self.place(w, from);
-                if let Some(GoType::Tuple(shape)) = self.place_type(w, from) {
-                    self.register_tuple(&shape);
-                    docvec![a, of, ".f", *i]
-                } else {
-                    call(a, "flickrt.At", [of, i.to_doc(a)])
+                match self.place_type(w, from) {
+                    Some(GoType::Tuple(shape)) => {
+                        self.register_tuple(&shape);
+                        docvec![a, of, ".f", *i]
+                    }
+                    Some(GoType::List(elem)) => {
+                        self.register_go_type(&elem);
+                        docvec![a, of, "[", *i, "]"]
+                    }
+                    _ => call(a, "flickrt.At", [of, i.to_doc(a)]),
                 }
             }
             Step::Rest(n) => {
                 let of = self.place(w, from);
-                call(a, "flickrt.Rest", [of, n.to_doc(a)])
+                if matches!(self.place_type(w, from), Some(GoType::List(_))) {
+                    docvec![a, of, "[", *n, ":]"]
+                } else {
+                    call(a, "flickrt.Rest", [of, n.to_doc(a)])
+                }
             }
             Step::Label(label) => self.label(w, from, label),
         };
@@ -222,7 +235,11 @@ impl<'a> Gen<'a> {
             }
             Test::Len { n, rest } => {
                 let op = if *rest { " >= " } else { " == " };
-                let len = call(a, "flickrt.Len", [subject]);
+                let len = if matches!(self.place_type(w, place), Some(GoType::List(_))) {
+                    call(a, "len", [subject])
+                } else {
+                    call(a, "flickrt.Len", [subject])
+                };
                 docvec![a, len, op, *n]
             }
         }

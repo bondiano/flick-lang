@@ -1,3 +1,7 @@
+use std::cmp::Reverse;
+
+use serde::Serialize;
+
 use crate::source::Span;
 
 use super::{Code, codes};
@@ -34,6 +38,66 @@ pub struct Fix {
     pub edits: Vec<Edit>,
     /// Keeps the program's meaning, so `flick check --fix` applies it.
     pub safe: bool,
+    /// The evidence of a canonical rewrite, for a fix that is one.
+    pub rewrite: Option<Rewrite>,
+}
+
+/// What a canonical rewrite records so that every caller, `flick check
+/// --fix`, `flick fmt` and the editor, can check it before making it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rewrite {
+    /// The stable id of the rule, such as `canonical.operator-section`.
+    pub rule: &'static str,
+    pub safety: Safety,
+    /// The cost of the written form and of its replacement; the second is
+    /// strictly less.
+    pub costs: [Cost; 2],
+    /// The text the fix's one edit replaces, as it was checked: a source
+    /// that no longer reads it there is stale.
+    pub before: String,
+}
+
+/// Why a rewrite keeps the program's meaning. The first two may be made
+/// without asking; the last two only on a user's request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Safety {
+    /// Both forms desugar to the same function.
+    DesugaringEquivalent,
+    /// The typed program shows them equal.
+    ProvenSafe,
+    /// A change of meaning or of evaluation the user chooses.
+    ManualRefactoring,
+    Unsupported,
+}
+
+impl Safety {
+    pub fn automatic(self) -> bool {
+        matches!(self, Safety::DesugaringEquivalent | Safety::ProvenSafe)
+    }
+}
+
+/// A form's cost: its tokens, then the rank of its family, compared in
+/// that order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Cost {
+    pub tokens: u32,
+    pub rank: u8,
+}
+
+impl Fix {
+    /// Whether `text`, the source of the fix's file, still reads what the
+    /// rewrite was checked against; a fix without a rewrite has nothing to
+    /// compare.
+    pub fn current(&self, text: &str) -> bool {
+        let Some(rewrite) = &self.rewrite else {
+            return true;
+        };
+        let [edit] = &self.edits[..] else {
+            return false;
+        };
+        text.get(edit.span.range()) == Some(rewrite.before.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,16 +207,58 @@ impl Diagnostic {
             message,
             edits,
             safe,
+            rewrite: None,
+        });
+        self
+    }
+
+    /// A canonical rewrite: one edit, safe when `rewrite`'s safety lets it
+    /// be made without asking.
+    #[must_use]
+    pub fn with_rewrite(mut self, message: String, edit: Edit, rewrite: Rewrite) -> Self {
+        self.fixes.push(Fix {
+            message,
+            edits: vec![edit],
+            safe: rewrite.safety.automatic(),
+            rewrite: Some(rewrite),
         });
         self
     }
 }
 
+/// `text` with `fixes` made, each whole or not at all: a fix with an edit
+/// that overlaps one of a fix taken before it is left out, for a later pass.
+pub fn apply_fixes(text: &str, fixes: Vec<&[Edit]>) -> String {
+    let mut out = text.to_owned();
+    for edit in taken(fixes) {
+        out.replace_range(edit.span.range(), &edit.replacement);
+    }
+    out
+}
+
+/// The edits of `fixes`, last first, each fix whole or not at all: one with
+/// an edit that overlaps an edit of a fix already taken is left out.
+pub fn taken(fixes: Vec<&[Edit]>) -> Vec<&Edit> {
+    let overlaps = |a: &Edit, b: &Edit| {
+        a.span.start < b.span.end && b.span.start < a.span.end
+            || a.span.start == b.span.start && a.span.end == b.span.end
+    };
+    let mut taken: Vec<&Edit> = Vec::new();
+    for fix in fixes {
+        if !fix.iter().any(|e| taken.iter().any(|t| overlaps(e, t))) {
+            taken.extend(fix);
+        }
+    }
+    taken.sort_by_key(|e| Reverse((e.span.start, e.span.end)));
+    taken
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::FileId;
+    use crate::source::{FileId, SourceMap};
     use std::cell::Cell;
+    use std::slice;
 
     #[test]
     fn fix_factories_preserve_the_primary_diagnostic() {
@@ -196,5 +302,32 @@ mod tests {
         assert!(!diagnostic.fixes[0].safe);
         assert_eq!(diagnostic.fixes[1].edits[0].replacement, "");
         assert!(diagnostic.fixes[1].safe);
+    }
+
+    #[test]
+    fn apply_fixes_takes_each_fix_whole_or_not_at_all() {
+        let file = SourceMap::default().add("a.fl", "");
+        let edit = |start, end, replacement: &str| Edit {
+            span: Span::new(file, start, end),
+            replacement: replacement.to_owned(),
+        };
+        let (a, b, c) = (edit(5, 9, ""), edit(19, 23, ""), edit(17, 20, "x"));
+        let text = "let a : T = 1\nlet b : T = 2";
+        assert_eq!(
+            apply_fixes(
+                text,
+                vec![
+                    slice::from_ref(&a),
+                    slice::from_ref(&c),
+                    slice::from_ref(&b)
+                ]
+            ),
+            "let a = 1\nletx: T = 2"
+        );
+        // the fix of `c` and `a` overlaps the one of `b`, so none of it is made
+        assert_eq!(
+            apply_fixes(text, vec![&[b], &[c, a]]),
+            "let a : T = 1\nlet b = 2"
+        );
     }
 }

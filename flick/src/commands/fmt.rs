@@ -1,5 +1,8 @@
+mod canonical;
+
+use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use clap::CommandFactory;
@@ -62,6 +65,7 @@ impl FmtCommand {
         } else {
             self.project_at(&host, &mut outcome.sources, &host.cwd)
         };
+        let canonical = self.canonical(&self.options.paths, HashMap::new(), &mut outcome);
         let mut plugins = FormatPlugins::new(&host, &mut outcome.sources, project.as_ref());
         let skip = sources::skip_dirs(project.as_ref());
         for path in &self.options.paths {
@@ -75,32 +79,51 @@ impl FmtCommand {
                     continue;
                 }
             };
-            let text = &outcome.sources.get(file).text;
+            let text = outcome.sources.get(file).text.clone();
             let formatted = if fln_files::is_fln_str(&path) {
-                fln_files::format_fln(file, &path, text)
+                fln_files::format_fln(file, &path, &text)
             } else {
-                let found = plugins.of(text, file);
-                fmt::format_with(text, file, &|head| found.get(head).cloned())
+                // the canonical text, when it differs, is laid out instead
+                let key = project::normalize(&host.cwd.join(&path));
+                let (subject, at) = match canonical.get(&key) {
+                    Some(shorter) if *shorter != text => (
+                        shorter.clone(),
+                        outcome.sources.add(path.clone(), shorter.clone()),
+                    ),
+                    _ => (text.clone(), file),
+                };
+                let found = plugins.of(&subject, at);
+                fmt::format_with(&subject, at, &|head| found.get(head).cloned())
             };
             match formatted {
-                Ok(out) if out == *text => {}
+                Ok(out) if out == text => {}
                 Ok(out) if self.options.check => {
                     let unformatted = not_formatted(&outcome.sources, file, &out);
                     outcome.diagnostics.push(unformatted);
                 }
-                Ok(out) => {
-                    if let Err(err) = fs::write(&path, out) {
-                        outcome.diagnostics.push(Diagnostic::new(
-                            codes::P004,
-                            Severity::Error,
-                            format!("cannot write `{path}`: {err}"),
-                        ));
-                    }
-                }
+                Ok(out) => outcome.diagnostics.extend(write(&path, &text, &out)),
                 Err(errors) => outcome.diagnostics.extend(errors),
             }
         }
         outcome
+    }
+
+    /// The canonical texts of the Flick files `paths` selects, starting from
+    /// `edits`; none with `--layout-only`, or when the project cannot be
+    /// shortened to a fixed point (reported).
+    fn canonical(
+        &self,
+        paths: &[String],
+        edits: HashMap<PathBuf, String>,
+        outcome: &mut Outcome,
+    ) -> HashMap<PathBuf, String> {
+        if self.options.layout_only {
+            return HashMap::new();
+        }
+        canonical::canonical(self.project.as_deref(), paths, edits).unwrap_or_else(|unsettled| {
+            outcome.diagnostics.push(unsettled);
+            HashMap::new()
+        })
     }
 
     /// The project at `dir` whose packages' plugins lay out blocks, when
@@ -132,10 +155,22 @@ impl FmtCommand {
             let dir = at
                 .parent()
                 .map_or_else(|| host.cwd.clone(), Path::to_path_buf);
+            // the editor's text stands for the file, in its project
+            let key = project::normalize(&at);
+            let subject = if self.options.stdin_filepath.is_some() {
+                let edits = HashMap::from([(key.clone(), text.clone())]);
+                let paths = [path.to_owned()];
+                (self.canonical(&paths, edits, &mut outcome).remove(&key))
+                    .filter(|shorter| *shorter != text)
+                    .map(|shorter| (outcome.sources.add(path, shorter.clone()), shorter))
+            } else {
+                None
+            };
+            let (at, subject) = subject.unwrap_or((file, text.clone()));
             let project = self.project_at(&host, &mut outcome.sources, &dir);
             let mut plugins = FormatPlugins::new(&host, &mut outcome.sources, project.as_ref());
-            let found = plugins.of(&text, file);
-            fmt::format_with(&text, file, &|head| found.get(head).cloned())
+            let found = plugins.of(&subject, at);
+            fmt::format_with(&subject, at, &|head| found.get(head).cloned())
         };
         match formatted {
             Ok(out) if self.options.check => {
@@ -162,6 +197,25 @@ impl Command for FmtCommand {
             self.files()
         }
     }
+}
+
+/// Writes `out` over the file at `path` when it still holds `before`, the
+/// text formatted: through a file beside it, so a failed write leaves the
+/// file whole, and never over an edit made meanwhile.
+fn write(path: &str, before: &str, out: &str) -> Option<Diagnostic> {
+    let cannot = |why: String| {
+        let message = format!("cannot write `{path}`: {why}");
+        Some(Diagnostic::new(codes::P004, Severity::Error, message))
+    };
+    if fs::read_to_string(path).ok().as_deref() != Some(before) {
+        return cannot("it changed while it was formatted".to_owned());
+    }
+    let beside = format!("{path}.flick-fmt");
+    if let Err(err) = fs::write(&beside, out).and_then(|()| fs::rename(&beside, path)) {
+        let _ = fs::remove_file(&beside);
+        return cannot(err.to_string());
+    }
+    None
 }
 
 /// `P002` pointing at the first line that formatting changes.

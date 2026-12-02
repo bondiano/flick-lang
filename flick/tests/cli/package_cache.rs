@@ -2,6 +2,11 @@
 //! library from the saved modules while its sources, the compiler and the
 //! project's configuration stay the same, and checks it again otherwise.
 
+#[path = "package_cache/replica.rs"]
+mod replica;
+#[path = "package_cache/templates.rs"]
+mod templates;
+
 #[path = "package_cache/variance.rs"]
 mod variance;
 
@@ -391,20 +396,11 @@ fn a_changed_library_project_or_compiler_checks_again() {
 
 #[test]
 fn the_declarations_of_a_saved_library_keep_its_docs() {
-    let (root, _) = fetched("package-cache-docs");
+    let (root, geo) = fetched("package-cache-docs");
     assert_eq!(flick(&root, "cache", &["check"]), Some(0));
-    // the build reads the docs from the saved interface, not the sources
-    let cache = root.join("cache");
-    let mut saved = 0;
-    for (path, bytes) in files(&cache) {
-        let text = String::from_utf8(bytes).expect("saved modules are JSON");
-        if text.contains("Where it starts.") {
-            let text = text.replace("Where it starts.", "Where it starts, as saved.");
-            fs::write(cache.join(path), text).expect("write");
-            saved += 1;
-        }
-    }
-    assert_eq!(saved, 1);
+    // Removing the original source makes the saved interface the only
+    // place the declarations can obtain this documentation.
+    fs::remove_file(geo).expect("remove checked source");
     let build = ["build", "--declarations", "--out-dir", "out"];
     assert_eq!(flick(&root, "cache", &build), Some(0));
     let dts = fs::read_to_string(root.join("app/out/Geo.d.ts")).expect("declarations");
@@ -413,7 +409,7 @@ fn the_declarations_of_a_saved_library_keep_its_docs() {
         "{dts}"
     );
     assert!(
-        dts.contains("/** Where it starts, as saved. */\nexport declare const origin:"),
+        dts.contains("/** Where it starts. */\nexport declare const origin:"),
         "{dts}"
     );
 }
@@ -437,4 +433,55 @@ fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     }
     out.sort();
     out
+}
+
+#[test]
+fn worktrees_reuse_verified_package_objects_after_switching_back() {
+    let (a, _) = fetched("package-worktree-a");
+    let (b, geo) = fetched("package-worktree-b");
+    let shared = b.join("cache");
+    let cache = shared.to_str().expect("test cache path");
+    let build = ["build", "--out-dir", "result"];
+    let artifact = |root: &Path| fs::read(root.join("app/result/Geo/Shift.js")).expect("Geo.Shift");
+    let run = |root| {
+        let (status, stderr) = flick_output(root, cache, &build);
+        assert_eq!(status, Some(0), "{stderr}");
+    };
+
+    run(&a);
+    let initial = artifact(&a);
+    let objects = shared.join("flick/package-objects");
+    let first = files(&objects);
+    assert_eq!(first.len(), 1, "one checked package");
+    let lock = b.join("app/flick.lock");
+    let original_lock = fs::read_to_string(&lock).expect("A lock");
+    let next_hash = HASH.replace('4', "5");
+    let other = b.join("store").join(&next_hash);
+    fs::rename(b.join("store").join(HASH), &other).expect("install B revision");
+    fs::write(
+        other.join("lib/src/Geo/Shift.fl"),
+        SHIFT.replace("1.0", "9.0"),
+    )
+    .expect("B source");
+    fs::write(&lock, original_lock.replace(HASH, &next_hash)).expect("B lock");
+    run(&b);
+    assert_ne!(artifact(&b), initial, "B must use its changed package");
+    assert_eq!(files(&objects).len(), 2, "both immutable packages retained");
+    assert_eq!(artifact(&a), initial, "B did not overwrite A's output");
+
+    // Return to A through B's checkout. A's workspace, original sources
+    // and local outputs are gone; the verified shared object is sufficient.
+    fs::remove_dir_all(&a).expect("remove original checkout");
+    fs::rename(other, b.join("store").join(HASH)).expect("restore A manifest");
+    fs::remove_dir_all(geo.parent().expect("package sources")).expect("offline package");
+    fs::write(&lock, original_lock).expect("restore A lock");
+    run(&b);
+    assert_eq!(artifact(&b), initial, "A's behavior after the return");
+    for (_, bytes) in files(&b.join("app/result")) {
+        assert!(!String::from_utf8_lossy(&bytes).contains(a.to_str().expect("A checkout path")));
+    }
+    assert_eq!(
+        fs::read(objects.join(&first[0].0)).expect("original object"),
+        first[0].1
+    );
 }

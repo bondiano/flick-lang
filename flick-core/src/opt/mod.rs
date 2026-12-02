@@ -119,6 +119,10 @@ mod projection_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod record_shape_tests;
 #[cfg(all(test, feature = "native-js"))]
+mod section_generated_tests;
+#[cfg(all(test, feature = "native-js"))]
+mod section_tests;
+#[cfg(all(test, feature = "native-js"))]
 mod shape_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod tests;

@@ -117,8 +117,8 @@ impl<'d> Gen<'_, 'd> {
                 }
                 self.expr(result)
             }
-            ExprKind::If(c, t, f) => self.if_expr(c, t, f),
-            ExprKind::Match(scrutinee, arms) => self.match_expr(scrutinee, arms),
+            ExprKind::If(c, t, f) => self.if_expr(c, t, f, None),
+            ExprKind::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, None),
             ExprKind::Handle(h) if h.is_try() => self.try_expr(&h.body, &h.errors),
             ExprKind::Tuple(items) | ExprKind::List(items) => {
                 let items: Vec<&Expr> = items.iter().collect();
@@ -226,7 +226,8 @@ impl<'d> Gen<'_, 'd> {
         self.lambda_of(&params, body)
     }
 
-    fn if_expr(&mut self, c: &Expr, t: &Expr, f: &Expr) -> Js<'d> {
+    /// `into` names the variable the value lands in, a temporary by default.
+    fn if_expr(&mut self, c: &Expr, t: &Expr, f: &Expr, into: Option<&str>) -> Js<'d> {
         let arena = self.a;
         let c = self.expr(c);
         let (mut ts, tv) = self.block(|g| g.expr(t));
@@ -242,7 +243,7 @@ impl<'d> Gen<'_, 'd> {
             ];
             return c.starting(doc, &[c, tv, fv]).in_parens();
         }
-        let r = self.temp();
+        let r = into.map_or_else(|| self.temp(), str::to_owned);
         let declare = self.declare(&r);
         ts.push(self.assign(&r, tv));
         fs.push(self.assign(&r, fv));
@@ -301,10 +302,10 @@ impl<'d> Gen<'_, 'd> {
         self.leaf(&format!("{v}.value"))
     }
 
-    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm]) -> Js<'d> {
+    fn match_expr(&mut self, scrutinee: &Expr, arms: &[Arm], into: Option<&str>) -> Js<'d> {
         let s = self.expr(scrutinee);
         let s = self.subject(s);
-        let r = self.temp();
+        let r = into.map_or_else(|| self.temp(), str::to_owned);
         self.buf.push(self.declare(&r));
         self.arms(&s, arms, Some(&r));
         self.leaf(&r)
@@ -403,8 +404,25 @@ impl<'d> Gen<'_, 'd> {
                 value,
                 ..
             } => {
-                let v = self.expr(value);
-                self.buf.push(self.constant(&names::ident(name), v));
+                let name = names::ident(name);
+                // a value built by statements lands in the name itself, not
+                // in a copied temporary: locals are unique in a definition,
+                // so nothing the value binds shadows it
+                let into = Some(name.as_str());
+                let v = match &value.kind {
+                    ExprKind::If(c, t, f) => self.if_expr(c, t, f, into),
+                    ExprKind::Match(scrutinee, arms) => self.match_expr(scrutinee, arms, into),
+                    ExprKind::Generate {
+                        body,
+                        strict: true,
+                        sync,
+                        limit,
+                    } => self.generate(body, true, *sync, limit.as_deref(), into),
+                    _ => self.expr(value),
+                };
+                if v.atom() != Some(name.as_str()) {
+                    self.buf.push(self.constant(&name, v));
+                }
             }
             IrStmt::Let { pat, value, .. } => {
                 let v = self.expr(value);

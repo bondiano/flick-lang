@@ -346,12 +346,63 @@ pub(super) fn dict_matches_opt(
         OptRepr::Flag(OptPayload::BigInt) => AdtSlot::Scalar(Native::BigInt),
         OptRepr::Flag(OptPayload::Ordering) => AdtSlot::Ordering,
         OptRepr::Flag(OptPayload::Tuple(t)) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
+        OptRepr::Flag(OptPayload::List(elem)) if !elem.contains_value() => {
+            AdtSlot::List(elem.clone())
+        }
         OptRepr::Flag(OptPayload::Nested(inner)) if !inner.contains_value() => {
             AdtSlot::Opt((**inner).clone())
         }
         OptRepr::RefSentinel | OptRepr::Flag(_) => return false,
     };
     dict_matches_slot(&args[0], class, &inner_slot, lang, derived)
+}
+
+pub(super) fn dict_matches_list(
+    dict: &Dict,
+    class: Lang,
+    elem: &super::go_type::GoType,
+    lang: &Known,
+    derived: &DerivedInstances,
+) -> bool {
+    let Some(resolved) = resolve_dict(dict, class, lang, derived) else {
+        return false;
+    };
+    let Dict::Instance { module, name, args } = &resolved else {
+        return false;
+    };
+    let Some((instances_mod, _)) = lang.get(Lang::Instances) else {
+        return false;
+    };
+    let Some(cls_name) = class_short_name(lang, class) else {
+        return false;
+    };
+    let Some((_, list_name)) = lang.get(Lang::List) else {
+        return false;
+    };
+    if module != instances_mod
+        || args.len() != 1
+        || !name.starts_with(&format!("{cls_name} ({list_name} "))
+    {
+        return false;
+    }
+    let Some(inner_slot) = adt_slot_of_go_type(elem) else {
+        return false;
+    };
+    dict_matches_slot(&args[0], class, &inner_slot, lang, derived)
+}
+
+fn adt_slot_of_go_type(gt: &super::go_type::GoType) -> Option<AdtSlot> {
+    use super::go_type::GoType;
+    match gt {
+        GoType::Scalar(n) => Some(AdtSlot::Scalar(*n)),
+        GoType::Ordering => Some(AdtSlot::Ordering),
+        GoType::Opt(r) if !r.contains_value() => Some(AdtSlot::Opt(r.clone())),
+        GoType::Record(r) if !r.contains_value() => Some(AdtSlot::Record(r.clone())),
+        GoType::Adt(a) => Some(AdtSlot::Adt(Box::new(a.clone()))),
+        GoType::Tuple(t) if !t.contains_value() => Some(AdtSlot::Tuple(Box::new(t.clone()))),
+        GoType::List(elem) if !elem.contains_value() => Some(AdtSlot::List(elem.clone())),
+        GoType::Opt(_) | GoType::Record(_) | GoType::Tuple(_) | GoType::List(_) => None,
+    }
 }
 
 pub(super) fn dict_matches_record(
@@ -388,9 +439,14 @@ pub(super) fn dict_matches_record(
         let slot = match &rec.fields[idx].1 {
             RecordSlot::Scalar(n) => AdtSlot::Scalar(*n),
             RecordSlot::Ordering => AdtSlot::Ordering,
+            RecordSlot::Record(r) if !r.contains_value() => AdtSlot::Record(r.clone()),
             RecordSlot::Adt(a) => AdtSlot::Adt(Box::new(a.clone())),
             RecordSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(Box::new(t.clone())),
-            RecordSlot::Value | RecordSlot::Tuple(_) => return false,
+            RecordSlot::List(elem) if !elem.contains_value() => AdtSlot::List(elem.clone()),
+            RecordSlot::Value
+            | RecordSlot::Record(_)
+            | RecordSlot::Tuple(_)
+            | RecordSlot::List(_) => return false,
         };
         if !dict_matches_slot(dict_field, class, &slot, lang, derived) {
             return false;
@@ -430,7 +486,10 @@ pub(super) fn dict_matches_tuple(
             TupleSlot::Record(r) if !r.contains_value() => AdtSlot::Record(r.clone()),
             TupleSlot::Adt(a) => AdtSlot::Adt(a.clone()),
             TupleSlot::Tuple(t) if !t.contains_value() => AdtSlot::Tuple(t.clone()),
-            TupleSlot::Opt(_) | TupleSlot::Record(_) | TupleSlot::Tuple(_) => return false,
+            TupleSlot::List(elem) if !elem.contains_value() => AdtSlot::List(elem.clone()),
+            TupleSlot::Opt(_) | TupleSlot::Record(_) | TupleSlot::Tuple(_) | TupleSlot::List(_) => {
+                return false;
+            }
         };
         if !dict_matches_slot(dict_field, class, &slot, lang, derived) {
             return false;
@@ -488,5 +547,6 @@ fn dict_matches_slot(
         AdtSlot::Record(r) => dict_matches_record(dict, class, r, lang, derived),
         AdtSlot::Adt(a) => dict_matches_adt(dict, class, a, lang, derived),
         AdtSlot::Tuple(t) => dict_matches_tuple(dict, class, t, lang, derived),
+        AdtSlot::List(elem) => dict_matches_list(dict, class, elem, lang, derived),
     }
 }

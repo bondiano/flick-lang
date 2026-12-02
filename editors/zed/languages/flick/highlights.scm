@@ -19,6 +19,10 @@
 (constructor) @type
 (member) @property
 (identifier) @variable
+; `_`, a placeholder or a wildcard, and a numbered placeholder `_1`, `_2`, …;
+; `_0`, `_01` and `_name` stay names
+((identifier) @variable.special
+  (#match? @variable.special "^_([1-9][0-9]*)?$"))
 
 ; Keywords are plain `keyword` nodes (aliased tokens), so select their text with
 ; `#eq?`; an anonymous child such as `(keyword "component")` is a query error

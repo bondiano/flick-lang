@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use super::super::{Checker, ShortFunctions};
 use super::single;
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{Cost, Diagnostic, Rewrite, Safety, Severity, codes};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -26,6 +26,20 @@ enum Family {
     Anonymous = 6,
     Numbered = 7,
     Lambda = 9,
+}
+
+impl Family {
+    /// The stable id of the rule that rewrites a function to this family.
+    fn rule(self) -> &'static str {
+        match self {
+            Family::Accessor => "canonical.accessor",
+            Family::Operator => "canonical.operator",
+            Family::OperatorSection => "canonical.operator-section",
+            Family::Anonymous => "canonical.anonymous-section",
+            Family::Numbered => "canonical.numbered-section",
+            Family::Lambda => "canonical.lambda",
+        }
+    }
 }
 
 /// A function: its parameters' uses, in order, and the expression it returns.
@@ -185,9 +199,18 @@ impl Checker<'_> {
         };
         let message = format!("`{shown}` is shorter with `{form}`, the same function");
         let edit = self.edit(start, end, &form);
+        let rewrite = Rewrite {
+            rule: after.1.rule(),
+            safety: Safety::DesugaringEquivalent,
+            costs: [before, after].map(|(tokens, family)| Cost {
+                tokens: u32::try_from(tokens).unwrap_or(u32::MAX),
+                rank: family as u8,
+            }),
+            before: self.text[start as usize..end as usize].to_owned(),
+        };
         let diagnostic = Diagnostic::new(codes::T097, severity, message)
             .with_span(self.span(whole))
-            .with_safe_fix(|| (format!("write `{form}`"), vec![edit]));
+            .with_rewrite(format!("write `{form}`"), edit, rewrite);
         self.diagnostic(diagnostic);
     }
 
@@ -316,6 +339,19 @@ impl Checker<'_> {
                     ));
                 }
             }
+        }
+        // `not x` → `not`, the function `Bool -> Bool` a bare `not` is
+        if body.kind == K::PrefixExpr
+            && body
+                .child_tokens()
+                .next()
+                .is_some_and(|t| t.kind == K::NotKw)
+            && let [operand] = body.nodes().collect::<Vec<_>>()[..]
+            && f.uses.len() == 1
+            && once
+            && is_use(operand, 0)
+        {
+            out.push(("not".to_owned(), Family::Operator));
         }
         // `fun x -> f a x` is the application hole `f a _` or T052's `f a`
         let passed_on = body.kind == K::AppExpr
