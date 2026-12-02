@@ -1,7 +1,8 @@
-// Thin CodeMirror 6 mounting and IDE wiring for the web REPL input (#1030).
-// Reuses the playground's highlighter (`highlight.ts`) and Markdown tooltip
-// renderer (`markdown.ts`) while routing semantic tokens, hover, completion,
-// signature help, and multi-line classification to `ReplSession` (#1027).
+// Thin CodeMirror 6 mounting and IDE wiring for the web REPL input (#1030)
+// and inline cell editing. Reuses the playground's highlighter (`highlight.ts`)
+// and Markdown tooltip renderer (`markdown.ts`) while routing semantic tokens,
+// hover, completion, signature help, and multi-line classification to
+// `ReplSession` (#1027).
 
 import {
   acceptCompletion,
@@ -14,7 +15,7 @@ import {
   type CompletionResult,
 } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, temporarilySetTabFocusMode } from "@codemirror/commands";
-import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Annotation, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -25,10 +26,17 @@ import {
   WidgetType,
   hoverTooltip,
   keymap,
+  tooltips,
 } from "@codemirror/view";
 
 import { highlight } from "../playground/highlight.ts";
 import { renderMarkdown } from "../playground/markdown.ts";
+import {
+  filterWebReplCompletions,
+  isWebReplCommand,
+  scanReplCommandPrefix,
+  type RawCompletionItem,
+} from "./commands.ts";
 import type { ReplSessionHost } from "./session-host.ts";
 
 interface TokenSpan {
@@ -48,12 +56,6 @@ interface HoverPayload {
   readonly to: number;
 }
 
-interface CompletionItem {
-  readonly label: string;
-  readonly kind: string;
-  readonly detail: string | null;
-}
-
 interface SignaturePayload {
   readonly label: string;
 }
@@ -66,10 +68,21 @@ export interface ReplEditorCallbacks {
   readonly onInterrupt: () => void;
 }
 
+export interface ReplCellEditorCallbacks {
+  readonly onChange: () => void;
+  readonly onSubmit: () => void;
+  readonly onCancel: () => void;
+}
+
 export interface ReplEditor {
   view: EditorView;
   setText(text: string): void;
   useGuestInput(guest: boolean): void;
+}
+
+export interface ReplCellEditor {
+  view: EditorView;
+  setText(text: string): void;
 }
 
 const external = Annotation.define<boolean>();
@@ -96,51 +109,16 @@ const markFor = (className: string): Decoration => {
 
 const paintLexical = (text: string): DecorationSet => {
   const builder = new RangeSetBuilder<Decoration>();
-  let at = 0;
-  let rest = text;
-  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_!-]*)([\s\S]*)$/.exec(text);
-  if (cmdMatch !== null) {
-    const [, lead = "", cmd = "", tail = ""] = cmdMatch;
-    at += lead.length;
-    builder.add(at, at + cmd.length, markFor("fr-token-cmd"));
-    at += cmd.length;
-    rest = tail;
-    const flagRe =
-      cmd === ":bc"
-        ? /^(\s+)(--(?:all|release))\b([\s\S]*)$/
-        : cmd === ":ir"
-          ? /^(\s+)(--(?:all|opt))\b([\s\S]*)$/
-          : cmd === ":alloc"
-            ? /^(\s+)(--check-leaks)\b([\s\S]*)$/
-            : cmd === ":time"
-              ? /^(\s+)(--runs)\b([\s\S]*)$/
-              : cmd === ":search"
-                ? /^(\s+)(--all)\b([\s\S]*)$/
-                : undefined;
-    if (flagRe !== undefined) {
-      let m = flagRe.exec(rest);
-      while (m !== null) {
-        at += (m[1] ?? "").length;
-        const flag = m[2] ?? "";
-        builder.add(at, at + flag.length, markFor("fr-token-flag"));
-        at += flag.length;
-        rest = m[3] ?? "";
-        m = flagRe.exec(rest);
-      }
-    } else if (cmd === ":image" || cmd === ":backend") {
-      const m = /^(\s+)(save|load|list|vm|js)\b([\s\S]*)$/.exec(rest);
-      if (m !== null) {
-        at += (m[1] ?? "").length;
-        const sub = m[2] ?? "";
-        builder.add(at, at + sub.length, markFor("fr-token-flag"));
-        at += sub.length;
-        rest = m[3] ?? "";
-      }
+  const scan = scanReplCommandPrefix(text);
+  for (const span of scan.spans) {
+    if (span.className !== "" && span.to > span.from) {
+      builder.add(span.from, span.to, markFor(span.className));
     }
   }
-  if (rest.length > 0) {
+  let at = scan.restStart;
+  if (scan.rest.length > 0) {
     try {
-      for (const token of highlight(rest, "flick")) {
+      for (const token of highlight(scan.rest, "flick")) {
         const end = at + token.text.length;
         if (token.class_name !== "") {
           builder.add(at, end, markFor(token.class_name));
@@ -196,7 +174,9 @@ const buildSemanticDecorations = (doc: string, payload: TokensPayload): Decorati
   for (const tok of payload.tokens) {
     const from = clamp(tok.from, doc.length);
     const to = clamp(tok.to, doc.length);
-    if (to > from) ranges.push(semanticMark(tok.type).range(from, to));
+    if (to <= from) continue;
+    if (tok.type === "command" && !isWebReplCommand(doc.slice(from, to))) continue;
+    ranges.push(semanticMark(tok.type).range(from, to));
   }
   return Decoration.set(ranges, true);
 };
@@ -251,23 +231,18 @@ const KINDS: Readonly<Record<string, string>> = {
   option: "keyword",
 };
 
-const WORD_OR_CMD = /(?::[\p{L}\p{N}_!-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']+)/u;
+const WORD_OR_CMD = /(?::[\p{L}\p{N}_!?-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']+)/u;
+const VALID_FOR = /^(?::[\p{L}\p{N}_!?-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']*)$/u;
 
-/** Creates the CodeMirror 6 input editor wired to `host` (`ReplSession`). */
-export const createReplEditor = (
-  parent: HTMLElement,
-  initialText: string,
-  label: string,
+const createIdeExtensions = (
   host: ReplSessionHost,
-  callbacks: ReplEditorCallbacks,
-): ReplEditor => {
-  let privateInput: EditorState | undefined;
-  let session = 0;
+  isDisabled: () => boolean,
+): ReadonlyArray<Extension> => {
   const replHover = hoverTooltip(async (view, at) => {
     const doc = view.state.doc.toString();
-    if (doc.trim().length === 0 || privateInput) return null;
+    if (doc.trim().length === 0 || isDisabled()) return null;
     const shown = (await host.hover(doc, at).catch(() => null)) as HoverPayload | null;
-    if (shown === null || view.state.doc.toString() !== doc || privateInput) return null;
+    if (shown === null || view.state.doc.toString() !== doc || isDisabled()) return null;
     return {
       pos: clamp(shown.from, doc.length),
       end: clamp(shown.to, doc.length),
@@ -277,17 +252,20 @@ export const createReplEditor = (
   });
 
   const replCompletions = async (context: CompletionContext): Promise<CompletionResult | null> => {
-    if (privateInput) return null;
+    if (isDisabled()) return null;
     const word = context.matchBefore(WORD_OR_CMD);
     const from = word?.from ?? context.pos;
     const optional = context.state.sliceDoc(Math.max(0, from - 2), from) === ".?";
     const dotted = optional || context.state.sliceDoc(Math.max(0, from - 1), from) === ".";
     if (word === null && !dotted && !context.explicit) return null;
+    const doc = context.state.doc.toString();
     const at = optional ? from - 2 : dotted ? from - 1 : from;
-    const items = (await host.complete(context.state.doc.toString(), at, dotted).catch(() => null)) as
-      | ReadonlyArray<CompletionItem>
+    const rawItems = (await host.complete(doc, at, dotted).catch(() => null)) as
+      | ReadonlyArray<RawCompletionItem>
       | null;
-    if (items === null || items.length === 0 || privateInput) return null;
+    if (isDisabled()) return null;
+    const items = filterWebReplCompletions(doc, context.pos, rawItems ?? []);
+    if (items.length === 0) return null;
     return {
       from,
       options: items.map((it) => ({
@@ -295,7 +273,7 @@ export const createReplEditor = (
         type: KINDS[it.kind] ?? "text",
         detail: it.detail ?? undefined,
       })),
-      validFor: /^(?::[\p{L}\p{N}_!-]*|--[\p{L}\p{N}_-]*|[\p{L}\p{N}_']*)$/u,
+      validFor: VALID_FOR,
     };
   };
 
@@ -329,7 +307,7 @@ export const createReplEditor = (
 
     private async load(): Promise<void> {
       const source = this.view.state.doc.toString();
-      if (source.trim().length === 0 || privateInput) return;
+      if (source.trim().length === 0 || isDisabled()) return;
       const at = this.view.state.selection.main.head;
       const before = at > 0 ? source.slice(at - 1, at) : "";
       const gen = ++this.generation;
@@ -348,6 +326,44 @@ export const createReplEditor = (
       });
     }
   }
+
+  return [
+    history(),
+    lexColors,
+    semanticField,
+    signatureField,
+    replHover,
+    ViewPlugin.fromClass(ReplIdePlugin),
+    EditorView.lineWrapping,
+    tooltips({ position: "fixed" }),
+    autocompletion({ override: [replCompletions], interactionDelay: 0 }),
+  ];
+};
+
+const insertNewline = (view: EditorView): boolean => {
+  const pos = view.state.selection.main.head;
+  view.dispatch({ changes: { from: pos, to: pos, insert: "\n" }, selection: { anchor: pos + 1 } });
+  return true;
+};
+
+const handleTab = (view: EditorView): boolean => {
+  if (completionStatus(view.state) === "active") {
+    return acceptCompletion(view) || true;
+  }
+  if (view.state.doc.length === 0) return false;
+  return startCompletion(view);
+};
+
+/** Creates the CodeMirror 6 input editor wired to `host` (`ReplSession`). */
+export const createReplEditor = (
+  parent: HTMLElement,
+  initialText: string,
+  label: string,
+  host: ReplSessionHost,
+  callbacks: ReplEditorCallbacks,
+): ReplEditor => {
+  let privateInput: EditorState | undefined;
+  let session = 0;
 
   const handleEnter = (view: EditorView): boolean => {
     if (completionStatus(view.state) === "active") {
@@ -379,20 +395,6 @@ export const createReplEditor = (
       })
       .catch(() => { if (stillCurrent()) callbacks.onSubmit(); });
     return true;
-  };
-
-  const handleShiftEnter = (view: EditorView): boolean => {
-    const pos = view.state.selection.main.head;
-    view.dispatch({ changes: { from: pos, to: pos, insert: "\n" }, selection: { anchor: pos + 1 } });
-    return true;
-  };
-
-  const handleTab = (view: EditorView): boolean => {
-    if (completionStatus(view.state) === "active") {
-      return acceptCompletion(view) || true;
-    }
-    if (view.state.doc.length === 0) return false;
-    return startCompletion(view);
   };
 
   const handleEscape = (view: EditorView): boolean => {
@@ -429,20 +431,15 @@ export const createReplEditor = (
     return true;
   };
 
+  const ideExtensions = createIdeExtensions(host, () => privateInput !== undefined);
+
   const makeState = (doc: string) => EditorState.create({
     doc,
     extensions: [
-      history(),
-      lexColors,
-      semanticField,
-      signatureField,
-      replHover,
-      ViewPlugin.fromClass(ReplIdePlugin),
-      EditorView.lineWrapping,
-      autocompletion({ override: [replCompletions], interactionDelay: 0 }),
+      ...ideExtensions,
       keymap.of([
         { key: "Enter", run: handleEnter },
-        { key: "Shift-Enter", run: handleShiftEnter },
+        { key: "Shift-Enter", run: insertNewline },
         { key: "Tab", run: handleTab },
         { key: "Escape", run: handleEscape },
         { key: "ArrowUp", run: handleUp },
@@ -469,7 +466,7 @@ export const createReplEditor = (
   const view = new EditorView({ parent, state: makeState(initialText) });
   return {
     view,
-    setText: text => replaceReplEditorText(view, text),
+    setText: (text) => replaceReplEditorText(view, text),
     useGuestInput(guest) {
       if (guest && !privateInput) {
         privateInput = view.state;
@@ -482,6 +479,100 @@ export const createReplEditor = (
         view.setState(restored);
       }
     },
+  };
+};
+
+/** Creates an inline CodeMirror 6 editor for editing and re-running an earlier REPL cell. */
+export const createCellEditor = (
+  parent: HTMLElement,
+  initialText: string,
+  label: string,
+  host: ReplSessionHost,
+  callbacks: ReplCellEditorCallbacks,
+): ReplCellEditor => {
+  const handleModEnter = (view: EditorView): boolean => {
+    if (view.state.doc.toString().trim().length === 0) return true;
+    callbacks.onSubmit();
+    return true;
+  };
+
+  const handleCellEnter = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") {
+      return acceptCompletion(view) || true;
+    }
+    // Keep normal Enter newlines when editing multi-line cells; Mod+Enter or the Run button submits.
+    if (view.state.doc.lines > 1) return false;
+    const text = view.state.doc.toString();
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return true;
+    if (trimmed.startsWith(":")) {
+      callbacks.onSubmit();
+      return true;
+    }
+    const stillCurrent = () => view.state.doc.toString() === text;
+    void host
+      .classify(text)
+      .then((res) => {
+        if (!stillCurrent()) return;
+        if (res.status === "incomplete") {
+          const pos = view.state.selection.main.head;
+          const insert = `\n${res.indent}`;
+          view.dispatch({
+            changes: { from: pos, to: pos, insert },
+            selection: { anchor: pos + insert.length },
+          });
+        } else {
+          callbacks.onSubmit();
+        }
+      })
+      .catch(() => { if (stillCurrent()) callbacks.onSubmit(); });
+    return true;
+  };
+
+  const handleCellEscape = (view: EditorView): boolean => {
+    if (completionStatus(view.state) === "active") {
+      return closeCompletion(view);
+    }
+    callbacks.onCancel();
+    return true;
+  };
+
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: initialText,
+      selection: { anchor: initialText.length },
+      extensions: [
+        ...createIdeExtensions(host, () => false),
+        keymap.of([
+          { key: "Mod-Enter", run: handleModEnter },
+          { key: "Ctrl-Enter", run: handleModEnter },
+          { key: "Enter", run: handleCellEnter },
+          { key: "Shift-Enter", run: insertNewline },
+          { key: "Tab", run: handleTab },
+          { key: "Escape", run: handleCellEscape },
+          ...completionKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        EditorView.contentAttributes.of({
+          "aria-label": label,
+          autocapitalize: "off",
+          autocorrect: "off",
+          spellcheck: "false",
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged && !update.transactions.some((t) => t.annotation(external) === true)) {
+            callbacks.onChange();
+          }
+        }),
+      ],
+    }),
+  });
+
+  return {
+    view,
+    setText: (text) => replaceReplEditorText(view, text),
   };
 };
 

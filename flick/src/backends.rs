@@ -26,6 +26,8 @@ mod runtimes;
 #[cfg(feature = "wasm-backends")]
 mod scaffold;
 #[cfg(feature = "wasm-backends")]
+mod stamps;
+#[cfg(feature = "wasm-backends")]
 mod tools;
 #[cfg(feature = "wasm-backends")]
 pub(crate) use check_target::check_target_for_project;
@@ -257,7 +259,10 @@ impl Selected {
 
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn wasm_backend(&self) -> Option<Arc<WasmBackend>> {
-        self.pin().and_then(|pin| runtimes::find(&pin))
+        match self {
+            Self::Component(package) => package.wasm().ok(),
+            Self::Native | Self::Vm => None,
+        }
     }
 
     pub(crate) fn run_paths(&self, files: &[Artifact]) -> Vec<(String, String)> {

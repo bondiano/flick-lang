@@ -228,6 +228,9 @@ cache. `node tools/perf/build-scaling.mjs target/release/flick` builds a wide
 import graph of 10, 100 and 1000 leaf modules (the graph the language server
 measurements use) and prints request preparation and emission for each width,
 so preparation that grows faster than the module count shows.
+`build.scaling.ratio` holds it to linear growth: request preparation per own
+module at 1000 leaf modules is at most 1.5 times that at 100 (the fixed work
+of the built-in modules makes a linear preparation well below 1).
 
 Linux reads RSS from `/proc`; macOS uses `ps`. The LSP uses Linux's lifetime
 high-water mark or samples every 250 ms on macOS. Server RSS is sampled during

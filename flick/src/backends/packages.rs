@@ -8,10 +8,11 @@ mod scope;
 #[cfg(test)]
 pub(super) mod tests;
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::{fs, io, thread};
 
 use flick_backend::command::Dependency;
 use flick_backend::{
@@ -26,6 +27,7 @@ pub(crate) use scope::{
     canonical_slashed, is_safe_pattern, is_safe_relative, normalize_canonical_str,
 };
 
+use super::stamps;
 use crate::timings;
 
 /// How many times one report may ask for more files: a level of a runtime
@@ -365,13 +367,96 @@ fn pin(
     })
 }
 
+thread_local! {
+    /// The contents hashed while a build runs: it pins the same installed
+    /// runtimes for its cache key and again to accept a cached build.
+    static REMEMBERED: RefCell<Option<HashMap<String, String>>> = const { RefCell::new(None) };
+}
+
+/// Runs `work`, hashing each installed runtime at most once while it runs.
+pub(crate) fn remembering_contents<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<HashMap<String, String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REMEMBERED.set(self.0.take());
+        }
+    }
+    let _restore = Restore(REMEMBERED.replace(Some(HashMap::new())));
+    work()
+}
+
 /// The hash of the files of the package at `dir`, outside the directories
-/// `skip` names and `.git`, by their relative names and sizes.
+/// `skip` names and `.git`, by their relative names, sizes and bytes. It is
+/// taken from the store while `stat` says every file is unchanged.
 pub(crate) fn content(dir: &Path, skip: &[String]) -> Result<String, String> {
+    let key = format!("{}\0{}", dir.display(), skip.join("\0"));
+    let remembered = REMEMBERED.with_borrow(|m| m.as_ref().and_then(|m| m.get(&key).cloned()));
+    if let Some(digest) = remembered {
+        return Ok(digest);
+    }
+    let digest = stamped_content(dir, skip, &key)?;
+    REMEMBERED.with_borrow_mut(|m| {
+        if let Some(m) = m {
+            m.insert(key, digest.clone());
+        }
+    });
+    Ok(digest)
+}
+
+fn stamped_content(dir: &Path, skip: &[String], key: &str) -> Result<String, String> {
     let mut files = Vec::new();
     collect(dir, Path::new(""), skip, &mut files)
         .map_err(|e| format!("cannot pin the installed runtime: {e}"))?;
     files.sort();
+    let stamp = tree_stamp(dir, &files);
+    if let Some(kept) = (stamp.as_deref()).and_then(|s| stamps::recall("runtime", key, s)) {
+        return Ok(kept);
+    }
+    let digest = hashed(dir, files)?;
+    if let Some(stamp) = stamp {
+        stamps::remember("runtime", key, &stamp, &digest);
+    }
+    Ok(digest)
+}
+
+/// The stamps of `files` under `dir` together, or `None` while one of them
+/// may still change within its clock tick. An installed runtime has
+/// thousands of files, so their `stat` calls run on several threads.
+fn tree_stamp(dir: &Path, files: &[PathBuf]) -> Option<String> {
+    let threads = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    let chunk = files.len().div_ceil(threads).max(1);
+    let stamped: Vec<Option<Vec<String>>> = thread::scope(|scope| {
+        let parts: Vec<_> = (files.chunks(chunk))
+            .map(|part| {
+                scope.spawn(move || {
+                    (part.iter())
+                        .map(|relative| stamps::of(&fs::metadata(dir.join(relative)).ok()?))
+                        .collect::<Option<Vec<_>>>()
+                })
+            })
+            .collect();
+        (parts.into_iter())
+            .map(|part| part.join().ok().flatten())
+            .collect()
+    });
+    let mut hash = Sha256::new();
+    let stamps = stamped
+        .into_iter()
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .flatten();
+    for (relative, stamp) in files.iter().zip(stamps) {
+        hash.update(relative.to_string_lossy().as_bytes());
+        hash.update([0]);
+        hash.update(stamp.as_bytes());
+        hash.update([0]);
+    }
+    Some(format!("{:x}", hash.finalize()))
+}
+
+fn hashed(dir: &Path, files: Vec<PathBuf>) -> Result<String, String> {
     let mut hash = Sha256::new();
     let mut buf = vec![0_u8; 64 * 1024];
     for relative in files {

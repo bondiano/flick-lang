@@ -32,7 +32,7 @@ fn descriptor_mem_cache() -> &'static Mutex<HashMap<String, Descriptor>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn read_descriptor(sha256: &str) -> Option<Descriptor> {
+pub(crate) fn read_descriptor(sha256: &str) -> Option<Descriptor> {
     if let Some(cached) = descriptor_mem_cache()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use super::{APP, MAIN, flick_in, project};
@@ -35,8 +36,19 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
         "build_timings",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
     );
+    // its own cache and store, beside the project: a module another run
+    // stored would not be compiled here
+    let cache = dir.with_extension("cache");
+    let _ = fs::remove_dir_all(&cache);
     let stderr = |args: &[&str]| {
-        let out = flick_in(&dir, args);
+        let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("NO_COLOR")
+            .env("XDG_CACHE_HOME", &cache)
+            .env_remove("FLICK_STORE")
+            .output()
+            .expect("flick runs");
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stderr).expect("utf-8 stderr")
     };
@@ -63,6 +75,14 @@ fn timings_name_the_phases_and_the_input_that_missed_the_cache() {
         "{restored}"
     );
     assert!(!restored.contains("missed"), "{restored}");
+    // a hit answers from the store: it never reads or loads the component
+    for loading in [
+        "backend component read",
+        "backend component digest",
+        "backend component init",
+    ] {
+        assert!(!restored.contains(loading), "{loading}: {restored}");
+    }
 
     fs::write(dir.join("src/App/Main.fl"), format!("{MAIN}\n")).expect("edit");
     let events = stderr(&["build", "--timings", "--diagnostics", "json"]);
@@ -223,4 +243,58 @@ fn an_edited_projection_builds_again_the_module_that_inlined_it() {
     fs::write(dir.join("src/App/Lib.fl"), lib("nick")).expect("an edit");
     let after = built(&dir);
     assert!(read(&after, "nick") && !read(&after, "name"), "{after}");
+}
+
+/// A `node` a build pins is hashed and asked its version once: later builds
+/// take its pin from the store while `stat` says it is unchanged, and a
+/// changed `node` is hashed again and misses the build cache.
+#[cfg(unix)]
+#[test]
+fn an_unchanged_tool_is_pinned_from_the_store() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Output;
+
+    let dir = project(
+        "build_tool_stamp",
+        &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
+    );
+    let (bin, log) = (dir.join("bin"), dir.join("node.log"));
+    fs::create_dir_all(&bin).expect("bin");
+    let node = |version: &str| {
+        let path = bin.join("node");
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nif [ \"$1\" = --version ]; then echo {version}; fi\n",
+            log.display()
+        );
+        fs::write(&path, script).expect("node");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+        // settled: a file changed within its clock tick is not remembered
+        let past = SystemTime::now() - Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(past))
+            .expect("mtime");
+    };
+    let build = || -> Output {
+        let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args(["build", "--timings"])
+            .current_dir(&dir)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("FLICK_STORE", dir.join("store"))
+            .output()
+            .expect("flick runs");
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    let calls = || fs::read_to_string(&log).map_or(0, |l| l.lines().count());
+    node("v24.0.0");
+    build();
+    assert_eq!(calls(), 1, "the first build asks the version");
+    build();
+    assert_eq!(calls(), 1, "an unchanged node is not run again");
+    node("v24.0.1");
+    let changed = String::from_utf8(build().stderr).expect("utf-8");
+    assert_eq!(calls(), 2, "a changed node is hashed and asked again");
+    assert!(changed.contains("Build cache missed"), "{changed}");
 }

@@ -8,7 +8,7 @@ const document = new JSDOM("", { url: "https://example.com/play/" }).window.docu
 
 test("hover Markdown formats prose, inline code, lists, references and highlighted fenced code", async () => {
   await loadHighlighting();
-  const dom = renderMarkdown('```flick\nmain : Unit ->{} Unit\n```\n\nfrom `Main`\n\nA **bold** and *clear*\nparagraph.\n\n3. first\n4. second\n\n> note\n\n[Docs][docs]\n\n[docs]: ../reference/ "Reference"\n\n```javascript\nconst value = "hello";\n```\n\n```text\nkeep <text>\n```', document);
+  const dom = renderMarkdown('```flick\nmain : Unit ->{} Unit\n```\n\nfrom `Main`\n\nA **bold** and *clear*\nparagraph.\n\n3. first\n4. second\n\n> note\n\n[Docs][docs]\n\n[docs]: ../reference/ "Reference"\n\n```javascript\nconst value = "hello";\n```\n\n```ts\nexport declare const main: (arg: undefined) => void;\n```\n\n```text\nkeep <text>\n```', document);
   assert.equal(dom.querySelector("pre code")?.textContent, "main : Unit ->{} Unit");
   assert.ok([...dom.querySelectorAll("pre .fp-token-keyword")].some(token => token.textContent === "Unit"));
   assert.equal(dom.querySelector("p code")?.textContent, "Main");
@@ -21,7 +21,9 @@ test("hover Markdown formats prose, inline code, lists, references and highlight
   assert.equal(dom.querySelector("a")?.getAttribute("title"), "Reference");
   assert.equal(dom.querySelectorAll("pre code")[1]?.textContent, 'const value = "hello";');
   assert.ok([...dom.querySelectorAll("pre .fp-token-string")].some(token => token.textContent?.includes('"hello"')));
-  assert.equal(dom.querySelectorAll("pre code")[2]?.textContent, "keep <text>");
+  assert.equal(dom.querySelectorAll("pre code")[2]?.textContent, "export declare const main: (arg: undefined) => void;");
+  assert.ok([...dom.querySelectorAll("pre code")[2]!.querySelectorAll(".fp-token-keyword")].some(token => token.textContent === "declare"));
+  assert.equal(dom.querySelectorAll("pre code")[3]?.textContent, "keep <text>");
   assert.ok(!dom.textContent?.includes("```"));
 });
 

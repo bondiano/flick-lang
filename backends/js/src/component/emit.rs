@@ -231,7 +231,8 @@ pub(super) fn mapped_with_path(
     artifacts: &mut Vec<Artifact>,
 ) {
     let base = file.rsplit('/').next().unwrap_or(file);
-    let source_path = |id: flick_ir::FileId| facts.source_paths[id.index() as usize].clone();
+    let paths = &data.source_paths[facts.source_paths as usize];
+    let source_path = |id: flick_ir::FileId| paths[id.index() as usize].clone();
     let position = |span: flick_ir::Span| {
         let source = &request.sources[span.file.index() as usize];
         let text = &data.sources[span.file.index() as usize];

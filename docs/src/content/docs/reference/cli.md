@@ -140,7 +140,12 @@ and output settings, the compiler (version and binary), the backend component
 and its pinned runtime graphs, and the package inputs reported by the selected
 backend (its manifests, lockfiles, and the Flick sources of installed
 packages). Any change of these is a miss; a hit writes exactly the files the
-build would.
+build would. A hit loads no backend component: the component's descriptor
+and its answers about the project's packages are kept in the package store
+by the component's digest and the exact files they were asked about. The
+digest of a host tool, and that of an installed runtime package,
+are kept there too, and computed again when a file's path, size,
+modification time or inode differs.
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.

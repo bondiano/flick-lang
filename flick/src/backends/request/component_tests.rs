@@ -380,8 +380,35 @@ fn official_js_rejects_missing_or_incompatible_facts_during_preflight() {
     assert!(
         errors
             .iter()
-            .any(|d| d.message.contains("missing flick.javascript@0.1.0"))
+            .any(|d| d.message.contains("missing flick.javascript@0.2.0"))
     );
+
+    // a table that does not cover every source of the program
+    let (mut prepared, _) = fixture(false, false, false);
+    let mut bytes = Vec::new();
+    let short = flick_backend::JavascriptSourcePaths {
+        tables: vec![Vec::new()],
+    };
+    ciborium::into_writer(&short, &mut bytes).expect("paths encoding");
+    let input = (prepared.request.inputs.iter_mut())
+        .find(|i| i.id == flick_backend::JAVASCRIPT_SOURCE_PATHS)
+        .expect("paths input");
+    input.sha256 = flick_backend::sha256(&bytes);
+    input.size = u64::try_from(bytes.len()).expect("paths size");
+    prepared
+        .bytes
+        .insert(flick_backend::JAVASCRIPT_SOURCE_PATHS.to_owned(), bytes);
+    let mut inputs = DeclaredInputs::new(&prepared.request.inputs, |id| {
+        prepared.bytes.get(id).cloned()
+    })
+    .expect("inputs");
+    let errors = Javascript
+        .check_target(&prepared.request, &mut inputs)
+        .expect_err("source paths must cover the program");
+    assert!(errors.iter().any(|d| {
+        d.message
+            .contains("inconsistent JavaScript file layout or source map paths")
+    }));
 }
 
 #[test]

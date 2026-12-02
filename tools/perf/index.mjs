@@ -30,6 +30,7 @@ export const METRICS = {
   "build.mtl.miss": { unit: "ms", better: "lower" },
   "build.mtl.emit": { unit: "ms", better: "lower" },
   "build.mtl.hit": { unit: "ms", better: "lower" },
+  "build.scaling.ratio": { unit: "x", better: "lower" },
   "lsp.hover.p95": { unit: "ms", better: "lower" },
   "lsp.hover_after_edit.p95": { unit: "ms", better: "lower" },
   "lsp.completion_after_dot.p95": { unit: "ms", better: "lower" },
@@ -52,6 +53,8 @@ export const METRICS = {
 export const peakRss = (out) => Number(/^RSS, MiB: .*\bpeak ([\d.]+)/m.exec(out)?.[1]);
 
 const RUNS = 5;
+/** The widths of the import graph whose request preparation must grow linearly. */
+const SCALING_WIDTHS = [100, 1000];
 const HOVERS = 50;
 
 /**
@@ -274,6 +277,12 @@ const main = async () => {
     values["build.mtl.emit"] = mtl.emit;
     values["build.mtl.hit"] = mtl.hit;
     console.log(`build examples/mtl: rebuild ${mtl.miss} ms (emitting ${mtl.emit} ms), cache hit ${mtl.hit} ms, medians of ${RUNS}`);
+
+    const { scaling, perModuleRatio } = await import("./build-scaling.mjs");
+    const widths = scaling(flick, SCALING_WIDTHS);
+    for (const w of widths) if (w.error) throw new Error(`build of ${w.width} leaf modules: ${w.error}`);
+    values["build.scaling.ratio"] = perModuleRatio(widths);
+    console.log(`request preparation by width: ${widths.map((w) => `${w.width} leaves ${w.prepare.toFixed(1)} ms`).join(", ")}; ratio ${values["build.scaling.ratio"]}`);
 
     const { hover, afterEdit, afterDot, afterInterfaceEdit, rss } = hovers(flick);
     values["lsp.hover.p95"] = hover;

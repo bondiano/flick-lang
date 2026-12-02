@@ -13,6 +13,17 @@ import { parseArgs } from "node:util";
 import { phaseMillis, stageMillis, timingsEvent } from "./index.mjs";
 import { writeWideGraph } from "./wide-graph.mjs";
 
+/**
+ * Request preparation per own module of the widest graph over that of the
+ * narrowest, rounded to hundredths: linear preparation, whose fixed part the
+ * built-in modules make large, gives less than 1, while preparation quadratic
+ * in the modules gives about the ratio of the widths.
+ */
+export const perModuleRatio = (rows) => {
+  const [narrow, wide] = [rows[0], rows.at(-1)];
+  return Math.round((wide.perModule / narrow.perModule) * 100) / 100;
+};
+
 /** The phase that times the whole request preparation, nested inside "Emitting backend output". */
 export const PREPARE = "backend prepare request";
 

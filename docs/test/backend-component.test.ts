@@ -49,7 +49,7 @@ test("official JS component loads with verified SHA-256 and lifts full descripto
   assert.deepEqual(backend.descriptor.identity, componentPin.identity);
   assert.ok(backend.descriptor.environments.some((e) => e.backend === "js" && e.platform === "browser"));
   assert.deepEqual(backend.descriptor.profiles, ["Debug", "Release"]);
-  assert.ok(backend.descriptor.projections.some((p) => p.name === "flick.javascript" && p.version === "0.1.0"));
+  assert.ok(backend.descriptor.projections.some((p) => p.name === "flick.javascript" && p.version === "0.2.0"));
   assert.ok(backend.descriptor.value_abi !== null);
   assert.equal(backend.descriptor.value_abi.abi.name, "flick.javascript-ffi");
 });

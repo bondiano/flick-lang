@@ -3,11 +3,13 @@ use super::*;
 use crate::backends::Selected;
 use crate::backends::options::ResolvedOptions;
 use flick_backend::{
-    Backend, BackendId, DeclaredInputs, JavascriptEntry, JavascriptProjection, Limits,
-    TypescriptModuleProjection, validate_request,
+    Backend, BackendId, DeclaredInputs, JAVASCRIPT_SOURCE_PATHS, JavascriptEntry,
+    JavascriptProjection, JavascriptSourcePaths, Limits, TypescriptModuleProjection,
+    validate_request,
 };
 use flick_backend_js::Javascript;
 use flick_core::diagnostics::Severity;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
@@ -135,7 +137,7 @@ fn javascript_generation_needs_versioned_frontend_facts() {
             .request
             .projections
             .iter()
-            .any(|p| { p.schema.name == "flick.javascript" && p.schema.version == "0.1.0" }),
+            .any(|p| { p.schema.name == "flick.javascript" && p.schema.version == "0.2.0" }),
         "the component needs entry classification and source-map paths without checker callbacks"
     );
 }
@@ -190,7 +192,7 @@ fn a_logical_typescript_module_retains_its_physical_prefix_files() {
                 (
                     m.name.clone(),
                     "flick.javascript".to_owned(),
-                    "0.1.0".to_owned(),
+                    "0.2.0".to_owned(),
                 ),
                 (
                     m.name.clone(),
@@ -276,7 +278,10 @@ fn javascript_facts_preserve_entry_rules_and_physical_source_paths() {
         .find(|f| f.module == "App.Main")
         .expect("root file");
     assert_eq!(file.output, "App/Main.ts");
-    assert_eq!(file.source_paths.len(), prepared.request.sources.len());
+    let tables: JavascriptSourcePaths =
+        ciborium::from_reader(&prepared.bytes[JAVASCRIPT_SOURCE_PATHS][..]).expect("paths CBOR");
+    let paths = &tables.tables[file.source_paths as usize];
+    assert_eq!(paths.len(), prepared.request.sources.len());
     let source = prepared
         .request
         .sources
@@ -284,8 +289,43 @@ fn javascript_facts_preserve_entry_rules_and_physical_source_paths() {
         .position(|s| s.name == "/fixture/Main.fl")
         .expect("own source");
     assert!(
-        file.source_paths[source].ends_with("/fixture/Main.fl"),
+        paths[source].ends_with("/fixture/Main.fl"),
         "{}",
-        file.source_paths[source]
+        paths[source]
     );
+    // a file written to the same directory shares the table
+    let lexical = (facts.files.iter())
+        .find(|f| f.module.contains("$lexical$"))
+        .expect("prefix file");
+    if lexical.output.rsplit_once('/').map(|(dir, _)| dir) == Some("App") {
+        assert_eq!(lexical.source_paths, file.source_paths);
+    }
+}
+
+/// Request preparation sends one table of source paths for each directory
+/// source maps are written to, not one list for each output file.
+#[test]
+fn javascript_source_paths_are_one_table_per_map_directory() {
+    let prepared = prepared_prefix();
+    let tables: JavascriptSourcePaths =
+        ciborium::from_reader(&prepared.bytes[JAVASCRIPT_SOURCE_PATHS][..]).expect("paths CBOR");
+    let mut outputs = Vec::new();
+    for projection in
+        (prepared.request.projections.iter()).filter(|p| p.schema.name == "flick.javascript")
+    {
+        let facts: JavascriptProjection =
+            ciborium::from_reader(&prepared.bytes[&projection.input][..]).expect("facts CBOR");
+        outputs.extend(facts.files.into_iter().map(|f| (f.output, f.source_paths)));
+    }
+    let directories: BTreeSet<_> = (outputs.iter())
+        .map(|(output, _)| output.rsplit_once('/').map_or("", |(dir, _)| dir))
+        .collect();
+    assert_eq!(tables.tables.len(), directories.len());
+    assert!(outputs.len() > tables.tables.len(), "{outputs:?}");
+    for (output, table) in &outputs {
+        let dir = output.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let same =
+            (outputs.iter()).filter(|(o, _)| o.rsplit_once('/').map_or("", |(d, _)| d) == dir);
+        assert!(same.into_iter().all(|(_, t)| t == table), "{output}");
+    }
 }

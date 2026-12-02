@@ -1,7 +1,7 @@
 //! Modules, source maps and shared TypeScript outputs of the native build.
 
 #[cfg(feature = "native-project")]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(feature = "native-js")]
 use super::super::Backend;
@@ -268,8 +268,22 @@ pub fn shared_files(
 /// Preserve native source-map path rules as frontend data for a component.
 #[cfg(feature = "native-project")]
 pub fn source_path(settings: &Settings<'_>, output: &str, file: FileId) -> String {
+    source_path_in(settings, &map_dir(settings, output), file)
+}
+
+/// The directory the source map of `output` is written to: the source paths
+/// of every output in it are the same.
+#[cfg(feature = "native-project")]
+pub fn map_dir(settings: &Settings<'_>, output: &str) -> PathBuf {
     let map_dir = normalize(&settings.out_dir.join(output));
-    let map_dir = map_dir.parent().unwrap_or(settings.out_dir);
+    map_dir
+        .parent()
+        .map_or_else(|| settings.out_dir.to_path_buf(), Path::to_path_buf)
+}
+
+/// The source path of `file` in a source map written to `map_dir`.
+#[cfg(feature = "native-project")]
+pub fn source_path_in(settings: &Settings<'_>, map_dir: &Path, file: FileId) -> String {
     let source = (settings.source_path)(file);
     if Path::new(&source).is_absolute() {
         specifier(map_dir, &normalize(Path::new(&source)))

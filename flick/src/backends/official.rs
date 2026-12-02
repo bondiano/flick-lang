@@ -16,7 +16,7 @@ use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::component::Package;
+use super::component::{Package, Source};
 use crate::{fetch, timings};
 
 pub(super) const JS: &str = "flick/js";
@@ -53,8 +53,8 @@ pub(super) fn by_id(
     project: Option<&Project>,
     tools: Option<&BTreeMap<String, Vec<String>>>,
 ) -> Result<Package, Diagnostic> {
-    let (pin, bytes) = resolve(id, project)?;
-    Package::from_bytes(root, pin, &bytes, tools)
+    let (pin, source) = resolve(id, project)?;
+    Package::from_source(root, pin, source, tools)
 }
 
 /// Loads an official backend from a local checkout or local store without ever
@@ -70,7 +70,7 @@ pub(super) fn load_local(
             "`{id}` is not available locally: build once online or run `flick install`"
         ))
     })?;
-    Package::from_bytes(root, pin, &bytes, tools)
+    Package::from_source(root, pin, Source::Bytes(bytes), tools)
 }
 
 /// Whether `version` falls inside `[minimum, maximum_exclusive)`.
@@ -153,12 +153,24 @@ pub(super) fn local_bytes(id: &str, project: Option<&Project>) -> Option<(Backen
 /// The pin of the official backend `id` as far as it is known without the
 /// network: a checkout's own, or the one `flick.lock` names.
 pub(super) fn known(id: &str, project: Option<&Project>) -> Option<BackendPin> {
-    if let Some((pin, _)) = checkout(id) {
+    if let Some(pin) = checkout_pin(id) {
         return Some(pin);
     }
     project
         .and_then(|p| lock_entry(p, id))
         .map(|entry| pin_of(&entry))
+}
+
+/// Where the component of the official backend `id` a local run takes is,
+/// read only when a call needs it: a checkout's own, or the store's.
+pub(super) fn local_source(id: &str, project: Option<&Project>) -> Option<Source> {
+    if checkout_pin(id).is_some() {
+        return Some(Source::File(checkout_root(id)?.join("component.wasm")));
+    }
+    let entry = project.and_then(|p| lock_entry(p, id))?;
+    stored_path(&entry.sha256)
+        .filter(|path| path.is_file())
+        .map(Source::File)
 }
 
 /// The pin of the official backend `id` a local run takes, read without its
@@ -177,12 +189,18 @@ pub(super) fn local_pin(id: &str, project: Option<&Project>) -> Option<BackendPi
 /// The component of the official backend `id` and its pin, from a checkout,
 /// `flick.lock` and the store, or the index; whatever the index gives is
 /// pinned in `flick.lock` of `project`.
-fn resolve(id: &str, project: Option<&Project>) -> Result<(BackendPin, Vec<u8>), Diagnostic> {
-    if let Some(found) = checkout(id) {
-        return Ok(found);
+fn resolve(id: &str, project: Option<&Project>) -> Result<(BackendPin, Source), Diagnostic> {
+    if let Some(pin) = checkout_pin(id)
+        && let Some(root) = checkout_root(id)
+    {
+        return Ok((pin, Source::File(root.join("component.wasm"))));
     }
     if let Some(entry) = project.and_then(|p| lock_entry(p, id)) {
-        return fetched(&entry).map(|bytes| (pin_of(&entry), bytes));
+        // a component in the store is read only when a call needs it
+        if let Some(path) = stored_path(&entry.sha256).filter(|path| path.is_file()) {
+            return Ok((pin_of(&entry), Source::File(path)));
+        }
+        return fetched(&entry).map(|bytes| (pin_of(&entry), Source::Bytes(bytes)));
     }
     if super::offline() {
         return Err(failure(format!(
@@ -194,7 +212,7 @@ fn resolve(id: &str, project: Option<&Project>) -> Result<(BackendPin, Vec<u8>),
     if let Some(project) = project {
         record(project, &entry)?;
     }
-    Ok((pin_of(&entry), bytes))
+    Ok((pin_of(&entry), Source::Bytes(bytes)))
 }
 
 /// What `flick install` and `flick update` do for the official backend `id`

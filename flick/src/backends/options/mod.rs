@@ -32,7 +32,7 @@ use flick_core::types::{
 #[cfg(feature = "wasm-backends")]
 pub(crate) use cache::{
     cached_descriptor_for_project, descriptor_for_project, descriptor_for_target,
-    project_backend_tags, save_descriptor,
+    project_backend_tags, read_descriptor, save_descriptor,
 };
 pub(crate) use cli::{ParseOutcome, parse_cli};
 pub(crate) use resolve::resolve;

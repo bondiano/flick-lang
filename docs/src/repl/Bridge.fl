@@ -8,6 +8,9 @@ module Bridge exposing (
   configuration,
   boot_runtime,
   mount_console_editor,
+  mount_cell_editor,
+  unmount_cell_editor,
+  cell_editor_text,
   editor_text,
   set_editor_text,
   use_guest_editor,
@@ -78,6 +81,19 @@ mount_console_editor : String -> String ->{Async; JsError} Unit
 foreign mount_console_editor from "./bridge.ts" "mountConsoleEditor"
   arity 2
   catch JsError.from_js
+
+mount_cell_editor : Int -> String -> String ->{Async; JsError} Bool
+foreign mount_cell_editor from "./bridge.ts" "mountCellEditor"
+  arity 3
+  catch JsError.from_js
+
+unmount_cell_editor : Unit ->{} Unit
+foreign unmount_cell_editor from "./bridge.ts" "unmountCellEditor"
+  arity 0
+
+cell_editor_text : Unit ->{} String
+foreign cell_editor_text from "./bridge.ts" "cellEditorText"
+  arity 0
 
 editor_text : Unit ->{} String
 foreign editor_text from "./bridge.ts" "editorText"

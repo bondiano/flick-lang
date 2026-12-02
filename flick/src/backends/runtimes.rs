@@ -4,9 +4,11 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use flick_backend::Backend;
 use flick_backend::host::WasmBackend;
 use flick_backend::{BackendPin, OptionValue, RuntimeDependency};
 
+use super::component::Lazy;
 use super::packages;
 
 /// The components this process loaded, by pin: a launch verifies the
@@ -15,6 +17,17 @@ static LOADED: Mutex<Vec<(BackendPin, Arc<WasmBackend>)>> = Mutex::new(Vec::new(
 
 pub(super) fn loaded(pin: &BackendPin, backend: &Arc<WasmBackend>) {
     let mut all = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !all.iter().any(|(p, _)| p == pin) {
+        all.push((pin.clone(), Arc::clone(backend)));
+    }
+}
+
+/// The components this process selected, loaded or not: they answer about
+/// packages from the store, so a launch after a cache hit loads none.
+static SELECTED: Mutex<Vec<(BackendPin, Arc<Lazy>)>> = Mutex::new(Vec::new());
+
+pub(super) fn selected(pin: &BackendPin, backend: &Arc<Lazy>) {
+    let mut all = SELECTED.lock().unwrap_or_else(PoisonError::into_inner);
     if !all.iter().any(|(p, _)| p == pin) {
         all.push((pin.clone(), Arc::clone(backend)));
     }
@@ -35,11 +48,13 @@ pub(super) fn runtime_from(
     scope_root: &Path,
     names: &[String],
 ) -> Result<Vec<RuntimeDependency>, String> {
-    let backend = {
-        let all = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-        let (_, backend) = (all.iter().find(|(p, _)| p == pin))
-            .ok_or("the backend of this build is not loaded")?;
-        Arc::clone(backend)
+    let selected = {
+        let all = SELECTED.lock().unwrap_or_else(PoisonError::into_inner);
+        (all.iter().find(|(p, _)| p == pin)).map(|(_, backend)| Arc::clone(backend))
+    };
+    let backend: Arc<dyn Backend> = match selected {
+        Some(selected) => selected,
+        None => find(pin).ok_or("the backend of this build is not loaded")?,
     };
     let options = [
         OptionValue {
@@ -57,7 +72,7 @@ pub(super) fn runtime_from(
 /// The pins of the runtime packages `backend` reports for the project at
 /// `root` with the backend's resolved options.
 pub(super) fn runtime(
-    backend: &WasmBackend,
+    backend: &dyn Backend,
     root: &Path,
     options: &[OptionValue],
 ) -> Result<Vec<RuntimeDependency>, String> {
