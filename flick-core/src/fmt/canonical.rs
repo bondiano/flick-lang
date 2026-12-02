@@ -1,0 +1,87 @@
+//! The canonical function forms a formatter writes before the layout: the
+//! safe `FLICK-T097` fixes an analysis reports, made and analysed again
+//! until none is left. `flick fmt`, the language server and the browser
+//! compiler each analyse with what they hold (a project on disk, the open
+//! documents, one module) and share this loop.
+
+use crate::diagnostics::{Diagnostic, Edit, apply_fixes, codes};
+use crate::source::FileId;
+
+/// How many times the forms are analysed and shortened at most: each pass
+/// makes functions strictly shorter, so a fixed point comes long before.
+pub const PASSES: usize = 10;
+
+/// The edits of the safe `FLICK-T097` fixes of `diagnostics` in `file`.
+#[must_use]
+pub fn shortenings(diagnostics: &[Diagnostic], file: FileId) -> Vec<&[Edit]> {
+    (diagnostics.iter())
+        .filter(|d| d.code == codes::T097)
+        .flat_map(|d| &d.fixes)
+        .filter(|fix| fix.safe && fix.edits.first().is_some_and(|e| e.span.file == file))
+        .map(|fix| fix.edits.as_slice())
+        .collect()
+}
+
+/// `text` in its canonical function forms: `analyze` gives the diagnostics
+/// of a text and the file it read it as. `Err` holds the text the passes
+/// reached when they were not enough.
+pub fn canonical(
+    text: &str,
+    mut analyze: impl FnMut(&str) -> Option<(Vec<Diagnostic>, FileId)>,
+) -> Result<String, String> {
+    let mut current = text.to_owned();
+    for _ in 0..PASSES {
+        let Some((diagnostics, file)) = analyze(&current) else {
+            return Ok(current);
+        };
+        let fixes = shortenings(&diagnostics, file);
+        if fixes.is_empty() {
+            return Ok(current);
+        }
+        current = apply_fixes(&current, fixes);
+    }
+    Err(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PASSES, canonical};
+    use crate::diagnostics::{Diagnostic, Edit, Fix, codes};
+    use crate::source::{FileId, SourceMap, Span};
+
+    fn shorten(file: FileId, at: u32, with: &str) -> Diagnostic {
+        let mut d = Diagnostic::error(codes::T097, "shorter", Span::new(file, at, at + 1));
+        d.fixes.push(Fix {
+            message: "write it".into(),
+            edits: vec![Edit {
+                span: Span::new(file, at, at + 1),
+                replacement: with.into(),
+            }],
+            safe: true,
+        });
+        d
+    }
+
+    #[test]
+    fn shortens_until_no_fix_is_left_and_reports_a_loop_that_never_settles() {
+        let file = SourceMap::default().add("a.fl", "");
+        // each pass shortens one `x`: two passes, then a fixed point
+        let settled = canonical("xx", |text| {
+            let at = text.find('x');
+            Some((
+                at.map(|at| shorten(file, u32::try_from(at).unwrap_or(0), "y"))
+                    .into_iter()
+                    .collect(),
+                file,
+            ))
+        });
+        assert_eq!(settled, Ok("yy".to_owned()));
+        let mut passes = 0;
+        let unsettled = canonical("a", |_| {
+            passes += 1;
+            Some((vec![shorten(file, 0, "a")], file))
+        });
+        assert_eq!(unsettled, Err("a".to_owned()));
+        assert_eq!(passes, PASSES);
+    }
+}
