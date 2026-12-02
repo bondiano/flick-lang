@@ -28,6 +28,7 @@ pub(super) enum Native {
     UInt32,
     UInt64,
     Float32,
+    BigInt,
 }
 
 impl Native {
@@ -45,11 +46,12 @@ impl Native {
             Native::UInt32 => "uint32",
             Native::UInt64 => "uint64",
             Native::Float32 => "float32",
+            Native::BigInt => "*big.Int",
         }
     }
 
     /// Every one of them.
-    pub(super) const ALL: [Native; 12] = [
+    pub(super) const ALL: [Native; 13] = [
         Native::Int,
         Native::Float,
         Native::Bool,
@@ -62,6 +64,7 @@ impl Native {
         Native::UInt32,
         Native::UInt64,
         Native::Float32,
+        Native::BigInt,
     ];
 
     /// The type Go names `go`.
@@ -83,6 +86,7 @@ impl Native {
             Native::UInt32 => "UInt32",
             Native::UInt64 => "UInt64",
             Native::Float32 => "Float32",
+            Native::BigInt => "BigInt",
         }
     }
 
@@ -98,19 +102,19 @@ impl Native {
         x.is_finite() && (x != 0.0 || x.is_sign_positive())
     }
 
-    pub(super) fn of_num(num: Num) -> Option<Native> {
+    pub(super) fn of_num(num: Num) -> Native {
         match num {
-            Num::Int => Some(Native::Int),
-            Num::Float => Some(Native::Float),
-            Num::Int8 => Some(Native::Int8),
-            Num::Int16 => Some(Native::Int16),
-            Num::Int64 => Some(Native::Int64),
-            Num::UInt8 => Some(Native::UInt8),
-            Num::UInt16 => Some(Native::UInt16),
-            Num::UInt32 => Some(Native::UInt32),
-            Num::UInt64 => Some(Native::UInt64),
-            Num::Float32 => Some(Native::Float32),
-            Num::BigInt => None,
+            Num::Int => Native::Int,
+            Num::Float => Native::Float,
+            Num::Int8 => Native::Int8,
+            Num::Int16 => Native::Int16,
+            Num::Int64 => Native::Int64,
+            Num::UInt8 => Native::UInt8,
+            Num::UInt16 => Native::UInt16,
+            Num::UInt32 => Native::UInt32,
+            Num::UInt64 => Native::UInt64,
+            Num::Float32 => Native::Float32,
+            Num::BigInt => Native::BigInt,
         }
     }
 
@@ -141,6 +145,7 @@ impl Native {
             (Lang::UInt32, Native::UInt32),
             (Lang::UInt64, Native::UInt64),
             (Lang::Float32, Native::Float32),
+            (Lang::BigInt, Native::BigInt),
         ]
         .into_iter()
         .find(|&(item, _)| lang.is(item, module, name))
@@ -154,7 +159,7 @@ impl Native {
     }
 }
 
-fn arith_name(arith: Arith) -> &'static str {
+pub(super) fn arith_name(arith: Arith) -> &'static str {
     match arith {
         Arith::Add => "Add",
         Arith::Sub => "Sub",
@@ -173,31 +178,29 @@ enum Comparison {
     Infix(&'static str),
     /// A test of the order the runtime gives two strings.
     Order(&'static str),
+    /// `(*big.Int).Cmp` test (`l.Cmp(r) < 0`, etc.).
+    MethodCmp(&'static str),
 }
 
 impl<'a> Gen<'a> {
     /// The operands of a scalar operator, as `want`s.
-    fn operands(&mut self, lhs: &Expr, rhs: &Expr, want: Native) -> [Document<'a>; 2] {
+    pub(super) fn operands(&mut self, lhs: &Expr, rhs: &Expr, want: Native) -> [Document<'a>; 2] {
         let gt = Some(GoType::Scalar(want));
         let go = self.ordered_into(&[lhs, rhs], &[gt.clone(), gt]);
         [go[0].doc, go[1].doc]
     }
 
     pub(super) fn neg(&mut self, num: Num, inner: &Expr) -> Typed<'a> {
+        if num == Num::BigInt {
+            return self.bigint_neg(inner);
+        }
         let a = self.a;
-        if let Some(n) = Native::of_num(num) {
-            // a call, as Go's constant `-0.0` is zero
-            let v = self.expr_into(inner, Some(&GoType::Scalar(n)));
-            Typed {
-                code: call(a, docvec![a, "flickrt.Neg", n.name()], [v.doc]).into(),
-                ty: Some(GoType::Scalar(n)),
-            }
-        } else {
-            let v = self.expr(inner);
-            Typed {
-                code: call(a, "flickrt.NegB", [v.doc]).into(),
-                ty: None,
-            }
+        let n = Native::of_num(num);
+        // a call, as Go's constant `-0.0` is zero
+        let v = self.expr_into(inner, Some(&GoType::Scalar(n)));
+        Typed {
+            code: call(a, docvec![a, "flickrt.Neg", n.name()], [v.doc]).into(),
+            ty: Some(GoType::Scalar(n)),
         }
     }
 
@@ -341,6 +344,10 @@ impl<'a> Gen<'a> {
             (BinOp::NotEq, Native::Float) => Some(Comparison::Call("!flickrt.EqFloat")),
             (BinOp::Eq, Native::Float32) => Some(Comparison::Call("flickrt.EqFloat32")),
             (BinOp::NotEq, Native::Float32) => Some(Comparison::Call("!flickrt.EqFloat32")),
+            (BinOp::Eq | BinOp::Same, Native::BigInt) => Some(Comparison::Call("flickrt.EqBigInt")),
+            (BinOp::NotEq | BinOp::NotSame, Native::BigInt) => {
+                Some(Comparison::Call("!flickrt.EqBigInt"))
+            }
             (BinOp::Eq | BinOp::Same, _) => Some(Comparison::Infix(" == ")),
             (BinOp::NotEq | BinOp::NotSame, _) => Some(Comparison::Infix(" != ")),
             (_, Native::Bool) => None,
@@ -349,6 +356,10 @@ impl<'a> Gen<'a> {
             (BinOp::Le, Native::String) => Some(Comparison::Order(" <= 0")),
             (BinOp::Gt, Native::String) => Some(Comparison::Order(" > 0")),
             (BinOp::Ge, Native::String) => Some(Comparison::Order(" >= 0")),
+            (BinOp::Lt, Native::BigInt) => Some(Comparison::MethodCmp(" < 0")),
+            (BinOp::Le, Native::BigInt) => Some(Comparison::MethodCmp(" <= 0")),
+            (BinOp::Gt, Native::BigInt) => Some(Comparison::MethodCmp(" > 0")),
+            (BinOp::Ge, Native::BigInt) => Some(Comparison::MethodCmp(" >= 0")),
             (BinOp::Lt, _) => Some(Comparison::Infix(" < ")),
             (BinOp::Le, _) => Some(Comparison::Infix(" <= ")),
             (BinOp::Gt, _) => Some(Comparison::Infix(" > ")),
@@ -366,6 +377,10 @@ impl<'a> Gen<'a> {
                 let order = call(a, "flickrt.CompareStrings", operands);
                 docvec![a, "(", order, test, ")"]
             }
+            Comparison::MethodCmp(test) => {
+                let [l, r] = operands;
+                docvec![a, "(", l, ".Cmp(", r, ")", test, ")"]
+            }
         };
         Some(Typed {
             code: doc.into(),
@@ -378,9 +393,11 @@ impl<'a> Gen<'a> {
         if matches!(op, BinOp::And | BinOp::Or) {
             return self.logical(op, lhs, rhs);
         }
-        if let BinOp::Arith(arith, num) = op
-            && let Some(n) = Native::of_num(num)
-        {
+        if let BinOp::Arith(arith, num) = op {
+            if num == Num::BigInt {
+                return self.bigint_binary(arith, lhs, rhs);
+            }
+            let n = Native::of_num(num);
             // through the runtime's functions, so that operands Go knows
             // are constants are not folded with Go's rules
             let operands = self.operands(lhs, rhs, n);
@@ -442,11 +459,7 @@ impl<'a> Gen<'a> {
             BinOp::Ge => (call(a, "flickrt.Ge", operands), true),
             BinOp::Concat => (call(a, "flickrt.Concat", operands), false),
             BinOp::ListConcat => (call(a, "flickrt.ListConcat", operands), false),
-            BinOp::Arith(arith, _) => {
-                let f = docvec![a, "flickrt.", arith_name(arith), "B"];
-                (call(a, f, operands), false)
-            }
-            BinOp::And | BinOp::Or => unreachable!("handled above"),
+            BinOp::Arith(..) | BinOp::And | BinOp::Or => unreachable!("handled above"),
         };
         Typed {
             code: doc.into(),

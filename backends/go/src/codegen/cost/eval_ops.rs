@@ -21,10 +21,10 @@ impl GoInlineCost<'_> {
     ) -> (Option<GoType>, u32) {
         match op {
             BinOp::Arith(_, num) => {
-                let gt = Native::of_num(num).map(GoType::Scalar);
-                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(gt.as_ref()), env);
-                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(gt.as_ref()), env);
-                finish(gt, c1 + c2, want)
+                let gt = GoType::Scalar(Native::of_num(num));
+                let (_, c1) = self.eval_expr(lhs, CostWant::Exact(Some(&gt)), env);
+                let (_, c2) = self.eval_expr(rhs, CostWant::Exact(Some(&gt)), env);
+                finish(Some(gt), c1 + c2, want)
             }
             BinOp::And | BinOp::Or => {
                 let b = GoType::Scalar(Native::Bool);

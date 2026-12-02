@@ -8,11 +8,13 @@ use std::fmt::{self, Write};
 use super::arith::Native;
 use super::names;
 use super::record::{RecordShape, RecordSlot, equal_with_expr};
+use crate::inline::uses_package_ident;
 
 fn eq_expr(lhs: &str, rhs: &str, slot: &RecordSlot) -> String {
     match slot {
         RecordSlot::Scalar(Native::Float) => format!("flickrt.EqFloat({lhs}, {rhs})"),
         RecordSlot::Scalar(Native::Float32) => format!("flickrt.EqFloat32({lhs}, {rhs})"),
+        RecordSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
         RecordSlot::Scalar(_) => format!("{lhs} == {rhs}"),
         RecordSlot::Adt(a) if a.is_go_comparable() => format!("{lhs} == {rhs}"),
         RecordSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
@@ -29,11 +31,16 @@ fn view_field_expr(i: usize, slot: &RecordSlot) -> String {
 
 /// Emits `record_types.go` declaring every closed record shape reached by the program.
 pub(super) fn file(shapes: &BTreeSet<RecordShape>) -> String {
-    let mut go = String::from("package main\n\nimport \"flick.app/flickrt\"\n");
+    let mut body = String::new();
     for shape in shapes {
-        let _ = write_shape(&mut go, shape);
+        let _ = write_shape(&mut body, shape);
     }
-    go
+    let header = if uses_package_ident(&body, "big") {
+        "package main\n\nimport \"math/big\"\nimport \"flick.app/flickrt\"\n"
+    } else {
+        "package main\n\nimport \"flick.app/flickrt\"\n"
+    };
+    format!("{header}{body}")
 }
 
 fn write_shape(go: &mut String, shape: &RecordShape) -> fmt::Result {

@@ -29,31 +29,6 @@ flickTruncate DecimalTruncate
 flickCeil DecimalCeil
 flickFloor DecimalFloor
 
-[flick:BigInt]
-abs BigIntAbs
-sum BigIntSum
-subtract BigIntSubtract
-multiply BigIntMultiply
-increment BigIntIncrement
-decrement BigIntDecrement
-gcd BigIntGcd
-lcm BigIntLcm
-sqrt BigIntSqrt
-sumAll BigIntSumAll
-multiplyAll BigIntMultiplyAll
-min BigIntMin
-max BigIntMax
-isLessThan BigIntLess
-isLessThanOrEqualTo BigIntLessEq
-isGreaterThan BigIntGreater
-isGreaterThanOrEqualTo BigIntGreaterEq
-between BigIntBetween
-clamp BigIntClamp
-toNumber BigIntToNumber
-fromNumber BigIntFromNumber
-fromString BigIntFromString
-flickSign BigIntSign
-
 [flick:HashMap]
 flickFromList *HashMapFromList
 flickIsEmpty HashMapIsEmpty(flickrt.Value) bool

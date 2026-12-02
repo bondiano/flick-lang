@@ -72,7 +72,7 @@ func AsOptBool(v Value) OptBool {
 }
 
 // OptRef represents a typed Option whose concrete non-Option payload is stored
-// as a guaranteed non-nil flickrt.Value (records, tuples, lists, BigInt, Ref,
+// as a guaranteed non-nil flickrt.Value (records, tuples, lists, Ref,
 // functions, Result, and non-Option tagged ADTs). Its zero value (val == nil)
 // is the None sentinel.
 type OptRef struct {

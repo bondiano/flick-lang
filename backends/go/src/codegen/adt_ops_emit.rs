@@ -233,6 +233,9 @@ fn opt_cmp_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::String) => {
             format!("flickrt.CmpOpt({lhs}, {rhs}, flickrt.CmpString)")
         }
+        OptRepr::Flag(OptPayload::BigInt) => {
+            format!("flickrt.CmpOpt({lhs}, {rhs}, flickrt.CmpBigInt)")
+        }
         OptRepr::Flag(OptPayload::Nested(inner)) => {
             format!("flickrt.CmpOpt({lhs}, {rhs}, {})", opt_cmp_fn(inner))
         }
@@ -272,6 +275,9 @@ fn opt_hash_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Float) => format!("flickrt.HashOpt({expr}, flickrt.HashFloat)"),
         OptRepr::Flag(OptPayload::String) => {
             format!("flickrt.HashOpt({expr}, flickrt.HashString)")
+        }
+        OptRepr::Flag(OptPayload::BigInt) => {
+            format!("flickrt.HashOpt({expr}, flickrt.HashBigInt)")
         }
         OptRepr::Flag(OptPayload::Nested(inner)) => {
             format!("flickrt.HashOpt({expr}, {})", opt_hash_fn(inner))
@@ -313,6 +319,9 @@ fn opt_show_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::String) => {
             format!("flickrt.ShowOpt({expr}, flickrt.ShowString)")
         }
+        OptRepr::Flag(OptPayload::BigInt) => {
+            format!("flickrt.ShowOpt({expr}, flickrt.ShowBigInt)")
+        }
         OptRepr::Flag(OptPayload::Nested(inner)) => {
             format!("flickrt.ShowOpt({expr}, {})", opt_show_fn(inner))
         }
@@ -327,6 +336,121 @@ fn opt_show_fn(repr: &OptRepr) -> String {
             "func(v {}) string {{ return {} }}",
             repr.go_type(),
             opt_show_expr("v", repr)
+        ),
+    }
+}
+
+pub(super) fn opt_box_expr(expr: &str, repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::BoolSentinel => format!("flickrt.BoxOptBool({expr})"),
+        OptRepr::Flag(OptPayload::Int) => format!("flickrt.BoxOptInt({expr})"),
+        OptRepr::Flag(OptPayload::Float) => format!("flickrt.BoxOptFloat({expr})"),
+        OptRepr::Flag(OptPayload::String) => format!("flickrt.BoxOptString({expr})"),
+        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.BoxOptBigInt({expr})"),
+        OptRepr::Flag(OptPayload::Nested(inner)) => {
+            format!("flickrt.BoxOpt({expr}, {})", opt_box_fn(inner))
+        }
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
+    }
+}
+
+fn opt_box_fn(repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::BoolSentinel => "flickrt.BoxOptBool".to_owned(),
+        OptRepr::Flag(OptPayload::Int) => "flickrt.BoxOptInt".to_owned(),
+        OptRepr::Flag(OptPayload::Float) => "flickrt.BoxOptFloat".to_owned(),
+        OptRepr::Flag(OptPayload::String) => "flickrt.BoxOptString".to_owned(),
+        OptRepr::Flag(OptPayload::BigInt) => "flickrt.BoxOptBigInt".to_owned(),
+        OptRepr::Flag(OptPayload::Nested(_)) => format!(
+            "func(v {}) flickrt.Value {{ return {} }}",
+            repr.go_type(),
+            opt_box_expr("v", repr)
+        ),
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
+    }
+}
+
+pub(super) fn opt_unbox_expr(expr: &str, repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::BoolSentinel => format!("flickrt.FieldOptBool({expr})"),
+        OptRepr::Flag(OptPayload::Int) => format!("flickrt.FieldOptInt({expr})"),
+        OptRepr::Flag(OptPayload::Float) => format!("flickrt.FieldOptFloat({expr})"),
+        OptRepr::Flag(OptPayload::String) => format!("flickrt.FieldOptString({expr})"),
+        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.FieldOptBigInt({expr})"),
+        OptRepr::Flag(OptPayload::Nested(inner)) => {
+            format!("flickrt.FieldOpt({expr}, {})", opt_unbox_fn(inner))
+        }
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
+    }
+}
+
+fn opt_unbox_fn(repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::BoolSentinel => "flickrt.FieldOptBool".to_owned(),
+        OptRepr::Flag(OptPayload::Int) => "flickrt.FieldOptInt".to_owned(),
+        OptRepr::Flag(OptPayload::Float) => "flickrt.FieldOptFloat".to_owned(),
+        OptRepr::Flag(OptPayload::String) => "flickrt.FieldOptString".to_owned(),
+        OptRepr::Flag(OptPayload::BigInt) => "flickrt.FieldOptBigInt".to_owned(),
+        OptRepr::Flag(OptPayload::Nested(_)) => format!(
+            "func(v flickrt.Value) {} {{ return {} }}",
+            repr.go_type(),
+            opt_unbox_expr("v", repr)
+        ),
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
+    }
+}
+
+pub(super) fn opt_eq_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
+    if repr.is_go_comparable() {
+        return format!("{lhs} == {rhs}");
+    }
+    match repr {
+        OptRepr::Flag(OptPayload::Float) => format!("flickrt.EqOptFloat({lhs}, {rhs})"),
+        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.EqOptBigInt({lhs}, {rhs})"),
+        OptRepr::Flag(OptPayload::Nested(inner)) => {
+            format!("flickrt.EqOpt({lhs}, {rhs}, {})", opt_eq_fn(inner))
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn opt_eq_fn(repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::Flag(OptPayload::Float) => "flickrt.EqOptFloat".to_owned(),
+        OptRepr::Flag(OptPayload::BigInt) => "flickrt.EqOptBigInt".to_owned(),
+        _ => format!(
+            "func(a, b {}) bool {{ return {} }}",
+            repr.go_type(),
+            opt_eq_expr("a", "b", repr)
+        ),
+    }
+}
+
+pub(super) fn opt_equal_with_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
+    if repr.is_go_comparable() {
+        return format!("{lhs} == {rhs}");
+    }
+    match repr {
+        OptRepr::Flag(OptPayload::Float) => {
+            format!("flickrt.EqualWithOptFloat({lhs}, {rhs}, strictZero)")
+        }
+        OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.EqOptBigInt({lhs}, {rhs})"),
+        OptRepr::Flag(OptPayload::Nested(inner)) => format!(
+            "flickrt.EqualWithOpt({lhs}, {rhs}, {}, strictZero)",
+            opt_equal_with_fn(inner)
+        ),
+        _ => unreachable!(),
+    }
+}
+
+fn opt_equal_with_fn(repr: &OptRepr) -> String {
+    match repr {
+        OptRepr::Flag(OptPayload::Float) => "flickrt.EqualWithOptFloat".to_owned(),
+        OptRepr::Flag(OptPayload::BigInt) => "flickrt.EqualWithOptBigInt".to_owned(),
+        _ => format!(
+            "func(a, b {}, strictZero bool) bool {{ return {} }}",
+            repr.go_type(),
+            opt_equal_with_expr("a", "b", repr)
         ),
     }
 }

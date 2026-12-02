@@ -4,6 +4,7 @@ use flick_backend_support::decision::{Place, Step, Test};
 use flick_ir::{JsClass, Lit, Rep};
 use flick_pretty::{Document, Documentable, docvec};
 
+use super::arith::Native;
 use super::decide::Walk;
 use super::expr::enum_literal;
 use super::go_type::{GoType, OptCon};
@@ -192,7 +193,12 @@ impl<'a> Gen<'a> {
             // compares a value with one: by its type, then by what it holds
             Test::Lit(lit @ Lit::BigInt(_)) => {
                 let lit = self.literal(lit).to_doc(a);
-                call(a, "flickrt.Same", [subject, lit])
+                let f = if self.place_type(w, place) == Some(GoType::Scalar(Native::BigInt)) {
+                    "flickrt.EqBigInt"
+                } else {
+                    "flickrt.Same"
+                };
+                call(a, f, [subject, lit])
             }
             Test::Lit(lit) => {
                 let lit_doc =

@@ -24,6 +24,7 @@ use super::arith::Native;
 use super::go_type::TypeDecls;
 use super::record::{RecordShape, RecordSlot, equal_with_expr, layout_rank};
 use super::{Gen, names};
+use crate::inline::uses_package_ident;
 use flick_ir::{Constructor, Module, Rep};
 
 /// How a value of a constructor with a Go type of its own holds its fields.
@@ -176,7 +177,7 @@ pub(super) fn test(ty: &str) -> String {
 
 /// The Go file declaring `types`.
 pub(super) fn file(types: &Owned) -> String {
-    let mut go = String::from("package main\n\nimport \"flick.app/flickrt\"\n");
+    let mut go = String::new();
     for (ty, (tag, held)) in types {
         let test = test(ty);
         if matches!(held, Held::Zero) {
@@ -219,7 +220,12 @@ pub(super) fn file(types: &Owned) -> String {
              func {test}(v flickrt.Value) bool {{\n\t_, ok := v.(*{ty})\n\treturn ok\n}}\n",
         );
     }
-    go
+    let header = if uses_package_ident(&go, "big") {
+        "package main\n\nimport \"math/big\"\nimport \"flick.app/flickrt\"\n"
+    } else {
+        "package main\n\nimport \"flick.app/flickrt\"\n"
+    };
+    format!("{header}{go}")
 }
 
 fn write_record_ctor(

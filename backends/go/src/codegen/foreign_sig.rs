@@ -51,6 +51,7 @@ fn parse_opt_payload(ty: &str) -> Option<OptPayload> {
         "int32" => Some(OptPayload::Int),
         "float64" => Some(OptPayload::Float),
         "string" => Some(OptPayload::String),
+        "*big.Int" => Some(OptPayload::BigInt),
         "flickrt.Value" => Some(OptPayload::Value),
         other => match parse_slot(other)? {
             SigSlot::Go(GoType::Opt(inner)) => Some(OptPayload::Nested(Box::new(inner))),
@@ -276,7 +277,9 @@ pub(super) fn expected_primitive_binding(prim: NativePrimitive) -> (&'static str
 fn is_scalar_opt(opt: &OptRepr) -> bool {
     match opt {
         OptRepr::BoolSentinel
-        | OptRepr::Flag(OptPayload::Int | OptPayload::Float | OptPayload::String) => true,
+        | OptRepr::Flag(
+            OptPayload::Int | OptPayload::Float | OptPayload::String | OptPayload::BigInt,
+        ) => true,
         OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => false,
         OptRepr::Flag(OptPayload::Nested(inner)) => is_scalar_opt(inner),
     }

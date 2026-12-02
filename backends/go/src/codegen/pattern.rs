@@ -76,7 +76,12 @@ impl<'a> Gen<'a> {
             // compares a value with one: by its type, then by what it holds
             Pat::Lit(lit @ Lit::BigInt(_)) => {
                 let lit = self.literal(lit).to_doc(a);
-                t.conds.push(call(a, "flickrt.Same", [subject, lit]));
+                let f = if subject_ty == Some(GoType::Scalar(Native::BigInt)) {
+                    "flickrt.EqBigInt"
+                } else {
+                    "flickrt.Same"
+                };
+                t.conds.push(call(a, f, [subject, lit]));
             }
             Pat::Lit(lit) => {
                 let lit_doc =

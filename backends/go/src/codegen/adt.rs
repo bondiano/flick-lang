@@ -131,7 +131,7 @@ impl AdtSlot {
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            AdtSlot::Scalar(Native::String) => true,
+            AdtSlot::Scalar(Native::String | Native::BigInt) => true,
             AdtSlot::Scalar(_) | AdtSlot::Unit => false,
             AdtSlot::Opt(r) => r.has_pointers(),
             AdtSlot::Record(r) => r.has_pointers(),
@@ -163,7 +163,7 @@ impl AdtSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            AdtSlot::Scalar(Native::Float | Native::Float32) => false,
+            AdtSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt) => false,
             AdtSlot::Scalar(_) | AdtSlot::Unit => true,
             AdtSlot::Opt(r) => r.is_go_comparable(),
             AdtSlot::Record(r) => r.is_go_comparable(),
@@ -196,7 +196,7 @@ impl AdtSlot {
 pub(super) fn native_size_align(n: Native) -> (usize, usize) {
     match n {
         Native::String => (16, 8),
-        Native::Float | Native::Int64 | Native::UInt64 => (8, 8),
+        Native::Float | Native::Int64 | Native::UInt64 | Native::BigInt => (8, 8),
         Native::Int | Native::UInt32 | Native::Float32 => (4, 4),
         Native::Int16 | Native::UInt16 => (2, 2),
         Native::Int8 | Native::UInt8 | Native::Bool => (1, 1),

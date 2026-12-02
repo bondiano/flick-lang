@@ -120,10 +120,10 @@ durationZero DurationZero
 durationInfinity DurationInfinity
 durationToMillis DurationToMillis
 durationFormat DurationFormat
-bigintDivide BigIntDivide
-bigintFromNumber BigIntOfFloat
-bigintParse BigIntParse
-bigintRemainder BigIntRemainder
+bigintDivide BigIntDivide(*big.Int, *big.Int) flickrt.Value
+bigintFromNumber BigIntOfFloat(float64) flickrt.Opt[*big.Int]
+bigintParse BigIntParse(string) flickrt.Opt[*big.Int]
+bigintRemainder BigIntRemainder(*big.Int, *big.Int) flickrt.Value
 eqHashWith *EqHashWith
 eqHashCanonical *EqHashCanonical
 hashSetWith HashSetWith
@@ -240,6 +240,36 @@ Instances.float32_to_float Float32ToFloat64(float32) float64
 Numeric.float32_to_float Float32ToFloat64(float32) float64
 Numeric.float32_from_int Int32ToFloat32(int32) float32
 Numeric.float32_from_float Float64ToFloat32(float64) float32
+Float32.from_bigint BigIntToFloat32(*big.Int) float32
+Int8.to_bigint Int8ToBigInt(int8) *big.Int
+Int16.to_bigint Int16ToBigInt(int16) *big.Int
+Int64.to_bigint Int64ToBigInt(int64) *big.Int
+UInt8.to_bigint UInt8ToBigInt(uint8) *big.Int
+UInt16.to_bigint UInt16ToBigInt(uint16) *big.Int
+UInt32.to_bigint UInt32ToBigInt(uint32) *big.Int
+UInt64.to_bigint UInt64ToBigInt(uint64) *big.Int
+Int8.wrapping_from_bigint BigIntToInt8(*big.Int) int8
+Int16.wrapping_from_bigint BigIntToInt16(*big.Int) int16
+Int32.wrapping_from_bigint BigIntToInt32(*big.Int) int32
+Int64.wrapping_from_bigint BigIntToInt64(*big.Int) int64
+UInt8.wrapping_from_bigint BigIntToUInt8(*big.Int) uint8
+UInt16.wrapping_from_bigint BigIntToUInt16(*big.Int) uint16
+UInt32.wrapping_from_bigint BigIntToUInt32(*big.Int) uint32
+UInt64.wrapping_from_bigint BigIntToUInt64(*big.Int) uint64
+Instances.int8_to_bigint Int8ToBigInt(int8) *big.Int
+Instances.int16_to_bigint Int16ToBigInt(int16) *big.Int
+Instances.int64_to_bigint Int64ToBigInt(int64) *big.Int
+Instances.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
+Instances.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
+Instances.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
+Instances.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
+Numeric.int8_to_bigint Int8ToBigInt(int8) *big.Int
+Numeric.int16_to_bigint Int16ToBigInt(int16) *big.Int
+Numeric.int64_to_bigint Int64ToBigInt(int64) *big.Int
+Numeric.uint8_to_bigint UInt8ToBigInt(uint8) *big.Int
+Numeric.uint16_to_bigint UInt16ToBigInt(uint16) *big.Int
+Numeric.uint32_to_bigint UInt32ToBigInt(uint32) *big.Int
+Numeric.uint64_to_bigint UInt64ToBigInt(uint64) *big.Int
 toBigInt ToBigInt
 int64BitAnd Int64BitAnd(int64, int64) int64
 int64BitOr Int64BitOr(int64, int64) int64

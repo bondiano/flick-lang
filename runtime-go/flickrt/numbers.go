@@ -136,35 +136,61 @@ func ShiftRightUnsignedInt(a, b int32) int32 {
 
 func NumberStrictEqual(a, b float64) bool { return a == b }
 
-func BigIntOfInt(n Value) Value { return big.NewInt(int64(n.(int32))) }
+func BigIntOfInt(n int32) *big.Int { return bigFromInt64(int64(n)) }
 
 // BigIntOfFloat is `BigInt.from_number`: the integer a number holds
 // exactly, of any size, and None for a fraction, NaN or an infinity.
-func BigIntOfFloat(x Value) Value {
-	if !FloatIsInteger(x.(float64)) {
-		return None
+func BigIntOfFloat(x float64) Opt[*big.Int] {
+	if !FloatIsInteger(x) {
+		return Opt[*big.Int]{}
 	}
-	n, _ := new(big.Float).SetFloat64(x.(float64)).Int(nil)
-	return Some(n)
+	if math.Abs(x) <= 1<<53-1 {
+		return Opt[*big.Int]{Val: bigFromInt64(int64(x)), Ok: true}
+	}
+	n, _ := new(big.Float).SetFloat64(x).Int(newBig())
+	return Opt[*big.Int]{Val: n, Ok: true}
 }
 
 // BigIntString is JS `String(n)`: the decimal digits without `n`.
-func BigIntString(n Value) Value { return n.(*big.Int).String() }
+func BigIntString(n *big.Int) string { return normBig(n).String() }
+
+func isDecimalInt(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	if s[0] == '+' || s[0] == '-' {
+		s = s[1:]
+		if len(s) == 0 {
+			return false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 // BigIntParse is `BigInt.parse`: optional sign and decimal digits only,
 // in JS white space.
-func BigIntParse(s Value) Value {
-	text := strings.TrimFunc(s.(string), isJSSpace)
-	if !finiteInt.re().MatchString(text) {
-		return None
+func BigIntParse(s string) Opt[*big.Int] {
+	text := strings.TrimFunc(s, isJSSpace)
+	if !isDecimalInt(text) {
+		return Opt[*big.Int]{}
 	}
-	n, _ := new(big.Int).SetString(text, 10)
-	return Some(n)
+	if len(text) <= 18 {
+		if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return Opt[*big.Int]{Val: bigFromInt64(n), Ok: true}
+		}
+	}
+	n, _ := newBig().SetString(text, 10)
+	return Opt[*big.Int]{Val: n, Ok: true}
 }
 
 // FloatOfBigInt is JS `Number(n)`: the nearest Float.
-func FloatOfBigInt(n Value) Value {
-	f, _ := new(big.Float).SetInt(n.(*big.Int)).Float64()
+func FloatOfBigInt(n *big.Int) float64 {
+	f, _ := normBig(n).Float64()
 	return f
 }
 

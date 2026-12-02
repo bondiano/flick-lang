@@ -21,6 +21,7 @@ pub(super) fn lit_go_type(lit: &Lit) -> Option<GoType> {
         Lit::Float32(x) if Native::is_native_float32_lit(*x) => Native::Float32,
         Lit::String(_) => Native::String,
         Lit::Bool(_) => Native::Bool,
+        Lit::BigInt(_) => Native::BigInt,
         _ => return None,
     };
     Some(GoType::Scalar(native))
@@ -44,7 +45,7 @@ impl Gen<'_> {
                 }
             }
             ExprKind::Neg(num, _) | ExprKind::Binary(BinOp::Arith(_, num), _, _) => {
-                Native::of_num(*num).map(GoType::Scalar)
+                Some(GoType::Scalar(Native::of_num(*num)))
             }
             ExprKind::Binary(BinOp::Concat, lhs, rhs) => {
                 let s = Some(GoType::Scalar(Native::String));

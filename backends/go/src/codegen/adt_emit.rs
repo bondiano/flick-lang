@@ -7,13 +7,13 @@ use std::fmt::{self, Write};
 
 use super::adt::{AdtField, AdtOps, AdtShape, AdtSlot, AdtVariant};
 use super::adt_ops_emit::{
-    write_hash, write_ord, write_record_cmp, write_record_hash, write_record_show, write_show,
-    write_tag,
+    opt_box_expr, opt_eq_expr, opt_equal_with_expr, opt_unbox_expr, write_hash, write_ord,
+    write_record_cmp, write_record_hash, write_record_show, write_show, write_tag,
 };
 use super::arith::Native;
-use super::go_type::{OptPayload, OptRepr};
 use super::record::RecordShape;
 use super::{names, own};
+use crate::inline::uses_package_ident;
 
 /// Emits `adt_types.go` declaring every reached closed ADT value struct and
 /// its boundary / derived helpers.
@@ -22,7 +22,7 @@ pub(super) fn file(
     records: &own::Records,
     ctor_fields: &own::CtorFields,
 ) -> String {
-    let mut go = String::from("package main\n\nimport \"flick.app/flickrt\"\n");
+    let mut body = String::new();
     let mut rec_ord: BTreeSet<RecordShape> = BTreeSet::new();
     let mut rec_hash: BTreeSet<RecordShape> = BTreeSet::new();
     let mut rec_show: BTreeSet<RecordShape> = BTreeSet::new();
@@ -43,19 +43,24 @@ pub(super) fn file(
                 }
             }
         }
-        let _ = write_shape(&mut go, shape, *ops, records, ctor_fields);
+        let _ = write_shape(&mut body, shape, *ops, records, ctor_fields);
     }
 
     for rec in &rec_ord {
-        let _ = write_record_cmp(&mut go, rec);
+        let _ = write_record_cmp(&mut body, rec);
     }
     for rec in &rec_hash {
-        let _ = write_record_hash(&mut go, rec);
+        let _ = write_record_hash(&mut body, rec);
     }
     for rec in &rec_show {
-        let _ = write_record_show(&mut go, rec);
+        let _ = write_record_show(&mut body, rec);
     }
-    go
+    let header = if uses_package_ident(&body, "big") {
+        "package main\n\nimport \"math/big\"\nimport \"flick.app/flickrt\"\n"
+    } else {
+        "package main\n\nimport \"flick.app/flickrt\"\n"
+    };
+    format!("{header}{body}")
 }
 
 fn own_held(
@@ -404,34 +409,6 @@ fn slot_box_expr(expr: &str, slot: &AdtSlot) -> String {
     }
 }
 
-fn opt_box_expr(expr: &str, repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => format!("flickrt.BoxOptBool({expr})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.BoxOptInt({expr})"),
-        OptRepr::Flag(OptPayload::Float) => format!("flickrt.BoxOptFloat({expr})"),
-        OptRepr::Flag(OptPayload::String) => format!("flickrt.BoxOptString({expr})"),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.BoxOpt({expr}, {})", opt_box_fn(inner))
-        }
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
-fn opt_box_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => "flickrt.BoxOptBool".to_owned(),
-        OptRepr::Flag(OptPayload::Int) => "flickrt.BoxOptInt".to_owned(),
-        OptRepr::Flag(OptPayload::Float) => "flickrt.BoxOptFloat".to_owned(),
-        OptRepr::Flag(OptPayload::String) => "flickrt.BoxOptString".to_owned(),
-        OptRepr::Flag(OptPayload::Nested(_)) => format!(
-            "func(v {}) flickrt.Value {{ return {} }}",
-            repr.go_type(),
-            opt_box_expr("v", repr)
-        ),
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
 fn slot_unbox_expr(expr: &str, slot: &AdtSlot) -> String {
     match slot {
         AdtSlot::Scalar(n) => format!("flickrt.Field{}({expr})", n.name()),
@@ -442,34 +419,6 @@ fn slot_unbox_expr(expr: &str, slot: &AdtSlot) -> String {
     }
 }
 
-fn opt_unbox_expr(expr: &str, repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => format!("flickrt.FieldOptBool({expr})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.FieldOptInt({expr})"),
-        OptRepr::Flag(OptPayload::Float) => format!("flickrt.FieldOptFloat({expr})"),
-        OptRepr::Flag(OptPayload::String) => format!("flickrt.FieldOptString({expr})"),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.FieldOpt({expr}, {})", opt_unbox_fn(inner))
-        }
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
-fn opt_unbox_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::BoolSentinel => "flickrt.FieldOptBool".to_owned(),
-        OptRepr::Flag(OptPayload::Int) => "flickrt.FieldOptInt".to_owned(),
-        OptRepr::Flag(OptPayload::Float) => "flickrt.FieldOptFloat".to_owned(),
-        OptRepr::Flag(OptPayload::String) => "flickrt.FieldOptString".to_owned(),
-        OptRepr::Flag(OptPayload::Nested(_)) => format!(
-            "func(v flickrt.Value) {} {{ return {} }}",
-            repr.go_type(),
-            opt_unbox_expr("v", repr)
-        ),
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => unreachable!(),
-    }
-}
-
 fn slot_eq_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
     if slot.is_go_comparable() {
         return format!("{lhs} == {rhs}");
@@ -477,34 +426,11 @@ fn slot_eq_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
     match slot {
         AdtSlot::Scalar(Native::Float) => format!("flickrt.EqFloat({lhs}, {rhs})"),
         AdtSlot::Scalar(Native::Float32) => format!("flickrt.EqFloat32({lhs}, {rhs})"),
+        AdtSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
         AdtSlot::Record(r) => format!("{}({lhs}, {rhs})", r.eq_fn()),
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs})", a.eq_fn()),
         AdtSlot::Opt(r) => opt_eq_expr(lhs, rhs, r),
         _ => format!("{lhs} == {rhs}"),
-    }
-}
-
-fn opt_eq_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
-    if repr.is_go_comparable() {
-        return format!("{lhs} == {rhs}");
-    }
-    match repr {
-        OptRepr::Flag(OptPayload::Float) => format!("flickrt.EqOptFloat({lhs}, {rhs})"),
-        OptRepr::Flag(OptPayload::Nested(inner)) => {
-            format!("flickrt.EqOpt({lhs}, {rhs}, {})", opt_eq_fn(inner))
-        }
-        _ => unreachable!(),
-    }
-}
-
-fn opt_eq_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::Flag(OptPayload::Float) => "flickrt.EqOptFloat".to_owned(),
-        _ => format!(
-            "func(a, b {}) bool {{ return {} }}",
-            repr.go_type(),
-            opt_eq_expr("a", "b", repr)
-        ),
     }
 }
 
@@ -517,6 +443,7 @@ fn slot_equal_with_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
         AdtSlot::Scalar(Native::Float32) => {
             format!("flickrt.EqualFloat32({lhs}, {rhs}, strictZero)")
         }
+        AdtSlot::Scalar(Native::BigInt) => format!("flickrt.EqBigInt({lhs}, {rhs})"),
         AdtSlot::Record(r) => {
             let parts: Vec<String> = r
                 .fields
@@ -539,32 +466,5 @@ fn slot_equal_with_expr(lhs: &str, rhs: &str, slot: &AdtSlot) -> String {
         AdtSlot::Adt(a) => format!("{}({lhs}, {rhs}, strictZero)", a.equal_with_fn()),
         AdtSlot::Opt(r) => opt_equal_with_expr(lhs, rhs, r),
         _ => format!("{lhs} == {rhs}"),
-    }
-}
-
-fn opt_equal_with_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
-    if repr.is_go_comparable() {
-        return format!("{lhs} == {rhs}");
-    }
-    match repr {
-        OptRepr::Flag(OptPayload::Float) => {
-            format!("flickrt.EqualWithOptFloat({lhs}, {rhs}, strictZero)")
-        }
-        OptRepr::Flag(OptPayload::Nested(inner)) => format!(
-            "flickrt.EqualWithOpt({lhs}, {rhs}, {}, strictZero)",
-            opt_equal_with_fn(inner)
-        ),
-        _ => unreachable!(),
-    }
-}
-
-fn opt_equal_with_fn(repr: &OptRepr) -> String {
-    match repr {
-        OptRepr::Flag(OptPayload::Float) => "flickrt.EqualWithOptFloat".to_owned(),
-        _ => format!(
-            "func(a, b {}, strictZero bool) bool {{ return {} }}",
-            repr.go_type(),
-            opt_equal_with_expr("a", "b", repr)
-        ),
     }
 }

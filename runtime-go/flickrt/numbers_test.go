@@ -6,27 +6,27 @@ import (
 	"testing"
 )
 
-// option is `Some n` as its digits, or "None".
-func option(v Value) string {
-	if IsNone(v) {
+// optionBig is `Some n` as its digits, or "None".
+func optionBig(o Opt[*big.Int]) string {
+	if !o.Ok {
 		return "None"
 	}
-	return UnwrapSome(v).(*big.Int).String()
+	return o.Val.String()
 }
 
 // `BigInt.from_number`, `parse`, `to_string` and `to_number` as the JS
 // target has them: exact integers of any size, decimal digits only.
 func TestBigIntConversions(t *testing.T) {
-	if got := option(BigIntOfFloat(math.Pow(2, 100))); got != "1267650600228229401496703205376" {
+	if got := optionBig(BigIntOfFloat(math.Pow(2, 100))); got != "1267650600228229401496703205376" {
 		t.Errorf("from_number 2**100 = %v", got)
 	}
 	for _, x := range []float64{1.5, math.NaN(), math.Inf(1)} {
-		if got := option(BigIntOfFloat(x)); got != "None" {
+		if got := optionBig(BigIntOfFloat(x)); got != "None" {
 			t.Errorf("from_number %v = %v, want None", x, got)
 		}
 	}
 	for text, want := range map[string]string{"-17": "-17", " +4 ": "4", "0xff": "None", "1e3": "None", "": "None"} {
-		if got := option(BigIntParse(text)); got != want {
+		if got := optionBig(BigIntParse(text)); got != want {
 			t.Errorf("parse %q = %v, want %v", text, got, want)
 		}
 	}

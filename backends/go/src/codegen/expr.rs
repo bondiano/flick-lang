@@ -191,6 +191,7 @@ impl<'a> Gen<'a> {
                     }
                     Lit::String(_) => Some(GoType::Scalar(Native::String)),
                     Lit::Bool(_) => Some(GoType::Scalar(Native::Bool)),
+                    Lit::BigInt(_) => Some(GoType::Scalar(Native::BigInt)),
                     _ => None,
                 };
                 Typed {
