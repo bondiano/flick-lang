@@ -1,17 +1,18 @@
 //! A verified package invocation. No component failure calls native codegen.
 
+mod lazy;
 mod outputs;
 mod support;
 
+pub(crate) use lazy::{Lazy, Source};
+
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Read;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use flick_backend::host::{Budget, WasmBackend};
+use flick_backend::host::WasmBackend;
 use flick_backend::{
     Backend, BackendId, BackendPin, Failure, Generated, Limits, OptionValue, Policy,
     RuntimeDependency,
@@ -35,7 +36,7 @@ use support::{host_preflight, record_stage_timings, reserved_outputs, standalone
 pub(crate) struct Package {
     pin: BackendPin,
     root: PathBuf,
-    backend: Arc<WasmBackend>,
+    backend: Arc<lazy::Lazy>,
     tools: Vec<Tool>,
     /// The tools `[tools]` lets the steps of this backend run.
     allowed: Vec<String>,
@@ -54,68 +55,22 @@ impl Package {
             },
             sha256: package.sha256.clone(),
         };
-        let limit = Limits::default().artifact_bytes;
-        let mut bytes = Vec::new();
-        timings::timed("backend component read", || {
-            File::open(project.root.join(&package.component)).and_then(|f| {
-                f.take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
-                    .read_to_end(&mut bytes)
-            })
-        })
-        .map_err(|e| failure(format!("cannot read backend component: {e}")))?;
-        if bytes.len() > limit {
-            return Err(failure("backend component exceeds its file size limit"));
-        }
-        Self::from_bytes(&project.root, pin, &bytes, Some(&project.config.tools))
+        let source = Source::File(project.root.join(&package.component));
+        Self::from_source(&project.root, pin, source, Some(&project.config.tools))
     }
 
-    pub(super) fn from_bytes(
+    /// The component of `pin` in `source`, read and loaded only when a call
+    /// needs it (see `lazy`).
+    pub(super) fn from_source(
         root: &Path,
         pin: BackendPin,
-        bytes: &[u8],
+        source: Source,
         allowed: Option<&BTreeMap<String, Vec<String>>>,
     ) -> Result<Self, Diagnostic> {
-        let timing = timings::enabled();
-        let t_init = timing.then(Instant::now);
-        let mut cache_hit = false;
-        let digest = timings::timed("backend component digest", || flick_backend::sha256(bytes));
-        let backend = if digest == pin.sha256
-            && let Some(loaded) = runtimes::find(&pin)
-        {
-            cache_hit = true;
-            loaded
-        } else {
-            let loaded = Arc::new(
-                WasmBackend::load_with_cancellation(
-                    component::engine().map_err(failure)?,
-                    pin.clone(),
-                    bytes,
-                    Budget::default(),
-                    component::cancellation().map_err(failure)?.clone(),
-                )
-                .map_err(|why| {
-                    failure(format!(
-                        "backend {}@{}#{}: {why}",
-                        pin.identity.id, pin.identity.version, pin.sha256
-                    ))
-                })?,
-            );
-            runtimes::loaded(&pin, &loaded);
-            loaded
-        };
-        if let Some(t) = t_init {
-            let label = if cache_hit {
-                "backend component init (in-process cache hit)"
-            } else {
-                "backend component init (wasmtime load)"
-            };
-            timings::phase(label, t.elapsed());
-        }
-        let descriptor = backend.describe();
-        timings::timed("backend descriptor cache", || {
-            super::options::save_descriptor(&pin.sha256, &descriptor);
-        });
-        let t_tools = timing.then(Instant::now);
+        let backend = Arc::new(lazy::Lazy::new(pin.clone(), source).map_err(failure)?);
+        runtimes::selected(&pin, &backend);
+        let descriptor = backend.descriptor();
+        let t_tools = timings::enabled().then(Instant::now);
         // outside a project only `--allow-tool` grants a tool
         let allowed = allowed.map_or_else(
             || super::allowed_tools().to_vec(),
@@ -150,15 +105,20 @@ impl Package {
     }
 
     pub(crate) fn descriptor(&self) -> flick_backend::Descriptor {
-        self.backend.describe()
+        self.backend.descriptor().clone()
+    }
+
+    /// The loaded component, compiled once a process.
+    pub(crate) fn wasm(&self) -> Result<Arc<WasmBackend>, String> {
+        self.backend.wasm().cloned()
     }
 
     pub(crate) fn doctor_packages(&self) -> Vec<(Option<bool>, String, String)> {
-        super::foreign::doctor_packages(&self.backend, &self.root)
+        super::foreign::doctor_packages(&*self.backend, &self.root)
     }
 
     pub(super) fn check_runtime(&self, options: &[OptionValue]) -> Option<Diagnostic> {
-        super::foreign::check_runtime_with(&self.backend, &self.root, options)
+        super::foreign::check_runtime_with(&*self.backend, &self.root, options)
     }
 
     fn preflight(
@@ -394,7 +354,7 @@ impl Package {
         {
             return Ok(pins);
         }
-        runtimes::runtime(&self.backend, &self.root, options).map_err(failure)
+        runtimes::runtime(&*self.backend, &self.root, options).map_err(failure)
     }
 
     fn rejected(&self, diagnostics: &[flick_backend::Diagnostic], files: &[FileId]) -> Emission {
@@ -416,7 +376,7 @@ impl Package {
     }
 
     pub(super) fn cache_identity(&self, options: &[OptionValue]) -> String {
-        let runtimes = match runtimes::runtime(&self.backend, &self.root, options) {
+        let runtimes = match runtimes::runtime(&*self.backend, &self.root, options) {
             Ok(pins) => {
                 *self
                     .prebuild_runtime
@@ -440,7 +400,7 @@ impl Package {
             key: "all-runtimes".into(),
             value: "true".into(),
         }];
-        let Ok(installed) = runtimes::runtime(&self.backend, &self.root, &all) else {
+        let Ok(installed) = runtimes::runtime(&*self.backend, &self.root, &all) else {
             return false;
         };
         launch::validate(

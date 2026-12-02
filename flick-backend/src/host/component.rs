@@ -218,6 +218,22 @@ impl WasmBackend {
         self.command_call(&self.cancellation, |i, store| i.call_package_files(store))
     }
 
+    /// The backend's packages, surfacing a failed call (a trap, an exhausted
+    /// budget or a cancellation) rather than an answer with its diagnostic.
+    pub fn try_packages(
+        &self,
+        files: &[ProjectFile],
+        dependencies: &[command::Dependency],
+        options: &[OptionValue],
+    ) -> Result<Packages, String> {
+        let (wire, options) = (convert::files(files), convert::options(options));
+        let dependencies: Vec<_> = dependencies.iter().map(commands::dependency_wire).collect();
+        self.command_call(&self.cancellation, |i, store| {
+            i.call_packages(store, &wire, &dependencies, &options)
+        })
+        .map(convert::packages)
+    }
+
     /// One request of a session, which `cancel` alone can stop.
     pub fn handle_cancellable(
         &self,
@@ -300,12 +316,8 @@ impl Backend for WasmBackend {
         dependencies: &[command::Dependency],
         options: &[OptionValue],
     ) -> Packages {
-        let (wire, options) = (convert::files(files), convert::options(options));
-        let dependencies: Vec<_> = dependencies.iter().map(commands::dependency_wire).collect();
-        match self.command_call(&self.cancellation, |i, store| {
-            i.call_packages(store, &wire, &dependencies, &options)
-        }) {
-            Ok(packages) => convert::packages(packages),
+        match self.try_packages(files, dependencies, options) {
+            Ok(packages) => packages,
             Err(error) => Packages {
                 name: None,
                 version: None,

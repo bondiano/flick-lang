@@ -135,8 +135,18 @@ impl Command for BuildCommand {
         Some(summary::text(built.as_ref(), outcome, took, color))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn run(&self) -> Outcome {
+        // the cache key and the check of a cached build pin the same runtimes
+        #[cfg(feature = "wasm-backends")]
+        return backends::packages::remembering_contents(|| self.build());
+        #[cfg(not(feature = "wasm-backends"))]
+        self.build()
+    }
+}
+
+impl BuildCommand {
+    #[allow(clippy::too_many_lines)]
+    fn build(&self) -> Outcome {
         let progress = self.progress();
         let mut sources = SourceMap::default();
         let host = FsHost::new();
