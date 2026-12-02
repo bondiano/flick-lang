@@ -9,7 +9,7 @@
 use super::expr::{expr, expr_bp};
 use super::types;
 use super::{Ctx, Parser, Tok};
-use crate::diagnostics::codes;
+use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::placeholder_index;
 
@@ -201,19 +201,53 @@ pub(super) fn close(p: &mut Parser, opener: Tok, bare: bool, plain: bool) -> Opt
     }
     let whole = p.span(opener.start, p.prev_end());
     let at = |range: (u32, u32)| p.span(range.0, range.1);
+    // the repairs a user may choose: each `(text, each hole -> its spelling)`
+    let renumber = |holes: &[(u32, u32)], name: &dyn Fn(usize) -> String| {
+        (holes.iter().enumerate())
+            .map(|(i, &(start, end))| Edit {
+                span: p.span(start, end),
+                replacement: name(i),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut repairs: Vec<(String, Vec<Edit>)> = Vec::new();
     let problem = if !plain {
         Some((whole, "an operator section or a type annotation owns no hole: write `(_ + 1)` or annotate inside".to_owned()))
     } else if bare {
+        repairs.push((
+            "write `identity`".to_owned(),
+            vec![Edit {
+                span: whole,
+                replacement: "identity".to_owned(),
+            }],
+        ));
         Some((
             whole,
             "a hole alone is no function: write `fun x -> x` or `identity`".to_owned(),
         ))
     } else if let (Some(&a), Some(&(_, n))) = (owner.anonymous.first(), owner.numbered.first()) {
+        let next = owner.numbered.iter().map(|&(i, _)| i).max().unwrap_or(0) + 1;
+        repairs.push((
+            format!("make `_` a parameter of its own, `_{next}`"),
+            renumber(&owner.anonymous, &|_| format!("_{next}")),
+        ));
+        repairs.push((
+            "make `_` the same parameter as `_1`".to_owned(),
+            renumber(&owner.anonymous, &|_| "_1".to_owned()),
+        ));
         Some((
             at(a.max(n)),
             "a section takes `_` or numbered placeholders, not both".to_owned(),
         ))
     } else if let Some(&second) = owner.anonymous.get(1) {
+        repairs.push((
+            "number them as parameters of their own, `_1`, `_2`, …".to_owned(),
+            renumber(&owner.anonymous, &|i| format!("_{}", i + 1)),
+        ));
+        repairs.push((
+            "make them one parameter, `_1`".to_owned(),
+            renumber(&owner.anonymous, &|_| "_1".to_owned()),
+        ));
         Some((
             at(second),
             "a section has one `_`: number the parameters `_1`, `_2`, … to use more".to_owned(),
@@ -230,7 +264,12 @@ pub(super) fn close(p: &mut Parser, opener: Tok, bare: bool, plain: bool) -> Opt
     };
     let valid = problem.is_none() && !owner.spoiled;
     if let Some((span, message)) = problem {
-        p.error_at(codes::S024, span, message);
+        // a repair changes what the section means, so only a user makes it
+        let diagnostic = (repairs.into_iter()).fold(
+            Diagnostic::error(codes::S024, message, span),
+            |d, (title, edits)| d.with_fix(|| (title, edits)),
+        );
+        p.report(diagnostic);
     }
     Some(valid)
 }

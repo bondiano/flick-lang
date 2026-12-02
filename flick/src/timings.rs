@@ -35,6 +35,7 @@ struct Records {
     phases: Vec<(String, u64)>,
     /// Byte-count metrics collected inside stages.
     metrics: Vec<(String, u64)>,
+    specializations: Vec<(String, String, usize, usize)>,
     /// Modules checked, in microseconds.
     modules: Vec<(String, u64)>,
     /// What the module cache did with each module, sorted by name.
@@ -48,6 +49,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     stages: Vec::new(),
     phases: Vec::new(),
     metrics: Vec::new(),
+    specializations: Vec::new(),
     modules: Vec::new(),
     reasons: Vec::new(),
     misses: Vec::new(),
@@ -90,6 +92,12 @@ pub fn timed<T>(label: &str, work: impl FnOnce() -> T) -> T {
         phase(label, started.elapsed());
     }
     result
+}
+
+/// Per-definition counts from the selected Go specialization pass.
+#[cfg(feature = "wasm-backends")]
+pub fn specialization(name: String, key: String, hits: usize, builds: usize) {
+    records().specializations.push((name, key, hits, builds));
 }
 
 /// Byte size metric recorded during a stage when `--timings` is enabled.
@@ -186,6 +194,7 @@ struct Report {
     stages: Vec<(String, u64)>,
     phases: Vec<(String, u64)>,
     metrics: Vec<(String, u64)>,
+    specializations: Vec<(String, String, usize, usize)>,
     /// The slowest first.
     modules: Vec<(String, u64)>,
     reasons: Vec<(String, String)>,
@@ -209,6 +218,7 @@ impl Report {
             stages,
             phases: records.phases,
             metrics: records.metrics,
+            specializations: records.specializations,
             modules,
             reasons: records.reasons,
             misses: records.misses,
@@ -253,6 +263,12 @@ impl Report {
                 let _ = writeln!(out, "  and {} more", checked - EXPLAINED);
             }
         }
+        for (def, key, hits, builds) in &self.specializations {
+            let _ = writeln!(
+                out,
+                "Go specialization {def}: {hits} reused, {builds} built [{key}]"
+            );
+        }
         for miss in &self.misses {
             let _ = writeln!(out, "Build cache missed: {miss}");
         }
@@ -274,6 +290,7 @@ impl Report {
             "metrics": (self.metrics.iter())
                 .map(|(label, bytes)| json!({ "label": label, "bytes": bytes }))
                 .collect::<Vec<_>>(),
+            "specializations": self.specializations.iter().map(|(def,key,hits,builds)| json!({"definition":def,"request":key,"reused":hits,"built":builds})).collect::<Vec<_>>(),
             "modules": timed("module", &self.modules),
             "module-cache": (self.reasons.iter())
                 .map(|(module, reason)| json!({ "module": module, "reason": reason }))
@@ -290,6 +307,7 @@ fn collected() -> Records {
         stages: Vec::new(),
         phases: Vec::new(),
         metrics: Vec::new(),
+        specializations: Vec::new(),
         modules: Vec::new(),
         reasons: Vec::new(),
         misses: Vec::new(),
@@ -342,6 +360,7 @@ mod tests {
             ],
             phases: vec![("built-in modules checked".to_owned(), 1500)],
             metrics: Vec::new(),
+            specializations: Vec::new(),
             modules: vec![("A".to_owned(), 10), ("B".to_owned(), 4000)],
             reasons: vec![
                 ("A".to_owned(), "source".to_owned()),

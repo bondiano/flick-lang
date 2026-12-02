@@ -24,6 +24,8 @@ mod nested;
 mod opened;
 mod published;
 mod reach;
+#[cfg(feature = "ide")]
+pub(super) use reach::history_host;
 mod refined;
 mod short_functions;
 mod stored;

@@ -660,6 +660,14 @@ and a method an instance takes from a default of its class. In release a
 default may first become the instance's own method (devirtualization above),
 and is then called directly too.
 
+Go release builds can reuse specialized bodies from a fetched dependency pinned
+in `flick.lock` across projects. The first version covers pure generic leaf
+functions called with scalar types or tuples of scalars. Each consumer attaches
+its own source locations and builds its own Go executable. The compiler,
+backend pin, target configuration, package origin, body and concrete argument
+types determine compatibility. `--timings` reports reused and newly built
+bodies per definition and the size of each module's template page.
+
 In the release profile on Go, whole-program specialization runs after the
 per-module passes over the combined own and built-in modules reachable from
 each entry (or test suite). Each polymorphic function and static instance

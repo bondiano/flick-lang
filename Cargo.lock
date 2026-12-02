@@ -911,10 +911,12 @@ dependencies = [
 name = "flick-backend-support"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "flick-ir",
  "fln-literals",
  "proptest",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
