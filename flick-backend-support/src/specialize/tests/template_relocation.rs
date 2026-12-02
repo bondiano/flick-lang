@@ -79,8 +79,8 @@ fn rebind_template_spans_and_reject_body_or_origin_changes() {
         let counters = *page.uses.values().next().expect("one specialized First.id");
         (page.bytes, counters)
     };
-    let (page, cold) = run(&program, "locked-origin-a", &[]);
-    assert_eq!(cold, (0, 1));
+    let (page, initial_counts) = run(&program, "locked-origin-a", &[]);
+    assert_eq!(initial_counts, (0, 1));
     let first = program
         .modules
         .iter_mut()
