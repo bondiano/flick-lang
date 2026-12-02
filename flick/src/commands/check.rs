@@ -178,7 +178,10 @@ fn write_fixes(
         .filter(|d| chosen(d, only))
         .flat_map(|d| &d.fixes);
     for fix in fixes.filter(|f| f.safe) {
-        if let Some(first) = fix.edits.first() {
+        // a rewrite checked against other text than the file's is stale
+        if let Some(first) = fix.edits.first()
+            && fix.current(&outcome.sources.get(first.span.file).text)
+        {
             by_file.entry(first.span.file).or_default().push(&fix.edits);
         }
     }
@@ -188,6 +191,14 @@ fn write_fixes(
         let source = outcome.sources.get(file);
         let path = project::normalize(&cwd.join(&source.path));
         if !roots.contains(&path) {
+            continue;
+        }
+        if fs::read_to_string(&path).ok().as_deref() != Some(source.text.as_str()) {
+            let message = format!(
+                "cannot write `{}`: it changed while it was checked",
+                source.path
+            );
+            errors.push(Diagnostic::new(codes::P004, Severity::Error, message));
             continue;
         }
         match fs::write(&path, apply_fixes(&source.text, edits)) {

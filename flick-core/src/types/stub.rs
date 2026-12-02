@@ -32,6 +32,7 @@ impl Checker<'_> {
             let d = &mut self.diagnostics[since + i];
             d.fixes.push(Fix {
                 safe: true,
+                rewrite: None,
                 message: format!("write `{replacement}`"),
                 edits: vec![Edit {
                     span: Span::new(self.file, start, end),
@@ -72,6 +73,7 @@ impl Checker<'_> {
         let d = &mut self.diagnostics[since + i];
         d.fixes.push(Fix {
             safe: false,
+            rewrite: None,
             message: format!("define `{name}`"),
             edits: vec![Edit {
                 span: Span::new(self.file, end, end),

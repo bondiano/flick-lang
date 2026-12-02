@@ -132,17 +132,14 @@ fn write_go_request_fixture(root: &Path) -> &'static str {
     toml_text
 }
 
-#[test]
-fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
-    let root = temp_dir("deps_and_sum");
-    let toml_text = write_go_request_fixture(&root);
-
+fn prepare_go_fixture(root: &Path) -> Prepared {
+    let toml_text = write_go_request_fixture(root);
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let config_file = sources.add(root.join("flick.toml").display().to_string(), toml_text);
     let config = project::config::parse(toml_text, config_file).expect("config parses");
     let project = project::Project {
-        root: root.clone(),
+        root: root.to_owned(),
         config,
         config_file,
         workspace: None,
@@ -163,7 +160,7 @@ fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
         },
         sha256: sha256(b"go-component"),
     };
-    let prepared = Prepared::new(
+    Prepared::new(
         &host,
         &mut sources,
         Some(&project),
@@ -171,7 +168,13 @@ fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
         &go_plan(root.join("dist")),
         pin,
         &desc,
-    );
+    )
+}
+
+#[test]
+fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
+    let root = temp_dir("deps_and_sum");
+    let prepared = prepare_go_fixture(&root);
     assert!(
         prepared.diagnostics.is_empty(),
         "{:?}",
@@ -227,5 +230,38 @@ fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
         b"example.com/acme/math v1.2.3 h1:abc=\n"
     );
 
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn optional_go_templates_retry_the_valid_request_at_the_protocol_limit() {
+    use flick_backend::Failure;
+    use flick_backend_support::specialize::templates::INPUT_PREFIX;
+    let root = temp_dir("templates_at_protocol_limit");
+    let mut prepared = prepare_go_fixture(&root);
+    let id = format!("{INPUT_PREFIX}{}/Geo", "4".repeat(64));
+    let limit = prepared.request.program.len()
+        + prepared.bytes.values().map(Vec::len).sum::<usize>()
+        + 1024 * 1024;
+    prepared.input(id.clone(), InputKind::Resource, vec![0; limit + 1]);
+    let mut attempts = 0;
+    prepared
+        .with_optional_go_templates(|p| {
+            attempts += 1;
+            let mut inputs = DeclaredInputs::new(&p.request.inputs, |id| p.bytes.get(id).cloned())
+                .expect("verified inputs");
+            validate_request(
+                &p.request,
+                &mut inputs,
+                Limits {
+                    request_bytes: limit,
+                    ..Limits::default()
+                },
+            )
+            .map_err(Failure::Protocol)
+        })
+        .expect("cold request fits the component limits");
+    assert_eq!(attempts, 2);
+    assert!(!prepared.bytes.contains_key(&id));
     let _ = fs::remove_dir_all(&root);
 }

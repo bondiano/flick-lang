@@ -26,10 +26,13 @@ use crate::backends;
 use crate::backends::options;
 use crate::plugins;
 
+mod snapshot;
+
 /// The file system, with paths shown relative to the working directory.
 pub struct FsHost {
     pub cwd: PathBuf,
     load_backends: bool,
+    snapshot: Option<snapshot::Snapshot>,
     /// Texts that stand for files on disk, by normalized path.
     edits: HashMap<PathBuf, String>,
 }
@@ -40,7 +43,21 @@ impl FsHost {
             cwd: env::current_dir().unwrap_or_default(),
             load_backends: true,
             edits: HashMap::new(),
+            snapshot: None,
         }
+    }
+
+    pub fn snapshot() -> Self {
+        Self {
+            snapshot: Some(snapshot::Snapshot::default()),
+            ..Self::new()
+        }
+    }
+
+    pub fn inputs_current(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_none_or(snapshot::Snapshot::current)
     }
 
     /// This host, reading `edits` (by normalized path) instead of those files.
@@ -62,6 +79,7 @@ impl FsHost {
             cwd,
             load_backends: true,
             edits: HashMap::new(),
+            snapshot: None,
         }
     }
 
@@ -71,6 +89,7 @@ impl FsHost {
             cwd,
             load_backends: false,
             edits: HashMap::new(),
+            snapshot: None,
         }
     }
 
@@ -90,7 +109,10 @@ impl Host for FsHost {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match self.edits.get(&project::normalize(&self.cwd.join(path))) {
             Some(text) => Ok(text.clone().into_bytes()),
-            None => fs::read(path),
+            None => self
+                .snapshot
+                .as_ref()
+                .map_or_else(|| fs::read(path), |s| s.read(path)),
         }
     }
 

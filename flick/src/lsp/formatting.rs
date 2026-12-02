@@ -5,10 +5,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use flick_core::diagnostics::Diagnostic;
 use flick_core::fmt;
 use flick_core::fmt::canonical::{self, shortenings};
 use flick_core::plugin::Expander;
 use flick_core::source::FileId;
+
+/// A text's diagnostics and the file it was read as.
+type Analysis = Option<(Vec<Diagnostic>, FileId)>;
 use serde_json::{Value, json};
 
 use super::Reply;
@@ -37,7 +41,7 @@ impl Server {
             .map(|b| (b.block.head.clone(), Arc::clone(&b.plugin)))
             .collect();
         let shorter = (snapshot.file(&path))
-            .is_some_and(|f| !shortenings(&snapshot.analysis.diagnostics, f).is_empty());
+            .is_some_and(|f| !shortenings(&snapshot.analysis.diagnostics, f, &text).is_empty());
         let canonical = if shorter {
             self.canonical(&path, &text)
         } else {
@@ -56,9 +60,48 @@ impl Server {
     /// again with them until none is left. Each pass reuses the analysis
     /// caches, so only the changed module and what depends on it is checked.
     fn canonical(&mut self, path: &Path, text: &str) -> String {
+        self.settled(path, text, |t, analyze| canonical::canonical(t, analyze))
+    }
+
+    /// `source.fixAll.flick`, when the client asks for it: the document with
+    /// every safe fix the analysis of the open documents verifies, made and
+    /// analysed again until none is left, as `flick check --fix` makes them.
+    /// The edit names the document's version, so a client drops it once the
+    /// document has changed.
+    pub(super) fn fix_all(&mut self, path: &Path, text: &str, params: &Value) -> Option<Value> {
+        let asked = params["context"]["only"].as_array().is_some_and(|kinds| {
+            (kinds.iter().filter_map(Value::as_str))
+                .any(|k| ["source", "source.fixAll", "source.fixAll.flick"].contains(&k))
+        });
+        let snapshot = self.snapshot_for(path);
+        let file = snapshot.file(path)?;
+        if !asked || canonical::safe_fixes(&snapshot.analysis.diagnostics, file, text).is_empty() {
+            return None;
+        }
+        let fixed = self.settled(path, text, |t, analyze| canonical::fixed(t, analyze));
+        let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+        let version = self.versions.get(path).copied();
+        Some(json!({
+            "title": "fix every safe problem",
+            "kind": "source.fixAll.flick",
+            "edit": { "documentChanges": [{
+                "textDocument": { "uri": protocol::uri_of(path), "version": version },
+                "edits": [{ "range": protocol::range(text, 0, end), "newText": fixed }],
+            }] },
+        }))
+    }
+
+    /// `text`, the document at `path`, settled by `settle` over the analyses
+    /// of the open documents with it in place.
+    fn settled(
+        &mut self,
+        path: &Path,
+        text: &str,
+        settle: impl FnOnce(&str, &mut dyn FnMut(&str) -> Analysis) -> Result<String, String>,
+    ) -> String {
         let mut docs = self.docs.clone();
         let caches = &mut self.caches;
-        canonical::canonical(text, |current| {
+        settle(text, &mut |current: &str| {
             docs.insert(path.to_owned(), current.to_owned());
             let snapshot = analyze(&docs, path, caches);
             let file = snapshot.file(path)?;

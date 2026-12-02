@@ -37,6 +37,7 @@ mod assets_tests;
 mod component_tests;
 mod exports;
 mod go;
+mod go_templates;
 #[cfg(test)]
 mod go_tests;
 mod inline;
