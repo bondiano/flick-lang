@@ -153,7 +153,7 @@ Overpass serves headings, reading text, and controls. JetBrains Mono serves sour
 
 ## Layout
 
-The fixed header is 3.75rem tall. Reading pages center a column up to 56rem wide within the main pane. On wider screens the sidebar takes 17.5rem and the table of contents sits alongside the article. Below 72rem the contents move into a top strip, and below 50rem the sidebar gives way to mobile navigation. The root font scales from 16px to 18px.
+The fixed header is 3.75rem tall. Reading pages center a column up to 56rem wide within the main pane. On wider screens the sidebar takes 17.5rem and the table of contents sits alongside the article. The table of contents keeps the sidebar's width and follows the article. Past 106rem the sidebar, article, and contents stay together in a centered frame. Below 72rem the contents move into a top strip, and below 50rem the sidebar gives way to mobile navigation. The root font scales from 16px to 18px.
 
 The landing page keeps the live signature and compiler result together in one panel. The route map runs vertically below 40rem and switches to its wide drawing above that width. The introduction and proof panel share a row from 60rem. The violet return line connects the proof to the rest of the page, where the route can turn between columns from 75rem. The playground lets the source and output panes share a divider.
 
@@ -188,7 +188,7 @@ A 2px foreground border encloses the icon and text field. Muted ink marks the ic
 
 ### Navigation
 
-The shared header pairs the wordmark with top-level links and utility controls. A violet underline marks the current section, and violet text marks hover. At narrow widths the full navigation is available from the menu button. The documentation sidebar uses a line and station marker to identify the current section.
+The shared header pairs the wordmark with top-level links and utility controls. A violet underline marks the current section, and violet text marks hover. On docs, playground, and REPL pages a violet hairline under the header fills as the page scrolls. Moving between pages crossfades the page while the header and the documentation sidebar stay in place. At narrow widths the full navigation is available from the menu button. The documentation sidebar uses a line and station marker to identify the current section.
 
 ### Chapter cards
 
