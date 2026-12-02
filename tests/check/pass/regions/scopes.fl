@@ -56,6 +56,13 @@ let named path = scope outer {
   }
 }
 
+/// A section that uses a resource is free to run inside the scope.
+exclaimed : Path ->{FileSystem; OpenError, ReadError} String
+let exclaimed path = scope {
+  let file = FileSystem.open_scoped path
+  (FileSystem.read_all _1 ++ "!") file
+}
+
 report : Failure {ReadError} ->{FileSystem} Unit
 let report failure = ()
 

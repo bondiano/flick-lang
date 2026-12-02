@@ -197,9 +197,8 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
         "specialized List.sort still boxes Ordering:\n{sort_copy}"
     );
     assert!(
-        sort_copy.contains("flickrt.ListSortLess")
-            && sort_copy.contains("flickrt.AsInt(t1) < flickrt.AsInt(t2)"),
-        "expected ListSortLess with direct int32 comparison:\n{sort_copy}"
+        sort_copy.contains("flickrt.ListSortOrdered(l_xs)"),
+        "expected ListSortOrdered over []int32:\n{sort_copy}"
     );
 
     let (dbg_artifacts, dbg_diags) = build_go_program(src, false);

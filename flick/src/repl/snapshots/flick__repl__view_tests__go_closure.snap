@@ -7,13 +7,16 @@ var V_Repl_View__it flickrt.Value
 
 func init_Repl_View() {
 	{
-		V_Repl_View__it = F_List__map(
-			nil,
-			flickrt.Fn(func(fb *flickrt.Fiber, l__x24_section flickrt.Value) flickrt.Value {
+		V_Repl_View__it = flickrt.BoxListInt(
+			flickrt.ListMapSlice(
+				nil,
+				[]int32{int32(1), int32(2)},
+				func(fb *flickrt.Fiber, p0 int32) int32 {
+					var l__x24_section int32 = p0
 //line ../../../Repl/View.fl:3
-				return flickrt.AddInt(flickrt.AsInt(l__x24_section), int32(1))
-			}),
-			[]flickrt.Value{int32(1), int32(2)},
+					return flickrt.AddInt(l__x24_section, int32(1))
+				},
+			),
 		)
 	}
 }

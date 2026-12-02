@@ -317,12 +317,26 @@ mod wasm {
             "let point =\n    pairs {\n      x = 1.0\n    }",
         );
         let root = app("plugins-fmt", &main);
-        let written = flick(&root, &["fmt"]);
-        assert!(written.status.success(), "{written:?}");
+        let laid_out = flick(&root, &["fmt", "--layout-only"]);
+        assert!(laid_out.status.success(), "{laid_out:?}");
         // `pairs` gives no layout: the block keeps its lines, which move with its head
         assert_eq!(trace(&root), ["collect pairs", "format pairs pairs"]);
         let text = fs::read_to_string(root.join("app/src/App/Main.fl")).expect("read");
         assert!(text.contains("let point = pairs {\n  x = 1.0\n}"), "{text}");
+        // the typed pass checks the project first, which expands the block
+        fs::remove_file(root.join("trace")).expect("remove the trace");
+        let written = flick(&root, &["fmt"]);
+        assert!(written.status.success(), "{written:?}");
+        assert_eq!(
+            trace(&root),
+            [
+                "collect pairs",
+                "publish pairs",
+                "expand pairs pairs",
+                "collect pairs",
+                "format pairs pairs"
+            ]
+        );
     }
 
     #[test]

@@ -15,6 +15,10 @@ second argument
 19
 [false, true]
 hi!
+section made
+first stage applied
+second stage
+105
 [2, 4, 6]
 4
 { name = "a", total = 2 }

@@ -140,3 +140,50 @@ fn recursive_opaque_fixture_with_prelude_builds_and_lays_out_without_overflow() 
         ));
     }
 }
+
+/// T10: imported opaque aliases keep their nominal identities across the layout boundary.
+#[test]
+fn equal_integer_layouts_keep_distinct_nominal_types() {
+    use crate::ir::tests::{check_text, check_text_with};
+
+    let (module, interface) = check_text(
+        "Ids",
+        "module Ids exposing (UserId, OrderId, user, order)\n\
+         opaque type alias UserId = Int\n\
+         opaque type alias OrderId = Int\n\
+         user : UserId\nlet user = 7\n\
+         order : OrderId\nlet order = 7\n",
+    )
+    .expect("both nominal wrappers accept an integer in their defining module");
+    let program = Program {
+        ir_version: flick_ir::VERSION.into(),
+        compiler: String::new(),
+        files: Vec::new(),
+        modules: vec![module],
+        lang: lang_items(),
+    };
+    let mut types = flick_ir::TypeInterner::new();
+    let user = types.named("Ids", "UserId", vec![]);
+    let order = types.named("Ids", "OrderId", vec![]);
+    let int = types.named("Prelude", "Int", vec![]);
+    for table in [PrimitiveTable::target_32(), PrimitiveTable::target_64()] {
+        let mut engine = LayoutEngine::new(&program, table).expect("valid declarations");
+        let expected = engine.layout(&int).expect("integer layout");
+        assert_eq!(engine.layout(&user).expect("user layout"), expected);
+        assert_eq!(engine.layout(&order).expect("order layout"), expected);
+    }
+    let mut imports = crate::types::builtins().to_vec();
+    imports.push(interface);
+    let consumer = |name| {
+        format!(
+            "module Use exposing (value)\nimport Ids\nvalue : Ids.UserId\nlet value = Ids.{name}\n"
+        )
+    };
+    check_text_with("Use", &consumer("user"), &imports).expect("same nominal type");
+    let errors = check_text_with("Use", &consumer("order"), &imports)
+        .expect_err("using an order as a user must fail");
+    let [error] = errors.as_slice() else {
+        panic!("expected one type mismatch: {errors:?}");
+    };
+    assert_eq!(error.code.to_string(), "FLICK-T003", "{error:?}");
+}

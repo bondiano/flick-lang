@@ -9,7 +9,9 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::markdown::{self, Block, Mode};
 use flick_core::source::{FileId, SourceMap};
 
-use super::{FIX_PASSES, chosen, taken};
+use flick_core::diagnostics::taken;
+
+use super::{FIX_PASSES, chosen};
 
 /// Whether `path` names a Markdown page rather than Flick sources.
 pub fn is_page(path: &str) -> bool {
