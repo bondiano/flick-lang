@@ -285,8 +285,9 @@ export class ReplSessionHost {
   /** Submits a Flick phrase (or `:backend` / `:handle` / `:provide`) on the active engine. */
   async submit(input: string, width = 80, limits?: PrintLimits): Promise<ReplEvalOutcome> {
     const trimmed = input.trim();
-    if (trimmed === ":backend js" || trimmed === ":backend vm") {
-      const target: ReplBackend = trimmed === ":backend js" ? "js" : "vm";
+    const backendMatch = /^:backend\s+(vm|js)$/.exec(trimmed);
+    if (backendMatch !== null) {
+      const target: ReplBackend = backendMatch[1] === "js" ? "js" : "vm";
       const report = await this.switchBackend(target);
       const parts = [`switched backend to ${report.backend}`];
       if (report.lostLetBang.length > 0) {

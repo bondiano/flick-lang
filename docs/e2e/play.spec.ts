@@ -238,6 +238,23 @@ test("the old Transpile page opens the JavaScript tab", async ({ page }) => {
   await expect(page.locator(".fp-generated-code")).toContainText("export const main");
 });
 
+test("the .d.ts tab highlights TypeScript declarations", async ({ page }) => {
+  await page.goto("/play/?tab=dts");
+  await ready(page);
+  await expect(page.locator(".fp-tabs .fp-on")).toHaveText(".d.ts");
+  const code = page.locator(".fp-generated-code");
+  await expect(code).toContainText("export declare const main", { timeout: 30_000 });
+  await expect(code.locator(".fp-token-keyword").first()).toBeVisible({ timeout: 30_000 });
+  await expect(code.locator(".fp-token-string").first()).toBeVisible();
+  const colours = await code.evaluate((el) => ({
+    base: getComputedStyle(el).color,
+    keyword: getComputedStyle(el.querySelector(".fp-token-keyword")!).color,
+    string: getComputedStyle(el.querySelector(".fp-token-string")!).color,
+  }));
+  expect(colours.keyword).not.toBe(colours.base);
+  expect(colours.string).not.toBe(colours.base);
+});
+
 test("an example from the gallery fails with its code", async ({ page }) => {
   await page.goto("/play/");
   await ready(page);

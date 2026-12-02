@@ -234,6 +234,7 @@ type alias Model = {
   history_draft : String
   editing_cell : Int
   editing_text : String
+  cell_editor_open : Bool
   expanded_cells : List Int
   running : Bool
   /// The phrase being evaluated, shown in the transcript until its cell arrives.
@@ -341,6 +342,7 @@ let initial_model config = {
   history_draft = ""
   editing_cell = -1
   editing_text = ""
+  cell_editor_open = false
   expanded_cells = []
   running = false
   in_flight = ""
@@ -380,15 +382,15 @@ let help_text locale =
     String.join "\n" [
       "Команды веб-REPL Flick:",
       "  <фраза>                        Вычислить выражение, объявление или let! p = expr",
-      "  :t <выражение>                 Показать выведенный тип без вычисления",
-      "  :k <тип>                       Показать род (kind) типа",
-      "  :i <имя>                       Показать определение, тип и экземпляры классов",
+      "  :t <выражение>                 Показать выведенный тип без вычисления (:type)",
+      "  :k <тип>                       Показать род (kind) типа (:kind)",
+      "  :i <имя>                       Показать определение, тип и экземпляры классов (:info)",
       "  :browse [Модуль]               Список экспортов текущей сессии или модуля (:b)",
       "  :ls [префикс]                  Список видимых имён в области видимости",
       "  :doc <имя>                     Показать документацию для имени или типа",
       "  :search [--all] <запрос>       Поиск функций по сигнатуре типа или имени",
       "  :ir [--opt] [--all] <фраза>    Показать переносимое IR для фразы без вычисления",
-      "  :bc [--all] [--release] <выр>  Инспектор байткода регистровой ВМ Tier-1 без вычисления",
+      "  :bc [--all] [--release] <выр>  Инспектор байткода ВМ Tier-1 (:bytecode)",
       "  :alloc [--check-leaks] <выр>   Измерить аллокации, FBIP-переиспользование и утечки (ВМ)",
       "  :time [--runs N] <выр>         Измерить время выполнения выражения (медиана/IQR при N > 1)",
       "  :fix | :fix!                   Показать или сразу применить безопасное исправление",
@@ -397,8 +399,8 @@ let help_text locale =
       "  :image save|load <имя> | list  Сохранить, загрузить или показать образы ВМ в IndexedDB",
       "  :rerun <номер>                 Повторно выполнить записанную фразу (напр., после потери let!)",
       "  :backend [vm | js]             Показать или переключить движок (ВМ WebAssembly или JS rt)",
-      "  :reset                         Сбросить сессию, кучу и историю",
-      "  :help                          Показать эту справку",
+      "  :reset                         Сбросить сессию, кучу и историю (:clear)",
+      "  :help                          Показать эту справку (:h, :?)",
       "",
       "Клавиши: Enter — отправить (Shift-Enter — перенос строки), Up/Down — история, Tab — дополнение, Esc/Ctrl-C — стоп.",
     ]
@@ -406,15 +408,15 @@ let help_text locale =
     String.join "\n" [
       "Flick web REPL commands:",
       "  <phrase>                       Evaluate an expression, declaration, or let! p = expr",
-      "  :t <expr>                      Show the inferred type without evaluating",
-      "  :k <type>                      Show the kind of a type",
-      "  :i <name>                      Show definition, signature, and class instances",
+      "  :t <expr>                      Show the inferred type without evaluating (:type)",
+      "  :k <type>                      Show the kind of a type (:kind)",
+      "  :i <name>                      Show definition, signature, and class instances (:info)",
       "  :browse [Module]               List exports of the current session or a module (:b)",
       "  :ls [prefix]                   List visible names in scope",
       "  :doc <name>                    Show documentation for a name or type",
       "  :search [--all] <query>        Search functions by type signature or name",
       "  :ir [--opt] [--all] <phrase>   Show portable IR for a phrase without evaluating",
-      "  :bc [--all] [--release] <expr> Inspect Tier-1 register VM bytecode without evaluating",
+      "  :bc [--all] [--release] <expr> Inspect Tier-1 register VM bytecode (:bytecode)",
       "  :alloc [--check-leaks] <expr>  Measure VM heap allocations, FBIP reuse, RC ops, and leaks",
       "  :time [--runs N] <expr>        Measure evaluation wall time (median/IQR when N > 1)",
       "  :fix | :fix!                   Preview or immediately apply safe fixes for the last error",
@@ -423,8 +425,8 @@ let help_text locale =
       "  :image save|load <name> | list Save, load, or list named VM images in IndexedDB",
       "  :rerun <number>                Re-run a recorded phrase (e.g. to recreate a lost let! binding)",
       "  :backend [vm | js]             Show or switch live execution engine (WebAssembly VM or rt JS)",
-      "  :reset                         Reset session state, heap, and cells",
-      "  :help                          Show this help text",
+      "  :reset                         Reset session state, heap, and cells (:clear)",
+      "  :help                          Show this help text (:h, :?)",
       "",
       "Keys: Enter submits (Shift-Enter inserts newline), Up/Down walks history, Tab completes, Esc/Ctrl-C stops.",
     ]

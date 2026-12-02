@@ -9,6 +9,7 @@ module Actions exposing (
   start_edit_cell,
   cancel_edit_cell,
   update_edit_text,
+  sync_from_cell_editor,
   resubmit_edited_cell,
   apply_safe_fix,
   run_doc_target,
@@ -39,6 +40,7 @@ module Actions exposing (
 import Bridge exposing (
   boot_runtime,
   bytecode_query,
+  cell_editor_text,
   clear_autosave_and_hash,
   copy_text,
   editor_text,
@@ -53,6 +55,7 @@ import Bridge exposing (
   is_highlighting_ready,
   measure_alloc,
   measure_time,
+  mount_cell_editor,
   mount_console_editor,
   persist_autosave,
   phrase_source_by_id,
@@ -63,9 +66,10 @@ import Bridge exposing (
   scroll_transcript,
   set_editor_text,
   share_session_link,
-  use_guest_editor,
   switch_engine,
   take_live_streams,
+  unmount_cell_editor,
+  use_guest_editor,
 )
 import JsError exposing (JsError(..))
 import PeerIO
@@ -281,6 +285,7 @@ let enter_editor m draft history = {
   history_draft = ""
   editing_cell = -1
   editing_text = ""
+  cell_editor_open = false
   expanded_cells = []
   revision = m.revision + 1
   running = false
@@ -293,6 +298,7 @@ switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{Atom.Write} U
 let switch_peer_editor model old peer =
   if peer.role == "guest" && old.peer.role != "guest" then
     let draft = if old.editor_open then editor_text () else old.pending
+    unmount_cell_editor ()
     use_guest_editor true ""
     update model (fun m -> {
       ...(enter_editor m "" [])
@@ -300,6 +306,7 @@ let switch_peer_editor model old peer =
       peer_local_history = m.history
     })
   else if peer.role != "guest" && old.peer.role == "guest" then
+    unmount_cell_editor ()
     use_guest_editor false old.peer_local_draft
     update model (fun m -> {
       ...(enter_editor m m.peer_local_draft m.peer_local_history)
@@ -686,8 +693,9 @@ let run_fix_apply model raw =
   let output =
     try preview_last_fix () with
     | JsError err -> info_output "fault" err.message
-  if String.trim output.safe_fix_rewritten != "" then
-    run_eval model output.safe_fix_rewritten
+  let rewritten = String.trim output.safe_fix_rewritten
+  if rewritten != "" then
+    run_eval model rewritten
   else
     append_cell model raw output
     update model ({ ..._; running = false })
@@ -855,7 +863,7 @@ let run_pending_cell model cell_id =
         cells = List.map (replace_cell_output cell_id output) cur.cells
       })
       save_session model
-      ignore (focus_editor ())
+      if (Atom.current model).editing_cell == -1 then ignore (focus_editor ())
 
 shareable_tags : List String
 let shareable_tags = ["declaration", "value", "let_bang", "pending_let_bang"]
@@ -893,6 +901,92 @@ let is_cli_only_command cmd =
   | ":load" | ":save" | ":stash" | ":edit" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" | ":js" | ":go" | ":tui" | ":debug" | ":bg" | ":jobs" | ":kill" | ":restart" | ":profile" | ":compare" | ":output" | ":paste" | ":set" | ":drop" | ":quit" | ":q" ->
     true
   | _ -> false
+
+web_repl_commands : List String
+let web_repl_commands = [
+  ":t",
+  ":type",
+  ":k",
+  ":kind",
+  ":i",
+  ":info",
+  ":browse",
+  ":b",
+  ":ls",
+  ":doc",
+  ":search",
+  ":ir",
+  ":bc",
+  ":bytecode",
+  ":alloc",
+  ":time",
+  ":fix",
+  ":fix!",
+  ":handle",
+  ":provide",
+  ":image",
+  ":rerun",
+  ":backend",
+  ":reset",
+  ":clear",
+  ":help",
+  ":h",
+  ":?",
+]
+
+char_at_or : String -> Int -> Int
+let char_at_or s idx =
+  match String.char_code_at idx s with
+  | Some c -> c
+  | None -> -1
+
+min_int : Int -> Int -> Int
+let min_int = (if _1 < _2 then _1 else _2)
+
+edit_distance_capped : String -> String -> Int
+let edit_distance_capped a b =
+  let la = String.length a
+  let lb = String.length b
+  step : Int -> Int -> Int -> Int
+  let rec step i j budget =
+    if budget < 0 then
+      3
+    else if i >= la then
+      min_int (lb - j) 3
+    else if j >= lb then
+      min_int (la - i) 3
+    else if char_at_or a i == char_at_or b j then
+      step (i + 1) (j + 1) budget
+    else
+      let sub = 1 + step (i + 1) (j + 1) (budget - 1)
+      let ins = 1 + step i (j + 1) (budget - 1)
+      let del = 1 + step (i + 1) j (budget - 1)
+      min_int sub (min_int ins del)
+  if la - lb > 2 || lb - la > 2 then 3 else step 0 0 2
+
+suggest_commands : String -> List String
+let suggest_commands cmd =
+  let scored = List.map (_1, edit_distance_capped cmd _1) web_repl_commands
+  let close = List.filter (fun (_, d) -> d <= 2) scored
+  min_dist : List (String, Int) -> Int -> Int
+  let rec min_dist items best =
+    match items with
+    | [] -> best
+    | [(_, d), ...rest] -> min_dist rest (min_int d best)
+  let best = min_dist close 3
+  if best > 2 then
+    []
+  else
+    List.take 3 (List.map (fun (c, _) -> c) (List.filter (fun (_, d) -> d == best) close))
+
+format_code_list : Locale -> List String -> String
+let format_code_list locale items =
+  let wrapped = List.map ("`" ++ _ ++ "`") items
+  match wrapped with
+  | [] -> ""
+  | [a] -> a
+  | [a, b] -> a ++ tr locale " or " " или " ++ b
+  | _ -> String.join ", " wrapped
 
 run_backend_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
 let run_backend_command model m raw rest =
@@ -954,10 +1048,22 @@ let report_unknown_command model locale raw cmd =
           ++ cmd
           ++ "` доступна только в терминальном REPL (`flick repl`); введите `:help`")
     else
-      tr
-        locale
-        ("unknown command `" ++ cmd ++ "` (try `:help`)")
-        ("неизвестная команда `" ++ cmd ++ "` (введите `:help`)")
+      let suggestions = suggest_commands cmd
+      if List.is_empty suggestions then
+        tr
+          locale
+          ("unknown command `" ++ cmd ++ "` (try `:help`)")
+          ("неизвестная команда `" ++ cmd ++ "` (введите `:help`)")
+      else
+        let formatted = format_code_list locale suggestions
+        tr
+          locale
+          ("unknown command `" ++ cmd ++ "` — did you mean " ++ formatted ++ "? (try `:help`)")
+          ("неизвестная команда `"
+            ++ cmd
+            ++ "` — возможно, вы имели в виду "
+            ++ formatted
+            ++ "? (введите `:help`)")
   append_cell model raw (info_output "fault" msg)
 
 dispatch_query_or_tool :
@@ -1065,7 +1171,7 @@ let submit model raw from_prompt =
       if from_prompt then clear_pending model
       push_history model trimmed
       if peer.role == "local" then dispatch_command model m raw trimmed
-      ignore (focus_editor ())
+      if (Atom.current model).editing_cell == -1 then ignore (focus_editor ())
 
 submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
 let submit_pending model =
@@ -1075,22 +1181,47 @@ let submit_pending model =
 submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let submit_input model raw = submit model raw false
 
-start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write} Unit
+start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write, Async} Unit
 let start_edit_cell model cell =
-  update model ({ ..._; editing_cell = cell.id; editing_text = cell.input })
+  let m = Atom.current model
+  if not m.running then
+    unmount_cell_editor ()
+    update
+      model
+      ({
+        ..._
+        editing_cell = cell.id
+        editing_text = cell.input
+        cell_editor_open = false
+      })
+    let label = tr m.locale "Edit earlier phrase" "Редактировать фразу"
+    let mounted =
+      try mount_cell_editor cell.id cell.input label with
+      | JsError _ -> false
+    if mounted && (Atom.current model).editing_cell == cell.id then
+      update model ({ ..._; cell_editor_open = true })
 
 cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
-let cancel_edit_cell model = update model ({ ..._; editing_cell = -1; editing_text = "" })
+let cancel_edit_cell model =
+  unmount_cell_editor ()
+  update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
+  ignore (focus_editor ())
 
 update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
 let update_edit_text model text = update model ({ ..._; editing_text = text })
 
+sync_from_cell_editor : Atom.Writable Model ->{Atom.Write} Unit
+let sync_from_cell_editor model =
+  let text = cell_editor_text ()
+  update model ({ ..._; editing_text = text })
+
 resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
 let resubmit_edited_cell model =
-  let m = Atom.current model
-  let text = String.trim m.editing_text
-  update model ({ ..._; editing_cell = -1; editing_text = "" })
-  if text != "" then submit_input model text
+  let raw = cell_editor_text ()
+  let text = String.trim raw
+  unmount_cell_editor ()
+  update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
+  if text != "" then submit_input model text else ignore (focus_editor ())
 
 apply_safe_fix : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let apply_safe_fix model rewritten =
@@ -1203,7 +1334,10 @@ let stop_running model =
 reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let reset_session model =
   let m = Atom.current model
-  update model ({ ..._; running = true })
+  unmount_cell_editor ()
+  update
+    model
+    ({ ..._; running = true; editing_cell = -1; editing_text = ""; cell_editor_open = false })
   try
     reset_engine ()
     let storage_ok =
@@ -1221,6 +1355,7 @@ let reset_session model =
       history_draft = ""
       editing_cell = -1
       editing_text = ""
+      cell_editor_open = false
       expanded_cells = []
       running = false
       in_flight = ""
