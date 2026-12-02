@@ -74,7 +74,7 @@ hooks_box : Locale -> List String -> Ui
 let hooks_box locale hooks = ui {
   div { class_name = "fp-test-hooks" }
     span { class_name = "fp-test-hooks-label" }
-      (text (tr locale "Suite setup:" "Хуки и фикстуры:"))
+      text (tr locale "Suite setup:" "Хуки и фикстуры:")
     span { class_name = "fp-test-hooks-list" } (text (String.join ", " hooks))
 }
 
@@ -83,11 +83,11 @@ let code_preview_box m preview =
   if preview.snippet == "" then
     ui {
       paragraph
-        (text
+        text
           (tr
             m.locale
             "Generated dynamically by this module."
-            "Этот тест формируется модулем динамически."))
+            "Этот тест формируется модулем динамически.")
     }
   else
     let nodes =
@@ -102,7 +102,7 @@ let code_preview_box m preview =
           tab_index = Some 0
           aria_label = Some (tr m.locale "Read-only test source" "Код теста (только чтение)")
         }
-        (pre { class_name = "fp-test-code" } nodes)
+        pre { class_name = "fp-test-code" } nodes
     }
 
 failure_box : Option TestOutcome -> Ui
@@ -165,15 +165,19 @@ let test_row_item model m run_outcomes full_name =
                 (status_badge m.locale outcome)
                 (span
                   { class_name = "fp-test-row-body" }
-                  (if crumb != "" then
-                    span { class_name = "fp-test-crumb" } (text crumb)
-                  else
-                    empty)
+                  (
+                    if crumb != "" then
+                      span { class_name = "fp-test-crumb" } (text crumb)
+                    else
+                      empty
+                  )
                   (span { class_name = "fp-test-name" } (text case_name)))
-                (if preview.tags != [] then
-                  span { class_name = "fp-test-tags" } (List.map tag_chip preview.tags)
-                else
-                  empty)
+                (
+                  if preview.tags != [] then
+                    span { class_name = "fp-test-tags" } (List.map tag_chip preview.tags)
+                  else
+                    empty
+                )
                 (span
                   { class_name = "fp-test-chevron" }
                   (if open then Icons.chevron_down else Icons.chevron_right)))
@@ -231,7 +235,8 @@ failure_state : Model -> Ui
 let failure_state m = ui {
   div { class_name = "fp-testlist-empty" }
     paragraph
-      (text (tr m.locale "Could not list tests for this module." "Не удалось получить список тестов."))
+      text
+        tr m.locale "Could not list tests for this module." "Не удалось получить список тестов."
     if m.listed_error != "" then
       pre { class_name = "fp-failure-detail" } (text m.listed_error)
     else
@@ -272,7 +277,7 @@ let list_body model m =
               class_name = Some "fp-testlist-items"
               aria_label = Some (tr m.locale "Test list" "Список тестов")
             }
-            (list (List.map (test_row model m run_outcomes) m.listed_names))
+            list (List.map (test_row model m run_outcomes) m.listed_names)
       }
 
 /// Read-only list of discovered tests: dry-run listing without running bodies or hooks,
