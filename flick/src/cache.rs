@@ -74,14 +74,20 @@ pub fn key(
     );
     // a variable a plugin may read, by its SHA-256: the key's hash is weak
     for name in project.config.plugins.values().flat_map(|g| &g.env) {
-        let value = env::var(name).unwrap_or_default();
-        key.add(format!("env {name}"), hash([value.as_bytes()]));
+        let value = env::var(name).ok();
+        key.add(
+            format!("env {name}"),
+            hash(value.as_deref().map(str::as_bytes)),
+        );
     }
     for path in input_files_for(project, &selected, target_override, Some(backend_options)) {
-        key.add(
-            format!("input {}", path.display()),
-            fs::read(path).unwrap_or_default(),
-        );
+        match fs::read(&path) {
+            Ok(bytes) => key.add(format!("input {}", path.display()), bytes),
+            Err(error) => key.add(
+                format!("unavailable {}", path.display()),
+                error.kind().to_string(),
+            ),
+        }
     }
     key.into()
 }

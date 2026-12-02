@@ -116,6 +116,12 @@ fn a_granted_file_is_read_and_a_change_to_it_expands_again() {
     let (ir, _) = built(&host, reads(&["notes"]));
     assert!(ir.contains("\"second\""), "{ir}");
     assert_eq!(host.calls(), (1, 2));
+    let (_, found) = built(&host, Grants::default());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("FLICK-P038 "), "{found:?}");
+    let (ir, found) = built(&host, reads(&["notes"]));
+    assert!(found.is_empty(), "{found:?}");
+    assert!(ir.contains("\"second\""), "{ir}");
 }
 
 #[test]
