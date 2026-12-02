@@ -17,6 +17,15 @@ impl Checker<'_> {
         self.top.current.map(|i| self.top.items[i].decl.range().1)
     }
 
+    /// The number of parameters written on the declaration of this
+    /// module's top-level value `name`: `let f a b = …` names two, `let f = …`
+    /// none.
+    pub(in crate::types) fn written_params(&self, name: &str) -> usize {
+        let decl = self.top.by_name.get(name).map(|&i| self.top.items[i].decl);
+        let params = decl.and_then(|d| d.nodes().find(|n| n.kind == K::Params));
+        params.map_or(0, |p| p.nodes().count())
+    }
+
     /// The type the signature of this module's top-level value `name` gives.
     pub(in crate::types) fn signed_type(&self, name: &str) -> Option<Type> {
         let i = *self.top.by_name.get(name)?;

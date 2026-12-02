@@ -2,15 +2,10 @@
 title: "FLICK-T052"
 ---
 
-`fun x -> f x` is a function that calls `f` with its parameter: `f` is
-that function already. The quick fix writes `f`. With more arguments,
-`fun x -> f a x` is `f a`. That fix is not applied by `flick check --fix`,
-because `f a` then runs once when the function is made. A class method,
-such as `pure`, is not reported: it finds its instance at the call.
+Retired. The compiler reported a `fun` that only passes its parameter on,
+`fun x -> f x`, with a fix to `f` or to `f a`. That fix could make `f a`
+run once when the function was made instead of at each call. `FLICK-T097`
+now reports such a `fun` with a form that keeps when each part runs: see
+`flick explain T097`.
 
-```flick
-# double : Float -> Float
-# let double = (* 2)
-doubled : List Float -> List Float
-let doubled xs = List.map double xs
-```
+The code remains registered for historical diagnostics and is never reused.

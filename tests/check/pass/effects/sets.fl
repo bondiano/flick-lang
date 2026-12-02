@@ -97,7 +97,7 @@ each : (String ->{...Orders} String) -> String ->{...Orders} String
 let each f name = f name
 
 narrow : String ->{...Orders} String
-let narrow name = each (fun x -> Users.find x) name
+let narrow name = each (Users.find _) name
 
 // catching one error leaves the rest of the set
 caught : String ->{Log, Users, Billing; InvalidEmail, OrderNotFound} String

@@ -64,7 +64,7 @@ let keep cell work = Ref.set cell work
 
 cells : Ref (Float ->{Repo Int} Option Int) -> Ref (Float ->{Repo String} Option String) ->{} Unit
 let cells ints texts =
-  keep ints (fun id -> Repo.find id)
+  keep ints (Repo.find _)
   keep texts lookup
 
 found : (forall a. Float ->{Repo a} Option a) ->{} (Option Int, Option String)

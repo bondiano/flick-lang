@@ -1,11 +1,18 @@
-//! T097: a `fun` or a section that a shorter accessor, operator or section
-//! spells the same. Each replacement desugars back to the function it
-//! replaces: a section is checked and lowered as exactly that `fun`
-//! (`types/sections.rs`), so types, stages, captures and the order of
-//! evaluation stay. A candidate must cost strictly less: fewer tokens, then
-//! the earlier family of identity, accessor, bare operator, operator
-//! section, application hole, anonymous section, numbered section, lambda.
+//! T097: a `fun`, a section, an application hole or a composition that a
+//! shorter form spells the same. Each replacement desugars back to the
+//! function it replaces: a section or an application hole is checked and
+//! lowered as exactly that `fun` (`types/sections.rs`, `types/holes.rs`), so
+//! types, stages, captures and the order of evaluation stay; a reference or
+//! a partial application only where making it runs nothing
+//! ([`forwarding`]). A candidate must cost strictly less: fewer tokens, then
+//! the earlier family of reference, accessor, bare operator, partial
+//! application, operator section, application hole, anonymous section,
+//! numbered section, composition, lambda.
 
+mod forwarding;
+
+use super::super::holes::has_hole;
+use super::super::pipes::composes;
 use super::super::sections::section_holes;
 use std::fmt::Write as _;
 
@@ -20,11 +27,15 @@ use crate::syntax::lexer;
 /// The families of function forms, cheapest first, for ties in length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Family {
+    Reference = 0,
     Accessor = 1,
     Operator = 2,
+    PartialApplication = 3,
     OperatorSection = 4,
+    ApplicationHole = 5,
     Anonymous = 6,
     Numbered = 7,
+    Composition = 8,
     Lambda = 9,
 }
 
@@ -65,13 +76,13 @@ impl Checker<'_> {
         // the `fun` and the parentheses around it go together
         match node.kind {
             K::ParenExpr => {
-                if let Some(f) = node.nodes().next().filter(|f| f.kind == K::FunExpr) {
-                    self.shorten(node, self.lambda_function(f), None);
+                if let Some(inner) = node.nodes().next() {
+                    self.shorten_expression(node, inner);
                 }
             }
             K::Block => {
-                if let Some(f) = single(node).filter(|f| f.kind == K::FunExpr) {
-                    self.shorten(f, self.lambda_function(f), None);
+                if let Some(only) = single(node) {
+                    self.shorten_expression(only, only);
                 }
                 for decl in node.nodes().filter(|n| n.kind == K::LetDecl) {
                     self.shorten_declaration(decl, false);
@@ -83,6 +94,22 @@ impl Checker<'_> {
                 }
             }
             K::SectionExpr => self.shorten(node, self.section_function(node), None),
+            _ => {}
+        }
+    }
+
+    /// `expr`, written as `whole`, when it is a `fun`, an application hole
+    /// or a composition with a shorter form.
+    fn shorten_expression(&mut self, whole: &Node, expr: &Node) {
+        match expr.kind {
+            K::FunExpr => self.shorten(whole, self.lambda_function(expr), None),
+            K::AppExpr if has_hole(expr) => self.shorten(whole, self.hole_function(expr), None),
+            K::BinExpr if composes(expr) => {
+                if let Some(form) = self.composition_form(expr) {
+                    let forms = vec![(form, Family::Anonymous)];
+                    self.rewrite(whole, Family::Composition, forms, None);
+                }
+            }
             _ => {}
         }
     }
@@ -147,19 +174,35 @@ impl Checker<'_> {
         declaration: Option<(u32, u32)>,
     ) {
         let Some(function) = function else { return };
+        let forms = self.shorter_forms(&function);
+        self.rewrite(whole, function.family, forms, declaration);
+    }
+
+    /// Reports the cheapest of `forms` when it costs less than `whole`, a
+    /// function of `family`.
+    fn rewrite(
+        &mut self,
+        whole: &Node,
+        family: Family,
+        forms: Vec<(String, Family)>,
+        declaration: Option<(u32, u32)>,
+    ) {
         // code a plugin generated has no source to rewrite
         if whole.range().0 >= self.generated || whole.tokens().iter().any(|t| t.kind.is_comment()) {
             return;
         }
         let (start, end) = declaration.unwrap_or_else(|| whole.range());
         let written = self.text[start as usize..end as usize].trim().to_owned();
-        let before = (tokens(&written), function.family);
-        let Some((form, after)) = self
-            .shorter_forms(&function)
+        let before = (tokens(&written), family);
+        let Some((form, after)) = forms
             .into_iter()
             .map(|(text, family)| {
                 let text = if declaration.is_some() {
                     format!("= {text}")
+                } else if whole.kind == K::ParenExpr && text.contains(' ') && !text.starts_with('(')
+                {
+                    // `f a` or `f a _` keeps the parentheses it replaces
+                    format!("({text})")
                 } else {
                     text
                 };
@@ -317,13 +360,7 @@ impl Checker<'_> {
                 }
             }
         }
-        // `fun x -> f a x` is the application hole `f a _` or T052's `f a`
-        let passed_on = body.kind == K::AppExpr
-            && body
-                .nodes()
-                .skip(1)
-                .last()
-                .is_some_and(|last| f.uses.len() == 1 && once && is_use(last, 0));
+        out.extend(self.forwarding_forms(f));
         let placeable = |anonymous: bool| {
             f.uses
                 .iter()
@@ -334,7 +371,7 @@ impl Checker<'_> {
         let bare = f.uses.iter().flatten().any(|&r| r == body.range());
         // a section reads as one expression of at most two parameters
         let short = !self.source_of(body).contains('\n') && f.uses.len() <= 2;
-        if short && !passed_on && !bare && f.uses.iter().all(|u| !u.is_empty()) {
+        if short && !bare && f.uses.iter().all(|u| !u.is_empty()) {
             if f.uses.len() == 1 && once && f.family != Family::Anonymous && placeable(true) {
                 out.push((self.section_text(body, f, true), Family::Anonymous));
             }

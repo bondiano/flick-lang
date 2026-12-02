@@ -48,3 +48,7 @@ let not_a_function = 1
 constrained_lambda : FuncRef (forall a. Show a => a -> String)
 let constrained_lambda = fun x -> show x
 //                       ^^^^^^^^^^^^^^^ FLICK-F015 takes class dictionaries
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @49:26-49:41

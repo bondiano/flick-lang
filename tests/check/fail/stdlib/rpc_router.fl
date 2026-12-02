@@ -14,4 +14,4 @@ let escaped group = scope s {
 }
 
 //~ FLICK-G001 @13:3-13:80 this value holds region `s`, but the expected type `Route {Async} none` holds no captures
-//~ FLICK-T052 @13:52-13:80 a `fun` that only passes `request` on: `rpc` is the same function
+//~ FLICK-T097 @13:52-13:80 `(fun request -> rpc request)` is shorter with `rpc`

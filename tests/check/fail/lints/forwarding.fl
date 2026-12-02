@@ -1,0 +1,41 @@
+// A function that only passes its parameter on to a call is that call's
+// function (FLICK-T097): a reference when the function is a value, a partial
+// application when making it runs nothing, and otherwise the application
+// hole, which runs everything at the call as the `fun` does.
+module App.Forwarding exposing (..)
+
+type alias Item = { price : Float; name : String }
+
+add : Int -> Int -> Int
+let add a b = a + b
+
+count : Unit -> Int
+let count () = 3
+
+referenced : List Int -> List Int
+let referenced xs = List.map (fun x -> negate x) xs
+//                           ^^^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `negate`
+
+applied : List Int -> List Int
+let applied xs = List.map (fun x -> add 1 x) xs
+//                        ^^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(add 1)`
+
+/// `count ()` runs at each call of the `fun`, as it does in the hole.
+deferred : List Int -> List Int
+let deferred xs = List.map (fun x -> add (count ()) x) xs
+//                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(add (count ()) _)`
+
+first : List Int -> List Int
+let first xs = List.map (fun x -> add x 1) xs
+//                      ^^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(add _ 1)`
+
+held : List Int -> List Int
+let held xs = List.map (add _) [1, 2] |> List.map (_ 1)
+//                     ^^^^^^^ FLICK-T097 is shorter with `add`
+
+discounted : Item -> Float
+let discounted = .price >> (* 0.9)
+//               ^^^^^^^^^^^^^^^^^ FLICK-T097 is shorter with `(_.price * 0.9)`
+
+negate : Int -> Int
+let negate x = 0 - x

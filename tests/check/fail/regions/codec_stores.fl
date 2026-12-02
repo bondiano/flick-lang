@@ -37,3 +37,7 @@ let transformed path = scope {
 //~ FLICK-G001 @13:3-17:4 this value holds region `s`, but the expected type `Codec {FileSystem, Async} none Json Row` holds no captures
 //~ FLICK-G001 @23:3-25:86 this value holds region `s`, but the expected type `FieldCodec {FileSystem, Async} Float` holds no captures
 //~ FLICK-G001 @32:3-35:16 this value holds region `s`, but the expected type `Codec {FileSystem, Async} none Json Int` holds no captures
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @34:5-34:35

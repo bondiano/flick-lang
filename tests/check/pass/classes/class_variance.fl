@@ -173,7 +173,7 @@ let marker_exact = check_marker (fun () -> ())
 // 5. Unknown meta refinement stability: waits until the argument type is known.
 infer_fn_then_describe : Unit -> String
 let infer_fn_then_describe () =
-  let helper = fun x -> describe x
+  let helper = describe _
   helper (fun () -> ())
 
 infer_int_then_describe : Unit -> String

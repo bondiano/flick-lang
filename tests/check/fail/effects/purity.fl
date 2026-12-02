@@ -42,3 +42,7 @@ let partial_early = early 1
 //~ FLICK-E001 @24:15-24:22 this is a runtime call, but module initialization is pure: runtime calls start a
 //~ FLICK-T003 @30:13-30:17 expected `Float ->{Users} Float -> String`, found `Float -> Float ->{Users} String`: a pure function `->` and a runtime function `->{…}` are different types
 //~ FLICK-E001 @36:21-36:28 this is a runtime call, but module initialization is pure: runtime calls start a
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @19:32-19:56

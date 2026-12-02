@@ -13,6 +13,9 @@ service FileSystem =
   open_scoped : forall s. Path ->{Scope s; OpenError} File s
   read_with : forall s. String -> File s ->{; ReadError} String
 
+paired : a -> Int -> (a, Int)
+let paired value n = (value, n)
+
 label : String -> String -> String -> String
 let label open mid close = open ++ mid ++ close
 
@@ -32,13 +35,14 @@ direct : String -> String
 let direct name = label "[" name "]"
 
 partial : String -> String -> String
-let partial = label "[" _
+let partial = label "["
 
-single : a -> a
-let single = identity _
+/// A hole before an argument is generalized as the `fun` it stands for.
+single : a -> (a, Int)
+let single = paired _ 0
 
 wrap_some : a -> Option a
-let wrap_some = Some _
+let wrap_some = Some
 
 mapped : List String -> List String
 let mapped names = List.map (label "[" _ "]") names
@@ -114,7 +118,7 @@ let annotated_list_hole =
   let fns : List ((forall a. a -> Int) -> Int) = [use_poly _ 1]
   fns
 
-local_generalized : (Int, String)
+local_generalized : ((Int, Int), (String, Int))
 let local_generalized =
-  let g = identity _
+  let g = paired _ 0
   (g 1, g "a")

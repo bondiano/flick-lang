@@ -38,6 +38,7 @@ pub mod fetched_dependencies;
 pub mod ffi_forms;
 pub mod first_slice;
 pub mod fmt_command;
+pub mod forwarding_timing;
 pub mod help_command;
 pub mod lsp_command;
 pub mod migrate_command;

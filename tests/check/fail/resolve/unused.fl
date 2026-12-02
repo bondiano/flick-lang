@@ -36,4 +36,4 @@ let sum_with xs =
   let unused = 1
   //~ FLICK-R013 @36:7-36:13 `unused` is never used
   List.map (fun x -> abs x) xs
-//~ FLICK-T052 @38:12-38:28 a `fun` that only passes `x` on: `abs` is the same function
+//~ FLICK-T097 @38:12-38:28 `(fun x -> abs x)` is shorter with `abs`

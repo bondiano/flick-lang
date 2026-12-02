@@ -31,7 +31,7 @@ let lines () =
 
 paren : Unit ->{Log} Unit
 let paren () =
-  let each_line = (fun f -> List.each_effect f ["a", "b"])
+  let each_line = (List.each_effect _ ["a", "b"])
   each_line shout
 
 piped : Unit ->{Log} Unit
@@ -65,7 +65,7 @@ let string_store = Layer.succeed Store { save = fun _ -> () }
 // A known service's type arguments can be generalized with the wrapper.
 parameterized : Unit ->{} Unit
 let parameterized () =
-  let save = (fun value -> Store.save value)
+  let save = (Store.save _)
   let save_direct value = Store.save value
   let save_scoped = (fun value -> scope { Store.save value })
   let save_nested = (fun value -> scope { scope { Store.save value } })
