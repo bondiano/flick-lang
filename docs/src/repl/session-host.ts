@@ -10,17 +10,21 @@
 //   when a VM image cannot be loaded (hash change or `:backend js` session).
 // - Handles Stop interruption with cooperative flag signaling and worker restart.
 
+import { formatMeasuredOutput, formatTimeSummary, shiftTypeLinksForValue } from "./measure.ts";
 import type {
   BytecodeResult,
   ClassifyResult,
+  CompiledMeasurePayload,
   CompiledPhrasePayload,
   EnterLostLetBangResult,
+  InspectCommand,
   InspectResult,
   JsWorkerEvent,
   JsWorkerOperation,
   JsWorkerRequest,
   LetBangBinderValue,
   LoadReplImageResult,
+  MeasureResult,
   PrintLimits,
   ReplBackend,
   ReplEvalOutcome,
@@ -290,11 +294,11 @@ export class ReplSessionHost {
       }
       return { kind: "declaration", label: parts.join("; "), stdout: "", stderr: "" };
     }
-    if (trimmed.startsWith(":handle ")) {
-      return this.submitCommand("handle", trimmed.slice(":handle ".length));
+    if (/^:handle\s+/.test(trimmed)) {
+      return this.submitCommand("handle", trimmed.replace(/^:handle\s+/, ""));
     }
-    if (trimmed.startsWith(":provide ")) {
-      return this.submitCommand("provide", trimmed.slice(":provide ".length));
+    if (/^:provide\s+/.test(trimmed)) {
+      return this.submitCommand("provide", trimmed.replace(/^:provide\s+/, ""));
     }
 
     await this.ensureVm();
@@ -934,14 +938,156 @@ export class ReplSessionHost {
     await this.ensureVm();
   }
 
-  async inspect(command: "type" | "kind" | "info" | "browse" | "doc", arg: string, width = 80): Promise<InspectResult> {
+  async inspect(command: InspectCommand, arg: string, width = 80): Promise<InspectResult> {
     await this.ensureVm();
     return this.vmClient.request<InspectResult>({ action: "inspect", command, arg, width });
+  }
+
+  async viewIr(expr: string, opt = false, all = false): Promise<InspectResult> {
+    await this.ensureVm();
+    return this.vmClient.request<InspectResult>({ action: "view_ir", expr, opt, all });
   }
 
   async bytecode(expr: string, release = false): Promise<BytecodeResult> {
     await this.ensureVm();
     return this.vmClient.request<BytecodeResult>({ action: "bytecode", expr, release });
+  }
+
+  async measureAlloc(
+    expr: string,
+    checkLeaks = false,
+    width = 80,
+    limits?: PrintLimits,
+  ): Promise<MeasureResult> {
+    await this.ensureVm();
+    if (this.currentBackend !== "vm") {
+      return {
+        ok: false,
+        outcome: {
+          kind: "fault",
+          message: "`:alloc` is only supported on the `vm` backend (switch with `:backend vm`)",
+          stdout: "",
+          stderr: "",
+        },
+      };
+    }
+    this.activeEval = true;
+    try {
+      return await this.vmClient.request<MeasureResult>({
+        action: "measure_alloc",
+        expr,
+        checkLeaks,
+        width,
+        limits,
+      });
+    } finally {
+      this.activeEval = false;
+    }
+  }
+
+  async measureTime(
+    expr: string,
+    runs = 1,
+    width = 80,
+    limits?: PrintLimits,
+  ): Promise<MeasureResult> {
+    await this.ensureVm();
+    const count = Math.max(1, Math.floor(runs));
+    this.activeEval = true;
+    try {
+      if (this.currentBackend === "vm") {
+        return await this.vmClient.request<MeasureResult>({
+          action: "measure_time",
+          expr,
+          runs: count,
+          width,
+          limits,
+        });
+      }
+      await this.ensureJs();
+      const raw = await this.vmClient.request<
+        | CompiledMeasurePayload
+        | {
+            readonly ok: false;
+            readonly diagnostics?: ReadonlyArray<unknown>;
+            readonly fix?: unknown;
+            readonly message?: string;
+          }
+      >({ action: "compile_measure", expr });
+      if (!raw.ok) {
+        if (raw.diagnostics !== undefined) {
+          return {
+            ok: false,
+            outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
+          };
+        }
+        return {
+          ok: false,
+          outcome: {
+            kind: "fault",
+            message: raw.message ?? "measurement compilation failed",
+            stdout: "",
+            stderr: "",
+          },
+        };
+      }
+      const compiled: CompiledPhrasePayload = {
+        kind: "expression",
+        index: 0,
+        module: raw.phrase.module,
+        source: expr,
+        is_task: raw.phrase.is_task,
+        display_type: raw.phrase.display_type,
+        err_type: raw.phrase.err_type,
+        show_fn: null,
+        type_descriptor: raw.phrase.type_descriptor,
+        let_bang_binders: [],
+        let_bang_binder_types: [],
+        js: raw.js,
+      };
+
+      const wallSecs: Array<number> = [];
+      let firstStdout = "";
+      let firstStderr = "";
+      let firstFormatted = "";
+      for (let i = 0; i < count; i++) {
+        const started = performance.now();
+        const jsOutcome = await this.jsClient.request<ReplEvalOutcome>({
+          action: "eval_chunk",
+          compiled,
+          limits,
+        });
+        const elapsedSecs = Math.max(0, (performance.now() - started) / 1000);
+        if (jsOutcome.kind !== "value") {
+          return { ok: false, outcome: jsOutcome };
+        }
+        if (i === 0) {
+          firstStdout = jsOutcome.stdout;
+          firstStderr = jsOutcome.stderr;
+          firstFormatted = await this.vmClient.request<string>({
+            action: "format_value",
+            wireValue: jsOutcome.wireValue,
+            displayType: raw.phrase.display_type,
+            width,
+          });
+        }
+        wallSecs.push(elapsedSecs);
+      }
+      const summary = formatTimeSummary("js", wallSecs);
+      return {
+        ok: true,
+        formatted: formatMeasuredOutput(firstFormatted, summary),
+        typeLinks: shiftTypeLinksForValue(
+          firstFormatted,
+          raw.phrase.display_type,
+          raw.phrase.type_links,
+        ),
+        stdout: firstStdout,
+        stderr: firstStderr,
+      };
+    } finally {
+      this.activeEval = false;
+    }
   }
 
   async classify(input: string): Promise<ClassifyResult> {

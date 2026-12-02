@@ -28,6 +28,9 @@ impl Session {
         dotted: bool,
     ) -> Vec<ReplCompletion> {
         let clamped = rel_cursor.min(arg.len());
+        if matches!(cmd, ":alloc" | ":time" | ":profile") {
+            return self.complete_measure_arg(cmd, arg, clamped, dotted);
+        }
         if EXPR_COMMANDS.contains(&cmd) {
             let rel = u32::try_from(clamped).unwrap_or(u32::MAX);
             return self.complete_flick_phrase(arg, rel, dotted, cmd == ":handle");
@@ -91,7 +94,48 @@ impl Session {
         if let Some(flag_items) = maybe_complete_flags(arg, rel_cursor, flags) {
             return flag_items;
         }
-        let expr_start = skip_leading_flags(arg, rel_cursor, false);
+        let expr_start = skip_leading_flags(arg, rel_cursor, &[]);
+        if rel_cursor < expr_start {
+            return Vec::new();
+        }
+        let rel = u32::try_from(rel_cursor - expr_start).unwrap_or(u32::MAX);
+        self.complete_flick_phrase(&arg[expr_start..], rel, dotted, false)
+    }
+
+    fn complete_measure_arg(
+        &self,
+        cmd: &str,
+        arg: &str,
+        rel_cursor: usize,
+        dotted: bool,
+    ) -> Vec<ReplCompletion> {
+        let (flags, value_flags): (&[(&str, &str)], &[&str]) = match cmd {
+            ":alloc" => (
+                &[(
+                    "--check-leaks",
+                    "fail if any heap object remains live after evaluation",
+                )],
+                &[],
+            ),
+            ":time" => (
+                &[(
+                    "--runs",
+                    "number of timed runs (reports median and IQR when > 1)",
+                )],
+                &["--runs"],
+            ),
+            _ => (
+                &[
+                    ("--interval", "sampling interval in VM instructions"),
+                    ("--folded", "write folded stack samples to a file path"),
+                ],
+                &["--interval", "--folded"],
+            ),
+        };
+        if let Some(flag_items) = maybe_complete_flags(arg, rel_cursor, flags) {
+            return flag_items;
+        }
+        let expr_start = skip_leading_flags(arg, rel_cursor, value_flags);
         if rel_cursor < expr_start {
             return Vec::new();
         }
@@ -112,7 +156,7 @@ impl Session {
         if let Some(flag_items) = maybe_complete_flags(arg, rel_cursor, flags) {
             return flag_items;
         }
-        let expr_start = skip_leading_flags(arg, rel_cursor, true);
+        let expr_start = skip_leading_flags(arg, rel_cursor, &["--backends"]);
         if rel_cursor < expr_start {
             return Vec::new();
         }

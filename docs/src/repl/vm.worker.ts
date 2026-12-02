@@ -14,16 +14,26 @@ import initVm, {
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
 import { createBrowserVmHost } from "./browser-host.ts";
+import {
+  formatAllocSummary,
+  formatMeasuredOutput,
+  formatTimeSummary,
+  shiftTypeLinksForValue,
+} from "./measure.ts";
 import type {
+  AllocStats,
   BytecodeResult,
+  CompiledMeasurePayload,
   CompiledPhrasePayload,
   DisasmView,
   DocLink,
   EnterLostLetBangResult,
   HandlerStylePayload,
+  InspectResult,
   JsChunkPayload,
   LetBangBinderValue,
   LoadReplImageResult,
+  MeasureResult,
   MemoryName,
   PrintLimits,
   ReplEvalOutcome,
@@ -520,6 +530,227 @@ const handleReplayDeclaration = (
   };
 };
 
+type RawCompileMeasure =
+  | CompiledMeasurePayload
+  | {
+      readonly ok: false;
+      readonly diagnostics?: ReadonlyArray<unknown>;
+      readonly fix?: unknown;
+      readonly message?: string;
+    };
+
+interface RawVmMeasureAlloc {
+  readonly outcome: VmOutcomeJson;
+  readonly stats?: AllocStats;
+  readonly leak_check_error?: string | null;
+}
+
+const mapMeasureCompileError = (
+  raw: Extract<RawCompileMeasure, { readonly ok: false }>,
+): MeasureResult => {
+  if (raw.diagnostics !== undefined) {
+    return {
+      ok: false,
+      outcome: { kind: "diagnostics", diagnostics: raw.diagnostics, fix: raw.fix ?? null },
+    };
+  }
+  return {
+    ok: false,
+    outcome: {
+      kind: "fault",
+      message: raw.message ?? "measurement compilation failed",
+      stdout: "",
+      stderr: "",
+    },
+  };
+};
+
+const mapMeasureVmFailure = (
+  outcome: VmOutcomeJson,
+  errType: string | null,
+): ReplEvalOutcome => {
+  const stdout = outcome.stdout ?? "";
+  switch (outcome.kind) {
+    case "typedError":
+      return {
+        kind: "typed_error",
+        rendered: outcome.rendered ?? "<error>",
+        errorType: errType,
+        stdout,
+        stderr: "",
+      };
+    case "unhandledEffect":
+      return {
+        kind: "unhandled_effect",
+        effect: outcome.effect ?? "Effect",
+        op: outcome.op ?? "op",
+        stdout,
+        stderr: "",
+      };
+    case "interrupted":
+      return { kind: "interrupted", stdout, stderr: "" };
+    case "capabilityDenied":
+      return {
+        kind: "capability_denied",
+        capability: outcome.capability ?? "unknown",
+        binding: outcome.binding ?? "",
+        stdout,
+        stderr: "",
+      };
+    case "limitExceeded":
+      return {
+        kind: "limit_exceeded",
+        limit: outcome.limit ?? "fuel",
+        message: outcome.message ?? "sandbox limit exceeded",
+        stdout,
+        stderr: "",
+      };
+    default:
+      return {
+        kind: "fault",
+        message: outcome.message ?? "VM execution fault",
+        stdout,
+        stderr: "",
+      };
+  }
+};
+
+const handleMeasureAlloc = (
+  expr: string,
+  checkLeaks: boolean,
+  width: number,
+  limits?: PrintLimits,
+): MeasureResult => {
+  if (compiler === undefined || vm === undefined) {
+    throw new Error("VM worker not initialized");
+  }
+  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
+  if (!compiled.ok) return mapMeasureCompileError(compiled);
+  const cbor = compiled.vm.memory_ir_cbor_b64;
+  if (!cbor) {
+    return {
+      ok: false,
+      outcome: { kind: "fault", message: "missing lowered VM payload for :alloc", stdout: "", stderr: "" },
+    };
+  }
+  const report = JSON.parse(
+    vm.measure_alloc(
+      cbor,
+      JSON.stringify({
+        entry: compiled.vm.entry,
+        root: compiled.vm.root ?? null,
+        await_task: compiled.phrase.is_task,
+        type_descriptor: compiled.phrase.type_descriptor ?? null,
+        limits: limits ?? null,
+      }),
+    ),
+  ) as RawVmMeasureAlloc;
+
+  if (report.outcome.kind !== "value") {
+    return { ok: false, outcome: mapMeasureVmFailure(report.outcome, compiled.phrase.err_type) };
+  }
+  const stats: AllocStats = report.stats ?? {
+    allocations: 0,
+    frees: 0,
+    reuses: 0,
+    reuse_fallbacks: 0,
+    dups: 0,
+    drops: 0,
+    peak_live_objects: 0,
+    leaked_objects: 0,
+  };
+  const stdout = report.outcome.stdout ?? "";
+  const wireValue: WireValue = report.outcome.wireValue ?? { kind: "unit" };
+  const displayType = compiled.phrase.display_type;
+  const valueFormatted = format_repl_value(
+    JSON.stringify(wireValue),
+    displayType ?? undefined,
+    width,
+  );
+  const summary = formatAllocSummary(stats, checkLeaks);
+  if (checkLeaks && (report.leak_check_error != null || stats.leaked_objects > 0)) {
+    const detail =
+      report.leak_check_error ??
+      `memory leak detected: ${stats.leaked_objects} live object(s) not freed after evaluation`;
+    return {
+      ok: false,
+      outcome: {
+        kind: "fault",
+        message: `${summary}\n${detail}`,
+        stdout,
+        stderr: "",
+      },
+    };
+  }
+  return {
+    ok: true,
+    formatted: formatMeasuredOutput(valueFormatted, summary),
+    typeLinks: shiftTypeLinksForValue(valueFormatted, displayType, compiled.phrase.type_links),
+    stdout,
+    stderr: "",
+    stats,
+  };
+};
+
+const handleMeasureTime = (
+  expr: string,
+  runs: number,
+  width: number,
+  limits?: PrintLimits,
+): MeasureResult => {
+  if (compiler === undefined || vm === undefined) {
+    throw new Error("VM worker not initialized");
+  }
+  const count = Math.max(1, Math.floor(runs));
+  const compiled = JSON.parse(compiler.compile_measure(expr)) as RawCompileMeasure;
+  if (!compiled.ok) return mapMeasureCompileError(compiled);
+  const cbor = compiled.vm.memory_ir_cbor_b64;
+  if (!cbor) {
+    return {
+      ok: false,
+      outcome: { kind: "fault", message: "missing lowered VM payload for :time", stdout: "", stderr: "" },
+    };
+  }
+  const reqJson = JSON.stringify({
+    entry: compiled.vm.entry,
+    root: compiled.vm.root ?? null,
+    await_task: compiled.phrase.is_task,
+    type_descriptor: compiled.phrase.type_descriptor ?? null,
+    limits: limits ?? null,
+  });
+
+  const wallSecs: Array<number> = [];
+  let firstStdout = "";
+  let firstWireValue: WireValue | undefined;
+
+  for (let i = 0; i < count; i++) {
+    const started = performance.now();
+    const report = JSON.parse(vm.measure_alloc(cbor, reqJson)) as RawVmMeasureAlloc;
+    const elapsedSecs = Math.max(0, (performance.now() - started) / 1000);
+    if (report.outcome.kind !== "value") {
+      return { ok: false, outcome: mapMeasureVmFailure(report.outcome, compiled.phrase.err_type) };
+    }
+    if (i === 0) {
+      firstStdout = report.outcome.stdout ?? "";
+      firstWireValue = report.outcome.wireValue ?? { kind: "unit" };
+    }
+    wallSecs.push(elapsedSecs);
+  }
+
+  const displayType = compiled.phrase.display_type;
+  const valueFormatted = firstWireValue !== undefined
+    ? format_repl_value(JSON.stringify(firstWireValue), displayType ?? undefined, width)
+    : "";
+  const summary = formatTimeSummary("vm", wallSecs);
+  return {
+    ok: true,
+    formatted: formatMeasuredOutput(valueFormatted, summary),
+    typeLinks: shiftTypeLinksForValue(valueFormatted, displayType, compiled.phrase.type_links),
+    stdout: firstStdout,
+    stderr: "",
+  };
+};
+
 const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
   switch (req.action) {
     case "init":
@@ -561,8 +792,29 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
         case "kind": return JSON.parse(compiler.kind_of(req.arg)) as unknown;
         case "info": return JSON.parse(compiler.info_of(req.arg)) as unknown;
         case "browse": return JSON.parse(compiler.browse(req.arg)) as unknown;
+        case "ls": return JSON.parse(compiler.list_scope(req.arg)) as unknown;
         case "doc": return JSON.parse(compiler.doc_of(req.arg, req.width ?? 80)) as unknown;
+        case "search": return JSON.parse(compiler.search(req.arg, false)) as unknown;
+        case "search_all": return JSON.parse(compiler.search(req.arg, true)) as unknown;
       }
+    }
+    case "view_ir": {
+      await ensureInit();
+      if (compiler === undefined) throw new Error("compiler unavailable");
+      return JSON.parse(compiler.view_ir(req.expr, req.opt, req.all)) as InspectResult;
+    }
+    case "compile_measure": {
+      await ensureInit();
+      if (compiler === undefined) throw new Error("compiler unavailable");
+      return JSON.parse(compiler.compile_measure(req.expr)) as unknown;
+    }
+    case "measure_alloc": {
+      await ensureInit();
+      return handleMeasureAlloc(req.expr, req.checkLeaks, req.width ?? 80, req.limits);
+    }
+    case "measure_time": {
+      await ensureInit();
+      return handleMeasureTime(req.expr, req.runs, req.width ?? 80, req.limits);
     }
     case "bytecode": {
       await ensureInit();

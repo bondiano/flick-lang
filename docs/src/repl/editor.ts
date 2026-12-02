@@ -98,15 +98,26 @@ const paintLexical = (text: string): DecorationSet => {
   const builder = new RangeSetBuilder<Decoration>();
   let at = 0;
   let rest = text;
-  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_-]*)([\s\S]*)$/.exec(text);
+  const cmdMatch = /^(\s*)(:[a-zA-Z_][a-zA-Z0-9_!-]*)([\s\S]*)$/.exec(text);
   if (cmdMatch !== null) {
     const [, lead = "", cmd = "", tail = ""] = cmdMatch;
     at += lead.length;
     builder.add(at, at + cmd.length, markFor("fr-token-cmd"));
     at += cmd.length;
     rest = tail;
-    if (cmd === ":bc") {
-      const flagRe = /^(\s+)(--(?:all|release))\b([\s\S]*)$/;
+    const flagRe =
+      cmd === ":bc"
+        ? /^(\s+)(--(?:all|release))\b([\s\S]*)$/
+        : cmd === ":ir"
+          ? /^(\s+)(--(?:all|opt))\b([\s\S]*)$/
+          : cmd === ":alloc"
+            ? /^(\s+)(--check-leaks)\b([\s\S]*)$/
+            : cmd === ":time"
+              ? /^(\s+)(--runs)\b([\s\S]*)$/
+              : cmd === ":search"
+                ? /^(\s+)(--all)\b([\s\S]*)$/
+                : undefined;
+    if (flagRe !== undefined) {
       let m = flagRe.exec(rest);
       while (m !== null) {
         at += (m[1] ?? "").length;

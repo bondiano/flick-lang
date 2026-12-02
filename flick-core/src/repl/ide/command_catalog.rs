@@ -28,58 +28,73 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
         "list exports of a module (or the current session)",
     ),
     (":b", "list exports of a module (or the current session)"),
-    #[cfg(not(target_arch = "wasm32"))]
     (
         ":ls",
         "list visible names or narrow by module or name prefix",
     ),
     (":doc", "render documentation for a name or module"),
     (":search", "search functions by type signature or name"),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":load",
         "load a `.fl` module or replay a stashed transcript into the current session",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":save",
         "save the session as a checked `.fl` module with latest declarations and `session`",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":stash",
         "write every phrase and command verbatim (including failed ones) to a transcript file",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":edit",
         "open a phrase in `$VISUAL`/`$EDITOR` as a temp `.fl` file and submit if modified",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":image",
         "save or load a live VM session `.fvm` image (`:image save <path>` / `:image load <path>`)",
     ),
+    #[cfg(target_arch = "wasm32")]
+    (
+        ":image",
+        "save, load, or list VM session images (`:image save <name>` / `:image load <name>` / `:image list`)",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":reload",
         "re-check changed project modules and hot-swap compatible definitions",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":reload!",
         "force a full reload of project modules and replay declarations",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":module",
         "focus a module (including private names) or `-` to reset",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":redef",
         "hot-swap a definition in place (or migrate state with `with <fn>`)",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":migrate",
         "migrate a live state cell atomically via a pure `Old -> New` function",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (":js", "show emitted JavaScript for a phrase"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":go", "show emitted Go for a phrase"),
     (":ir", "show portable IR for a phrase"),
     (":bc", "show prepared VM bytecode for a phrase"),
-    #[cfg(not(target_arch = "wasm32"))]
     (":bytecode", "show prepared VM bytecode for a phrase"),
     #[cfg(not(target_arch = "wasm32"))]
     (":tui", "open the native terminal inspector"),
@@ -95,13 +110,17 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     (":handle", "install a session-wide effect handler"),
     (":provide", "install a session-wide service layer"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":bg", "run a task in the background"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":jobs", "list background jobs"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":kill", "stop a background job with finalization"),
     (
         ":backend",
         "show or switch the active REPL execution backend",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":restart",
         "restart the active REPL engine and restore declarations and plain-data `let!` values",
@@ -118,30 +137,42 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
         ":alloc",
         "measure exact tier-0 VM allocations, frees, FBIP reuse, RC ops, and peak live objects",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":profile",
         "sample the VM frame stack at a fixed instruction interval and print a source-mapped profile",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (":compare", "compare an expression across backends"),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":output",
         "show full stdout buffered from the last truncated phrase",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":paste",
         "read raw lines until Ctrl-D or :end and evaluate together",
     ),
+    #[cfg(not(target_arch = "wasm32"))]
     (":set", "configure REPL session options"),
     (
         ":reset",
         "clear all committed phrases and reset the session",
     ),
+    #[cfg(target_arch = "wasm32")]
+    (
+        ":clear",
+        "clear all committed phrases and reset the session",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
     (":drop", "drop the last committed phrase"),
     (":help", "show available REPL commands"),
     (":h", "show available REPL commands"),
-    #[cfg(not(target_arch = "wasm32"))]
     (":?", "show available REPL commands"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":quit", "exit the REPL"),
+    #[cfg(not(target_arch = "wasm32"))]
     (":q", "exit the REPL"),
 ];
 
@@ -167,6 +198,7 @@ const SET_OPTIONS: &[(&str, &str)] = &[
 const BACKENDS: &[(&str, &str)] = &[
     ("vm", "in-process Flick virtual machine"),
     ("js", "live JavaScript backend session"),
+    #[cfg(not(target_arch = "wasm32"))]
     ("go", "replay Go backend session"),
 ];
 
@@ -300,7 +332,7 @@ pub(super) fn maybe_complete_flags(
     )
 }
 
-pub(super) fn skip_leading_flags(arg: &str, limit: usize, backends_takes_value: bool) -> usize {
+pub(super) fn skip_leading_flags(arg: &str, limit: usize, value_flags: &[&str]) -> usize {
     let slice = &arg[..limit.min(arg.len())];
     let mut pos = 0;
     while pos < slice.len() {
@@ -317,7 +349,7 @@ pub(super) fn skip_leading_flags(arg: &str, limit: usize, backends_takes_value: 
             break;
         }
         pos += tok_len;
-        if backends_takes_value && tok == "--backends" {
+        if value_flags.contains(&tok) {
             let after_ws = &slice[pos..];
             let gap = after_ws.len() - after_ws.trim_start().len();
             pos += gap;

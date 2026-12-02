@@ -22,6 +22,10 @@ module Actions exposing (
   copy_bc_text,
   switch_bc_profile,
   parse_bc_args,
+  parse_alloc_args,
+  parse_time_args,
+  parse_ir_args,
+  parse_search_args,
   history_up,
   history_down,
   stop_running,
@@ -45,7 +49,10 @@ import Bridge exposing (
   image_save,
   inspect_query,
   interrupt_eval,
+  ir_query,
   is_highlighting_ready,
+  measure_alloc,
+  measure_time,
   mount_console_editor,
   persist_autosave,
   phrase_source_by_id,
@@ -360,10 +367,6 @@ let clear_pending model =
   set_editor_text ""
   update model ({ ..._1; pending = ""; revision = _1.revision + 1 })
 
-drop_prefix : String -> String -> String
-let drop_prefix prefix text =
-  String.trim (String.slice (String.length prefix) (String.length text) text)
-
 is_ws : Int -> Bool
 let is_ws code = code == 32 || code == 9 || code == 10 || code == 13
 
@@ -444,20 +447,143 @@ let parse_bc_args locale rest =
         | Ok (next_scope, next_debug, next_release) -> step after next_scope next_debug next_release
   step rest "phrase" false false
 
-bc_command_rest : String -> Option String
-let bc_command_rest trimmed =
-  if trimmed == ":bc" || trimmed == ":bytecode" then
-    Some ""
-  else if String.starts_with ":bc " trimmed
-    || String.starts_with ":bc\t" trimmed
-    || String.starts_with ":bc\n" trimmed then
-    Some (String.slice 3 (String.length trimmed) trimmed)
-  else if String.starts_with ":bytecode " trimmed
-    || String.starts_with ":bytecode\t" trimmed
-    || String.starts_with ":bytecode\n" trimmed then
-    Some (String.slice 9 (String.length trimmed) trimmed)
-  else
-    None
+parse_alloc_args : Locale -> String -> Result String { expr : String; check_leaks : Bool }
+let parse_alloc_args locale rest =
+  let usage =
+    tr
+      locale
+      "usage: `:alloc [--check-leaks] <expr>`"
+      "использование: `:alloc [--check-leaks] <выражение>`"
+  step : String -> Bool -> Result String { expr : String; check_leaks : Bool }
+  let rec step current check_leaks =
+    let trimmed = String.trim_start current
+    if trimmed == "" then
+      Err usage
+    else if not (String.starts_with "--" trimmed) then
+      Ok { expr = String.trim trimmed; check_leaks = check_leaks }
+    else
+      let (flag, after) = split_first_word trimmed
+      if flag == "--" then
+        let expr = String.trim after
+        if expr == "" then Err usage else Ok { expr = expr; check_leaks = check_leaks }
+      else if flag == "--check-leaks" then
+        step after true
+      else
+        Err
+          (tr
+            locale
+            ("unknown option `" ++ flag ++ "` for `:alloc` (expected `--check-leaks`)")
+            ("неизвестная опция `" ++ flag ++ "` для `:alloc` (ожидалось `--check-leaks`)"))
+  step rest false
+
+parse_runs_value : Locale -> String -> Result String Int
+let parse_runs_value locale raw =
+  match parse_pos_int raw with
+  | Some n -> Ok n
+  | None ->
+    Err
+      (tr
+        locale
+        ("`--runs` expects a positive integer, got `" ++ raw ++ "`")
+        ("`--runs` ожидает положительное целое число, получено `" ++ raw ++ "`"))
+
+parse_time_args : Locale -> String -> Result String { expr : String; runs : Int }
+let parse_time_args locale rest =
+  let usage =
+    tr locale "usage: `:time [--runs <N>] <expr>`" "использование: `:time [--runs <N>] <выражение>`"
+  step : String -> Int -> Result String { expr : String; runs : Int }
+  let rec step current runs =
+    let trimmed = String.trim_start current
+    if trimmed == "" then
+      Err usage
+    else if not (String.starts_with "--" trimmed) then
+      Ok { expr = String.trim trimmed; runs = runs }
+    else
+      let (flag, after) = split_first_word trimmed
+      if flag == "--" then
+        let expr = String.trim after
+        if expr == "" then Err usage else Ok { expr = expr; runs = runs }
+      else if flag == "--runs" then
+        let (val_tok, tail) = split_first_word after
+        if val_tok == "" then
+          Err
+            (tr
+              locale
+              "`--runs` requires a count (e.g. `--runs 5`)"
+              "`--runs` требует число (напр. `--runs 5`)")
+        else
+          match parse_runs_value locale val_tok with
+          | Err msg -> Err msg
+          | Ok n -> step tail n
+      else if String.starts_with "--runs=" flag then
+        let val_tok = String.slice 7 (String.length flag) flag
+        match parse_runs_value locale val_tok with
+        | Err msg -> Err msg
+        | Ok n -> step after n
+      else
+        Err
+          (tr
+            locale
+            ("unknown option `" ++ flag ++ "` for `:time` (expected `--runs <N>`)")
+            ("неизвестная опция `" ++ flag ++ "` для `:time` (ожидалось `--runs <N>`)"))
+  step rest 1
+
+parse_search_args : Locale -> String -> Result String { query : String; all : Bool }
+let parse_search_args locale rest =
+  let usage =
+    tr
+      locale
+      "usage: `:search [--all] <type-or-name>`"
+      "использование: `:search [--all] <тип-или-имя>`"
+  step : String -> Bool -> Result String { query : String; all : Bool }
+  let rec step current all =
+    let trimmed = String.trim_start current
+    if trimmed == "" then
+      Err usage
+    else if not (String.starts_with "--" trimmed) then
+      Ok { query = String.trim trimmed; all = all }
+    else
+      let (flag, after) = split_first_word trimmed
+      if flag == "--" then
+        let query = String.trim after
+        if query == "" then Err usage else Ok { query = query; all = all }
+      else if flag == "--all" then
+        step after true
+      else
+        Err
+          (tr
+            locale
+            ("unknown option `" ++ flag ++ "` for `:search` (expected `--all`)")
+            ("неизвестная опция `" ++ flag ++ "` для `:search` (ожидалось `--all`)"))
+  step rest false
+
+parse_ir_args : Locale -> String -> Result String { phrase : String; opt : Bool; all : Bool }
+let parse_ir_args locale rest =
+  let usage =
+    tr locale "usage: `:ir [--opt] [--all] <phrase>`" "использование: `:ir [--opt] [--all] <фраза>`"
+  step : String -> Bool -> Bool -> Result String { phrase : String; opt : Bool; all : Bool }
+  let rec step current opt all =
+    let trimmed = String.trim_start current
+    if trimmed == "" then
+      Err usage
+    else if not (String.starts_with "--" trimmed) then
+      Ok { phrase = String.trim trimmed; opt = opt; all = all }
+    else
+      let (flag, after) = split_first_word trimmed
+      if flag == "--" then
+        let phrase = String.trim after
+        if phrase == "" then Err usage else Ok { phrase = phrase; opt = opt; all = all }
+      else if flag == "--opt" then
+        step after true all
+      else if flag == "--all" then
+        step after opt true
+      else
+        Err
+          (tr
+            locale
+            ("unknown option `" ++ flag ++ "` for `:ir` (expected `--opt`, `--all`)")
+            ("неизвестная опция `" ++ flag ++ "` для `:ir` (ожидалось `--opt`, `--all`)"))
+  step rest false false
 
 run_bytecode : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
 let run_bytecode model locale raw rest =
@@ -468,6 +594,67 @@ let run_bytecode model locale raw rest =
     scroll_transcript ()
     let output =
       try bytecode_query parsed.phrase parsed.release parsed.bc_scope with
+      | JsError err -> info_output "fault" err.message
+    append_cell model raw output
+    update model ({ ..._; running = false })
+
+run_ir : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_ir model locale raw rest =
+  match parse_ir_args locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok parsed ->
+    update model ({ ..._; running = true; in_flight = raw; status_note = "" })
+    scroll_transcript ()
+    let output =
+      try ir_query parsed.phrase parsed.opt parsed.all with
+      | JsError err -> info_output "fault" err.message
+    append_cell model raw output
+    update model ({ ..._; running = false })
+
+run_search : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_search model locale raw rest =
+  match parse_search_args locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok parsed ->
+    let cmd = if parsed.all then "search_all" else "search"
+    run_inspect model raw cmd parsed.query
+
+run_alloc : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_alloc model locale raw rest =
+  match parse_alloc_args locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok parsed ->
+    update model (fun cur -> {
+      ...cur
+      running = true
+      in_flight = raw
+      live_stdout = ""
+      live_stderr = ""
+      status_note = ""
+    })
+    scroll_transcript ()
+    let output =
+      try measure_alloc parsed.expr parsed.check_leaks with
+      | JsError err -> info_output "fault" err.message
+    append_cell model raw output
+    update model ({ ..._; running = false })
+
+run_time : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+let run_time model locale raw rest =
+  match parse_time_args locale rest with
+  | Err msg -> append_cell model raw (info_output "fault" msg)
+  | Ok parsed ->
+    update model (fun cur -> {
+      ...cur
+      running = true
+      in_flight = raw
+      live_stdout = ""
+      live_stderr = ""
+      status_note = ""
+    })
+    scroll_transcript ()
+    let output =
+      try measure_time parsed.expr parsed.runs with
       | JsError err -> info_output "fault" err.message
     append_cell model raw output
     update model ({ ..._; running = false })
@@ -491,6 +678,19 @@ let run_fix_preview model raw =
     | JsError err -> info_output "fault" err.message
   append_cell model raw output
   update model ({ ..._; running = false })
+
+run_fix_apply : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let run_fix_apply model raw =
+  update model ({ ..._; running = true; in_flight = raw; status_note = "" })
+  scroll_transcript ()
+  let output =
+    try preview_last_fix () with
+    | JsError err -> info_output "fault" err.message
+  if String.trim output.safe_fix_rewritten != "" then
+    run_eval model output.safe_fix_rewritten
+  else
+    append_cell model raw output
+    update model ({ ..._; running = false })
 
 type ImageCmd = SaveImage String | LoadImage String | ListImages
 
@@ -516,17 +716,6 @@ let parse_image_cmd locale rest =
       Ok (LoadImage name)
   else
     Err usage
-
-image_command_rest : String -> Option String
-let image_command_rest trimmed =
-  if trimmed == ":image" then
-    Some ""
-  else if String.starts_with ":image " trimmed
-    || String.starts_with ":image\t" trimmed
-    || String.starts_with ":image\n" trimmed then
-    Some (String.slice 6 (String.length trimmed) trimmed)
-  else
-    None
 
 run_image : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
 let run_image model locale raw rest =
@@ -592,15 +781,6 @@ let parse_pos_int raw =
         if code >= 48 && code <= 57 then step (idx + 1) (acc * 10 + (code - 48)) else None
       | None -> None
   if len == 0 then None else step 0 0
-
-rerun_command_rest : String -> Option String
-let rerun_command_rest trimmed =
-  if trimmed == ":rerun" then
-    Some ""
-  else if String.starts_with ":rerun " trimmed || String.starts_with ":rerun\t" trimmed then
-    Some (String.slice 6 (String.length trimmed) trimmed)
-  else
-    None
 
 run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_eval model raw =
@@ -680,14 +860,12 @@ let run_pending_cell model cell_id =
 shareable_tags : List String
 let shareable_tags = ["declaration", "value", "let_bang", "pending_let_bang"]
 
-meta_prefixes : List String
-let meta_prefixes = [":image", ":backend", ":reset", ":clear", ":help", ":h", ":?", ":rerun"]
-
 is_shareable_cell : Cell -> Bool
 let is_shareable_cell cell =
   let trimmed = String.trim cell.input
-  let is_meta = List.any (fun p -> String.starts_with p trimmed) meta_prefixes
-  List.contains cell.output.tag shareable_tags && not is_meta && trimmed != ""
+  let is_colon = String.starts_with ":" trimmed
+  let is_session_cmd = String.starts_with ":handle" trimmed || String.starts_with ":provide" trimmed
+  List.contains cell.output.tag shareable_tags && (not is_colon || is_session_cmd) && trimmed != ""
 
 share_session : Atom.Writable Model ->{Atom.Write, Async} Unit
 let share_session model =
@@ -709,59 +887,127 @@ let share_session model =
       | _ -> tr m.locale "Could not create share link" "Не удалось создать ссылку"
     update model ({ ..._; status_note = note })
 
-inspect_pair : String -> Option (String, String)
-let inspect_pair trimmed =
-  if String.starts_with ":t " trimmed then
-    Some ("type", drop_prefix ":t " trimmed)
-  else if String.starts_with ":type " trimmed then
-    Some ("type", drop_prefix ":type " trimmed)
-  else if String.starts_with ":k " trimmed then
-    Some ("kind", drop_prefix ":k " trimmed)
-  else if String.starts_with ":kind " trimmed then
-    Some ("kind", drop_prefix ":kind " trimmed)
-  else if String.starts_with ":i " trimmed then
-    Some ("info", drop_prefix ":i " trimmed)
-  else if String.starts_with ":info " trimmed then
-    Some ("info", drop_prefix ":info " trimmed)
-  else if trimmed == ":browse" then
-    Some ("browse", "")
-  else if String.starts_with ":browse " trimmed then
-    Some ("browse", drop_prefix ":browse " trimmed)
-  else if String.starts_with ":doc " trimmed then
-    Some ("doc", drop_prefix ":doc " trimmed)
-  else
-    None
+is_cli_only_command : String -> Bool
+let is_cli_only_command cmd =
+  match cmd with
+  | ":load" | ":save" | ":stash" | ":edit" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" | ":js" | ":go" | ":tui" | ":debug" | ":bg" | ":jobs" | ":kill" | ":restart" | ":profile" | ":compare" | ":output" | ":paste" | ":set" | ":drop" | ":quit" | ":q" ->
+    true
+  | _ -> false
 
-dispatch_parametric_command :
-  Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
-let dispatch_parametric_command model locale raw trimmed =
-  match image_command_rest trimmed with
-  | Some rest -> run_image model locale trimmed rest
+run_backend_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+let run_backend_command model m raw rest =
+  let target = String.trim rest
+  if target == "" then
+    let current = backend_name m.backend
+    let msg =
+      tr
+        m.locale
+        ("Active backend: `" ++ current ++ "` (available in web REPL: `vm`, `js`)")
+        ("Текущий движок: `" ++ current ++ "` (доступно в веб-REPL: `vm`, `js`)")
+    append_cell model raw (info_output "info" msg)
+  else if target == "vm" then
+    switch_backend model Vm
+  else if target == "js" then
+    switch_backend model Js
+  else if target == "go" then
+    let msg =
+      tr
+        m.locale
+        "The `go` backend is only available in the terminal REPL (`flick repl`); use `:backend vm` or `:backend js`."
+        "Движок `go` доступен только в терминальном REPL (`flick repl`); используйте `:backend vm` или `:backend js`."
+    append_cell model raw (info_output "fault" msg)
+  else
+    let msg =
+      tr
+        m.locale
+        ("unknown backend `" ++ target ++ "` (expected `vm` or `js`)")
+        ("неизвестный движок `" ++ target ++ "` (ожидалось `vm` или `js`)")
+    append_cell model raw (info_output "fault" msg)
+
+required_inspect_spec : Locale -> String -> Option (String, String)
+let required_inspect_spec locale cmd =
+  match cmd with
+  | ":t" | ":type" ->
+    Some ("type", tr locale "usage: `:t <expr>`" "использование: `:t <выражение>`")
+  | ":k" | ":kind" -> Some ("kind", tr locale "usage: `:k <type>`" "использование: `:k <тип>`")
+  | ":i" | ":info" -> Some ("info", tr locale "usage: `:i <name>`" "использование: `:i <имя>`")
+  | ":doc" -> Some ("doc", tr locale "usage: `:doc <name>`" "использование: `:doc <имя>`")
+  | _ -> None
+
+session_effect_usage : Locale -> String -> Option (String, String)
+let session_effect_usage locale cmd =
+  match cmd with
+  | ":handle" ->
+    Some (":handle ", tr locale "usage: `:handle <expr>`" "использование: `:handle <выражение>`")
+  | ":provide" ->
+    Some (":provide ", tr locale "usage: `:provide <expr>`" "использование: `:provide <выражение>`")
+  | _ -> None
+
+report_unknown_command : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write} Unit
+let report_unknown_command model locale raw cmd =
+  let msg =
+    if is_cli_only_command cmd then
+      tr
+        locale
+        ("`" ++ cmd ++ "` is only available in the terminal REPL (`flick repl`); try `:help`")
+        ("Команда `"
+          ++ cmd
+          ++ "` доступна только в терминальном REPL (`flick repl`); введите `:help`")
+    else
+      tr
+        locale
+        ("unknown command `" ++ cmd ++ "` (try `:help`)")
+        ("неизвестная команда `" ++ cmd ++ "` (введите `:help`)")
+  append_cell model raw (info_output "fault" msg)
+
+dispatch_query_or_tool :
+  Atom.Writable Model -> Locale -> String -> String -> String ->{Atom.Write, Async} Unit
+let dispatch_query_or_tool model locale trimmed cmd rest =
+  match required_inspect_spec locale cmd with
+  | Some (query_cmd, usage) ->
+    let arg = String.trim rest
+    if arg == "" then
+      append_cell model trimmed (info_output "fault" usage)
+    else
+      run_inspect model trimmed query_cmd arg
   | None ->
-    match rerun_command_rest trimmed with
-    | Some rest -> run_rerun model locale trimmed rest
+    match session_effect_usage locale cmd with
+    | Some (prefix, usage) ->
+      let expr = String.trim rest
+      if expr == "" then
+        append_cell model trimmed (info_output "fault" usage)
+      else
+        run_eval model (prefix ++ expr)
     | None ->
-      match bc_command_rest trimmed with
-      | Some rest -> run_bytecode model locale trimmed rest
-      | None ->
-        match inspect_pair trimmed with
-        | Some (cmd, arg) -> run_inspect model trimmed cmd arg
-        | None -> run_eval model raw
+      match cmd with
+      | ":browse" | ":b" -> run_inspect model trimmed "browse" (String.trim rest)
+      | ":ls" -> run_inspect model trimmed "ls" (String.trim rest)
+      | ":search" -> run_search model locale trimmed rest
+      | ":ir" -> run_ir model locale trimmed rest
+      | ":bc" | ":bytecode" -> run_bytecode model locale trimmed rest
+      | ":alloc" -> run_alloc model locale trimmed rest
+      | ":time" -> run_time model locale trimmed rest
+      | ":image" -> run_image model locale trimmed rest
+      | ":rerun" -> run_rerun model locale trimmed rest
+      | _ -> report_unknown_command model locale trimmed cmd
+
+dispatch_colon_command : Atom.Writable Model -> Model -> String ->{Atom.Write, Async} Unit
+let dispatch_colon_command model m trimmed =
+  let (cmd, rest) = split_first_word trimmed
+  match cmd with
+  | ":help" | ":h" | ":?" -> append_cell model trimmed (info_output "help" (help_text m.locale))
+  | ":reset" | ":clear" -> reset_session model
+  | ":backend" -> run_backend_command model m trimmed rest
+  | ":fix" -> run_fix_preview model trimmed
+  | ":fix!" -> run_fix_apply model trimmed
+  | _ -> dispatch_query_or_tool model m.locale trimmed cmd rest
 
 dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
 let dispatch_command model m raw trimmed =
-  if trimmed == ":help" || trimmed == ":h" || trimmed == ":?" then
-    append_cell model trimmed (info_output "help" (help_text m.locale))
-  else if trimmed == ":reset" || trimmed == ":clear" then
-    reset_session model
-  else if trimmed == ":backend js" then
-    switch_backend model Js
-  else if trimmed == ":backend vm" then
-    switch_backend model Vm
-  else if trimmed == ":fix" then
-    run_fix_preview model trimmed
+  if String.starts_with ":" trimmed then
+    dispatch_colon_command model m trimmed
   else
-    dispatch_parametric_command model m.locale raw trimmed
+    run_eval model raw
 
 run_peer : Atom.Writable Model ->{Atom.Write, Async} Unit
 let run_peer model =
@@ -772,7 +1018,8 @@ let run_peer model =
     let item = PeerIO.take_input ()
     if item.source != "" then
       let trimmed = String.trim item.source
-      if item.remote && (trimmed == ":reset" || trimmed == ":clear") then
+      let (cmd, rest) = split_first_word trimmed
+      if item.remote && (cmd == ":reset" || cmd == ":clear") then
         append_cell
           model
           item.source
@@ -782,7 +1029,7 @@ let run_peer model =
               m.locale
               "Only the host can reset the shared session."
               "Сбросить общую сессию может только хозяин."))
-      else if trimmed == ":backend js" || trimmed == ":backend vm" then
+      else if cmd == ":backend" && rest != "" then
         append_cell
           model
           item.source
