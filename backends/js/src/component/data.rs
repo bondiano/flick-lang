@@ -4,8 +4,9 @@ use super::{failure, value_abi};
 use crate::codegen::{EffectBridge, Labels, Resolved, ts::Typed};
 use crate::{exports, foreign_meta, inline};
 use flick_backend::{
-    BuildRequest, Diagnostic, Inputs, JavascriptProjection, ModuleRole, Severity, Span,
-    TypescriptModuleProjection, validate_source_spans,
+    BuildRequest, Diagnostic, Inputs, JAVASCRIPT_SOURCE_PATHS, JavascriptProjection,
+    JavascriptSourcePaths, ModuleRole, Severity, Span, TypescriptModuleProjection,
+    validate_source_spans,
 };
 use flick_backend_support::bridge_select;
 use flick_ir::{Expr, ExprKind, OpClass, Program};
@@ -32,6 +33,8 @@ pub(super) enum LibraryFormat {
 pub(super) struct Data {
     pub program: Program,
     pub facts: BTreeMap<String, JavascriptProjection>,
+    /// The source path tables the files of `facts` index.
+    pub source_paths: Vec<Vec<String>>,
     pub paths: BTreeMap<String, String>,
     pub typed: BTreeMap<String, Typed>,
     typed_paths: BTreeMap<String, String>,
@@ -66,7 +69,7 @@ impl Data {
                 projection.schema.name.as_str(),
                 projection.schema.version.as_str(),
             ) {
-                ("flick.javascript", "0.1.0") => {
+                ("flick.javascript", "0.2.0") => {
                     let value = ciborium::from_reader(&bytes[..])
                         .map_err(|e| failure(format!("JS facts: {e}")))?;
                     if facts.insert(projection.module.clone(), value).is_some() {
@@ -107,6 +110,11 @@ impl Data {
                 }
             }
         }
+        let source_paths = if facts.is_empty() {
+            Vec::new()
+        } else {
+            source_path_tables(inputs)?
+        };
         let paths = physical_paths(request, &facts)?;
         let sources = request
             .sources
@@ -129,6 +137,7 @@ impl Data {
         Ok(Self {
             program,
             facts,
+            source_paths,
             paths,
             typed,
             typed_paths,
@@ -221,13 +230,16 @@ impl Data {
                 .ok_or_else(|| failure("IR module has no metadata"))?;
             let facts = self.facts.get(&module.name).ok_or_else(|| {
                 failure(format!(
-                    "missing flick.javascript@0.1.0 for {}",
+                    "missing flick.javascript@0.2.0 for {}",
                     module.name
                 ))
             })?;
             let mut names = BTreeSet::new();
             for file in &facts.files {
-                if !names.insert(&file.module) || file.source_paths.len() != self.sources.len() {
+                let table = self.source_paths.get(file.source_paths as usize);
+                if !names.insert(&file.module)
+                    || table.is_none_or(|paths| paths.len() != self.sources.len())
+                {
                     return Err(failure(
                         "inconsistent JavaScript file layout or source map paths",
                     ));
@@ -498,6 +510,16 @@ fn foreign_bindings(request: &BuildRequest) -> Result<Vec<Resolved>, Vec<Diagnos
         });
     }
     Ok(foreign)
+}
+
+/// The shared source path tables of `flick.javascript@0.2.0`.
+fn source_path_tables(inputs: &mut dyn Inputs) -> Result<Vec<Vec<String>>, Vec<Diagnostic>> {
+    let bytes = inputs
+        .read(JAVASCRIPT_SOURCE_PATHS)
+        .map_err(|e| failure(format!("JS source paths input: {e:?}")))?;
+    let read: JavascriptSourcePaths =
+        ciborium::from_reader(&bytes[..]).map_err(|e| failure(format!("JS source paths: {e}")))?;
+    Ok(read.tables)
 }
 
 fn physical_paths(

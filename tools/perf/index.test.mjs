@@ -35,6 +35,14 @@ test("a build's emission stage is read from its timings event", () => {
   assert.ok(Number.isNaN(stageMillis(undefined, "Emitting backend output")));
 });
 
+test("the scaling ratio tells linear request preparation from quadratic", async () => {
+  const { perModuleRatio } = await import("./build-scaling.mjs");
+  const rows = (cost) =>
+    [100, 1000].map((width) => ({ width, perModule: (150 + cost(width + 1)) / (width + 1) }));
+  assert.ok(perModuleRatio(rows((n) => 0.4 * n)) < 1);
+  assert.ok(perModuleRatio(rows((n) => 0.01 * n * n)) > 1.5);
+});
+
 test("a phase that runs more than once is summed", () => {
   const event = { phases: [{ label: "backend packages report", micros: 1500 }, { label: "other", micros: 9 }, { label: "backend packages report", micros: 500 }] };
   assert.equal(phaseMillis(event, "backend packages report"), 2);

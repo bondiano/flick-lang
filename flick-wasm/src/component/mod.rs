@@ -16,8 +16,9 @@ use std::path::Path;
 
 use flick_backend::{
     Abi, BackendId, BackendPin, BuildRequest, BuildResult, Diagnostic as BackendDiagnostic, Entry,
-    Environment, ForeignBinding, InputKind, JavascriptEntry, JavascriptFile, JavascriptProjection,
-    Mode, ModuleInput, ModuleRole, OptionValue, Profile, Projection, Source, Symbol, TargetRequest,
+    Environment, ForeignBinding, InputKind, JAVASCRIPT_SOURCE_PATHS, JavascriptEntry,
+    JavascriptFile, JavascriptProjection, JavascriptSourcePaths, Mode, ModuleInput, ModuleRole,
+    OptionValue, Profile, Projection, Source, Symbol, TargetRequest,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend::{DeclaredInputs, Descriptor, Limits, validate_request};
@@ -295,7 +296,20 @@ pub(crate) fn prepare(
         });
     }
 
-    // Attach flick.javascript@0.1.0 projections for every module (own + builtins).
+    // Attach flick.javascript@0.2.0 projections for every module (own + builtins).
+    // Here a file's source path does not depend on the output's directory, so
+    // every output shares the one table.
+    let source_paths: Vec<String> = files
+        .iter()
+        .map(|&f| {
+            let displayed = &sources.get(f).path;
+            if displayed == DISPLAYED {
+                format!("file://{}", path().display())
+            } else {
+                displayed.clone()
+            }
+        })
+        .collect();
     for meta in request.modules.clone() {
         let own = compilation.modules.iter().find(|m| m.name == meta.name);
         let interface = published_interfaces.get(meta.name.as_str()).or_else(|| {
@@ -342,21 +356,10 @@ pub(crate) fn prepare(
                 .into_iter()
                 .map(|module_name| {
                     let output = codegen::module_path(&builtin_names, false, &module_name);
-                    let source_paths = files
-                        .iter()
-                        .map(|&f| {
-                            let displayed = &sources.get(f).path;
-                            if displayed == DISPLAYED {
-                                format!("file://{}", path().display())
-                            } else {
-                                displayed.clone()
-                            }
-                        })
-                        .collect();
                     JavascriptFile {
                         module: module_name,
                         output,
-                        source_paths,
+                        source_paths: 0,
                     }
                 })
                 .collect(),
@@ -374,11 +377,26 @@ pub(crate) fn prepare(
             module: meta.name,
             schema: Abi {
                 name: "flick.javascript".into(),
-                version: "0.1.0".into(),
+                version: "0.2.0".into(),
             },
             input: id,
         });
     }
+    let mut bytes = Vec::new();
+    ciborium::into_writer(
+        &JavascriptSourcePaths {
+            tables: vec![source_paths],
+        },
+        &mut bytes,
+    )
+    .expect("plain JS source paths serialize");
+    declare_input(
+        &mut request.inputs,
+        &mut input_bytes,
+        JAVASCRIPT_SOURCE_PATHS.to_owned(),
+        InputKind::TargetFacts,
+        bytes,
+    );
 
     // Foreign bindings and shared `.d.ts` files.
     let (resolved, shared_dts, dts_issues) = collect_foreign_and_dts(

@@ -17,9 +17,11 @@ separation between binary build outputs / tool DAGs and the text plugin ABI.
 - **Independent version axes.** `flick:backend` (component ABI), `flick-ir`
   (portable IR schema), language version, runtime ABIs (`flickrt`,
   `flick.kernel`), value ABIs (`flick.javascript-ffi`, `flick.go-ffi`, etc.),
-  and projection schemas (`flick.typescript@0.2.0`, `flick.javascript@0.1.0`,
-  `flick.go@0.1.0`) are versioned independently and checked in the static
-  handshake (`flick_backend::handshake`) before `check-target` or `generate`.
+  and projection schemas (`flick.typescript@0.2.0`, `flick.javascript@0.2.0`,
+  `flick.go@0.1.0`) are versioned independently. The static handshake
+  (`flick_backend::handshake`) checks the component ABI and the IR before
+  `check-target` or `generate`; a backend refuses a projection version it does
+  not decode in `check-target` (`unsupported projection`).
 - **0.x compatibility rule.** Before `1.0.0`, any IR change that an older reader
   could misread bumps `flick-ir` minor (`0.20.0` -> `0.21.0`), and descriptors
   declare explicit half-open `[minimum, maximum_exclusive)` semver ranges
@@ -77,7 +79,7 @@ or `Settings` or invoke checker callbacks.
 
 | Consumer | Versioned snapshot / schema IDs | Roots & compilation mode | Interfaces & foreign inputs | Source origins & provenance |
 | --- | --- | --- | --- | --- |
-| **JS / TS (`flick/js`)** | `flick-ir` `0.20.0`; `flick.javascript@0.1.0`; `flick.typescript@0.2.0` (when `typescript = true`); `flick.javascript-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (`module_root = none`; entries, `test_roots`, `exports`) and `PerModule` (`module_root = some(own_module)`; emits owned module + needed builtins, never sibling own or external outputs) | `ModuleInput.interface` (`InputKind::Interface`) for `External` modules; `BuildRequest.foreign` + `InputKind::Foreign` shipped library files; `BuildRequest.inline_foreign`; `BuildRequest.declared_dependencies` | `BuildRequest.sources` aligned 1:1 with `Program.files` (own + remapped built-in lowering texts) and `line_starts`; UTF-16 source-map columns computed in guest from declared UTF-8 bytes |
+| **JS / TS (`flick/js`)** | `flick-ir` `0.20.0`; `flick.javascript@0.2.0`; `flick.typescript@0.2.0` (when `typescript = true`); `flick.javascript-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (`module_root = none`; entries, `test_roots`, `exports`) and `PerModule` (`module_root = some(own_module)`; emits owned module + needed builtins, never sibling own or external outputs) | `ModuleInput.interface` (`InputKind::Interface`) for `External` modules; `BuildRequest.foreign` + `InputKind::Foreign` shipped library files; `BuildRequest.inline_foreign`; `BuildRequest.declared_dependencies` | `BuildRequest.sources` aligned 1:1 with `Program.files` (own + remapped built-in lowering texts) and `line_starts`; UTF-16 source-map columns computed in guest from declared UTF-8 bytes |
 | **Go (`flick/go`)** | `flick-ir` `0.20.0`; `flick.go@0.1.0`; `flick.go-ffi@0.1.0`; runtime ABIs `flickrt@0.2.0`, `flick.kernel@0.1.0` | `WholeProgram` (one Go module per entry or test suite) and `inspect` (`inspect.module` / `module_root`) | `BuildRequest.foreign` (`flick.go-ffi@0.1.0` companion `.go` inputs); `InputKind::Resource` binding tables under `go/bindings/`; `[target.go.dependencies]` via `packages` | `BuildRequest.sources` + `go-projection.line-path` for `//line` directives; `line_starts` for diagnostics and line mapping |
 | **Memory / native / Wasm consumers (M1–M4)** | `flick-ir` `0.20.0` (`IrType` + `Module.types` + `flick-backend-support::{layout, specialize}`); future coordinated `flick-ir` `0.20+` or versioned memory-IR side input for Perceus RC / `Arena` / FBIP / unboxed aggregates | `WholeProgram` (required by `specialize`) or `PerModule` with explicit `ModuleRole` ownership and closed module graph | Explicit `ModuleInput.interface` for external modules; `descriptor.value-abi` (`FLICK-F013`/`FLICK-F014`) + `Retention` (`call`/`owner`) for foreign handles | `BuildRequest.sources` + `Span` validated against declared UTF-8 source bytes |
 | **Portable UI consumers (SW1)** | `flick-ir` `0.20.0` + future versioned `flick.ui@0.x` `Projection` (`InputKind::TargetFacts`) | Root entries / client targets (`target = "client"`) and reachable UI component graph | Explicit host environment tags (`js/browser`, custom `[host]` packages) and `root_handlers` | `BuildRequest.sources` + exact component/template spans |
