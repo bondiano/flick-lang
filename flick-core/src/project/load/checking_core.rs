@@ -63,11 +63,10 @@ impl Checking<'_> {
                 .extend(self.namespace_import_errors(loaded, interfaces));
             output
         };
-        // a proof or contract reads the bodies of what it names, which no
-        // interface shows: its module is checked again on every run, never
-        // taken from a cache, as is a module whose laws a bundle of the run
-        // may read
-        let fresh = loaded.has_proofs()
+        // The in-memory proof path records unfolded definitions. Imported
+        // certificates, selected contracts, and law bundles still need a
+        // fresh run because the module key does not encode those premises.
+        let fresh = (loaded.has_proofs() && !self.can_reuse_proof(loaded))
             || (self.proving && loaded.has_laws())
             || self.proves_contracts(loaded);
         let Some(cache) = self.cache.filter(|_| !fresh) else {
@@ -94,7 +93,10 @@ impl Checking<'_> {
         };
         match entry {
             Some((cached, output, reads))
-                if (*cached == key && reads.valid(read)) || stale_reuse(cache, cached, &key) =>
+                if (*cached == key
+                    && reads.valid(read)
+                    && output.proof_reads.as_deref().is_none_or(|proof| proof.valid(self)))
+                    || stale_reuse(cache, cached, &key) =>
             {
                 let mut output = output.clone();
                 // re-exported names are declared where their module now says
@@ -113,14 +115,19 @@ impl Checking<'_> {
                     .map(|i| i.module.as_str());
                 let changed = entry.filter(|_| cache.explain).map_or_else(Vec::new, |(cached, _, _)| {
                     if *cached == key {
-                        vec!["observed interface".to_owned()]
+                        let input = if loaded.has_proofs() { "proof inputs" } else { "observed interface" };
+                        vec![input.to_owned()]
                     } else {
                         cached.differs(&key, imports)
                     }
                 });
                 key.lower = self.lowers(loaded);
                 let output = check(Some(&recorder));
-                let keep = recorder.observe(read).map(|reads| (key, reads));
+                let keep = if loaded.has_proofs() && output.proof_reads.is_none() {
+                    None
+                } else {
+                    recorder.observe(read).map(|reads| (key, reads))
+                };
                 (output, keep, None, Reason::Changed(changed))
             }
         }
@@ -166,6 +173,7 @@ impl Checking<'_> {
             ..Interface::default()
         };
         Output {
+            proof_reads: None,
             diagnostics: loaded.parse.diagnostics.clone(),
             #[cfg(feature = "ide")]
             typing: Arc::new(types::Typing::default()),
@@ -383,6 +391,7 @@ impl Checking<'_> {
         let recovering_proofs = evidence.is_some() && !typing.proofs.is_empty();
         #[cfg(target_arch = "wasm32")]
         let recovering_proofs = false;
+        let proof_reads = self.proof_recorder(loaded);
         if clean || recovering_proofs {
             use crate::project::builtins::builtin_laws;
             let stages = self.stages_by_class;
@@ -395,7 +404,13 @@ impl Checking<'_> {
                         .map(|(ir, _, _)| &**ir)
                         .or_else(|| self.precompiled.ir(name))
                 },
-                proven: &|name| lowered(name).map(|(_, _, p)| p.as_slice()),
+                proven: &|name| {
+                    let proofs = lowered(name).map(|(_, _, p)| p.as_slice());
+                    if let Some(recorder) = &proof_reads {
+                        recorder.borrow_mut().lemmas(name, proofs);
+                    }
+                    proofs
+                },
                 all_contracted: self.all_contracted,
                 contracts: &|name| {
                     self.by_name
@@ -409,7 +424,12 @@ impl Checking<'_> {
                 .cache
                 .and_then(|cache| cache.proof_search(&loaded.path));
             if clean {
-                let (found, proven) = ir::check_proofs(
+                let record = |kind, module: &str, name: &str, item: Option<&ir::Item>| {
+                    if let Some(recorder) = &proof_reads {
+                        recorder.borrow_mut().record(kind, module, name, item);
+                    }
+                };
+                let (found, proven) = ir::check_proofs_with_reads(
                     &module,
                     &typing,
                     &run,
@@ -419,6 +439,7 @@ impl Checking<'_> {
                     self.project.is_some_and(|p| p.config.unused_proof_premises),
                     #[cfg(not(target_arch = "wasm32"))]
                     search,
+                    proof_reads.as_ref().map(|_| &record as &_),
                 );
                 diagnostics.extend(found);
                 proofs = proven;
@@ -496,6 +517,9 @@ impl Checking<'_> {
             None => typing,
         };
         Output {
+            proof_reads: proof_reads
+                .filter(|_| clean && diagnostics.is_empty())
+                .and_then(|recorder| recorder.into_inner().finish()),
             diagnostics,
             #[cfg(feature = "ide")]
             typing: Arc::new(typing),

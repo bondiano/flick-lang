@@ -51,7 +51,9 @@ use crate::types;
 include!("checking_file.rs");
 
 mod graph;
+mod proof_reads;
 mod reads;
+use proof_reads::ProofReads;
 mod trace;
 use trace::{Observation, Recorder, Trace, View};
 
