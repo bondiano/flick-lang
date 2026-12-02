@@ -9,15 +9,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
-    Constructor, ConstructorDecl, Expr, ExprKind, Foreign, InstanceInfo, IrType, Item, ItemKind,
-    Program, Span, TypeDecl, TypeRef,
+    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InstanceInfo, IrType, Item,
+    ItemKind, Module, Program, Span, TypeDecl, TypeRef,
 };
 
 use super::type_util::{
     contains_exists_or_module, contains_open_record, has_free_type_vars, has_higher_rank_param,
-    is_growing_type_arg,
+    is_growing_type_arg, mentions_any_free_var, subst_dict,
 };
-use super::types::{DefKey, FallbackReason};
+use super::types::{CanonicalDict, DefKey, FallbackReason};
+use crate::reach;
 
 /// Indexed reference to one top-level item in a [`Program`].
 #[derive(Debug, Clone, Copy)]
@@ -54,13 +55,26 @@ pub(crate) struct ProgramIndex<'p> {
 }
 
 impl<'p> ProgramIndex<'p> {
-    pub(crate) fn build(program: &'p Program) -> ProgramIndex<'p> {
+    pub(crate) fn build(program: &'p Program, roots: &[DefKey]) -> ProgramIndex<'p> {
+        let refs: Vec<&'p Module> = program.modules.iter().collect();
+        Self::build_refs(&refs, roots)
+    }
+
+    pub(crate) fn build_refs(modules: &[&'p Module], roots: &[DefKey]) -> ProgramIndex<'p> {
+        let reachable = reachable_item_slots(modules, roots);
+        Self::build_filtered(modules, &reachable)
+    }
+
+    fn build_filtered(
+        modules: &[&'p Module],
+        reachable: &BTreeSet<(usize, usize)>,
+    ) -> ProgramIndex<'p> {
         let mut items = BTreeMap::new();
         let mut type_decls = BTreeMap::new();
         let mut ctor_decls = BTreeMap::new();
         let mut module_type_key = None;
 
-        for module in &program.modules {
+        for (m_idx, &module) in modules.iter().enumerate() {
             for decl in &module.types {
                 let key = (module.name.clone(), decl.name.clone());
                 if module.name == "Prelude" && decl.name == "Module" {
@@ -74,63 +88,16 @@ impl<'p> ProgramIndex<'p> {
                 }
                 type_decls.insert(key, decl);
             }
-            for item in &module.items {
-                match &item.kind {
-                    ItemKind::Value {
-                        name,
-                        type_params,
-                        dicts,
-                        ty,
-                        body,
-                        ..
-                    } => {
-                        items.insert(
-                            (module.name.clone(), name.clone()),
-                            ItemEntry::Value {
-                                type_params,
-                                dicts,
-                                ty: ty.as_ref(),
-                                body,
-                                span: item.span,
-                            },
-                        );
-                    }
-                    ItemKind::Foreign(foreign) => {
-                        items.insert(
-                            (module.name.clone(), foreign.name.clone()),
-                            ItemEntry::Foreign { foreign },
-                        );
-                    }
-                    ItemKind::Instance { info, methods } => {
-                        items.insert(
-                            (module.name.clone(), info.name.clone()),
-                            ItemEntry::Instance {
-                                info,
-                                methods,
-                                span: item.span,
-                            },
-                        );
-                    }
-                    ItemKind::Constructor(ctor) => {
-                        items.insert(
-                            (module.name.clone(), ctor.name.clone()),
-                            ItemEntry::Constructor { ctor },
-                        );
-                    }
-                    ItemKind::Destructure { pattern, .. } => {
-                        let mut binders = Vec::new();
-                        pattern.binders(&mut binders);
-                        for b in binders {
-                            items.insert(
-                                (module.name.clone(), b.to_owned()),
-                                ItemEntry::Destructure,
-                            );
-                        }
-                    }
-                    ItemKind::Service { name, .. } => {
-                        items.insert((module.name.clone(), name.clone()), ItemEntry::Service);
-                    }
+            for (i_idx, item) in module.items.iter().enumerate() {
+                let keep = reachable.contains(&(m_idx, i_idx))
+                    || matches!(
+                        item.kind,
+                        ItemKind::Constructor(_) | ItemKind::Service { .. }
+                    );
+                if !keep {
+                    continue;
                 }
+                index_item(&module.name, item, &mut items);
             }
         }
 
@@ -143,6 +110,26 @@ impl<'p> ProgramIndex<'p> {
             type_decls,
             ctor_decls,
             module_type_key,
+        }
+    }
+
+    /// Returns which field indices of `ctor` must be stored as boxed cells.
+    pub(crate) fn ctor_boxed_fields(&self, ctor: &Constructor, boxed: bool) -> Vec<usize> {
+        if let Some((_, decl)) = self.ctor_decl(ctor)
+            && !decl.existentials.is_empty()
+        {
+            let ex: BTreeSet<&str> = decl.existentials.iter().map(String::as_str).collect();
+            return decl
+                .fields
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| (boxed || mentions_any_free_var(f, &ex)).then_some(i))
+                .collect();
+        }
+        if boxed {
+            (0..ctor.arity).collect()
+        } else {
+            Vec::new()
         }
     }
 
@@ -168,6 +155,118 @@ impl<'p> ProgramIndex<'p> {
         }
         self.ctor_decl(c)
             .is_some_and(|(_, decl)| !decl.constraints.is_empty() || !decl.existentials.is_empty())
+    }
+
+    /// Resolves a statically known [`CanonicalDict`] (including superclass
+    /// chains) to its target `(module, instance_name)` and static context args.
+    pub(crate) fn resolve_static_instance(
+        &self,
+        canon: &CanonicalDict,
+    ) -> Option<(DefKey, Vec<CanonicalDict>)> {
+        match canon {
+            CanonicalDict::Instance { module, name, args } => {
+                let key = (module.clone(), name.clone());
+                matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
+                    .then_some((key, args.clone()))
+            }
+            CanonicalDict::Super { dict, class } => {
+                let (inst_key, ctx_args) = self.resolve_static_instance(dict)?;
+                let Some(ItemEntry::Instance { info, .. }) = self.items.get(&inst_key) else {
+                    return None;
+                };
+                let (_, super_dict) = info.supers.iter().find(|(c, _)| c == class)?;
+                let ctx_env: BTreeMap<String, Dict> = info
+                    .context
+                    .iter()
+                    .cloned()
+                    .zip(ctx_args.iter().map(CanonicalDict::to_dict))
+                    .collect();
+                let resolved_super = subst_dict(super_dict, &ctx_env);
+                let canon_super = CanonicalDict::from_static(&resolved_super)?;
+                self.resolve_static_instance(&canon_super)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> BTreeSet<(usize, usize)> {
+    let mut loc_map: BTreeMap<DefKey, (usize, usize)> = BTreeMap::new();
+    for (m_idx, module) in modules.iter().enumerate() {
+        for (i_idx, item) in module.items.iter().enumerate() {
+            for name in reach::defined(item) {
+                loc_map.insert((module.name.clone(), name), (m_idx, i_idx));
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<DefKey> = roots.to_vec();
+    while let Some(key) = pending.pop() {
+        if let Some(&slot) = loc_map.get(&key)
+            && seen.insert(slot)
+        {
+            reach::uses(&modules[slot.0].items[slot.1], &mut pending);
+        }
+    }
+    seen
+}
+
+fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey, ItemEntry<'p>>) {
+    match &item.kind {
+        ItemKind::Value {
+            name,
+            type_params,
+            dicts,
+            ty,
+            body,
+            ..
+        } => {
+            items.insert(
+                (module_name.to_owned(), name.clone()),
+                ItemEntry::Value {
+                    type_params,
+                    dicts,
+                    ty: ty.as_ref(),
+                    body,
+                    span: item.span,
+                },
+            );
+        }
+        ItemKind::Foreign(foreign) => {
+            items.insert(
+                (module_name.to_owned(), foreign.name.clone()),
+                ItemEntry::Foreign { foreign },
+            );
+        }
+        ItemKind::Instance { info, methods } => {
+            items.insert(
+                (module_name.to_owned(), info.name.clone()),
+                ItemEntry::Instance {
+                    info,
+                    methods,
+                    span: item.span,
+                },
+            );
+        }
+        ItemKind::Constructor(ctor) => {
+            items.insert(
+                (module_name.to_owned(), ctor.name.clone()),
+                ItemEntry::Constructor { ctor },
+            );
+        }
+        ItemKind::Destructure { pattern, .. } => {
+            let mut binders = Vec::new();
+            pattern.binders(&mut binders);
+            for b in binders {
+                items.insert(
+                    (module_name.to_owned(), b.to_owned()),
+                    ItemEntry::Destructure,
+                );
+            }
+        }
+        ItemKind::Service { name, .. } => {
+            items.insert((module_name.to_owned(), name.clone()), ItemEntry::Service);
+        }
     }
 }
 
@@ -310,16 +409,23 @@ fn detect_polymorphic_recursion(
     }
 }
 
-fn collect_global_calls(expr: &Expr, out: &mut Vec<(DefKey, Vec<TypeRef>)>) {
-    if let ExprKind::Global {
-        module,
-        name,
-        type_args,
-    } = &expr.kind
-    {
-        out.push(((module.clone(), name.clone()), type_args.clone()));
+fn collect_global_calls(root: &Expr, out: &mut Vec<(DefKey, Vec<TypeRef>)>) {
+    let mut stack = vec![root];
+    let mut children = Vec::new();
+    while let Some(expr) = stack.pop() {
+        if let ExprKind::Global {
+            module,
+            name,
+            type_args,
+        } = &expr.kind
+        {
+            out.push(((module.clone(), name.clone()), type_args.clone()));
+        }
+        expr.each_child(&mut |child| children.push(child));
+        while let Some(child) = children.pop() {
+            stack.push(child);
+        }
     }
-    expr.each_child(&mut |child| collect_global_calls(child, out));
 }
 
 /// Deterministic Tarjan strongly connected components algorithm over `0..n`.

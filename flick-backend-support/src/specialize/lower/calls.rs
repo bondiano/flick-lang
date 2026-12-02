@@ -9,9 +9,11 @@ use super::super::classify::ItemEntry;
 use super::super::ir::{SpecDict, SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
-    has_free_type_vars, is_concrete_layout_type, subst_constructor, subst_dict, subst_type,
+    has_free_type_vars, match_method_subst, subst_constructor, subst_dict, subst_type,
 };
-use super::super::types::{CanonicalDict, DefKey, DictSpec, FallbackReason, ValueRep};
+use super::super::types::{
+    CanonicalDict, DefKey, DictSpec, DirectMethodReq, FallbackReason, ValueRep,
+};
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
@@ -78,16 +80,11 @@ impl LowerCtx<'_, '_> {
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
         let def: DefKey = (module.to_owned(), name.to_owned());
-        let type_args: Vec<TypeRef> = raw_type_args
-            .iter()
-            .map(|a| subst_type(a, &self.type_subst, &mut self.spec.interner))
-            .collect();
+        let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
         if let Some(ItemEntry::Foreign { foreign }) = self.spec.index.items.get(&def).copied() {
             let polymorphic = self.spec.classification.fallback_reason(&def).is_some()
-                || type_args
-                    .iter()
-                    .any(|a| !is_concrete_layout_type(a, &self.spec.index));
+                || type_args.iter().any(|a| !self.spec.is_concrete(a));
             let sym = self.spec.enqueue_foreign(&def, foreign, polymorphic);
             let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
             let rep = if polymorphic || self.mode == LowerMode::Fallback {
@@ -202,19 +199,21 @@ impl LowerCtx<'_, '_> {
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
         let resolved = subst_dict(raw_dict, &self.dict_env);
-        let type_args: Vec<TypeRef> = raw_type_args
-            .iter()
-            .map(|a| subst_type(a, &self.type_subst, &mut self.spec.interner))
-            .collect();
+        let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
         // Replace dictionary calls with direct calls ONLY when exact dictionary
         // evidence is statically known!
         if self.spec.config.devirtualize_known_dicts
-            && type_args
-                .iter()
-                .all(|a| is_concrete_layout_type(a, &self.spec.index))
+            && type_args.iter().all(|a| self.spec.is_concrete(a))
             && let Some(canon) = CanonicalDict::from_static(&resolved)
-            && let Some((inst_key, ctx_dicts)) = self.spec.resolve_static_instance(&canon)
+            && let Some((inst_key, ctx_dicts)) = self.spec.index.resolve_static_instance(&canon)
+            && let Some(type_subst) = match_method_subst(
+                &self.spec.index,
+                &inst_key,
+                method_name,
+                ty.as_ref(),
+                &mut self.spec.interner,
+            )
         {
             let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());
             let mut runtime_extra = Vec::new();
@@ -226,13 +225,16 @@ impl LowerCtx<'_, '_> {
                     runtime_extra.push(self.lower_runtime_dict(d)?);
                 }
             }
-            if let Some(sym) = self.spec.enqueue_direct_method(
-                &inst_key,
-                method_name,
-                ctx_dicts,
+            let req = DirectMethodReq {
+                instance: inst_key,
+                method: method_name.to_owned(),
+                context_dicts: ctx_dicts,
                 type_args,
+                type_subst,
                 method_dict_specs,
-            )? {
+                call_ty: ty.clone(),
+            };
+            if let Some(sym) = self.spec.enqueue_direct_method(req)? {
                 self.spec.direct_dict_calls += 1;
                 let rep = self.rep_for_ty(ty.as_ref());
                 return Ok(SpecExpr {
@@ -277,14 +279,8 @@ impl LowerCtx<'_, '_> {
     ) -> Result<SpecExpr, SpecializeError> {
         let ctor = subst_constructor(raw_ctor, &self.type_subst, &mut self.spec.interner);
         let is_gadt = self.spec.index.is_gadt_dict_or_existential(&ctor);
-        let concrete_fields = ctor
-            .fields
-            .iter()
-            .all(|f| is_concrete_layout_type(f, &self.spec.index));
-        let concrete_args = ctor
-            .type_args
-            .iter()
-            .all(|a| is_concrete_layout_type(a, &self.spec.index));
+        let concrete_fields = ctor.fields.iter().all(|f| self.spec.is_concrete(f));
+        let concrete_args = ctor.type_args.iter().all(|a| self.spec.is_concrete(a));
         let boxed =
             self.mode == LowerMode::Fallback || is_gadt || !concrete_fields || !concrete_args;
 
@@ -381,9 +377,9 @@ impl LowerCtx<'_, '_> {
             } else if self.mode == LowerMode::Fallback && head_is_direct_unboxed {
                 let raw = self.lower_expr(arg_expr)?;
                 if let Some(pty) = head_param_tys.get(i)
-                    && is_concrete_layout_type(pty, &self.spec.index)
+                    && self.spec.is_concrete(pty)
                 {
-                    let _ = self.spec.ensure_layout(pty);
+                    self.spec.touch_layout(pty);
                     coerce(raw, &ValueRep::Unboxed(pty.clone()), arg_expr.span)
                 } else {
                     raw
@@ -396,8 +392,8 @@ impl LowerCtx<'_, '_> {
                 ValueRep::Boxed
             } else if self.mode == LowerMode::Fallback && head_is_direct_unboxed {
                 match step_ty.as_ref() {
-                    Some(t) if is_concrete_layout_type(t, &self.spec.index) => {
-                        let _ = self.spec.ensure_layout(t);
+                    Some(t) if self.spec.is_concrete(t) => {
+                        self.spec.touch_layout(t);
                         ValueRep::Unboxed(t.clone())
                     }
                     _ => ValueRep::Boxed,
@@ -442,6 +438,20 @@ impl LowerCtx<'_, '_> {
                 arg_expr.span,
                 None,
             ));
+        }
+        if !is_higher_rank
+            && self.mode == LowerMode::Specialized
+            && let ExprKind::Lambda { params, body } = &arg_expr.kind
+            && params.iter().all(|p| p.stage == Stage::Pure)
+            && !matches!(
+                params.as_slice(),
+                [p] if matches!(p.pat, flick_ir::Pat::Lit(flick_ir::Lit::Unit))
+            )
+            && !matches!(body.kind, ExprKind::Lambda { .. })
+            && body.ty.as_ref().is_none_or(|t| t.fun_stages().0.is_empty())
+        {
+            let lowered = self.lower_expr(arg_expr)?;
+            return Ok(self.adapt_lambda_for_boxed_abi(lowered, arg_expr.span));
         }
         let is_fn_literal = matches!(
             arg_expr.kind,

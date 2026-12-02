@@ -477,7 +477,7 @@ corpus runs in both profiles against the same expectations.
 | - | - |
 | constant folding | literal expressions with JS semantics bit for bit (`60 * 60 * 24` → `86400`); `show` of a literal `Bool`, `String`, `BigInt` or `Float`, spelled as JS `String` spells it (`"n" ++ show (10.0 + 10.01)` → `"n20.009999999999998"`); a non-finite result is the JS global `Infinity`, `-Infinity` or `NaN`, and `Float.infinity` and `Float.nan` fold as constants; a branch of a constant condition; a result JS might compute differently (`2 ** 0.5`) or would throw (`2n ** -1n`) stays a computation; `Int` arithmetic folds with its wrap-around |
 | devirtualization | a default an instance takes becomes its own method when, with the instance and the dictionaries of its default signature known, its code is a function or data, so `deriving Default` through `Generic` compiles to the instance written by hand; a method of a known instance is its code where that is small data, or a function taking apart a known constructor; a `match` of data whose shape is known tries its arms in order: an arm whose pattern cannot match, or whose guard simplifies to `false`, is dropped, a guard that simplifies to `true` is dropped, and the first arm sure to match is the arm it takes; when what is left tests one unknown local, the `match` tests only it, so `match (Some 11, Ok flag)` with the arms `(Some n, Ok true) when n > 10` and `(Some n, Ok _)` is one test of `flag`. A guard that does not simplify to a literal stays where it is, and a part of the data that is not data itself is named first, so it is evaluated once, where it was |
-| specialization | a function with numeric class constraints, of the module or of another module of the build (a built-in one such as `List.sum` included), gets a private copy for the numeric instances it is called with, whose methods become the operators of the type; a function of another module is copied only when its body names what its module exports |
+| specialization | a function with numeric class constraints, of the module or of another module of the build (a built-in one such as `List.sum` included), gets a private copy for the numeric instances it is called with, whose methods become the operators of the type; a function of another module is copied only when its body names what its module exports. On the Go target, reachable polymorphic functions and statically resolved class-instance methods across the program and built-in modules also get deterministic specialized Go copies per concrete type instantiation and static dictionary witness within per-program instance-count and output-byte budgets (`FLICK-P012`); see [Go target](#go-target) |
 | inlining | a known full application of a small pure function of the module or of a built-in one (core, std) whose body names only what that module exports (`Int.min 3 5` is `3`), or of a private one used once; the arguments are bound in order first; beta reduction of `(fun x -> …) a`, and of a runtime call of a function whose one stage runs its body; `x \|> f` is the call `f x` when evaluating `x` or `f` shows nothing, so `f` inlines and gets its worker; a composition `f >> g` applied is `g (f x)`; on Go, a non-recursive pure function of the module or of a built-in module is also inlined within per-call and per-module IR size budgets when its concrete typed arguments or result cross fewer erased `flickrt.Value` boundaries after inlining (`Option.with_default 0 (find k tree)` tests `flickrt.Opt[int32]` directly without boxing or calling `F_Option__with_default`) |
 | projections | a projection is a pure function of one parameter that reads a path of its fields, at most 8 deep: `.address.city` and `fun u -> u.address.city` alike. Applied, it is its reads (`fetch () \|> .address.city` calls `fetch` once, then reads two fields), whether written there, bound to a local, a top-level value of the module or exported by another module of the build, by the projection summary that module exports for it (a versioned path of labels with its types; without one the use stays a call). `List.map` of one, the built-in `List.map` and no other function of that name, is a loop that pushes the reads of each element: no function is called per element. Each field is read once per element, as the callback would; a longer path, or any function that computes, keeps the budgets of inlining |
 | known shapes | a function of a built-in module that chooses what it gives with a `match`, bigger than its call, is inlined only where that spares an object: given a function written there that it calls once, which is then called where it is written; given a constructor, or a choice between constructors, that it takes apart; or when its result is taken apart at once. `a \|> f x` is inlined as `f x a` is, with `a` evaluated first. A `match` of a local bound to a constructor reads the constructor, and a `match` of a choice (an `if`, a `match`, a block) every branch of which ends in a constructor moves into the branches, an arm more than one branch takes being copied only when small; the parts of a constructor are named first, so they are evaluated where they were. `value \|> Option.filter p \|> Option.map f \|> Option.with_default 0` with `p` and `f` written there is two tests: no function, no `Some`. An arm that only names what is taken apart, itself a name or a literal (`\| n when n % 3 == 0 -> …` of `match n`), reads it by the name it has. `List.length` and `List.get` of a list literal, the built-in ones and no other functions of those names, are what they give: `List.length [x, y]` is `2`, `List.get 1 [10, x, 20]` and `List.head [x, 10]` are `Some x`, and an index that is negative or past the end gives `None`; an element that is not data is named first, so it is evaluated once, where it was, whether it is selected or not. A field read of a record literal is that field, `{ a = x; b = s }.b` is `s`, and one of a block is read at its end, so `(summarize p).types` of a `summarize` that is inlined builds no record; each field that is not data is named first, so it too is evaluated once, where it was, selected or not. A tuple has no field read: a pattern takes it apart, as for a constructor |
@@ -649,16 +649,40 @@ as they were resolved, a known instance, a constraint's or the local one
 of an `unpack`, and the instance's own dictionary is not built. That
 holds for an instance with a context only when every method is written
 as a function: building its dictionary then runs none of the program's
-code. The functions take and give values, not Go's own types: generic
-code reaches them through the dictionary, as `List.sort` calls `compare`
-of `Ord Int`, and a function of Go's types would need a wrapper
-converting every argument and result there. Every other method is looked
+code. Unspecialized instance method functions take and give `flickrt.Value`, so
+polymorphic code that reaches a method through a dictionary calls the same
+representation. Every other method is looked
 up in its dictionary where it is used: that of a constraint, of the
 argument of a parameterized module or the local one of an `unpack`, one a
 value holds, one of an instance with a context that computes a method,
-and a method an instance takes from a default of its class. This holds in
-both profiles; in release a default may first become the instance's own
-method (devirtualization above), and is then called directly too.
+and a method an instance takes from a default of its class. In release a
+default may first become the instance's own method (devirtualization above),
+and is then called directly too.
+
+In the release profile on Go, whole-program specialization runs after the
+per-module passes over the combined own and built-in modules reachable from
+each entry (or test suite). Each polymorphic function and static instance
+method called with concrete types gets a deterministic copy whose parameters,
+locals, and result use Go's typed representations (`flickrt.Opt[T]`, `int8`
+`Ordering`, `Tup_…`, `R_…`, `A_…`, and native scalars), and whose statically
+known class dictionary arguments are devirtualized recursively (`Option.with_default`
+on `Option Int` takes `flickrt.Opt[int32]` with no `BoxOptInt`, `show` on
+`Option Int` calls a specialized `Show (Option a)` copy taking
+`flickrt.Opt[int32]` with no dictionary argument, `List.sort` / `List.sort_by`
+with a statically known comparator sort via `flickrt.ListSortLess` with no
+`flickrt.Method`, `flickrt.Apply2`, or `*flickrt.Data`, list `eq` / `compare`
+use `flickrt.ListEqualsWith` / `flickrt.ListCompareWith`, and canonical
+`EqHash` / `HashSet` / `HashMap` witnesses over scalar or verified derived
+`Hash` keys use `flickrt.EqHashDirect` / `flickrt.HashSetEmptyDirect` /
+`flickrt.HashMapEmptyDirect`). Local `given`, `unpack`, GADT existential, and
+`EqHash` value dictionaries stay runtime dictionary arguments so local
+dictionary precedence is preserved; polymorphic recursion under a `forall`
+signature, higher-rank callbacks, packed first-class modules and existentials,
+GADT constructors holding dictionaries or existentials, open-row polymorphic
+callbacks, and polymorphic `foreign` bindings stay on `flickrt.Value` with
+exact boundary coercions. Exceeding the specialized-instance or Go output-byte
+budget reports `FLICK-P012`. The debug profile skips whole-program
+specialization as the reference lowering.
 
 On both targets a `match` is compiled through a decision graph
 (`flick-backend-support/src/decision.rs`). Each test the arms make of the

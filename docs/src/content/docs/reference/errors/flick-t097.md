@@ -7,7 +7,7 @@ safe fix that writes that form; `[lint] short-functions = "warn"` in
 `flick.toml` makes it a warning and `"off"` turns it off. The forms, from the most preferred:
 
 - an accessor: `fun p -> p.price` is `.price`;
-- an operator: `fun a b -> a + b` is `(+)`;
+- an operator: `fun a b -> a + b` is `(+)`, and `fun b -> not b` is `not`;
 - an operator section: `fun x -> x * 2` is `(* 2)`, `fun x -> 10 / x` is
   `(10 /)`;
 - an anonymous section: `fun x -> x.price * 0.9` is `(_.price * 0.9)`;

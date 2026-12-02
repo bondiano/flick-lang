@@ -1,0 +1,127 @@
+//! Boxed-cell and boxed-callback ABI adapters for `LowerCtx`.
+
+use flick_ir::{Span, Stage, TypeRef};
+
+use super::super::ir::{SpecExpr, SpecExprKind, SpecParam, SpecPat};
+use super::super::types::ValueRep;
+use super::{LowerCtx, coerce};
+
+impl LowerCtx<'_, '_> {
+    /// Adapts a lowered expression (value or concrete function) to the uniform
+    /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
+    pub(super) fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {
+        if matches!(expr.rep, ValueRep::Boxed) {
+            return expr;
+        }
+        let Some(ty) = expr.ty.clone() else {
+            return coerce(expr, &ValueRep::Boxed, span);
+        };
+        let (params, ret) = ty.fun_stages();
+        if params.is_empty() {
+            return coerce(expr, &ValueRep::Boxed, span);
+        }
+        let ret_ty = TypeRef::new(ret.clone());
+        let ret_rep = self.rep_for_ty(Some(&ret_ty));
+        let mut spec_params = Vec::with_capacity(params.len());
+        let mut call = expr;
+        for (i, (pty, stage)) in params.into_iter().enumerate() {
+            let pname = format!("$box_arg_{i}");
+            spec_params.push(SpecParam {
+                pat: SpecPat::Bind(pname.clone()),
+                stage,
+                rep: ValueRep::Boxed,
+                binder_reps: vec![(pname.clone(), ValueRep::Boxed)],
+            });
+            let arg_local = SpecExpr::boxed(SpecExprKind::Local(pname), span, None);
+            let arg_unboxed = if self.spec.is_concrete(pty) {
+                self.spec.touch_layout(pty);
+                coerce(arg_local, &ValueRep::Unboxed(pty.clone()), span)
+            } else {
+                arg_local
+            };
+            call = SpecExpr {
+                kind: SpecExprKind::App {
+                    func: Box::new(call),
+                    arg: Box::new(arg_unboxed),
+                    stage,
+                    arg_first: false,
+                },
+                span,
+                ty: Some(ret_ty.clone()),
+                rep: ret_rep.clone(),
+            };
+        }
+        let boxed_ret = coerce(call, &ValueRep::Boxed, span);
+        SpecExpr::boxed(
+            SpecExprKind::Lambda {
+                params: spec_params,
+                body: Box::new(boxed_ret),
+            },
+            span,
+            None,
+        )
+    }
+
+    /// Adapts a `Specialized`-mode lambda literal passed across a boxed ABI
+    /// boundary so every parameter and the return value cross as `ValueRep::Boxed`
+    /// while preserving concrete representations inside the lambda body.
+    pub(super) fn adapt_lambda_for_boxed_abi(
+        &mut self,
+        mut expr: SpecExpr,
+        span: Span,
+    ) -> SpecExpr {
+        let SpecExprKind::Lambda { params, body } = &expr.kind else {
+            return self.adapt_for_boxed_cell(expr, span);
+        };
+        let body_is_fn = matches!(body.kind, SpecExprKind::Lambda { .. })
+            || body
+                .ty
+                .as_ref()
+                .is_some_and(|t| !t.fun_stages().0.is_empty());
+        if params.is_empty()
+            || (!body_is_fn
+                && params.iter().all(|p| matches!(p.rep, ValueRep::Boxed))
+                && matches!(body.rep, ValueRep::Boxed))
+        {
+            expr.rep = ValueRep::Boxed;
+            return expr;
+        }
+        let param_specs: Vec<(ValueRep, Stage)> =
+            params.iter().map(|p| (p.rep.clone(), p.stage)).collect();
+        let body_rep = body.rep.clone();
+        let body_ty = body.ty.clone();
+        let mut outer_params = Vec::with_capacity(param_specs.len());
+        let mut call = expr;
+        for (i, (prep, stage)) in param_specs.into_iter().enumerate() {
+            let pname = format!("$box_arg_cb_{i}");
+            outer_params.push(SpecParam {
+                pat: SpecPat::Bind(pname.clone()),
+                stage,
+                rep: ValueRep::Boxed,
+                binder_reps: vec![(pname.clone(), ValueRep::Boxed)],
+            });
+            let arg_local = SpecExpr::boxed(SpecExprKind::Local(pname), span, None);
+            let arg_coerced = coerce(arg_local, &prep, span);
+            call = SpecExpr {
+                kind: SpecExprKind::App {
+                    func: Box::new(call),
+                    arg: Box::new(arg_coerced),
+                    stage,
+                    arg_first: false,
+                },
+                span,
+                ty: body_ty.clone(),
+                rep: body_rep.clone(),
+            };
+        }
+        let boxed_ret = self.adapt_for_boxed_cell(call, span);
+        SpecExpr::boxed(
+            SpecExprKind::Lambda {
+                params: outer_params,
+                body: Box::new(boxed_ret),
+            },
+            span,
+            None,
+        )
+    }
+}

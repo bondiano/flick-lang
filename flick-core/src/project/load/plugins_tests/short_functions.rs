@@ -107,6 +107,14 @@ fn each_family_is_fixed_to_its_shortest_form() {
             "f : List Int -> List Int\nlet f xs = List.map (fun x -> x * 2) xs\n",
             "f : List Int -> List Int\nlet f xs = List.map (* 2) xs\n",
         ),
+        (
+            "f : List Bool -> List Bool\nlet f xs = List.map (fun b -> not b) xs\n",
+            "f : List Bool -> List Bool\nlet f xs = List.map not xs\n",
+        ),
+        (
+            "f : Bool -> Bool\nlet f = (not _)\n",
+            "f : Bool -> Bool\nlet f = not\n",
+        ),
     ] {
         let out = fixed(written);
         assert_eq!(out, want, "{written}");
