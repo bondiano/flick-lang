@@ -35,6 +35,7 @@ struct Journal {
 /// Publishes `writes` and removes `removes` under `out`, then writes
 /// `manifest`. Paths are relative and validated by the caller; a failure
 /// before the commit point leaves `out` as it was.
+#[cfg(any(test, feature = "wasm-backends"))]
 pub(crate) fn commit<'a>(
     out: &Path,
     writes: impl IntoIterator<Item = &'a Artifact>,
