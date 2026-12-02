@@ -4,6 +4,13 @@ use flick_backend::command::{self, File, Plan, TemplateDescriptor, TemplateReque
 
 const AGENTS: &str = include_str!("templates/AGENTS.md.template");
 
+/// The scripts of the canonical workflow: `flick run fix`, `lint`, `test`
+/// and `ci`, which agents, hooks and CI run alike.
+const SCRIPTS: &str = include_str!("../../../js/src/component/templates/scripts.toml");
+
+/// The strict short-function policy every project starts with.
+const LINT: &str = "\n[lint]\nshort-functions = \"require\"\n";
+
 const PLUGIN_AGENTS: &str = "- `flick run plugin` rebuilds `plugin.wasm` after a change in `plugin/`;\n  the compiler runs the component, not the Rust sources.\n";
 
 const PLUGIN: [(&str, &str); 6] = [
@@ -125,14 +132,21 @@ pub(super) fn scaffold(request: &TemplateRequest) -> Result<Plan, Vec<command::D
     };
     let package_header = if template == "plugin" {
         let crate_name = format!("{name}_plugin").replace('-', "_");
+        // the plugin's own script joins the workflow's in one table
         PLUGIN_PACKAGE
             .replace("NAME", name)
             .replace("CRATE", &crate_name)
+            .replace("]\n\n", &format!("]\n{SCRIPTS}\n"))
     } else {
         String::new()
     };
+    let scripts = if template == "plugin" {
+        String::new()
+    } else {
+        format!("\n[scripts]\n{SCRIPTS}")
+    };
     let config = format!(
-        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"go\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n"
+        "schema-version = 1\n\n{package_header}[project]\n{project}source-dir = \"src\"\ntest-dir = \"test\"\n\n[build]\nout-dir = \"dist\"\nprofile = \"debug\"\ntarget = \"go\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n{scripts}{LINT}"
     );
     let mut files = vec![
         ("flick.toml", config),

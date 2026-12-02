@@ -1,0 +1,34 @@
+let area = List.map (_1.width * _1.height) boxes
+//                   ^ variable.special
+//                     ^ property
+//                              ^ variable.special
+let names = List.map _.name users
+//                   ^ variable.special
+//                     ^ property
+let later = List.map (_2 - _1) pairs
+//                    ^ variable.special
+//                       ^ operator
+//                         ^ variable.special
+let found = List.find (_.?address.?city) people
+//                     ^ variable.special
+//                      ^ operator
+//                        ^ property
+let total = List.fold (+) 0 xs
+//                     ^ operator
+let halves = List.map (/ 2) xs
+//                     ^ operator
+let tenths = List.map (10 /) xs
+//                        ^ operator
+let lower = List.map (- 1) xs
+//                    ^ operator
+let neg = List.map (0 - _) xs
+//                      ^ variable.special
+let _unused = _x1 + _0 + _01 + _1x
+//  ^ function
+//            ^ variable
+//                  ^ variable
+//                       ^ variable
+//                             ^ variable
+let skip = match pair with
+  | (_, b) -> b
+//   ^ variable.special
