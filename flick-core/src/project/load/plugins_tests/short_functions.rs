@@ -254,7 +254,7 @@ fn a_long_or_wide_function_keeps_its_names() {
 }
 
 /// Functions of this module that the forwarding cases call.
-const CALLED: &str = "add : Int -> Int -> Int\nlet add a b = a + b\n\nnegate : Int -> Int\nlet negate x = 0 - x\n\nrate : Unit -> Float\nlet rate () = 0.9\n\n";
+const CALLED: &str = "refined type Email = String where Checks.email\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n\nnegate : Int -> Int\nlet negate x = 0 - x\n\nrate : Unit -> Float\nlet rate () = 0.9\n\n";
 
 #[test]
 fn a_forwarding_function_is_the_call_it_makes() {
@@ -341,6 +341,8 @@ fn what_would_run_at_another_time_keeps_its_form() {
         "f : Float -> Float\nlet f = fun x -> (/) (rate ()) x\n",
         // the call is lifted to the runtime arrow its hole has
         "f : Int -> Int ->{} Int\nlet f = add _\n",
+        // `Email.prove` is only applied: no reference, and a hole is the `fun`
+        "f : String -> Option Email\nlet f = fun s -> if Email.check s then Some (Email.prove s) else None\n",
         // the parameter used inside an argument
         "f : Int -> Int\nlet f = fun x -> negate (x + 1)\n",
     ] {

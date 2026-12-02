@@ -15,7 +15,10 @@ use super::super::super::Checker;
 use super::super::super::holes::{app_hole, has_hole};
 use super::super::super::pipes::composition;
 use super::super::super::sugar_lints::unparen;
+use super::super::super::kinds::Kind;
+use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
+use crate::iface::{Entity, Namespace};
 use super::{Family, Function};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -115,14 +118,30 @@ impl Checker<'_> {
         if !self.is_pure_value(head) || !applied.iter().all(|a| self.is_pure_value(a)) {
             return false;
         }
-        applied.is_empty()
-            || match self.typing.names.get(&head.range()) {
-                Some(Ref::Constructor(_)) => true,
-                Some(Ref::Value { module, name }) => {
-                    *module == self.env.module && self.written_params(name) > applied.len()
-                }
-                _ => false,
+        match self.typing.names.get(&head.range()) {
+            // `T.prove` and a constructor with an invariant are no function
+            // to name alone: each is only applied, where its argument is proved
+            Some(Ref::Constructor(c)) => self.proofs.bound(&c.module, &c.name).is_none(),
+            Some(Ref::Local) => applied.is_empty(),
+            Some(Ref::Value { module, name }) => {
+                // the value is checked against the `fun`'s type as a whole
+                // rather than applied: only a type that checks the same way
+                let scheme = if *module == self.env.module {
+                    self.signed_type(name)
+                } else {
+                    let entity = Entity {
+                        module: module.clone(),
+                        namespace: Namespace::Value,
+                        name: name.clone(),
+                    };
+                    self.env.value(&entity).cloned()
+                };
+                scheme.is_some_and(|t| plain(&t))
+                    && (applied.is_empty()
+                        || (*module == self.env.module && self.written_params(name) > applied.len()))
             }
+            _ => false,
+        }
     }
 
     /// `.price >> (* 0.9)` or `(* 0.9) << .price` as `(_.price * 0.9)`: the
@@ -158,5 +177,44 @@ impl Checker<'_> {
         } else {
             format!("({value} {text} _{path})")
         })
+    }
+}
+
+/// Whether a function of type `t` checks as a reference the way its `fun`
+/// checks as an application: quantified at the top only, over no region,
+/// and with no capture qualifier or packed module inside. A region or a
+/// capture of the value is checked against the `fun`'s whole type, which
+/// may refuse what the application accepts.
+fn plain(t: &Type) -> bool {
+    fn inner(t: &Type) -> bool {
+        match t {
+            Type::Forall { .. }
+            | Type::Captured { .. }
+            | Type::Bounded { .. }
+            | Type::Exists { .. } => false,
+            Type::App { head, arg } => inner(head) && inner(arg),
+            Type::Fun {
+                param,
+                effects,
+                result,
+            } => {
+                inner(param)
+                    && inner(result)
+                    && effects
+                        .as_ref()
+                        .is_none_or(|e| inner(&e.services) && inner(&e.errors))
+            }
+            Type::Tuple(items) => items.iter().all(inner),
+            Type::Record(row) | Type::Row(row) => {
+                row.entries.iter().all(|(_, t)| inner(t)) && row.tail.as_deref().is_none_or(inner)
+            }
+            Type::Union(a, b) => inner(a) && inner(b),
+            Type::Without { row, .. } => inner(row),
+            _ => true,
+        }
+    }
+    match t {
+        Type::Forall { vars, body, .. } => vars.iter().all(|v| v.kind != Kind::Region) && inner(body),
+        _ => inner(t),
     }
 }
