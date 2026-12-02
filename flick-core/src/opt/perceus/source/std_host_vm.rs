@@ -312,6 +312,7 @@ pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIn
         "HttpAccept" => H::HttpAccept,
         "HttpRespond" => H::HttpRespond,
         "HttpRouteMatch" => H::HttpRouteMatch,
+        "HttpHandler" => H::HttpHandler,
         _ => return None,
     })
 }

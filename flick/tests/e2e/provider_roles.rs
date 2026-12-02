@@ -83,7 +83,7 @@ fake_primary : Ref (List String) -> Layer none none {Primary.Store}
 let fake_primary trace =
   Layer.succeed Primary.Store {
     get = fun key ->
-      Ref.update trace (fun xs -> xs ++ [\"primary:\" ++ key])
+      Ref.update trace (++ [\"primary:\" ++ key])
       Some (\"fake-primary:\" ++ key);
   }
 
@@ -91,7 +91,7 @@ fake_replica : Ref (List String) -> Layer none none {Replica.Store}
 let fake_replica trace =
   Layer.succeed Replica.Store {
     get = fun key ->
-      Ref.update trace (fun xs -> xs ++ [\"replica:\" ++ key])
+      Ref.update trace (++ [\"replica:\" ++ key])
       Some (\"fake-replica:\" ++ key);
   }
 

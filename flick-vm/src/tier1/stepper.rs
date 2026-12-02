@@ -19,7 +19,8 @@ use flick_core::ir::memory::{CodeId, Name, Program};
 use crate::stdlib::ConsoleSink;
 use crate::tier0::causes::StepFailure;
 use crate::tier0::{
-    Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome, SessionPersistentState,
+    ClosureParts, Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome,
+    SessionPersistentState, Value,
 };
 
 use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
@@ -256,6 +257,16 @@ impl SuspendedTier1 {
 
     /// Commits a pre-verified extended [`Prepared`] image onto this paused task
     /// and invalidates its per-task effect-handler lookup cache.
+    /// Hands the native HTTP servers of this computation the new values of
+    /// swapped handler bindings.
+    pub(crate) fn relink_host_handlers(
+        &mut self,
+        heap: &mut Heap,
+        relinks: &[(ClosureParts, Value)],
+    ) -> Result<(), Error> {
+        self.state.host_services.relink_http_handlers(heap, relinks)
+    }
+
     pub(crate) fn commit_hot_swap(&mut self, extended: Prepared) {
         self.image = extended;
         self.state.handler_cache.clear();
