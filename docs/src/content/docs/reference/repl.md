@@ -232,6 +232,10 @@ In the Bytecode tab, press Enter to open the last `:bc` report or inspect the
 latest session phrase. The bytecode inspector works the same way from either
 entry point.
 
+- Click **Show all** or **Phrase only** to change the scope. Click a function
+  to open its instructions and an underlined operand to follow a reference.
+  The mouse wheel scrolls the pane under the pointer. In a narrow terminal,
+  click **Tab functions** in the footer to open the function list.
 - `Tab` switches between the function list and the instructions. Use the
   arrows to move and Enter to follow a reference. A reference into folded
   session code opens All automatically. Backspace returns to the previous
