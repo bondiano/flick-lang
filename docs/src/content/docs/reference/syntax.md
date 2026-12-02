@@ -790,7 +790,10 @@ a `None` returns `None` from the function at once. Elsewhere it is an error
 too). `f x?` is `f (x?)`; write `(f x)?`.
 
 `todo` (optionally followed by a string) is an expression of any type, and
-`echo` without an operand is a function, as in `x |> echo`. `_` is a type
+`echo` without an operand is a function, as in `x |> echo`. So is `not`,
+the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As
+an argument of an application `not` is always that function, so `f not x`
+passes it and `f (not x)` negates `x`. `_` is a type
 only in a signature or annotation. As a direct argument of an application, `_`
 is an expression hole capturing one argument: `f a _ c` means `fun h -> f a h c`.
 Because application binds tighter than `|>` and `<|`, `x |> f a _ c` and

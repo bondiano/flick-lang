@@ -1,6 +1,7 @@
-//! Lowering of expression holes (`f a _ c`) to lambdas (`fun $hole -> f a $hole c`).
+//! Lowering of expression holes (`f a _ c`) to lambdas (`fun $hole -> f a $hole c`),
+//! and of a bare `not` to `fun $not -> not $not`.
 
-use flick_ir::IrType;
+use flick_ir::{IrType, TypeRef};
 
 use super::Lower;
 use super::expr::with_dicts;
@@ -8,6 +9,7 @@ use super::types::{apply_lift_type, lambda_type};
 use crate::ir::{Expr, ExprKind, Param, Pat, Stage};
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::types::lang::{self, Lang};
 use crate::types::{Range, StageKey};
 
 impl Lower<'_> {
@@ -83,6 +85,37 @@ impl Lower<'_> {
 
     /// An expression hole lowered to the parameter local of its enclosing
     /// application capture.
+    /// A bare `not` as `fun $not -> not $not`.
+    pub(super) fn bare_not(&mut self, node: &Node, span: Span) -> Expr {
+        let name = self.hidden("$not");
+        let bool_ = lang::table().find(Lang::Bool).map(|item| {
+            TypeRef::new(IrType::Named {
+                module: item.module.clone(),
+                name: item.name.clone(),
+                args: Vec::new(),
+            })
+        });
+        let argument = Expr::with_ty(ExprKind::Local(name.clone()), span, bool_.clone());
+        let body = Expr::with_ty(ExprKind::Not(Box::new(argument)), span, bool_.clone());
+        let params = vec![Param {
+            pat: Pat::Bind(name.clone()),
+            stage: Stage::Pure,
+            ty: bool_.clone(),
+            binder_types: bool_.map_or_default(|t| vec![(name, t)]),
+        }];
+        let ty = self
+            .ir_type(node.range())
+            .or_else(|| lambda_type(&params, &body));
+        Expr::with_ty(
+            ExprKind::Lambda {
+                params,
+                body: Box::new(body),
+            },
+            span,
+            ty,
+        )
+    }
+
     pub(super) fn hole_expr(&mut self, node: &Node, span: Span) -> Expr {
         let unique = self
             .hole_params
