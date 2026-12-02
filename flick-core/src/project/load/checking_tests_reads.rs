@@ -172,3 +172,37 @@ fn negative_lookup_survives_an_unrelated_scope_and_tracks_appearance_and_removal
         }
     }
 }
+
+#[test]
+fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
+    const READ: &str = "module A.Use exposing (result)\nimport A.Base exposing (read)\nresult : Int\nlet result = read\n";
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    #[cfg(feature = "native-project")]
+    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    for (other_type, other_value, hit) in [("Int", "1", false), ("String", "\"one\"", true)] {
+        let base = format!(
+            "module A.Base exposing (read, spare)\nread : Int\nlet read = 9\nspare : {other_type}\nlet spare = {other_value}\n"
+        );
+        let host = with_use(&base, READ);
+        let clean = said(&host, Mode::Compile, None);
+        assert!(clean.0.is_empty(), "{:?}", clean.0);
+        assert_eq!(said(&host, Mode::Compile, Some(&mut cache)), clean);
+        let reused = cache.reasons().contains(&("A.Use".into(), "reused".into()));
+        assert_eq!(reused, hit, "{:?}", cache.reasons());
+        #[cfg(feature = "native-project")]
+        {
+            let mut store = ModuleCache::stored(memory_store("T06", &saved, &taken));
+            store.explain(true);
+            assert_eq!(said(&host, Mode::Compile, Some(&mut store)), clean);
+            assert_eq!(
+                store
+                    .reasons()
+                    .contains(&("A.Use".into(), "taken from the store".into())),
+                hit,
+                "{:?}",
+                store.reasons()
+            );
+        }
+    }
+}

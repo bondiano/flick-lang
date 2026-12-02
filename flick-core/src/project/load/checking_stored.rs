@@ -216,10 +216,16 @@ impl Checking<'_> {
             let _ = writeln!(modules, "{name} {:?}", self.modules[j].root);
         }
         key.add("modules", modules);
+        let names = reads::value_names(loaded, self.text_of(loaded));
         for (n, import) in loaded.syntax.imports.iter().enumerate() {
             // a test companion or focused REPL phrase reads all its module declares
             let digest = if self.sees_private_of(&loaded.name, import.module.as_str()) {
                 exported_digest(self.privates.get(&import.module)?)?
+            } else if let Some(&j) = self.by_name.get(&import.module)
+                && let Some(view) = interfaces[j].as_ref()
+                && let Some(narrow) = names.as_ref().and_then(|names| reads::project(view, names))
+            {
+                exported_digest(&narrow)?
             } else {
                 self.import_digest(&import.module, digests)?
             };
