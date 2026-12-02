@@ -242,3 +242,45 @@ fn recording_rejects_portable_aliases_between_stale_and_current_outputs() {
     );
     fs::remove_dir_all(root).expect("cleanup");
 }
+
+#[test]
+fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
+    use super::{Signed, entry_path, load, store};
+    use crate::artifact::Artifact;
+    use flick_core::project::cache::Key;
+
+    let root = env::temp_dir().join(format!("flick-cache-integrity-{}", process::id()));
+    let first = Signed::from(Key::default());
+    let mut other = Key::default();
+    other.add("source", "different");
+    let other = Signed::from(other);
+    let files = [Artifact::source("out.js".into(), "ORIGINAL".into())];
+    store(&root, &first, &files);
+    let path = entry_path(&root, &first);
+    let original = fs::read(&path).expect("stored build");
+    fs::write(entry_path(&root, &other), &original).expect("misfiled build");
+    assert!(
+        load(&root, &other).is_none(),
+        "mapping points at another action"
+    );
+    let mut changed = original.clone();
+    let at = changed
+        .windows(8)
+        .position(|s| s == b"ORIGINAL")
+        .expect("artifact body");
+    changed[at] = b'X';
+    for invalid in [&changed[..], &original[..original.len() - 1]] {
+        fs::write(&path, invalid).expect("corrupt build");
+        assert!(
+            load(&root, &first).is_none(),
+            "invalid build reached consumer"
+        );
+    }
+    let mut payload = Vec::new();
+    ciborium::into_writer(&files, &mut payload).expect("well-formed payload");
+    super::verified::write(&path, "other-object-kind", &first, payload).expect("other kind");
+    assert!(load(&root, &first).is_none(), "valid bytes of another kind");
+    store(&root, &first, &files);
+    assert_eq!(load(&root, &first).expect("repaired build"), files);
+    fs::remove_dir_all(root).expect("cleanup");
+}

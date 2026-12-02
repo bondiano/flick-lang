@@ -298,3 +298,40 @@ fn an_unchanged_tool_is_pinned_from_the_store() {
     assert_eq!(calls(), 2, "a changed node is hashed and asked again");
     assert!(changed.contains("Build cache missed"), "{changed}");
 }
+
+#[test]
+fn corrupt_artifact_cache_rebuilds_the_clean_output() {
+    let source = MAIN.replace("hi", "CACHE_TEST_MARKER");
+    let dir = project(
+        "build_corrupt_entry",
+        &[("flick.toml", APP), ("src/App/Main.fl", &source)],
+    );
+    let cold = flick_in(&dir, &["--silent", "build"]);
+    assert!(cold.status.success(), "{cold:?}");
+    let module = dir.join("dist/App/Main.js");
+    let expected = fs::read(&module).expect("clean JS");
+    let entry = fs::read_dir(dir.join(".flick/cache"))
+        .expect("cache")
+        .next()
+        .expect("cached build")
+        .expect("entry")
+        .path();
+    let original = fs::read(&entry).expect("clean entry");
+    let mut changed = original.clone();
+    let marker = b"CACHE_TEST_MARKER";
+    // Preserve the serialized structure and string length while changing its value.
+    let at = changed
+        .windows(marker.len())
+        .position(|s| s == marker)
+        .expect("JS literal");
+    changed[at] = b'X';
+    for damaged in [&changed[..], &original[..original.len() / 2]] {
+        fs::write(&entry, damaged).expect("damaged entry");
+        fs::remove_dir_all(dir.join("dist")).expect("remove previous outputs");
+        let rebuilt = flick_in(&dir, &["--silent", "build"]);
+        assert!(rebuilt.status.success(), "{rebuilt:?}");
+        assert_eq!(rebuilt.stderr, cold.stderr, "clean diagnostics");
+        assert_eq!(fs::read(&module).expect("rebuilt JS"), expected);
+        assert_eq!(fs::read(&entry).expect("repaired entry"), original);
+    }
+}
