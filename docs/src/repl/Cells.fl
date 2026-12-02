@@ -20,9 +20,15 @@ import Actions exposing (
   sync_peer,
   update_edit_text,
 )
+import Bridge exposing (highlight_flick)
+import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
-import Render exposing (render_cell_output)
+import Render exposing (render_cell_output, syntax_nodes)
 import State exposing (Backend(..), Cell, Model, running_text, status_text, tr)
+
+highlighted_phrase : Model -> String -> List Ui
+let highlighted_phrase m source =
+  if m.highlighting then syntax_nodes (highlight_flick source) else [Ui.text source]
 
 hidden_button : String -> Ui.Handler Ui.ClickSnapshot -> Ui
 let hidden_button id handler =
@@ -78,6 +84,7 @@ let toolbar_actions model m = ui {
         disabled = not m.running || m.peer.role == "guest"
         on_click = Ui.Event.latest (fun _ -> task { stop_running model })
       }
+        Icons.stop
         text (tr m.locale "Stop" "Стоп")
     Ui.with_host
       { ...Ui.host; id = Some "fr-reset-btn"; class_name = Some "fr-btn" }
@@ -88,6 +95,7 @@ let toolbar_actions model m = ui {
             if m.peer.role == "host" then submit_input model ":reset" else reset_session model
           })
       }
+        Icons.reset
         text (tr m.locale "Reset" "Сброс")
     Ui.with_host
       { ...Ui.host; class_name = Some "fr-btn" }
@@ -95,6 +103,7 @@ let toolbar_actions model m = ui {
         disabled = m.loading || m.running
         on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
       }
+        Icons.help
         text ":help"
     Ui.with_host
       { ...Ui.host; id = Some "fr-share-btn"; class_name = Some "fr-btn" }
@@ -102,6 +111,7 @@ let toolbar_actions model m = ui {
         disabled = m.loading || m.running
         on_click = Ui.Event.exhaust (fun _ -> task { share_session model })
       }
+        Icons.share
         text (tr m.locale "Share" "Поделиться")
     peer_toggle model m
 }
@@ -120,67 +130,83 @@ let toolbar model m = ui {
         role = Some "group"
         aria_label = Some (tr m.locale "Execution backend" "Движок выполнения")
       }
-      div { class_name = "fr-backends" }
+      div { class_name = "fr-backends fr-segmented" }
         backend_choice model m Vm "VM"
         backend_choice model m Js "JS"
 }
 
+cell_class : Cell -> String
+let cell_class cell =
+  match cell.output.tag with
+  | "diagnostics" | "typed_error" | "unhandled_effect" | "capability_denied" | "limit_exceeded" | "fault" ->
+    "fr-cell fr-cell-err"
+  | "pending_let_bang" -> "fr-cell fr-cell-pending"
+  | "declaration" -> "fr-cell fr-cell-decl"
+  | _ -> "fr-cell"
+
 cell_view : Atom.Writable Model -> Model -> Cell -> Ui
 let cell_view model m cell =
   let editing = m.editing_cell == cell.id
-  Ui.keyed
-    (show cell.id)
-    (ui {
-      div { class_name = "fr-cell" }
-        div { class_name = "fr-cell-input-row" }
-          span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
-          if editing then
-            div { class_name = "fr-cell-edit-form" }
-              Ui.with_host
-                {
-                  ...Ui.host
-                  aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
-                  class_name = Some "fr-cell-edit-area"
-                }
-                textarea {
-                  value = m.editing_text
-                  placeholder = ""
-                  on_input = Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
-                }
-              div { class_name = "fr-cell-edit-actions" }
-                Ui.with_host
-                  { ...Ui.host; class_name = Some "fr-btn fr-primary" }
-                  button {
-                    disabled = m.running
-                    on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
-                  }
-                    text (tr m.locale "Run as new phrase" "Выполнить новой фразой")
-                Ui.with_host
-                  { ...Ui.host; class_name = Some "fr-btn" }
-                  button {
-                    disabled = false
-                    on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
-                  }
-                    text (tr m.locale "Cancel" "Отмена")
-          else
+  Ui.keyed (show cell.id) (ui {
+    div { class_name = cell_class cell }
+      div { class_name = "fr-cell-input-row" }
+        span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
+        if editing then
+          div { class_name = "fr-cell-edit-form" }
             Ui.with_host
               {
                 ...Ui.host
-                class_name = Some "fr-cell-input-btn"
-                aria_label =
-                  Some
-                    (cell.input
-                      ++ " — "
-                      ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
+                aria_label = Some (tr m.locale "Edit earlier phrase" "Редактировать фразу")
+                class_name = Some "fr-cell-edit-area"
               }
-              button {
-                disabled = m.running
-                on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+              textarea {
+                value = m.editing_text
+                placeholder = ""
+                on_input = Ui.Event.latest (fun ev -> task { update_edit_text model ev.value })
               }
-                span { class_name = "fr-cell-code" } (text cell.input)
-          span { class_name = "fr-cell-engine" } (text cell.backend)
-        render_cell_output model m cell
-    })
+            div { class_name = "fr-cell-edit-actions" }
+              Ui.with_host
+                { ...Ui.host; class_name = Some "fr-btn fr-primary" }
+                button {
+                  disabled = m.running
+                  on_click = Ui.Event.exhaust (fun _ -> task { resubmit_edited_cell model })
+                }
+                  Icons.play
+                  text (tr m.locale "Run as new phrase" "Выполнить новой фразой")
+              Ui.with_host
+                { ...Ui.host; class_name = Some "fr-btn" }
+                button {
+                  disabled = false
+                  on_click = Ui.Event.latest (fun _ -> task { cancel_edit_cell model })
+                }
+                  text (tr m.locale "Cancel" "Отмена")
+        else
+          Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "fr-cell-input-btn"
+              aria_label =
+                Some
+                  (cell.input
+                    ++ " — "
+                    ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
+            }
+            button {
+              disabled = m.running
+              on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+            }
+              span { class_name = "fr-cell-code" } (highlighted_phrase m cell.input)
+              span { class_name = "fr-cell-edit-hint" } Icons.edit
+        span { class_name = "fr-cell-engine" } (text cell.backend)
+      render_cell_output model m cell
+  })
+
+kbd_chip : String -> String -> Ui
+let kbd_chip key desc = ui {
+  span { class_name = "fr-hint-item" }
+    span { class_name = "fr-kbd" } (text key)
+    span { class_name = "fr-hint-label" } (text desc)
+}
 
 prompt_area : Atom.Writable Model -> Model -> Ui
 let prompt_area model m = ui {
@@ -217,6 +243,7 @@ let prompt_area model m = ui {
           disabled = m.running || m.loading
           on_click = Ui.Event.exhaust (fun _ -> task { submit_pending model })
         }
+          Icons.play
           text (tr m.locale "Run" "Выполнить")
     Ui.with_host
       { ...Ui.host; id = Some "fr-prompt-hint" }
@@ -224,17 +251,20 @@ let prompt_area model m = ui {
         { class_name = "fr-prompt-hint" }
         (
           if m.peer.role == "guest" then
-            text
-              (tr
-                m.locale
-                "Enter submits · Shift-Enter newline · :browse lists shared names · :t shows a type"
-                "Enter — отправить · Shift-Enter — перенос · :browse — имена общей сессии · :t — тип")
+            [
+              kbd_chip "Enter" (tr m.locale "submit" "отправить"),
+              kbd_chip "Shift+Enter" (tr m.locale "newline" "перенос"),
+              kbd_chip ":browse" (tr m.locale "shared names" "общие имена"),
+              kbd_chip ":t" (tr m.locale "type" "тип"),
+            ]
           else
-            text
-              (tr
-                m.locale
-                "Enter submits · Shift-Enter newline · Up/Down history · Tab complete · Esc/Ctrl-C stop"
-                "Enter — отправить · Shift-Enter — перенос · Up/Down — история · Tab — дополнение · Esc/Ctrl-C — стоп")
+            [
+              kbd_chip "Enter" (tr m.locale "submit" "отправить"),
+              kbd_chip "Shift+Enter" (tr m.locale "newline" "перенос"),
+              kbd_chip "↑↓" (tr m.locale "history" "история"),
+              kbd_chip "Tab" (tr m.locale "complete" "дополнение"),
+              kbd_chip "Esc" (tr m.locale "stop" "стоп"),
+            ]
         ))
 }
 
@@ -245,7 +275,7 @@ let pending_cell m =
     div { class_name = "fr-pending" }
       div { class_name = "fr-cell-input-row" }
         span { class_name = "fr-prompt-badge" } (text badge)
-        pre { class_name = "fr-cell-pending-input" } (text m.in_flight)
+        pre { class_name = "fr-cell-pending-input" } (highlighted_phrase m m.in_flight)
       div { class_name = "fr-cell-output" }
         div { class_name = "fr-note" } (text (running_text m))
   }
@@ -258,57 +288,62 @@ let storage_notice m =
   if m.storage_available then
     Ui.fragment []
   else
-    Ui.with_host
-      { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" }
-      (ui {
-        div { class_name = "fr-storage-notice" }
-          text
-            (tr
-              m.locale
-              "Browser storage is unavailable — sessions and VM images are not saved."
-              "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
-      })
+    Ui.with_host { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" } (ui {
+      div { class_name = "fr-storage-notice" }
+        text
+          (tr
+            m.locale
+            "Browser storage is unavailable — sessions and VM images are not saved."
+            "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
+    })
 
 load_error_banner : Atom.Writable Model -> Model -> Ui
 let load_error_banner model m =
   if m.load_error == "" then
     Ui.fragment []
   else
-    Ui.with_host
-      { ...Ui.host; role = Some "alert" }
-      (ui {
-        div { class_name = "fr-load-error" }
-          paragraph
-            text
-              (tr
-                m.locale
-                "Could not initialize the browser REPL engine."
-                "Не удалось загрузить движок веб-REPL.")
-          pre { class_name = "fr-stderr" } (text m.load_error)
-          button {
-            disabled = m.loading
-            on_click = Ui.Event.exhaust (fun _ -> task { boot model })
-          }
-            text (tr m.locale "Retry" "Повторить")
-      })
+    Ui.with_host { ...Ui.host; role = Some "alert" } (ui {
+      div { class_name = "fr-load-error" }
+        paragraph
+          text
+            (tr
+              m.locale
+              "Could not initialize the browser REPL engine."
+              "Не удалось загрузить движок веб-REPL.")
+        pre { class_name = "fr-stderr" } (text m.load_error)
+        button {
+          disabled = m.loading
+          on_click = Ui.Event.exhaust (fun _ -> task { boot model })
+        }
+          text (tr m.locale "Retry" "Повторить")
+    })
 
-welcome_banner : Model -> Ui
-let welcome_banner m = ui {
+sample_chip : Atom.Writable Model -> Model -> String -> Ui
+let sample_chip model m phrase =
+  Ui.with_host
+    { ...Ui.host; class_name = Some "fr-code fr-sample-chip" }
+    (Ui.button
+      {
+        disabled = m.loading || m.running
+        on_click = Ui.Event.exhaust (fun _ -> task { submit_input model phrase })
+      }
+      [Ui.span { class_name = "fr-sample-code" } (highlighted_phrase m phrase)])
+
+welcome_banner : Atom.Writable Model -> Model -> Ui
+let welcome_banner model m = ui {
   div { class_name = "fr-welcome" }
     paragraph
       text
         (tr
           m.locale
-          "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases. Try "
-          "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами. Попробуйте ")
-      span { class_name = "fr-code" } (text "let double x = x * 2")
-      text (tr m.locale ", then " ", затем ")
-      span { class_name = "fr-code" } (text "double 21")
-      text (tr m.locale ", " ", ")
-      span { class_name = "fr-code" } (text ":bc double 21")
-      text (tr m.locale ", or " ", или ")
-      span { class_name = "fr-code" } (text ":help")
-      text "."
+          "Live Flick session in WebAssembly. Declarations, Ref cells, :handle, and :provide persist across phrases."
+          "Живая сессия Flick в WebAssembly. Объявления, Ref-ячейки, :handle и :provide сохраняются между фразами.")
+    div { class_name = "fr-welcome-samples" }
+      span { class_name = "fr-welcome-label" } (text (tr m.locale "Try:" "Попробуйте:"))
+      sample_chip model m "let double x = x * 2"
+      sample_chip model m "double 21"
+      sample_chip model m ":bc double 21"
+      sample_chip model m ":help"
 }
 
 live_stream_banner : Model -> Ui
@@ -348,7 +383,7 @@ let view model m = ui {
       (ui {
         div { class_name = "fr-transcript" }
           if List.is_empty (visible_cells m) && m.in_flight == "" then
-            welcome_banner m
+            welcome_banner model m
           else
             Ui.fragment (List.map (cell_view model m) (visible_cells m))
           if m.in_flight != "" then pending_cell m else empty

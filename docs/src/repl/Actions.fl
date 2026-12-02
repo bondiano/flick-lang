@@ -45,6 +45,7 @@ import Bridge exposing (
   image_save,
   inspect_query,
   interrupt_eval,
+  is_highlighting_ready,
   mount_console_editor,
   persist_autosave,
   phrase_source_by_id,
@@ -189,7 +190,8 @@ let boot model =
     with
     | JsError _ -> false
   if editor_ok then
-    update model ({ ..._; editor_open = true })
+    let hl_ok = is_highlighting_ready ()
+    update model ({ ..._; editor_open = true; highlighting = hl_ok })
     if not invited then ignore (focus_editor ())
   try
     boot_runtime ()

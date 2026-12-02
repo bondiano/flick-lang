@@ -4,6 +4,7 @@ module Dom exposing (
   load_markdown,
   render_markdown,
   configuration,
+  safe_text,
   source_value,
   notify,
   tab_in_address,
@@ -15,6 +16,10 @@ import State exposing (Configuration)
 configuration : Unit ->{} Configuration
 foreign configuration from "./dom.ts" "configuration"
   arity 0
+
+safe_text : String -> String
+foreign pure safe_text from "./dom.ts" "safeText"
+  arity 1
 
 source_value : Unit ->{} String
 foreign source_value from "./dom.ts" "sourceValue"

@@ -19,9 +19,12 @@ interface Props {
   source?: string;
   id?: string;
   runMode?: "main" | "tests";
+  /** Optional next lesson/exercise link shown after a passing run or exercise check. */
+  nextHref?: string;
+  nextTitle?: string;
 }
 
-const { locale, lesson = "", source, id = "", runMode = "main" } = Astro.props;
+const { locale, lesson = "", source, id = "", runMode = "main", nextHref = "", nextTitle = "" } = Astro.props;
 const exercise = lesson ? loadExercise(lesson) : undefined;
 const { starter, ...lessonData } = exercise ?? { starter: "" };
 const solution = exercise?.solution ?? "";
@@ -32,13 +35,15 @@ const configuration = {
   locale, examples: gallery, lesson: Boolean(exercise), solution, done: false, autorun,
   ...lessonConfiguration(exercise),
   run_mode: runMode,
+  next_href: nextHref,
+  next_title: nextTitle,
 };
 const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(configuration))));
 // the browser reads the same examples back; `<` cannot end the script early
 const embedded = JSON.stringify(gallery).replaceAll("<", "\\u003c");
 ---
 
-<div id="flick-playground" class="not-content flick-playground-shell" data-locale={locale} data-lesson={lesson || id} data-autorun={String(autorun)} data-run-mode={runMode} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
+<div id="flick-playground" class="not-content flick-playground-shell" data-locale={locale} data-lesson={lesson || id} data-autorun={String(autorun)} data-run-mode={runMode} data-next-href={nextHref || undefined} data-next-title={nextTitle || undefined} data-flick-ssr data-pagefind-ignore set:html={markup}></div>
 <script is:inline type="application/json" id="flick-playground-examples" set:html={embedded}></script>
 {exercise && <script is:inline type="application/json" id="flick-lesson" set:html={JSON.stringify(lessonData).replaceAll("<", "\\u003c")}></script>}
 <noscript>

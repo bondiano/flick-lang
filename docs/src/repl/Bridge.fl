@@ -2,6 +2,9 @@ module Bridge exposing (
   attributes,
   inline_code,
   render_markdown,
+  highlight_flick,
+  highlight_value,
+  is_highlighting_ready,
   configuration,
   boot_runtime,
   mount_console_editor,
@@ -31,7 +34,7 @@ module Bridge exposing (
 )
 
 import JsError exposing (JsError(..))
-import State exposing (BootRestore, Cell, CellOutput, Configuration)
+import State exposing (BootRestore, Cell, CellOutput, Configuration, SyntaxToken)
 
 attributes : List (String, String) -> Ui^c -> Ui^c
 foreign pure attributes from "./bridge.ts" "attributes"
@@ -46,6 +49,18 @@ render_markdown : String -> Ui^c
 foreign pure render_markdown from "./bridge.ts" "renderMarkdown"
   arity 1
   retention call
+
+highlight_flick : String -> List SyntaxToken
+foreign pure highlight_flick from "./bridge.ts" "highlightFlick"
+  arity 1
+
+highlight_value : String -> List SyntaxToken
+foreign pure highlight_value from "./bridge.ts" "highlightValue"
+  arity 1
+
+is_highlighting_ready : Unit ->{} Bool
+foreign is_highlighting_ready from "./bridge.ts" "isHighlightingReady"
+  arity 0
 
 configuration : Unit ->{} Configuration
 foreign configuration from "./bridge.ts" "configuration"
