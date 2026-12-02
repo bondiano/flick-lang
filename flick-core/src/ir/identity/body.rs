@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::ValueId;
 
 use ciborium::Value;
 use flick_ir::{Arm, BinOp, Expr, ExprKind, IrType, Lit, Pat, Stage, Stmt, TypeRef};
@@ -30,6 +32,7 @@ pub(super) struct Encoder<'a> {
     origins: &'a BTreeMap<String, String>,
     params: &'a [String],
     locals: Vec<String>,
+    pub(super) references: BTreeSet<ValueId>,
 }
 
 impl<'a> Encoder<'a> {
@@ -38,6 +41,7 @@ impl<'a> Encoder<'a> {
             origins,
             params,
             locals: vec![],
+            references: BTreeSet::new(),
         }
     }
 
@@ -168,10 +172,12 @@ impl<'a> Encoder<'a> {
                 module,
                 name,
                 type_args,
-            } => node(
-                3,
-                [self.symbol(module, name)?, list(type_args, |t| self.ty(t))?],
-            ),
+            } => {
+                let id = ValueId::new(self.origins, module, name)?;
+                let symbol = id.wire();
+                self.references.insert(id);
+                node(3, [symbol, list(type_args, |t| self.ty(t))?])
+            }
             E::App {
                 func,
                 arg,
