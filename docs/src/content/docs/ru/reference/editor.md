@@ -1,6 +1,6 @@
 ---
 title: "Редакторы"
-source_hash: 8bbfd8c3f1aee1d0
+source_hash: 43f2db6e502b4f7a
 ---
 
 ## Языковой сервер
