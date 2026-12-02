@@ -103,7 +103,9 @@ impl Checker<'_> {
     fn shorten_expression(&mut self, whole: &Node, expr: &Node) {
         match expr.kind {
             K::FunExpr => self.shorten(whole, self.lambda_function(expr), None),
-            K::AppExpr if has_hole(expr) => self.shorten(whole, self.hole_function(expr), None),
+            K::AppExpr if has_hole(expr) => {
+                self.shorten(whole, forwarding::hole_function(expr), None);
+            }
             K::BinExpr if composes(expr) => {
                 if let Some(form) = self.composition_form(expr) {
                     let forms = vec![(form, Family::Anonymous)];

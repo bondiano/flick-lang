@@ -20,18 +20,18 @@ use super::{Family, Function};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
-impl Checker<'_> {
-    /// The application hole `f a _` as the function it stands for.
-    pub(super) fn hole_function<'n>(&self, call: &'n Node) -> Option<Function<'n>> {
-        let hole = app_hole(call)?;
-        Some(Function {
-            family: Family::ApplicationHole,
-            declaration: false,
-            uses: vec![vec![hole.range()]],
-            body: call,
-        })
-    }
+/// The application hole `f a _` as the function it stands for.
+pub(super) fn hole_function(call: &Node) -> Option<Function<'_>> {
+    let hole = app_hole(call)?;
+    Some(Function {
+        family: Family::ApplicationHole,
+        declaration: false,
+        uses: vec![vec![hole.range()]],
+        body: call,
+    })
+}
 
+impl Checker<'_> {
     /// Each shorter spelling of `f` whose body is a call that takes the
     /// parameters as arguments: a reference, a partial application or an
     /// application hole.
