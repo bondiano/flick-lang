@@ -23,9 +23,11 @@ earlier form above. Each one is the same function: a section and an
 application hole are checked and run as the `fun` they stand for, so
 types, effects and the order of evaluation do not change. The function
 itself and a partial application are offered only when making them runs
-nothing: the function is a value, and a partial application gives values
-to a constructor or to a function of the same module that names more
-parameters. `fun x -> add (count ()) x` runs `count ()` at each call, and
+nothing and the function checks the same way as a value: it is a value
+whose type quantifies over no region and holds no capture qualifier, and
+a partial application gives values to a constructor or to a function of
+the same module that names more parameters. `T.prove` and a constructor
+with an invariant are only applied, so they get the hole. `fun x -> add (count ()) x` runs `count ()` at each call, and
 so does the hole; `add (count ())` would run it once. A composition is
 written as a section only when the section's operand is a value. A
 declaration keeps its parameters. A `fun` whose parameter is a pattern, is bound
