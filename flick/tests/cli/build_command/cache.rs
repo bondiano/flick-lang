@@ -6,6 +6,38 @@ use std::time::{Duration, SystemTime};
 use super::{APP, MAIN, flick_in, project};
 
 #[test]
+fn absent_and_empty_plugin_inputs_have_different_build_keys() {
+    let manifest = format!(
+        "{APP}\n[plugins.pairs]\nfs-read = [\"settings.txt\"]\nenv = [\"FLICK_TEST_OPTIONAL_VALUE\"]\n"
+    );
+    let dir = project(
+        "plugin_input_presence",
+        &[("flick.toml", &manifest), ("src/App/Main.fl", MAIN)],
+    );
+    let build = |value: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_flick"));
+        command.current_dir(&dir).args(["build", "--timings"]);
+        if let Some(value) = value {
+            command.env("FLICK_TEST_OPTIONAL_VALUE", value);
+        } else {
+            command.env_remove("FLICK_TEST_OPTIONAL_VALUE");
+        }
+        let output = command.output().expect("build");
+        let log = String::from_utf8(output.stderr).expect("timing log");
+        assert!(output.status.success(), "{log}");
+        log.contains(" ms  Compiling Flick modules\n")
+    };
+    assert!(build(None));
+    assert!(!build(None), "same absent inputs");
+    fs::write(dir.join("settings.txt"), "").expect("empty declared resource");
+    assert!(build(None), "absent file became empty");
+    assert!(build(Some("")), "absent variable became empty");
+    assert!(!build(Some("")), "same present inputs");
+    fs::remove_file(dir.join("settings.txt")).expect("remove declared resource");
+    assert!(!build(None), "both inputs returned to their original state");
+}
+
+#[test]
 fn unchanged_build_keeps_artifact_and_restores_a_missing_one() {
     let dir = project(
         "build_noop",
