@@ -65,6 +65,9 @@ pub fn key(
         key.add("selected-root", path.to_string_lossy().as_bytes());
     }
     key.add("config", format!("{:?}", project.config));
+    if let Some(scope) = crate::package_cache::trust_scope() {
+        key.add("checked package trust", scope.as_bytes());
+    }
     key.add("compiler", toolchain::COMPILER);
     key.add("iface-version", IFACE_VERSION.to_le_bytes());
     key.add("implicit packages", builtins::implicit_hash());

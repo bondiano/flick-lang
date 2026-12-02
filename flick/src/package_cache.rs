@@ -6,8 +6,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{
@@ -22,6 +22,19 @@ use crate::cache::files_under;
 use crate::{builtins, fetch, saved, toolchain};
 
 mod objects;
+mod remote;
+
+static REMOTE: OnceLock<remote::Remote> = OnceLock::new();
+
+pub(crate) fn configure_replica(offline: bool) {
+    if let Some(replica) = remote::Remote::configured(offline) {
+        let _ = REMOTE.set(replica);
+    }
+}
+
+pub(crate) fn trust_scope() -> Option<&'static str> {
+    REMOTE.get().map(|replica| replica.scope.as_str())
+}
 
 const PREFIX: &str = "packages-";
 
@@ -151,8 +164,12 @@ impl Saved {
     /// `None` without a cache directory or a known binary: nothing is saved.
     fn new() -> Option<Saved> {
         let fingerprint = toolchain::fingerprint()?;
+        let mut root = store::cache_dir()?;
+        if let Some(scope) = trust_scope() {
+            root = root.join("package-trust").join(scope);
+        }
         Some(Saved {
-            dir: store::cache_dir()?.join("packages"),
+            dir: root.join("packages"),
             binary: format!("{PREFIX}{fingerprint}-"),
             salt: format!("{fingerprint} {}", builtins::implicit_hash()),
         })
@@ -161,11 +178,9 @@ impl Saved {
     /// `f` with the modules saved so far.
     fn with<R>(&self, f: impl FnOnce(&PackageCache) -> R) -> R {
         let saved = |key: &str| -> Option<Vec<CachedModule>> {
-            objects::load(
-                &self.path(key),
-                &self.dir.with_file_name("package-objects"),
-                key,
-            )
+            let index = self.path(key);
+            let dir = self.dir.with_file_name("package-objects");
+            objects::load(&index, &dir, key).or_else(|| REMOTE.get()?.load(&index, &dir, key))
         };
         f(&PackageCache {
             salt: &self.salt,
