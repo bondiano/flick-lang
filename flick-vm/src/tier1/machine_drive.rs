@@ -28,14 +28,12 @@ impl Machine<'_, '_> {
         let image = self.image;
         loop {
             if INSTRUMENTED
-                && self.interrupt_requested.is_none()
                 && self
                     .external_interrupt
                     .as_ref()
                     .is_some_and(|flag| flag.load(Ordering::Acquire))
             {
-                let target = self.active_fiber;
-                self.request_interrupt(target, 0)?;
+                self.interrupt_active_fiber()?;
             }
             if let Some(owner) = self.pending_resume_close.take() {
                 self.resume_owner_close(owner)?;

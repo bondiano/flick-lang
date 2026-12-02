@@ -1,0 +1,501 @@
+module ReplPhrases exposing (SplitSession, split_for_repl, to_repl_phrases)
+
+/// A module's top-level declarations as REPL phrases, with `main` separated so
+/// opening an example in `/repl` loads its definitions without running effects.
+type alias SplitSession = {
+  declarations : List String
+  main_phrase : Option String
+}
+
+type alias LexState = {
+  block_comment : Int
+  triple_string : Bool
+  raw_hashes : Int
+  delim_depth : Int
+}
+
+type alias LexStep = {
+  next_idx : Int
+  lex : LexState
+  top_eq_at : Int
+}
+
+type alias RawChunk = {
+  text : String
+  has_top_eq : Bool
+}
+
+type alias ChunkAcc = {
+  lex : LexState
+  current_lines : List String
+  current_eq : Bool
+  pending_blanks : List String
+  chunks : List RawChunk
+}
+
+type alias MergeAcc = {
+  prefixes : List String
+  declarations : List String
+  main_phrase : Option String
+}
+
+initial_lex : LexState
+let initial_lex = {
+  block_comment = 0
+  triple_string = false
+  raw_hashes = -1
+  delim_depth = 0
+}
+
+in_open_lex : LexState -> Bool
+let in_open_lex st =
+  st.block_comment > 0 || st.triple_string || st.raw_hashes >= 0 || st.delim_depth > 0
+
+code_at : Int -> String -> Int
+let code_at idx s = Option.with_default (-1) (String.char_code_at idx s)
+
+is_lower_start : Int -> Bool
+let is_lower_start c = (c >= 97 && c <= 122) || c == 95
+
+is_ident_char : Int -> Bool
+let is_ident_char c = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || is_lower_start c || c == 39
+
+strip_cr : String -> String
+let strip_cr line =
+  if String.ends_with "\r" line then String.slice 0 (String.length line - 1) line else line
+
+count_hashes : String -> Int -> Int -> Int
+let rec count_hashes s n idx =
+  if idx < n && code_at idx s == 35 then 1 + count_hashes s n (idx + 1) else 0
+
+has_hashes : String -> Int -> Int -> Bool
+let rec has_hashes s idx remaining =
+  remaining <= 0 || (code_at idx s == 35 && has_hashes s (idx + 1) (remaining - 1))
+
+is_triple_quote : String -> Int -> Bool
+let is_triple_quote s idx =
+  code_at idx s == 34 && code_at (idx + 1) s == 34 && code_at (idx + 2) s == 34
+
+skip_to_newline : String -> Int -> Int -> Int
+let rec skip_to_newline s n idx =
+  if idx >= n || code_at idx s == 10 then idx else skip_to_newline s n (idx + 1)
+
+next_in_string : String -> Int -> List Bool -> (Int, List Bool)
+let next_in_string s idx rest =
+  let c = code_at idx s
+  if c == 34 then
+    (idx + 1, rest)
+  else if c == 92 && code_at (idx + 1) s == 123 then
+    (idx + 2, [false, true] ++ rest)
+  else if c == 92 then
+    (idx + 2, [true] ++ rest)
+  else
+    (idx + 1, [true] ++ rest)
+
+next_in_interp : String -> Int -> Int -> List Bool -> (Int, List Bool)
+let next_in_interp s n idx rest =
+  let c = code_at idx s
+  if c == 47 && code_at (idx + 1) s == 47 then
+    (skip_to_newline s n (idx + 2), [false] ++ rest)
+  else if c == 34 then
+    (idx + 1, [true, false] ++ rest)
+  else if c == 123 then
+    (idx + 1, [false, false] ++ rest)
+  else if c == 125 then
+    (idx + 1, rest)
+  else
+    (idx + 1, [false] ++ rest)
+
+/// Advances past a one-line `"..."` literal, including nested `\{...}` holes.
+scan_string : String -> Int -> Int -> List Bool -> Int
+let rec scan_string s n idx stack =
+  match stack with
+  | [] -> idx
+  | [in_str, ...rest] ->
+    if idx >= n then
+      n
+    else
+      let (next_idx, next_stack) =
+        if in_str then next_in_string s idx rest else next_in_interp s n idx rest
+      scan_string s n next_idx next_stack
+
+is_standalone_eq : String -> Int -> Bool
+let is_standalone_eq s idx =
+  let prev = if idx > 0 then code_at (idx - 1) s else -1
+  let next = code_at (idx + 1) s
+  let prev_op = prev == 33 || prev == 60 || prev == 62 || prev == 61
+  let next_op = next == 61 || next == 62
+  not prev_op && not next_op
+
+step_block_comment : String -> Int -> LexState -> LexStep
+let step_block_comment s idx st =
+  let c = code_at idx s
+  let next = code_at (idx + 1) s
+  if c == 47 && next == 42 then
+    ({
+      next_idx = idx + 2
+      lex = { ...st; block_comment = st.block_comment + 1 }
+      top_eq_at = -1
+    })
+  else if c == 42 && next == 47 then
+    ({
+      next_idx = idx + 2
+      lex = { ...st; block_comment = st.block_comment - 1 }
+      top_eq_at = -1
+    })
+  else
+    ({
+      next_idx = idx + 1
+      lex = st
+      top_eq_at = -1
+    })
+
+step_triple_string : String -> Int -> LexState -> LexStep
+let step_triple_string s idx st =
+  if code_at idx s == 92 then
+    ({
+      next_idx = idx + 2
+      lex = st
+      top_eq_at = -1
+    })
+  else if is_triple_quote s idx then
+    ({
+      next_idx = idx + 3
+      lex = { ...st; triple_string = false }
+      top_eq_at = -1
+    })
+  else
+    ({
+      next_idx = idx + 1
+      lex = st
+      top_eq_at = -1
+    })
+
+step_raw_string : String -> Int -> LexState -> LexStep
+let step_raw_string s idx st =
+  if code_at idx s == 34 && has_hashes s (idx + 1) st.raw_hashes then
+    ({
+      next_idx = idx + 1 + st.raw_hashes
+      lex = { ...st; raw_hashes = -1 }
+      top_eq_at = -1
+    })
+  else
+    ({
+      next_idx = idx + 1
+      lex = st
+      top_eq_at = -1
+    })
+
+raw_string_hashes_at : String -> Int -> Int -> Int
+let raw_string_hashes_at s n idx =
+  if code_at idx s == 114 && (idx == 0 || not (is_ident_char (code_at (idx - 1) s))) then
+    let k = count_hashes s n (idx + 1)
+    if code_at (idx + 1 + k) s == 34 then k else -1
+  else
+    -1
+
+is_open_delim : Int -> Bool
+let is_open_delim c = c == 40 || c == 91 || c == 123
+
+is_close_delim : Int -> Bool
+let is_close_delim c = c == 41 || c == 93 || c == 125
+
+step_delim_or_eq : String -> Int -> LexState -> LexStep
+let step_delim_or_eq s idx st =
+  let c = code_at idx s
+  if is_open_delim c then
+    ({ next_idx = idx + 1; lex = { ...st; delim_depth = st.delim_depth + 1 }; top_eq_at = -1 })
+  else if is_close_delim c then
+    let depth = if st.delim_depth > 0 then st.delim_depth - 1 else 0
+    { next_idx = idx + 1; lex = { ...st; delim_depth = depth }; top_eq_at = -1 }
+  else if c == 61 && st.delim_depth == 0 && is_standalone_eq s idx then
+    ({ next_idx = idx + 1; lex = st; top_eq_at = idx })
+  else
+    ({ next_idx = idx + 1; lex = st; top_eq_at = -1 })
+
+step_code_token : String -> Int -> Int -> LexState -> LexStep
+let step_code_token s n idx st =
+  let c = code_at idx s
+  let next = code_at (idx + 1) s
+  let raw_k = raw_string_hashes_at s n idx
+  if c == 47 && next == 47 then
+    ({
+      next_idx = skip_to_newline s n (idx + 2)
+      lex = st
+      top_eq_at = -1
+    })
+  else if c == 47 && next == 42 then
+    ({
+      next_idx = idx + 2
+      lex = { ...st; block_comment = 1 }
+      top_eq_at = -1
+    })
+  else if is_triple_quote s idx then
+    ({
+      next_idx = idx + 3
+      lex = { ...st; triple_string = true }
+      top_eq_at = -1
+    })
+  else if raw_k >= 0 then
+    ({
+      next_idx = idx + 2 + raw_k
+      lex = { ...st; raw_hashes = raw_k }
+      top_eq_at = -1
+    })
+  else if c == 34 then
+    ({
+      next_idx = scan_string s n (idx + 1) [true]
+      lex = st
+      top_eq_at = -1
+    })
+  else
+    step_delim_or_eq s idx st
+
+step_lex : String -> Int -> Int -> LexState -> LexStep
+let step_lex s n idx st =
+  if st.block_comment > 0 then
+    step_block_comment s idx st
+  else if st.triple_string then
+    step_triple_string s idx st
+  else if st.raw_hashes >= 0 then
+    step_raw_string s idx st
+  else
+    step_code_token s n idx st
+
+scan_line_at : String -> Int -> Int -> LexState -> Bool -> (LexState, Bool)
+let rec scan_line_at s n idx st saw_eq =
+  if idx >= n then
+    (st, saw_eq)
+  else
+    let step = step_lex s n idx st
+    scan_line_at s n step.next_idx step.lex (saw_eq || step.top_eq_at >= 0)
+
+scan_line : LexState -> String -> (LexState, Bool)
+let scan_line st line = scan_line_at line (String.length line) 0 st false
+
+find_top_eq_at : String -> Int -> Int -> LexState -> Int
+let rec find_top_eq_at s n idx st =
+  if idx >= n then
+    -1
+  else
+    let step = step_lex s n idx st
+    if step.top_eq_at >= 0 then step.top_eq_at else find_top_eq_at s n step.next_idx step.lex
+
+is_plain_comment_line : String -> Bool
+let is_plain_comment_line line = String.starts_with "//" line && not (String.starts_with "///" line)
+
+col0_prefixes : List String
+let col0_prefixes = ["where ", "= ", "deriving ", "|", ")", "]", "}"]
+
+is_col0_continuation : String -> Bool
+let is_col0_continuation line =
+  line == "where" || line == "=" || List.any (fun p -> String.starts_with p line) col0_prefixes
+
+is_doc_chunk : List String -> Bool
+let is_doc_chunk lines =
+  match lines with
+  | [first, ..._] -> String.starts_with "///" first
+  | [] -> false
+
+flush_current : ChunkAcc -> ChunkAcc
+let flush_current acc =
+  match acc.current_lines with
+  | [] -> { ...acc; pending_blanks = [] }
+  | lines -> {
+    ...acc
+    current_lines = []
+    current_eq = false
+    pending_blanks = []
+    chunks = acc.chunks ++ [{ text = String.join "\n" lines; has_top_eq = acc.current_eq }]
+  }
+
+append_to_current : ChunkAcc -> LexState -> Bool -> String -> ChunkAcc
+let append_to_current acc next_lex line_eq line = {
+  ...acc
+  lex = next_lex
+  current_lines = acc.current_lines ++ acc.pending_blanks ++ [line]
+  current_eq = acc.current_eq || line_eq
+  pending_blanks = []
+}
+
+continues_chunk : ChunkAcc -> String -> Bool
+let continues_chunk acc line =
+  not (List.is_empty acc.current_lines)
+    && not (is_doc_chunk acc.current_lines)
+    && (String.starts_with " " line || is_col0_continuation line)
+
+step_closed_line : ChunkAcc -> String -> ChunkAcc
+let step_closed_line acc line =
+  let (next_lex, line_eq) = scan_line acc.lex line
+  if continues_chunk acc line then
+    append_to_current acc next_lex line_eq line
+  else
+    let flushed = flush_current acc
+    ({ ...flushed; lex = next_lex; current_lines = [line]; current_eq = line_eq })
+
+step_chunk : ChunkAcc -> String -> ChunkAcc
+let step_chunk acc line =
+  if in_open_lex acc.lex then
+    let (next_lex, line_eq) = scan_line acc.lex line
+    append_to_current acc next_lex line_eq line
+  else if String.trim line == "" then
+    if List.is_empty acc.current_lines then
+      acc
+    else
+      ({ ...acc; pending_blanks = acc.pending_blanks ++ [""] })
+  else if is_plain_comment_line line then
+    acc
+  else
+    step_closed_line acc line
+
+raw_chunks : String -> List RawChunk
+let raw_chunks source =
+  let initial = {
+    lex = initial_lex
+    current_lines = []
+    current_eq = false
+    pending_blanks = []
+    chunks = []
+  }
+  let lines = List.map strip_cr (String.split "\n" source)
+  let done = flush_current (List.fold_left step_chunk initial lines)
+  done.chunks
+
+is_file_module_header : RawChunk -> Bool
+let is_file_module_header chunk =
+  not chunk.has_top_eq
+    && (String.starts_with "module " chunk.text
+      || chunk.text == "module"
+      || String.starts_with "private module " chunk.text)
+
+non_sig_keywords : List String
+let non_sig_keywords = [
+  "module",
+  "private",
+  "import",
+  "let",
+  "type",
+  "opaque",
+  "unboxed",
+  "untagged",
+  "refined",
+  "service",
+  "effect",
+  "class",
+  "instance",
+  "deriving",
+  "foreign",
+  "kind",
+  "proof",
+  "component",
+  "suite",
+  "test",
+  "sql",
+  "server",
+]
+
+ident_end_at : String -> Int -> Int -> Int
+let rec ident_end_at s n idx =
+  if idx < n && is_ident_char (code_at idx s) then ident_end_at s n (idx + 1) else idx
+
+skip_ws : String -> Int -> Int -> Int
+let rec skip_ws s n idx =
+  let c = code_at idx s
+  if idx < n && (c == 32 || c == 9 || c == 10 || c == 13) then skip_ws s n (idx + 1) else idx
+
+is_type_signature : String -> Bool
+let is_type_signature s =
+  let n = String.length s
+  if n == 0 || not (is_lower_start (code_at 0 s)) then
+    false
+  else
+    let end_id = ident_end_at s n 1
+    let ident = String.slice 0 end_id s
+    if List.contains ident non_sig_keywords then
+      false
+    else
+      let colon_idx = skip_ws s n end_id
+      code_at colon_idx s == 58 && code_at (colon_idx + 1) s != 58
+
+is_main_signature : String -> Bool
+let is_main_signature s =
+  is_type_signature s && String.starts_with "main" s && not (is_ident_char (code_at 4 s))
+
+is_prefix_chunk : String -> Bool
+let is_prefix_chunk s =
+  String.starts_with "///" s || String.starts_with "@" s || is_type_signature s
+
+is_main_let : String -> Bool
+let is_main_let s =
+  (String.starts_with "let main" s && not (is_ident_char (code_at 8 s)))
+    || (String.starts_with "let rec main" s && not (is_ident_char (code_at 12 s)))
+
+is_unit_param : String -> Bool
+let is_unit_param params =
+  let compact = String.join "" (String.split " " params)
+  compact == "()" || params == "_" || String.starts_with "():" compact
+
+indent_lines : String -> String
+let indent_lines text =
+  let lines = String.split "\n" text
+  String.join "\n" (List.map (if _1 == "" then "" else "  " ++ _1) lines)
+
+pointfree_main_phrase : String -> String
+let pointfree_main_phrase from_eq =
+  let rhs = String.trim (String.slice 1 (String.length from_eq) from_eq)
+  if String.contains "\n" rhs then
+    "let! () =\n" ++ indent_lines ("let run_main " ++ from_eq) ++ "\n  run_main ()"
+  else
+    "let! () = (" ++ rhs ++ ") ()"
+
+/// Converts `let main ...` into a pending REPL `let! () = ...` phrase.
+main_to_let_bang : String -> String
+let main_to_let_bang decl =
+  if String.starts_with "let rec main" decl then
+    "let! () =\n" ++ indent_lines decl ++ "\n  main ()"
+  else
+    let rest = String.slice 8 (String.length decl) decl
+    let eq_idx = find_top_eq_at rest (String.length rest) 0 initial_lex
+    if eq_idx < 0 then
+      "let! () = main ()"
+    else
+      let params = String.trim (String.slice 0 eq_idx rest)
+      let from_eq = String.slice eq_idx (String.length rest) rest
+      if is_unit_param params then
+        "let! () " ++ from_eq
+      else if params == "" then
+        pointfree_main_phrase from_eq
+      else
+        "let! () =\n"
+          ++ indent_lines ("let run_main " ++ params ++ " " ++ from_eq)
+          ++ "\n  run_main ()"
+
+step_merge : MergeAcc -> RawChunk -> MergeAcc
+let step_merge acc chunk =
+  if is_file_module_header chunk then
+    ({ ...acc; prefixes = [] })
+  else if is_prefix_chunk chunk.text then
+    ({ ...acc; prefixes = acc.prefixes ++ [chunk.text] })
+  else if is_main_let chunk.text then
+    ({ ...acc; prefixes = []; main_phrase = Some (main_to_let_bang chunk.text) })
+  else
+    let phrase = String.join "\n" (acc.prefixes ++ [chunk.text])
+    ({ ...acc; prefixes = []; declarations = acc.declarations ++ [phrase] })
+
+split_for_repl : String -> SplitSession
+let split_for_repl source =
+  let initial = { prefixes = []; declarations = []; main_phrase = None }
+  let merged = List.fold_left step_merge initial (raw_chunks source)
+  let trailing =
+    if List.is_empty merged.prefixes || List.any is_main_signature merged.prefixes then
+      []
+    else
+      [String.join "\n" merged.prefixes]
+  { declarations = merged.declarations ++ trailing; main_phrase = merged.main_phrase }
+
+to_repl_phrases : String -> List String
+let to_repl_phrases source =
+  let split = split_for_repl source
+  match split.main_phrase with
+  | Some phrase -> split.declarations ++ [phrase]
+  | None -> split.declarations

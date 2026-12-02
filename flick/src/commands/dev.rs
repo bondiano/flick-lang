@@ -73,10 +73,8 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
             return report::exit_code(&diagnostics);
         }
     };
-    if vm::is_vm_target(options.target.as_deref(), Some(&project)) {
-        let diag = vm::unsupported_dev_diagnostic();
-        report::render(global, &SourceMap::default(), &[diag]);
-        return ExitCode::from(2);
+    if let Some(code) = reject_unsupported_dev_flags(options, &project, global) {
+        return code;
     }
     let names = match dev_entries(&project, options) {
         Ok(names) => names,
@@ -166,6 +164,28 @@ pub fn dev(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
         }
         thread::sleep(Duration::from_millis(200));
     }
+}
+
+fn reject_unsupported_dev_flags(
+    options: &RunArguments,
+    project: &Project,
+    global: &GlobalArguments,
+) -> Option<ExitCode> {
+    if vm::is_vm_target(options.target.as_deref(), Some(project)) {
+        let diag = vm::unsupported_dev_diagnostic();
+        report::render(global, &SourceMap::default(), &[diag]);
+        return Some(ExitCode::from(2));
+    }
+    if options.attach.is_some() || options.attach_token_file.is_some() {
+        let diag = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`--attach` is only supported on `flick run --target vm`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return Some(ExitCode::from(2));
+    }
+    None
 }
 
 fn stop_previous(old: Live, global: &GlobalArguments) -> Result<(), ExitCode> {

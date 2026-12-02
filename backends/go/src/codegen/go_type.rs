@@ -1,6 +1,6 @@
 //! Typed Go representations beyond erased `flickrt.Value`: native Go scalars,
-//! allocation-free concrete `Option` layouts, closed record value structs, and
-//! by-value closed ADT structs.
+//! typed `Ordering`, allocation-free concrete `Option` layouts, closed record
+//! value structs, concrete tuple value structs, and by-value closed ADT structs.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -11,9 +11,10 @@ use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
 use super::arith::Native;
-use super::layout::Code;
+use super::layout::{Code, call};
 pub(super) use super::opt_repr::{OptCon, OptPayload, OptRepr};
 use super::record::RecordShape;
+use super::tuple::{TupleShape, is_ordering_type};
 
 /// Maximum structural nesting depth when inspecting recursive type aliases.
 pub(super) const MAX_LAYOUT_DEPTH: usize = 32;
@@ -131,6 +132,10 @@ pub(super) enum GoType {
     /// Native Go scalar (`int32`, `float64`, `bool`, `string`, fixed-width): already valid
     /// as a `flickrt.Value` without explicit conversion.
     Scalar(Native),
+    /// `Prelude.Ordering` carried as Go `int8` (`-1 = LT`, `0 = EQ`, `1 = GT`):
+    /// converted via `flickrt.BoxOrdering` / `flickrt.AsOrdering` at `Value` boundaries
+    /// so erased `Ordering` remains the preallocated `*flickrt.Data` singletons.
+    Ordering,
     /// Allocation-free concrete `Option`: must be converted to `*flickrt.Data`
     /// before entering a `flickrt.Value` slot.
     Opt(OptRepr),
@@ -140,6 +145,9 @@ pub(super) enum GoType {
     /// Closed nonrecursive ADT (including concrete `Result`) carried by value:
     /// must be converted via `Box_A_*` before entering a `flickrt.Value` slot.
     Adt(AdtShape),
+    /// Concrete non-empty tuple `(T0, T1, ...)` carried by value as `Tup_...`:
+    /// converted via `Box_Tup_*` / `As_Tup_*` to/from `[]flickrt.Value` at boundaries.
+    Tuple(TupleShape),
 }
 
 /// A compiled Go expression together with its actual Go type (`None` means
@@ -174,42 +182,64 @@ impl GoType {
     pub(super) fn as_scalar(&self) -> Option<Native> {
         match self {
             GoType::Scalar(n) => Some(*n),
-            GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_) => None,
+            GoType::Ordering
+            | GoType::Opt(_)
+            | GoType::Record(_)
+            | GoType::Adt(_)
+            | GoType::Tuple(_) => None,
         }
     }
 
     pub(super) fn needs_boxing(&self) -> bool {
-        matches!(self, GoType::Opt(_) | GoType::Adt(_))
+        matches!(
+            self,
+            GoType::Ordering | GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_)
+        )
     }
 
     pub(super) fn of(lang: &Known, decls: &TypeDecls, ty: Option<&IrType>) -> Option<GoType> {
-        if let Some(native) = Native::of_decls(lang, decls, ty) {
+        let raw = ty?;
+        if let Ok(unfolded) = unfold_head(decls, raw)
+            && unfolded
+                .as_bare_con()
+                .is_some_and(|(m, n)| is_ordering_type(lang, m, n))
+        {
+            return Some(GoType::Ordering);
+        }
+        if let Some(native) = Native::of_decls(lang, decls, Some(raw)) {
             return Some(GoType::Scalar(native));
         }
-        if let Some(repr) = OptRepr::of(lang, decls, ty) {
+        if let Some(repr) = OptRepr::of(lang, decls, Some(raw)) {
             return Some(GoType::Opt(repr));
         }
-        if let Some(shape) = RecordShape::of(lang, decls, ty) {
+        if let Some(shape) = RecordShape::of(lang, decls, Some(raw)) {
             return Some(GoType::Record(shape));
         }
-        AdtShape::of(lang, decls, ty).map(GoType::Adt)
+        if let Some(shape) = TupleShape::of(lang, decls, Some(raw)) {
+            return Some(GoType::Tuple(shape));
+        }
+        AdtShape::of(lang, decls, Some(raw)).map(GoType::Adt)
     }
 
     pub(super) fn go_type(&self) -> String {
         match self {
             GoType::Scalar(n) => n.go().to_owned(),
+            GoType::Ordering => "int8".to_owned(),
             GoType::Opt(r) => r.go_type(),
             GoType::Record(s) => s.go_type(),
             GoType::Adt(s) => s.go_type(),
+            GoType::Tuple(s) => s.go_type(),
         }
     }
 
     pub(super) fn unbox_doc<'a>(&self, a: &'a DocumentArena<'a>, v: Document<'a>) -> Document<'a> {
         match self {
             GoType::Scalar(n) => n.unbox(a, v),
+            GoType::Ordering => call(a, "flickrt.AsOrdering", [v]),
             GoType::Opt(r) => r.unbox_doc(a, v),
             GoType::Record(s) => s.unbox_doc(a, v),
             GoType::Adt(s) => s.unbox_doc(a, v),
+            GoType::Tuple(s) => s.unbox_doc(a, v),
         }
     }
 
@@ -220,8 +250,10 @@ impl GoType {
     ) -> Document<'a> {
         match self {
             GoType::Scalar(_) | GoType::Record(_) => v,
+            GoType::Ordering => call(a, "flickrt.BoxOrdering", [v]),
             GoType::Opt(r) => r.box_doc(a, v),
             GoType::Adt(s) => s.box_doc(a, v),
+            GoType::Tuple(s) => s.box_doc(a, v),
         }
     }
 }

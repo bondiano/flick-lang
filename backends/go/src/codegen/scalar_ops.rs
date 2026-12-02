@@ -1,0 +1,193 @@
+//! Built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method and `Ord`
+//! operator lowering directly to typed Go operations.
+
+use flick_ir::{Dict, Expr, ExprKind, Lang};
+use flick_pretty::docvec;
+
+use super::Gen;
+use super::arith::Native;
+use super::go_type::{GoType, Typed};
+use super::layout::{Code, call};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScalarMethod {
+    Eq(Native),
+    Compare(Native),
+    OrdCmp(Native, &'static str),
+    Hash(Native),
+    Show(Native),
+    Display(Native),
+}
+
+impl ScalarMethod {
+    pub(super) fn arity(self) -> usize {
+        match self {
+            ScalarMethod::Eq(_) | ScalarMethod::Compare(_) | ScalarMethod::OrdCmp(_, _) => 2,
+            ScalarMethod::Hash(_) | ScalarMethod::Show(_) | ScalarMethod::Display(_) => 1,
+        }
+    }
+
+    pub(super) fn result(self) -> GoType {
+        match self {
+            ScalarMethod::Eq(_) | ScalarMethod::OrdCmp(_, _) => GoType::Scalar(Native::Bool),
+            ScalarMethod::Compare(_) => GoType::Ordering,
+            ScalarMethod::Hash(_) => GoType::Scalar(Native::Int),
+            ScalarMethod::Show(_) | ScalarMethod::Display(_) => GoType::Scalar(Native::String),
+        }
+    }
+
+    pub(super) fn scalar(self) -> Native {
+        match self {
+            ScalarMethod::Eq(n)
+            | ScalarMethod::Compare(n)
+            | ScalarMethod::OrdCmp(n, _)
+            | ScalarMethod::Hash(n)
+            | ScalarMethod::Show(n)
+            | ScalarMethod::Display(n) => n,
+        }
+    }
+}
+
+pub(super) fn scalar_instance_head<'d>(
+    dict: &'d Dict,
+    lang: &flick_backend_support::Known<'_>,
+) -> Option<(&'d str, Native)> {
+    let instances_mod = lang.get(Lang::Instances)?.0;
+    let (class, suffix) = match dict {
+        Dict::Instance { module, name, args } if module == instances_mod && args.is_empty() => {
+            name.split_once(' ')?
+        }
+        Dict::Super { dict: inner, class } => {
+            let (_, scalar) = scalar_instance_head(inner, lang)?;
+            let short = class.rsplit('.').next().unwrap_or(class);
+            return Some((short, scalar));
+        }
+        _ => return None,
+    };
+    let scalar = [
+        (Native::Int, Lang::Int),
+        (Native::Float, Lang::Float),
+        (Native::Bool, Lang::Bool),
+        (Native::String, Lang::String),
+        (Native::Int8, Lang::Int8),
+        (Native::Int16, Lang::Int16),
+        (Native::Int64, Lang::Int64),
+        (Native::UInt8, Lang::UInt8),
+        (Native::UInt16, Lang::UInt16),
+        (Native::UInt32, Lang::UInt32),
+        (Native::UInt64, Lang::UInt64),
+        (Native::Float32, Lang::Float32),
+        (Native::BigInt, Lang::BigInt),
+    ]
+    .into_iter()
+    .find(|(_, role)| lang.get(*role).is_some_and(|(_, n)| n == suffix))?
+    .0;
+    Some((class, scalar))
+}
+
+pub(super) fn resolve_scalar_method_head(
+    head: &Expr,
+    lang: &flick_backend_support::Known<'_>,
+) -> Option<ScalarMethod> {
+    match &head.kind {
+        ExprKind::Method { dict, name, .. } => {
+            let (class, scalar) = scalar_instance_head(dict, lang)?;
+            if lang.get(Lang::Eq).is_some_and(|(_, c)| c == class) && name == "eq" {
+                Some(ScalarMethod::Eq(scalar))
+            } else if lang.get(Lang::Ord).is_some_and(|(_, c)| c == class) && name == "compare" {
+                Some(ScalarMethod::Compare(scalar))
+            } else if lang.get(Lang::Hash).is_some_and(|(_, c)| c == class) && name == "hash" {
+                Some(ScalarMethod::Hash(scalar))
+            } else if lang.get(Lang::Show).is_some_and(|(_, c)| c == class)
+                && lang.get(Lang::ShowMethod).is_some_and(|(_, m)| m == name)
+            {
+                Some(ScalarMethod::Show(scalar))
+            } else if class == "Display"
+                && lang
+                    .get(Lang::DisplayMethod)
+                    .is_some_and(|(_, m)| m == name)
+            {
+                Some(ScalarMethod::Display(scalar))
+            } else {
+                None
+            }
+        }
+        ExprKind::Dicts(inner, dicts) if dicts.len() == 1 => {
+            let ExprKind::Global { module, name, .. } = &inner.kind else {
+                return None;
+            };
+            let op = if lang.is(Lang::OrdLt, module, name) {
+                "<"
+            } else if lang.is(Lang::OrdLe, module, name) {
+                "<="
+            } else if lang.is(Lang::OrdGt, module, name) {
+                ">"
+            } else if lang.is(Lang::OrdGe, module, name) {
+                ">="
+            } else {
+                return None;
+            };
+            let (class, scalar) = scalar_instance_head(&dicts[0], lang)?;
+            lang.get(Lang::Ord)
+                .is_some_and(|(_, c)| c == class)
+                .then_some(ScalarMethod::OrdCmp(scalar, op))
+        }
+        _ => None,
+    }
+}
+
+impl<'a> Gen<'a> {
+    pub(super) fn scalar_method_head(&self, head: &Expr) -> Option<ScalarMethod> {
+        resolve_scalar_method_head(head, self.input.lang)
+    }
+
+    pub(super) fn scalar_method_call(&self, method: ScalarMethod, all: &[Code<'a>]) -> Typed<'a> {
+        let a = self.a;
+        let code = match method {
+            ScalarMethod::Eq(Native::Float) => {
+                Code::call(call(a, "flickrt.EqFloat", [all[0].doc, all[1].doc]))
+            }
+            ScalarMethod::Eq(Native::Float32) => {
+                Code::call(call(a, "flickrt.EqFloat32", [all[0].doc, all[1].doc]))
+            }
+            ScalarMethod::Eq(Native::BigInt) => {
+                Code::call(call(a, "flickrt.EqBigInt", [all[0].doc, all[1].doc]))
+            }
+            ScalarMethod::Eq(_) => docvec![a, "(", all[0].doc, " == ", all[1].doc, ")"].into(),
+            ScalarMethod::Compare(n) => Code::call(call(
+                a,
+                docvec![a, "flickrt.Ord", n.name()],
+                [all[0].doc, all[1].doc],
+            )),
+            ScalarMethod::OrdCmp(
+                n @ (Native::Float
+                | Native::Float32
+                | Native::String
+                | Native::Bool
+                | Native::BigInt),
+                op,
+            ) => {
+                let c = call(
+                    a,
+                    docvec![a, "flickrt.Ord", n.name()],
+                    [all[0].doc, all[1].doc],
+                );
+                docvec![a, "(", c, " ", op, " 0)"].into()
+            }
+            ScalarMethod::OrdCmp(_, op) => {
+                docvec![a, "(", all[0].doc, " ", op, " ", all[1].doc, ")"].into()
+            }
+            ScalarMethod::Hash(n) => {
+                Code::call(call(a, docvec![a, "flickrt.Hash", n.name()], [all[0].doc]))
+            }
+            ScalarMethod::Display(Native::String) => all[0],
+            ScalarMethod::Show(n) | ScalarMethod::Display(n) => {
+                Code::call(call(a, docvec![a, "flickrt.Show", n.name()], [all[0].doc]))
+            }
+        };
+        Typed {
+            code,
+            ty: Some(method.result()),
+        }
+    }
+}

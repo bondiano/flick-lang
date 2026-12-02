@@ -101,5 +101,7 @@ pub(crate) fn target_override(
         skip_backend_check_target: false,
         disable_native_overrides: false,
         repl_private_access: BTreeMap::new(),
+        external_interfaces: BTreeMap::new(),
+        external_privates: BTreeMap::new(),
     }
 }

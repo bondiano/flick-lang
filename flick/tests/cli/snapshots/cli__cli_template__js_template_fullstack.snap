@@ -245,7 +245,7 @@ let send =
 list_view : Ui.View (Atom.Atom (Atom.Async (List Todo) {Rpc.ClientError}))
 let list_view =
   Ui.awaiting (fun _ -> Ui.text "cannot reach the server") (Ui.text "loading") (fun items ->
-    Ui.fragment (List.map (fun item -> Ui.paragraph [Ui.text item.title]) items)
+    Ui.fragment (List.map (Ui.paragraph [Ui.text _.title]) items)
   )
 
 page : Ui

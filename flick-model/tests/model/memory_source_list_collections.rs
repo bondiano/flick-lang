@@ -27,7 +27,7 @@ let render x = match x with | LT -> "LT" | EQ -> "EQ" | GT -> "GT"
 answer : Unit -> String
 let answer () =
   let prefix = "v"
-  let mapper = map_list (fun x -> prefix ++ x)
+  let mapper = map_list (prefix ++)
   show (mapper ["a", "b"]) ++ "|" ++ show (equal_list (fun _ _ -> true) [1, 2] [8, 9])
     ++ "|" ++ render (compare_list (fun _ _ -> GT) [1] [2])
     ++ "|" ++ show (hash_list (fun x -> x) [1, 2, 3])
@@ -43,13 +43,13 @@ live : Unit -> String
 let live () =
   let a = [Token true "a", Token false "b"]
   let b = [Token true "changed", Token false "labels"]
-  show (List.map (fun x -> x ++ "!") ["a", "b"])
-    ++ "|" ++ show (map (fun x -> x + 1) [2, 3])
+  show (List.map (++ "!") ["a", "b"])
+    ++ "|" ++ show (map (+ 1) [2, 3])
     ++ "|" ++ show (eq a b) ++ "|" ++ render (compare a b)
     ++ "|" ++ show (hash a)
 
 nominal : NonEmpty.NonEmpty String -> NonEmpty.NonEmpty String
-let nominal values = NonEmpty.map (fun value -> value ++ "!") values
+let nominal values = NonEmpty.map (++ "!") values
 
 spin : Unit -> a
 let rec spin () = spin ()
@@ -81,18 +81,18 @@ let cold () =
   "cold"
 escaped : String -> String
 let escaped prefix =
-  let mapped = map_list (fun value -> fun suffix -> prefix ++ value ++ suffix) ["a", "b"]
+  let mapped = map_list (fun value -> (prefix ++ value ++ _)) ["a", "b"]
   match mapped with
   | [first, second] -> first "!" ++ "|" ++ second "?"
   | _ -> "bad"
 fault_map : String -> String
-let fault_map prefix = show (map_list (fun value -> if value == 0 then prefix ++ ":first" else spin ()) [0, 1]) ++ prefix
+let fault_map prefix = show (map_list (if _ == 0 then prefix ++ ":first" else spin ()) [0, 1]) ++ prefix
 fault_equal : String -> String
 let fault_equal prefix = show (equal_list (fun value _ -> if value == 0 then prefix == "outside" else spin ()) [0, 1] [0, 1]) ++ prefix
 fault_compare : String -> String
 let fault_compare prefix = render (compare_list (fun value _ -> if value == 0 && prefix == "outside" then EQ else spin ()) [0, 1] [0, 1]) ++ prefix
 fault_hash : String -> String
-let fault_hash prefix = show (hash_list (fun value -> if value == 0 then (if prefix == "outside" then 1 else 0) else spin ()) [0, 1]) ++ prefix
+let fault_hash prefix = show (hash_list (if _ == 0 then (if prefix == "outside" then 1 else 0) else spin ()) [0, 1]) ++ prefix
 "#;
 
 #[test]

@@ -203,7 +203,7 @@ let course_view input done_keys =
 tour_pip : List String -> List String -> String -> String -> List TourItem -> Ui
 let tour_pip seen_ids done_keys last_id lesson_id all =
   let ex_key =
-    match List.find (fun l -> l.id == lesson_id) all with
+    match List.find (_.id == lesson_id) all with
     | Some l -> l.exercise_key
     | None -> ""
   let cls =
@@ -243,7 +243,7 @@ let rec after_lesson target items =
 
 tour_action : Bool -> String -> List TourItem -> Ui
 let tour_action ru last_id lessons =
-  match List.find (fun l -> l.id == last_id) lessons with
+  match List.find (_.id == last_id) lessons with
   | Some stopped ->
     let kicker =
       if ru then
@@ -289,7 +289,7 @@ let tour_view input seen_ids done_keys last_id =
   let total = List.length input.lessons
   let seen_count = List.length seen_ids
   let pct = percentage seen_count total
-  let exercises = List.filter (fun l -> l.exercise_key != "") input.lessons
+  let exercises = List.filter (_.exercise_key != "") input.lessons
   let ex_total = List.length exercises
   let ex_done = List.length done_keys
   let summary =

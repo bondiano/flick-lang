@@ -40,23 +40,23 @@ fn program(body: &str, name: &str, release: bool) -> Program {
 }
 const CASES: &str = r#"
 rows : String -> List String
-let rows text = flat_map_list (fun value -> if value == "skip" then [] else [text ++ value, value, value]) ["a", "skip", "b"]
+let rows text = flat_map_list (if _1 == "skip" then [] else [text ++ _1, _1, _1]) ["a", "skip", "b"]
 spin : Unit -> a
 let rec spin () = spin ()
 cold : String -> List String
 let cold seed =
-  let _partial = flat_map_list (fun value -> [seed ++ value ++ spin ()])
+  let _partial = flat_map_list ([seed ++ _ ++ spin ()])
   flat_map_list (fun _ -> spin ()) []
 escaped : String -> String
 let escaped prefix =
   let values = flat_map_list (fun item -> [fun suffix -> prefix ++ item ++ suffix]) ["a", "b"]
   match values with | [first, second] -> first "!" ++ "|" ++ second "?" | _ -> "bad"
 order : Int -> List Int
-let order target = flat_map_list (fun value -> if value < target then [value] else if value == target then [Int.unsafe_div 1 0] else [Int.unsafe_rem 1 0]) [0, 1, 2]
+let order target = flat_map_list (if _1 < target then [_1] else if _1 == target then [Int.unsafe_div 1 0] else [Int.unsafe_rem 1 0]) [0, 1, 2]
 identity : Unit ->{} Bool
 let identity () =
   let cell = Ref.make "kept"
-  let values = flat_map_list (fun value -> [value, value]) [cell]
+  let values = flat_map_list ([_1, _1]) [cell]
   match values with
   | [first, second] ->
     Ref.set first "changed"
@@ -67,11 +67,11 @@ let argument label values =
   Host.raw_stdout_line label
   values
 factory : Unit -> (String -> List String)
-let factory () = fun value -> [value, value]
+let factory () = ([_1, _1])
 eager : Unit ->{} List String
 let eager () = flat_map_list (factory ()) (argument "input" ["x", "y"])
 factory_bad : Unit -> (String -> List String)
-let factory_bad () = if Int.unsafe_div 1 0 == 0 then fun x -> [x] else fun _ -> []
+let factory_bad () = if Int.unsafe_div 1 0 == 0 then ([_]) else fun _ -> []
 eager_fault : Unit ->{} List String
 let eager_fault () = flat_map_list (factory_bad ()) (argument "unreachable" [])
 "#;
@@ -320,7 +320,7 @@ let holding () =
     let view = Arena.alloc (Arena.make ()) "retired"
     [fun () -> ignore view, fun () -> ignore view]
   }
-  List.length (flat_map_list (fun value -> [value, value]) retained)
+  List.length (flat_map_list ([_1, _1]) retained)
 "#;
 #[test]
 fn flattening_does_not_invoke_closures_holding_retired_arena_views() {
@@ -363,19 +363,19 @@ fn flattening_does_not_invoke_closures_holding_retired_arena_views() {
 }
 const MONO: &str = r#"
 rows : String -> List String
-let rows text = List.flat_map (fun value -> if value == "skip" then [] else [text ++ value, value, value]) ["a", "skip", "b"]
+let rows text = List.flat_map (if _1 == "skip" then [] else [text ++ _1, _1, _1]) ["a", "skip", "b"]
 escaped : String -> String
 let escaped prefix =
   let values = List.flat_map (fun item -> [fun suffix -> prefix ++ item ++ suffix]) ["a", "b"]
   match values with | [first, second] -> first "!" ++ "|" ++ second "?" | _ -> "bad"
 order : Int -> List Int
-let order target = List.flat_map (fun value -> if value < target then [value] else if value == target then [Int.unsafe_div 1 0] else [Int.unsafe_rem 1 0]) [0, 1, 2]
+let order target = List.flat_map (if _1 < target then [_1] else if _1 == target then [Int.unsafe_div 1 0] else [Int.unsafe_rem 1 0]) [0, 1, 2]
 tuple_mono : (a -> (b,b))^c -> (a,a)^d -> (List b)^(c+d)
 foreign pure tuple_mono from "flick:rt" "listFlatMap"
   arity 2
   retention call
 tuple_aliases : String -> List String
-let tuple_aliases seed = tuple_mono (fun value -> (value,value)) (seed,seed)
+let tuple_aliases seed = tuple_mono (_1,_1) (seed,seed)
 "#;
 #[test]
 fn genuine_public_monomorphic_flat_map_preserves_rows_order_closures_and_array_aliases() {

@@ -59,9 +59,9 @@ func clockOf(fb *Fiber) Clock {
 	return systemClock
 }
 
-func ClockCurrentTimeMillis(fb *Fiber) Value  { return clockOf(fb).millis() }
-func ClockCurrentTimeNanos(fb *Fiber) Value   { return clockOf(fb).nanos() }
-func ClockMonotonicTimeNanos(fb *Fiber) Value { return clockOf(fb).monotonic() }
+func ClockCurrentTimeMillis(fb *Fiber) Value     { return clockOf(fb).millis() }
+func ClockCurrentTimeNanos(fb *Fiber) *big.Int   { return clockOf(fb).nanos() }
+func ClockMonotonicTimeNanos(fb *Fiber) *big.Int { return clockOf(fb).monotonic() }
 
 // millisOf is the milliseconds of a duration.
 func millisOf(d *Duration) float64 {

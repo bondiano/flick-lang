@@ -30,8 +30,8 @@ unbounded : Unit ->{} TxPubSub a
 foreign effect unbounded from "flick:TxPubSub" "unbounded"
   arity 0
 
-/// The bound it was made with.
-capacity : TxPubSub a -> Int
+/// The bound it was made with (`Infinity` for an unbounded hub).
+capacity : TxPubSub a -> Float
 foreign pure capacity from "flick:TxPubSub" "capacity"
 
 /// The most elements a subscriber has not taken yet.

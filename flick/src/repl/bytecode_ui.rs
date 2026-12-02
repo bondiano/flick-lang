@@ -12,7 +12,9 @@ use super::terminal::Screen;
 use super::view::{CodeViewOptions, ViewProfile, ViewScope};
 
 mod instruction;
+mod mouse;
 mod render;
+mod render_code;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -31,9 +33,20 @@ pub(super) fn run_on_screen(
     view: &mut BytecodeView,
     color: bool,
     interrupt: &AtomicBool,
+    recompile: impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
+) -> io::Result<Exit> {
+    mouse::with_capture(|| event_loop(screen, view, color, interrupt, recompile))
+}
+
+fn event_loop(
+    screen: &mut Screen,
+    view: &mut BytecodeView,
+    color: bool,
+    interrupt: &AtomicBool,
     mut recompile: impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
 ) -> io::Result<Exit> {
     let mut explorer = Explorer::new(view);
+    let mut mouse = mouse::MouseMap::default();
     let mut redraw = true;
     loop {
         if interrupt.swap(false, Ordering::AcqRel) {
@@ -41,7 +54,7 @@ pub(super) fn run_on_screen(
             return Ok(Exit::Closed);
         }
         if redraw {
-            screen.draw(|frame| render::draw(frame, &mut explorer, color))?;
+            screen.draw(|frame| mouse = render::draw(frame, &mut explorer, color))?;
             redraw = false;
         }
         if !event::poll(Duration::from_millis(100))? {
@@ -75,6 +88,7 @@ pub(super) fn run_on_screen(
                 }
                 redraw = true;
             }
+            Event::Mouse(event) => redraw = mouse.input(event, &mut explorer),
             Event::Resize(_, _) => redraw = true,
             _ => {}
         }
@@ -93,7 +107,9 @@ fn switch_profile(
         ViewProfile::Release
     };
     explorer.notice = Some(format!("Compiling {profile:?} profile…"));
-    screen.draw(|frame| render::draw(frame, explorer, color))?;
+    screen.draw(|frame| {
+        render::draw(frame, explorer, color);
+    })?;
     let options = CodeViewOptions {
         profile,
         scope: explorer.scope,

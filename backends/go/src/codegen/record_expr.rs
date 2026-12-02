@@ -18,18 +18,33 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn register_shape(&mut self, shape: &RecordShape) {
-        self.record_shapes.insert(shape.clone());
+        self.record_shapes.entry(shape.clone()).or_default();
+    }
+
+    pub(super) fn register_record_ops(&mut self, shape: &RecordShape, ops: AdtOps) {
+        self.record_shapes
+            .entry(shape.clone())
+            .or_default()
+            .merge(ops);
     }
 
     pub(super) fn register_go_type(&mut self, ty: &GoType) {
         match ty {
             GoType::Record(shape) => {
-                self.record_shapes.insert(shape.clone());
+                self.register_shape(shape);
             }
             GoType::Adt(shape) => {
                 self.register_adt(shape);
             }
-            GoType::Scalar(_) | GoType::Opt(_) => {}
+            GoType::Tuple(shape) => {
+                self.register_tuple(shape);
+            }
+            GoType::Opt(repr) => {
+                repr.visit_tuples(&mut |t| {
+                    self.tuple_shapes.entry(t.clone()).or_default();
+                });
+            }
+            GoType::Scalar(_) | GoType::Ordering => {}
         }
     }
 
@@ -262,6 +277,14 @@ impl<'a> Gen<'a> {
                     call_stmt: false,
                 },
                 ty: shape.field_go_type(place),
+            };
+        }
+        if label == "_tag"
+            && let Some(GoType::Ordering) = r.ty
+        {
+            return Typed {
+                code: Code::call(call(a, "flickrt.OrderingTag", [r.code.doc])),
+                ty: Some(GoType::Scalar(Native::String)),
             };
         }
         if label == "_tag"

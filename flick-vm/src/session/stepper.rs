@@ -331,6 +331,10 @@ impl VmSession {
                         self.step_tasks.insert(id, task);
                         Ok(StepEvalOutcome::Running { steps_taken })
                     }
+                    Tier1StepResult::Idle => {
+                        self.step_tasks.insert(id, task);
+                        Ok(StepEvalOutcome::Running { steps_taken: 0 })
+                    }
                     Tier1StepResult::Finished(report) => {
                         let outcome = self.classify_value_report(report);
                         let pinned = self.all_pinned_codes();

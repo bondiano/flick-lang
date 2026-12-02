@@ -5,6 +5,7 @@ use std::ops::Range;
 use crossterm::event::KeyCode;
 use flick_vm::tier1::{DisasmFunction, DisasmInstr, DisasmPools, DisasmView};
 
+use super::mouse::{Action, Pane};
 use crate::repl::bytecode::BytecodeView;
 use crate::repl::view::ViewScope;
 
@@ -107,6 +108,7 @@ pub(super) struct Cursor {
     pub(super) top: usize,
     pub(super) column: u16,
     page: u16,
+    scrolled: bool,
 }
 
 impl Cursor {
@@ -114,7 +116,7 @@ impl Cursor {
         self.page = height.max(1);
         let visible = usize::from(height);
         let last_top = len.saturating_sub(visible);
-        if follow {
+        if follow && !self.scrolled {
             self.top = self
                 .top
                 .max(self.row.saturating_add(1).saturating_sub(visible))
@@ -122,6 +124,17 @@ impl Cursor {
         }
         self.top = self.top.min(last_top);
         self.top..self.top.saturating_add(visible).min(len)
+    }
+
+    fn select(&mut self, row: usize) {
+        self.row = row;
+        self.scrolled = false;
+    }
+
+    fn scroll(&mut self, rows: isize, len: usize) {
+        let last = len.saturating_sub(usize::from(self.page));
+        self.top = self.top.saturating_add_signed(rows).min(last);
+        self.scrolled = true;
     }
 
     fn input(&mut self, key: KeyCode, len: usize, follow: bool) {
@@ -136,10 +149,17 @@ impl Cursor {
             KeyCode::PageDown => *row = row.saturating_add(page).min(last),
             KeyCode::Home => *row = 0,
             KeyCode::End => *row = last,
-            KeyCode::Left => self.column = self.column.saturating_sub(8),
-            KeyCode::Right => self.column = self.column.saturating_add(8),
-            _ => {}
+            KeyCode::Left => {
+                self.column = self.column.saturating_sub(8);
+                return;
+            }
+            KeyCode::Right => {
+                self.column = self.column.saturating_add(8);
+                return;
+            }
+            _ => return,
         }
+        self.scrolled = false;
     }
 }
 
@@ -312,6 +332,51 @@ impl<'a> Explorer<'a> {
         }
     }
 
+    pub(super) fn click(&mut self, action: Action) {
+        self.notice = None;
+        self.find = None;
+        match action {
+            Action::Scope => self.toggle_scope(),
+            Action::Focus(focus) => self.focus = focus,
+            Action::Function(row) => {
+                if self.functions.row != row {
+                    self.instruction = Cursor::default();
+                    self.reference = 0;
+                }
+                self.functions.select(row);
+                self.focus = Focus::Instructions;
+            }
+            Action::Instruction { row, reference } => {
+                self.instruction.select(row);
+                self.focus = Focus::Instructions;
+                self.reference = reference.unwrap_or_default();
+                if reference.is_some() {
+                    self.follow();
+                }
+            }
+        }
+    }
+
+    pub(super) fn scroll(&mut self, pane: Pane, rows: isize) {
+        let (cursor, len) = match pane {
+            Pane::Code(Focus::Functions) => (&mut self.functions, self.visible.len()),
+            Pane::Code(Focus::Instructions) => {
+                let len = self.function().map_or(0, |f| f.instructions.len());
+                (&mut self.instruction, len)
+            }
+            Pane::Pools => {
+                let len = self.pool().len(&self.report().pools);
+                (&mut self.pool_items, len)
+            }
+            Pane::Text => {
+                let len = self.raw_text().lines().count();
+                (&mut self.text, len)
+            }
+            Pane::Metrics => (&mut self.metrics, usize::MAX),
+        };
+        cursor.scroll(rows, len);
+    }
+
     pub(super) fn find_input(&mut self, key: KeyCode) {
         let Some(query) = self.find.as_mut() else {
             return;
@@ -353,7 +418,7 @@ impl<'a> Explorer<'a> {
         if let Some(row) = row {
             self.focus = Focus::Functions;
             self.mode = Mode::Code;
-            self.functions.row = row;
+            self.functions.select(row);
             self.instruction = Cursor::default();
             self.reference = 0;
         } else {
@@ -388,10 +453,11 @@ impl<'a> Explorer<'a> {
             .filter_map(|(idx, f)| (f.in_phrase || self.scope == ViewScope::All).then_some(idx))
             .collect();
         let fallback = self.report().entry;
-        self.functions.row = preferred
+        let row = preferred
             .and_then(|id| self.function_row(id))
             .or_else(|| self.function_row(fallback))
             .unwrap_or_default();
+        self.functions.select(row);
     }
 
     fn function_row(&self, id: usize) -> Option<usize> {
@@ -481,7 +547,7 @@ impl<'a> Explorer<'a> {
                     self.scope = ViewScope::All;
                     self.update_scope(Some(id));
                 } else if let Some(row) = self.function_row(id) {
-                    self.functions.row = row;
+                    self.functions.select(row);
                 }
                 self.instruction = Cursor::default();
             }
@@ -489,7 +555,7 @@ impl<'a> Explorer<'a> {
                 let Some(row) = current.instructions.iter().position(|instr| instr.pc == pc) else {
                     return;
                 };
-                self.instruction.row = row;
+                self.instruction.select(row);
             }
         }
         self.history.push(previous);
