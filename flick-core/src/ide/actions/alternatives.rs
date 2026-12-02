@@ -94,6 +94,62 @@ impl Ide<'_> {
         })
     }
 
+    /// A part of a section that reads no placeholder, `y + 1` in
+    /// `(_1 * (y + 1))`, bound by a `let` before the statement: evaluated
+    /// once, when the section is made, instead of at each call. That moves
+    /// when it runs, so it is offered only for what moves without a visible
+    /// difference, and only on a user's choice.
+    pub(super) fn bind_capture(&self, file: FileId, start: u32, end: u32) -> Option<Action> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let selected = &text[start as usize..end as usize];
+        let start = start + super::to_u32(selected.len() - selected.trim_start().len());
+        let end = end - super::to_u32(selected.len() - selected.trim_end().len());
+        if start >= end {
+            return None;
+        }
+        let mut node = tree::find(&m.tree, (start, end))?;
+        while let Some(inner) = node.nodes().find(|n| n.range() == (start, end)) {
+            node = inner;
+        }
+        let path = tree::path_to(&m.tree, start);
+        let s = path
+            .iter()
+            .rposition(|n| matches!(n.kind, K::SectionExpr | K::OperatorSection))?;
+        let section = path[s];
+        if section.range() == node.range() || reads_hole(node) || self.unsafe_to_move(file, node) {
+            return None;
+        }
+        // the statement around the section, on a line of its own
+        let b = path[..s].iter().rposition(|n| n.kind == K::Block)?;
+        let statement = *path.get(b + 1)?;
+        if !super::starts_line(text, statement.range().0) {
+            return None;
+        }
+        let taken = super::lexical::taken_extract_names(self, m, path[b], statement, start, text);
+        let name = super::lexical::pick_fresh_name("captured", &taken);
+        let written = node.text(text);
+        // `(e)` becomes the name, not `(name)`
+        let (from, to) = match path
+            .iter()
+            .rev()
+            .find(|n| n.kind == K::ParenExpr && n.range().0 < start)
+        {
+            Some(paren) if paren.nodes().map(Node::range).eq([node.range()]) => paren.range(),
+            _ => (start, end),
+        };
+        let at = statement.range().0;
+        let indent = super::indent_at(text, at);
+        Some(Action {
+            title: format!("evaluate `{written}` once, when the section is made"),
+            kind: "refactor.extract",
+            edits: vec![
+                edit(file, at, at, format!("let {name} = {written}\n{indent}")),
+                edit(file, from, to, name),
+            ],
+        })
+    }
+
     /// A `_` no parentheses own (`FLICK-S018`), with the expression it
     /// stands in wrapped in parentheses: `_ + 1` becomes `(_ + 1)`, a
     /// function of the `_`.
@@ -135,6 +191,11 @@ impl Ide<'_> {
             edits: vec![edit(file, start, end, format!("({written})"))],
         })
     }
+}
+
+/// Whether `node` reads a placeholder or a `_` of the section around it.
+fn reads_hole(node: &Node) -> bool {
+    matches!(node.kind, K::PlaceholderExpr | K::HoleExpr) || node.nodes().any(reads_hole)
 }
 
 /// Whether `node` applies steps to `name`, as `f (g name)` or
