@@ -319,7 +319,10 @@ impl Checker<'_> {
         }
         // `not x` → `not`, the function `Bool -> Bool` a bare `not` is
         if body.kind == K::PrefixExpr
-            && body.child_tokens().next().is_some_and(|t| t.kind == K::NotKw)
+            && body
+                .child_tokens()
+                .next()
+                .is_some_and(|t| t.kind == K::NotKw)
             && let [operand] = body.nodes().collect::<Vec<_>>()[..]
             && f.uses.len() == 1
             && once
