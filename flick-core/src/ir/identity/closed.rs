@@ -1,6 +1,7 @@
 //! Runtime reference groups. Graph edges come solely from the supported
 //! executable body projection, independently of inference and inlining.
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use ciborium::Value;
 use flick_ir::{ItemKind, Module};
@@ -178,14 +179,14 @@ fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut seen = vec![false; edges.len()];
     let mut order = Vec::new();
     for start in 0..edges.len() {
-        if std::mem::replace(&mut seen[start], true) {
+        if mem::replace(&mut seen[start], true) {
             continue;
         }
         let mut stack = vec![(start, 0)];
         while let Some((v, next)) = stack.last_mut() {
             if let Some(&w) = reverse[*v].get(*next) {
                 *next += 1;
-                if !std::mem::replace(&mut seen[w], true) {
+                if !mem::replace(&mut seen[w], true) {
                     stack.push((w, 0));
                 }
             } else {
@@ -197,7 +198,7 @@ fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     seen.fill(false);
     let mut groups = Vec::new();
     for start in order.into_iter().rev() {
-        if std::mem::replace(&mut seen[start], true) {
+        if mem::replace(&mut seen[start], true) {
             continue;
         }
         let mut group = Vec::new();
@@ -205,7 +206,7 @@ fn components(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
         while let Some(v) = stack.pop() {
             group.push(v);
             for &w in &edges[v] {
-                if !std::mem::replace(&mut seen[w], true) {
+                if !mem::replace(&mut seen[w], true) {
                     stack.push(w);
                 }
             }

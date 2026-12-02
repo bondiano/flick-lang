@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use super::ValueId;
 
@@ -8,7 +9,7 @@ use flick_ir::{Arm, BinOp, Expr, ExprKind, IrType, Lit, Pat, Stage, Stmt, TypeRe
 /// Arrays have a fixed variant tag and positional fields. No maps, Rust enum
 /// discriminants, native-width integers, or interner indices enter the wire.
 fn node<const N: usize>(tag: u8, fields: [Value; N]) -> Value {
-    Value::Array(std::iter::once(tag.into()).chain(fields).collect())
+    Value::Array(iter::once(tag.into()).chain(fields).collect())
 }
 
 fn list<T>(items: &[T], f: impl FnMut(&T) -> Option<Value>) -> Option<Value> {
