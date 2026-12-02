@@ -111,7 +111,7 @@ let main () =
     List.map
       (_1.id ++ " " ++ show _1.attributes ++ " " ++ show _1.description ++ " " ++ describe _1.state)
       mine
-  List.each_effect (fun l -> Platform.stdout_line l) (List.sort lines)
+  List.each_effect Platform.stdout_line (List.sort lines)
   Platform.stdout_line ("dump " ++ show (String.contains "test_requests" (Metric.dump ())))
   Metric.enable_runtime_metrics (task { ignore (parallel (task { 1 }) (task { 2 })) })
   let enabled = started ()

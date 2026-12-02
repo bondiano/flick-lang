@@ -263,7 +263,7 @@ let main () =
       provide (scripted keys frames) { Cli.Prompt.run_themed theme (Cli.Prompt.text question) }
     with
     | Terminal.QuitError -> "quit"
-  let drawn = List.any (fun f -> String.contains ">>" f) (Ref.get frames)
+  let drawn = List.any (String.contains ">>" _) (Ref.get frames)
   Platform.stdout_line ("run_themed " ++ themed ++ " prefix drawn " ++ show drawn)
   let walk : Cli.Prompt.FileOptions = {
     type_ = Some Cli.Prompt.DirectoryPath

@@ -154,9 +154,9 @@ let shared () =
     ()
   }
   Platform.stdout_line ("memo builds " ++ show (Ref.get count))
-  let built = Layer.from_build (fun m -> Layer.build_with_memo_map m config_layer)
+  let built = Layer.from_build (Layer.build_with_memo_map _ config_layer)
   provide built { Platform.stdout_line ("from_build " ++ Config.prefix ()) }
-  let memoized = Layer.from_build_memo (fun m -> Layer.build_with_memo_map m config_layer)
+  let memoized = Layer.from_build_memo (Layer.build_with_memo_map _ config_layer)
   provide memoized { Platform.stdout_line ("from_build_memo " ++ Config.prefix ()) }
 
 finalizers : Unit ->{Host.Console, Async} Unit

@@ -13,7 +13,7 @@ let hex bytes = String.join "" (List.map (fun b -> digit (b / 16) ++ digit (b % 
 
 /// The bytes of ASCII text.
 ascii : String -> List Int
-let ascii text = List.filter_map (fun c -> String.char_code_at 0 c) (String.chars text)
+let ascii text = List.filter_map (String.char_code_at 0 _) (String.chars text)
 
 within : Float -> Float -> Float -> Bool
 let within low high n = n >= low && n <= high

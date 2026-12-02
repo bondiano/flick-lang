@@ -35,7 +35,7 @@ let main () =
   Platform.stdout_line (line (Seq.drop_while (< 3) (Seq.of_list [1, 5, 2, 0])))
   Platform.stdout_line
     (line (Seq.filter_map (fun x -> if x % 2 == 0 then Some (x * 10) else None) (Seq.range 0 7)))
-  Platform.stdout_line (line (Seq.take 6 (Seq.flat_map (fun x -> Seq.range 0 x) naturals)))
+  Platform.stdout_line (line (Seq.take 6 (Seq.flat_map (Seq.range 0 _) naturals)))
   let zipped = Seq.zip (Seq.of_list ["a", "b", "c"]) naturals
   Platform.stdout_line (line zipped ++ " " ++ line zipped)
   Platform.stdout_line (line (Seq.zip_with (*) (Seq.range 1 4) (Seq.from 10)))

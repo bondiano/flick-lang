@@ -162,8 +162,7 @@ let main () =
   Platform.stdout_line ("transform_result: " ++ dec "\"4\"" parsed ++ " | " ++ dec "\"x\"" parsed)
   let positive = Codec.check (> 0) "a positive number" Float.json_finite
   Platform.stdout_line ("check: " ++ dec "-1" positive)
-  let looked_up =
-    Codec.transform_effect (fun s -> String.length s) (fun n -> String.repeat n "x") String.json
+  let looked_up = Codec.transform_effect String.length (String.repeat _ "x") String.json
   let length =
     try
       match Json.parse "\"abc\"" with

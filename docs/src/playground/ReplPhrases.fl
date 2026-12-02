@@ -289,7 +289,7 @@ let col0_prefixes = ["where ", "= ", "deriving ", "|", ")", "]", "}"]
 
 is_col0_continuation : String -> Bool
 let is_col0_continuation line =
-  line == "where" || line == "=" || List.any (fun p -> String.starts_with p line) col0_prefixes
+  line == "where" || line == "=" || List.any (String.starts_with _ line) col0_prefixes
 
 is_doc_chunk : List String -> Bool
 let is_doc_chunk lines =

@@ -25,7 +25,7 @@ let tests = [
       Test.equal (0, 3, [None, Some 0, Some 255, None], None) (
         Bytes.length Bytes.empty,
         Bytes.length bytes,
-        List.map (fun i -> Bytes.get i bytes) [-1, 0, 2, 3],
+        List.map (Bytes.get _ bytes) [-1, 0, 2, 3],
         Bytes.get 0 Bytes.empty,
       )
     ),

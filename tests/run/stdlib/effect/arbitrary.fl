@@ -239,7 +239,7 @@ let reports () =
   report
     (Arbitrary.check
       checking
-      (fun o -> Option.is_none o)
+      Option.is_none
       (Arbitrary.from_schema (Schema.option (Schema.list Schema.bool))))
   report (Arbitrary.check checking small digits)
   report

@@ -167,7 +167,7 @@ let merging () =
 
 services : Unit ->{Host.Console, Async; Boom} Unit
 let services () =
-  let greeted = Channel.map_effect (fun n -> Greeter.greet n) (Channel.from_list ["ada"])
+  let greeted = Channel.map_effect (Greeter.greet _) (Channel.from_list ["ada"])
   say
     ("provide_: "
       ++ show (Channel.run_collect (Channel.provide_ (Layer.succeed Greeter greeter) greeted)))

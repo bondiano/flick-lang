@@ -22,7 +22,7 @@ let users_test =
 
 log_test : Ref (List String) -> Layer none none {Log}
 let log_test lines =
-  Layer.succeed Log { info = fun line -> Ref.update lines (fun xs -> List.append xs [line]) }
+  Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 
 suite "users" {
   test "to_view trims the name" { expect (to_view ada).title |> to.equal "Ada" }

@@ -161,12 +161,10 @@ let collections () =
   Platform.stdout_line ("filter: " ++ show (Effect.filter Effect.Sequential (> 2) xs))
   Platform.stdout_line ("filter_map: " ++ show (Effect.filter_map parity xs))
   Platform.stdout_line
-    ("filter_map_effect: "
-      ++ show (Effect.filter_map_effect Effect.Sequential (fun n -> parity n) xs))
+    ("filter_map_effect: " ++ show (Effect.filter_map_effect Effect.Sequential parity xs))
   Platform.stdout_line
     ("find_first: " ++ show (Effect.find_first (> 1) xs, Effect.find_first (> 9) xs))
-  Platform.stdout_line
-    ("find_first_filter: " ++ show (Effect.find_first_filter (fun n -> parity n) xs))
+  Platform.stdout_line ("find_first_filter: " ++ show (Effect.find_first_filter parity xs))
   let attempts : List (Eff none {Boom} String) = [
     task { Fail.fail (Boom 1) },
     task { "second" },
@@ -181,8 +179,7 @@ let collections () =
       ++ show
         (task { 3 } |> Effect.filter_map_or_else parity (fun s -> Int.to_float (String.length s))))
   Platform.stdout_line
-    ("filter_or_fail: "
-      ++ checked (task { Effect.filter_or_fail (> 5) (fun n -> Odd n) (task { 3 }) }))
+    ("filter_or_fail: " ++ checked (task { Effect.filter_or_fail (> 5) Odd (task { 3 }) }))
   Platform.stdout_line
     ("filter_map_or_fail: "
       ++ checked (task { Effect.filter_map_or_fail parity (fun _ -> Odd 0) (task { 4 }) }))

@@ -213,9 +213,9 @@ let tests = [
             List.separate (same [Ok 1, Err "e", Ok 2]),
             List.partition_map (if _1 % 2 == 0 then Ok _1 else Err _1) (same [1, 2, 3, 4]),
             List.unfold 3 (fun n -> if n > 0 then Some (n, n - 1) else None),
-            List.lift_option (fun x -> Some x) 5,
+            List.lift_option Some 5,
             List.lift_predicate (> 0) 7,
-            List.lift_result (fun x -> Ok x) 9,
+            List.lift_result Ok 9,
             List.repeat_all 2 (same [1, 2]),
           )
       ),

@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn lambdas_infer_the_arrow_of_each_stage() {
         assert_eq!(
-            suggestion("let f = fun x -> String.trim x"),
+            suggestion("let f = fun x -> String.trim x ++ \"!\""),
             "add `f : String -> String`"
         );
         assert_eq!(
@@ -389,7 +389,7 @@ mod tests {
             "add `f : Float -> Eff {Users} {NotFound} String`"
         );
         assert_eq!(
-            suggestion("let f = fun x -> Users.get x"),
+            suggestion("let f = fun x -> Users.get (x + 1.0)"),
             "add `f : Float ->{Users; NotFound} String`"
         );
         assert_eq!(

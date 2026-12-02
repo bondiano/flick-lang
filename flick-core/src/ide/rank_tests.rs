@@ -93,7 +93,7 @@ let unannotated shape =
 
 deferred : Shape ->{Log; NotFound} Unit
 let deferred shape =
-  let later = fun id -> fetch id
+  let later = fun id -> fetch (id ++ \"!\")
   Log.info (describe shape)
 
 matched : Shape -> Float
@@ -233,7 +233,7 @@ fn completion_ranks_candidates_that_fit_the_place_first() {
     assert!(!unknown.contains(&"fetch".to_owned()), "{unknown:?}");
     // a `fun` decides its own rows: `fetch` needs `Users`, which the
     // signature around it does not give, and stays where it was
-    let inside = fits("-> fetch id", "fetch id");
+    let inside = fits("-> fetch (id", "fetch (id");
     assert!(inside.contains(&"fetch".to_owned()), "{inside:?}");
     // an auto-import of a constructor is the constructor, not the type it
     // shares its name with

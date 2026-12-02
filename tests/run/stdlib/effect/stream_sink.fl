@@ -19,7 +19,7 @@ pairs : Sink.Sink none none Float Float (List Float)
 let pairs = Sink.take 2
 
 summed : Sink.Sink {Async} none Float Float Float
-let summed = Sink.make (fun input -> Stream.run_sum input)
+let summed = Sink.make Stream.run_sum
 
 tens : Channel.Channel none e (NonEmpty.NonEmpty Float) (NonEmpty.NonEmpty Float) Unit e Unit
 let tens = Channel.map (NonEmpty.map (* 10)) (Channel.identity ())

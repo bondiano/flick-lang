@@ -519,11 +519,11 @@ let mapped names = List.map (Pair _ 1) names
 apply_it : (Int -> String) -> Int -> String
 let apply_it f x = f x
 
-show_num : Int -> String
-let show_num n = show n
+show_num : Int -> String -> String
+let show_num n suffix = show n ++ suffix
 
 nested : Int -> String
-let nested = apply_it (show_num _) _
+let nested = apply_it (show_num _ \"\") _
 ";
     let f = fixture_of(&[("src/App/Holes.fl", source)]);
     let ide = f.ide();
@@ -536,7 +536,7 @@ let nested = apply_it (show_num _) _
     for (needle, expected) in [
         ("_ \"]\"", "_ : String"),
         ("_ 1)", "_ : String"),
-        ("_)", "_ : Int"),
+        ("_ \"\")", "_ : Int"),
         (") _\n", "_ : Int"),
     ] {
         let pos = f.at("App.Holes", needle, 0);

@@ -41,7 +41,7 @@ instance MonadTrans (ReaderT r) =
   let lift action = ReaderT (fun _ -> action)
 
 instance Monad m => MonadReader (ReaderT r m) r =
-  let ask = ReaderT (fun environment -> pure environment)
+  let ask = ReaderT (pure _)
   let local update action = ReaderT (fun environment -> run action (update environment))
   let reader project = ReaderT (fun environment -> pure (project environment))
 

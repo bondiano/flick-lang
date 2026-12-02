@@ -140,7 +140,7 @@ let tests = [
   ],
   Test.group "shared fragments" [
     Test.test "hashes that differ only in their high bits" (fun () ->
-      EqHash.with (==) (fun k -> Int.shift_left k 25) (fun w ->
+      EqHash.with (==) (Int.shift_left _ 25) (fun w ->
         let m = HashMap.from_list w (List.map (_1, Int.to_string _1) (List.range 0 100))
         let gone = List.fold_left (HashMap.remove _2 _1) m (List.range 0 60)
         Test.all [

@@ -87,7 +87,7 @@ let main () =
   line ("filter", (Stream.run_collect (Stream.filter even nums)))
   line ("filter_map", (Stream.run_collect (Stream.filter_map half nums)))
   line ("filter_effect", (Stream.run_collect (Stream.filter_effect (> 4) nums)))
-  line ("filter_map_effect", (Stream.run_collect (Stream.filter_map_effect (fun n -> half n) nums)))
+  line ("filter_map_effect", (Stream.run_collect (Stream.filter_map_effect half nums)))
   line ("take", (Stream.run_collect (Stream.take 2 nums)))
   line ("take_right", (Stream.run_collect (Stream.take_right 2 nums)))
   line ("take_until", (Stream.run_collect (Stream.take_until (== 3) nums)))

@@ -122,8 +122,8 @@ let exits () =
   Platform.stdout_line ("map: " ++ show (List.map (fun x -> Exit.value (Exit.map (* 10) x)) all))
   let renamed = Exit.map_error rename bad
   Platform.stdout_line ("map_error: " ++ other_text (Exit.find_error_option renamed))
-  let both = Exit.map_both rename (fun n -> show n) ok
-  let both_bad = Exit.map_both rename (fun n -> show n) bad
+  let both = Exit.map_both rename (show _) ok
+  let both_bad = Exit.map_both rename (show _) bad
   Platform.stdout_line
     ("map_both: " ++ show (Exit.value both) ++ " " ++ other_text (Exit.find_error_option both_bad))
   let nothing : Exit none Unit = Exit.void

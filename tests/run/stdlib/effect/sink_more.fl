@@ -19,5 +19,5 @@ let ended label end =
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  say (ended "make, run_collect" (run (Sink.make (fun input -> Stream.run_collect input))))
+  say (ended "make, run_collect" (run (Sink.make Stream.run_collect)))
   say (ended "make, take" (run (Sink.make (fun input -> Stream.run_count (Stream.take 3 input)))))

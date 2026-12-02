@@ -20,7 +20,7 @@ let each f = show (List.map f values)
 
 /// `f that self` of each pair of values, `self` the slower to change.
 pairs : Show b => (Option Float -> Option Float -> b) -> String
-let pairs f = show (List.flat_map (fun self -> List.map (fun that -> f that self) values) values)
+let pairs f = show (List.flat_map (fun self -> List.map (f _ self) values) values)
 
 described : Option Float -> String
 let described = Option.match_ { onNone = fun () -> "none"; onSome = fun n -> "some " ++ show n }

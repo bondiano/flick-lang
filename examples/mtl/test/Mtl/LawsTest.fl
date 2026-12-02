@@ -91,7 +91,7 @@ let monad_laws = [
     Test.equal (f x) (flat_map f (pure x))
   ),
   Test.property "right identity (Option)" options (fun value ->
-    Test.equal value (flat_map (fun x -> pure x) value)
+    Test.equal value (flat_map (pure _) value)
   ),
   Test.property
     "associativity (Option)"
@@ -106,7 +106,7 @@ let monad_laws = [
     Test.equal (f x) (flat_map f (pure x))
   ),
   Test.property "right identity (List)" lists (fun values ->
-    Test.equal values (flat_map (fun x -> pure x) values)
+    Test.equal values (flat_map (pure _) values)
   ),
   Test.property "associativity (List)" (triple lists to_lists to_lists) (fun (values, f, g) ->
     Test.equal (flat_map g (flat_map f values)) (flat_map (fun x -> flat_map g (f x)) values)
@@ -118,7 +118,7 @@ let monad_laws = [
     Test.equal (f x) (flat_map f (pure x))
   ),
   Test.property "right identity (Result)" results (fun value ->
-    Test.equal value (flat_map (fun x -> pure x) value)
+    Test.equal value (flat_map (pure _) value)
   ),
   Test.property
     "associativity (Result)"
@@ -133,7 +133,7 @@ let monad_laws = [
     Test.equal (f x) (Seq.to_list (flat_map (fun value -> Seq.of_list (f value)) (pure x)))
   ),
   Test.property "right identity (Seq)" lists (fun values ->
-    Test.equal values (Seq.to_list (flat_map (fun x -> pure x) (Seq.of_list values)))
+    Test.equal values (Seq.to_list (flat_map (pure _) (Seq.of_list values)))
   ),
   Test.property "associativity (Seq)" (triple lists to_lists to_lists) (fun (values, f, g) ->
     let sequence = Seq.of_list values

@@ -598,7 +598,7 @@ let users_test =
 
 log_test : Ref (List String) -> Layer none none {Log}
 let log_test lines =
-  Layer.succeed Log { info = fun line -> Ref.update lines (fun xs -> List.append xs [line]) }
+  Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 ```
 
 `users_test` implements the same contract without waiting for the external
@@ -674,7 +674,7 @@ The example then exports these three tests:
 #
 # log_test : Ref (List String) -> Layer none none {Log}
 # let log_test lines =
-#   Layer.succeed Log { info = fun line -> Ref.update lines (fun xs -> List.append xs [line]) }
+#   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 #
 tests : List Test.Test
 let tests = [

@@ -438,7 +438,7 @@ let compose inner outer = G (fun x -> run inner (run outer x))
 leaked : Path ->{Async, FileSystem; OpenError, ReadError} G Unit String
 let leaked path = scope {
   let file = File.open_scoped path
-  compose (G (fun f -> File.read_all f)) (G (fun _ -> file))
+  compose (G File.read_all) (G (fun _ -> file))
 }
 ```
 

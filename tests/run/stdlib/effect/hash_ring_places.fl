@@ -45,7 +45,7 @@ let main () =
   line "empty" (landing empty ++ " " ++ shards 4 empty)
   line "three" (landing three)
   line "one" (landing (ring_of None [("a", None)]))
-  line "shards" (show (List.map (fun count -> shards count three) [0, 1, 2, 3, 6, 16, 64]))
+  line "shards" (show (List.map (shards _ three) [0, 1, 2, 3, 6, 16, 64]))
   line "no shards" (show (shards (-3) three, shards 0 three))
   let without_b = HashRing.remove (node_of "b") three
   line "without b" (landing without_b ++ " " ++ shards 8 without_b)
@@ -71,11 +71,9 @@ let main () =
     ))
   line "three is as it was" (landing three ++ " " ++ shards 6 three)
   let even = ring_of None [("a", None), ("b", None), ("c", None)]
-  line
-    "more shards than shares"
-    (show (List.map (fun count -> shards count even) [4, 5, 7, 8, 11, 14, 20]))
+  line "more shards than shares" (show (List.map (shards _ even) [4, 5, 7, 8, 11, 14, 20]))
   let light = ring_of (Some 16) [("a", None), ("z", Some 0.1)]
-  line "shards once every node is full" (show (List.map (fun count -> shards count light) [33, 66]))
+  line "shards once every node is full" (show (List.map (shards _ light) [33, 66]))
   line
     "base weights"
     (show
