@@ -100,7 +100,9 @@ fn a_part_of_a_section_that_reads_no_placeholder_is_bound_once() {
     assert_eq!(a.kind, "refactor.extract");
     let fixed = applied(&text, &a);
     assert!(
-        fixed.contains("let scaled y xs =\n  let captured = y + 1\n  List.map (_1 * captured + _1) xs"),
+        fixed.contains(
+            "let scaled y xs =\n  let captured = y + 1\n  List.map (_1 * captured + _1) xs"
+        ),
         "{fixed}"
     );
     let checked = main(&fixed).0;
