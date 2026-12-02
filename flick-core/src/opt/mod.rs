@@ -115,6 +115,8 @@ mod compose_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod eval_definitions_tests;
 #[cfg(all(test, feature = "native-js"))]
+mod eval_generate_tests;
+#[cfg(all(test, feature = "native-js"))]
 mod eval_primitives_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod eval_tests;
@@ -132,6 +134,10 @@ mod list_shape_tests;
 mod projection_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod record_shape_tests;
+#[cfg(all(test, feature = "native-js"))]
+mod section_generated_tests;
+#[cfg(all(test, feature = "native-js"))]
+mod section_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod shape_tests;
 #[cfg(all(test, feature = "native-js"))]

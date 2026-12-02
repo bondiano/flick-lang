@@ -68,27 +68,54 @@ impl Server {
     /// analysed again until none is left, as `flick check --fix` makes them.
     /// The edit names the document's version, so a client drops it once the
     /// document has changed.
-    pub(super) fn fix_all(&mut self, path: &Path, text: &str, params: &Value) -> Option<Value> {
-        let asked = params["context"]["only"].as_array().is_some_and(|kinds| {
-            (kinds.iter().filter_map(Value::as_str))
-                .any(|k| ["source", "source.fixAll", "source.fixAll.flick"].contains(&k))
-        });
+    ///
+    /// `source.fixAll.flick.canonical`, asked for by name or with `source`,
+    /// makes the shorter function forms of `FLICK-T097` alone.
+    pub(super) fn fix_all(&mut self, path: &Path, text: &str, params: &Value) -> Vec<Value> {
+        let only: Vec<&str> = (params["context"]["only"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let every =
+            (only.iter()).any(|k| ["source", "source.fixAll", "source.fixAll.flick"].contains(k));
+        let shorter =
+            (only.iter()).any(|k| ["source", "source.fixAll.flick.canonical"].contains(k));
         let snapshot = self.snapshot_for(path);
-        let file = snapshot.file(path)?;
-        if !asked || canonical::safe_fixes(&snapshot.analysis.diagnostics, file, text).is_empty() {
-            return None;
-        }
-        let fixed = self.settled(path, text, |t, analyze| canonical::fixed(t, analyze));
+        let Some(file) = snapshot.file(path) else {
+            return Vec::new();
+        };
+        let diagnostics = &snapshot.analysis.diagnostics;
+        let every = every && !canonical::safe_fixes(diagnostics, file, text).is_empty();
+        let shorter = shorter && !canonical::shortenings(diagnostics, file, text).is_empty();
         let end = u32::try_from(text.len()).unwrap_or(u32::MAX);
         let version = self.versions.get(path).copied();
-        Some(json!({
-            "title": "fix every safe problem",
-            "kind": "source.fixAll.flick",
-            "edit": { "documentChanges": [{
-                "textDocument": { "uri": protocol::uri_of(path), "version": version },
-                "edits": [{ "range": protocol::range(text, 0, end), "newText": fixed }],
-            }] },
-        }))
+        let action = |title: &str, kind: &str, fixed: String| {
+            json!({
+                "title": title,
+                "kind": kind,
+                "edit": { "documentChanges": [{
+                    "textDocument": { "uri": protocol::uri_of(path), "version": version },
+                    "edits": [{ "range": protocol::range(text, 0, end), "newText": fixed }],
+                }] },
+            })
+        };
+        let mut out = Vec::new();
+        if every {
+            let fixed = self.settled(path, text, |t, analyze| canonical::fixed(t, analyze));
+            out.push(action(
+                "fix every safe problem",
+                "source.fixAll.flick",
+                fixed,
+            ));
+        }
+        if shorter {
+            let fixed = self.canonical(path, text);
+            out.push(action(
+                "write the shorter function forms",
+                "source.fixAll.flick.canonical",
+                fixed,
+            ));
+        }
+        out
     }
 
     /// `text`, the document at `path`, settled by `settle` over the analyses

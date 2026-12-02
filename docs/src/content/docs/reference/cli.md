@@ -123,6 +123,22 @@ anything is created. `flick init` keeps unrelated files and any existing
 `AGENTS.md`, merges new lockfile pins into an existing `flick.lock`, and
 refuses any other colliding file with `FLICK-P019` before writing.
 
+Every bundled template starts the project with the strict policy
+`[lint] short-functions = "require"` and the canonical workflow as
+scripts, which the generated `AGENTS.md` explains with the function forms,
+and which agents, hooks and CI run alike:
+
+```toml
+[scripts]
+fix = "flick fmt"
+lint = ["flick fmt --check", "flick check --warnings-as-errors"]
+test = "flick test"
+ci = ["@lint", "@test"]
+```
+
+`flick run lint` then rejects a function written longer than its shorter
+form, and `flick run fix` writes the shorter one.
+
 ## Outputs and the cache
 
 A build writes into `build.out-dir` (or `--out-dir`) and records the files

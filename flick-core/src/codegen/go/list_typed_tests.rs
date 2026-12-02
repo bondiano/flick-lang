@@ -185,14 +185,16 @@ type alias Row = { a : Mid; id : Int }
 project_abc : List Row -> List Int
 let project_abc rows = List.map .a.b.c rows
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
+  let n = List.length (Platform.args ())
   let rows = [
-    { id = 1; a = { tag = "x"; b = { c = 10 } } },
-    { id = 2; a = { tag = "y"; b = { c = 32 } } },
+    { id = 1; a = { tag = "x"; b = { c = n + 10 } } },
+    { id = 2; a = { tag = "y"; b = { c = n + 32 } } },
   ]
   Platform.stdout_line (show (project_abc rows))
 "#;
+    // rows read at run time keep the release evaluator from computing the map
     let (rel_art, rel_diags) = build_go_program(src, true);
     assert!(rel_diags.is_empty(), "{rel_diags:#?}");
     let main_go = find_go(&rel_art, "m_App_Main.go");

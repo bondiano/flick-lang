@@ -183,7 +183,7 @@ impl Ide<'_> {
 impl Ide<'_> {
     /// Moving an effectful/stateful call, mutable read, or control-flow form
     /// can change the point or result of evaluation.
-    fn unsafe_to_move(&self, file: FileId, node: &Node) -> bool {
+    pub(super) fn unsafe_to_move(&self, file: FileId, node: &Node) -> bool {
         let Some(m) = self.module(file) else {
             return true;
         };

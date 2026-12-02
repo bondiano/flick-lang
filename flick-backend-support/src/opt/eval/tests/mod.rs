@@ -2,6 +2,7 @@
 
 mod budgets;
 mod definitions;
+mod generate;
 mod limits;
 mod primitives;
 mod primitives_decline;

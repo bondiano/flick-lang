@@ -3,6 +3,7 @@
 //! extracting or inlining a variable, and keeping one in a `Ref`.
 
 mod accessor;
+mod alternatives;
 mod catch_try;
 mod defer;
 mod extract;
@@ -54,6 +55,11 @@ impl Ide<'_> {
         out.extend(self.to_accessor(file, start));
         out.extend(self.to_function(file, start));
         out.extend(self.expand_section(file, start));
+        out.extend(self.number_placeholder(file, start));
+        out.extend(self.to_composition(file, start));
+        out.extend(self.reverse_composition(file, start));
+        out.extend(self.wrap_hole(file, start));
+        out.extend(self.bind_capture(file, start, end));
         out.extend(self.expand_optional_path(file, start));
         out.extend(self.to_optional_step(file, start));
         out.extend(self.to_plain_step(file, start));
@@ -94,6 +100,8 @@ fn to_u32(n: usize) -> u32 {
 
 #[cfg(test)]
 mod accessor_tests;
+#[cfg(test)]
+mod alternatives_tests;
 #[cfg(test)]
 mod extract_tests;
 #[cfg(test)]

@@ -87,3 +87,53 @@ fn the_shortening_quick_fix_is_the_cli_fix_and_the_section_expands_back() {
         "{expanded}"
     );
 }
+
+const AREAS: &str = "module App.Main exposing (..)
+
+type alias Box = { width : Int; height : Int }
+
+areas : List Box -> List Int
+let areas boxes = List.map (_1.width * _1.height) boxes
+";
+
+#[test]
+fn a_placeholder_hovers_finds_its_uses_and_refuses_a_rename() {
+    let dir = project(
+        "lsp_section_placeholders",
+        &[("flick.toml", LIB), ("src/App/Main.fl", AREAS)],
+    );
+    let file = dir.join("src/App/Main.fl");
+    let document = json!({ "uri": uri(&file) });
+    let mut lsp = Lsp::start(&dir);
+    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": uri(&file), "languageId": "flick", "version": 1, "text": AREAS } }));
+    assert!(lsp.diagnostics(&uri(&file)).is_empty());
+    let at = position(AREAS, AREAS.find("_1.height").expect("a placeholder"));
+    let hover = lsp.request(
+        "textDocument/hover",
+        &json!({ "textDocument": document, "position": at }),
+    );
+    let markdown = hover["result"]["contents"]["value"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        markdown.contains("the parameter of")
+            && markdown.contains("// fun x -> x.width * x.height"),
+        "{hover}"
+    );
+    let references = lsp.request(
+        "textDocument/references",
+        &json!({ "textDocument": document, "position": at, "context": { "includeDeclaration": true } }),
+    );
+    let found = references["result"].as_array().expect("references");
+    assert_eq!(found.len(), 2, "{references}");
+    let refused = lsp.request(
+        "textDocument/prepareRename",
+        &json!({ "textDocument": document, "position": at }),
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("write its section as a function")),
+        "{refused}"
+    );
+}

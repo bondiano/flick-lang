@@ -191,4 +191,8 @@ fn a_section_that_names_no_function_offers_its_repairs() {
         ])
     );
     assert_eq!(repaired("(_)"), pairs(&[("write `identity`", "identity")]));
+    assert_eq!(
+        repaired("(_4 - _2 * _4)"),
+        pairs(&[("number them from `_1` without gaps", "(_2 - _1 * _2)")])
+    );
 }
