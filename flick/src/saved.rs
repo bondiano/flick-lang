@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fs, io, process};
 
 const STAGING: &str = ".flick-write-";
@@ -18,7 +18,10 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, |file| file.write_all(bytes))
 }
 
-fn replace(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn replace(
+    path: &Path,
+    write_contents: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     let (pending, mut file) = loop {
@@ -26,13 +29,13 @@ fn replace(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::R
         let pending = dir.join(format!("{STAGING}{}-{n}.tmp", process::id()));
         match File::create_new(&pending) {
             Ok(file) => break (pending, file),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(err),
         }
     };
     let result = file
         .lock()
-        .and_then(|()| fill(&mut file))
+        .and_then(|()| write_contents(&mut file))
         .and_then(|()| fs::rename(&pending, path));
     if result.is_err() {
         let _ = fs::remove_file(pending);
@@ -43,7 +46,7 @@ fn replace(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::R
 /// Collect abandoned staging files only when their writer no longer holds
 /// the lock. The age threshold also covers the interval between create and lock.
 fn collect_staging(path: &Path) {
-    let old = |mtime: std::time::SystemTime| {
+    let old = |mtime: SystemTime| {
         mtime
             .elapsed()
             .is_ok_and(|age| age >= Duration::from_hours(1))
