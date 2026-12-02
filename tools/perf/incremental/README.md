@@ -2,6 +2,8 @@
 
 Measure an unchanged release compiler and a candidate on the same host. Each CLI sample launches fresh processes against an initially empty project cache and package cache. The harness executes each successful program, checks its expected stdout, and compares the bytes and relative paths of every output file against a clean build at the same path. A rejected edit must produce the expected diagnostic code and the clean compiler's full diagnostics. The editor uses a long-lived LSP session and a new process for each comparison. [RFC workload and metric definitions](https://github.com/bondiano/flick-lang/issues/1407#issuecomment-7305626880)
 
+The [wave-0 results](results/README.md) include all three matched rounds, compiler work counts and the separate `just perf` measurements. To print every timing comparison from the published samples, run `node tools/perf/incremental/report.mjs tools/perf/incremental/results/wave-0.jsonl.gz`.
+
 ## Reproduce the comparison
 
 The published run compares the RFC baseline `8cf00f968` with `eba2564d0`. Use the Rust and Node versions in the checkouts, pnpm from `package.json`, Git, Go and the platform's `/usr/bin/time` on macOS or GNU/Linux. On Linux install GNU time. Run the following in a shell from the repository root. The released JavaScript optimizer executes inside the backend component. The control builds that component with cross-module optimizer summaries disabled. Within each revision, the CLI, runtime, standard library and program source stay fixed.
