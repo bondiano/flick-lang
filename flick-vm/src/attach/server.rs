@@ -14,9 +14,11 @@ use flick_core::repl::framing::write_json_frame;
 use serde_json::{Value, json};
 
 use super::AttachError;
-use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path, allocate_auto_unix_path};
 #[cfg(unix)]
-use super::auth::{bind_owner_only_unix, current_euid};
+use super::auth::bind_owner_only_unix;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use super::auth::current_euid;
+use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path, allocate_auto_unix_path};
 use super::config::{AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink};
 use super::server_conn::spawn_tcp_accept_loop;
 #[cfg(unix)]
@@ -133,7 +135,6 @@ impl AttachServer {
                 };
                 let listener = bind_owner_only_unix(&path)?;
                 listener.set_nonblocking(true)?;
-                let expected_uid = config.allowed_uid.unwrap_or_else(current_euid);
                 let cleanup = CleanupGuard::new(vec![path.clone()]);
                 config
                     .diagnostics
@@ -141,7 +142,8 @@ impl AttachServer {
                 let endpoint = BoundAttachEndpoint::Unix { path };
                 let handle = spawn_unix_accept_loop(
                     listener,
-                    expected_uid,
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
+                    config.allowed_uid.unwrap_or_else(current_euid),
                     work_tx,
                     Arc::clone(&eval_interrupt),
                     Arc::clone(&shutdown),
