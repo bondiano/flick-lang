@@ -109,8 +109,25 @@ impl Specializer<'_> {
             self.touch_layout(t);
         }
 
-        let mut ctx = LowerCtx::new(self, LowerMode::Specialized, type_subst, dict_env);
-        let lowered_body = ctx.lower_expr(body)?;
+        // Without byte layouts, lowering a closed generic leaf discovers no
+        // new work. All requests still pass the normal admission and size checks.
+        let template = self
+            .templates
+            .filter(|_| !self.config.compute_layouts && dict_specs.is_empty() && dicts.is_empty())
+            .and_then(|store| Some((store, store.key(&def, type_params, &type_args, ty, body)?)));
+        let cached = template
+            .as_ref()
+            .and_then(|(store, key)| store.get(&def, key, body));
+        let lowered_body = if let Some(lowered) = cached {
+            lowered
+        } else {
+            let mut ctx = LowerCtx::new(self, LowerMode::Specialized, type_subst, dict_env);
+            let lowered = ctx.lower_expr(body)?;
+            if let Some((store, key)) = template {
+                store.save(&def, key, &lowered);
+            }
+            lowered
+        };
         let rep = lowered_body.rep.clone();
         self.check_output_budget(&def, &lowered_body)?;
 

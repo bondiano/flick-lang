@@ -27,6 +27,8 @@ use crate::saved;
 use crate::toolchain;
 
 mod cleanup;
+#[cfg(feature = "wasm-backends")]
+pub(crate) mod go_templates;
 mod signed;
 mod verified;
 pub use cleanup::{remove_recorded, validate_record};

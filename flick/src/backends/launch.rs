@@ -39,7 +39,11 @@ struct Launch {
     environment: Vec<OptionValue>,
 }
 
-pub(super) fn artifact(pin: &BackendPin, result: &BuildResult) -> Result<Artifact, String> {
+pub(super) fn artifact(
+    pin: &BackendPin,
+    result: &BuildResult,
+    private: &BTreeSet<&str>,
+) -> Result<Artifact, String> {
     let launches = result
         .launches
         .iter()
@@ -65,7 +69,12 @@ pub(super) fn artifact(pin: &BackendPin, result: &BuildResult) -> Result<Artifac
     let manifest = Manifest {
         backend: pin.clone(),
         runtime_dependencies: result.runtime_dependencies.clone(),
-        importers: result.artifacts.iter().map(|a| a.path.clone()).collect(),
+        importers: result
+            .artifacts
+            .iter()
+            .filter(|a| !private.contains(a.id.as_str()))
+            .map(|a| a.path.clone())
+            .collect(),
         launches,
     };
     let mut contents = vec![];
