@@ -70,6 +70,43 @@ fn record_literals_emit_canonical_key_order_while_preserving_source_evaluation_o
 }
 
 #[test]
+fn a_let_of_a_value_built_by_statements_binds_it_without_a_temporary() {
+    let code = compile(
+        "module App exposing (left, label, again)\n\n\
+         left : List Int -> List Int\n\
+         let left xs =\n\
+         \x20 let ys = [for x <- xs; if x > 0 yield x]\n\
+         \x20 ys\n\n\
+         label : Int -> String\n\
+         let label n =\n\
+         \x20 let s = match n with\n\
+         \x20   | 0 -> \"zero\"\n\
+         \x20   | _ -> \"many\"\n\
+         \x20 s ++ \"!\"\n\n\
+         again : Option Int -> Int\n\
+         let again v =\n\
+         \x20 let v = match v with\n\
+         \x20   | Some v -> v + 1\n\
+         \x20   | None -> 0\n\
+         \x20 v * 2\n",
+    );
+    assert!(
+        code.contains("const ys = [];") && code.contains("ys.push(x);"),
+        "{code}"
+    );
+    assert!(
+        code.contains("let s;") && code.contains("s = \"zero\";"),
+        "{code}"
+    );
+    // the arm's `v` and the bound `v` stay apart
+    assert!(
+        code.contains("let v$2;") && code.contains("v$2 = v$1 + 1"),
+        "{code}"
+    );
+    assert!(!code.contains("$t"), "{code}");
+}
+
+#[test]
 fn discarded_conditionals_emit_statements_and_used_conditionals_keep_their_value() {
     let code = compile(
         "module App exposing (discarded, returned)\n\n\
@@ -91,7 +128,10 @@ fn discarded_conditionals_emit_statements_and_used_conditionals_keep_their_value
         assert!(discarded.contains(assignment), "{code}");
     }
     assert!(!discarded.contains("$t"), "{code}");
-    assert!(returned.contains("const chosen = $t"), "{code}");
+    assert!(
+        returned.contains("let chosen;") && returned.contains("chosen = n;"),
+        "{code}"
+    );
     assert!(returned.contains("return chosen;"), "{code}");
 }
 
