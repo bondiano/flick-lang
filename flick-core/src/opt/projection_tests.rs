@@ -16,14 +16,14 @@ const RECORDS: &str = "type alias Address = { city : String; zip : Int }\n\n\
     type alias User = { name : String; address : Address }\n\n";
 
 /// The release JS of a module `App` exposing `names`, with [`RECORDS`].
-fn app(names: &str, definitions: &str) -> String {
+pub(super) fn app(names: &str, definitions: &str) -> String {
     release(&format!(
         "module App exposing ({names})\n\n{RECORDS}{definitions}"
     ))
 }
 
 /// The JS of the definition `name` of `js`, up to the next export.
-fn definition<'a>(js: &'a str, name: &str) -> &'a str {
+pub(super) fn definition<'a>(js: &'a str, name: &str) -> &'a str {
     let start = js
         .find(&format!("export const {name} "))
         .unwrap_or_else(|| panic!("`{name}` in\n{js}"));
