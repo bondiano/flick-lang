@@ -92,3 +92,6 @@ pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option
         references: encoder.references,
     })
 }
+
+#[cfg(test)]
+mod vectors;
