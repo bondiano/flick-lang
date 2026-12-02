@@ -4,6 +4,7 @@
 //! interfaces and sources of dependencies), and the manifest of what each
 //! build wrote, which `flick clean` follows.
 
+use crate::package_cache;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -57,6 +58,25 @@ pub fn key(
     target_override: Option<&str>,
     backend_options: &ResolvedOptions,
 ) -> Signed {
+    key_from(
+        project,
+        roots,
+        settings,
+        target_override,
+        backend_options,
+        |path| fs::read(path),
+    )
+}
+
+/// Compute the build key from the same file view as the compiler.
+pub fn key_from(
+    project: &Project,
+    roots: &[PathBuf],
+    settings: &str,
+    target_override: Option<&str>,
+    backend_options: &ResolvedOptions,
+    read: impl Fn(&Path) -> io::Result<Vec<u8>>,
+) -> Signed {
     let mut key = Key::default();
     key.add("settings", settings);
     let mut selected: Vec<PathBuf> = roots.iter().map(|p| project::normalize(p)).collect();
@@ -66,7 +86,7 @@ pub fn key(
         key.add("selected-root", path.to_string_lossy().as_bytes());
     }
     key.add("config", format!("{:?}", project.config));
-    if let Some(scope) = crate::package_cache::trust_scope() {
+    if let Some(scope) = package_cache::trust_scope() {
         key.add("checked package trust", scope.as_bytes());
     }
     key.add("compiler", toolchain::COMPILER);
@@ -87,7 +107,7 @@ pub fn key(
     let inputs = input_files_for(project, &selected, target_override, Some(backend_options));
     let lock = project::normalize(&project.root.join(LOCK_FILE));
     for path in inputs.files {
-        match fs::read(&path) {
+        match read(&path) {
             Ok(bytes) => {
                 if path == lock
                     && !inputs.raw_lock
@@ -384,8 +404,17 @@ pub fn recorded(
 
 /// Removes obsolete build-owned files and records a successful publication.
 pub fn record(root: &Path, out_dir: &Path, files: Vec<String>) -> io::Result<()> {
+    record_if(root, out_dir, files, &|| Ok(()))
+}
+
+pub fn record_if(
+    root: &Path,
+    out_dir: &Path,
+    files: Vec<String>,
+    current: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     let (stale, path, manifest) = recorded(root, out_dir, files)?;
-    publish::commit(out_dir, &[], &stale, Some((path, manifest)))
+    publish::commit_if(out_dir, &[], &stale, Some((path, manifest)), current)
 }
 
 /// Removes the directories of `path` up to `top` that are left empty.
