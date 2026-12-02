@@ -1,21 +1,17 @@
 //! The canonical forms an ordinary `flick fmt` writes before it lays a file
-//! out: the safe `FLICK-T097` fixes a check of the project reports, made and
-//! checked again until none is left, all in memory.
+//! out, for every file of a project: the check of each pass reads the texts
+//! the passes before it wrote, all in memory.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use flick_core::diagnostics::{Diagnostic, Edit, Severity, codes};
+use flick_core::diagnostics::{Diagnostic, Severity, apply_fixes, codes};
+use flick_core::fmt::canonical::{PASSES, shortenings};
 use flick_core::project;
-use flick_core::source::FileId;
 
 use crate::args::CheckArguments;
-use crate::commands::check::{CheckCommand, fixed};
+use crate::commands::check::CheckCommand;
 use crate::sources::FsHost;
-
-/// How many times the forms are checked and shortened at most: each pass
-/// makes functions strictly shorter, so a fixed point comes long before.
-const PASSES: usize = 10;
 
 /// `edits`, texts that stand for files on disk by normalized path, with the
 /// Flick files `paths` selects (the project's roots without paths) shortened
@@ -30,7 +26,8 @@ pub(super) fn canonical(
     let arguments = CheckArguments {
         paths: Vec::new(),
         watch: false,
-        // what one pass checked, the next one reads again
+        // what one pass checked, the next one reads again: only a changed
+        // module and what depends on it is checked anew
         fix: true,
         only: Vec::new(),
     };
@@ -38,21 +35,17 @@ pub(super) fn canonical(
     for _ in 0..PASSES {
         let host = FsHost::new().with_edits(edits.clone());
         let (outcome, roots) = check.check(&host, paths);
-        let mut by_file: BTreeMap<FileId, Vec<&[Edit]>> = BTreeMap::new();
-        let fixes = (outcome.diagnostics.iter())
+        let files: BTreeSet<_> = (outcome.diagnostics.iter())
             .filter(|d| d.code == codes::T097)
-            .flat_map(|d| &d.fixes);
-        for fix in fixes.filter(|f| f.safe) {
-            if let Some(first) = fix.edits.first() {
-                by_file.entry(first.span.file).or_default().push(&fix.edits);
-            }
-        }
+            .filter_map(|d| d.span.map(|span| span.file))
+            .collect();
         let mut changed = false;
-        for (file, fixes) in by_file {
+        for file in files {
             let source = outcome.sources.get(file);
             let path = project::normalize(&host.cwd.join(&source.path));
-            if roots.contains(&path) {
-                edits.insert(path, fixed(&source.text, fixes));
+            let shorter = shortenings(&outcome.diagnostics, file);
+            if roots.contains(&path) && !shorter.is_empty() {
+                edits.insert(path, apply_fixes(&source.text, shorter));
                 changed = true;
             }
         }

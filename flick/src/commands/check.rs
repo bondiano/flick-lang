@@ -1,10 +1,9 @@
 use std::cell::RefCell;
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flick_core::diagnostics::{Diagnostic, Edit, Severity, codes};
+use flick_core::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
 use flick_core::project::{self, ModuleCache, Project};
 use flick_core::source::{FileId, SourceMap};
 
@@ -99,7 +98,7 @@ impl CheckCommand {
         // a fix left out for an overlap, or one a fix uncovers, waits for the next pass
         let mut errors = Vec::new();
         for _ in 0..FIX_PASSES {
-            let (changed, failed) = apply_fixes(&outcome, &roots, &host.cwd, &self.options.only);
+            let (changed, failed) = write_fixes(&outcome, &roots, &host.cwd, &self.options.only);
             errors.extend(failed);
             if !changed {
                 break;
@@ -168,7 +167,7 @@ impl CheckCommand {
 /// Writes the safe fixes of `outcome` into those of its files that are
 /// `roots`, never into a dependency; whether a file changed, and the files
 /// that could not be written.
-fn apply_fixes(
+fn write_fixes(
     outcome: &Outcome,
     roots: &[PathBuf],
     cwd: &Path,
@@ -191,7 +190,7 @@ fn apply_fixes(
         if !roots.contains(&path) {
             continue;
         }
-        match fs::write(&path, fixed(&source.text, edits)) {
+        match fs::write(&path, apply_fixes(&source.text, edits)) {
             Ok(()) => changed = true,
             Err(err) => errors.push(Diagnostic::new(
                 codes::P004,
@@ -207,32 +206,6 @@ fn apply_fixes(
 pub(super) fn chosen(d: &Diagnostic, only: &[String]) -> bool {
     let code = d.code.to_string();
     only.is_empty() || (only.iter()).any(|c| code == *c || code.strip_prefix("FLICK-") == Some(c))
-}
-
-/// `text` with `fixes`, each made whole or not at all.
-pub(super) fn fixed(text: &str, fixes: Vec<&[Edit]>) -> String {
-    let mut out = text.to_owned();
-    for edit in taken(fixes) {
-        out.replace_range(edit.span.range(), &edit.replacement);
-    }
-    out
-}
-
-/// The edits of `fixes`, last first, each fix whole or not at all: one with
-/// an edit that overlaps an edit of a fix already taken is left out.
-fn taken(fixes: Vec<&[Edit]>) -> Vec<&Edit> {
-    let overlaps = |a: &Edit, b: &Edit| {
-        a.span.start < b.span.end && b.span.start < a.span.end
-            || a.span.start == b.span.start && a.span.end == b.span.end
-    };
-    let mut taken: Vec<&Edit> = Vec::new();
-    for fix in fixes {
-        if !fix.iter().any(|e| taken.iter().any(|t| overlaps(e, t))) {
-            taken.extend(fix);
-        }
-    }
-    taken.sort_by_key(|e| Reverse((e.span.start, e.span.end)));
-    taken
 }
 
 /// The project and the root files a command works on: `paths`, or without
@@ -269,35 +242,4 @@ pub fn select(
         .map(|f| project::normalize(&host.cwd.join(f)))
         .collect();
     Ok((project, roots))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use flick_core::source::Span;
-    use std::slice;
-
-    #[test]
-    fn fixed_takes_each_fix_whole_or_not_at_all() {
-        let file = SourceMap::default().add("a.fl", "");
-        let edit = |start, end, replacement: &str| Edit {
-            span: Span::new(file, start, end),
-            replacement: replacement.to_owned(),
-        };
-        let (a, b, c) = (edit(5, 9, ""), edit(19, 23, ""), edit(17, 20, "x"));
-        let text = "let a : T = 1\nlet b : T = 2";
-        assert_eq!(
-            fixed(
-                text,
-                vec![
-                    slice::from_ref(&a),
-                    slice::from_ref(&c),
-                    slice::from_ref(&b)
-                ]
-            ),
-            "let a = 1\nletx: T = 2"
-        );
-        // the fix of `c` and `a` overlaps the one of `b`, so none of it is made
-        assert_eq!(fixed(text, vec![&[b], &[c, a]]), "let a : T = 1\nlet b = 2");
-    }
 }
