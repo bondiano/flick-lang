@@ -19,14 +19,14 @@ service Db =
   save : String ->{} Unit
 
 shout : String ->{Log} Unit
-let shout s = Log.info s
+let shout = Log.info _
 
 store : String ->{Db} Unit
-let store s = Db.save s
+let store = Db.save _
 
 lines : Unit ->{Log} Unit
 let lines () =
-  let each_line f = List.each_effect f ["a", "b"]
+  let each_line = List.each_effect _ ["a", "b"]
   each_line shout
 
 paren : Unit ->{Log} Unit
@@ -36,13 +36,13 @@ let paren () =
 
 piped : Unit ->{Log} Unit
 let piped () =
-  let each_line f = List.each_effect f ["a", "b"]
+  let each_line = List.each_effect _ ["a", "b"]
   shout |> each_line
 
 // one row for both uses, so it holds both services
 both : Unit ->{Log, Db} Unit
 let both () =
-  let each_line f = List.each_effect f ["a", "b"]
+  let each_line = List.each_effect _ ["a", "b"]
   each_line shout
   each_line store
 
@@ -66,7 +66,7 @@ let string_store = Layer.succeed Store { save = fun _ -> () }
 parameterized : Unit ->{} Unit
 let parameterized () =
   let save = (Store.save _)
-  let save_direct value = Store.save value
+  let save_direct = Store.save _
   let save_scoped = (fun value -> scope { Store.save value })
   let save_nested = (fun value -> scope { scope { Store.save value } })
   let calls = Ref.make 0

@@ -4,7 +4,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// The directory for temporary files: `TEMP` on windows, else `TMPDIR` or `/tmp`.
 temp : Unit ->{Host.Environment} String

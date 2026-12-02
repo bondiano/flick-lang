@@ -1,6 +1,6 @@
 ---
 title: "Types and classes"
-source_hash: 581668079c078370
+source_hash: e21be076f341e3d0
 ---
 
 ## Computations and kinds
@@ -65,8 +65,7 @@ class Show a =
   show : a -> String
 
 render : Show a => a -> String
-let render value =
-  show value
+let render = show _
 ```
 
 ```ts

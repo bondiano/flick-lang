@@ -28,7 +28,7 @@ let untraced = {
 }
 
 say : String ->{Host.Console} Unit
-let say s = Platform.stdout_line s
+let say = Platform.stdout_line
 
 failure_of : Exit {Boom} a -> Failure {Boom}
 let failure_of x = Option.with_default Cause.empty (Exit.failure x)

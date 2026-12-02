@@ -11,7 +11,7 @@ open_res : String ->{Scope s} Res s
 foreign effect open_res from "./resources.mjs" "open"
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 nap : Float ->{Async} Unit
 let nap millis =

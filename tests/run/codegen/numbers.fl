@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 line : Bool -> String
-let line b = show b
+let line = show _
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

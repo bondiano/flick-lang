@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T048"
-source_hash: "04019b3b7a1940bf"
+source_hash: "c992f136972483e7"
 ---
 
 Длина `List.filter` по сравнению с нулём строит список для подсчёта.
@@ -9,5 +9,5 @@ source_hash: "04019b3b7a1940bf"
 
 ```flick
 has_adult : List Float -> Bool
-let has_adult ages = List.any (>= 18) ages
+let has_adult = List.any (>= 18) _
 ```

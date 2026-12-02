@@ -11,7 +11,7 @@ let size o =
   | None -> "-"
 
 or_zero : Option ByteSize.ByteSize -> ByteSize.ByteSize
-let or_zero o = Option.with_default ByteSize.zero o
+let or_zero = Option.with_default ByteSize.zero _
 
 in_unit : ByteSize.ByteUnit -> ByteSize.FormatOptions
 let in_unit unit = {

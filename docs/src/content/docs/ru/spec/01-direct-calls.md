@@ -13,7 +13,7 @@ title: "Прямые эффектные вызовы"
 # service Log =
 #   info : String ->{} Unit
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =
@@ -64,8 +64,7 @@ load_name :
 # type alias UserView = { id : UserId; title : String }
 #
 render : Show a => a -> String
-let render value =
-  show value
+let render = show _
 
 to_view : User -> UserView
 let to_view user =

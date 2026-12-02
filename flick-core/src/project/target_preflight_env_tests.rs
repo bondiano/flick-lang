@@ -380,7 +380,7 @@ service Db =
 module App.Main exposing (main)
 import Store exposing (Db)
 run_query : String ->{Db} String
-let run_query sql = Db.query sql
+let run_query = Db.query _
 main : Unit ->{} Unit
 let main () =
   provide Db ({ query = fun _ -> \"ok\" }) {
@@ -412,7 +412,7 @@ environment = \"js/browser\"
 module App.Main exposing (mixed)
 import Store exposing (Db)
 run_query : String ->{Db} String
-let run_query sql = Db.query sql
+let run_query = Db.query _
 mixed : Unit ->{Db} Unit
 let mixed () =
   provide Db ({ query = fun _ -> \"ok\" }) {

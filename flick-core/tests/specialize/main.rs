@@ -33,7 +33,7 @@ let rec fold f acc xs =
   | [x, ...rest] -> fold f (f acc x) rest
 
 sum_ints : List Int -> Int
-let sum_ints xs = fold (+) 0 xs
+let sum_ints = fold (+) 0 _
 
 run : Unit -> (Int, Option Float, Option Float)
 let run () =

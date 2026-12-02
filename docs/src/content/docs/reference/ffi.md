@@ -190,10 +190,10 @@ sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
 foreign sort_with from "./sort.mjs" "sortWith"
 
 ascending : List Int ->{} List Int
-let ascending xs = sort_with compare_ints xs
+let ascending = sort_with compare_ints _
 
 descending : List Int ->{} List Int
-let descending xs = sort_with (fun a b -> b - a) xs
+let descending = sort_with (fun a b -> b - a) _
 ```
 
 On JS and Go a `FuncRef` is the function itself, adapted to the host's arity

@@ -615,7 +615,7 @@ effect Yield =
   control emit : Int ->{} Unit
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 main : Unit ->{Host.Console} Unit
 let main () =

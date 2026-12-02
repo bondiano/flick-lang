@@ -11,7 +11,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 queues : Unit ->{Host.Console, Async; Broken} Unit
 let queues () =

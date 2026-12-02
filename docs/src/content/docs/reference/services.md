@@ -72,10 +72,10 @@ type alias Orders = {...Reads, Billing; OrderNotFound}
 type alias Quiet = {...Orders, -Log; -InvalidEmail}
 
 load : UserId ->{...Orders} User
-let load id = Users.get id
+let load = Users.get _
 
 wider : UserId ->{...Orders, Async | r; Boom} User
-let wider id = load id
+let wider = load
 ```
 
 A set expands where it is named: `->{...Reads}` is the same row as
@@ -127,7 +127,7 @@ quiet : Layer none none {Log} -> Eff r none a ->{-Log | r} a
 let quiet layer work = provide layer { await work }
 
 timed : Layer none none {Log} -> Eff {Clock, Log} none a ->{Clock} a
-let timed layer work = quiet layer work
+let timed = quiet
 ```
 
 Without `provide`, the body of `quiet` would need `Log` whenever `r` holds it,

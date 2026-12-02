@@ -5,7 +5,7 @@ module App.Main exposing (main)
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 lists : Channel.Channel r e i (NonEmpty.NonEmpty a) d none Unit ->{r; e} List (List a)
 let lists channel = Channel.run_collect (Channel.map NonEmpty.to_list channel)

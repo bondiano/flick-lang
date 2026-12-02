@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T047"
-source_hash: "eb09676c96305103"
+source_hash: "9d7304ba272688fe"
 ---
 
 `List.head (List.filter p xs)` проверяет каждый элемент и строит список только для того,
@@ -9,5 +9,5 @@ source_hash: "eb09676c96305103"
 
 ```flick
 first_adult : List Float -> Option Float
-let first_adult ages = List.find (>= 18) ages
+let first_adult = List.find (>= 18) _
 ```

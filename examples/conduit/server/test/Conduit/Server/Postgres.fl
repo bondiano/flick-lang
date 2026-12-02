@@ -11,7 +11,7 @@ type error NotReady = NotReady String
 
 /// A command of the Docker CLI.
 docker : List String -> ChildProcess.Command
-let docker args = ChildProcess.make "docker" args
+let docker = ChildProcess.make "docker" _
 
 /// Waits until the server in the container answers over TCP: while it
 /// initializes it listens on its socket only.

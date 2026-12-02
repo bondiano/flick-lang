@@ -84,8 +84,7 @@ row variables of the called function, its calls decide them:
 # let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all numbers =
-  each (fun n -> Log.info "number") numbers
+let log_all = each (fun n -> Log.info "number") _
 ```
 
 Where no type is expected, a lambda's last arrow is runtime exactly when its
@@ -125,10 +124,10 @@ the same short forms. Elsewhere `none` stays, as in `Eff none none a`.
 #   info : String ->{} Unit
 #
 fail : String ->{; AppError} a
-# let fail message = App.fail message
+# let fail = App.fail
 
 log_line : String ->{Log} Unit
-# let log_line line = Log.info line
+# let log_line = Log.info _
 ```
 
 An empty row does not make a call pure. `a ->{} b` is still a runtime arrow:
@@ -292,7 +291,7 @@ handlers need is added:
 #   get : UserId ->{; NotFound} User
 # type error DbUnavailable = DbUnavailable
 # find_user : UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user id = Users.get id
+# let find_user = Users.get _
 #
 find_optional : UserId ->{Users; DbUnavailable} Option User
 let find_optional id =
@@ -386,8 +385,7 @@ let load_result id =
 # type error NotFound = NotFound String
 #
 checked : Result NotFound User ->{; NotFound} User
-let checked result =
-  from_result result
+let checked = from_result
 ```
 
 A `match` takes a value of `Errors e` apart by the errors of its row: an arm
@@ -442,7 +440,7 @@ let to_http e =
   | DbUnavailable -> Http503
 
 mapped : Exit {NotFound, DbUnavailable} String -> Exit {Http404, Http503} String
-let mapped exit = Exit.map_error to_http exit
+let mapped = Exit.map_error to_http _
 ```
 
 `Fail.fail` fails with an error directly. The second row of an arrow is the

@@ -2,7 +2,7 @@
 module App.Main exposing (main)
 
 divide : Int -> Int ->{} Int
-let divide a b = Int.unsafe_div a b
+let divide = Int.unsafe_div
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

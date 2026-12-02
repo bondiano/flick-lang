@@ -1,6 +1,6 @@
 ---
 title: "Errors, services, resources and concurrency"
-source_hash: 53722f4d251b0eac
+source_hash: 521da7b5dcdffe82
 ---
 
 ## Expected errors
@@ -199,7 +199,7 @@ type error DbUnavailable = DbUnavailable String
 
 find_user :
   UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user id = Users.get id
+# let find_user = Users.get _
 
 find_optional :
   UserId ->{Users; DbUnavailable} Option User

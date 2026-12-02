@@ -105,7 +105,7 @@ let is_round shape =
 # service Log =
 #   info : String ->{} Unit
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =

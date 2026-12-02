@@ -11,7 +11,7 @@ type error A = A Float
   deriving Eq, Show
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// The atoms: 0–2 a typed failure, 3–5 a defect, 6–7 an interruption by a
 /// fiber, 8 one by no fiber.
@@ -69,7 +69,7 @@ let reason k =
 
 /// `a₁ ⊕ … ⊕ aₙ`: a normal form.
 nf : List Float -> Failure {A}
-let nf xs = List.fold_left (fun c k -> plus c (atom k)) empty xs
+let nf = List.fold_left (fun c k -> plus c (atom k)) empty _
 
 /// `[a₁] ⧺ … ⧺ [aₙ]`: repeats kept.
 free : List Float -> Failure {A}
@@ -149,7 +149,7 @@ law : String -> Arbitrary.CheckResult e a ->{Host.Console} Unit
 let law name result = say (name ++ ": " ++ describe result)
 
 one : (List Float ->{} Bool) ->{} Arbitrary.CheckResult none (List Float)
-let one p = Arbitrary.check checking p atoms
+let one = Arbitrary.check checking _ atoms
 
 three :
   (List Float -> List Float -> List Float -> Bool) ->{}

@@ -37,3 +37,4 @@ let sum_with xs =
   //~ FLICK-R013 @36:7-36:13 `unused` is never used
   List.map (fun x -> abs x) xs
 //~ FLICK-T097 @38:12-38:28 `(fun x -> abs x)` is shorter with `abs`
+//~ FLICK-T097 @19:1-19:34 `let gross price = Float.abs price` is shorter with `= Float.abs`

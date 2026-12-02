@@ -13,7 +13,7 @@ let acquire value () =
   Arena.alloc arena value
 
 under : (Unit ->{Read | r; e} a) ->{r; e} a
-let under body = Layer.run layer body
+let under = Layer.run layer _
 
 callbacks : { acquire : Unit ->{Read, Scope s} Arena.Value s String; extra : String }
 let callbacks = { acquire = acquire "record"; extra = "keep" }

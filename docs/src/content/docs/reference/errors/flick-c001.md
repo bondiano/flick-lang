@@ -9,6 +9,5 @@ the signature.
 
 ```flick
 render : Show a => a -> String
-let render value =
-  show value
+let render = show _
 ```

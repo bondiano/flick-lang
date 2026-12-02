@@ -8,7 +8,7 @@ foreign hang from "./timers.mjs" "hang"
   cancel signal
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 waiting : Unit ->{Host.Console, Async} String
 let waiting () = scope {

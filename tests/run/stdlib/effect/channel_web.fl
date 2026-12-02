@@ -34,7 +34,7 @@ boom : JsValue -> Boom
 let boom value = Boom "js"
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 lists : Channel.Channel {Async} e i (NonEmpty.NonEmpty a) d none Unit ->{Async; e} List (List a)
 let lists channel = Channel.run_collect (Channel.map NonEmpty.to_list channel)

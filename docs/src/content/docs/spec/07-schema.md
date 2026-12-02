@@ -1,6 +1,6 @@
 ---
 title: "Schema and standard data types"
-source_hash: ec7fe24753f4d1cb
+source_hash: e186ecbcd0e4ecb5
 ---
 
 ## The boundary between the language core and the library
@@ -77,8 +77,7 @@ let profile_json =
   }
 
 parse_profile : Unknown -> Result SchemaError Profile
-let parse_profile input =
-  Codec.decode_result profile_json input
+let parse_profile = Codec.decode_result profile_json _
 ```
 
 In the codec DSL every decoded field of a record is given exactly once. A wire-name conflict, an unknown field or a missing required field is a compile error. By default, extra input keys are rejected; `ignore_extra_fields` explicitly builds a checked projection without them. To preserve unknown fields, a declared field of the corresponding type is required. In the example `None` is encoded as JSON null; missing, null and a tagged Option are not chosen implicitly from `Option a` alone. [Effect Schema representations](https://effect.website/docs/v4/schema/effect-data-types).
@@ -147,8 +146,7 @@ type Tree a =
   deriving Schema
 
 tree_schema : Schema a -> Schema (Tree a)
-let tree_schema item_schema =
-  Tree.schema item_schema
+let tree_schema = Tree.schema
 
 type alias PairOf f = {
   count : f Float;
@@ -157,8 +155,7 @@ type alias PairOf f = {
 
 pair_of_schema :
   (forall a. Schema a -> Schema (f a)) -> Schema (PairOf f)
-let pair_of_schema make_schema =
-  PairOf.schema make_schema
+let pair_of_schema = PairOf.schema _
 ```
 
 `List` here is the immutable source API over a dense JS array. `make_schema` is applied at different types and uses higher-rank checking. `Schema a` is a witness value that is passed around, not a hidden class constraint.

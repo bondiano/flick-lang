@@ -77,17 +77,17 @@ let catching () =
   let _ = ended (task { Effect.tap_defect (fun d -> note ("defect " ++ d)) broken })
   Platform.stdout_line ("tap: " ++ show (Ref.get seen))
   matched : Eff none {Boom} String ->{} String
-  let matched t = Effect.match_cause (fun f -> "failure " ++ flags f) ("value " ++) t
+  let matched = Effect.match_cause (fun f -> "failure " ++ flags f) ("value " ++) _
   Platform.stdout_line ("match_cause: " ++ show (List.map_effect matched [boom, broken, fine]))
   eager : Eff none {Boom} String ->{} String
-  let eager t = Effect.match_cause_eager (fun f -> "failure " ++ flags f) ("value " ++) t
+  let eager = Effect.match_cause_eager (fun f -> "failure " ++ flags f) ("value " ++) _
   Platform.stdout_line ("match_cause_eager: " ++ show (List.map_effect eager [boom, fine]))
   effectful : Eff none {Boom} String ->{} String
-  let effectful t = Effect.match_cause_effect (fun f -> "failure " ++ flags f) ("value " ++) t
+  let effectful = Effect.match_cause_effect (fun f -> "failure " ++ flags f) ("value " ++) _
   Platform.stdout_line ("match_cause_effect: " ++ show (List.map_effect effectful [boom, fine]))
   effectful_eager : Eff none {Boom} String ->{} String
-  let effectful_eager t =
-    Effect.match_cause_effect_eager (fun f -> "failure " ++ flags f) ("value " ++) t
+  let effectful_eager =
+    Effect.match_cause_effect_eager (fun f -> "failure " ++ flags f) ("value " ++) _
   Platform.stdout_line
     ("match_cause_effect_eager: " ++ show (List.map_effect effectful_eager [broken, fine]))
   Platform.stdout_line ("or_die: " ++ ended (task { Effect.or_die boom }))

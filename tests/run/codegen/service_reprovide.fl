@@ -13,11 +13,11 @@ named : String -> Greeter.Impl
 let named who = { greet = (who ++ " greets " ++ _) }
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// The operation in a function of its own, run under each provider.
 greeting : String ->{Greeter} String
-let greeting name = Greeter.greet name
+let greeting = Greeter.greet _
 
 /// A provider per turn, and the one around the loop between them.
 looped : Unit ->{Greeter, Host.Console} Unit

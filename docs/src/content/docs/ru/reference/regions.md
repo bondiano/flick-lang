@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: 6b3461c3e16f30ed
+source_hash: 09f8c43384e78ea0
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -74,7 +74,7 @@ let keep path =
 
 ```flick
 with_region : (forall s. Fiber.Owner s ->{Scope s; none} String) ->{} String
-let with_region body = Scope.run body
+let with_region = Scope.run _
 ```
 
 Понижение в `Scope.run` не означает эквивалентности исходной типизации, поэтому

@@ -45,7 +45,7 @@ poly_swap : (a, b) -> (b, a)
 let poly_swap (a, b) = (b, a)
 
 poly_show : Show a => a -> String
-let poly_show x = show x
+let poly_show = show _
 
 poly_eq : Eq a => a -> a -> Bool
 let poly_eq a b = eq a b

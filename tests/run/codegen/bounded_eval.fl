@@ -15,7 +15,7 @@ let rec eval formula x =
   | Times a b -> eval a x * eval b x
 
 price : Int -> Int
-let price x = eval (Add (Times Input (Number 3)) (Add (Number 2) (Number 5))) x
+let price = eval (Add (Times Input (Number 3)) (Add (Number 2) (Number 5))) _
 
 make_adder : Int -> Int -> Int
 let make_adder n =

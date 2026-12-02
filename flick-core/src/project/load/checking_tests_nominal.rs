@@ -135,7 +135,7 @@ fn hom_nominal_service_rows_follow_static_witness_substitution() {
             ),
             (
                 "Make",
-                "module App.Make(K : App.Contracts.Input) : App.Contracts.Repository\nservice Repo =\n  get : String ->{} String\nget : String ->{Repo} String\nlet get key = Repo.get key\nlayer : Layer none none {Repo}\nlet layer = Layer.succeed Repo { get = (show K.seed ++) }\n",
+                "module App.Make(K : App.Contracts.Input) : App.Contracts.Repository\nservice Repo =\n  get : String ->{} String\nget : String ->{Repo} String\nlet get = Repo.get _\nlayer : Layer none none {Repo}\nlet layer = Layer.succeed Repo { get = (show K.seed ++) }\n",
             ),
             (
                 "Logged",

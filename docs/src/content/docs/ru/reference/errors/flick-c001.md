@@ -1,6 +1,6 @@
 ---
 title: "FLICK-C001"
-source_hash: "547a1a7660a3033a"
+source_hash: "aa1da9442ae2c9cf"
 ---
 
 Ограничение класса требует экземпляра, но ни один не подходит: тип не имеет
@@ -10,6 +10,5 @@ source_hash: "547a1a7660a3033a"
 
 ```flick
 render : Show a => a -> String
-let render value =
-  show value
+let render = show _
 ```
