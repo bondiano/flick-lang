@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 5a4e52f10564774b
+source_hash: fcd0ea5b306acc93
 ---
 
 ## Архитектура компилятора
@@ -363,6 +363,8 @@ WASI-доступа к файловой системе, сети, часам, г
 о вызове могут остаться прежними. Тогда кеш модулей перепроверяет вызывающий
 код по новому интерфейсу. Поля, от которых зависит повторная проверка,
 и тестовый пример приведены в [карте зависимостей чекера](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checker-dependencies.md).
+
+В нативном компиляторе у локального тела, замкнутой группы кода и действия бэкенда разные типы Rust. В сериализованном адресе указаны алгоритм, домен и версия схемы. [Домены идентификаторов и контрольные векторы](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/semantic-code-identities.md)
 
 <figure class="arch-figure">
 <div class="arch-scroll">

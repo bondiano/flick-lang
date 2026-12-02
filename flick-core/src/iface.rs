@@ -38,7 +38,7 @@ pub struct Entity {
 }
 
 /// The declaration form of an entity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Decl {
     /// `let`, or a signature whose definition is checked later
