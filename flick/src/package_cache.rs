@@ -21,6 +21,8 @@ use tracing::{Level, debug, enabled};
 use crate::cache::files_under;
 use crate::{builtins, fetch, saved, toolchain};
 
+mod objects;
+
 const PREFIX: &str = "packages-";
 
 const MODULES: &str = "modules-";
@@ -159,8 +161,11 @@ impl Saved {
     /// `f` with the modules saved so far.
     fn with<R>(&self, f: impl FnOnce(&PackageCache) -> R) -> R {
         let saved = |key: &str| -> Option<Vec<CachedModule>> {
-            let bytes = fs::read(self.path(key)).ok()?;
-            serde_json::from_slice(&bytes).ok()
+            objects::load(
+                &self.path(key),
+                &self.dir.with_file_name("package-objects"),
+                key,
+            )
         };
         f(&PackageCache {
             salt: &self.salt,
@@ -176,12 +181,11 @@ impl Saved {
         }
         // other binaries' files are stale once this one saves
         saved::evict_others(&self.dir, PREFIX, &self.binary);
+        let objects = self.dir.with_file_name("package-objects");
         for Fresh { key, modules } in fresh {
-            let Ok(json) = serde_json::to_vec(&modules) else {
-                continue;
-            };
-            let _ = saved::write(&self.path(&key), &json);
+            let _ = objects::save(&self.path(&key), &objects, &key, &modules);
         }
+        saved::keep_newest(&objects, KEPT_MODULES);
     }
 
     fn path(&self, key: &str) -> PathBuf {

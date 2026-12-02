@@ -247,6 +247,9 @@ fn key_of(
     key.add("salt", cache.salt);
     key.add("config", config);
     key.add("name", name);
+    if let Some(origin) = &library.origin {
+        key.add("locked origin", origin.as_bytes());
+    }
     key.add(
         "sources",
         (cache.identity)(dir, library.checksum.as_deref())?,
