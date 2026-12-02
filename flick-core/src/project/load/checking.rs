@@ -51,6 +51,7 @@ use crate::types;
 include!("checking_file.rs");
 
 mod graph;
+mod reads;
 
 pub(super) use graph::levels;
 use graph::parallel;
