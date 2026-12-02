@@ -29,7 +29,8 @@ try {
   execFileSync("wasm-opt", [
     file,
     "--duplicate-function-elimination", "--merge-similar-functions", "--converge", "-Oz",
-    "--strip-debug", "--strip-producers",
+    // Group related Rust functions for gzip while the linker names are still present.
+    "--reorder-functions-by-name", "--strip-debug", "--strip-producers",
     "-o", temporary,
   ], { stdio: "inherit" });
   const after = readFileSync(temporary);
