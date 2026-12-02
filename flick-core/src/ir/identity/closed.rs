@@ -6,7 +6,7 @@ use std::mem;
 use ciborium::Value;
 use flick_ir::{ItemKind, Module};
 
-use super::{BodyHash, canonical_body, frame};
+use super::{BodyHash, CodeHash, canonical_body, frame};
 
 /// A runtime value's locked package, qualified module, and declaration name.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -35,17 +35,6 @@ impl ValueId {
             self.module.as_str().into(),
             self.name.as_str().into(),
         ])
-    }
-}
-
-/// BLAKE3-256 of a complete framed code group.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
-pub struct CodeHash([u8; 32]);
-
-impl CodeHash {
-    /// Digest in standard BLAKE3 byte order.
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
     }
 }
 
@@ -132,7 +121,7 @@ pub fn visit_code_groups(
                     let r: &CodeRef = closed.get(id)?;
                     Some(Value::Array(vec![
                         1.into(),
-                        Value::Bytes(r.group.0.into()),
+                        Value::Bytes(r.group.as_bytes().to_vec()),
                         r.member.into(),
                     ]))
                 }
@@ -147,10 +136,10 @@ pub fn visit_code_groups(
         let Some(members) = group.iter().map(member).collect::<Option<Vec<_>>>() else {
             continue;
         };
-        let Some(bytes) = frame("flick:code-group:v1", Value::Array(members)) else {
+        let Some(bytes) = frame(CodeHash::DOMAIN, CodeHash::SCHEMA, Value::Array(members)) else {
             continue;
         };
-        let hash = CodeHash(*blake3::hash(&bytes).as_bytes());
+        let hash = CodeHash::from_frame(&bytes);
         visit(hash, &bytes);
         for (index, &i) in group.iter().enumerate() {
             if let Ok(member) = u32::try_from(index) {
