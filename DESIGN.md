@@ -188,7 +188,7 @@ A 2px foreground border encloses the icon and text field. Muted ink marks the ic
 
 ### Navigation
 
-The shared header pairs the wordmark with top-level links and utility controls. A violet underline marks the current section, and violet text marks hover. On docs, playground, and REPL pages a violet hairline under the header fills as the page scrolls. At narrow widths the full navigation is available from the menu button. The documentation sidebar uses a line and station marker to identify the current section.
+The shared header pairs the wordmark with top-level links and utility controls. A violet underline marks the current section, and violet text marks hover. On docs, playground, and REPL pages a violet hairline under the header fills as the page scrolls. Moving between pages crossfades the page while the header and the documentation sidebar stay in place. At narrow widths the full navigation is available from the menu button. The documentation sidebar uses a line and station marker to identify the current section.
 
 ### Chapter cards
 

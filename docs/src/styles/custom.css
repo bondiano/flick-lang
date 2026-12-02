@@ -164,6 +164,12 @@ code, pre, kbd { font-variant-ligatures: none; }
   .site-frame-header::after { animation-name: flick-read-progress; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(root); }
 }
 @keyframes flick-read-progress { to { transform: scaleX(1); } }
+/* Moving between pages crossfades the page while the header and the docs menu stay in place (Chrome, Safari; elsewhere
+   the switch is instant). Each page has one header and at most one menu, so the names stay unique. */
+@view-transition { navigation: auto; }
+.site-frame-header, .home-header { view-transition-name: flick-header; }
+.site-docs-sidebar { view-transition-name: flick-docs-menu; }
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 180ms; }
 .flick-brand { display: inline-flex; flex-shrink: 0; align-items: center; width: 118px; min-height: 44px; border-radius: var(--flick-radius-control); text-decoration: none; }
 .flick-brand img { display: block; width: 100%; height: auto; }
 .flick-brand .brand-dark, :root[data-theme='dark'] .flick-brand .brand-light { display: none; }
@@ -487,6 +493,7 @@ h1#_top code { padding: 0.04em 0.22em; background: var(--sl-color-bg-inline-code
   .doc-nav-token, .doc-nav-group > summary, .doc-nav-list a, .doc-nav-nested a::before, .sl-markdown-content .sl-anchor-link, .flick-toc-list a { transition: none; }
   .site-frame-header::after { animation: none; }
 }
+@media (prefers-reduced-motion: reduce) { @view-transition { navigation: none; } }
 
 /* Course and Tour overview pages: full-width centered syllabus without a redundant sidebar. */
 .site-frame-full:has(.learning-grid) { --sl-content-width: 68rem; }
