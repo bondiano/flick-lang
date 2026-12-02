@@ -6,6 +6,7 @@ use std::rc::Rc;
 use flick_ir::{Dict, Expr, ExprKind, Lang};
 
 use super::apply::is_builtin_method;
+use super::generate::shown_list_element;
 use super::{Control, FrameKind, Machine};
 use crate::opt::eval::StopReason;
 use crate::opt::eval::value::{
@@ -106,7 +107,7 @@ impl<'a> Machine<'a, '_> {
         self.enter_method(resolved, method, 0)
     }
 
-    fn enter_method(
+    pub(super) fn enter_method(
         &mut self,
         dict: DictValue<'a>,
         method: &'a str,
@@ -142,7 +143,9 @@ impl<'a> Machine<'a, '_> {
                 name: instance,
                 args,
             } => {
-                if is_builtin_method(&module, &instance, args.is_empty(), method, self.lang) {
+                if is_builtin_method(&module, &instance, args.is_empty(), method, self.lang)
+                    || shown_list_element(&module, &instance, &args, method, self.lang).is_some()
+                {
                     let bytes = CLOSURE_BYTES
                         .saturating_add(u32::try_from(method.len()).unwrap_or(u32::MAX));
                     self.budget.charge_bytes(bytes)?;

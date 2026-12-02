@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use flick_ir::{Lang, Num, Stage};
 
+use super::generate::shown_list_element;
 use super::ops::value_to_const;
 use super::{Control, FrameKind, Machine};
 use crate::Known;
@@ -151,6 +152,9 @@ impl<'a> Machine<'a, '_> {
         else {
             return Err(StopReason::UnknownOp);
         };
+        if let Some(element) = shown_list_element(module, instance, dict_args, name, self.lang) {
+            return self.show_list(element, arg);
+        }
         if !dict_args.is_empty() {
             return Err(StopReason::UnknownOp);
         }

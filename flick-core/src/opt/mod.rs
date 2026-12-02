@@ -101,6 +101,8 @@ pub fn simplify(expr: &mut Expr) {
 #[cfg(all(test, feature = "native-js"))]
 mod compose_tests;
 #[cfg(all(test, feature = "native-js"))]
+mod eval_generate_tests;
+#[cfg(all(test, feature = "native-js"))]
 mod eval_primitives_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod eval_tests;
