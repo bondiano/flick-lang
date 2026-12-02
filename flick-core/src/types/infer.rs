@@ -15,7 +15,7 @@ use crate::source;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::split_number_suffix;
-use crate::syntax::sugar::use_application;
+use crate::syntax::sugar::on_use_application;
 use crate::types::lang::Lang;
 
 /// The body of a function the checker types, given the type of its first
@@ -68,7 +68,7 @@ impl<'c> Checker<'c> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
         if node.kind == K::UseStmt {
-            return self.check_value(&use_application(node), expected);
+            return on_use_application(node, |app| self.check_value(app, expected));
         }
         let (target, captures) = self.whnf_captured(expected);
         if let Type::Forall { .. } = target {
@@ -359,7 +359,7 @@ impl<'c> Checker<'c> {
     pub fn infer(&mut self, node: &Node) -> Type {
         // `use p <- e` and the rest of its block are `e (fun p -> rest)`
         if node.kind == K::UseStmt {
-            return self.infer(&use_application(node));
+            return on_use_application(node, |app| self.infer(app));
         }
         let ty = self.synthesize(node);
         self.note_head(node, &ty);
