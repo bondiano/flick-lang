@@ -71,6 +71,7 @@ to it:
 | `<name>.stderr` | empty |
 | `<name>.stderr.contains` | instead of `<name>.stderr`: lines stderr must contain |
 | `<name>.exit` | `0` |
+| `<name>.combined` | not checked; when present, a case that passes runs again with stdout and stderr on one pipe, which must carry exactly these bytes |
 
 Every case runs three times: compiled to JS, compiled with `--typescript`, whose
 `flick-main.ts` Node runs directly, and compiled to JS in the release

@@ -1,0 +1,5 @@
+main starts
+fiber 1
+fiber 2
+main joined
+main ends

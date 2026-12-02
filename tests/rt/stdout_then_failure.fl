@@ -1,0 +1,10 @@
+// A typed failure of `main` is reported on stderr after what stdout holds,
+// and the program exits with code 1.
+module App.Main exposing (main)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line "out 1"
+  Platform.stdout_line "out 2"
+  App.fail "the config is missing"
+  Platform.stdout_line "after"
