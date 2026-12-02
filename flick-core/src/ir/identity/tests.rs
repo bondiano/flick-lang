@@ -92,7 +92,7 @@ fn reordering_mutual_recursion_preserves_group_bytes_and_member_slots() {
         ]);
         let mut groups = vec![];
         let refs = super::visit_code_groups(&[module], &origins, |hash, bytes| {
-            groups.push((hash, bytes.to_vec()))
+            groups.push((hash, bytes.to_vec()));
         });
         let names = refs
             .into_iter()
@@ -116,4 +116,39 @@ fn reordering_mutual_recursion_preserves_group_bytes_and_member_slots() {
     let (new_local, _) = identities(&revised);
     assert_eq!(local["even"], new_local["even"]);
     assert_ne!(local["odd"], new_local["odd"]);
+}
+
+#[test]
+fn effect_rows_change_the_interface_and_preserve_executable_body_identity() {
+    use crate::iface::fingerprint;
+    use crate::ir::tests::check_text;
+    use flick_ir::ItemKind;
+    let origins = BTreeMap::from([
+        ("Prelude".into(), "std".into()),
+        ("Rows".into(), "workspace:rows".into()),
+    ]);
+    let project = |error| {
+        let source = format!(
+            "module Rows exposing (Miss, Gone, read)\n\
+            type error Miss = Miss\n\
+            type error Gone = Gone\n\
+            read : Int ->{{; {error}}} Int\nlet read x = x\n"
+        );
+        let (module, iface) = check_text("Rows", &source).expect("valid effect signature");
+        let item = module
+            .items
+            .iter()
+            .find(|i| matches!(&i.kind, ItemKind::Value { name, .. } if name == "read"))
+            .expect("exported read");
+        let local = canonical_body(item, &origins).expect("canonical read function");
+        (
+            fingerprint(&iface).expect("valid exported interface"),
+            local,
+        )
+    };
+    let (a, before) = project("Miss");
+    let (b, after) = project("Gone");
+    assert_ne!(a, b);
+    assert_eq!(before.bytes(), after.bytes());
+    assert_eq!(before.hash(), after.hash());
 }
