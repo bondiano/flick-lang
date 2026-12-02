@@ -13,7 +13,7 @@ use crate::repl_tests::TestDriver;
 fn image_save_and_load_round_trip_preserves_live_heap() {
     let mut d = TestDriver::new(None);
     assert_eq!(d.eval("let! c = Ref.make 10")["kind"], "letBang");
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 32)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 32)")["kind"], "value");
     let bytes = d.vm.save_image_native().expect("save_image");
     assert!(!bytes.is_empty());
 
@@ -39,7 +39,7 @@ fn image_save_and_load_round_trip_preserves_live_heap() {
 fn repl_image_round_trip_replaces_dirty_session_and_preserves_session_on_hash_mismatch() {
     let mut d = TestDriver::new(None);
     assert_eq!(d.eval("let! c = Ref.make 5")["kind"], "letBang");
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 4)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 4)")["kind"], "value");
 
     let mut ifaces_cbor = Vec::new();
     ciborium::into_writer(&d.core.phrase_interfaces(), &mut ifaces_cbor).expect("ifaces cbor");
@@ -54,7 +54,7 @@ fn repl_image_round_trip_replaces_dirty_session_and_preserves_session_on_hash_mi
             .expect("save_repl_image_impl");
 
     // Mutate `c` in the live session so `Repl.P1` is already loaded with a different value (99).
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 90)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 90)")["kind"], "value");
     assert_eq!(
         d.eval("Ref.get c")["wireValue"],
         json!({ "kind": "number", "text": "99" })
