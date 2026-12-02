@@ -48,7 +48,7 @@ let step value = value + 1
 import App.Lib
 
 answer : Int
-let answer = App.Lib.step 40 + 1
+let answer = App.Lib.step 41
 `;
   const before = project(main("import App.Reader", "App.Reader.answer"), {
     [libPath]: library,
