@@ -23,7 +23,9 @@ let staged key = (Store.load _1 + _2) key
 
 /// A handler in the body catches what the body raises.
 handled : String ->{Store} Int
-let handled = (Store.load _1 catch | Missing _ -> 0)
+let handled =
+  (Store.load _1 catch
+  | Missing _ -> 0)
 
 /// `?` on a `Result` fails the section's body with its error, as it fails
 /// the body of its `fun`.
@@ -33,4 +35,7 @@ let unwrapped = (_? + 1)
 /// An error of the argument belongs to the caller, outside the handler of
 /// the section's body.
 argument : String ->{Store; Missing} Int
-let argument key = (_ catch | Missing _ -> 0) (Store.load key)
+let argument key =
+  (_ catch
+  | Missing _ -> 0)
+    (Store.load key)
