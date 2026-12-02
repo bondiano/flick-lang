@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -78,13 +78,7 @@ impl Drop for Replica {
     }
 }
 
-#[test]
-fn checked_package_replica_requires_a_pinned_compatible_action() {
-    let (writer, _) = fetched("package-replica-builder");
-    let (reader, geo) = fetched("package-replica-reader");
-    let build = ["build", "--silent"];
-    assert_eq!(flick(&writer, "cache", &build), Some(0));
-    let expected = fs::read(writer.join("app/dist/Geo/Shift.js")).expect("clean object output");
+fn pinned_replica(writer: &Path, binary: &Path) -> (Replica, String, String) {
     let package_dir = writer.join("cache/flick");
     let maps = files(&package_dir.join("packages"));
     assert_eq!(maps.len(), 1);
@@ -95,9 +89,8 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
         .to_owned();
     let payload =
         fs::read(package_dir.join("package-objects").join(&object)).expect("package object");
-    let binary = Path::new(env!("CARGO_BIN_EXE_flick"));
     let mut compiler = Sha256::new();
-    std::io::copy(
+    io::copy(
         &mut fs::File::open(binary).expect("compiler"),
         &mut compiler,
     )
@@ -110,6 +103,18 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
     let encoded = serde_json::to_vec(&catalog).expect("catalog");
     let pin = format!("{:x}", Sha256::digest(&encoded));
     let replica = Replica::new(encoded, object.clone(), payload);
+    (replica, pin, object)
+}
+
+#[test]
+fn checked_package_replica_requires_a_pinned_compatible_action() {
+    let (writer, _) = fetched("package-replica-builder");
+    let (reader, geo) = fetched("package-replica-reader");
+    let build = ["build", "--silent"];
+    assert_eq!(flick(&writer, "cache", &build), Some(0));
+    let expected = fs::read(writer.join("app/dist/Geo/Shift.js")).expect("clean object output");
+    let binary = Path::new(env!("CARGO_BIN_EXE_flick"));
+    let (replica, pin, object) = pinned_replica(&writer, binary);
     let policy = reader.join("policy.json");
     let pin_policy = |namespace: &str, builder: &str, digest: &str| {
         let config = json!({"endpoint": format!("http://{}", replica.endpoint), "namespace": namespace,
@@ -135,7 +140,7 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
     let out = reader.join("app/dist/Geo/Shift.js");
     assert_eq!(fs::read(&out).expect("remote result"), expected);
     assert_eq!(
-        *replica.requests.lock().unwrap(),
+        *replica.requests.lock().expect("replica request log"),
         ["/catalog.json".to_owned(), format!("/objects/{object}")]
     );
 
@@ -146,7 +151,10 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
         "promoted object works offline"
     );
     assert_eq!(fs::read(&out).expect("offline result"), expected);
-    assert_eq!(replica.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        replica.requests.lock().expect("replica request log").len(),
+        2
+    );
 
     for (namespace, builder, digest) in [
         ("elsewhere", "ci", pin.clone()),
@@ -160,7 +168,12 @@ fn checked_package_replica_requires_a_pinned_compatible_action() {
             "untrusted mapping reached checker: {rejected:?}"
         );
         assert_eq!(
-            replica.requests.lock().unwrap().last().unwrap(),
+            replica
+                .requests
+                .lock()
+                .expect("replica request log")
+                .last()
+                .expect("catalog request"),
             "/catalog.json"
         );
     }

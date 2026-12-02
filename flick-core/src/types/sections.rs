@@ -100,7 +100,10 @@ impl Checker<'_> {
             c.cx.hole_locals.truncate(mark);
             value
         };
-        self.function_typed(&params, &mut body, expected, node)
+        let ty = self.function_typed(&params, &mut body, expected, node);
+        // the editor shows a section's function type
+        self.note_type(span, &ty);
+        ty
     }
 
     /// The tuple of `elements`, each inferred.
@@ -137,6 +140,9 @@ impl Checker<'_> {
                 None => value,
             }
         };
-        self.function_typed(&params, &mut body, expected, node)
+        let ty = self.function_typed(&params, &mut body, expected, node);
+        // the editor shows a section's function type
+        self.note_type(span, &ty);
+        ty
     }
 }

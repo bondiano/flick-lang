@@ -59,18 +59,20 @@ impl<'d> Gen<'_, 'd> {
             result,
         };
         w.places[0] = Some(subject.to_owned());
-        self.node(&mut w, graph.root, None);
+        self.node(&mut w, graph.root, None, true);
         true
     }
 
     /// The body of an arm: its value in the variable of the `match`,
-    /// leaving its block, or in tail position.
-    pub(super) fn arm_body(&mut self, body: &Expr, result: Option<(&str, &str)>) {
+    /// leaving its block unless it is at its `end`, or in tail position.
+    pub(super) fn arm_body(&mut self, body: &Expr, result: Option<(&str, &str)>, end: bool) {
         match result {
             Some((r, label)) => {
                 let v = self.expr(body);
                 self.buf.push(self.assign(r, v));
-                self.buf.push(self.line(&format!("break {label};")));
+                if !end {
+                    self.buf.push(self.line(&format!("break {label};")));
+                }
             }
             None => self.tail_expr(body),
         }
@@ -78,7 +80,8 @@ impl<'d> Gen<'_, 'd> {
 
     /// The code of node `id`; nothing where it is the node `fall`, which
     /// the code reaches when it leaves the block (see `Graph::elided`).
-    fn node(&mut self, w: &mut Walk<'_>, id: NodeId, fall: Option<NodeId>) {
+    /// `end`, nothing of the `match` block follows the code.
+    fn node(&mut self, w: &mut Walk<'_>, id: NodeId, fall: Option<NodeId>, end: bool) {
         if w.graph.elided(id, fall) {
             return;
         }
@@ -98,7 +101,10 @@ impl<'d> Gen<'_, 'd> {
                     }
                     _ => (&cases[..], *default),
                 };
-                for (tests, next) in cases {
+                // the last case is at the end when no default follows it
+                let last = cases.len().wrapping_sub(1);
+                let failing = matches!(graph.nodes[default], Node::Fail);
+                for (i, (tests, next)) in cases.iter().enumerate() {
                     let (more, next) = graph.chain(*next, default);
                     let mut all = vec![(*place, &tests[..])];
                     all.extend(more);
@@ -109,11 +115,12 @@ impl<'d> Gen<'_, 'd> {
                         conds.push(self.any(&subject, tests, among));
                     }
                     let cond = self.chain(&conds, " && ");
-                    let (stmts, ()) = self.block(|g| g.node(w, next, Some(default)));
+                    let at_end = end && failing && i == last;
+                    let (stmts, ()) = self.block(|g| g.node(w, next, Some(default), at_end));
                     let stmt = self.if_then(cond, &stmts);
                     self.buf.push(stmt);
                 }
-                self.node(w, default, fall);
+                self.node(w, default, fall, end);
             }
             Node::Guard {
                 arm,
@@ -123,14 +130,16 @@ impl<'d> Gen<'_, 'd> {
                 self.bind_arm(w, binds);
                 let guard = w.arms[*arm].guard.as_ref().expect("a guarded arm");
                 let c = self.expr(guard);
-                let (then, ()) = self.block(|g| g.arm_body(&w.arms[*arm].body, w.result));
+                let at_end = end && matches!(graph.nodes[*otherwise], Node::Fail);
+                let body = &w.arms[*arm].body;
+                let (then, ()) = self.block(|g| g.arm_body(body, w.result, at_end));
                 let stmt = self.if_then(c, &then);
                 self.buf.push(stmt);
-                self.node(w, *otherwise, fall);
+                self.node(w, *otherwise, fall, end);
             }
             Node::Leaf { arm, binds } => {
                 self.bind_arm(w, binds);
-                self.arm_body(&w.arms[*arm].body, w.result);
+                self.arm_body(&w.arms[*arm].body, w.result, end);
             }
             Node::Fail => {}
         }

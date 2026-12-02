@@ -17,7 +17,7 @@ default = ["wasm-backends", "vm"]
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
-wasm-backends = ["dep:wasmtime", "flick-backend/host"]
+wasm-backends = ["flick-backend-support/specialize", "dep:wasmtime", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
 vm = ["dep:flick-vm", "http", "ffi", "native-regions"]
 # Optional VM capability sub-features forwarded to flick-vm

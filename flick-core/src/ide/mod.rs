@@ -24,6 +24,7 @@ mod proofs;
 mod provenance;
 mod rename;
 mod scope;
+mod sections;
 mod symbols;
 mod tokens;
 mod tree;
@@ -517,6 +518,8 @@ mod rename_tests;
 mod result_tests;
 #[cfg(test)]
 mod section_completion_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod set_tests;
 #[cfg(test)]

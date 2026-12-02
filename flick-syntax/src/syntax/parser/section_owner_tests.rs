@@ -142,3 +142,53 @@ fn incomplete_sections_recover_at_the_next_declaration() {
         assert_eq!(got.len(), 1, "{src}: {got:?}");
     }
 }
+
+/// The repairs of a section whose holes name no function: each a fix a user
+/// chooses, never one `flick check --fix` makes, as each changes what the
+/// section means.
+#[test]
+fn a_section_that_names_no_function_offers_its_repairs() {
+    use crate::source::FileId;
+    use crate::syntax::parse;
+    use std::cmp::Reverse;
+    let repaired = |src: &str| -> Vec<(String, String)> {
+        let text = format!("let f = {src}");
+        let parsed = parse(&text, FileId::default());
+        let fixes = parsed.diagnostics.iter().flat_map(|d| &d.fixes);
+        fixes
+            .inspect(|fix| assert!(!fix.safe, "{}", fix.message))
+            .map(|fix| {
+                let mut out = text.clone();
+                let mut edits = fix.edits.clone();
+                edits.sort_by_key(|e| Reverse(e.span.start));
+                for e in edits {
+                    out.replace_range(e.span.start as usize..e.span.end as usize, &e.replacement);
+                }
+                (fix.message.clone(), out["let f = ".len()..].to_owned())
+            })
+            .collect()
+    };
+    let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+            .collect()
+    };
+    assert_eq!(
+        repaired("(_ + _)"),
+        pairs(&[
+            (
+                "number them as parameters of their own, `_1`, `_2`, …",
+                "(_1 + _2)"
+            ),
+            ("make them one parameter, `_1`", "(_1 + _1)"),
+        ])
+    );
+    assert_eq!(
+        repaired("(_ - _1)"),
+        pairs(&[
+            ("make `_` a parameter of its own, `_2`", "(_2 - _1)"),
+            ("make `_` the same parameter as `_1`", "(_1 - _1)"),
+        ])
+    );
+    assert_eq!(repaired("(_)"), pairs(&[("write `identity`", "identity")]));
+}

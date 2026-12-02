@@ -242,7 +242,8 @@ impl<'d> Gen<'_, 'd> {
             let release = self.options.release;
             for (i, arm) in arms.iter().enumerate() {
                 // the match is exhaustive: its last arm without a guard needs no test
-                let last = release && i + 1 == arms.len();
+                let end = i + 1 == arms.len();
+                let last = release && end;
                 let (stmts, ()) = self.block(|g| {
                     g.arm(
                         subject,
@@ -251,7 +252,7 @@ impl<'d> Gen<'_, 'd> {
                         &arm.body,
                         last,
                         |g, body| {
-                            g.arm_body(body, into);
+                            g.arm_body(body, into, end);
                         },
                     );
                 });
