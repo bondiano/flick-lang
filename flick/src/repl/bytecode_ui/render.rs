@@ -1,7 +1,5 @@
 //! Terminal layout and presentation for the bytecode inspector.
 
-use std::fmt::Write as _;
-
 use flick_vm::tier1::{DisasmFunction, DisasmInstr, DisasmStats};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -9,12 +7,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
-use super::instruction::instruction_line;
+use super::mouse::{Action, MouseMap, Pane};
+use super::render_code::{FUNCTION_SPLIT, code};
 use super::state::{Explorer, Focus, Mode, Pool, Target};
 use crate::repl::view::ViewScope;
-
-const FUNCTION_SPLIT: u16 = 84;
-const FUNCTION_WIDTH: u16 = 27;
 
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
@@ -57,7 +53,8 @@ impl Palette {
     }
 }
 
-pub(super) fn draw(frame: &mut Frame<'_>, explorer: &mut Explorer<'_>, color: bool) {
+pub(super) fn draw(frame: &mut Frame<'_>, explorer: &mut Explorer<'_>, color: bool) -> MouseMap {
+    let mut mouse = MouseMap::default();
     let area = frame.area();
     let palette = Palette::new(color);
     let footer_height = match area.width {
@@ -68,7 +65,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, explorer: &mut Explorer<'_>, color: bo
     };
     if area.height < 9 + footer_height {
         frame.render_widget(Line::raw("Bytecode  ·  Resize terminal  ·  q Quit"), area);
-        return;
+        return mouse;
     }
     let [header, summary, body, notice, footer] = Layout::vertical([
         Constraint::Length(1),
@@ -80,15 +77,25 @@ pub(super) fn draw(frame: &mut Frame<'_>, explorer: &mut Explorer<'_>, color: bo
     .areas(area);
 
     header_line(frame, header, explorer, palette);
-    summary_lines(frame, summary, explorer, palette);
+    summary_lines(frame, summary, explorer, palette, &mut mouse);
     match explorer.mode {
-        Mode::Code => code(frame, body, explorer, palette),
-        Mode::Text => raw(frame, body, explorer, palette),
-        Mode::Metrics => metrics(frame, body, explorer, palette),
-        Mode::Pools => pools(frame, body, explorer, palette),
+        Mode::Code => code(frame, body, explorer, palette, &mut mouse),
+        Mode::Text => {
+            mouse.scroll(body, Pane::Text);
+            raw(frame, body, explorer, palette);
+        }
+        Mode::Metrics => {
+            mouse.scroll(body, Pane::Metrics);
+            metrics(frame, body, explorer, palette);
+        }
+        Mode::Pools => {
+            mouse.scroll(body, Pane::Pools);
+            pools(frame, body, explorer, palette);
+        }
     }
     notice_line(frame, notice, explorer, palette);
-    footer_line(frame, footer, explorer, palette);
+    footer_line(frame, footer, explorer, palette, &mut mouse);
+    mouse
 }
 
 fn header_line(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palette: Palette) {
@@ -123,7 +130,13 @@ fn header_line(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palet
     );
 }
 
-fn summary_lines(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palette: Palette) {
+fn summary_lines(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    explorer: &Explorer<'_>,
+    palette: Palette,
+    mouse: &mut MouseMap,
+) {
     let description = explorer
         .view
         .signature
@@ -141,42 +154,39 @@ fn summary_lines(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, pal
         "{} functions  ·  {shown} instructions",
         explorer.visible.len()
     );
-    let counts = if explorer.scope == ViewScope::PhraseOnly && stats.session_functions > 0 {
-        format!(
-            "{} session hidden  [a Show all]  ·  {counts}",
-            stats.session_functions
-        )
+    let counts = if stats.session_functions > 0 {
+        let (button, details) = match explorer.scope {
+            ViewScope::PhraseOnly => (
+                "[a Show all]",
+                format!("{} session hidden  ·  {counts}", stats.session_functions),
+            ),
+            ViewScope::All => ("[a Phrase only]", counts),
+        };
+        let row = Rect::new(area.x, area.y + 1, area.width, 1);
+        mouse.text(row, 0..button.len(), 0, Action::Scope);
+        Line::from(vec![
+            Span::styled(button, palette.amber.add_modifier(Modifier::UNDERLINED)),
+            Span::raw(format!("  {details}")),
+        ])
     } else {
-        counts
+        Line::raw(counts)
     };
     frame.render_widget(
         Paragraph::new(vec![
             Line::styled(clean(description), palette.violet),
-            Line::raw(counts),
+            counts,
         ]),
         area,
     );
 }
 
-fn code(frame: &mut Frame<'_>, area: Rect, explorer: &mut Explorer<'_>, palette: Palette) {
-    if area.width < FUNCTION_SPLIT {
-        match explorer.focus {
-            Focus::Functions => functions(frame, area, explorer, palette),
-            Focus::Instructions => instructions(frame, area, explorer, palette),
-        }
-        return;
-    }
-    let [sidebar, _, content] = Layout::horizontal([
-        Constraint::Length(FUNCTION_WIDTH),
-        Constraint::Length(2),
-        Constraint::Min(20),
-    ])
-    .areas(area);
-    functions(frame, sidebar, explorer, palette);
-    instructions(frame, content, explorer, palette);
-}
-
-fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, active: bool, palette: Palette) -> Rect {
+pub(super) fn pane(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    title: &str,
+    active: bool,
+    palette: Palette,
+) -> Rect {
     let style = if active {
         palette.violet
     } else {
@@ -188,126 +198,6 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, active: bool, palette: P
     let body = block.inner(area);
     frame.render_widget(block, area);
     body
-}
-
-fn functions(frame: &mut Frame<'_>, area: Rect, explorer: &mut Explorer<'_>, palette: Palette) {
-    let focused = explorer.focus == Focus::Functions;
-    let area = pane(frame, area, "Functions", focused, palette);
-    let visible = &explorer.visible;
-    let range = explorer
-        .functions
-        .viewport(visible.len(), area.height, true);
-    let report = &explorer.view.report;
-    let lines = range
-        .map(|row| {
-            let item = &report.functions[visible[row]];
-            let selected = explorer.functions.row == row;
-            let marker = if selected { "›" } else { " " };
-            let name = item.symbol.as_deref().map_or_else(
-                || {
-                    if item.in_phrase {
-                        "anonymous"
-                    } else {
-                        "session"
-                    }
-                },
-                short_symbol,
-            );
-            let entry = if item.is_entry {
-                "entry"
-            } else if item.is_root {
-                "root"
-            } else {
-                ""
-            };
-            let line = Line::raw(format!(
-                "{marker} f{:<4} {}  {entry}",
-                item.index,
-                clean(name)
-            ));
-            select(line, selected && focused, palette)
-        })
-        .collect::<Vec<_>>();
-    draw_rows(
-        frame,
-        area,
-        lines,
-        explorer.functions.column,
-        "No functions.",
-    );
-}
-
-fn instructions(frame: &mut Frame<'_>, area: Rect, explorer: &mut Explorer<'_>, palette: Palette) {
-    let Some(function) = explorer.function() else {
-        let area = pane(frame, area, "Instructions", true, palette);
-        frame.render_widget(Line::raw("No instructions."), area);
-        return;
-    };
-    let focused = explorer.focus == Focus::Instructions;
-    let name = function.symbol.as_deref().map_or("", short_symbol);
-    let title = format!("f{}  {}", function.index, clean(name));
-    let area = pane(frame, area, title.trim_end(), focused, palette);
-    let [metadata, body] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    frame.render_widget(Line::raw(function_metadata(function)), metadata);
-    let range = explorer
-        .instruction
-        .viewport(function.instructions.len(), body.height, true);
-    let lines = range
-        .map(|row| {
-            instruction_line(
-                function,
-                &function.instructions[row],
-                focused && explorer.instruction.row == row,
-                palette,
-            )
-        })
-        .collect::<Vec<_>>();
-    draw_rows(
-        frame,
-        body,
-        lines,
-        explorer.instruction.column,
-        "No instructions.",
-    );
-}
-
-fn function_metadata(function: &DisasmFunction) -> String {
-    let params = function
-        .params
-        .iter()
-        .map(|slot| format!("r{slot}"))
-        .collect::<Vec<_>>();
-    let scope = if function.in_phrase {
-        "phrase"
-    } else {
-        "session"
-    };
-    let mut line = format!(
-        "({})  ·  {} slots  ·  IR #{}  ·  {}",
-        params.join(","),
-        function.slots,
-        function.ir_code,
-        scope,
-    );
-    let _ = write!(line, "  ·  {}", function.native_region);
-    if let Some(reason) = function.vm_only_reason {
-        let _ = write!(line, " ({reason})");
-    }
-    if function.fused_count > 0 {
-        let _ = write!(line, "  ·  {} fused", function.fused_count);
-    }
-    line
-}
-
-fn short_symbol(symbol: &str) -> &str {
-    if let Some((module, name)) = symbol.rsplit_once('.')
-        && module.starts_with("Repl.")
-    {
-        name
-    } else {
-        symbol
-    }
 }
 
 fn pools(frame: &mut Frame<'_>, area: Rect, explorer: &mut Explorer<'_>, palette: Palette) {
@@ -472,7 +362,7 @@ fn raw(frame: &mut Frame<'_>, area: Rect, explorer: &mut Explorer<'_>, palette: 
     draw_rows(frame, area, lines, explorer.text.column, "No disassembly.");
 }
 
-fn draw_rows(
+pub(super) fn draw_rows(
     frame: &mut Frame<'_>,
     area: Rect,
     lines: Vec<Line<'static>>,
@@ -528,7 +418,13 @@ fn notice_line(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palet
     }
 }
 
-fn footer_line(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palette: Palette) {
+fn footer_line(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    explorer: &Explorer<'_>,
+    palette: Palette,
+    mouse: &mut MouseMap,
+) {
     let tab = match explorer.mode {
         Mode::Code if area.width < FUNCTION_SPLIT && explorer.focus == Focus::Functions => {
             "Tab instructions"
@@ -538,23 +434,32 @@ fn footer_line(frame: &mut Frame<'_>, area: Rect, explorer: &Explorer<'_>, palet
         Mode::Pools => "Tab pool",
         Mode::Text | Mode::Metrics => "Tab code",
     };
+    let style = if explorer.mode == Mode::Code && area.width < FUNCTION_SPLIT {
+        let focus = match explorer.focus {
+            Focus::Functions => Focus::Instructions,
+            Focus::Instructions => Focus::Functions,
+        };
+        mouse.text(area, 0..tab.len(), 0, Action::Focus(focus));
+        Style::default().add_modifier(Modifier::UNDERLINED)
+    } else {
+        Style::default()
+    };
+    let first = |rest| Line::from(vec![Span::styled(tab, style), Span::raw(rest)]);
     let lines = match area.height {
-        0 | 1 => vec![Line::raw(format!(
-            "{tab}  ↑↓  / Find  a Scope  r Profile  t Text  p Pools  m Metrics  e Edit  q Quit"
-        ))],
+        0 | 1 => vec![first(
+            "  ↑↓  / Find  a Scope  r Profile  t Text  p Pools  m Metrics  e Edit  q Quit",
+        )],
         2 => vec![
-            Line::raw(format!(
-                "{tab}  ↑↓ move  ←→ pan  / Find  n next  Backspace back"
-            )),
+            first("  ↑↓ move  ←→ pan  / Find  n next  Backspace back"),
             Line::raw("a Scope  r Profile  t Text  p Pools  m Metrics  e Edit  q Quit"),
         ],
         3 => vec![
-            Line::raw(format!("{tab}  ↑↓ move  ←→ pan  / Find")),
+            first("  ↑↓ move  ←→ pan  / Find"),
             Line::raw("a Scope  r Profile  t Text  p Pools"),
             Line::raw("m Metrics  e Edit  q Quit"),
         ],
         _ => vec![
-            Line::raw(format!("{tab}  ↑↓  ←→  / Find")),
+            first("  ↑↓  ←→  / Find"),
             Line::raw("a Scope  r Profile"),
             Line::raw("t Text  p Pools  m Metrics"),
             Line::raw("e Edit  q Quit"),
