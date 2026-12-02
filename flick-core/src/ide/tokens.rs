@@ -111,6 +111,7 @@ impl Ide<'_> {
             out.push((d.span.start, d.span.end, kind));
         }
         binders(&m.tree, &mut out);
+        placeholders(&m.tree, &mut out);
         // a label that also binds a name, `{ name }`, is that binder
         let own = text.len();
         out.extend(
@@ -193,6 +194,17 @@ fn binders(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
             out.push((t.start, t.end, PARAMETER));
         }
         binders(child, out);
+    }
+}
+
+/// Each placeholder and `_` of an expression: a parameter of its owner.
+fn placeholders(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
+    for child in node.nodes() {
+        if matches!(child.kind, K::PlaceholderExpr | K::HoleExpr) {
+            let (start, end) = child.range();
+            out.push((start, end, PARAMETER));
+        }
+        placeholders(child, out);
     }
 }
 

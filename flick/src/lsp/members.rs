@@ -77,6 +77,19 @@ impl Server {
     /// `textDocument/references`: in the document's analysis and in the
     /// other members that compile the project the symbol is declared in.
     pub(super) fn references(&mut self, path: &Path, offset: u32) -> Reply {
+        // a placeholder's uses are its parameter's, in its owner
+        let snapshot = self.snapshot_for(path);
+        if let Some(file) = snapshot.file(path)
+            && let Some(uses) = ide(snapshot).placeholder_uses(file, offset)
+        {
+            let spots = (uses.into_iter())
+                .map(|(start, end)| spot(snapshot, file, start, end))
+                .collect::<Result<Vec<_>, _>>()?;
+            let locations = spots
+                .into_iter()
+                .map(|(uri, range)| json!({ "uri": uri, "range": range }));
+            return Ok(Value::Array(locations.collect()));
+        }
         let Some((symbol, spots, home)) = self.occurrences_here(path, offset, None)? else {
             return Ok(json!([]));
         };
