@@ -20,18 +20,27 @@ impl<'d> Gen<'_, 'd> {
             limit,
         } = &e.kind
         {
-            return self.generate(body, *strict, *sync, limit.as_deref());
+            return self.generate(body, *strict, *sync, limit.as_deref(), None);
         }
         self.discard(e);
         self.leaf("undefined")
     }
 
-    fn generate(&mut self, body: &Expr, strict: bool, sync: bool, limit: Option<&Expr>) -> Js<'d> {
+    /// A strict list is pushed to `into`, a temporary by default.
+    pub(super) fn generate(
+        &mut self,
+        body: &Expr,
+        strict: bool,
+        sync: bool,
+        limit: Option<&Expr>,
+        into: Option<&str>,
+    ) -> Js<'d> {
         let a = self.a;
         let tail = self.tail.take();
         let result = if strict {
-            let out = self.temp();
-            self.buf.push(self.line(&format!("const {out} = [];")));
+            let out = into.map_or_else(|| self.temp(), str::to_owned);
+            let empty = self.constant(&out, self.leaf("[]"));
+            self.buf.push(empty);
             let saved = (self.collector.replace(out.clone()), self.limit.take());
             self.discard(body);
             (self.collector, self.limit) = saved;
