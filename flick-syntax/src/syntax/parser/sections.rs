@@ -256,11 +256,26 @@ pub(super) fn close(p: &mut Parser, opener: Tok, bare: bool, plain: bool) -> Opt
         let mut indices: Vec<u32> = owner.numbered.iter().map(|&(i, _)| i).collect();
         indices.sort_unstable();
         indices.dedup();
-        indices
-            .iter()
-            .zip(1..)
-            .find(|&(&i, expected)| i != expected)
-            .map(|(_, missing)| (whole, format!("`_{missing}` is missing: a section numbers its placeholders from `_1` without gaps")))
+        let gap = (indices.iter().zip(1..)).find(|&(&i, expected)| i != expected);
+        if gap.is_some() {
+            // each index takes its place among those used, in order: `_2`,
+            // `_4` become `_1`, `_2`, and their order stays
+            let edits = (owner.numbered.iter())
+                .map(|&(i, (start, end))| Edit {
+                    span: p.span(start, end),
+                    replacement: format!(
+                        "_{}",
+                        indices
+                            .iter()
+                            .position(|&j| j == i)
+                            .and_then(|at| u32::try_from(at + 1).ok())
+                            .unwrap_or(i)
+                    ),
+                })
+                .collect();
+            repairs.push(("number them from `_1` without gaps".to_owned(), edits));
+        }
+        gap.map(|(_, missing)| (whole, format!("`_{missing}` is missing: a section numbers its placeholders from `_1` without gaps")))
     };
     let valid = problem.is_none() && !owner.spoiled;
     if let Some((span, message)) = problem {

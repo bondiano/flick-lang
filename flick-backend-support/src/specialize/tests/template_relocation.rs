@@ -100,11 +100,11 @@ fn rebind_template_spans_and_reject_body_or_origin_changes() {
     let ExprKind::Lambda { body, .. } = &mut body.kind else {
         panic!("First.id lambda")
     };
-    let cond = Expr::with_ty(
+    let always = Expr::with_ty(
         ExprKind::Lit(Lit::Bool(true)),
         span(),
         Some(bare("Prelude", "Bool")),
     );
-    body.kind = ExprKind::If(Box::new(cond), body.clone(), body.clone());
+    body.kind = ExprKind::If(Box::new(always), body.clone(), body.clone());
     assert_eq!(run(&program, "locked-origin-a", &page).1, (0, 1));
 }

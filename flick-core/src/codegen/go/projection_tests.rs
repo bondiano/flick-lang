@@ -48,13 +48,15 @@ const PROGRAM: &str = "module App exposing (main, cities, zips, city, computes)\
     zips : List User -> List Int\nlet zips users =\n  let get = fun u -> u.address.zip\n  List.map get users\n\n\
     city : User -> String\nlet city user = user |> .address.city\n\n\
     computes : List User -> List Int\nlet computes users = List.map (fun u -> u.address.zip + 1) users\n\n\
-    main : Unit ->{Host.Console; AppError} Unit\n\
-    let main () =\n  let ada = { name = \"Ada\"; address = { city = \"London\"; zip = 1 } }\n  \
+    main : Unit ->{Host.Arguments, Host.Console; AppError} Unit\n\
+    let main () =\n  let zip = List.length (Platform.args ())\n  \
+    let ada = { name = \"Ada\"; address = { city = \"London\"; zip = zip } }\n  \
     Platform.stdout_line (show (cities [ada], zips [ada], city ada, computes [ada]))\n";
 
 /// Inlined into `main` or not, no projection is called per element: the
 /// only callback and the only call of `List.map` are those of the function
-/// that computes.
+/// that computes. A `zip` read at run time keeps the release evaluator from
+/// computing the maps.
 #[test]
 fn the_builtin_map_of_a_projection_is_a_loop_without_a_callback() {
     let go = release(PROGRAM, &["main", "cities", "zips", "city", "computes"]);

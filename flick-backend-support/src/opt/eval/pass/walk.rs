@@ -169,21 +169,22 @@ impl<'a> PassCtx<'a, '_> {
                     Hint::NonConcrete
                 }
             }
-            ExprKind::Each {
-                stop,
-                pat,
-                source,
-                body,
-                ..
-            } => {
-                if let Some(stop) = stop {
-                    self.visit_expr(stop, env, false, depth + 1);
-                }
-                self.visit_expr(source, env, false, depth + 1);
-                let mut body_env = env.clone();
-                shadow_pat(pat, &mut body_env);
-                self.visit_expr(body, &body_env, false, depth + 1);
+            ExprKind::Each { .. } => {
+                self.visit_each(e, env, depth);
                 Hint::NonConcrete
+            }
+            // the machine runs the clauses, so only the outer source must be known
+            ExprKind::Generate {
+                body,
+                strict: true,
+                sync: false,
+                limit: None,
+            } if matches!(body.kind, ExprKind::Each { stop: None, .. }) => {
+                if self.visit_each(body, env, depth + 1) == Hint::Concrete {
+                    self.eval_attempt_hint(e, env)
+                } else {
+                    Hint::NonConcrete
+                }
             }
             ExprKind::Handle(h) => {
                 for eff in &mut h.effects {
@@ -205,6 +206,31 @@ impl<'a> PassCtx<'a, '_> {
                 Hint::NonConcrete
             }
         }
+    }
+
+    /// Visits the parts of an `Each`; the hint is the one of its source.
+    fn visit_each<'e>(&mut self, e: &'e mut Expr, env: &Env<'e>, depth: u32) -> Hint
+    where
+        'a: 'e,
+    {
+        let ExprKind::Each {
+            stop,
+            pat,
+            source,
+            body,
+            ..
+        } = &mut e.kind
+        else {
+            return Hint::NonConcrete;
+        };
+        if let Some(stop) = stop {
+            self.visit_expr(stop, env, false, depth + 1);
+        }
+        let hint = self.visit_expr(source, env, false, depth + 1);
+        let mut body_env = env.clone();
+        shadow_pat(pat, &mut body_env);
+        self.visit_expr(body, &body_env, false, depth + 1);
+        hint
     }
 
     fn visit_arms<'e>(&mut self, arms: &'e mut [Arm], env: &Env<'e>, depth: u32)

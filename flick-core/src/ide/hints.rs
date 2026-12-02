@@ -101,6 +101,15 @@ impl Ide<'_> {
                     out.push((name.end, format!(": {}", show_signature(ty))));
                 }
             }
+            // a numbered section passed on: its parameters' order is not
+            // the order it reads them in
+            K::SectionExpr
+                if parent.is_some_and(|p| p.kind != K::Block)
+                    && has_placeholder(node)
+                    && let Some(ty) = m.typing.types.get(&node.range()) =>
+            {
+                out.push((node.range().1, format!(" : {}", show_signature(ty))));
+            }
             K::BinExpr => {
                 let Some(pipe) = node
                     .child_tokens()
@@ -132,6 +141,12 @@ impl Ide<'_> {
         out.sort();
         out
     }
+}
+
+/// Whether `node` holds a numbered placeholder.
+fn has_placeholder(node: &Node) -> bool {
+    node.nodes()
+        .any(|n| n.kind == K::PlaceholderExpr || n.kind != K::SectionExpr && has_placeholder(n))
 }
 
 fn walk<'a>(node: &'a Node, f: &mut dyn FnMut(&'a Node, Option<&'a Node>)) {

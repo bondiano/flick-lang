@@ -205,6 +205,12 @@ impl Ide<'_> {
         if let Some(hover) = self.head_hover(file, offset) {
             return Some(hover);
         }
+        if let Some(hover) = self
+            .rewrite_hover(file, offset)
+            .or_else(|| self.operator_section_hover(file, offset))
+        {
+            return Some(hover);
+        }
         if let Some((code, note, range)) = self
             .contract_keyword(file, offset)
             .or_else(|| self.keyword(file, offset))

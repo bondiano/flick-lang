@@ -8,6 +8,7 @@ mod apply;
 mod block;
 mod call;
 mod frame;
+mod generate;
 mod ops;
 mod ret;
 
@@ -289,6 +290,24 @@ impl<'a, 'b> Machine<'a, 'b> {
             ExprKind::Not(inner) => (FrameKind::Unary(UnaryOp::Not), inner.as_ref(), false),
             ExprKind::Ignore(inner) => (FrameKind::Unary(UnaryOp::Ignore), inner.as_ref(), false),
             ExprKind::Unwrap(inner) => (FrameKind::Unary(UnaryOp::Unwrap), inner.as_ref(), false),
+            ExprKind::Generate {
+                body,
+                strict: true,
+                sync: false,
+                limit: None,
+            } => (
+                FrameKind::Generate { items: Vec::new() },
+                body.as_ref(),
+                false,
+            ),
+            ExprKind::Each {
+                stop: None,
+                pat,
+                source,
+                body,
+                ..
+            } => (FrameKind::EachSource { pat, body }, source.as_ref(), true),
+            ExprKind::Yield(inner) => (FrameKind::Yield, inner.as_ref(), false),
             ExprKind::Label(_) => return Err(StopReason::UnknownOp),
             _ => return Err(StopReason::UnsafeContext),
         };
