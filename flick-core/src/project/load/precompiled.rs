@@ -254,11 +254,14 @@ fn key_of(
         "sources",
         (cache.identity)(dir, library.checksum.as_deref())?,
     );
+    let mut locked = library.origin.is_some() && library.checksum.is_some();
     for dependency in &library.dependencies {
         let found = key_of(dependency, libraries, config, cache, keys)?;
+        locked &= found.starts_with("locked-v1-");
         key.add(format!("dependency {dependency}"), found);
     }
-    let key = key.finish();
+    let domain = if locked { "locked-v1" } else { "local-v1" };
+    let key = format!("{domain}-{}", key.sha256());
     keys.insert(name.to_owned(), Some(key.clone()));
     Some(key)
 }
