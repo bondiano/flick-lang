@@ -463,3 +463,74 @@ let help = Meta.help_text (None : Option User)
     assert!(run(&changed_type, &mut cache).is_empty());
     assert!(plugin.derives.load(Ordering::Relaxed) >= 9);
 }
+
+/// T02: compiler source locations and plugin text reads have separate dependencies.
+#[cfg(all(feature = "native-project", feature = "ide"))]
+#[test]
+fn formatting_moves_spans_while_only_observed_docs_rerun_the_plugin() {
+    use crate::ir::identity::canonical_body;
+    use crate::project::load::compile_with;
+    use flick_ir::ItemKind;
+
+    let initial = r"module App.Main exposing (User(..), answer)
+
+import Meta
+
+/// Account profile
+type User = User { alpha : Int } deriving Meta.CliForm
+
+answer : Int
+let answer = 7
+";
+    let (host, plugin) = MetaHost::with_meta(initial);
+    let mut cache = ModuleCache::default();
+    let mut compile_answer = |src: &str| {
+        host.write("/p/src/App/Main.fl", src);
+        let mut sources = SourceMap::default();
+        let project = project_with(&mut sources, &["meta"]);
+        let (diags, program, _) = compile_with(
+            &host,
+            &mut sources,
+            Some(&project),
+            &roots(),
+            None,
+            None,
+            Some(&mut cache),
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let module = &program
+            .modules
+            .iter()
+            .find(|m| m.ir.name == "App.Main")
+            .expect("main module")
+            .ir;
+        let (item, span) = module
+            .items
+            .iter()
+            .find_map(|i| match &i.kind {
+                ItemKind::Value { name, body, .. } if name == "answer" => Some((i, body.span)),
+                _ => None,
+            })
+            .expect("compiled answer");
+        assert_eq!(&sources.get(span.file).text[span.range()], "7");
+        let origins = BTreeMap::from([("Prelude".into(), "std".into())]);
+        (
+            canonical_body(item, &origins).expect("integer body").hash(),
+            span.start,
+        )
+    };
+    let original = compile_answer(initial);
+    assert_eq!(plugin.derives.load(Ordering::Relaxed), 1);
+    assert_eq!(compile_answer(initial), original);
+    assert_eq!(plugin.derives.load(Ordering::Relaxed), 1);
+    let formatted = initial.replace("answer : Int", "\n\nanswer : Int");
+    let shifted = compile_answer(&formatted);
+    assert_eq!(shifted, (original.0, original.1 + 2));
+    assert_eq!(plugin.derives.load(Ordering::Relaxed), 1);
+
+    let observed = formatted.replace("Account", "Billing");
+    assert_eq!(compile_answer(&observed), shifted);
+    assert_eq!(plugin.derives.load(Ordering::Relaxed), 2);
+    assert_eq!(compile_answer(&observed), shifted);
+    assert_eq!(plugin.derives.load(Ordering::Relaxed), 2);
+}

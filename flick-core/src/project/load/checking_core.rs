@@ -41,8 +41,20 @@ impl Checking<'_> {
         let known = |name: &str| self.visible_interface(loaded, interfaces, name);
         let lookup = |name: &str| known(name).cloned();
         let contracts = |name: &str| self.raw_interface(interfaces, name).cloned();
-        let check = || {
-            let mut output = self.timed(loaded, &lookup, &contracts);
+        let check = |recorder: Option<&Recorder>| {
+            let tracked = |name: &str| {
+                if let Some(recorder) = recorder {
+                    recorder.record(View::Visible, name);
+                }
+                lookup(name)
+            };
+            let raw = |name: &str| {
+                if let Some(recorder) = recorder {
+                    recorder.record(View::Raw, name);
+                }
+                contracts(name)
+            };
+            let mut output = self.timed(loaded, &tracked, &raw);
             if loaded.scope_of.is_some() {
                 output = lexical_scope_output(output);
             }
@@ -59,11 +71,15 @@ impl Checking<'_> {
             || (self.proving && loaded.has_laws())
             || self.proves_contracts(loaded);
         let Some(cache) = self.cache.filter(|_| !fresh) else {
-            return (check(), None, None, Reason::Changed(Vec::new()));
+            return (check(None), None, None, Reason::Changed(Vec::new()));
         };
+        let recorder = Recorder::default();
         #[cfg(feature = "native-project")]
         if let Some(store) = &cache.store {
-            let (output, digest, reason) = self.stored(loaded, store, interfaces, digests, check);
+            let (output, digest, reason) =
+                self.stored(loaded, store, interfaces, digests, &recorder, || {
+                    check(Some(&recorder))
+                });
             return (output, None, digest, reason);
         }
         #[cfg(not(feature = "native-project"))]
@@ -72,9 +88,14 @@ impl Checking<'_> {
         // an output that was lowered serves a run that would not lower: an
         // error in another module changes nothing the module reads
         let entry = cache.entries.get(&loaded.path);
-        key.lower |= entry.is_some_and(|(cached, _)| cached.lower);
+        key.lower |= entry.is_some_and(|(cached, _, _)| cached.lower);
+        let read = |input: &trace::Lookup| {
+            self.observe(loaded, interfaces, input, |i| Some(comparable_copy(i)))
+        };
         match entry {
-            Some((cached, output)) if *cached == key || stale_reuse(cache, cached, &key) => {
+            Some((cached, output, reads))
+                if (*cached == key && reads.valid(read)) || stale_reuse(cache, cached, &key) =>
+            {
                 let mut output = output.clone();
                 // re-exported names are declared where their module now says
                 for import in &loaded.syntax.imports {
@@ -84,16 +105,23 @@ impl Checking<'_> {
                     }
                 }
                 debug!(module = %loaded.name, "module reused");
-                (output, Some(key), None, Reason::Reused)
+                (output, Some((key, reads.clone())), None, Reason::Reused)
             }
             _ => {
                 let imports = (loaded.syntax.imports.iter())
                     .chain(&loaded.syntax.inline_imports)
                     .map(|i| i.module.as_str());
-                let changed = (entry.filter(|_| cache.explain))
-                    .map_or_else(Vec::new, |(cached, _)| cached.differs(&key, imports));
+                let changed = entry.filter(|_| cache.explain).map_or_else(Vec::new, |(cached, _, _)| {
+                    if *cached == key {
+                        vec!["observed interface".to_owned()]
+                    } else {
+                        cached.differs(&key, imports)
+                    }
+                });
                 key.lower = self.lowers(loaded);
-                (check(), Some(key), None, Reason::Changed(changed))
+                let output = check(Some(&recorder));
+                let keep = recorder.observe(read).map(|reads| (key, reads));
+                (output, keep, None, Reason::Changed(changed))
             }
         }
     }

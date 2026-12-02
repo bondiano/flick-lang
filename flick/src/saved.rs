@@ -2,24 +2,59 @@
 //! not at all, and removed once nothing reads them. Every failure only
 //! means the work they save is done again.
 
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use std::{fs, io, process};
 
-/// Writes `bytes` to `path` through a file beside it, so no reader sees
-/// half of them, making the directory first. A failure leaves nothing
-/// behind.
+const STAGING: &str = ".flick-write-";
+static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+/// Rename the completed file on its destination filesystem. A cache needs
+/// atomic visibility across processes; a power loss can still leave a miss.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+    replace(path, |file| file.write_all(bytes))
+}
+
+fn replace(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    let (pending, mut file) = loop {
+        let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        let pending = dir.join(format!("{STAGING}{}-{n}.tmp", process::id()));
+        match File::create_new(&pending) {
+            Ok(file) => break (pending, file),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let result = file
+        .lock()
+        .and_then(|()| fill(&mut file))
+        .and_then(|()| fs::rename(&pending, path));
+    if result.is_err() {
+        let _ = fs::remove_file(pending);
     }
-    let mut pending = path.as_os_str().to_owned();
-    pending.push(format!(".{}.tmp", process::id()));
-    let pending = PathBuf::from(pending);
-    fs::write(&pending, bytes)
-        .and_then(|()| fs::rename(&pending, path))
-        .inspect_err(|_| {
-            let _ = fs::remove_file(&pending);
-        })
+    result
+}
+
+/// Collect abandoned staging files only when their writer no longer holds
+/// the lock. The age threshold also covers the interval between create and lock.
+fn collect_staging(path: &Path) {
+    let old = |mtime: std::time::SystemTime| {
+        mtime
+            .elapsed()
+            .is_ok_and(|age| age >= Duration::from_hours(1))
+    };
+    if let Ok(file) = File::options().read(true).write(true).open(path)
+        && file.metadata().and_then(|m| m.modified()).is_ok_and(old)
+        && file.try_lock().is_ok()
+        && fs::metadata(path).and_then(|m| m.modified()).is_ok_and(old)
+    {
+        let _ = fs::remove_file(path);
+    }
 }
 
 /// Removes the files of `dir` named `prefix…` that another binary of the
@@ -31,7 +66,9 @@ pub fn evict_others(dir: &Path, prefix: &str, binary: &str) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(prefix) && !name.starts_with(binary) {
+        if name.starts_with(STAGING) {
+            collect_staging(&entry.path());
+        } else if name.starts_with(prefix) && !name.starts_with(binary) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -45,6 +82,10 @@ pub fn keep_newest(dir: &Path, keep: usize) {
     let mut files: Vec<_> = entries
         .flatten()
         .filter_map(|entry| {
+            if entry.file_name().to_string_lossy().starts_with(STAGING) {
+                collect_staging(&entry.path());
+                return None;
+            }
             let written = entry.metadata().ok()?.modified().ok()?;
             Some((written, entry.path()))
         })
@@ -124,3 +165,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "saved/concurrent_tests.rs"]
+mod concurrent_tests;

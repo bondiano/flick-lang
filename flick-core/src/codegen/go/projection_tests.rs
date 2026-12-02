@@ -58,20 +58,14 @@ const PROGRAM: &str = "module App exposing (main, cities, zips, city, computes)\
 #[test]
 fn the_builtin_map_of_a_projection_is_a_loop_without_a_callback() {
     let go = release(PROGRAM, &["main", "cities", "zips", "city", "computes"]);
-    assert_eq!(go.matches("F_List__map(").count(), 1, "{go}");
-    assert_eq!(go.matches("flickrt.Fn(").count(), 1, "{go}");
-    assert!(go.contains("return F_List__map(fb, flickrt.Fn("), "{go}");
-    // `cities` and `zips` loop over the slices of their lists, with room for
-    // every element made first, reading two fields of each
-    assert_eq!(go.matches("for _, ").count(), 2, "{go}");
-    assert_eq!(
-        go.matches(" := make([]flickrt.Value, 0, len(flickrt.List(")
-            .count(),
-        2,
-        "{go}"
-    );
-    assert!(
-        go.contains("flickrt.Field(flickrt.Field(l__x24_elem2, \"address\"), \"zip\")"),
-        "{go}"
-    );
+    // `cities` and `zips` compile to indexed typed-slice loops reading struct fields directly,
+    // while `computes` is the sole callback-bearing `ListMapSlice` call.
+    assert!(!go.contains("F_List__map("), "{go}");
+    assert!(!go.contains("flickrt.Fn("), "{go}");
+    assert!(!go.contains("flickrt.Field("), "{go}");
+    assert!(!go.contains("[]flickrt.Value"), "{go}");
+    assert_eq!(go.matches("flickrt.ListMapSlice(").count(), 1, "{go}");
+    assert_eq!(go.matches(" := make([]int32, len(").count(), 1, "{go}");
+    assert_eq!(go.matches(" := make([]string, len(").count(), 1, "{go}");
+    assert!(go.contains("l__x24_elem2.f0.f1"), "{go}");
 }

@@ -65,8 +65,10 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
          type Shape = Dot | Circle Float | Rect Float Float | Group (List Shape)\n\n\
          area : Shape -> Float\n\
          let rec area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
+         poly : a -> a\n\
+         let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0), area (Circle 1.0), [Some 1]))\n",
+         let main () = Platform.stdout_line (show (area (Rect 2.0 3.0), area (Circle 1.0), poly (Some 1)))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
@@ -232,8 +234,10 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
          type Tree = Leaf | Node Tree Int Tree\n\n\
          depth : Tree -> Int\n\
          let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
+         poly : a -> a\n\
+         let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), [(None : Option Int)], [LT]))\n",
+         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), poly (None : Option Int), poly LT))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {

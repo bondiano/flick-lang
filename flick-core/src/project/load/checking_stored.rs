@@ -32,6 +32,7 @@ pub type SaveInputs = dyn Fn(&str, &[(String, String)]) + Send + Sync;
 /// warnings, so with nothing to report.
 #[derive(Serialize, Deserialize)]
 pub struct SavedModule {
+    reads: Trace<Observation<String>>,
     interface: Interface,
     declarations: Arc<Interface>,
     /// The IR with its spans in file 0, when the run lowered the module.
@@ -50,14 +51,17 @@ impl Checking<'_> {
         store: &ModuleStore,
         interfaces: &[Option<Interface>],
         digests: &[Option<String>],
+        recorder: &Recorder,
         check: impl FnOnce() -> Output,
     ) -> (Output, Option<String>, Reason) {
+        let read = |key: &trace::Lookup| self.observe(loaded, interfaces, key, exported_digest);
         let signed = self.stored_key(loaded, store, interfaces, digests);
         let wants_ir = self.lower && !self.lower_packages_only;
         // the inputs of a key are recorded by the digest of its path
         let path = signed.as_ref().and_then(|(_, parts)| {
             (parts.iter()).find(|(label, _)| label == "path").map(|(_, digest)| digest.clone())
         });
+        let mut stale_reads = false;
         if let Some((key, _)) = &signed {
             // one saved with the IR serves a run that does not lower too
             let found = (!wants_ir)
@@ -65,14 +69,18 @@ impl Checking<'_> {
                 .flatten()
                 .or_else(|| (store.load)(&format!("{key}-i")));
             if let Some(saved) = found {
-                debug!(module = %loaded.name, "module taken from the store");
-                let digest = saved.digest.clone();
-                let restored = self.restored(loaded, saved, wants_ir, interfaces);
-                return (restored, Some(digest), Reason::Restored);
+                if saved.reads.valid(read) {
+                    debug!(module = %loaded.name, "module taken from the store");
+                    let digest = saved.digest.clone();
+                    let restored = self.restored(loaded, saved, wants_ir, interfaces);
+                    return (restored, Some(digest), Reason::Restored);
+                }
+                stale_reads = true;
             }
         }
         let reason = match (&signed, &path) {
             _ if !self.cache.is_some_and(|c| c.explain) => Reason::Changed(Vec::new()),
+            _ if stale_reads => Reason::Changed(vec!["observed interface".to_owned()]),
             (Some((_, parts)), Some(path)) => Reason::Changed(
                 (store.inputs)(path).map_or_else(Vec::new, |saved| {
                     let imports: Vec<&str> =
@@ -86,7 +94,8 @@ impl Checking<'_> {
         let digest = exported_digest(&output.exported);
         if let (Some((key, parts)), Some(digest)) = (&signed, &digest)
             && output.diagnostics.is_empty()
-            && let Some(saved) = saved_module(loaded.file, &output, digest.clone())
+            && let Some(reads) = recorder.observe(read)
+            && let Some(saved) = saved_module(loaded.file, &output, digest.clone(), reads)
         {
             let which = if saved.ir.is_some() { "i" } else { "n" };
             (store.save)(&format!("{key}-{which}"), &saved);
@@ -216,10 +225,16 @@ impl Checking<'_> {
             let _ = writeln!(modules, "{name} {:?}", self.modules[j].root);
         }
         key.add("modules", modules);
+        let names = reads::value_names(loaded, self.text_of(loaded));
         for (n, import) in loaded.syntax.imports.iter().enumerate() {
             // a test companion or focused REPL phrase reads all its module declares
             let digest = if self.sees_private_of(&loaded.name, import.module.as_str()) {
                 exported_digest(self.privates.get(&import.module)?)?
+            } else if let Some(&j) = self.by_name.get(&import.module)
+                && let Some(view) = interfaces[j].as_ref()
+                && let Some(narrow) = names.as_ref().and_then(|names| reads::project(view, names))
+            {
+                exported_digest(&narrow)?
             } else {
                 self.import_digest(&import.module, digests)?
             };
@@ -286,7 +301,7 @@ fn exported_digest(exported: &Interface) -> Option<String> {
 
 /// What to save of `output`, a module of `file` checked cleanly, with its
 /// IR in file 0; `None` when the IR has spans in another file.
-fn saved_module(file: FileId, output: &Output, digest: String) -> Option<SavedModule> {
+fn saved_module(file: FileId, output: &Output, digest: String, reads: Trace<Observation<String>>) -> Option<SavedModule> {
     let mut ir = output.ir.as_deref().cloned();
     let mut own = true;
     if let Some(ir) = &mut ir {
@@ -296,6 +311,7 @@ fn saved_module(file: FileId, output: &Output, digest: String) -> Option<SavedMo
         });
     }
     own.then(|| SavedModule {
+        reads,
         interface: output.interface.clone(),
         declarations: Arc::clone(&output.declarations),
         ir,

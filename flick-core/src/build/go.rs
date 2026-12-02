@@ -223,7 +223,7 @@ fn compile_go_entry(
     });
     diagnostics.extend(output.diagnostics.iter().cloned().map(unsupported));
     if let Some(s) = spec {
-        match specialize::finish_report(&output.files, s.stats, spec_config, own, &roots) {
+        match specialize::finish_report(&output, s.stats, spec_config, own, &roots) {
             Ok(report) => reports.push(report),
             Err(u) => diagnostics.push(unsupported(u)),
         }
