@@ -1,5 +1,7 @@
 use std::cmp::Reverse;
 
+use serde::Serialize;
+
 use crate::source::Span;
 
 use super::{Code, codes};
@@ -36,6 +38,66 @@ pub struct Fix {
     pub edits: Vec<Edit>,
     /// Keeps the program's meaning, so `flick check --fix` applies it.
     pub safe: bool,
+    /// The evidence of a canonical rewrite, for a fix that is one.
+    pub rewrite: Option<Rewrite>,
+}
+
+/// What a canonical rewrite records so that every caller, `flick check
+/// --fix`, `flick fmt` and the editor, can check it before making it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Rewrite {
+    /// The stable id of the rule, such as `canonical.operator-section`.
+    pub rule: &'static str,
+    pub safety: Safety,
+    /// The cost of the written form and of its replacement; the second is
+    /// strictly less.
+    pub costs: [Cost; 2],
+    /// The text the fix's one edit replaces, as it was checked: a source
+    /// that no longer reads it there is stale.
+    pub before: String,
+}
+
+/// Why a rewrite keeps the program's meaning. The first two may be made
+/// without asking; the last two only on a user's request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Safety {
+    /// Both forms desugar to the same function.
+    DesugaringEquivalent,
+    /// The typed program shows them equal.
+    ProvenSafe,
+    /// A change of meaning or of evaluation the user chooses.
+    ManualRefactoring,
+    Unsupported,
+}
+
+impl Safety {
+    pub fn automatic(self) -> bool {
+        matches!(self, Safety::DesugaringEquivalent | Safety::ProvenSafe)
+    }
+}
+
+/// A form's cost: its tokens, then the rank of its family, compared in
+/// that order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Cost {
+    pub tokens: u32,
+    pub rank: u8,
+}
+
+impl Fix {
+    /// Whether `text`, the source of the fix's file, still reads what the
+    /// rewrite was checked against; a fix without a rewrite has nothing to
+    /// compare.
+    pub fn current(&self, text: &str) -> bool {
+        let Some(rewrite) = &self.rewrite else {
+            return true;
+        };
+        let [edit] = &self.edits[..] else {
+            return false;
+        };
+        text.get(edit.span.range()) == Some(rewrite.before.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +207,20 @@ impl Diagnostic {
             message,
             edits,
             safe,
+            rewrite: None,
+        });
+        self
+    }
+
+    /// A canonical rewrite: one edit, safe when `rewrite`'s safety lets it
+    /// be made without asking.
+    #[must_use]
+    pub fn with_rewrite(mut self, message: String, edit: Edit, rewrite: Rewrite) -> Self {
+        self.fixes.push(Fix {
+            message,
+            edits: vec![edit],
+            safe: rewrite.safety.automatic(),
+            rewrite: Some(rewrite),
         });
         self
     }
