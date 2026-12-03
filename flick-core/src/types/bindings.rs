@@ -48,7 +48,7 @@ impl LetParts<'_> {
                 let mut statements = b.nodes();
                 matches!(
                     (statements.next(), statements.next()),
-                    (Some(s), None) if matches!(s.kind, K::FunExpr | K::SectionExpr | K::OperatorSection)
+                    (Some(s), None) if matches!(s.kind, K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection)
                         || super::holes::has_hole(s)
                 )
             })

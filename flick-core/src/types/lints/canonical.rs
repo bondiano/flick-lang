@@ -62,6 +62,7 @@ fn owns_holes(kind: K) -> bool {
             | K::SectionExpr
             | K::OperatorSection
             | K::FunExpr
+            | K::ClauseFunExpr
             | K::LetDecl
             | K::TaskExpr
             | K::LazyExpr

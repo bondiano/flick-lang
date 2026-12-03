@@ -276,7 +276,7 @@ fn lexical_exit(node: &Node) -> bool {
     }
     if matches!(
         node.kind,
-        K::FunExpr | K::TaskExpr | K::LoopExpr | K::WhileExpr | K::ForExpr
+        K::FunExpr | K::ClauseFunExpr | K::TaskExpr | K::LoopExpr | K::WhileExpr | K::ForExpr
     ) {
         return false;
     }

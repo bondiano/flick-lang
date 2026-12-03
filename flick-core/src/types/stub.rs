@@ -98,6 +98,7 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use crate::source::SourceMap;
+    use crate::types::lint_tests::assert_fix;
 
     /// `text` after the first fix of the diagnostic with `code`.
     fn fixed(body: &str, code: &str) -> String {
@@ -137,6 +138,76 @@ mod tests {
             "FLICK-T001",
         );
         assert!(out.ends_with("let p = Point.schema\n"), "{out}");
+    }
+
+    #[test]
+    fn clause_fixes_preserve_curried_columns_and_written_tuples() {
+        for (domain, clauses, missing) in [
+            (
+                "Bool -> Bool",
+                "| true, true -> 0\n  | false, false -> 1",
+                "  | false, true -> todo\n  | true, false -> todo",
+            ),
+            (
+                "(Bool, Bool)",
+                "| (true, true) -> 0\n  | (false, false) -> 1",
+                "  | (false, true) -> todo\n  | (true, false) -> todo",
+            ),
+            (
+                "Bool -> Bool -> Bool",
+                "| x, y, z when x && y && z -> 1",
+                "  | _, _, _ -> todo",
+            ),
+        ] {
+            let text = format!("f : {domain} -> Int\nlet f = fun\n  {clauses}");
+            let want = format!("{text}\n{missing}");
+            assert_fix(&text, "FLICK-T009", &want);
+        }
+    }
+
+    #[test]
+    fn missing_outer_arms_follow_the_written_inline_arms() {
+        for (domain, clauses, fixed) in [
+            (
+                "Bool -> Bool -> Int",
+                "fun | true -> fun | _ -> 0",
+                "fun | true -> (fun | _ -> 0)\n  | false -> todo",
+            ),
+            (
+                "Bool -> Int",
+                "fun | x when x -> match x with | _ -> 0",
+                "fun | x when x -> (match x with | _ -> 0)\n  | _ -> todo",
+            ),
+            (
+                "Bool -> Bool -> Int",
+                "fun b -> match b with | true -> fun | _ -> 0",
+                "fun b -> match b with | true -> (fun | _ -> 0)\n  | false -> todo",
+            ),
+            (
+                "Bool -> Bool -> Int",
+                "(match _1 with | true -> match _2 with | _ -> 0)",
+                "(match _1 with\n  | true -> match _2 with | _ -> 0\n  | false -> todo)",
+            ),
+            (
+                "Bool -> Bool -> Int",
+                "(match _1 with | true -> match _2 with\n    | _ -> 0)",
+                "(match _1 with\n  | true -> match _2 with\n    | _ -> 0\n  | false -> todo)",
+            ),
+            (
+                "Bool -> Bool -> String",
+                "(match _1 with | b when b -> match _2 with\n    // keep this comment\n    | _ -> \"  | raw -> text  \" // keep with this arm\n)",
+                "(match _1 with\n  | b when b -> match _2 with\n    // keep this comment\n    | _ -> \"  | raw -> text  \" // keep with this arm\n  | _ -> todo\n)",
+            ),
+            (
+                "Bool -> Bool -> Int",
+                "(match _1 with | true ->\n    match _2 with\n    | _ -> 0)",
+                "(match _1 with | true ->\n    match _2 with\n    | _ -> 0\n  | false -> todo)",
+            ),
+        ] {
+            let text = format!("f : {domain}\nlet f = {clauses}");
+            let want = format!("f : {domain}\nlet f = {fixed}");
+            assert_fix(&text, "FLICK-T009", &want);
+        }
     }
 
     #[test]

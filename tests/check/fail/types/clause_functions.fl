@@ -1,0 +1,52 @@
+module App.ClauseFunctions exposing (..)
+
+incomplete : Bool -> Bool -> Int
+let incomplete = fun
+  | true, true -> 1
+  | false, false -> 2
+
+only_guarded : Bool -> Bool -> Int
+let only_guarded = fun
+  | x, y when x == y -> 1
+
+unreachable : Bool -> Bool -> Int
+let unreachable = fun
+  | _, _ -> 0
+  | true, false -> 1
+
+bad_guard : Int -> Int
+let bad_guard = fun
+  | n when n -> n
+  | _ -> 0
+
+service Gate =
+  allow : Int ->{} Bool
+
+runtime_guard : Int ->{Gate} Int
+let runtime_guard = fun
+  | n when Gate.allow n -> n
+  | _ -> 0
+
+escaped : Option Int -> Int
+let escaped = fun
+  | Some n -> n
+  | None -> n
+
+disagree : Bool -> Int
+let disagree = fun
+  | true -> 0
+  | false -> "wrong"
+
+captured : Int -> FuncRef (Option Int -> Int)
+let captured fallback = fun
+  | Some n -> n
+  | None -> fallback
+
+//~ FLICK-T009 @4:18-4:21 is not matched
+//~ FLICK-T009 @9:20-9:23 is not matched
+//~ FLICK-T010 @15:5-15:16 this arm is never reached
+//~ FLICK-T003 @19:12-19:13 expected
+//~ FLICK-E001 @27:12-27:24 guard must be pure
+//~ FLICK-T001 @33:13-33:14 cannot find
+//~ FLICK-T003 @38:14-38:21 expected
+//~ FLICK-F015 @43:13-43:21 the lambda captures `fallback`

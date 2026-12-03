@@ -210,7 +210,7 @@ impl Keyed {
         let parts: Vec<&Node> = node.nodes().collect();
         self.visit(node, &parts, in_function, names, watched);
         let inner = in_function
-            || node.kind == K::FunExpr
+            || matches!(node.kind, K::FunExpr | K::ClauseFunExpr)
             || super::holes::has_hole(node)
             || (node.kind == K::LetDecl && parts.iter().any(|n| n.kind == K::Params));
         for child in parts {

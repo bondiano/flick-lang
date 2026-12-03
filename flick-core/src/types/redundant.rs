@@ -49,6 +49,7 @@ impl Checker<'_> {
             (
                 K::Block
                 | K::FunExpr
+                | K::ClauseFunExpr
                 | K::IfExpr
                 | K::MatchExpr
                 | K::TryExpr
