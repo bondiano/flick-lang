@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _, PermissionsExt as _};
 #[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixListener;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::os::unix::net::UnixStream;
 
 #[cfg(unix)]
 use rustix::fs::Mode;
@@ -200,23 +202,15 @@ pub(super) fn current_euid() -> u32 {
 }
 
 /// Verifies that the peer of `stream` has effective UID `expected_uid`.
-#[cfg(unix)]
-pub(super) fn verify_unix_peer_uid(stream: &UnixStream, expected_uid: u32) -> Result<u32, String> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        let cred = socket_peercred(stream)
-            .map_err(|err| format!("failed to read peer credentials: {err}"))?;
-        let peer_uid = cred.uid.as_raw();
-        if peer_uid != expected_uid {
-            return Err(format!("unauthorized unix peer uid {peer_uid}"));
-        }
-        Ok(peer_uid)
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn verify_unix_peer_uid(stream: &UnixStream, expected_uid: u32) -> Result<(), String> {
+    let cred =
+        socket_peercred(stream).map_err(|err| format!("failed to read peer credentials: {err}"))?;
+    let peer_uid = cred.uid.as_raw();
+    if peer_uid != expected_uid {
+        return Err(format!("unauthorized unix peer uid {peer_uid}"));
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        let _ = stream;
-        Ok(expected_uid)
-    }
+    Ok(())
 }
 
 /// Removes ephemeral socket and token files when [`super::AttachServer`] shuts down.

@@ -300,24 +300,30 @@ fn assert_http_attach_hotswap(
     );
 }
 
-const SLEEP_ATTACH_MAIN: &str = r#"module App.Main exposing (greeting, main)
+// Keep a timer pending until the harness stops the server after the last client.
+const TCP_ATTACH_MAIN: &str = r#"module App.Main exposing (greeting, main)
 
 import Host
 
 greeting : String
 let greeting = "hello"
 
+keep_alive : Unit ->{Async, Host.Clock} Unit
+let rec keep_alive () =
+  Effect.sleep (Result.with_default Duration.zero (Duration.millis 1000))
+  keep_alive ()
+
 main : Unit ->{Host.Console, Async, Host.Clock} Unit
 let main () =
-  Host.Console.stdout_line "READY_SLEEP_SERVER"
-  Effect.sleep (Result.with_default Duration.zero (Duration.millis 60000))
+  Host.Console.stdout_line "READY_TCP_ATTACH"
+  keep_alive ()
 "#;
 
 #[test]
 fn tcp_attach_requires_token_refuses_unauthenticated_and_logs_without_secrets() {
     let dir = project(
         "repl_attach_tcp_auth",
-        &[("flick.toml", APP), ("src/App/Main.fl", SLEEP_ATTACH_MAIN)],
+        &[("flick.toml", APP), ("src/App/Main.fl", TCP_ATTACH_MAIN)],
     );
     let server_xdg = dir.join("server-xdg");
     let empty_xdg = dir.join("empty-xdg");
@@ -351,7 +357,7 @@ fn tcp_attach_requires_token_refuses_unauthenticated_and_logs_without_secrets() 
         .expect("tcp:// addr")
         .trim()
         .to_owned();
-    let _ = server.wait_for_stdout_prefix("READY_SLEEP_SERVER", Duration::from_secs(180));
+    let _ = server.wait_for_stdout_prefix("READY_TCP_ATTACH", Duration::from_secs(180));
 
     #[cfg(unix)]
     {

@@ -111,7 +111,7 @@ export async function openP2pRoom(origin: string, invitation: { id: string; invi
       },
       message(text) { if (entry.active && members.get(peer) === entry) callbacks!.data(name, text); },
       close() { drop(peer, entry, entry.active ? "room-gone" : "room-no-route"); },
-    });
+    }, { confirmOpen: true });
     const timer = setTimeout(() => drop(peer, entry, "room-no-route"), 40_000);
     const entry = { connection, transport, timer, active: false, answering: false };
     members.set(peer, entry);

@@ -1,13 +1,13 @@
 //! Projection summaries: which lambdas are projections, and the summary
 //! surviving both wire forms beside the module's other exports.
 
+#[cfg(any(feature = "json", feature = "cbor"))]
 use std::collections::BTreeMap;
 
 use super::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
-use crate::{
-    Exported, Exports, Expr, ExprKind, FileId, Initialization, IrType, Module, Param, Pat, Program,
-    RecordField, Span, Stage, TypeRef,
-};
+#[cfg(any(feature = "json", feature = "cbor"))]
+use crate::{Exported, Exports, Initialization, Module, Program, RecordField};
+use crate::{Expr, ExprKind, FileId, IrType, Param, Pat, Span, Stage, TypeRef};
 
 fn span() -> Span {
     Span::new(FileId::new(0), 0, 1)
@@ -83,6 +83,7 @@ fn a_summary_carries_the_types_and_a_reader_takes_only_its_version() {
     assert_eq!(Projection::of(&[], &literal), None);
 }
 
+#[cfg(any(feature = "json", feature = "cbor"))]
 fn module(exports: Exports) -> Module {
     Module {
         name: "App".to_owned(),
@@ -97,10 +98,8 @@ fn module(exports: Exports) -> Module {
     }
 }
 
-/// The types of a summary go into the program's type table, and a module
-/// written without summaries reads as one without them.
-#[test]
-fn a_summary_survives_both_forms_and_its_absence_reads_as_none() {
+#[cfg(any(feature = "json", feature = "cbor"))]
+fn program_with_projection() -> Program {
     let summary = Projection::of(&[], &reads(&["name"], Stage::Pure)).expect("a projection");
     let exports = Exports {
         values: vec![
@@ -118,13 +117,17 @@ fn a_summary_survives_both_forms_and_its_absence_reads_as_none() {
         reexports: Vec::new(),
         host: Vec::new(),
     };
-    let program = Program::new("flick test", vec![module(exports)], Vec::new(), &|_| {
+    Program::new("flick test", vec![module(exports)], Vec::new(), &|_| {
         "file.fl".to_owned()
-    });
+    })
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn summary_round_trips_in_json_and_absent_summary_reads_as_none() {
+    let program = program_with_projection();
     let json = program.to_json();
-    assert_eq!(Program::from_json(&json), Ok(program.clone()));
-    #[cfg(feature = "cbor")]
-    assert_eq!(Program::from_cbor(&program.to_cbor()), Ok(program.clone()));
+    assert_eq!(Program::from_json(&json), Ok(program));
     let written: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!(
         written["modules"][0]["exports"]["values"][1],
@@ -135,12 +138,25 @@ fn a_summary_survives_both_forms_and_its_absence_reads_as_none() {
     assert_eq!(read.projection, None);
 }
 
+#[cfg(feature = "cbor")]
 #[test]
-fn a_specialized_field_keeps_the_portable_label_encoding() {
-    let field = RecordField {
+fn summary_round_trips_in_cbor() {
+    let program = program_with_projection();
+    assert_eq!(Program::from_cbor(&program.to_cbor()), Ok(program));
+}
+
+#[cfg(any(feature = "json", feature = "cbor"))]
+fn specialized_field() -> RecordField {
+    RecordField {
         label: "x".into(),
         slot: Some(3),
-    };
+    }
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn a_specialized_field_encodes_as_its_label_in_json() {
+    let field = specialized_field();
     assert_eq!(
         serde_json::to_value(&field).expect("serialize field"),
         serde_json::json!("x")
@@ -148,16 +164,20 @@ fn a_specialized_field_keeps_the_portable_label_encoding() {
     let plain: RecordField = serde_json::from_str("\"x\"").expect("read portable label");
     assert_eq!(plain.label, "x");
     assert_eq!(plain.slot, None);
-    #[cfg(feature = "cbor")]
-    {
-        let mut bytes = vec![];
-        ciborium::into_writer(&field, &mut bytes).expect("serialize field as CBOR");
-        let label: String = ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a label");
-        assert_eq!(label, "x");
-        let decoded: RecordField =
-            ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a field");
-        assert_eq!(decoded, plain);
-    }
+}
+
+#[cfg(feature = "cbor")]
+#[test]
+fn a_specialized_field_encodes_as_its_label_in_cbor() {
+    let field = specialized_field();
+    let mut bytes = vec![];
+    ciborium::into_writer(&field, &mut bytes).expect("serialize field as CBOR");
+    let label: String = ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a label");
+    assert_eq!(label, "x");
+    let decoded: RecordField =
+        ciborium::from_reader(bytes.as_slice()).expect("read CBOR as a field");
+    assert_eq!(decoded.label, "x");
+    assert_eq!(decoded.slot, None);
 }
 
 #[test]

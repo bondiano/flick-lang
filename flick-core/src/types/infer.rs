@@ -361,7 +361,13 @@ impl<'c> Checker<'c> {
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.infer(app));
         }
-        let ty = self.synthesize(node);
+        // Each right-nested application checks its argument before returning.
+        // Keep the other expression kinds' temporaries off that stack.
+        let ty = if node.kind == K::BinExpr {
+            self.binary(node)
+        } else {
+            self.synthesize(node)
+        };
         self.note_head(node, &ty);
         ty
     }
@@ -426,7 +432,6 @@ impl<'c> Checker<'c> {
                 self.apply(children[0], &arguments)
             }
             K::HoleExpr | K::PlaceholderExpr => self.hole_expr(node),
-            K::BinExpr => self.binary(node, &children),
             K::PrefixExpr => self.prefix(node, &children),
             K::TodoExpr => self.todo(node),
             K::SectionExpr => self.section(node, None),

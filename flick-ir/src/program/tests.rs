@@ -1,6 +1,7 @@
 //! Tests of `Program` serialization, wire interning, and version checks.
 
 use std::collections::BTreeMap;
+#[cfg(feature = "cbor")]
 use std::{mem, thread};
 
 use super::{Error, Program, VERSION, compatible};
