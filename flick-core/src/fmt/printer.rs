@@ -251,10 +251,33 @@ impl<'a> Printer<'a> {
         sep: Option<char>,
         build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
     ) -> Vec<Item<'a>> {
+        self.collect_items(nodes, end, sep, false, build)
+    }
+
+    /// A block whose arms or statements all start on fresh lines.
+    pub fn item_lines(
+        &mut self,
+        nodes: &[&'a Node],
+        end: u32,
+        sep: Option<char>,
+        build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
+    ) -> Doc<'a> {
+        let items = self.collect_items(nodes, end, sep, true, build);
+        self.join_lines(&items)
+    }
+
+    fn collect_items(
+        &mut self,
+        nodes: &[&'a Node],
+        end: u32,
+        sep: Option<char>,
+        starts_line: bool,
+        build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
+    ) -> Vec<Item<'a>> {
         let mut items = Vec::with_capacity(nodes.len());
         for (i, node) in nodes.iter().enumerate() {
             let start = node.range().0;
-            let comments = self.comments.leading(start);
+            let comments = self.comments.before_item(start, starts_line);
             let first = comments.first().map_or(start, |c| c.start);
             let blank = i > 0 && self.comments.blank_before(first);
             let gap = !comments.is_empty() && self.comments.blank_before(start);

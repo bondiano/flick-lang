@@ -78,8 +78,17 @@ impl<'t> Comments<'t> {
     /// comment with code before it on its line: [`inline`](Self::inline)
     /// writes that one, or finds it misplaced.
     pub fn leading(&mut self, before: u32) -> Vec<Comment<'t>> {
+        self.before_item(before, false)
+    }
+
+    /// When an item starts a new output line, a block comment just before
+    /// it moves with it. Print that comment on its own line on the first pass.
+    pub fn before_item(&mut self, before: u32, starts_line: bool) -> Vec<Comment<'t>> {
         let mut out = Vec::new();
-        while let Some(c) = self.peek().filter(|c| c.start < before && c.own_line) {
+        while let Some(c) = self
+            .peek()
+            .filter(|c| c.start < before && (c.own_line || starts_line))
+        {
             self.next += 1;
             if c.start < self.cursor {
                 self.misplaced = true;

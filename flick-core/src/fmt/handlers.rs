@@ -139,11 +139,10 @@ impl<'a> Printer<'a> {
             .filter(|c| matches!(c.kind, K::MatchArm | K::TypeArm))
             .collect();
         let last = arms.last().copied();
-        let items = self.items(&arms, end, None, &mut |p, arm| {
+        self.item_lines(&arms, end, None, &mut |p, arm| {
             p.inline_body = inline && last.is_some_and(|l| ptr::eq(l, arm));
             p.arm(arm)
-        });
-        self.join_lines(&items)
+        })
     }
 
     /// `| pattern when guard -> body`.

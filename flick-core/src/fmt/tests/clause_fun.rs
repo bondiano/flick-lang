@@ -71,3 +71,17 @@ fn a_comment_between_columns_stays_after_the_comma() {
         "let zip = fun\n  | Some x, // left value\n    Some y -> Some (x, y)\n  | _, _ -> None\n"
     );
 }
+
+#[test]
+fn inline_comments_at_row_and_body_boundaries_take_their_own_line() {
+    let source = "let f = fun /* first */ | true -> /* body */ 0 /* next */ | _ -> 1\n";
+    assert_eq!(
+        fmt(source),
+        "let f = fun\n  /* first */\n  | true ->\n    /* body */\n    0\n  /* next */\n  | _ -> 1\n"
+    );
+    let source = "let g x = match x with /* first */ | _ -> /* body */ 0\n";
+    assert_eq!(
+        fmt(source),
+        "let g x =\n  match x with\n  /* first */\n  | _ ->\n    /* body */\n    0\n"
+    );
+}
