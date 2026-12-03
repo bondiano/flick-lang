@@ -182,10 +182,9 @@ because the addition still has to run after the call returns.
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum acc xs =
-  match xs with
-  | [] -> acc
-  | [x, ...rest] -> sum (acc + x) rest
+let rec sum = fun
+  | acc, [] -> acc
+  | acc, [x, ...rest] -> sum (acc + x) rest
 ```
 
 Both debug and release lower the recursive call to a loop. The next
