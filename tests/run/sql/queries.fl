@@ -72,6 +72,12 @@ let add = sql p {
   returning { id = Users.id }
 }
 
+add_without_returning : Sql.Template Pg { name : String; email : Option String } {}
+let add_without_returning = sql p {
+  insert_into Users
+  values { name = p.name; email = p.email }
+}
+
 by_id : UserId -> Sql.Template Pg {} { name : String; balance : Option BigDecimal.BigDecimal }
 let by_id id = sql {
   from u in Users
@@ -132,6 +138,7 @@ let main () =
   Platform.stdout_line (Sql.text (Sql.bind totals { min = 2n }))
   Platform.stdout_line (Sql.text (Sql.bind rich {}))
   Platform.stdout_line (Sql.text (Sql.bind add { name = "Ada"; email = None }))
+  Platform.stdout_line (Sql.text (Sql.bind add_without_returning { name = "Ada"; email = None }))
   Platform.stdout_line (Sql.template_text (by_id (UserId 7n)))
   Platform.stdout_line (show (Sql.parameter_count (Sql.bind (by_id (UserId 7n)) {})))
   Platform.stdout_line (Sql.text (Sql.bind (rename (UserId 7n) None) { name = "Ada" }))
