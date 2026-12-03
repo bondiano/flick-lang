@@ -630,13 +630,13 @@ mod branch_tests;
 #[cfg(test)]
 mod clause_tests;
 #[cfg(test)]
-mod field_mode_tests;
-#[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 mod defer_tests;
 #[cfg(test)]
 mod exposing_tests;
+#[cfg(test)]
+mod field_mode_tests;
 #[cfg(test)]
 mod hole_tests;
 #[cfg(test)]

@@ -21,6 +21,19 @@ impl Checker<'_> {
         out
     }
 
+    /// The use-based resource bound on an existential can be empty even when
+    /// the package retains a private cell. Only actual storage regions count.
+    fn collect_hidden_storage(&self, ty: &Type, captures: &Type, out: &mut Norm) {
+        if self.cx.regions.storage_blocks.is_empty() {
+            return;
+        }
+        let mut private = self.store.normalize(captures);
+        self.filter_private_regions(&mut private);
+        if !private.entries.is_empty() && self.fields_can_hide(ty, &mut Vec::new(), true) {
+            out.entries.extend(private.entries);
+        }
+    }
+
     pub(super) fn collect_captures(&self, t: &Type, out: &mut Norm) {
         self.collect_bounded_captures(t, out, false, &mut Vec::new());
     }
@@ -54,6 +67,7 @@ impl Checker<'_> {
         match &*t {
             Type::Bounded { ty, captures } => {
                 if self.holds_nothing(ty) {
+                    self.collect_hidden_storage(ty, captures, out);
                     return;
                 }
                 self.capture_row_filtered(captures, out, false, path);
@@ -61,6 +75,7 @@ impl Checker<'_> {
             }
             Type::Captured { ty, captures, .. } => {
                 if self.holds_nothing(ty) {
+                    self.collect_hidden_storage(ty, captures, out);
                     return;
                 }
                 self.capture_row_filtered(captures, out, bounded, path);

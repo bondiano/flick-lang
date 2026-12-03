@@ -84,13 +84,15 @@ impl<'c> Checker<'c> {
         match (node.kind, &target) {
             (K::ParenExpr, _) => actual_type = Some(self.check_value(children[0], expected)),
             (K::Block, _) => {
-                self.block(node, Some(expected));
+                actual_type = Some(self.block(node, Some(expected)));
             }
             (K::ClauseFunExpr, _) => {
-                self.clause_function(node, Some(expected));
+                let actual = self.clause_function(node, Some(expected));
+                actual_type = Some(self.retain_storage(expected, [&actual]));
             }
             (K::FunExpr, _) => {
-                self.lambda(node, Some(expected));
+                let actual = self.lambda(node, Some(expected));
+                actual_type = Some(self.retain_storage(expected, [&actual]));
             }
             (K::AppExpr, _) if super::holes::has_hole(node) => {
                 self.apply_hole(node, Some(expected));
@@ -129,6 +131,7 @@ impl<'c> Checker<'c> {
             (K::ProvideExpr, _) => {
                 self.provide(node, Some(expected));
             }
+            (K::MutExpr, _) => actual_type = Some(self.mut_block(node, Some(expected))),
             (K::ScopeExpr, _) => {
                 self.scope_expr(node, Some(expected));
             }
@@ -138,17 +141,18 @@ impl<'c> Checker<'c> {
             (K::ListExpr | K::ForExpr, _) => {
                 actual_type = self.check_collection(node, children, expected, captures);
             }
+            (K::RecordExpr, _) if self.check_storage_literal(node, &target) => {}
             (K::RecordExpr, Type::Record(row)) => {
-                self.check_record(node, row, expected);
+                actual_type = Some(self.check_record(node, row, expected));
             }
             (K::DoExpr, _) => {
                 self.do_expr(node, Some(expected));
             }
             (K::TaskExpr, _) => {
-                actual_type = self.check_task(node, &target, expected);
+                actual_type = Some(self.check_task(node, &target, expected));
             }
             (K::LazyExpr, _) => {
-                actual_type = self.check_lazy(node, &target, expected);
+                actual_type = Some(self.check_lazy(node, &target, expected));
             }
             _ => {
                 let actual = self.infer(node);
@@ -157,7 +161,7 @@ impl<'c> Checker<'c> {
             }
         }
         self.note_head(node, expected);
-        actual_type.unwrap_or_else(|| expected.clone())
+        self.storage_value(node, actual_type.unwrap_or_else(|| expected.clone()))
     }
 
     // check_value recurses once per nesting level, so its rarer shapes live
@@ -276,26 +280,26 @@ impl<'c> Checker<'c> {
 
     /// A `task` against `expected`, or the type it was inferred with when
     /// `expected` is not an `Eff`.
-    fn check_task(&mut self, node: &Node, target: &Type, expected: &Type) -> Option<Type> {
+    fn check_task(&mut self, node: &Node, target: &Type, expected: &Type) -> Type {
         if self.eff_parts(target).is_some() {
-            self.task(node, Some(expected));
-            return None;
+            let actual = self.task(node, Some(expected));
+            return self.retain_storage(expected, [&actual]);
         }
         let actual = self.infer(node);
         self.expect(&actual, expected, self.span(node));
-        Some(actual)
+        actual
     }
 
     /// A `lazy` against `expected`, or the type it was inferred with when
     /// `expected` is not a `Lazy`.
-    fn check_lazy(&mut self, node: &Node, target: &Type, expected: &Type) -> Option<Type> {
+    fn check_lazy(&mut self, node: &Node, target: &Type, expected: &Type) -> Type {
         if self.lazy_parts(target).is_some() {
-            self.lazy_expr(node, Some(expected));
-            return None;
+            let actual = self.lazy_expr(node, Some(expected));
+            return self.retain_storage(expected, [&actual]);
         }
         let actual = self.infer(node);
         self.expect(&actual, expected, self.span(node));
-        Some(actual)
+        actual
     }
 
     /// A list literal against a list type of `item`s.
@@ -328,9 +332,9 @@ impl<'c> Checker<'c> {
     }
 
     /// A record literal against a record type.
-    fn check_record(&mut self, node: &Node, row: &super::ty::Row, expected: &Type) {
+    fn check_record(&mut self, node: &Node, row: &super::ty::Row, expected: &Type) -> Type {
         let row = self.store.zonk_row(row);
-        if let Some(captures) = self.whnf_captured(expected).1 {
+        let actual = if let Some(captures) = self.whnf_captured(expected).1 {
             let row = super::ty::Row {
                 entries: row
                     .entries
@@ -345,12 +349,15 @@ impl<'c> Checker<'c> {
             // record shows its fields bare
             let actual = self.record(node, Some(&row));
             self.expect(&actual, &Type::Record(row), self.span(node));
+            actual
         } else {
             let actual = self.record(node, Some(&row));
             self.expect(&actual, expected, self.span(node));
-        }
+            actual
+        };
         #[cfg(feature = "ide")]
         self.note_literal(node, expected);
+        self.retain_storage(expected, [&actual])
     }
 
     /// The body of a polymorphic type with rigid variables, its class
@@ -374,7 +381,7 @@ impl<'c> Checker<'c> {
             self.synthesize(node)
         };
         self.note_head(node, &ty);
-        ty
+        self.storage_value(node, ty)
     }
 
     fn synthesize(&mut self, node: &Node) -> Type {
@@ -458,6 +465,7 @@ impl<'c> Checker<'c> {
             K::LazyExpr => self.lazy_expr(node, None),
             K::DoExpr => self.do_expr(node, None),
             K::ScopeExpr => self.scope_expr(node, None),
+            K::MutExpr => self.mut_block(node, None),
             K::ProvideExpr => self.provide(node, None),
             K::OpenExpr => self.open_module(node),
             _ => Type::Error,
@@ -739,6 +747,7 @@ impl<'c> Checker<'c> {
             Some(effects) => self.body_stage(effects.as_deref(), node, expected),
             None => self.open_stage(),
         };
+        stage.storage.infer = inferred;
         if let Some(provide_base) = self.cx.regions.immediate_provide.take() {
             stage.provides = provide_base;
         }
@@ -807,6 +816,11 @@ impl<'c> Checker<'c> {
         }
         if inferred && let Some(stage) = stages.last_mut() {
             stage.1 = Self::stage_effects(&inner);
+        }
+        if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
+            self.typing
+                .storage_helpers
+                .insert(node.range(), self.storage_region_name(region));
         }
         self.cx.regions.defer_owners.pop();
         self.leave_apart();

@@ -133,6 +133,7 @@ impl Checker<'_> {
             K::DoExpr => K::DoKw,
             K::ForExpr => K::ForKw,
             K::ScopeExpr => K::ScopeKw,
+            K::MutExpr => K::MutKw,
             K::ProvideExpr => K::ProvideKw,
             K::TryExpr => K::TryKw,
             K::ResultExpr => K::ResultKw,

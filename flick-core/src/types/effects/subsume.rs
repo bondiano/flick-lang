@@ -59,6 +59,14 @@ impl Checker<'_> {
                     (Some(_), None) => {
                         return Err(Mismatch::Types(a.clone(), e.clone()));
                     }
+                    (Some(x), Some(y))
+                        if x.local_region().is_some() || y.local_region().is_some() =>
+                    {
+                        match (x.local_region(), y.local_region()) {
+                            (Some(left), Some(right)) => self.unify(left, right)?,
+                            _ => return Err(Mismatch::Types(a.clone(), e.clone())),
+                        }
+                    }
                     (Some(x), Some(y)) => {
                         self.tighten_closed_subsumed(&x.services, &y.services);
                         let site = self.expected_site(&e, self.row_place_at(y, span));

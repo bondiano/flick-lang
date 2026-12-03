@@ -156,6 +156,22 @@ impl Lower<'_> {
         self.within(key, Expr::with_ty(app, span, ty))
     }
 
+    pub(super) fn storage_expr(
+        &self,
+        op: flick_ir::StorageOp,
+        operands: Vec<Expr>,
+        node: &Node,
+    ) -> Expr {
+        let kind = ExprKind::Storage(Box::new(flick_ir::StorageExpr { op, operands }));
+        Expr::with_ty(kind, self.span(node), self.ir_type(node.range()))
+    }
+
+    fn storage_block(&mut self, node: &Node, body: &Node) -> Expr {
+        let region = self.typing.storage_blocks[&node.range()].clone();
+        let body = self.expr(body);
+        self.storage_expr(flick_ir::StorageOp::Region { region }, vec![body], node)
+    }
+
     fn expr_kind(&mut self, node: &Node) -> Expr {
         let span = self.span(node);
         let children: Vec<&Node> = node.nodes().collect();
@@ -248,6 +264,7 @@ impl Lower<'_> {
             }
             K::LazyExpr => self.lazy_expr(node, children[0], span),
             K::DoExpr => return self.do_expr(node),
+            K::MutExpr => return self.storage_block(node, children[0]),
             K::ScopeExpr => return self.scope_expr(node, children[0], span),
             K::DeferStmt => return self.defer_stmt(node),
             K::ProvideExpr => self.layer_run(children[0], children[1], span),

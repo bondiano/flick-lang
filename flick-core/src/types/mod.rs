@@ -71,6 +71,7 @@ mod labels;
 pub mod lang;
 mod lazy;
 mod let_lazy;
+mod local_storage;
 #[cfg(test)]
 mod lint_tests;
 mod lints;

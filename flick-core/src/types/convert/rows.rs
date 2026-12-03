@@ -5,6 +5,7 @@ use super::{Free, is_type, with_article};
 use crate::diagnostics::codes;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
+use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Elem;
 use crate::types::env::Form;
@@ -17,6 +18,13 @@ use crate::types::{Checker, ty};
 impl Checker<'_> {
     /// `{r; e}` of a runtime arrow; `{}` leaves both rows empty.
     pub(super) fn effects(&mut self, node: &Node, free: Free) -> Effects {
+        if node.has_token(K::MutKw) {
+            let region = node
+                .nodes()
+                .find(|n| n.kind == K::NameType)
+                .map_or(Type::Error, |n| self.ty(n, &Kind::Region, free));
+            return Effects::local(region);
+        }
         let mut rows = node.nodes().filter(|n| n.kind == K::Row);
         let (services, errors) = (rows.next(), rows.next());
         let (services, errors) = self.slots(services, errors, free);
@@ -224,7 +232,11 @@ impl Checker<'_> {
                     if entries.iter().any(|(l, _)| *l == label_text) {
                         self.duplicate_label(&label_text, self.token_span(label));
                     } else {
-                        entries.push((Elem::Named(label_text), ty));
+                        let mode = fields::mode(child);
+                        entries.push((
+                            Elem::Named(label_text),
+                            super::super::local_storage::slot_type(mode, ty),
+                        ));
                     }
                 }
                 K::RowTail => {

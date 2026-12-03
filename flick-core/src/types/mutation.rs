@@ -362,6 +362,10 @@ impl Checker<'_> {
         let (Some(target), value) = (children.next(), children.next()) else {
             return unit;
         };
+        if target.kind == K::FieldExpr {
+            self.write_storage_field(node, target, value);
+            return unit;
+        }
         let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) else {
             return unit;
         };

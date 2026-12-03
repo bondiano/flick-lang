@@ -142,3 +142,45 @@ fn substituted_row_functions_lower_to_their_records_and_open_shapes_wait() {
         assert_eq!(lower.lower(&Type::lang(Lang::RowMapTypes)), None);
     });
 }
+
+#[test]
+fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
+    with_checker(|checker| {
+        let local = Type::Var("s".into());
+        let int = Type::lang(Lang::Int);
+        let fresh = checker.store.skolem("s");
+        let Type::Skolem(id) = fresh else {
+            unreachable!()
+        };
+        let mut lower = IrTypeLower::new(checker);
+        lower.storage_regions.insert(id, "mut@42".into());
+        let region = |name: &str| Binder {
+            name: name.into(),
+            kind: Kind::Region,
+        };
+        for body in [
+            Type::apps(Type::lang(Lang::LocalStorage), [local.clone(), int.clone()]),
+            Type::Fun {
+                param: Box::new(int.clone()),
+                effects: Some(Box::new(crate::types::Effects::local(local.clone()))),
+                result: Box::new(int.clone()),
+            },
+        ] {
+            let scheme = Type::Forall {
+                vars: vec![region("p"), region("s")],
+                constraints: vec![],
+                body: Box::new(body),
+            };
+            let (params, _, _) = lower.lower_scheme(&scheme).expect("helper scheme");
+            assert_eq!(params, ["s"]);
+            let args = [
+                (Kind::Region, Type::Var("unused".into())),
+                (Kind::Region, fresh.clone()),
+            ];
+            let lowered = lower
+                .lower_instantiation(&args, || Some(&scheme))
+                .expect("helper call");
+            assert_eq!(lowered, [lower.interner.var("mut@42")]);
+        }
+    });
+}

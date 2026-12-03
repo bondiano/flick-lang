@@ -48,6 +48,7 @@ use crate::source::Span;
 use crate::types::Elem;
 use crate::types::Elided;
 use crate::types::lang::{self, Lang};
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
 /// The service a `scope` provides to the operations that acquire resources.
@@ -104,6 +105,11 @@ pub struct State {
     pub lent: Vec<u32>,
     /// Kinds of rigid signature variables, including nested `forall`s.
     pub rigid_kinds: Vec<(u32, Kind)>,
+    /// Generative storage regions, retained until this declaration's constraints settle.
+    pub storage_blocks: Vec<(u32, Span)>,
+    pub open_storage: Vec<u32>,
+    pub storage_origins: Vec<(Type, Span)>,
+    pub storage_values: HashMap<Range, Norm>,
     /// The rigid variables of the top-level signatures being checked: the
     /// only ones a constraint a fix adds to such a signature can name.
     pub signed: Vec<u32>,
@@ -264,6 +270,11 @@ impl Checker<'_> {
         what: &'static str,
         span: Span,
     ) -> Type {
+        let ty = if self.cx.regions.storage_blocks.is_empty() || held.is_empty() {
+            ty
+        } else {
+            self.retain_storage(&ty, held.iter().map(|(_, ty)| ty))
+        };
         // under `live.rs` no qualifier says what a closure holds, but the
         // reader of a lazy `for`, which that discipline does not know
         if held.is_empty() || !self.holds_reader(&held) {
@@ -366,6 +377,28 @@ impl Checker<'_> {
     /// Reports a type that would take the region of a scope outside it;
     /// `false` when `skolem` is no scope's region.
     pub fn region_escape(&mut self, skolem: u32, head: &str, span: Span) -> bool {
+        if let Some((_, block)) = self
+            .cx
+            .regions
+            .storage_blocks
+            .iter()
+            .find(|(id, _)| *id == skolem)
+        {
+            let mut diagnostic = diagnostics::Diagnostic::error(
+                codes::G002,
+                format!("{head}: private storage cannot leave its `mut` block"),
+                span,
+            )
+            .with_related(*block, "the fresh storage region starts here");
+            for (region, at) in &self.cx.regions.storage_origins {
+                if self.store.resolve(region) == Type::Skolem(skolem) {
+                    diagnostic =
+                        diagnostic.with_related(*at, "a handle to this region originates here");
+                }
+            }
+            self.diagnostics.push(diagnostic);
+            return true;
+        }
         let Some(scope) = self.scope_of(skolem).cloned() else {
             return false;
         };

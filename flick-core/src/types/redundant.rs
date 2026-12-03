@@ -74,6 +74,15 @@ impl Checker<'_> {
                 let exact = self.capture_identity(&actual) == self.capture_identity(&expected)
                     && self.captures_of(&actual) == self.captures_of(&expected)
                     && !actual.contains(&mut |t| matches!(t, Type::Meta(_) | Type::Error));
+                // An unqualified local ascription describes the representation.
+                // The binding keeps the actual private region until its last use.
+                let expected = if self.cx.regions.storage_blocks.is_empty()
+                    || self.whnf_captured(&expected).1.is_some()
+                {
+                    expected
+                } else {
+                    self.retain_storage(&expected, [&actual])
+                };
                 self.expect(&actual, &expected, self.span(node));
                 exact
             }

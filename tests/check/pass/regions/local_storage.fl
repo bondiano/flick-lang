@@ -1,0 +1,88 @@
+module App.LocalStorage exposing (..)
+
+import Arena
+
+type alias Counter = { mut value : Int }
+
+new_counter : Int ->{mut s} Local s Counter
+let new_counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+through_inner : Local s Counter ->{mut s} Int
+let through_inner outer = mut inner {
+  let scratch = new_counter 2
+  increment scratch
+  outer.value = outer.value + scratch.value
+  outer.value
+}
+
+independent_reader : Int -> Unit -> Int
+let independent_reader n = mut {
+  let c = new_counter n
+  let snapshot = c.value
+  fun () -> snapshot
+}
+
+aliased : Unit -> Int
+let aliased () = mut outer {
+  let c : Local outer Counter = new_counter 39
+  let alias = c
+  ignore (through_inner alias)
+  c.value
+}
+
+immutable_copy : Unit -> { value : Int }
+let immutable_copy () = mut {
+  let c = new_counter 42
+  { value = c.value }
+}
+
+type Hidden =
+  | Hide a : Hidden
+
+hidden_copy : Int -> Hidden
+let hidden_copy n = mut {
+  let c = new_counter n
+  Hide c.value
+}
+
+deferred_copy : Int -> Eff {} none Int
+let deferred_copy n = mut {
+  let c = new_counter n
+  let snapshot = c.value
+  task { snapshot }
+}
+
+dictionary_copy : Int -> Eq.Dict Int
+let dictionary_copy n = mut {
+  let c = new_counter n
+  let snapshot = c.value
+  Eq.dictionary { eq = fun x y -> (x == snapshot) == (y == snapshot) }
+}
+
+held_scoped_view : Unit ->{} (Unit ->{} Unit)
+let held_scoped_view () = scope {
+  let arena = Arena.make ()
+  let view = Arena.alloc arena 1
+  mut {
+    let c = new_counter 0
+    increment c
+    fun () -> ignore view
+  }
+}
+
+type alias HiddenSlot = { mut value : Hidden }
+
+new_hidden_slot : Hidden ->{mut s} Local s HiddenSlot
+let new_hidden_slot value = { value = value }
+
+ascribed_hidden_stays_local : Unit -> Int
+let ascribed_hidden_stays_local () = mut {
+  let c = new_counter 42
+  let hidden : Hidden = Hide c
+  let slot = new_hidden_slot hidden
+  ignore slot.value
+  c.value
+}

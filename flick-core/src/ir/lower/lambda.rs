@@ -138,6 +138,20 @@ impl Lower<'_> {
     /// owner entries its stages registered.
     pub(super) fn lambda_of(&mut self, params: Vec<Param>, mut body: Expr, span: Span) -> Expr {
         let key = (span.start, span.end);
+        if let Some(region) = self.typing.storage_helpers.get(&key) {
+            let ty = body.ty.clone();
+            let op = flick_ir::StorageOp::RegionParam {
+                region: region.clone(),
+            };
+            body = Expr::with_ty(
+                ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+                    op,
+                    operands: vec![body],
+                })),
+                span,
+                ty,
+            );
+        }
         let entries = (0..params.len()).any(|index| {
             self.entry_owners
                 .contains_key(&StageKey::Arrow { node: key, index })
