@@ -370,7 +370,7 @@ swap_class_ref :
 let swap_class_ref r = r
 //~ FLICK-G003 @14:16-14:27
 //~ FLICK-G003 @20:17-20:28
-//~ FLICK-T052 @20:29-20:51
+//~ FLICK-T097 @20:29-20:51 is shorter with `(f v _)`
 //~ FLICK-G003 @26:20-26:31
 //~ FLICK-G003 @31:22-31:33
 //~ FLICK-G003 @37:26-37:37

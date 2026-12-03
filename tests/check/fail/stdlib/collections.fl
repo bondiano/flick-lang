@@ -20,3 +20,8 @@ let mixed canonical =
 escaped : Float
 let escaped = EqHash.with (==) (fun n -> n) (fun witness -> HashSet.with witness)
 //~ FLICK-T007 @21:61-21:81 `w` would escape
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @14:20-14:46
+//~ FLICK-T097 @21:45-21:82

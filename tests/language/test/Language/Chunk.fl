@@ -6,7 +6,7 @@ let tests = [
     let prefix = List.fold_left (Chunk.append _2 _1) Chunk.empty (List.range 0 128)
     let first = Chunk.to_chunk (Chunk.of (-1))
     let joined = Chunk.concat (Chunk.concat first prefix) (Chunk.from_list [128, 129])
-    let indices = List.map (fun i -> Chunk.get i joined) [-1, 0, 1, 64, 128, 130, 131]
+    let indices = List.map (Chunk.get _ joined) [-1, 0, 1, 64, 128, 130, 131]
     let ends =
       Option.map (Chunk.head_non_empty _1, Chunk.last_non_empty _1) (Chunk.non_empty joined)
     Test.equal

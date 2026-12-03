@@ -10,7 +10,7 @@ type alias Request = { root : String; name : String }
 
 /// Whether the file is a declaration file: `.d.ts`, `.d.mts` or `.d.cts`.
 is_declarations : String -> Bool
-let is_declarations file = List.any (fun e -> String.ends_with e file) [".d.ts", ".d.mts", ".d.cts"]
+let is_declarations file = List.any (String.ends_with _ file) [".d.ts", ".d.mts", ".d.cts"]
 
 /// The distinct declarations `name` stands for.
 sites_of : List (String, String) -> String -> List String

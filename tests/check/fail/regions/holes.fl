@@ -55,3 +55,7 @@ let mut_section start =
 //~ FLICK-G002 @21:3-21:33 this uses region `s`
 //~ FLICK-G002 @27:17-27:52 this uses region `s`
 //~ FLICK-G005 @37:15-37:20
+
+// The section this case checks keeps its form, which `short-functions`
+// reports (FLICK-T097).
+//~ FLICK-T097 @43:3-43:36

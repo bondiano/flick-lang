@@ -44,7 +44,7 @@ let matrix text =
       (fun g ->
         match g with
         | [module_, ops] ->
-          List.flat_map (fun op -> List.map (module_ ++ "." ++ _) op) (groups "\"(\\w+)\"" ops)
+          List.flat_map (List.map (module_ ++ "." ++ _) _) (groups "\"(\\w+)\"" ops)
         | _ -> []
       )
       (groups "(\\w+): \\[([^\\]]*)\\]" body)

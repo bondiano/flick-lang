@@ -42,7 +42,7 @@ let main () =
     Tx.atomically
       (task {
         TxChunk.concat xs ys
-        TxChunk.update (fun c -> Chunk.append 9 c) ys
+        TxChunk.update (Chunk.append 9 _) ys
         let n = TxChunk.modify (fun c -> (Chunk.size c, Chunk.empty)) zs
         (contents ys, n, TxChunk.is_empty zs, TxChunk.is_non_empty ys, TxChunk.size ys)
       })

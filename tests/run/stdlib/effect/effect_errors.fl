@@ -43,9 +43,7 @@ let defects f =
 catching : Unit ->{Host.Console} Unit
 let catching () =
   Platform.stdout_line
-    ("catch_cause: "
-      ++ show
-        (List.map_effect (fun t -> Effect.catch_cause (fun f -> flags f) t) [boom, broken, fine]))
+    ("catch_cause: " ++ show (List.map_effect (Effect.catch_cause flags _) [boom, broken, fine]))
   only_dies : Eff none {Boom} String ->{; Boom} String
   let only_dies = Effect.catch_cause_if Cause.has_dies (fun f -> "recovered " ++ flags f)
   Platform.stdout_line

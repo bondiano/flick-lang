@@ -71,7 +71,7 @@ kv_get : String -> String -> Option String
 let kv_get key raw =
   let prefix = key ++ "="
   let parts = String.split ";" raw
-  match List.find (fun p -> String.starts_with prefix p) parts with
+  match List.find (String.starts_with prefix _) parts with
     | Some entry -> Some (String.slice (String.length prefix) (String.length entry) entry)
     | None -> None
 

@@ -40,7 +40,7 @@ let main () =
   say (label "[" name "]")
   say ("-" |> (join_with _ ["ada", "lovelace"]))
   // Partial application, polymorphic capture, nested holes and lifted pure capture.
-  let open = label "[" _
+  let open = label "["
   say (open "part" "]")
   say (show (List.map (label "<" _ ">") ["a", "b"]))
   say (show (Some _ <| 42))

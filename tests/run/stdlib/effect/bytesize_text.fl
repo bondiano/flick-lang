@@ -156,7 +156,7 @@ let written () =
   line
     "to_unit"
     (show
-      (List.map (fun unit -> ByteSize.to_unit unit (of_bytes 1536)) [
+      (List.map (ByteSize.to_unit _ (of_bytes 1536)) [
         ByteSize.B,
         ByteSize.KB,
         ByteSize.KiB,
@@ -169,9 +169,8 @@ let arithmetic () =
   let m = of_bytes 1000000
   line
     "times"
-    (sizes
-      (List.map (fun n -> ByteSize.times n k) [0, 3, 1.5, -1, 9007199254740991, 9007199254740992]))
-  line "divide" (sizes (List.map (fun n -> ByteSize.divide n k) [1, 3, 1024, 2000, 0, 0.5, -2]))
+    (sizes (List.map (ByteSize.times _ k) [0, 3, 1.5, -1, 9007199254740991, 9007199254740992]))
+  line "divide" (sizes (List.map (ByteSize.divide _ k) [1, 3, 1024, 2000, 0, 0.5, -2]))
   line "subtract" (sizes [ByteSize.subtract k m, ByteSize.subtract m k, ByteSize.subtract k k])
   line
     "bounds"

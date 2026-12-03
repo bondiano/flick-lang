@@ -99,7 +99,7 @@ let remove =
     try
       Atom.mutation
         ["articles"]
-        (fun r -> Session.call r Api.Articles.endpoints.delete_article)
+        (Session.call _ Api.Articles.endpoints.delete_article)
         (Session.at jwt { slug = slug_of slug } ())
       Atom.set Route.current Route.home
     with
@@ -169,7 +169,7 @@ module Comments exposing (thread) =
       try
         ignore (Atom.mutation
           ["comments"]
-          (fun r -> Session.call r Api.Articles.endpoints.add_comment)
+          (Session.call _ Api.Articles.endpoints.add_comment)
           (Session.at jwt { slug = slug_of slug } comment))
         Atom.set draft ""
         Atom.set View.form_problems []
@@ -192,7 +192,7 @@ module Comments exposing (thread) =
           let path = { slug = slug_of slug; comment_id = comment_id }
           Atom.mutation
             ["comments"]
-            (fun r -> Session.call r Api.Articles.endpoints.delete_comment)
+            (Session.call _ Api.Articles.endpoints.delete_comment)
             (Session.at jwt path ())
         with
         | Unauthorized _ -> ()

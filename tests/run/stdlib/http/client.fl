@@ -279,12 +279,11 @@ let combinators () =
   Platform.stdout_line ("map_request: " ++ (body_of (tagged, "http://fake/a")))
   let input = fake |> Http.Client.map_request_input (Http.ClientRequest.set_header "x-in" "1")
   Platform.stdout_line ("map_request_input: " ++ (body_of (input, "http://fake/a")))
-  let effect =
-    fake |> Http.Client.map_request_effect (fun r -> Http.ClientRequest.set_header "x-e" "1" r)
+  let effect = fake |> Http.Client.map_request_effect (Http.ClientRequest.set_header "x-e" "1" _)
   Platform.stdout_line ("map_request_effect: " ++ (body_of (effect, "http://fake/a")))
   let input_effect =
     fake
-    |> Http.Client.map_request_input_effect (fun r -> Http.ClientRequest.set_header "x-ie" "1" r)
+    |> Http.Client.map_request_input_effect (Http.ClientRequest.set_header "x-ie" "1" _)
   Platform.stdout_line ("map_request_input_effect: " ++ (body_of (input_effect, "http://fake/a")))
   let tapped =
     fake
@@ -373,9 +372,9 @@ let combinators () =
   let responded = fake |> Http.Client.transform_response (await _)
   Platform.stdout_line ("transform_response: " ++ (body_of (responded, "http://fake/trr")))
   let made_with =
-    Http.Client.make_with (fun prepared -> Http.Client.execute_with fake (await prepared)) (fun r ->
-      Http.ClientRequest.set_header "x-pre" "1" r
-    )
+    Http.Client.make_with
+      (fun prepared -> Http.Client.execute_with fake (await prepared))
+      (Http.ClientRequest.set_header "x-pre" "1" _)
   Platform.stdout_line ("make_with: " ++ (body_of (made_with, "http://fake/mw")))
   let scoped : Http.Client.Client {Scope s} {HttpClientError} = Http.Client.with_scope fake
   Platform.stdout_line ("with_scope: " ++ "typed")
@@ -386,7 +385,7 @@ let combinators () =
     (fun _ _ -> false)
     (task { Platform.stdout_line ("with_tracer_header_filter: " ++ "ran") })
   Http.Client.with_span_name_generator
-    (fun r -> Http.ClientRequest.url r)
+    Http.ClientRequest.url
     (task { Platform.stdout_line ("with_span_name_generator: " ++ "ran") })
   provide Http.Client.layer (task { fake }) {
     Platform.stdout_line ("client: " ++ (body_of (Http.Client.current (), "http://fake/cur")))

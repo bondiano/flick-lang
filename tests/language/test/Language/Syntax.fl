@@ -31,7 +31,7 @@ let tests = [
     Test.test "escapes" (fun () ->
       Test.equal
         [9, 10, 13, 0, 128512]
-        (List.filter_map (fun s -> String.code_point_at 0 s) ["\t", "\n", "\r", "\0", "\u{1F600}"])
+        (List.filter_map (String.code_point_at 0 _) ["\t", "\n", "\r", "\0", "\u{1F600}"])
     ),
     Test.test "raw strings" (fun () -> Test.equal "C:\\temp \"hi\"" (r"C:\temp" ++ r#" "hi""#)),
     Test.test "multi-line strings drop the common indentation" (fun () ->

@@ -60,7 +60,7 @@ let completing =
     match NonEmpty.to_list entries with
     | [first, second, third] ->
       let exits = parallel_exits [task { lookup (id_of first) }]
-      List.each_effect (fun exit -> Request.complete exit first) exits
+      List.each_effect (Request.complete _ first) exits
       Request.complete_effect (task { lookup (id_of second) }) second
       let failures = parallel_exits [task { lookup 99 }]
       List.each_effect (fail_with third) failures
@@ -148,11 +148,7 @@ let main () =
   Platform.stdout_line ("set_delay_effect " ++ run_all delayed_effect [6])
   // `after` runs once the requests are answered, alongside their callers
   let after : Deferred.Deferred {} Int = Deferred.make ()
-  let wrapped =
-    RequestResolver.around
-      (fun es -> NonEmpty.length es)
-      (fun _ n -> Deferred.succeed n after)
-      batched
+  let wrapped = RequestResolver.around NonEmpty.length (fun _ n -> Deferred.succeed n after) batched
   Platform.stdout_line ("around " ++ run_all wrapped [7, 8])
   Platform.stdout_line ("around after " ++ show (Deferred.await_ after))
   Platform.stdout_line ("race " ++ run_all (RequestResolver.race RequestResolver.never batched) [1])

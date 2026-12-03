@@ -157,7 +157,7 @@ let main () =
     | Boom _ -> ()
   let _ = Stream.run_drain (Stream.on_end (task { record log "end" }) (Stream.succeed 1))
   Platform.stdout_line ("lifecycle: " ++ show (Ref.get log))
-  let greeted = Stream.map_effect (fun name -> Greeter.greet name) (Stream.make ["ann", "bob"])
+  let greeted = Stream.map_effect (Greeter.greet _) (Stream.make ["ann", "bob"])
   Platform.stdout_line ("provide_: " ++ show (Stream.run_collect (Stream.provide_ greeter greeted)))
   let shouting : Stream.Stream {Greeter} none String =
     Stream.update_service

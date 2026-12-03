@@ -64,7 +64,7 @@ max-params = 5
 | `sql.dialect` | the SQL dialect of `sql table` and `sql { … }` (see [sql.md](../sql/)): `"postgresql"`; `"mysql"`, `"sqlite"`, `"clickhouse"` and `"oracle"` are recognized but not supported yet | `"postgresql"` |
 | `lint.allow` | warning codes not reported, such as `"FLICK-T021"`; errors cannot be turned off | `[]` |
 | `lint.no-let-assert` | `true` makes every `let assert` an error (`FLICK-T027`), in `flick check`, `build`, `test` and the editor | `false` |
-| `lint.short-functions` | `"require"` makes a `fun` or a section with a shorter equivalent form (an accessor, an operator, an operator or expression section) an error with a safe fix (`FLICK-T097`), `"warn"` a warning, `"off"` reports nothing | `"require"` |
+| `lint.short-functions` | `"require"` makes a `fun`, a section, an application hole or a composition with a shorter equivalent form (the function itself, an accessor, an operator, a partial application, an operator or expression section, an application hole) an error with a safe fix (`FLICK-T097`), `"warn"` a warning, `"off"` reports nothing | `"require"` |
 | `lint.unused-proof-premises` | `true` warns about unused premises in checked proofs (`FLICK-T092`), in `flick prove` and the editor | `false` |
 | `lint.max-function-lines` | lines of a function body past which `FLICK-T036` warns | `60` |
 | `lint.max-nesting` | how deep `if`, `match`, `fun`, `do`, `task` and `for` nest before `FLICK-T037` warns | `4` |

@@ -205,7 +205,7 @@ let tests = [
     (fun () ->
       let d = nested_depth (Nest (Nest (Nest (Flat [[[10], [20]]]))))
       let (n, s) = apply_both (fun x -> x) (17, "kept")
-      let hr_shown = format_both (fun x -> show x) 12 (Some true)
+      let hr_shown = format_both (show _) 12 (Some true)
       let boxed_out =
         run_boxed (pack IntBoxed as Boxed) ++ " | " ++ run_boxed (pack PairBoxed as Boxed)
       let gadt_out =

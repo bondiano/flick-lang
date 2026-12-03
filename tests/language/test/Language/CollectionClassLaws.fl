@@ -43,7 +43,7 @@ let keyed_laws absent m =
 // Law helper for `Member` + `ToSeq`.
 member_laws : (Member c Int, ToSeq c Int) => c -> Bool
 let member_laws xs =
-  let all_present = Seq.all (fun x -> member x xs) (to_seq xs)
+  let all_present = Seq.all (member _ xs) (to_seq xs)
   let absent_ok = not (member 250 xs)
   let empty_ok = if is_empty xs then not (member 1 xs) else true
   all_present && absent_ok && empty_ok

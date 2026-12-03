@@ -280,7 +280,7 @@ let leak_pre a
 where
   ensure (fun _ -> true)
 =
-  fun u -> consume a u
+  consume a
 
 leak_ovf : Int -> (Int -> Int)
 let leak_ovf x

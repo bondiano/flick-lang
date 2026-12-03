@@ -94,9 +94,7 @@ let main () =
     Effect.exit
       (task {
         stopping (fun () ->
-          Effect.tap_defect
-            (fun d -> Ref.set tapped_defects d)
-            (task { abort_with_ensuring_die () })
+          Effect.tap_defect (Ref.set tapped_defects _) (task { abort_with_ensuring_die () })
         )
       })
   say ("tap_defect die+abort: " ++ outcome td ++ ", tapped=" ++ Ref.get tapped_defects)

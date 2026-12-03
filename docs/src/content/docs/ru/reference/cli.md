@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: 2f28eaa61ce7119f
+source_hash: 665a5db3e38fe451
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -271,9 +271,10 @@ declarations не становятся отдельными элементами
 сообщениями — и `fixes` (сообщение, `safe`, если его применяет
 `check --fix`, и правки, каждая из `path`, `range` и `replacement`). У
 канонического переписывания (`FLICK-T097`) есть ещё `rewrite`: стабильное
-правило `rule` (`canonical.accessor`, `canonical.operator`,
-`canonical.operator-section`, `canonical.anonymous-section`,
-`canonical.numbered-section`), класс `safety` (`desugaring-equivalent` и
+правило `rule` (`canonical.reference`, `canonical.accessor`,
+`canonical.operator`, `canonical.partial-application`,
+`canonical.operator-section`, `canonical.application-hole`,
+`canonical.anonymous-section`, `canonical.numbered-section`), класс `safety` (`desugaring-equivalent` и
 `proven-safe` применяются без вопроса, `manual-refactoring` и `unsupported`
 никогда), цены `costs` записанной формы и замены (`tokens`, затем `rank`
 семейства формы; вторая строго меньше) и `before` — текст, который правка

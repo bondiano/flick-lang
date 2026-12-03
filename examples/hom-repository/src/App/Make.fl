@@ -22,5 +22,5 @@ let layer =
           connection
         })
     Database.initialize connection
-    Context.make Repo { get = fun key -> Database.fetch connection key }
+    Context.make Repo { get = Database.fetch connection _ }
   )

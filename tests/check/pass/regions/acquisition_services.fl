@@ -119,7 +119,7 @@ let pool_from_task () =
   scope s {
     let pool : Pool.Pool s none String =
       Pool.make { acquire = item; size = 2; concurrency = None; targetUtilization = None }
-    ignore (Pool.use (fun i -> String.length i) pool)
+    ignore (Pool.use String.length pool)
   }
 
 pool_with_ttl : Unit ->{Async} Unit

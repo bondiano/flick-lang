@@ -241,7 +241,7 @@ fn type_of_expr_checks_polymorphic_constrained_effectful_sections_and_never_muta
     assert_eq!(show_signature(&eq_ty), "Eq a => a -> Bool");
 
     let show_ty = session
-        .type_of_expr("fun x -> show x")
+        .type_of_expr("fun x -> \"<\" ++ show x")
         .unwrap_or_else(|d| panic!("show lambda failed: {}", shown(&d)));
     assert_eq!(show_signature(&show_ty), "Show a => a -> String");
 

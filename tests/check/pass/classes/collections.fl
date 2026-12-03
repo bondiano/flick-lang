@@ -104,7 +104,7 @@ scoped_seq_consumer : Unit ->{} List String
 let scoped_seq_consumer () = scope {
   let arena = Arena.make ()
   let slot = Arena.alloc arena "item"
-  let scoped = Seq.map (fun n -> show n) (Seq.range 0 3)
+  let scoped = Seq.map (show _) (Seq.range 0 3)
   let walked = Collections.take 2 scoped
   let mut out : List String = []
   for item <- to_seq walked do out = out ++ [Arena.get slot ++ ":" ++ item]
@@ -117,7 +117,7 @@ scoped_callbacks : Unit ->{} (Int, List String)
 let scoped_callbacks () = scope {
   let arena = Arena.make ()
   let prefix = Arena.alloc arena "p-"
-  let mapped = map (fun n -> show n) (Chunk.from_list [1, 2])
+  let mapped = map (show _) (Chunk.from_list [1, 2])
   let folded = fold (fun acc s -> acc + String.length s) 0 mapped
   let traversed = traverse (Arena.get prefix ++) (NonEmpty.cons "a" ["b"])
   let total = Collections.fold_effect (fun acc s -> acc + String.length s) folded traversed

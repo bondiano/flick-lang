@@ -1,16 +1,6 @@
 // Expressions with a shorter form.
 module App.Hygiene exposing (..)
 
-inc : Float -> Float
-let inc = (+ 1)
-
-all : List Float -> List Float
-let all xs = List.map (fun x -> inc x) xs
-
 greeting : String
 let greeting = "Hello, " ++ "world"
-
-kept : List Float -> List Float
-let kept xs = List.map (fun x -> inc (x * 2)) xs
-//~ FLICK-T052 @8:23-8:39 a `fun` that only passes `x` on: `inc` is the same function
-//~ FLICK-T053 @11:16-11:36 two string literals joined with `++`: one literal says it
+//~ FLICK-T053 @5:16-5:36 two string literals joined with `++`: one literal says it

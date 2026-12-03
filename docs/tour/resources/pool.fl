@@ -16,8 +16,8 @@ let main () = scope {
       concurrency = None
       targetUtilization = None
     }
-  say ("first lease: item " ++ Pool.use (fun item -> show item) pool)
-  say ("second lease: item " ++ Pool.use (fun item -> show item) pool)
+  say ("first lease: item " ++ Pool.use (show _) pool)
+  say ("second lease: item " ++ Pool.use (show _) pool)
   ignore (Effect.exit (task { Pool.use (fun _ -> Effect.die "broken") pool }))
-  say ("after a defect: item " ++ Pool.use (fun item -> show item) pool)
+  say ("after a defect: item " ++ Pool.use (show _) pool)
 }

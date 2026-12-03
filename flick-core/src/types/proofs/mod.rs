@@ -112,7 +112,7 @@ impl Proofs<'_> {
     }
 
     /// The invariant whose constructor is `module.name`.
-    fn bound(&self, module: &str, name: &str) -> Option<usize> {
+    pub(in crate::types) fn bound(&self, module: &str, name: &str) -> Option<usize> {
         (self.contracts.iter())
             .position(|c| c.active && c.module == module && c.constructor == name)
     }

@@ -281,7 +281,7 @@ let main () =
       ++ " "
       ++ show pair
       ++ " extra "
-      ++ show (List.all (fun b -> List.contains b Cli.builtins) extra_builtins))
+      ++ show (List.all (List.contains _ Cli.builtins) extra_builtins))
   Platform.stdout_line
     ("settings "
       ++ defaults.version

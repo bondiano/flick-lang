@@ -162,7 +162,7 @@ let routes () =
     Http.Router.router Http.Router.config [
       Http.Router.route (Some Http.Method.GET) "/items/:id" item,
       Http.Router.route (Some Http.Method.POST) "/points" posted,
-      Http.Router.prefix_route "/api" (Http.Router.route None "/hello" (fun r -> hello r)),
+      Http.Router.prefix_route "/api" (Http.Router.route None "/hello" hello),
     ]
   Platform.stdout_line
     ("route: "
@@ -196,7 +196,7 @@ let routes () =
   strict : ServerRequest ->{; HttpServerError} ServerResponse
   let strict =
     Http.Router.router { ...Http.Router.config; caseSensitive = Some true } [
-      Http.Router.route (Some Http.Method.GET) "/A" (fun r -> hello r),
+      Http.Router.route (Some Http.Method.GET) "/A" hello,
     ]
   try
     let _ =
@@ -417,7 +417,7 @@ let middlewares () =
     ["/health"]
     (task { Platform.stdout_line ("with_tracer_disabled_for_urls: " ++ "ran") })
   Http.Middleware.with_span_name_generator
-    (fun req -> Http.ServerRequest.url req)
+    Http.ServerRequest.url
     (task { Platform.stdout_line ("with_span_name_generator: " ++ "ran") })
   Http.Middleware.with_tracer_header_filter
     (fun _ _ -> true)

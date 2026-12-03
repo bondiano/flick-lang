@@ -250,11 +250,112 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
 fn a_long_or_wide_function_keeps_its_names() {
     for kept in [
         "f : Int -> Int -> Int -> Int\nlet f = fun a b c -> c - b - a\n",
-        "f : Int -> List Int -> List Int\nlet f = fun n xs -> List.take n xs\n",
         "f : Int -> String -> Int\nlet f = fun acc s -> acc + String.length s\n",
         "f : Int -> Int\nlet f = fun x ->\n  x\n    * 2\n    - 1\n",
     ] {
         let reports = run(kept, ShortFunctions::Require);
+        assert!(
+            reports.iter().all(|d| d.code != codes::T097),
+            "{kept}: {reports:?}"
+        );
+    }
+}
+
+/// Functions of this module that the forwarding cases call.
+const CALLED: &str = "refined type Email = String where Checks.email\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n\nnegate : Int -> Int\nlet negate x = 0 - x\n\nrate : Unit -> Float\nlet rate () = 0.9\n\n";
+
+#[test]
+fn a_forwarding_function_is_the_call_it_makes() {
+    for (written, want) in [
+        // a reference, when the head is a value
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> negate x) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map negate xs\n",
+        ),
+        (
+            "f : List String -> List Int\nlet f xs = List.map (fun s -> String.length s) xs\n",
+            "f : List String -> List Int\nlet f xs = List.map String.length xs\n",
+        ),
+        (
+            "f : Int -> List Int -> List Int\nlet f = fun n xs -> List.take n xs\n",
+            "f : Int -> List Int -> List Int\nlet f = List.take\n",
+        ),
+        (
+            "f : List Int -> List (Option Int)\nlet f xs = List.map (fun x -> Some x) xs\n",
+            "f : List Int -> List (Option Int)\nlet f xs = List.map Some xs\n",
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (negate _) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map negate xs\n",
+        ),
+        // a partial application of this module's function, which names
+        // more parameters than it is given, of values
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add 1 x) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map (add 1) xs\n",
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (add 1 _) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map (add 1) xs\n",
+        ),
+        // otherwise the application hole, which runs everything at the call
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add (List.length xs) x) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map (add (List.length xs) _) xs\n",
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add x 1) xs\n",
+            "f : List Int -> List Int\nlet f xs = List.map (add _ 1) xs\n",
+        ),
+        (
+            "f : List (List Int) -> List (List Int)\nlet f xs = List.map (fun x -> List.take 2 x) xs\n",
+            "f : List (List Int) -> List (List Int)\nlet f xs = List.map (List.take 2 _) xs\n",
+        ),
+        // lifted to the runtime arrow the `fun` has, the call is no reference
+        (
+            "f : Int -> Int ->{} Int\nlet f = fun x -> add x\n",
+            "f : Int -> Int ->{} Int\nlet f = add _\n",
+        ),
+        // a composition of an accessor and a section of a value
+        (
+            "f : Item -> Float\nlet f = .price >> (* 0.9)\n",
+            "f : Item -> Float\nlet f = (_.price * 0.9)\n",
+        ),
+        (
+            "f : List Item -> List Float\nlet f items = List.map ((10.0 -) << .price) items\n",
+            "f : List Item -> List Float\nlet f items = List.map (10.0 - _.price) items\n",
+        ),
+    ] {
+        let (written, want) = (format!("{CALLED}{written}"), format!("{CALLED}{want}"));
+        let out = fixed(&written);
+        assert_eq!(out, want, "{written}");
+        let again = run(&out, ShortFunctions::Require);
+        assert!(
+            again.iter().all(|d| d.severity != Severity::Error),
+            "{out}: {again:?}"
+        );
+    }
+}
+
+#[test]
+fn what_would_run_at_another_time_keeps_its_form() {
+    for kept in [
+        // `rate ()` runs at each call in the section, once in the composition
+        "f : Item -> Float\nlet f = .price >> (* rate ())\n",
+        "f : String -> String\nlet f = String.trim >> String.to_lower\n",
+        // dividing by ten, ten divided by, and the operator applied by name
+        "f : Float -> Float\nlet f = (/ 10.0)\n",
+        "f : Float -> Float\nlet f = (10.0 /)\n",
+        "f : Float -> Float\nlet f = fun x -> (/) (rate ()) x\n",
+        // the call is lifted to the runtime arrow its hole has
+        "f : Int -> Int ->{} Int\nlet f = add _\n",
+        // `Email.prove` is only applied: no reference, and a hole is the `fun`
+        "f : String -> Option Email\nlet f = fun s -> if Email.check s then Some (Email.prove s) else None\n",
+        // the parameter used inside an argument
+        "f : Int -> Int\nlet f = fun x -> negate (x + 1)\n",
+    ] {
+        let kept = format!("{CALLED}{kept}");
+        let reports = run(&kept, ShortFunctions::Require);
         assert!(
             reports.iter().all(|d| d.code != codes::T097),
             "{kept}: {reports:?}"
@@ -297,5 +398,39 @@ fn neither_direction_of_a_one_operand_operator_is_rewritten_to_the_other() {
             reports.iter().all(|d| d.code != codes::T097),
             "{kept}: {reports:?}"
         );
+    }
+}
+
+#[test]
+fn a_forwarding_rewrite_names_its_rule_and_why_it_keeps_the_function() {
+    for (body, rule, safety) in [
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> negate x) xs\n",
+            "canonical.reference",
+            Safety::ProvenSafe,
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add 1 x) xs\n",
+            "canonical.partial-application",
+            Safety::ProvenSafe,
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add x 1) xs\n",
+            "canonical.application-hole",
+            Safety::DesugaringEquivalent,
+        ),
+        (
+            "f : Item -> Float\nlet f = .price >> (* 0.9)\n",
+            "canonical.anonymous-section",
+            Safety::DesugaringEquivalent,
+        ),
+    ] {
+        let reports = run(&format!("{CALLED}{body}"), ShortFunctions::Require);
+        let [fix] = &reports[0].fixes[..] else {
+            panic!("{body}: {reports:?}")
+        };
+        let rewrite = fix.rewrite.as_ref().expect("a rewrite");
+        assert_eq!((rewrite.rule, rewrite.safety), (rule, safety), "{body}");
+        assert!(fix.safe, "{body}");
     }
 }

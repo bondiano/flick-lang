@@ -108,7 +108,7 @@ let main () =
   let seen = Ref.make []
   Stream.run_for_each (fun n -> Ref.set seen (Ref.get seen ++ [n])) (Stream.range 1 3)
   line ("run_for_each", (Ref.get seen))
-  Stream.run_for_each_while (fun n -> record seen n) (Stream.range 4 9)
+  Stream.run_for_each_while (record seen) (Stream.range 4 9)
   line ("run_for_each_while", (Ref.get seen))
   let sizes = Ref.make []
   Stream.run_for_each_chunk
@@ -141,7 +141,7 @@ let main () =
     Stream.run_collect (Stream.catch_defect (fun _ -> Stream.succeed "caught") (Stream.die "no"))
   Platform.stdout_line ("die: " ++ show died)
   let rethrown : Stream.Stream none {Boom} Float =
-    Stream.catch_cause (fun failure -> Stream.fail_cause failure) (Stream.fail (Boom 2))
+    Stream.catch_cause Stream.fail_cause (Stream.fail (Boom 2))
   let recovered =
     try Stream.run_collect rethrown with
     | Boom n -> [n]

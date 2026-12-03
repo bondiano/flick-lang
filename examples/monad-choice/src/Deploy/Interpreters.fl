@@ -173,7 +173,7 @@ plan_generator : Tier -> Gen.Gen ReleasePlan
 let plan_generator tier =
   rolls_action : RollChoice ReleasePlan
   let rolls_action = Blueprint.blueprint tier
-  Gen.map (fun rolls -> ChoiceRandom.eval_rolls rolls rolls_action) (Gen.list 4 (Gen.int 0 997))
+  Gen.map (ChoiceRandom.eval_rolls _ rolls_action) (Gen.list 4 (Gen.int 0 997))
 
 roll_codec : PureCodec Json Float
 let roll_codec =

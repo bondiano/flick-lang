@@ -1,7 +1,7 @@
 ---
 title: Проектирование программы с эффектами
 description: Отделите логику предметной области от внешних вызовов, выберите реализации сервисов в точке входа и предоставьте тестовые реализации в тестах.
-source_hash: 4111e370138b9929
+source_hash: 92ef2085645a421a
 ---
 
 Поиск пользователя можно написать одной функцией: вызвать поиск из учебного
@@ -620,7 +620,7 @@ let users_test =
 
 log_test : Ref (List String) -> Layer none none {Log}
 let log_test lines =
-  Layer.succeed Log { info = fun line -> Ref.update lines (fun xs -> List.append xs [line]) }
+  Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 ```
 
 Слой `users_test` предоставляет реализацию того же контракта без ожидания
@@ -696,7 +696,7 @@ let log_test lines =
 #
 # log_test : Ref (List String) -> Layer none none {Log}
 # let log_test lines =
-#   Layer.succeed Log { info = fun line -> Ref.update lines (fun xs -> List.append xs [line]) }
+#   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 #
 tests : List Test.Test
 let tests = [

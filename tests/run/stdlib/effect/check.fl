@@ -153,7 +153,7 @@ let main () =
   both "less_than_by" "\"a\"" "\"b\"" (Check.less_than_by "b")
   both "less_than_or_equal_to_by" "\"b\"" "\"c\"" (Check.less_than_or_equal_to_by "b")
   both "between_by" "\"c\"" "\"e\"" (Check.between_by "b" "d")
-  nums "multiple_of_by" "8" "6" (Check.multiple_of_by (fun n d -> rem n d) 0 4)
+  nums "multiple_of_by" "8" "6" (Check.multiple_of_by rem 0 4)
   let ints = Codec.list Float.json_finite
   Platform.stdout_line ("min_items: " ++ dec "[1]" (Check.apply (Check.min_items 2) ints))
   Platform.stdout_line ("max_items: " ++ dec "[1, 2]" (Check.apply (Check.max_items 1) ints))
