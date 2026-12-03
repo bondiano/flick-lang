@@ -3,8 +3,7 @@ module Main exposing (main)
 type Tree a = Leaf | Node (Tree a) a (Tree a)
 
 to_list : Tree a -> List a
-let rec to_list tree =
-  match tree with
+let rec to_list = fun
   | Leaf -> []
   | Node left value right -> to_list left ++ [value] ++ to_list right
 

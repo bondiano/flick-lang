@@ -96,8 +96,8 @@
         },
         {
           "id": "variants",
-          "en": "Variants and match",
-          "ru": "Варианты и match",
+          "en": "Variants and patterns",
+          "ru": "Варианты и образцы",
           "tour": "variants",
           "exercises": [
             "variants/01",

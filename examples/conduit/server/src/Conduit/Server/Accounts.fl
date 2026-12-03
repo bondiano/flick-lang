@@ -22,8 +22,7 @@ import Conduit.Server.Validate as Validate
 
 /// The value of a valid request, or 422 with its problems.
 valid : Result Problems a ->{; Unprocessable} a
-let valid checked =
-  match checked with
+let valid = fun
   | Ok value -> value
   | Err problems -> Fail.fail (Unprocessable problems)
 

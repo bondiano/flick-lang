@@ -60,10 +60,9 @@ let optional field text =
 
 /// A field of an update: left out, or given neither `null` nor blank.
 updated : String -> Option (Option String) -> Result Problems (Option String)
-let updated field given =
-  match given with
-  | None -> Ok None
-  | Some text -> Result.map Some (required field text)
+let updated = fun
+  | _, None -> Ok None
+  | field, Some text -> Result.map Some (required field text)
 
 /// The shortest password: NIST 800-63B asks for 8 characters, no more rules.
 shortest : Int
@@ -71,8 +70,7 @@ let shortest = 8
 
 /// A password of 8 to 64 characters.
 secret : Result Problems String -> Result Problems String
-let secret checked =
-  match checked with
+let secret = fun
   | Ok text ->
     if String.length text >= shortest then
       Ok text
@@ -94,8 +92,7 @@ let is_email text =
 
 /// An email: a name, `@` and a domain with a dot.
 email : Result Problems String -> Result Problems String
-let email checked =
-  match checked with
+let email = fun
   | Ok text -> if is_email text then Ok text else Err [("email", ["is invalid"])]
   | Err problems -> Err problems
 
@@ -103,8 +100,7 @@ let email checked =
 problems_of : List (Result Problems Unit) -> Problems
 let problems_of results =
   List.flat_map
-    (fun r ->
-      match r with
+    (fun
       | Ok _ -> []
       | Err problems -> problems
     )
@@ -188,8 +184,7 @@ let draft input =
 
 /// The tags of an update: a list to set, or `null`, which is refused.
 retag : Option (Option (List String)) -> Result Problems (Option (List String))
-let retag given =
-  match given with
+let retag = fun
   | Some (Some list) -> Ok (Some (tags list))
   | Some None -> Err [("tagList", ["can't be null"])]
   | None -> Ok None

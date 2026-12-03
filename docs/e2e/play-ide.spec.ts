@@ -59,3 +59,31 @@ test("the editor shows what the checker knows, over non-ASCII text", async ({ pa
   await menu.getByRole("button", { name: /add the signature `text : String`/ }).click();
   await expect(page.locator(".cm-content")).toContainText("text : String");
 });
+
+test("the editor converts a curried function's match to clauses and runs the result", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  await replaceSource(page, `module Main exposing (main)
+
+choose : Bool -> Option Int -> Int
+let choose flag value =
+  match (flag, value) with
+  | (true, Some n) when n > 0 -> n
+  | _ -> 0
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (choose true (Some 42)))
+`);
+  await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
+  await page.locator(".cm-line", { hasText: "match (flag, value) with" }).click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ControlOrMeta+.");
+  await page.locator(".fp-ide-menu").getByRole("button", { name: "Convert match to function clauses", exact: true }).click();
+  const editor = page.locator(".cm-content");
+  await expect(editor).toContainText("let choose = fun");
+  await expect(editor).toContainText("| true, Some n when n > 0 -> n");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".fp-output")).toHaveText("42", { timeout: 60_000 });
+});

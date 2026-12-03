@@ -97,24 +97,6 @@ fn assert_changes(response: &Value, files: &[(&Path, &str, usize)], old: &str, n
     assert_eq!(response["result"]["changes"], json!(expected), "{response}");
 }
 
-/// Convert returned UTF-16 positions independently of the server's mapper.
-fn byte_offset(text: &str, at: &Value) -> usize {
-    let line = usize::try_from(at["line"].as_u64().expect("line")).expect("small line");
-    let character =
-        usize::try_from(at["character"].as_u64().expect("character")).expect("small character");
-    let start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-    let mut units = 0;
-    for (byte, c) in text[start..].char_indices() {
-        if units == character {
-            return start + byte;
-        }
-        assert_ne!(c, '\n', "position beyond its line");
-        units += c.len_utf16();
-    }
-    assert_eq!(units, character);
-    text.len()
-}
-
 fn apply_edits(text: &str, edits: &Value, old: &str) -> String {
     let mut edits: Vec<_> = edits
         .as_array()

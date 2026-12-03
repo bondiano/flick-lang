@@ -11,8 +11,8 @@ import TourLesson from "../../../components/TourLesson.astro";
 `type error` declares an expected failure. `find` names both possibilities
 after `;`. `try` catches the failure (postfix `expr catch | NotFound _ -> …`
 also works when handling typed errors alone); its arm receives a value of
-`Errors {NotFound, Unavailable}`. A pure `match` then takes that value apart.
-The `match` itself catches nothing and removes no error from a function's row.
+`Errors {NotFound, Unavailable}`. The pure function `problem` matches the error constructors
+to produce a message. The surrounding `try` handles the failure.
 
 `to_http` returns one error where a row containing it is expected.
 `Exit.map_error` uses that function to translate an outcome.

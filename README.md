@@ -33,8 +33,7 @@ module Main exposing (main)
 type Greeting = Hello String | Goodbye
 
 message : Greeting -> String
-let message greeting =
-  match greeting with
+let message = fun
   | Hello name -> "Hello, \{name}!"
   | Goodbye -> "See you soon!"
 

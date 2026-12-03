@@ -38,8 +38,7 @@ let schedule name = do {
 }
 
 workflow : List String -> Planner Unit
-let rec workflow tasks =
-  match tasks with
+let rec workflow = fun
   | [] -> pure ()
   | [name, ...rest] -> do {
     schedule name
