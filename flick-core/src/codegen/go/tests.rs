@@ -1,5 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
+use std::env::consts::EXE_SUFFIX;
 use std::fmt::Write as _;
+use std::path::Path;
+use std::process::{self, Command};
 
 use super::{Input, Output, RUNTIME, go};
 use crate::build::builtin_modules;
@@ -10,6 +13,30 @@ use crate::ir::tests::lower_text;
 use crate::ir::{ItemKind, Module, lang_items};
 use crate::syntax::when;
 use crate::types::builtins;
+
+/// Execute an emitted Go module in its directory. An explicit output name
+/// keeps Go from naming a standalone executable after the module `flick.app`,
+/// which macOS treats as an application bundle.
+pub(super) fn run_fixture(dir: &Path, env: &[(&str, &str)]) -> process::Output {
+    let name = format!("flick-fixture{EXE_SUFFIX}");
+    let build = Command::new("go")
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .args(["build", "-o", &name, "."])
+        .output()
+        .expect("build Go fixture");
+    assert!(
+        build.status.success(),
+        "go build failed:\n{}\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr),
+    );
+    Command::new(dir.join(name))
+        .current_dir(dir)
+        .envs(env.iter().copied())
+        .output()
+        .expect("run Go fixture")
+}
 
 /// The Go program of `text` with the built-in modules.
 pub(super) fn build(text: &str) -> Output {

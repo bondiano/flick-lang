@@ -21,7 +21,7 @@ test("each kind of problem is reported, and a stamp settles a translation", () =
       writeFileSync(path.join(root, file), text);
     };
     const page = (title: string, extra = "") => `---\ntitle: ${title}\n${extra}---\n\nText of ${title}.\n`;
-    const of = (file: string) => `source_hash: ${hash(readFileSync(path.join(root, file)))}\n`;
+    const of = (file: string, quote = "") => `source_hash: ${quote}${hash(readFileSync(path.join(root, file)))}${quote}\n`;
     write("synced.md", page("Synced"));
     write("ru/synced.md", page("Синхронно", of("synced.md")));
     write("ru/spec/chapter.md", page("Глава"));
@@ -33,7 +33,7 @@ test("each kind of problem is reported, and a stamp settles a translation", () =
     write("stamped.md", page("Stamped", "source_hash: 0123456789abcdef\n"));
     write("ru/stamped.md", page("С отметкой", of("stamped.md")));
     write("stale.md", page("Stale"));
-    write("ru/stale.md", page("Устарело", "source_hash: 0123456789abcdef\n"));
+    write("ru/stale.md", page("Устарело", 'source_hash: "0123456789abcdef"\n'));
     const found = problems(root);
     assert.deepEqual(
       found.map((line) => line.split(": ")[0]),
@@ -45,6 +45,7 @@ test("each kind of problem is reported, and a stamp settles a translation", () =
 
     stamp(root, path.join(root, "ru/stale.md"));
     stamp(root, path.join(root, "ru/unstamped.md"));
+    assert.equal(readFileSync(path.join(root, "ru/stale.md"), "utf8"), page("Устарело", of("stale.md", '"')));
     assert.equal(readFileSync(path.join(root, "ru/unstamped.md"), "utf8"), page("Без отметки", of("unstamped.md")));
     assert.deepEqual(
       problems(root).map((line) => line.split(": ")[0]),

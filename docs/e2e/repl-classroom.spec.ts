@@ -39,6 +39,111 @@ async function submit(page: Page, source: string) {
   await page.locator("#fr-run-btn").click();
 }
 
+test("a guest can submit its draft only after receiving the host transcript", async ({ page: host, browser, classroomURL }) => {
+  const guestContext = await browser.newContext();
+  const intercepted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await Promise.all([withoutWebRTC(host.context()), withoutWebRTC(guestContext)]);
+    await host.goto(classroomURL);
+    await host.locator("#fr-peer-toggle").click();
+    await host.locator("#fr-room-create").click();
+    const link = host.locator("#fr-room-link");
+    await expect(link).toBeVisible();
+    await host.route("**/send", async route => {
+      if (route.request().postDataJSON().data?.includes('"type":"seed"')) {
+        intercepted.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+
+    const guest = await guestContext.newPage();
+    await guest.goto(await link.inputValue());
+    await guest.locator("#fr-room-join").click();
+    await intercepted.promise;
+    const status = guest.locator("#fr-peer-status");
+    await expect(status).toHaveAttribute("data-role", "guest");
+    const run = guest.locator("#fr-run-btn");
+    const editor = guest.locator("#fr-cm .cm-content");
+    const phrase = "6 * 7";
+    await editor.click();
+    await guest.keyboard.insertText(phrase);
+    await expect(run).toBeDisabled();
+    await expect(status).toHaveAttribute("data-phase", "connecting");
+    await editor.press("Enter");
+    await expect(editor).toHaveText(phrase);
+    await expect(cell(host, phrase)).toHaveCount(0);
+
+    release.resolve();
+    await expect(status).toHaveAttribute("data-phase", "idle");
+    await expect(run).toBeEnabled();
+    await run.click();
+    for (const page of [host, guest]) {
+      await expect(cell(page, phrase)).toContainText("42 : Int", { timeout: 30_000 });
+      await expect(cell(page, phrase)).toHaveCount(1);
+    }
+    await expect(editor).toHaveText("");
+  } finally {
+    release.resolve();
+    await guestContext.close();
+  }
+});
+
+test("the host can finish clicking Run while a guest phrase is evaluating", async ({ page: host, browser, classroomURL }) => {
+  const guestContext = await browser.newContext();
+  const definition = "let base = 40";
+  const hostPhrase = "base + 2";
+  const guestPhrase = "base + 3";
+  try {
+    await Promise.all([withoutWebRTC(host.context()), withoutWebRTC(guestContext)]);
+    await host.goto(classroomURL);
+    await submit(host, definition);
+    await expect(cell(host, definition)).toContainText("Added to the session", { timeout: 30_000 });
+    await host.locator("#fr-peer-toggle").click();
+    await host.locator("#fr-room-create").click();
+    const link = host.locator("#fr-room-link");
+    await expect(link).toBeVisible();
+    const guest = await guestContext.newPage();
+    await guest.goto(await link.inputValue());
+    await guest.locator("#fr-room-join").click();
+    await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest");
+    await expect(guest.locator("#fr-peer-status")).toHaveAttribute("data-phase", "idle");
+
+    // Hold this one real VM request until the host has released the mouse.
+    const resumeGuest = await host.evaluateHandle(phrase => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        const send = () => Reflect.apply(post, this, [message, ...args]);
+        if (message.action === "submit" && message.input === phrase) {
+          Worker.prototype.postMessage = post;
+          void promise.then(send);
+        } else send();
+      };
+      return resolve;
+    }, guestPhrase);
+    await typePhrase(guest, guestPhrase);
+    await typePhrase(host, hostPhrase);
+    const editor = host.locator("#fr-cm .cm-content");
+    await expect(editor).toHaveText(hostPhrase);
+    await host.locator("#fr-run-btn").hover();
+    await host.mouse.down();
+    await guest.locator("#fr-run-btn").click();
+    await expect(host.locator(".fr-cell-pending-input")).toHaveText(guestPhrase);
+    await host.mouse.up();
+    await expect(editor).toHaveText("");
+    await resumeGuest.evaluate(resume => resume());
+    for (const page of [host, guest]) {
+      await expect(cell(page, guestPhrase)).toContainText("43 : Int");
+      await expect(cell(page, hostPhrase)).toContainText("42 : Int");
+      await expect(page.locator(".fr-cell-code")).toHaveText([definition, guestPhrase, hostPhrase]);
+    }
+  } finally {
+    await guestContext.close();
+  }
+});
+
 test("a class of twelve shares one host VM by invitation even when WebRTC is unavailable", async ({
   page: host, browser, classroomURL,
 }) => {

@@ -31,6 +31,7 @@ module State exposing (
   history_next,
   is_expanded,
   toggle_expanded,
+  submission_disabled,
   running_text,
   status_text,
 )
@@ -474,6 +475,13 @@ let is_expanded id ids = List.contains id ids
 
 toggle_expanded : Int -> List Int -> List Int
 let toggle_expanded id ids = if List.contains id ids then List.filter (!= id) ids else ids ++ [id]
+
+// Host input is queued behind the phrase currently executing in its shared VM.
+submission_disabled : Model -> Bool
+let submission_disabled m =
+  m.loading
+    || (m.running && m.peer.role != "host")
+    || (m.peer.role == "guest" && m.peer.phase != "idle")
 
 running_text : Model -> String
 let running_text m =

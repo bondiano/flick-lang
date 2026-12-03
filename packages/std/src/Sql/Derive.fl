@@ -130,7 +130,7 @@ let checked _ r = r
 
 /// The row of a statement that returns nothing.
 nothing : {}
-let nothing = phantom ()
+let nothing = {}
 
 /// `f x`, `x` typed first: the code of a query binds what it reads so that
 /// a value of the wrong type is wrong where the query uses it.
