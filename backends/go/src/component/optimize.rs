@@ -70,6 +70,13 @@ impl<'a> OptimizeIndex<'a> {
         }
         computed
     }
+
+    /// `name` of `owner` also when it names what its module keeps, for the
+    /// evaluator, which runs that code and never copies it.
+    fn lookup_definition(&self, owner: &str, name: &str) -> Option<opt::Generic> {
+        let module = self.modules_by_name.get(owner)?;
+        opt::names_only(module, name, &|_| true)
+    }
 }
 
 pub(super) fn primitives(
@@ -117,12 +124,14 @@ pub(super) fn module(
     );
     let exported = |name: &str| local_exported.contains(name);
     let generics = |owner: &str, name: &str| index.lookup_generic(owner, name);
+    let definitions = |owner: &str, name: &str| index.lookup_definition(owner, name);
     let arity = |owner: &str, name: &str| index.arities.get(&(owner, name)).copied();
     let builtin = |owner: &str| index.builtin_set.contains(owner);
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
         exported: &exported,
         generics: &generics,
+        definitions: &definitions,
         arity: &arity,
         lang,
         builtin: &builtin,

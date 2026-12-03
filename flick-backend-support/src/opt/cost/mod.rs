@@ -168,6 +168,10 @@ impl InlineCost for NoInlineCost {}
 pub struct OptimizeContext<'a> {
     pub exported: &'a dyn Fn(&str) -> bool,
     pub generics: Generics<'a>,
+    /// The values and methods of other modules whether or not their bodies
+    /// name what their module keeps: the evaluator runs this code and puts
+    /// only the data it makes in the module, never the code itself.
+    pub definitions: Generics<'a>,
     pub arity: Arity<'a>,
     pub lang: &'a Known<'a>,
     pub builtin: &'a dyn Fn(&str) -> bool,
@@ -177,7 +181,8 @@ pub struct OptimizeContext<'a> {
 }
 
 impl<'a> OptimizeContext<'a> {
-    /// Constructs a context with `NoPrimitives` and `NoInlineCost`.
+    /// Constructs a context with `NoPrimitives` and `NoInlineCost`, whose
+    /// evaluator sees only what `generics` gives.
     pub fn minimal(
         exported: &'a dyn Fn(&str) -> bool,
         generics: Generics<'a>,
@@ -189,6 +194,7 @@ impl<'a> OptimizeContext<'a> {
         Self {
             exported,
             generics,
+            definitions: generics,
             arity,
             lang,
             builtin,

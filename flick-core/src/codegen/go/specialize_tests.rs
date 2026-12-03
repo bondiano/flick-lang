@@ -214,15 +214,18 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
         "expected reference debug lowering in F_List_Core__sort:\n{dbg_sort}"
     );
 
+    // The argument count keeps the values unknown to the release evaluator,
+    // so `show` stays a call of the specialized instance.
     let big_src = r#"module App.Main exposing (main)
 
 big_pick : Int -> Option BigInt
 let rec big_pick n = if n <= 0 then None else if n == 1 then Some 42n else big_pick (n - 1)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
+  let n = List.length (Platform.args ())
   let xs = List.sort [30n, -5n, 12n, -5n, 0n]
-  Platform.stdout_line (show xs ++ ":" ++ show (big_pick 2))
+  Platform.stdout_line (show xs ++ ":" ++ show (big_pick (n + 2)))
 "#;
     let (big_art, big_diags) = build_go_program(big_src, true);
     assert!(big_diags.is_empty(), "BigInt diagnostics: {big_diags:#?}");
@@ -245,15 +248,18 @@ let main () =
 
 #[test]
 fn ac2_option_with_default_and_contextual_show_specialize_typed_opt_int() {
+    // The argument count keeps the values unknown to the release evaluator,
+    // so `show` stays a call of the specialized instance.
     let src = r#"module App.Main exposing (main)
 
 pick_opt : Int -> Option Int
 let pick_opt n = if n > 0 then Some (n + 10) else None
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
-  let a = pick_opt 5
-  let b = pick_opt 0
+  let n = List.length (Platform.args ())
+  let a = pick_opt (n + 5)
+  let b = pick_opt n
   let sum = Option.with_default 99 a + Option.with_default 99 b
   Platform.stdout_line (show sum ++ ":" ++ show a ++ ":" ++ show b)
 "#;
