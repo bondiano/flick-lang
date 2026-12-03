@@ -3,8 +3,7 @@ module Main exposing (main, describe)
 type Status = Running | Paused | Done
 
 label : Status -> String
-let label status =
-  match status with
+let label = fun
   | Running -> "running"
   | Paused -> "paused"
   | Done -> "done"

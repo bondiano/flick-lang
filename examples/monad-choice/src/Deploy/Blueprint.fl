@@ -28,8 +28,7 @@ let berry = do {
 }
 
 topology_question : Tier -> Question Topology
-let topology_question tier =
-  match tier with
+let topology_question = fun
   | Preview ->
     question
       "topology"
@@ -65,9 +64,8 @@ let topology_question tier =
       ]
 
 storage_question : Tier -> Topology -> Question Storage
-let storage_question tier topology =
-  match (tier, topology) with
-  | (Preview, SingleNode) ->
+let storage_question = fun
+  | Preview, SingleNode ->
     question
       "storage"
       "Select database engine"
@@ -79,7 +77,7 @@ let storage_question tier topology =
           "Managed primary without standby ($65/mo)"
           (ManagedPostgres { replicas = 0; multiAz = false }),
       ]
-  | (_, SingleNode) ->
+  | _, SingleNode ->
     question
       "storage"
       "Select database engine"
@@ -89,7 +87,7 @@ let storage_question tier topology =
         "Managed primary without standby ($65/mo)"
         (ManagedPostgres { replicas = 0; multiAz = false }))
       []
-  | (_, RegionalHa _) ->
+  | _, RegionalHa _ ->
     question
       "storage"
       "Select regional database engine"
@@ -105,7 +103,7 @@ let storage_question tier topology =
           "Multi-AZ primary + 2 read replicas ($190/mo)"
           (ManagedPostgres { replicas = 2; multiAz = true }),
       ]
-  | (_, GlobalEdge { regions }) ->
+  | _, GlobalEdge { regions } ->
     question
       "storage"
       "Select multi-region database engine"
@@ -123,9 +121,8 @@ let storage_question tier topology =
       ]
 
 cache_question : Topology -> Storage -> Question Cache
-let cache_question topology storage =
-  match (topology, storage) with
-  | (SingleNode, EmbeddedSqlite) ->
+let cache_question = fun
+  | SingleNode, EmbeddedSqlite ->
     question
       "cache"
       "Select caching tier"
@@ -133,7 +130,7 @@ let cache_question topology storage =
       [
         option "local" "In-process memory" "Bounded LRU in app memory ($10/mo)" LocalMemory,
       ]
-  | (SingleNode, _) ->
+  | SingleNode, _ ->
     question
       "cache"
       "Select caching tier"
@@ -142,7 +139,7 @@ let cache_question topology storage =
         option "local" "In-process memory" "Bounded LRU in app memory ($10/mo)" LocalMemory,
         option "redis" "Managed Redis" "Shared cache with persistence ($50/mo)" RedisReplica,
       ]
-  | (RegionalHa _, _) ->
+  | RegionalHa _, _ ->
     question
       "cache"
       "Select shared regional cache"
@@ -151,7 +148,7 @@ let cache_question topology storage =
         option "redis" "Managed Redis HA" "Multi-AZ shared Redis ($50/mo)" RedisReplica,
         option "valkey" "Global Valkey" "Low-latency replicated Valkey ($120/mo)" GlobalValkey,
       ]
-  | (GlobalEdge _, ManagedPostgres _) ->
+  | GlobalEdge _, ManagedPostgres _ ->
     question
       "cache"
       "Select edge cache for cross-region Postgres"
@@ -159,7 +156,7 @@ let cache_question topology storage =
       [
         option "valkey" "Global Valkey" "Edge-replicated Valkey ($120/mo)" GlobalValkey,
       ]
-  | (GlobalEdge _, _) ->
+  | GlobalEdge _, _ ->
     question
       "cache"
       "Select edge cache for distributed SQL"
@@ -169,15 +166,14 @@ let cache_question topology storage =
       ]
 
 rollout_question : Tier -> Topology -> Storage -> Question Rollout
-let rollout_question tier topology storage =
-  match (tier, topology, storage) with
-  | (_, _, EmbeddedSqlite) ->
+let rollout_question = fun
+  | _, _, EmbeddedSqlite ->
     question
       "rollout"
       "Select deployment strategy"
       (option "recreate" "Recreate" "Stop old pod before starting new ($0/mo)" Recreate)
       []
-  | (Preview, SingleNode, _) ->
+  | Preview, SingleNode, _ ->
     question
       "rollout"
       "Select deployment strategy"
@@ -185,7 +181,7 @@ let rollout_question tier topology storage =
       [
         option "rolling" "Rolling update" "Surge replacement ($15/mo)" Rolling,
       ]
-  | (_, _, _) ->
+  | _, _, _ ->
     question
       "rollout"
       "Select zero-downtime rollout strategy"

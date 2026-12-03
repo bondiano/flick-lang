@@ -17,8 +17,7 @@ type Expr a =
 
 /// The value of an expression; each branch learns what `a` is.
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Plus -> (+)
@@ -29,8 +28,7 @@ let rec eval e =
   | Named _ inner -> eval inner
 
 pretty : forall a. Expr a -> String
-let rec pretty e =
-  match e with
+let rec pretty = fun
   | IntLit n -> show n
   | BoolLit b -> show b
   | Plus -> "(+)"

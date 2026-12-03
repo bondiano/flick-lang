@@ -64,8 +64,7 @@ instance MonadWriter m w => MonadWriter (ExceptT e m) w =
   pass : (ExceptT e m (a, (w -> w)^c))^d -> (ExceptT e m a)^(c + d)
   let pass (ExceptT action) =
     adapt : Result e (a, (w -> w)^c) -> (Result e a, (w -> w)^c)
-    let adapt result =
-      match result with
+    let adapt = fun
       | Err problem ->
         unchanged : (w -> w)^c
         let unchanged output = output

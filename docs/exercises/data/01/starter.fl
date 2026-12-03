@@ -3,8 +3,7 @@ module Main exposing (main, count_coins)
 type Coin = Quarter | Dime | Nickel | Penny
 
 cents : Coin -> Int
-let cents coin =
-  match coin with
+let cents = fun
   | Dime -> 10
   | Nickel -> 5
   | Penny -> 1

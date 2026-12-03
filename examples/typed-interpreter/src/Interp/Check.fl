@@ -20,8 +20,7 @@ type Typed =
 
 rec {
   check : Term -> Result String Typed
-  let check t =
-    match t with
+  let check = fun
     | TmInt n -> Ok (Typed TInt (IntLit n))
     | TmBool b -> Ok (Typed TBool (BoolLit b))
     | TmPlus x y -> ints Plus TInt x y

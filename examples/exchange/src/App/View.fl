@@ -61,13 +61,12 @@ bar : Int -> Int -> String
 let bar widest qty = String.repeat (if widest == 0 then 0 else (qty * 24 + widest - 1) / widest) "█"
 
 row_line : Int -> Row -> String
-let row_line widest row =
-  match row with
-  | Level Sell price qty ->
+let row_line = fun
+  | widest, Level Sell price qty ->
     paint "31m" "ask \{right 6 (show price)} \{right 6 (show qty)}  \{bar widest qty}"
-  | Level Buy price qty ->
+  | widest, Level Buy price qty ->
     paint "32m" "bid \{right 6 (show price)} \{right 6 (show qty)}  \{bar widest qty}"
-  | Spread gap -> paint "2m" "─── spread \{show_price gap} ───"
+  | _, Spread gap -> paint "2m" "─── spread \{show_price gap} ───"
 
 /// How far the session is, as a bar 30 cells long and a percentage.
 progress : Int -> Int -> String
@@ -84,10 +83,9 @@ let frame settings done tally book =
   let rows = ladder book
   let widest =
     List.fold_left
-      (fun most row ->
-        match row with
-        | Level _ _ qty -> Int.max most qty
-        | Spread _ -> most
+      (fun
+        | most, Level _ _ qty -> Int.max most qty
+        | most, Spread _ -> most
       )
       0
       rows
