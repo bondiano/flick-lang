@@ -89,6 +89,13 @@ and calls of other `type let`s. A body with any other form has no model
 body, so its calls stay stuck in the model, and a closure or thunk that
 reaches the model is a translation gap.
 
+## Compiling
+
+Types reach the IR reduced. A value whose own type still waits on a call,
+such as `pick : ElemOrSelf t -> t -> ElemOrSelf t`, checks, but is not
+compiled yet (`FLICK-P012`): its runtime type depends on the call, and
+erasing calls before the IR is #1368.
+
 ## Applicable and matchable arrows
 
 A type constructor's kind `k → l` (`Kind::Arrow`) is matchable: `Option a`
@@ -126,7 +133,7 @@ unsolved variable.
 
 | Property | Checked by |
 | --- | --- |
-| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; `flick-model/tests/model/type_lets.rs` |
+| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; the model checks `type_eval.fl` (`flick-model/tests/model/type_lets.rs`) |
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
 | Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |

@@ -122,6 +122,7 @@ impl Checker<'_> {
         // after the types: a constructor's parameter takes its kind from the
         // type's body, and a type that applies a `type let` reduces when compared
         let type_lets = self.check_type_lets(decls);
+        self.reduce_declared_types();
         self.close_type_lets(type_lets);
     }
 

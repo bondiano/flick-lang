@@ -686,7 +686,9 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
   is until `t` is, and equals another type only once it reduces
   (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
-  of `a` and `b`. A type-level function goes where a function is expected,
+  of `a` and `b`; a function whose own type waits on a call checks, but is
+  not compiled yet (`FLICK-P012`). A type-level function goes where a
+  function is expected,
   not where a declared type matches its parameter (`FLICK-T102`). A
   reduction has a budget of steps (`FLICK-T100`); a
   primitive outside its domain, such as a division by zero, and a `type let`

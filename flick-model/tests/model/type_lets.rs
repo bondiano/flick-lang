@@ -23,8 +23,31 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn decls_of(name: &str) -> Decls {
-    run::decls(&run::compile(&fixture(name)).expect("flick-core accepts the fixture"))
+/// The `type let`s of the conversion fixtures, on their own.
+const TYPES: &str = r"module App.TypeConversion exposing (Truth(..), Verdict(..), ElemOrSelf, F, Always, Not)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+type F : Truth -> Type
+type let F b = if b then List Int else String
+
+type Always : Truth -> Truth
+type let Always x = Yes
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes
+";
+
+fn types_decls() -> Decls {
+    run::decls(&run::compile_source(TYPES).expect("flick-core accepts the source"))
 }
 
 #[test]
@@ -34,7 +57,7 @@ fn the_type_level_fixtures_check_in_the_model() {
         let errors = run::check(&modules, &run::program(&modules));
         assert!(errors.is_empty(), "{name}: {errors:#?}");
     }
-    let decls = decls_of("type_conversion.fl");
+    let decls = types_decls();
     for name in ["ElemOrSelf", "F", "Always", "Not"] {
         let path = Path::new("App.TypeConversion", name);
         assert!(
@@ -44,7 +67,7 @@ fn the_type_level_fixtures_check_in_the_model() {
     }
 }
 
-const CONVERSION: &str = r"module App.Conversion exposing (Truth(..), pick, listed, plain, ints, yes, no)
+const CONVERSION: &str = r"module App.Conversion exposing (Truth(..), listed, plain, ints, yes, no)
 
 kind Truth = Yes | No
 
@@ -56,9 +79,6 @@ type let ElemOrSelf t =
 
 type F : Truth -> Type
 type let F b = if b then List Int else String
-
-pick : ElemOrSelf t -> t -> ElemOrSelf t
-let pick x _ = x
 
 listed : ElemOrSelf (List Int) -> Unit
 let listed _ = ()
@@ -98,10 +118,14 @@ fn var(name: &str) -> Type {
 fn each_substitution_into_an_open_call_gives_what_flick_core_computes() {
     let modules = run::compile_source(CONVERSION).expect("flick-core accepts the source");
     let decls = run::decls(&modules);
-    // the open term of `pick`'s scheme
-    let open = param(&decls, "pick");
-    assert_eq!(open, call(MODULE, "ElemOrSelf", &[var("t")]));
+    // the open term of `pick : ElemOrSelf t -> t -> ElemOrSelf t`
+    let open = call(MODULE, "ElemOrSelf", &[var("t")]);
     assert_eq!(reduce(&decls, &open), open, "a call on a variable waits");
+    let scheme = Type::fun(
+        open.clone(),
+        Stage::Pure,
+        Type::fun(var("t"), Stage::Pure, open.clone()),
+    );
     let t = Name::from("t");
     let list_int = param(&decls, "ints");
     let string = param(&decls, "plain");
@@ -111,13 +135,12 @@ fn each_substitution_into_an_open_call_gives_what_flick_core_computes() {
         let reduced = reduce(&decls, &substitute(&open, &at));
         assert_eq!(reduced, param(&decls, computed), "`ElemOrSelf {arg}`");
         // the whole scheme, which holds the call twice
-        let scheme = &decls.values[&Path::new(MODULE, "pick")].body;
         let expected = Type::fun(
             reduced.clone(),
             Stage::Pure,
             Type::fun(arg.clone(), Stage::Pure, reduced.clone()),
         );
-        assert_eq!(reduce(&decls, &substitute(scheme, &at)), expected);
+        assert_eq!(reduce(&decls, &substitute(&scheme, &at)), expected);
     }
     // a call that reduces before the substitution gives the same after it
     let nested = call(
@@ -174,7 +197,7 @@ fn apply_to_int(decls: &mut Decls, fun: &str) -> Result<Type, String> {
 
 #[test]
 fn a_call_is_never_taken_apart() {
-    let mut decls = decls_of("type_conversion.fl");
+    let mut decls = types_decls();
     // `G ?a ≡ G Int` of a call that waits binds nothing: `?a` stays open
     let undecided = apply_to_int(&mut decls, "NoBody").expect_err("the call waits");
     assert!(undecided.starts_with("(≡-Call)"), "{undecided}");

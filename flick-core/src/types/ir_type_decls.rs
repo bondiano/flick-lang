@@ -15,7 +15,9 @@ use super::options::ModuleLookup;
 use super::ty::Type;
 use super::typing::Typing;
 use super::variance::decl_param_names;
+use crate::diagnostics::codes;
 use crate::iface::Namespace;
+use crate::source::Span;
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -35,13 +37,17 @@ impl Checker<'_> {
         let pending_coercions = mem::take(&mut typing.pending_coercion_targets);
 
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
-
+        let mut waiting = Vec::new();
         for (at, ty) in pending_ir.iter().chain(&typing.pending_types) {
             if typing.ir_values.contains_key(at) {
                 continue;
             }
+            lower.waiting = false;
             if let Some(ir_ty) = lower.lower(ty) {
                 typing.ir_values.insert(*at, ir_ty);
+            }
+            if lower.waiting && !waiting.iter().any(|(w, _)| w == at) {
+                waiting.push((*at, self.show(ty)));
             }
         }
         for (at, ty) in &pending_coercions {
@@ -116,6 +122,33 @@ impl Checker<'_> {
 
         // Module type declarations and constructor field types.
         self.collect_ir_type_decls(&mut lower, typing);
+        drop(lower);
+        self.refuse_waiting(waiting);
+    }
+
+    /// P012 for each declaration with a value whose type waits on a
+    /// type-level call: its runtime type depends on the call (#1368).
+    fn refuse_waiting(&mut self, mut waiting: Vec<((u32, u32), String)>) {
+        // one report for each declaration: its parts are refused with it
+        waiting.sort_by_key(|((start, _), _)| *start);
+        let decls: Vec<(u32, u32)> = self
+            .root
+            .map_or_else(Vec::new, |root| root.nodes().map(Node::range).collect());
+        let mut reported: Vec<Option<(u32, u32)>> = Vec::new();
+        for ((start, end), shown) in waiting {
+            let decl = decls.iter().copied().find(|&(s, e)| s <= start && end <= e);
+            if decl.is_some() && reported.contains(&decl) {
+                continue;
+            }
+            reported.push(decl);
+            self.error(
+                codes::P012,
+                Span::new(self.file, start, end),
+                format!(
+                    "a value of type `{shown}` waits on a type-level call, which this compiler cannot compile yet: write a type that reduces"
+                ),
+            );
+        }
     }
 
     /// Lowers only the top-level schemes of `foreign` declarations when full

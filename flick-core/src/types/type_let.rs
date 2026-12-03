@@ -468,6 +468,7 @@ fn arity(kind: &Kind) -> usize {
 
 mod compare;
 mod coverage;
+mod declared;
 mod eval;
 mod index;
 mod kind_decl;

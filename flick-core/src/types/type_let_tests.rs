@@ -94,3 +94,23 @@ fn a_recursive_kind_occurs_only_in_strictly_positive_positions() {
     // a kind that is not recursive may take functions
     assert!(diagnostics("module App.Kinds exposing (Pred)\nkind Truth = Yes | No\nkind Pred k = Pred (k -> Truth)\n").is_empty());
 }
+
+/// A function whose own type waits on a type-level call checks, but is
+/// not compiled: its runtime type depends on the call (#1368).
+#[test]
+fn a_value_whose_type_waits_on_a_call_is_not_compiled_yet() {
+    let src = "module App.Kinds exposing (pick)\n\
+               type ElemOrSelf : Type -> Type\n\
+               type let ElemOrSelf t =\n  match t with\n  | List a -> a\n  | other -> other\n\
+               pick : ElemOrSelf t -> t -> ElemOrSelf t\n\
+               let pick x _ = x\n";
+    let found = diagnostics(src);
+    let [refused] = found.as_slice() else {
+        panic!("one refusal for the function: {found:?}")
+    };
+    assert!(refused.starts_with("FLICK-P012"), "{refused}");
+    assert!(
+        refused.contains("ElemOrSelf t -> t -> ElemOrSelf t"),
+        "{refused}"
+    );
+}

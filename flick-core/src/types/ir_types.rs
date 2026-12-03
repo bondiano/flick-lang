@@ -10,7 +10,7 @@ use super::gadt::scheme::is_hidden_captures;
 use super::kinds::Kind;
 use super::lang::{self, Lang};
 use super::options::ModuleLookup;
-use super::ty::{Binder, Type};
+use super::ty::{Binder, Fun, Index, Type};
 use super::typing::passes_dictionary;
 use crate::iface::Namespace;
 use crate::resolve::Interface;
@@ -98,6 +98,9 @@ pub(super) struct IrTypeLower<'a, 'c> {
     ir_lookup: Option<ModuleLookup<'a>>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
+    /// Whether a type lowered since this was cleared holds a type-level
+    /// call that waits, which no runtime representation stands for yet.
+    pub(super) waiting: bool,
 }
 
 impl<'a, 'c> IrTypeLower<'a, 'c> {
@@ -115,6 +118,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             ir_lookup,
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
+            waiting: false,
         }
     }
 
@@ -190,18 +194,42 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         Some(out)
     }
 
+    /// A type-level call: what it reduces to, or, while it waits, an
+    /// application of an opaque head, which [`Self::waiting`] records so
+    /// that the value is refused; index data carries no layout.
+    // shortcut: a value whose type waits on a call is not compiled until #1368 erases calls
+    fn convert_call(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
+        let Type::Index(index) = ty else { return None };
+        let Index::Apply {
+            fun: Fun::Let { module, name },
+            args,
+        } = &**index
+        else {
+            return None;
+        };
+        self.waiting = true;
+        let head = self.interner.var(format!("{module}.{name}"));
+        let args: Vec<TypeRef> = args
+            .iter()
+            .filter(|a| !is_non_layout_type(a))
+            .filter_map(|a| self.convert(a, depth + 1))
+            .collect();
+        if args.is_empty() {
+            return Some(head);
+        }
+        Some(self.interner.intern(IrType::App { head, args }))
+    }
+
     fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
         if depth > 64 {
             return None;
         }
         match ty {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.convert(ty, depth),
-            // an index carries no layout, as a symbol does not; a stuck
-            // type-level application is erased before IR (#1368)
+            Type::Index(_) => self.convert_call(ty, depth),
             Type::Error
             | Type::Meta(_)
             | Type::Symbol(_)
-            | Type::Index(_)
             | Type::Union(..)
             | Type::Without { .. } => None,
             Type::Var(name) => Some(self.interner.var(name)),
