@@ -3,7 +3,7 @@ use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
 use crate::types::unify::test_checker::{with_checker, with_source};
-use crate::types::{Elem, Elided, Kind, Row, Type};
+use crate::types::{Effects, Elem, Elided, Kind, Row, Type};
 
 #[test]
 fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
@@ -162,7 +162,7 @@ fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
             Type::apps(Type::lang(Lang::LocalStorage), [local.clone(), int.clone()]),
             Type::Fun {
                 param: Box::new(int.clone()),
-                effects: Some(Box::new(crate::types::Effects::local(local.clone()))),
+                effects: Some(Box::new(Effects::local(local.clone()))),
                 result: Box::new(int.clone()),
             },
         ] {
