@@ -3,13 +3,13 @@
     "id": "flick/js",
     "version": "0.2.0"
   },
-  "sha256": "f22c1f6c7f34460e3d935fbc75e09b58f01a562a2e5805dcf7e7ab08780d139e",
+  "sha256": "7e3e6cea2d73329fbaa422565aedbde2732cbf3d0755f2048ca9a8343f8e1fd4",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
   },
   "ir": {
-    "minimum": "0.20.0",
-    "maximum_exclusive": "0.21.0"
+    "minimum": "0.21.0",
+    "maximum_exclusive": "0.22.0"
   }
 }

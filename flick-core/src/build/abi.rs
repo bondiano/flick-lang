@@ -315,6 +315,7 @@ impl Totality<'_> {
             | ExprKind::Unwrap(_)
             | ExprKind::ControlLoop { .. } | ExprKind::LoopExit { .. } | ExprKind::Loop { .. }
             | ExprKind::Each { .. }
+            | ExprKind::Storage(_)
             | ExprKind::Yield(_) => true,
         }
     }

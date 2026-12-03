@@ -111,7 +111,7 @@ projections or target artifacts emitted from that analysis.
   <circle class="arch-station" cx="36" cy="456" r="4.5"/>
 </svg>
 </div>
-<figcaption><b>Single-analysis fan-out.</b> Every output branches from the checked module in <code>flick-core/src/types</code>: proofs and contracts, <code>.iface</code> v35 files and strict TypeScript projections, IDE queries and browser workers, portable <code>0.20.0</code> IR for sandboxed WebAssembly backends, and Perceus ownership IR for <code>flick-vm</code>.</figcaption>
+<figcaption><b>Single-analysis fan-out.</b> Every output branches from the checked module in <code>flick-core/src/types</code>: proofs and contracts, <code>.iface</code> v35 files and strict TypeScript projections, IDE queries and browser workers, portable <code>0.21.0</code> IR for sandboxed WebAssembly backends, and Perceus ownership IR for <code>flick-vm</code>.</figcaption>
 </figure>
 
 | Component | Where | Responsibility |
@@ -122,7 +122,7 @@ projections or target artifacts emitted from that analysis.
 | Project loader & modules | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | workspaces, `flick.lock`, target preflight, parallel level-by-level DAG checking on native hosts, persistent `PackageCache` & `ModuleStore` caching, parameterized/higher-order module instantiation, companion visibility (`Foo.test.fl`) and unused-code warnings |
 | Type, effect & region checker | `flick-core/src/types` | kinds and explicit/inferred variance; bidirectional higher-rank inference; open record and effect rows; services and `Layer.run` lifetime soundness (`FLICK-G003`); classes, functional dependencies, `deriving` and GADTs; `T.prove` refinement discharge; capture sets and scoped regions |
 | Proofs & contracts | `flick-core/src/logic` | `PureTotalV1` terminating kernel for `proof … where …`, `law` and `lawful` declarations (erased before codegen); `PureTotalV2` + `omega` linear integer solver and `ContractCert` checker for `where require … ensure …` function contracts in `flick prove` (see [Proofs](../../reference/proofs/)) |
-| Portable IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | lowered module with explicit application stages, dictionaries, `Lift`, deduplicated `IrType` pool, ownership `memory` IR (`dup`, `drop`, `DropReuse`, `Reuse`), CBOR/JSON wire codecs and `flick_ir::validate` |
+| Portable IR (`0.21.0`) | `flick-ir/`, `flick-core/src/ir` | lowered module with explicit application stages, dictionaries, `Lift`, deduplicated `IrType` pool, ownership `memory` IR (`dup`, `drop`, `DropReuse`, `Reuse`), CBOR/JSON wire codecs and `flick_ir::validate` |
 | Backend support & optimizer | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | JS-exact constant folding; portable release passes (specialization, inlining, stream/list fusion, scalar replacement, closed-expression evaluation, lazy-cell rewrites O1–O4, workers, direct dictionary calls); pattern decision trees; `LayoutEngine` niche/field packing; `flick.kernel@0.1.0` primitive inventory (see [Release profile](../../reference/codegen/#release-profile)) |
 | Perceus ownership lowering | `flick-core/src/opt/perceus` | backward liveness over lowered IR, layout-aware `dup`/`drop` insertion, frame-limited FBIP constructor reuse (`DropReuse`/`Reuse`/`ReuseRecord`) and inline `ValueRep` aggregate projections |
 | Component host & backends | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | `flick:backend@0.1.0` Wasmtime host (`inputs.read`-only capability, two-run `generate` determinism gate, `[tools]` staging runner, `SIGINT` cancellation) and standalone WASM backends: `flick/js` (`runtime/` RT default, optional `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` with unboxed records/ADTs/options) and external `[build.backend]` components (see [Backends](../../reference/backends/)) |
@@ -384,7 +384,7 @@ The native compiler gives local bodies, closed code groups and backend actions d
   <rect class="arch-box" x="218" y="20" width="182" height="182"/>
   <rect class="arch-bar-violet" x="218" y="20" width="4" height="182"/>
   <text class="arch-title" x="230" y="40">2. BuildRequest</text>
-  <text class="arch-mono" x="230" y="61">CBOR Program 0.20.0</text>
+  <text class="arch-mono" x="230" y="61">CBOR Program 0.21.0</text>
   <text class="arch-sub" x="230" y="78">Pooled IrType &amp; lang roles</text>
   <text class="arch-sub" x="230" y="95">flick.kernel 0.1.0 ABI</text>
   <text class="arch-mono" x="230" y="121">Input Manifest</text>

@@ -160,7 +160,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | Surface | Current version | Compatibility rule |
 | - | - | - |
 | Backend WIT ABI (`flick:backend`) | `0.1.0` | Checked against `descriptor.backend-api` range during handshake. |
-| Portable IR (`flick-ir`) | `0.20.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
+| Portable IR (`flick-ir`) | `0.21.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
 | Contributed commands (`flick:command`) | `0.1.0` | Shared between backends and plugins; plan validation runs before any step executes. |
 | Primitive kernel (`flick.kernel`) | `0.1.0` | Checked via `TargetRequest.runtime-abis`; verified by `just kernel` across targets. |
 

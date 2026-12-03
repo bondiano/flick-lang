@@ -80,6 +80,7 @@ mod shape;
 mod slot_ops;
 mod slot_opt_ops;
 mod stmt;
+mod storage;
 mod tuple;
 mod tuple_emit;
 mod typed;

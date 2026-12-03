@@ -1,0 +1,329 @@
+//! Operations on checked mutable storage. Operands are evaluated once, left to right.
+//! Layout evidence uses reserved IR type constructors so substitution and type-table
+//! interning preserve both the owner and every slot mode through polymorphic calls.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Expr, IrType, TypeInterner, TypeRef};
+
+/// Impossible as a Flick module name.
+const STORAGE: &str = "$storage";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageOwner {
+    /// A generative local-state region, or its parameter in a helper.
+    Local(String),
+    /// A mutable object confined to its logical execution owner.
+    Confined,
+    /// An owner that can be transferred or loaned.
+    Exclusive,
+    /// Shared storage supports only explicit ordered accesses to its atomic slots.
+    Shared,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageFieldMode {
+    Plain,
+    Mutable,
+    Atomic,
+    /// A snapshot slot whose identity changes on every publication.
+    Publication,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageOrder {
+    Relaxed,
+    Acquire,
+    Release,
+    AcqRel,
+    SeqCst,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AtomicAccess {
+    Load(StorageOrder),
+    Store(StorageOrder),
+    FetchAdd(StorageOrder),
+    CompareExchange {
+        success: StorageOrder,
+        failure: StorageOrder,
+    },
+    /// Read a value together with its opaque publication identity.
+    Observe(StorageOrder),
+    /// Publish a fresh identity, including when the payload is equal.
+    Publish(StorageOrder),
+    /// Compare the observed publication identity, then publish the new value.
+    ComparePublish {
+        success: StorageOrder,
+        failure: StorageOrder,
+    },
+}
+
+impl AtomicAccess {
+    pub(crate) fn valid_order(self) -> bool {
+        use StorageOrder::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+        match self {
+            Self::Load(order) | Self::Observe(order) => matches!(order, Relaxed | Acquire | SeqCst),
+            Self::Store(order) | Self::Publish(order) => {
+                matches!(order, Relaxed | Release | SeqCst)
+            }
+            Self::FetchAdd(_) => true,
+            Self::CompareExchange { success, failure }
+            | Self::ComparePublish { success, failure } => match failure {
+                Relaxed => true,
+                Acquire => matches!(success, Acquire | AcqRel | SeqCst),
+                SeqCst => success == SeqCst,
+                Release | AcqRel => false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StorageOp {
+    /// The one body runs in a fresh lexical region.
+    Region {
+        region: String,
+    },
+    /// A function's checked local-state effect supplies the named region.
+    RegionParam {
+        region: String,
+    },
+    /// One initializer per label, in source order. The result type gives the slot modes.
+    Alloc {
+        owner: StorageOwner,
+        labels: Vec<String>,
+    },
+    Load {
+        owner: StorageOwner,
+        field: String,
+    },
+    /// Receiver precedes value. The result is Unit.
+    Store {
+        owner: StorageOwner,
+        field: String,
+    },
+    /// Consume the exclusive input and transfer its owner contract unchanged.
+    Transfer,
+    /// Run a synchronous callback with a loan scoped to its parameter.
+    Borrow {
+        region: String,
+    },
+    /// The receiver, then the expected and new values as required by the access.
+    Atomic {
+        owner: StorageOwner,
+        field: String,
+        access: AtomicAccess,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StorageExpr {
+    pub op: StorageOp,
+    pub operands: Vec<Expr>,
+}
+
+impl StorageOp {
+    /// Capability required of each backend that receives this instruction.
+    pub fn capability(&self) -> &'static str {
+        match self {
+            Self::Region { .. } | Self::RegionParam { .. } => "storage.local",
+            Self::Alloc { owner, .. } | Self::Load { owner, .. } | Self::Store { owner, .. } => {
+                match owner {
+                    StorageOwner::Local(_) => "storage.local",
+                    StorageOwner::Confined => "storage.confined",
+                    StorageOwner::Exclusive => "storage.exclusive",
+                    StorageOwner::Shared => "storage.atomic",
+                }
+            }
+            Self::Atomic {
+                access:
+                    AtomicAccess::Observe(_)
+                    | AtomicAccess::Publish(_)
+                    | AtomicAccess::ComparePublish { .. },
+                ..
+            } => "storage.publication",
+            Self::Atomic { .. } => "storage.atomic",
+            Self::Transfer => "storage.transfer",
+            Self::Borrow { .. } => "storage.borrow",
+        }
+    }
+
+    pub(crate) fn arity(&self) -> usize {
+        match self {
+            Self::Region { .. }
+            | Self::RegionParam { .. }
+            | Self::Load { .. }
+            | Self::Transfer
+            | Self::Atomic {
+                access: AtomicAccess::Load(_) | AtomicAccess::Observe(_),
+                ..
+            } => 1,
+            Self::Alloc { labels, .. } => labels.len(),
+            Self::Store { .. }
+            | Self::Borrow { .. }
+            | Self::Atomic {
+                access:
+                    AtomicAccess::Store(_) | AtomicAccess::Publish(_) | AtomicAccess::FetchAdd(_),
+                ..
+            } => 2,
+            Self::Atomic {
+                access: AtomicAccess::CompareExchange { .. } | AtomicAccess::ComparePublish { .. },
+                ..
+            } => 3,
+        }
+    }
+}
+
+impl TypeInterner {
+    /// Opaque witness returned by an atomic observation. CAS on a publication
+    /// requires this witness rather than a previously read payload.
+    pub fn storage_publication(&mut self, value: TypeRef) -> TypeRef {
+        self.named(STORAGE, "Publication", vec![value])
+    }
+
+    /// Construct the layout carried by a checked handle, including the region
+    /// parameter in substitution and preserving plain, mutable and atomic slots.
+    pub fn storage_handle(
+        &mut self,
+        owner: StorageOwner,
+        fields: Vec<(String, StorageFieldMode, TypeRef)>,
+    ) -> TypeRef {
+        let fields = fields
+            .into_iter()
+            .map(|(label, mode, ty)| {
+                let slot = match mode {
+                    StorageFieldMode::Plain => ty,
+                    StorageFieldMode::Mutable => self.named(STORAGE, "MutableSlot", vec![ty]),
+                    StorageFieldMode::Atomic => self.named(STORAGE, "AtomicSlot", vec![ty]),
+                    StorageFieldMode::Publication => {
+                        self.named(STORAGE, "PublicationSlot", vec![ty])
+                    }
+                };
+                (label, slot)
+            })
+            .collect();
+        let row = self.record(fields, None);
+        match owner {
+            StorageOwner::Local(region) => {
+                let r = self.var(region);
+                self.named(STORAGE, "Local", vec![r, row])
+            }
+            StorageOwner::Confined => self.named(STORAGE, "Confined", vec![row]),
+            StorageOwner::Exclusive => self.named(STORAGE, "Exclusive", vec![row]),
+            StorageOwner::Shared => self.named(STORAGE, "Shared", vec![row]),
+        }
+    }
+}
+
+pub(crate) fn malformed_storage_type(ty: &IrType) -> bool {
+    let IrType::Named { module, name, args } = ty else {
+        return false;
+    };
+    if module != STORAGE {
+        return false;
+    }
+    match name.as_str() {
+        "AtomicSlot" | "MutableSlot" | "PublicationSlot" | "Publication" => args.len() != 1,
+        _ => StorageLayout::from_type(ty).is_none(),
+    }
+}
+
+pub(crate) struct StorageLayout<'a> {
+    pub owner: StorageOwner,
+    pub fields: &'a [(String, TypeRef)],
+}
+
+impl<'a> StorageLayout<'a> {
+    pub fn from_type(ty: &'a IrType) -> Option<Self> {
+        let IrType::Named { module, name, args } = ty else {
+            return None;
+        };
+        if module != STORAGE {
+            return None;
+        }
+        let (owner, row) = match (name.as_str(), args.as_slice()) {
+            ("Local", [region, row]) => {
+                let IrType::Var(s) = &**region else {
+                    return None;
+                };
+                (StorageOwner::Local(s.clone()), row)
+            }
+            ("Confined", [row]) => (StorageOwner::Confined, row),
+            ("Exclusive", [row]) => (StorageOwner::Exclusive, row),
+            ("Shared", [row]) => (StorageOwner::Shared, row),
+            _ => return None,
+        };
+        let IrType::Record { fields, tail: None } = &**row else {
+            return None;
+        };
+        Some(Self { owner, fields })
+    }
+
+    pub fn slot(&self, label: &str) -> Option<(StorageFieldMode, &'a TypeRef)> {
+        let position = self
+            .fields
+            .binary_search_by(|(name, _)| crate::cmp_utf16(name, label))
+            .ok()?;
+        Some(slot_type(&self.fields[position].1))
+    }
+}
+
+fn slot_type(ty: &TypeRef) -> (StorageFieldMode, &TypeRef) {
+    if let IrType::Named { module, name, args } = &**ty
+        && module == STORAGE
+        && let [value] = args.as_slice()
+    {
+        match name.as_str() {
+            "MutableSlot" => return (StorageFieldMode::Mutable, value),
+            "AtomicSlot" => return (StorageFieldMode::Atomic, value),
+            "PublicationSlot" => return (StorageFieldMode::Publication, value),
+            _ => {}
+        }
+    }
+    (StorageFieldMode::Plain, ty)
+}
+
+/// Capabilities used by both official code generators with a plain private object.
+pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 2] = ["storage.local", "storage.confined"];
+pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";
+
+impl crate::Module {
+    /// Enumerate instruction requirements and source locations from the actual IR.
+    pub fn each_storage_requirement(&self, mut f: impl FnMut(&'static str, crate::Span)) {
+        fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
+            if let crate::ExprKind::Storage(storage) = &expr.kind {
+                f(storage.op.capability(), expr.span);
+                if matches!(storage.op, StorageOp::Alloc { .. })
+                    && let Some(layout) = expr.ty.as_deref().and_then(StorageLayout::from_type)
+                {
+                    for (_, ty) in layout.fields {
+                        match slot_type(ty).0 {
+                            StorageFieldMode::Atomic => f("storage.atomic", expr.span),
+                            StorageFieldMode::Publication => f("storage.publication", expr.span),
+                            StorageFieldMode::Plain | StorageFieldMode::Mutable => {}
+                        }
+                    }
+                }
+            }
+            expr.each_child(&mut |child| walk(child, f));
+        }
+        for item in &self.items {
+            item.each_body(&mut |body| walk(body, &mut f));
+        }
+    }
+}
+
+impl crate::Program {
+    pub fn storage_requirements(&self) -> BTreeSet<&'static str> {
+        let mut names = BTreeSet::new();
+        for module in &self.modules {
+            module.each_storage_requirement(|name, _| {
+                names.insert(name);
+            });
+        }
+        names
+    }
+}

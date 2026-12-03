@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: fcd0ea5b306acc93
+source_hash: 5a9aacec92e1d9f3
 ---
 
 ## Архитектура компилятора
@@ -113,7 +113,7 @@ Go проверяет лишь проекции и целевые артефак
   <circle class="arch-station" cx="36" cy="456" r="4.5"/>
 </svg>
 </div>
-<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v35 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.20.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
+<figcaption><b>Разветвление одного анализа.</b> От проверенного модуля в <code>flick-core/src/types</code> расходятся все выходные тракты: доказательства и контракты, <code>.iface</code> v35 и строгие проекции TypeScript, запросы IDE и браузерные воркеры, переносимый IR <code>0.21.0</code> для изолированных WebAssembly-бэкендов и IR владения Perceus для <code>flick-vm</code>.</figcaption>
 </figure>
 
 | Компонент | Где | Ответственность |
@@ -124,7 +124,7 @@ Go проверяет лишь проекции и целевые артефак
 | Загрузчик проекта и модули | `flick-core/src/project`, `flick-core/src/resolve`, `flick/src/package_cache.rs` | рабочие области, `flick.lock`, предварительная проверка таргета, параллельная поуровневая проверка DAG модулей на нативных хостах, кеши `PackageCache` и `ModuleStore`, инстанциация параметризованных и высокоуровневых модулей, видимость компаньонов (`Foo.test.fl`) и предупреждения о неиспользуемом коде |
 | Проверка типов, эффектов и регионов | `flick-core/src/types` | кинды и явная/выводимая вариантность; двунаправленный вывод с высшими рангами; открытые строки записей и эффектов; сервисы и время жизни провайдеров `Layer.run` (`FLICK-G003`); классы, функциональные зависимости, `deriving` и GADT; проверка уточнений `T.prove`; множества захватов и лексические регионы |
 | Доказательства и контракты | `flick-core/src/logic` | завершимое ядро `PureTotalV1` для объявлений `proof … where …`, `law` и `lawful` (стираются до кодогенерации); `PureTotalV2`, решатель линейной целочисленной арифметики `omega` и проверка сертификатов `ContractCert` для контрактов `where require … ensure …` в `flick prove` (см. [Доказательства](../../reference/proofs/)) |
-| Переносимый IR (`0.20.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
+| Переносимый IR (`0.21.0`) | `flick-ir/`, `flick-core/src/ir` | пониженный модуль с явными стадиями применения, словарями, `Lift`, дедуплицированным пулом `IrType`, IR владения `memory` (`dup`, `drop`, `DropReuse`, `Reuse`), кодеками CBOR/JSON и валидатором `flick_ir::validate` |
 | Поддержка бэкендов и оптимизатор | `flick-backend-support/src/{consteval,opt,decision,layout,specialize,kernel}` | свёртка констант по точной семантике JS; переносимые проходы `release` (специализация, встраивание, слияние потоков и списков, скалярная замена, вычисление замкнутых выражений, перезаписи ленивых ячеек O1–O4, воркеры, прямые вызовы словарей); деревья решений сопоставления с образцом; упаковка ниш и полей в `LayoutEngine`; реестр примитивов `flick.kernel@0.1.0` (см. [Профиль выпуска](../../reference/codegen/#профиль-выпуска)) |
 | Понижение владения Perceus | `flick-core/src/opt/perceus` | обратный анализ живости над пониженным IR, расстановка `dup`/`drop` с учётом раскладки, внутрикадровое переиспользование конструкторов FBIP (`DropReuse`/`Reuse`/`ReuseRecord`) и встроенные проекции распакованных `ValueRep` |
 | Хост компонентов и бэкенды | `flick-backend/`, `flick/src/{component.rs,backends/}`, `backends/{js,go}` | Wasmtime-хост `flick:backend@0.1.0` (единственный импорт `inputs.read`, двойной прогон `generate`, запуск шагов `[tools]` в изолированном каталоге, кооперативная отмена по `SIGINT`) и автономные WASM-генераторы: `flick/js` (`runtime/` RT по умолчанию, опционально `packages/effect-ts/`), `flick/go` (`runtime-go/flickrt` со структурами записей, значенческими ADT и `Opt*`) и внешние компоненты `[build.backend]` (см. [Бэкенды](../../reference/backends/)) |
@@ -390,7 +390,7 @@ WASI-доступа к файловой системе, сети, часам, г
   <rect class="arch-box" x="218" y="20" width="182" height="182"/>
   <rect class="arch-bar-violet" x="218" y="20" width="4" height="182"/>
   <text class="arch-title" x="230" y="40">2. BuildRequest</text>
-  <text class="arch-mono" x="230" y="61">CBOR Program 0.20.0</text>
+  <text class="arch-mono" x="230" y="61">CBOR Program 0.21.0</text>
   <text class="arch-sub" x="230" y="78">Пул IrType и роли lang</text>
   <text class="arch-sub" x="230" y="95">ABI flick.kernel 0.1.0</text>
   <text class="arch-mono" x="230" y="121">Манифест входов</text>

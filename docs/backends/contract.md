@@ -14,7 +14,7 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.20.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.21.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
@@ -126,7 +126,26 @@ root-handler module references stay inside the closed graph.
 Every item and nested expression span must fit the supplied UTF-8 source.
 Source aliases share one retained input buffer and line index during validation.
 
-In IR 0.20.0, `Program` carries host-named exports (`Module.exports.host`:
+Programs carry the capabilities of their storage instructions in
+`TargetRequest.required-capabilities` at version `0.1.0`. The host checks these
+against the program and the descriptor before generation. JS, Go and the counted VM advertise
+`storage.local` and `storage.confined`. `storage.atomic`, `storage.publication`, `storage.borrow`,
+`storage.exclusive` and `storage.transfer` require explicit profile support.
+Allocation requires both the owner's capability and those of the declared slots.
+The reserved IR type namespace `$storage` preserves the qualified handle and
+slot modes through the existing type pool and substitutions. Structural
+projection of a handle is invalid. The operands of a store are its receiver
+and new value, in that evaluation order.
+
+An atomic `FetchAdd` is one read-modify-write instruction. Its memory order
+survives serialization, as do the success and failure orders of a comparison.
+`Observe` returns the opaque identity of a publication. `ComparePublish`
+takes this witness before the replacement payload, so an equal-valued
+republication can invalidate the comparison.
+
+Consumers of 0.20 IR recompile from source for the new minor version.
+
+In IR 0.21.0, `Program` carries host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,
