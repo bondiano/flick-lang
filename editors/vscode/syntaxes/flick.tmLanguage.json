@@ -325,7 +325,7 @@
         { "name": "constant.language.boolean.flick", "match": "(?<![.\\w])(?:true|false)\\b" },
         { "name": "keyword.control.flick", "match": "(?<![.\\w])(?:(?:loop|defer|errdefer|result)\\b(?=[ \\t]*\\{)|while\\b(?=[^,;\\r\\n]*\\bdo\\b))" },
         {
-          "match": "(?<!\\|)(\\|)[ \\t]*(return)\\b(?=[ \\t]+(?!->|when\\b|\\|)[^\\r\\n]*->)",
+          "match": "(?<!\\|)(\\|)[ \\t]*(return)\\b(?=[ \\t]+(?![ \\t,]|->|when\\b|\\|)[^\\r\\n]*->)",
           "captures": {
             "1": { "name": "keyword.operator.flick" },
             "2": { "name": "keyword.control.flick" }

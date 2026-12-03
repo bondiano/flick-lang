@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use flick_ir::{Arm, BinOp, Expr, Num, Pat, Stmt};
 
+use super::structural::Shown;
 use crate::opt::eval::value::{DictValue, Env, Value};
 
 /// How a [`FrameKind::Block`] binds or discards the finished statement value.
@@ -107,6 +108,10 @@ pub(super) enum FrameKind<'a> {
         next: usize,
         text: String,
     },
+    /// Resolving the `show` of the part `next` of a shown tuple or record.
+    ShowPartMethod { shown: Shown<'a>, next: usize },
+    /// Showing the part `next` of a shown tuple or record.
+    ShowPart { shown: Shown<'a>, next: usize },
     /// Evaluating scrutinee of `ExprKind::Match`.
     MatchScrutinee { arms: &'a [Arm] },
     /// Evaluating an arm guard of `ExprKind::Match` (`frame.env` holds `outer_env`).
