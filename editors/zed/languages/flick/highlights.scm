@@ -61,4 +61,5 @@
   (#any-of? @_assign "=" ":"))
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+; Includes unparenthesized commas between the patterns of a clause function.
 (operator ["," ";"]) @punctuation.delimiter
