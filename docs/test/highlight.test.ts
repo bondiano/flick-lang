@@ -153,7 +153,7 @@ test("the two parts of an arrow's row have their own scopes, and names in them k
   });
   try {
     const language = highlighter.getLanguage("flick");
-    const line = "load : UserId ->{Users, Log {a}; NotFound} (Unit ->{; Other} View)";
+    const line = "load : UserId ->{Users, Log {a}; NotFound} (Unit ->{; Other} View) ->{mut heap} Unit";
     const { tokens } = language.tokenizeLine(line, null);
     const scopes = (word: string): readonly string[] => {
       const start = line.indexOf(word);
@@ -165,6 +165,9 @@ test("the two parts of an arrow's row have their own scopes, and names in them k
     assert.ok(scopes("NotFound").includes("meta.effect-row.fails.flick"));
     assert.ok(!scopes("NotFound").includes("meta.effect-row.needs.flick") || scopes("NotFound").indexOf("meta.effect-row.fails.flick") > scopes("NotFound").indexOf("meta.effect-row.needs.flick"));
     assert.ok(scopes("Other").includes("meta.effect-row.fails.flick"));
+    assert.ok(scopes("mut").includes("keyword.other.flick"));
+    assert.ok(scopes("heap").includes("meta.effect-row.local.flick"));
+    assert.ok(scopes("heap").includes("variable.other.flick"));
     assert.ok(!scopes("UserId").some((scope) => scope.startsWith("meta.effect-row")));
     assert.ok(!scopes("View").some((scope) => scope.startsWith("meta.effect-row")));
   } finally {
