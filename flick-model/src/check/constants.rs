@@ -17,9 +17,7 @@ impl Checker<'_> {
         let none = Row::none;
         let a = || var("a");
         let s = match c {
-            Const::Storage(_) => {
-                return error("Storage", "storage operation requires its operands");
-            }
+            Const::Storage(_) => return error("Storage", "missing operands"),
             // with the capacity `c` of `regions.md` §1.5 inside the
             // invariant argument of `Ref`
             Const::RefMake => scheme(

@@ -194,9 +194,12 @@ impl RegionOp {
 impl Const {
     pub fn arity(&self) -> usize {
         match self {
-            Const::Storage(Storage::Store(..)) => 2,
-            Const::Storage(_) => 1,
-            Const::RefMake
+            Const::Storage(Storage::Store(..))
+            | Const::RefSet
+            | Const::LayerMerge
+            | Const::SeqFlatMapSync => 2,
+            Const::Storage(_)
+            | Const::RefMake
             | Const::RefGet
             | Const::Raise
             | Const::Ask(_)
@@ -206,7 +209,6 @@ impl Const {
             | Const::SeqThunk
             | Const::SeqNext
             | Const::SeqSync => 1,
-            Const::RefSet | Const::LayerMerge | Const::SeqFlatMapSync => 2,
             Const::Prim(p) => match p {
                 Prim::Neg(_) | Prim::Not | Prim::TagOf | Prim::Atom => 1,
                 _ => 2,

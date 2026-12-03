@@ -25,7 +25,12 @@ fn local_block_keeps_the_ordinary_runtime_stage() {
         "s",
         let_("c", allocate("s"), konst(Const::RefMake, vec![int(1)])),
     );
-    assert_eq!(infer(&e).unwrap().1, rt());
+    assert_eq!(
+        infer(&e)
+            .expect("external allocation retains its runtime stage")
+            .1,
+        rt()
+    );
 }
 
 #[test]
@@ -33,7 +38,7 @@ fn local_block_rejects_a_handle_inside_an_aggregate() {
     let e = block("s", record(&[("hidden", allocate("s"))]));
     assert!(
         infer(&e)
-            .unwrap_err()
+            .expect_err("the aggregate carries its local handle")
             .to_string()
             .contains("leaves its local block")
     );
@@ -56,7 +61,7 @@ fn local_block_rejects_an_escaping_pure_closure_capturing_a_handle() {
     let e = block("s", let_("c", allocate("s"), f));
     assert!(
         infer(&e)
-            .unwrap_err()
+            .expect_err("the closure captures its local handle")
             .to_string()
             .contains("leaves its local block")
     );
@@ -77,7 +82,7 @@ fn nested_block_checks_the_handle_region_against_the_access() {
         )
     };
     assert_eq!(
-        infer(&nested(read("outer"))).unwrap(),
+        infer(&nested(read("outer"))).expect("an outer handle is accessible in the inner block"),
         (ty("Int"), Stage::Pure)
     );
     assert!(infer(&nested(read("inner"))).is_err());
@@ -108,7 +113,10 @@ fn one_local_allocation_has_one_element_type() {
 #[test]
 fn region_independent_closure_can_leave_the_block() {
     let program = block("s", let_("c", allocate("s"), Term::lam("_", int(42))));
-    assert_eq!(infer(&program).unwrap().1, Stage::Pure);
+    assert_eq!(
+        infer(&program).expect("the closure is independent").1,
+        Stage::Pure
+    );
 }
 
 #[test]
@@ -133,7 +141,12 @@ fn older_storage_cannot_hide_a_younger_closure() {
             block("inner", let_("c", allocate("inner"), write)),
         ),
     );
-    assert!(infer(&e).unwrap_err().to_string().contains("older storage"));
+    assert!(
+        infer(&e)
+            .expect_err("the outer cell would retain a younger closure")
+            .to_string()
+            .contains("older storage")
+    );
 }
 
 #[test]
@@ -142,7 +155,7 @@ fn inner_block_preserves_foreign_failure() {
         "s",
         let_("c", allocate("s"), konst(Const::Raise, vec![a_err()])),
     );
-    let (_, stage) = infer(&bad).unwrap();
+    let (_, stage) = infer(&bad).expect("typed failure may escape the block");
     let Stage::Runtime(_, errors) = stage else {
         panic!("typed failure escaped the stage")
     };
@@ -182,7 +195,7 @@ fn a_foreign_effect_cannot_export_the_region_through_its_row() {
     assert!(
         Checker::new(&d)
             .infer_top(&e)
-            .unwrap_err()
+            .expect_err("the foreign row mentions its local region")
             .to_string()
             .contains("leaves its local block")
     );
@@ -228,7 +241,9 @@ fn an_existential_read_after_an_aliased_store_retains_its_local_region() {
             let_("alias", var("slot"), let_("_", write, read)),
         ),
     );
-    let err = Checker::new(&with_hidden()).infer_top(&e).unwrap_err();
+    let err = Checker::new(&with_hidden())
+        .infer_top(&e)
+        .expect_err("the alias points to the cell with the hidden handle");
     assert!(err.to_string().contains("leaves its local block"), "{err}");
 }
 
@@ -243,6 +258,8 @@ fn a_state_tuple_cannot_carry_a_region_handle_into_an_older_mutable_binding() {
         tuple(vec![int(1), var("hidden")]),
     );
     let e = block("s", updated);
-    let err = Checker::new(&with_hidden()).infer_top(&e).unwrap_err();
+    let err = Checker::new(&with_hidden())
+        .infer_top(&e)
+        .expect_err("the outer mutable binding retains the existential payload");
     assert!(err.to_string().contains("leaves its local block"), "{err}");
 }
