@@ -79,3 +79,17 @@ fn record_tail_subtraction_retains_the_tail_and_removed_labels() {
     );
     assert_eq!(translated.fields["old"], Type::con("Prelude", "String"));
 }
+
+#[test]
+fn predicate_parameter_keeps_its_field_type() {
+    let params = HashMap::new();
+    let types = Types::new(&params);
+    let constraint = fc::Type::app(fc::Type::Var("p".into()), fc::Type::con("Prelude", "Int"));
+    assert_eq!(
+        types.constraint(&constraint),
+        Type::app(
+            Type::Var(Var::Named("p".into())),
+            Type::con("Prelude", "Int")
+        )
+    );
+}

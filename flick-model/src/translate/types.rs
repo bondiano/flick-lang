@@ -167,6 +167,9 @@ impl<'a> Types<'a> {
             fc::Type::Con { module, name } => {
                 Type::Dict(Path::new(module, name), self.arguments(head, &args).into())
             }
+            // A predicate parameter becomes the type constructor of its
+            // dictionaries. Keep its arguments until the caller selects it.
+            fc::Type::Var(_) => self.ty(c),
             other => Type::Con(Path::new("?", &format!("{other:?}"))),
         }
     }
