@@ -16,10 +16,10 @@ use crate::Known;
 use crate::opt::{Generics, devirt};
 
 /// Maximum number of external definitions pre-loaded into a [`DefTable`] per round.
-const MAX_EXTERNAL_DEFS: usize = 256;
+pub(super) const MAX_EXTERNAL_DEFS: usize = 1_024;
 /// Maximum number of external lookup probes (and distinct queued candidates)
 /// attempted while building a [`DefTable`] per round.
-pub(super) const MAX_EXTERNAL_PROBES: usize = 1_024;
+pub(super) const MAX_EXTERNAL_PROBES: usize = 4_096;
 
 /// Immutable snapshot of pure definitions and instance methods available to
 /// the evaluator during an optimization round.

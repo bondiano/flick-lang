@@ -2,14 +2,18 @@
 //! workspace edit the editor previews before making it, and the fixes
 //! inside a selection.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Edit, apply_fixes, taken};
 use flick_core::fmt::canonical::{PASSES, safe_fixes};
 use serde_json::{Value, json};
 
-use crate::lsp::{Context, Server, analyze, builtin_index, canonical, protocol};
+use flick_core::project;
+use flick_core::source::SourceMap;
+
+use crate::commands::migrate;
+use crate::lsp::{Context, Server, analyze, builtin_index, canonical, overlay, protocol};
 
 /// The id of the annotation that asks the editor to show the edit first.
 const PREVIEW: &str = "flick.safe-fixes";
@@ -20,27 +24,65 @@ impl Server {
     /// or built-in's, made and checked again until none is left, as `flick
     /// check --fix` makes them. Each change names its document's version
     /// when the document is open, and the edit asks to be previewed.
-    pub(super) fn fix_project(&mut self, path: &Path, params: &Value) -> Option<Value> {
-        let asked = params["context"]["only"].as_array().is_some_and(|kinds| {
-            (kinds.iter().filter_map(Value::as_str))
-                .any(|k| ["source", "source.flick", "source.flick.project"].contains(&k))
-        });
+    ///
+    /// `source.flick.workspace` does the same for every member of the
+    /// workspace the project is in, and `source.flick.migrate` renames the
+    /// names spelled `_1`, `_2`, … as `flick migrate numbered-placeholders
+    /// --write` does.
+    pub(super) fn fix_project(&mut self, path: &Path, params: &Value) -> Vec<Value> {
+        let only: Vec<&str> = (params["context"]["only"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let asked =
+            |kind: &str| (only.iter()).any(|k| ["source", "source.flick", kind].contains(k));
         let Context::Project(root) = Context::of(&self.docs, path) else {
-            return None;
+            return Vec::new();
         };
-        if !asked {
-            return None;
+        let mut out = Vec::new();
+        if asked("source.flick.project") {
+            let texts = self.fixed_project(path, &root);
+            out.extend(self.previewed(
+                texts,
+                "fix every safe problem of the project",
+                "source.flick.project",
+            ));
         }
+        if asked("source.flick.workspace") {
+            let host = overlay(&self.docs);
+            let workspace = project::workspace::find(&host, &mut SourceMap::default(), &root)
+                .ok()
+                .flatten();
+            if let Some(workspace) = workspace.filter(|w| w.members.len() > 1) {
+                let mut texts = BTreeMap::new();
+                for member in &workspace.members {
+                    let member = canonical(&workspace.root.join(member));
+                    texts.extend(self.fixed_project(&member.join(project::CONFIG_FILE), &member));
+                }
+                out.extend(self.previewed(
+                    texts,
+                    "fix every safe problem of the workspace",
+                    "source.flick.workspace",
+                ));
+            }
+        }
+        if asked("source.flick.migrate") {
+            out.extend(self.migration(path, &root));
+        }
+        out
+    }
+
+    /// The text before and after the safe fixes of each source the project
+    /// at `root` owns, analysed through `anchor`, a path inside it.
+    fn fixed_project(&mut self, anchor: &Path, root: &Path) -> BTreeMap<PathBuf, (String, String)> {
         let mut docs = self.docs.clone();
-        // each owned file's text before any fix, and as the fixes leave it
         let mut texts: BTreeMap<PathBuf, (String, String)> = BTreeMap::new();
         for _ in 0..PASSES {
-            let snapshot = analyze(&docs, path, &mut self.caches);
+            let snapshot = analyze(&docs, anchor, &mut self.caches);
             let mut made = false;
             for module in &snapshot.analysis.modules {
                 let source = snapshot.sources.get(module.file);
                 let at = absolute(&snapshot.root, &source.path);
-                if !owned(&root, &at) {
+                if !owned(root, &at) {
                     continue;
                 }
                 let fixes = safe_fixes(&snapshot.analysis.diagnostics, module.file, &source.text);
@@ -58,6 +100,48 @@ impl Server {
                 break;
             }
         }
+        texts
+    }
+
+    /// The renames of `flick migrate numbered-placeholders` in the project
+    /// at `root`, over the open documents, as one previewed edit.
+    fn migration(&mut self, path: &Path, root: &Path) -> Option<Value> {
+        let snapshot = self.snapshot_for(path);
+        let files: Vec<(PathBuf, String)> = (snapshot.analysis.modules.iter())
+            .map(|m| snapshot.sources.get(m.file))
+            .map(|source| (absolute(&snapshot.root, &source.path), source.text.clone()))
+            .filter(|(at, _)| owned(root, at))
+            .collect();
+        if !files
+            .iter()
+            .any(|(_, text)| text.contains("_1") || text.contains("_2"))
+        {
+            return None;
+        }
+        let host = overlay(&self.docs);
+        let found = project::discover(&host, &mut SourceMap::default(), root, None)
+            .ok()
+            .flatten();
+        let project = found.as_ref();
+        let before: BTreeMap<PathBuf, String> = files.iter().cloned().collect();
+        let texts = (migrate::migrated(&files, project).into_iter())
+            .filter_map(|(at, after)| Some((at.clone(), (before.get(&at)?.clone(), after))))
+            .collect();
+        self.previewed(
+            texts,
+            "rename the names spelled `_1`, `_2`, …",
+            "source.flick.migrate",
+        )
+    }
+
+    /// One action titled `title` of `kind` replacing each file's text by its
+    /// new one, versioned when the file is open, asking to be previewed.
+    fn previewed(
+        &self,
+        texts: BTreeMap<PathBuf, (String, String)>,
+        title: &str,
+        kind: &str,
+    ) -> Option<Value> {
         let changes: Vec<Value> = (texts.into_iter())
             .filter(|(_, (before, after))| before != after)
             .map(|(at, (before, after))| {
@@ -72,16 +156,9 @@ impl Server {
             return None;
         }
         Some(json!({
-            "title": format!("fix every safe problem of the project ({} files)", changes.len()),
-            "kind": "source.flick.project",
-            "edit": {
-                "documentChanges": changes,
-                "changeAnnotations": { PREVIEW: {
-                    "label": "safe fixes",
-                    "description": "the fixes flick check --fix makes",
-                    "needsConfirmation": true,
-                } },
-            },
+            "title": format!("{title} ({} files)", changes.len()),
+            "kind": kind,
+            "edit": { "documentChanges": changes, "changeAnnotations": annotation() },
         }))
     }
 
@@ -121,6 +198,40 @@ impl Server {
             }] },
         }))
     }
+}
+
+/// A rewrite that changes a signature, as one edit the editor previews:
+/// each file's edits, versioned by `versions` when the file is open.
+pub(super) fn signature_edit(
+    versions: &HashMap<PathBuf, i64>,
+    sources: &SourceMap,
+    edits: &[Edit],
+) -> Value {
+    let mut by_file: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for e in edits {
+        let source = sources.get(e.span.file);
+        (by_file.entry(source.path.clone()).or_default()).push(json!({
+            "range": protocol::range(&source.text, e.span.start, e.span.end),
+            "newText": e.replacement,
+            "annotationId": PREVIEW,
+        }));
+    }
+    let changes: Vec<Value> = (by_file.into_iter())
+            .map(|(path, edits)| {
+                let at = PathBuf::from(&path);
+                json!({ "textDocument": { "uri": protocol::uri_of(&at), "version": versions.get(&at) }, "edits": edits })
+            })
+            .collect();
+    json!({ "documentChanges": changes, "changeAnnotations": annotation() })
+}
+
+/// The annotation that asks the editor to show an edit before making it.
+fn annotation() -> Value {
+    json!({ PREVIEW: {
+        "label": "previewed change",
+        "description": "a change the editor shows before making it",
+        "needsConfirmation": true,
+    } })
 }
 
 /// `path`, a source's path as the analysis names it, from the project root.

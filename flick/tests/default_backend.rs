@@ -157,3 +157,43 @@ let first f g x =
         "tuple construction or projection survived in first:\n{first}"
     );
 }
+
+#[test]
+fn the_release_js_component_folds_show_through_private_helpers() {
+    // `show` of `Result` and `Option` calls `Instances.show_arg`, which its
+    // module does not export.
+    let root = project(
+        "default_js_show_fold",
+        &[(
+            "Probe.fl",
+            "module Probe exposing (adult, empty, nested)
+adult : String
+let adult = show (Ok 36 : Result String Int)
+empty : String
+let empty = show (List.head ([] : List Int))
+nested : String
+let nested = show (Some (Err \"no\" : Result String Int))
+",
+        )],
+    );
+    let built = flick_in(
+        &root,
+        &[
+            "build",
+            "Probe.fl",
+            "--offline",
+            "--target",
+            "js",
+            "--profile",
+            "release",
+            "--out-dir",
+            "out",
+        ],
+    );
+    assert!(built.status.success(), "{built:?}");
+    let js = fs::read_to_string(root.join("out/Probe.js")).expect("emitted library");
+    for text in [r#""Ok 36""#, r#""None""#, r#""Some (Err \"no\")""#] {
+        assert!(js.contains(text), "{text} is not folded in:\n{js}");
+    }
+    assert!(!js.contains("Instances"), "a show call is left in:\n{js}");
+}

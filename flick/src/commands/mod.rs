@@ -15,7 +15,7 @@ pub(crate) mod inputs;
 mod inspect;
 mod libraries;
 mod manifest;
-mod migrate;
+pub(crate) mod migrate;
 mod out_dir;
 mod pack;
 pub(crate) mod plugins;

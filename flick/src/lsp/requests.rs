@@ -182,6 +182,7 @@ impl Server {
         }
         let start = protocol::offset(&text, &params["range"]["start"]);
         let end = protocol::offset(&text, &params["range"]["end"]);
+        let versions = self.versions.clone();
         let snapshot = self.snapshot_for(&path);
         let Some(file) = snapshot.file(&path) else {
             return Ok(json!([]));
@@ -206,11 +207,13 @@ impl Server {
             }
         }
         for action in ide(snapshot).actions(file, start, end) {
-            actions.push(json!({
-                "title": action.title,
-                "kind": action.kind,
-                "edit": { "changes": changes(&snapshot.sources, &action.edits) },
-            }));
+            // a change of signature is previewed before it is made
+            let edit = if action.kind == "refactor.rewrite.signature" {
+                fix_project::signature_edit(&versions, &snapshot.sources, &action.edits)
+            } else {
+                json!({ "changes": changes(&snapshot.sources, &action.edits) })
+            };
+            actions.push(json!({ "title": action.title, "kind": action.kind, "edit": edit }));
         }
         actions.extend(ffi::regenerate(&path, &text, params));
         actions.extend(self.fix_all(&path, &text, params));
@@ -408,7 +411,7 @@ fn capabilities() -> Value {
             "completionProvider": { "triggerCharacters": [".", "?"] },
             "renameProvider": { "prepareProvider": true },
             "codeActionProvider": {
-                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline", "source.fixAll.flick", "source.fixAll.flick.canonical", "source.flick.project"],
+                "codeActionKinds": ["quickfix", "refactor.rewrite", "refactor.extract", "refactor.inline", "source.fixAll.flick", "source.fixAll.flick.canonical", "source.flick.project", "source.flick.workspace", "source.flick.migrate"],
             },
             "documentFormattingProvider": true,
             "documentSymbolProvider": true,

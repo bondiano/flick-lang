@@ -215,7 +215,9 @@ impl Ide<'_> {
             .contract_keyword(file, offset)
             .or_else(|| self.keyword(file, offset))
         {
-            return Some((format!("```flick\n{code}\n```\n\n{note}"), range));
+            // a `fun` the canonical lint leaves long says why
+            let kept = self.refusal_note(file, offset).unwrap_or_default();
+            return Some((format!("```flick\n{code}\n```\n\n{note}{kept}"), range));
         }
         if let Some(hover) = self
             .optional_step_hover(file, offset)
