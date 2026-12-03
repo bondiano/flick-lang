@@ -1,0 +1,17 @@
+Ok (1, 2)
+Err "left"
+Err "right"
+first argument
+partially applied
+second argument
+Err "left"
+before guards
+fallback body
+different
+equal body
+equal
+7
+(4, 8)
+[Some 5, None, Some 10]
+true
+true

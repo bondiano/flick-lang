@@ -48,6 +48,7 @@ codegen/defaults
 codegen/defect
 codegen/derive_default
 codegen/sections
+codegen/clause_functions
 codegen/value_defaults
 codegen/do_notation
 codegen/effect_abi
