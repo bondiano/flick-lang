@@ -1,0 +1,23 @@
+module Main exposing (main)
+
+type alias Item = { name : String; price : Float }
+
+traced : String -> Int ->{Host.Console} Int
+let traced label n =
+  Platform.stdout_line label
+  n
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let items = [{ name = "tea"; price = 4.0 }, { name = "cake"; price = 6.0 }]
+  items |> List.map .name |> String.join ", " |> Platform.stdout_line
+  Platform.stdout_line (show (List.fold_left (+) 0.0 (List.map .price items)))
+  Platform.stdout_line (show ((10.0 /) 2.0))
+  Platform.stdout_line (show ((/ 2.0) 10.0))
+  items
+  |> List.map (_.price * 0.5)
+  |> List.map show
+  |> String.join ", "
+  |> Platform.stdout_line
+  Platform.stdout_line (show ((_2 - _1) 3 10))
+  Platform.stdout_line (show ((_1 * _1) (traced "argument" 6)))

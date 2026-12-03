@@ -37,6 +37,14 @@ impl Ide<'_> {
         if let Some(flow) = let_else_highlights(&m.tree, offset) {
             return flow;
         }
+        if let Some(uses) = self.placeholder_uses(file, offset) {
+            let read = |(start, end)| Highlight {
+                start,
+                end,
+                kind: HighlightKind::Read,
+            };
+            return uses.into_iter().map(read).collect();
+        }
         let Some((symbol, _)) = self.symbol_at(file, offset) else {
             return Vec::new();
         };

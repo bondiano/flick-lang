@@ -218,7 +218,7 @@ impl<'a> Gen<'a> {
     }
 
     /// The typed `Option` representation both operands of `==` / `!=` share.
-    fn compared_opt(&self, lhs: &Expr, rhs: &Expr) -> Option<OptRepr> {
+    pub(super) fn compared_opt(&self, lhs: &Expr, rhs: &Expr) -> Option<OptRepr> {
         let known = |e: &Expr| match self.predict_go_type(e, &[]) {
             Some(GoType::Opt(r)) => Some(r),
             _ => self.opt_repr_of(e.ty.as_deref()),
@@ -226,9 +226,15 @@ impl<'a> Gen<'a> {
         known(lhs).filter(|r| known(rhs).as_ref() == Some(r))
     }
 
-    fn compare_opt(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, repr: &OptRepr) -> Typed<'a> {
+    pub(super) fn compare_opt(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        repr: &OptRepr,
+    ) -> Typed<'a> {
         let a = self.a;
-        repr.visit_tuples(&mut |t| self.register_tuple(t));
+        repr.visit_go_types(&mut |gt| self.register_go_type(gt));
         let want = Some(GoType::Opt(repr.clone()));
         let go = self.ordered_into(&[lhs, rhs], &[want.clone(), want]);
         let eq = repr.eq_doc(a, go[0].doc, go[1].doc);
@@ -244,7 +250,7 @@ impl<'a> Gen<'a> {
     }
 
     /// The closed record shape both operands of `==` / `!=` share.
-    fn compared_record(&self, lhs: &Expr, rhs: &Expr) -> Option<RecordShape> {
+    pub(super) fn compared_record(&self, lhs: &Expr, rhs: &Expr) -> Option<RecordShape> {
         let known = |e: &Expr| match self.predict_go_type(e, &[]) {
             Some(GoType::Record(s)) => Some(s),
             _ => self.record_shape_of(e.ty.as_deref()),
@@ -252,7 +258,7 @@ impl<'a> Gen<'a> {
         known(lhs).filter(|s| known(rhs).as_ref() == Some(s))
     }
 
-    fn compare_record(
+    pub(super) fn compare_record(
         &mut self,
         op: BinOp,
         lhs: &Expr,
@@ -276,7 +282,7 @@ impl<'a> Gen<'a> {
     }
 
     /// The closed ADT shape both operands of `==` / `!=` share.
-    fn compared_adt(&self, lhs: &Expr, rhs: &Expr) -> Option<AdtShape> {
+    pub(super) fn compared_adt(&self, lhs: &Expr, rhs: &Expr) -> Option<AdtShape> {
         let known = |e: &Expr| match self.predict_go_type(e, &[]) {
             Some(GoType::Adt(s)) => Some(s),
             _ => self.adt_shape_of(e.ty.as_deref()),
@@ -284,7 +290,13 @@ impl<'a> Gen<'a> {
         known(lhs).filter(|s| known(rhs).as_ref() == Some(s))
     }
 
-    fn compare_adt(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, shape: &AdtShape) -> Typed<'a> {
+    pub(super) fn compare_adt(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        shape: &AdtShape,
+    ) -> Typed<'a> {
         let a = self.a;
         self.register_adt(shape);
         let want = Some(GoType::Adt(shape.clone()));
@@ -432,28 +444,12 @@ impl<'a> Gen<'a> {
             return typed;
         }
         if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(repr) = self.compared_opt(lhs, rhs)
+            && let Some(typed) = self.try_typed_eq(op, lhs, rhs)
         {
-            return self.compare_opt(op, lhs, rhs, &repr);
+            return typed;
         }
-        if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(shape) = self.compared_record(lhs, rhs)
-        {
-            return self.compare_record(op, lhs, rhs, &shape);
-        }
-        if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(shape) = self.compared_adt(lhs, rhs)
-        {
-            return self.compare_adt(op, lhs, rhs, &shape);
-        }
-        if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(shape) = self.compared_tuple(lhs, rhs)
-        {
-            return self.compare_tuple(op, lhs, rhs, &shape);
-        }
-        if self.specialized
-            && matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(typed) = self.try_specialized_list_eq(op, lhs, rhs)
+        if op == BinOp::ListConcat
+            && let Some(typed) = self.list_concat_typed(lhs, rhs)
         {
             return typed;
         }

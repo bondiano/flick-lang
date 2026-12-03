@@ -1,0 +1,4 @@
+fix = "flick fmt"
+lint = ["flick fmt --check", "flick check --warnings-as-errors"]
+test = "flick test"
+ci = ["@lint", "@test"]

@@ -16,6 +16,13 @@ pub(super) fn builtin_generic(module: &str, name: &str) -> Option<Generic> {
     super::names_only(ir, name, &|n| interface.exports_value(n))
 }
 
+/// A value or method of a built-in module, also one that names what its
+/// module keeps, as a build gives the evaluator.
+pub(super) fn builtin_definition(module: &str, name: &str) -> Option<Generic> {
+    let ir = builtin_modules().iter().find(|m| m.name == module)?;
+    super::names_only(ir, name, &|_| true)
+}
+
 /// How many arguments a function of a built-in module takes, as a build
 /// tells the optimizer.
 pub(super) fn builtin_arity(module: &str, name: &str) -> Option<usize> {

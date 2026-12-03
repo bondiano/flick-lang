@@ -48,30 +48,26 @@ const PROGRAM: &str = "module App exposing (main, cities, zips, city, computes)\
     zips : List User -> List Int\nlet zips users =\n  let get = fun u -> u.address.zip\n  List.map get users\n\n\
     city : User -> String\nlet city user = user |> .address.city\n\n\
     computes : List User -> List Int\nlet computes users = List.map (fun u -> u.address.zip + 1) users\n\n\
-    main : Unit ->{Host.Console; AppError} Unit\n\
-    let main () =\n  let ada = { name = \"Ada\"; address = { city = \"London\"; zip = 1 } }\n  \
+    main : Unit ->{Host.Arguments, Host.Console; AppError} Unit\n\
+    let main () =\n  let zip = List.length (Platform.args ())\n  \
+    let ada = { name = \"Ada\"; address = { city = \"London\"; zip = zip } }\n  \
     Platform.stdout_line (show (cities [ada], zips [ada], city ada, computes [ada]))\n";
 
 /// Inlined into `main` or not, no projection is called per element: the
 /// only callback and the only call of `List.map` are those of the function
-/// that computes.
+/// that computes. A `zip` read at run time keeps the release evaluator from
+/// computing the maps.
 #[test]
 fn the_builtin_map_of_a_projection_is_a_loop_without_a_callback() {
     let go = release(PROGRAM, &["main", "cities", "zips", "city", "computes"]);
-    assert_eq!(go.matches("F_List__map(").count(), 1, "{go}");
-    assert_eq!(go.matches("flickrt.Fn(").count(), 1, "{go}");
-    assert!(go.contains("return F_List__map(fb, flickrt.Fn("), "{go}");
-    // `cities` and `zips` loop over the slices of their lists, with room for
-    // every element made first, reading two fields of each
-    assert_eq!(go.matches("for _, ").count(), 2, "{go}");
-    assert_eq!(
-        go.matches(" := make([]flickrt.Value, 0, len(flickrt.List(")
-            .count(),
-        2,
-        "{go}"
-    );
-    assert!(
-        go.contains("flickrt.Field(flickrt.Field(l__x24_elem2, \"address\"), \"zip\")"),
-        "{go}"
-    );
+    // `cities` and `zips` compile to indexed typed-slice loops reading struct fields directly,
+    // while `computes` is the sole callback-bearing `ListMapSlice` call.
+    assert!(!go.contains("F_List__map("), "{go}");
+    assert!(!go.contains("flickrt.Fn("), "{go}");
+    assert!(!go.contains("flickrt.Field("), "{go}");
+    assert!(!go.contains("[]flickrt.Value"), "{go}");
+    assert_eq!(go.matches("flickrt.ListMapSlice(").count(), 1, "{go}");
+    assert_eq!(go.matches(" := make([]int32, len(").count(), 1, "{go}");
+    assert_eq!(go.matches(" := make([]string, len(").count(), 1, "{go}");
+    assert!(go.contains("l__x24_elem2.f0.f1"), "{go}");
 }

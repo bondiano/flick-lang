@@ -155,10 +155,10 @@ pub(super) fn is_unit_type(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool
     )
 }
 
-fn opt_has_tuple(opt: &OptRepr) -> bool {
+fn opt_has_non_flickrt_payload(opt: &OptRepr) -> bool {
     match opt {
-        OptRepr::Flag(OptPayload::Tuple(_)) => true,
-        OptRepr::Flag(OptPayload::Nested(inner)) => opt_has_tuple(inner),
+        OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::List(_)) => true,
+        OptRepr::Flag(OptPayload::Nested(inner)) => opt_has_non_flickrt_payload(inner),
         OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => false,
     }
 }
@@ -172,10 +172,17 @@ pub(super) fn expected_flickrt_slot(lang: &Known, decls: &TypeDecls, ty: &IrType
     }
     match GoType::of(lang, decls, Some(ty)) {
         Some(gt @ (GoType::Scalar(_) | GoType::Ordering)) => SigSlot::Go(gt),
-        Some(GoType::Opt(opt)) if !opt_has_tuple(&opt) => SigSlot::Go(GoType::Opt(opt)),
-        Some(GoType::Opt(_) | GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_)) | None => {
-            SigSlot::Value
+        Some(GoType::Opt(opt)) if !opt_has_non_flickrt_payload(&opt) => {
+            SigSlot::Go(GoType::Opt(opt))
         }
+        Some(
+            GoType::Opt(_)
+            | GoType::Record(_)
+            | GoType::Adt(_)
+            | GoType::Tuple(_)
+            | GoType::List(_),
+        )
+        | None => SigSlot::Value,
     }
 }
 
@@ -297,7 +304,8 @@ fn is_scalar_opt(opt: &OptRepr) -> bool {
             | OptPayload::BigInt
             | OptPayload::Ordering,
         ) => true,
-        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value | OptPayload::Tuple(_)) => false,
+        OptRepr::RefSentinel
+        | OptRepr::Flag(OptPayload::Value | OptPayload::Tuple(_) | OptPayload::List(_)) => false,
         OptRepr::Flag(OptPayload::Nested(inner)) => is_scalar_opt(inner),
     }
 }
@@ -306,9 +314,8 @@ fn slot_is_scalar_opt_or_unit(slot: &SigSlot) -> bool {
     match slot {
         SigSlot::Unit | SigSlot::Go(GoType::Scalar(_) | GoType::Ordering) => true,
         SigSlot::Go(GoType::Opt(opt)) => is_scalar_opt(opt),
-        SigSlot::Go(GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_)) | SigSlot::Value => {
-            false
-        }
+        SigSlot::Go(GoType::Record(_) | GoType::Adt(_) | GoType::Tuple(_) | GoType::List(_))
+        | SigSlot::Value => false,
     }
 }
 

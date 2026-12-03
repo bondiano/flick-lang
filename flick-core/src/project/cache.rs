@@ -3,6 +3,10 @@
 //! inputs never share a key by concatenation. A cache miss only costs time:
 //! the cached artifacts are exactly what the build would write.
 
+#[cfg(feature = "native-project")]
+use super::lock::LockedBackend;
+#[cfg(feature = "native-project")]
+use crate::ir::identity::ActionKey;
 use serde::{Deserialize, Serialize};
 
 /// Directory of the cache, the run generations and the manifest.
@@ -43,6 +47,56 @@ impl Key {
     /// of its bytes.
     pub fn finish(self) -> String {
         self.signed().0
+    }
+
+    /// Computes the typed action address of a named provider and its complete labeled inputs.
+    #[cfg(feature = "native-project")]
+    pub fn action_key(self, provider: &str) -> ActionKey {
+        self.address(provider, None)
+    }
+
+    /// Keys emission on the selected backend's ID, version and exact component in addition to inputs.
+    #[cfg(feature = "native-project")]
+    pub fn backend_action_key(self, provider: &str, pin: &LockedBackend) -> ActionKey {
+        self.address(provider, Some(pin))
+    }
+
+    #[cfg(feature = "native-project")]
+    fn address(mut self, provider: &str, backend: Option<&LockedBackend>) -> ActionKey {
+        use ciborium::Value;
+
+        self.parts.sort();
+        let inputs: Vec<_> = self
+            .parts
+            .into_iter()
+            .map(|(label, bytes)| {
+                (
+                    label,
+                    Value::Bytes(blake3::hash(&bytes).as_bytes().to_vec()),
+                )
+            })
+            .collect();
+        let pin = backend.map(|b| (&b.id, &b.version, &b.sha256));
+        let mut payload = Vec::new();
+        ciborium::into_writer(&(provider, pin, inputs), &mut payload)
+            .expect("fixed action inputs are CBOR encodable");
+        ActionKey::from_payload(&payload)
+    }
+
+    /// A collision-resistant action key for data exchanged between stores.
+    #[cfg(feature = "native-project")]
+    pub fn sha256(mut self) -> String {
+        use sha2::{Digest, Sha256};
+        self.parts.sort();
+        let mut hash = Sha256::new();
+        hash.update(b"flick/checked-package/action/v1\0");
+        for (label, bytes) in self.parts {
+            for part in [label.as_bytes(), bytes.as_slice()] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part);
+            }
+        }
+        format!("{:x}", hash.finalize())
     }
 
     /// [`Key::finish`], with the digest of each part by its label: what

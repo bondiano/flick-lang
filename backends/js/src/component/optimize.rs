@@ -93,6 +93,10 @@ pub(super) fn module(
             facts.exports.iter().any(|e| e == name)
         })
     };
+    let definitions = |owner: &str, name: &str| {
+        let module = data.program.modules.iter().find(|m| m.name == owner)?;
+        opt::names_only(module, name, &|_| true)
+    };
     let arity = |owner: &str, name: &str| {
         let module = data.program.modules.iter().find(|m| m.name == owner)?;
         module
@@ -108,15 +112,17 @@ pub(super) fn module(
             .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
     };
     let config = opt::eval::EvalConfig::default();
-    let _ = opt::optimize_with_eval(
-        &mut result,
-        &exported,
-        &generics,
-        &arity,
+    let ctx = opt::OptimizeContext {
+        exported: &exported,
+        generics: &generics,
+        definitions: &definitions,
+        arity: &arity,
         lang,
-        &builtin,
-        &config,
+        builtin: &builtin,
+        eval_config: &config,
         primitives,
-    );
+        inline_cost: &opt::NoInlineCost,
+    };
+    let _ = opt::optimize_with_cost(&mut result, &ctx);
     result
 }

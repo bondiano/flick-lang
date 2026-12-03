@@ -59,6 +59,11 @@ impl Prepared {
         output: &BuildPlan,
         descriptor: &Descriptor,
     ) {
+        if output.release
+            && let Some(project) = project
+        {
+            self.go_templates(project, compilation, descriptor);
+        }
         let binding_abi = descriptor.value_abi.as_ref().map_or_else(
             || Abi {
                 name: "flick.go-ffi".into(),

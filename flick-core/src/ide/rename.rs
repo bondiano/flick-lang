@@ -104,6 +104,12 @@ impl Ide<'_> {
         file: FileId,
         offset: u32,
     ) -> Result<(Symbol, (u32, u32), bool), String> {
+        if self.placeholder_uses(file, offset).is_some() {
+            return Err(
+                "a placeholder is no name: write its section as a function, then rename the parameter"
+                    .into(),
+            );
+        }
         let found = self
             .method_at(file, offset)?
             .or_else(|| self.symbol_at(file, offset));

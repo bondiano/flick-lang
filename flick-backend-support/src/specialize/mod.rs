@@ -32,6 +32,7 @@ mod engine;
 mod ir;
 mod ir_walk;
 mod lower;
+pub mod templates;
 mod type_util;
 mod types;
 mod work;
@@ -236,7 +237,7 @@ pub fn specialize(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    engine::run(program, roots, primitives, config)
+    engine::run(program, roots, primitives, config, None)
 }
 
 /// Runs deterministic whole-program specialization over borrowed `modules` and
@@ -261,5 +262,29 @@ pub fn specialize_modules_streaming(
     config: &SpecializeConfig,
     sink: &mut DefStreamSink<'_>,
 ) -> Result<SpecializeStats, SpecializeError> {
-    engine::run_modules_streaming(modules, lang, roots, primitives, config, sink)
+    engine::run_modules_streaming(modules, lang, roots, primitives, config, sink, None)
+}
+
+/// Specializes a program using previously materialized compatible leaf templates.
+pub fn specialize_with_templates(
+    program: &Program,
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    templates: &templates::Templates,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run(program, roots, primitives, config, Some(templates))
+}
+
+/// Streams each specialization, reusing compatible templates when requested.
+pub fn stream_with_templates(
+    modules: &[&Module],
+    lang: &[LangItem],
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    sink: &mut DefStreamSink<'_>,
+    templates: Option<&templates::Templates>,
+) -> Result<SpecializeStats, SpecializeError> {
+    engine::run_modules_streaming(modules, lang, roots, primitives, config, sink, templates)
 }

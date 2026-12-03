@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use super::{check, host, library};
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{Cost, Diagnostic, Safety, Severity, codes};
 use crate::source::SourceMap;
 use crate::types::{ShortFunctions, Thresholds};
 
@@ -356,6 +356,44 @@ fn what_would_run_at_another_time_keeps_its_form() {
     ] {
         let kept = format!("{CALLED}{kept}");
         let reports = run(&kept, ShortFunctions::Require);
+        assert!(
+            reports.iter().all(|d| d.code != codes::T097),
+            "{kept}: {reports:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fix_carries_its_rule_safety_costs_and_the_text_it_was_checked_against() {
+    let body = "f : Float -> Float\nlet f = fun x -> 10.0 / x\n";
+    let source = format!("{HEAD}{body}");
+    let reports = run(body, ShortFunctions::Require);
+    let [fix] = &reports[0].fixes[..] else {
+        panic!("{reports:?}")
+    };
+    let rewrite = fix.rewrite.as_ref().expect("a rewrite");
+    assert_eq!(rewrite.rule, "canonical.operator-section");
+    assert_eq!(rewrite.safety, Safety::DesugaringEquivalent);
+    assert!(fix.safe);
+    assert_eq!(rewrite.before, "fun x -> 10.0 / x");
+    assert_eq!(rewrite.costs[1], Cost { tokens: 4, rank: 4 });
+    assert!(rewrite.costs[1] < rewrite.costs[0], "{rewrite:?}");
+    assert!(fix.current(&source));
+    // the same source checks to the same rewrite again
+    assert_eq!(run(body, ShortFunctions::Require), reports);
+    // a source changed where the edit goes no longer takes it
+    assert!(!fix.current(&source.replace("10.0 / x", "10.0 / (x)")));
+}
+
+#[test]
+fn neither_direction_of_a_one_operand_operator_is_rewritten_to_the_other() {
+    // `(10.0 /)` and `(/) 10.0` are four tokens each: the lambda becomes the
+    // section, and neither written form is turned into the other
+    for kept in [
+        "f : Float -> Float\nlet f = (10.0 /)\n",
+        "f : Float -> Float\nlet f = (/) 10.0\n",
+    ] {
+        let reports = run(kept, ShortFunctions::Require);
         assert!(
             reports.iter().all(|d| d.code != codes::T097),
             "{kept}: {reports:?}"

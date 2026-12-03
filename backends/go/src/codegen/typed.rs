@@ -6,6 +6,8 @@ use flick_pretty::docvec;
 
 use super::go_type::{GoType, OptCon, OptRepr, Typed, Want};
 use super::layout::{Code, call};
+use super::list_conv::ListConvDirection;
+use super::list_typed::list_box_doc;
 pub(super) use super::scalar_ops::{ScalarMethod, resolve_scalar_method_head};
 use super::shape::Types;
 use super::{Gen, names, own};
@@ -38,25 +40,38 @@ impl<'a> Gen<'a> {
     }
 
     /// Converts `t` into an erased `flickrt.Value`-compatible expression.
-    pub(super) fn to_value(&self, t: Typed<'a>) -> Code<'a> {
+    #[allow(
+        clippy::wrong_self_convention,
+        reason = "records boundary conversion sites on Gen"
+    )]
+    pub(super) fn to_value(&mut self, t: Typed<'a>) -> Code<'a> {
+        if let Some(ref gt) = t.ty {
+            self.register_go_type(gt);
+            self.record_boundary_conv(ListConvDirection::Box, gt);
+        }
         match t.ty {
             Some(GoType::Ordering) => call(self.a, "flickrt.BoxOrdering", [t.code.doc]).into(),
             Some(GoType::Opt(r)) => r.box_doc(self.a, t.code.doc).into(),
             Some(GoType::Adt(s)) => s.box_doc(self.a, t.code.doc).into(),
             Some(GoType::Tuple(s)) => s.box_doc(self.a, t.code.doc).into(),
+            Some(GoType::List(elem)) => list_box_doc(self.a, t.code.doc, &elem),
             Some(GoType::Scalar(_) | GoType::Record(_)) | None => t.code,
         }
     }
 
     /// Converts `t` into the exact requested representation (`None` means erased
     /// `flickrt.Value`).
-    pub(super) fn coerce(&self, t: Typed<'a>, want: Option<&GoType>) -> Code<'a> {
+    pub(super) fn coerce(&mut self, t: Typed<'a>, want: Option<&GoType>) -> Code<'a> {
         if t.ty.as_ref() == want {
             return t.code;
         }
         let val = self.to_value(t);
         match want {
-            Some(gt) => gt.unbox_doc(self.a, val.doc).into(),
+            Some(gt) => {
+                self.register_go_type(gt);
+                self.record_boundary_conv(ListConvDirection::Unbox, gt);
+                gt.unbox_doc(self.a, val.doc).into()
+            }
             None => val,
         }
     }
@@ -88,6 +103,7 @@ impl<'a> Gen<'a> {
         let go_ty = self.go_type_name(ty.as_ref());
         self.emit(docvec![self.a, "var ", l, " ", go_ty, " = ", value]);
         self.emit_guard(l);
+        self.raw_origins.remove(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);
@@ -111,7 +127,7 @@ impl<'a> Gen<'a> {
         match &e.kind {
             ExprKind::Con(c) if self.opt_con(c) == Some(OptCon::None) => {
                 Some(if let Some(r) = self.want_opt_repr(e, want) {
-                    r.visit_tuples(&mut |t| self.register_tuple(t));
+                    r.visit_go_types(&mut |gt| self.register_go_type(gt));
                     Typed {
                         code: r.none_code(a),
                         ty: Some(GoType::Opt(r)),
@@ -130,7 +146,7 @@ impl<'a> Gen<'a> {
             }
             ExprKind::App { func, arg, .. } if matches!(&func.kind, ExprKind::Con(c) if self.opt_con(c) == Some(OptCon::Some)) => {
                 Some(if let Some(r) = self.want_opt_repr(e, want) {
-                    r.visit_tuples(&mut |t| self.register_tuple(t));
+                    r.visit_go_types(&mut |gt| self.register_go_type(gt));
                     let payload = self.expr_into(arg, r.payload_go_type().as_ref());
                     Typed {
                         code: r.some_code(a, payload.doc),
@@ -198,6 +214,9 @@ impl<'a> Gen<'a> {
             }
         }) {
             return ob.arg_want(last);
+        }
+        if let Some(lw) = self.list_piped_arg_want(head, total, arg) {
+            return Some(lw);
         }
         let (_, types, params) = self.typed_head(head)?;
         (total >= params && last < params)
@@ -288,6 +307,9 @@ impl<'a> Gen<'a> {
             && given == ob.arity()
         {
             return ob.result_ty();
+        }
+        if let Some(lt) = self.list_call_result_ty(e, head, given, last_arg, extra) {
+            return Some(lt);
         }
         let (_, types, params) = self.typed_head(head)?;
         (given == params).then(|| types.result().cloned()).flatten()

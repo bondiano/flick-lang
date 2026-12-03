@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use super::super::{Checker, ShortFunctions};
 use super::single;
-use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::diagnostics::{Cost, Diagnostic, Rewrite, Safety, Severity, codes};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -37,6 +37,20 @@ enum Family {
     Numbered = 7,
     Composition = 8,
     Lambda = 9,
+}
+
+impl Family {
+    /// The stable id of the rule that rewrites a function to this family.
+    fn rule(self) -> &'static str {
+        match self {
+            Family::Accessor => "canonical.accessor",
+            Family::Operator => "canonical.operator",
+            Family::OperatorSection => "canonical.operator-section",
+            Family::Anonymous => "canonical.anonymous-section",
+            Family::Numbered => "canonical.numbered-section",
+            Family::Lambda => "canonical.lambda",
+        }
+    }
 }
 
 /// A function: its parameters' uses, in order, and the expression it returns.
@@ -231,9 +245,18 @@ impl Checker<'_> {
         };
         let message = format!("`{shown}` is shorter with `{form}`, the same function");
         let edit = self.edit(start, end, &form);
+        let rewrite = Rewrite {
+            rule: after.1.rule(),
+            safety: Safety::DesugaringEquivalent,
+            costs: [before, after].map(|(tokens, family)| Cost {
+                tokens: u32::try_from(tokens).unwrap_or(u32::MAX),
+                rank: family as u8,
+            }),
+            before: self.text[start as usize..end as usize].to_owned(),
+        };
         let diagnostic = Diagnostic::new(codes::T097, severity, message)
             .with_span(self.span(whole))
-            .with_safe_fix(|| (format!("write `{form}`"), vec![edit]));
+            .with_rewrite(format!("write `{form}`"), edit, rewrite);
         self.diagnostic(diagnostic);
     }
 

@@ -361,6 +361,7 @@
           "captures": { "1": { "name": "keyword.operator.flick" }, "2": { "name": "variable.other.member.flick" } }
         },
         { "name": "variable.other.member.flick", "match": "(?<!\\.\\.)(?<=\\.)[a-z_][A-Za-z0-9_]*\\b" },
+        { "name": "variable.language.placeholder.flick", "match": "\\b_(?:[1-9][0-9]*)?\\b" },
         { "name": "variable.other.flick", "match": "\\b[a-z_][A-Za-z0-9_]*\\b" }
       ]
     },

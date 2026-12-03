@@ -23,7 +23,7 @@ pub use flick_backend_support::specialize::{
 };
 use flick_ir::{Item, ItemKind, LangItem, Module, Span};
 
-use crate::codegen::{Unsupported, derived_instances, type_decls};
+use crate::codegen::{ListConversionSite, Output, Unsupported, derived_instances, type_decls};
 
 /// Per-build specialization and Go output report for one program entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,16 +34,19 @@ pub struct GoSpecializeReport {
     pub go_output_bytes: usize,
     /// Number of generated `.go` source files in the entry's Go module.
     pub go_file_count: usize,
+    /// Recorded `[]T <-> []flickrt.Value` list boundary conversion sites.
+    pub list_conversions: Vec<ListConversionSite>,
 }
 
 impl fmt::Display for GoSpecializeReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} specialized instance(s), {} fallback definition(s), {} direct dict call(s), {} Go bytes across {} file(s)",
+            "{} specialized instance(s), {} fallback definition(s), {} direct dict call(s), {} list conversion site(s), {} Go bytes across {} file(s)",
             self.stats.specialized_instances,
             self.stats.fallback_definitions,
             self.stats.direct_dict_calls,
+            self.list_conversions.len(),
             self.go_output_bytes,
             self.go_file_count,
         )
@@ -112,6 +115,18 @@ pub fn specialize_program(
     roots: &[(String, String)],
     config: &SpecializeConfig,
 ) -> Result<Option<SpecializedModules>, Unsupported> {
+    specialize_program_with_templates(own, builtins, lang, roots, config, None)
+}
+
+/// Specializes split modules using compatible templates from a host session.
+pub(super) fn specialize_program_with_templates(
+    own: &[&Module],
+    builtins: &[&Module],
+    lang: &[LangItem],
+    roots: &[(String, String)],
+    config: &SpecializeConfig,
+    templates: Option<&core_spec::templates::Templates>,
+) -> Result<Option<SpecializedModules>, Unsupported> {
     let mut defined_keys = BTreeSet::new();
     for m in own.iter().chain(builtins) {
         for item in &m.items {
@@ -138,7 +153,7 @@ pub fn specialize_program(
     go_cfg.compute_layouts = false;
 
     let mut staged: Vec<(String, String, Item)> = Vec::new();
-    let stats = core_spec::specialize_modules_streaming(
+    let stats = core_spec::stream_with_templates(
         &all_refs,
         lang,
         &existing_roots,
@@ -155,6 +170,7 @@ pub fn specialize_program(
                 staged.push(entry);
             }
         },
+        templates,
     )
     .map_err(|err| error_to_unsupported(&err, own))?;
 
@@ -181,6 +197,18 @@ pub fn specialize_in_place(
     lang: &[LangItem],
     roots: &[(String, String)],
     config: &SpecializeConfig,
+) -> Result<Option<SpecializeStats>, Unsupported> {
+    specialize_in_place_with_templates(modules, is_own, lang, roots, config, None)
+}
+
+/// Specializes in place with a session shared across the entry points of this build.
+pub(super) fn specialize_in_place_with_templates(
+    modules: &mut [Module],
+    is_own: &[bool],
+    lang: &[LangItem],
+    roots: &[(String, String)],
+    config: &SpecializeConfig,
+    templates: Option<&core_spec::templates::Templates>,
 ) -> Result<Option<SpecializeStats>, Unsupported> {
     let mut defined_keys = BTreeSet::new();
     for m in modules.iter() {
@@ -219,7 +247,7 @@ pub fn specialize_in_place(
         go_cfg.retain_fallback_bodies = false;
         go_cfg.compute_layouts = false;
         let mut staged: Vec<(String, String, Item)> = Vec::new();
-        let stats = core_spec::specialize_modules_streaming(
+        let stats = core_spec::stream_with_templates(
             &all_refs,
             lang,
             &existing_roots,
@@ -236,6 +264,7 @@ pub fn specialize_in_place(
                     staged.push(entry);
                 }
             },
+            templates,
         )
         .map_err(|err| error_to_unsupported(&err, &own_refs))?;
         (stats, staged)
@@ -304,12 +333,13 @@ fn prune_unreachable_builtin_values(
 /// Returns [`Unsupported`] carrying `#743`'s [`SpecializeError::BudgetExceeded`]
 /// message when total generated `.go` source bytes exceed `max_output_bytes`.
 pub fn finish_report(
-    files: &[(String, String)],
+    output: &Output,
     stats: SpecializeStats,
     config: &SpecializeConfig,
     own: &[&Module],
     roots: &[(String, String)],
 ) -> Result<GoSpecializeReport, Unsupported> {
+    let files = &output.files;
     let is_go_file = |(path, _): &&(String, String)| {
         Path::new(path)
             .extension()
@@ -342,6 +372,7 @@ pub fn finish_report(
         stats,
         go_output_bytes,
         go_file_count,
+        list_conversions: output.list_conversions.clone(),
     })
 }
 

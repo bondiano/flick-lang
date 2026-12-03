@@ -84,6 +84,27 @@ change needs.
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
 
+## Functions are written in their shortest form
+
+`_1`, `_2`, … are numbered placeholders now, never names, and sections,
+`(+)`, `(10 /)`, `(_.price * 0.9)` and `(_2 - _1)`, stand for the functions
+they spell. Two steps update a project, each on its own:
+
+1. **Names spelled `_1`.** `flick migrate numbered-placeholders --write`
+   renames each to a fresh name, such as `legacy_1`, with its uses; an
+   exposed one is reported for its dependents instead. This changes no
+   meaning, only names.
+2. **Style.** `[lint] short-functions = "require"` is the default, so
+   `flick check` reports a `fun` a shorter form spells (`FLICK-T097`), and
+   `flick fmt` (or `flick check --fix`) writes that form. Set
+   `short-functions = "warn"` or `"off"` to migrate later; mark a fenced
+   example kept long on purpose ```` ```flick keep ````.
+
+The shorter form keeps types, effects, captures and the order of
+evaluation: a section's arguments run once, when it is called, as the
+`fun`'s did. See [Sections](../../tour/sections/) and the
+[syntax reference](../../reference/syntax/).
+
 ## Record updates use spread
 
 This change uses portable IR `0.20.0` and `.iface` version 35. Rebuild backend

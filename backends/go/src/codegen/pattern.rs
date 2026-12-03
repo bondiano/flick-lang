@@ -104,16 +104,7 @@ impl<'a> Gen<'a> {
                 }
             }
             Pat::List(items, rest) => {
-                let op = if rest.is_some() { " >= " } else { " == " };
-                let len = call(a, "flickrt.Len", [subject]);
-                t.conds.push(docvec![a, len, op, items.len()]);
-                for (i, item) in items.iter().enumerate() {
-                    self.test(item, call(a, "flickrt.At", [subject, i.to_doc(a)]), None, t);
-                }
-                if let Some(rest) = rest {
-                    let after = items.len().to_doc(a);
-                    self.test(rest, call(a, "flickrt.Rest", [subject, after]), None, t);
-                }
+                self.test_list_pat(items, rest.as_deref(), subject, subject_ty, t);
             }
             Pat::Record(fields) => {
                 let shape = match &subject_ty {
@@ -150,6 +141,45 @@ impl<'a> Gen<'a> {
             }
             Pat::Con(c, args) => self.tagged(c, args, subject, subject_ty, t),
             Pat::Or(alternatives) => self.test_or(alternatives, subject, subject_ty.as_ref(), t),
+        }
+    }
+
+    fn test_list_pat(
+        &mut self,
+        items: &[Pat],
+        rest: Option<&Pat>,
+        subject: Document<'a>,
+        subject_ty: Option<GoType>,
+        t: &mut Test<'a>,
+    ) {
+        let a = self.a;
+        let op = if rest.is_some() { " >= " } else { " == " };
+        if let Some(GoType::List(elem)) = subject_ty {
+            self.register_go_type(&elem);
+            let len = call(a, "len", [subject]);
+            t.conds.push(docvec![a, len, op, items.len()]);
+            for (i, item) in items.iter().enumerate() {
+                self.test(
+                    item,
+                    docvec![a, subject, "[", i, "]"],
+                    Some((*elem).clone()),
+                    t,
+                );
+            }
+            if let Some(rest) = rest {
+                let slice_tail = docvec![a, subject, "[", items.len(), ":]"];
+                self.test(rest, slice_tail, Some(GoType::List(elem)), t);
+            }
+        } else {
+            let len = call(a, "flickrt.Len", [subject]);
+            t.conds.push(docvec![a, len, op, items.len()]);
+            for (i, item) in items.iter().enumerate() {
+                self.test(item, call(a, "flickrt.At", [subject, i.to_doc(a)]), None, t);
+            }
+            if let Some(rest) = rest {
+                let after = items.len().to_doc(a);
+                self.test(rest, call(a, "flickrt.Rest", [subject, after]), None, t);
+            }
         }
     }
 

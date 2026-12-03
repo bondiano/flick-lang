@@ -85,6 +85,28 @@ pub(super) enum FrameKind<'a> {
         stmts: &'a [Stmt],
         result: &'a Expr,
     },
+    /// Collecting what the body of a strict `Generate` yields, in order.
+    Generate { items: Vec<Value<'a>> },
+    /// Evaluating the source of an `Each`; `frame.env` is the scope of its body.
+    EachSource { pat: &'a Pat, body: &'a Expr },
+    /// The body ran for the element before `next`; `frame.env` is its scope.
+    EachNext {
+        pat: &'a Pat,
+        body: &'a Expr,
+        items: Rc<Vec<Value<'a>>>,
+        next: usize,
+    },
+    /// Evaluating the element of a `Yield`.
+    Yield,
+    /// Resolving the `show` of the elements of a shown list.
+    ShowListMethod { items: Rc<Vec<Value<'a>>> },
+    /// Showing the element before `next` of a shown list.
+    ShowList {
+        show: Value<'a>,
+        items: Rc<Vec<Value<'a>>>,
+        next: usize,
+        text: String,
+    },
     /// Evaluating scrutinee of `ExprKind::Match`.
     MatchScrutinee { arms: &'a [Arm] },
     /// Evaluating an arm guard of `ExprKind::Match` (`frame.env` holds `outer_env`).

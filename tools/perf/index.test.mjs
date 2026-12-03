@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { METRICS, budgetOn, coldStart, peakRss, phaseMillis, report, stageMillis, timingsEvent } from "./index.mjs";
 import { createServer } from "node:http";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const budgets = Object.fromEntries(Object.keys(METRICS).map((key) => [key, { budget: null, tolerance: 0.25 }]));
 
@@ -33,6 +37,20 @@ test("a build's emission stage is read from its timings event", () => {
   assert.ok(Number.isNaN(stageMillis(event, "Saving build cache")));
   assert.equal(timingsEvent("no events"), undefined);
   assert.ok(Number.isNaN(stageMillis(undefined, "Emitting backend output")));
+});
+
+test("the scaling probe loads while the performance driver is awaiting it", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "flick-perf-import-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const file of ["build-scaling.mjs", "wide-graph.mjs"]) {
+    copyFileSync(new URL(file, import.meta.url), path.join(dir, file));
+  }
+  // The actual driver is busy running benchmarks at its top-level await.
+  const entry = path.join(dir, "index.mjs");
+  writeFileSync(entry, 'export let phaseMillis, stageMillis, timingsEvent;\nawait import("./build-scaling.mjs");\n');
+  const run = spawnSync(process.execPath, [entry], { encoding: "utf8", timeout: 5000 });
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
 });
 
 test("the scaling ratio tells linear request preparation from quadratic", async () => {

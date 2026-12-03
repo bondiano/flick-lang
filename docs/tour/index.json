@@ -13,6 +13,7 @@
         { "id": "arguments", "exercise": "signatures/02" },
         { "id": "pipes", "expect": "run" },
         { "id": "composition", "expect": "run" },
+        { "id": "sections", "expect": "run" },
         { "id": "conditions", "expect": "run" },
         { "id": "loops", "expect": "run" },
         { "id": "fizzbuzz", "exercise": "basics/01" }

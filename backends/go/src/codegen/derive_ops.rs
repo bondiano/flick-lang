@@ -8,13 +8,14 @@ use flick_pretty::{Document, docvec};
 use super::Gen;
 use super::adt::{AdtOps, AdtShape};
 use super::adt_derive::{
-    DerivedInstances, dict_matches_adt, dict_matches_opt, dict_matches_ordering,
+    DerivedInstances, dict_matches_adt, dict_matches_list, dict_matches_opt, dict_matches_ordering,
     dict_matches_record, dict_matches_tuple,
 };
 use super::arith::Native;
 use super::closures::{Call, returning};
 use super::go_type::{GoType, OptRepr, Typed, unfold_head};
 use super::layout::{Code, call, closure};
+use super::list_typed::{list_cmp_doc, list_eq_doc, list_hash_doc, list_show_doc};
 use super::record::RecordShape;
 use super::scalar_ops::{ScalarMethod, scalar_instance_head};
 use super::slot_ops::{opt_cmp_expr, opt_hash_expr, opt_show_expr};
@@ -27,6 +28,7 @@ pub(super) enum TypedTarget {
     Record(RecordShape),
     Adt(AdtShape),
     Tuple(TupleShape),
+    List(Box<GoType>),
 }
 
 impl TypedTarget {
@@ -37,6 +39,7 @@ impl TypedTarget {
             TypedTarget::Record(r) => GoType::Record(r.clone()),
             TypedTarget::Adt(s) => GoType::Adt(s.clone()),
             TypedTarget::Tuple(t) => GoType::Tuple(t.clone()),
+            TypedTarget::List(elem) => GoType::List(elem.clone()),
         }
     }
 }
@@ -86,7 +89,12 @@ pub(super) fn target_of_go_type(gt: &GoType) -> Option<TypedTarget> {
         GoType::Record(r) if !r.contains_value() => Some(TypedTarget::Record(r.clone())),
         GoType::Adt(s) => Some(TypedTarget::Adt(s.clone())),
         GoType::Tuple(t) if !t.contains_value() => Some(TypedTarget::Tuple(t.clone())),
-        GoType::Scalar(_) | GoType::Opt(_) | GoType::Record(_) | GoType::Tuple(_) => None,
+        GoType::List(elem) if !elem.contains_value() => Some(TypedTarget::List(elem.clone())),
+        GoType::Scalar(_)
+        | GoType::Opt(_)
+        | GoType::Record(_)
+        | GoType::Tuple(_)
+        | GoType::List(_) => None,
     }
 }
 
@@ -103,6 +111,7 @@ pub(super) fn matches_target(
         TypedTarget::Record(r) => dict_matches_record(dict, class, r, lang, derived),
         TypedTarget::Adt(s) => dict_matches_adt(dict, class, s, lang, derived),
         TypedTarget::Tuple(t) => dict_matches_tuple(dict, class, t, lang, derived),
+        TypedTarget::List(elem) => dict_matches_list(dict, class, elem, lang, derived),
     }
 }
 
@@ -198,14 +207,10 @@ impl<'a> Gen<'a> {
     fn register_target_ops(&mut self, target: &TypedTarget, ops: Option<AdtOps>) {
         match target {
             TypedTarget::Ordering => {}
-            TypedTarget::Opt(r) => {
-                r.visit_tuples(&mut |t| {
-                    let entry = self.tuple_shapes.entry(t.clone()).or_default();
-                    if let Some(o) = ops {
-                        entry.merge(o);
-                    }
-                });
-            }
+            TypedTarget::Opt(r) => match ops {
+                Some(o) => self.register_go_type_ops(&GoType::Opt(r.clone()), o),
+                None => self.register_go_type(&GoType::Opt(r.clone())),
+            },
             TypedTarget::Record(r) => match ops {
                 Some(o) => self.register_record_ops(r, o),
                 None => self.register_shape(r),
@@ -217,6 +222,10 @@ impl<'a> Gen<'a> {
             TypedTarget::Tuple(t) => match ops {
                 Some(o) => self.register_tuple_ops(t, o),
                 None => self.register_tuple(t),
+            },
+            TypedTarget::List(elem) => match ops {
+                Some(o) => self.register_go_type_ops(elem, o),
+                None => self.register_go_type(elem),
             },
         }
     }
@@ -239,6 +248,7 @@ impl<'a> Gen<'a> {
             TypedTarget::Record(r) => call(a, a.alloc_str(&r.cmp_fn()), [lhs, rhs]),
             TypedTarget::Adt(s) => call(a, a.alloc_str(&s.cmp_fn()), [lhs, rhs]),
             TypedTarget::Tuple(t) => call(a, a.alloc_str(&t.cmp_fn()), [lhs, rhs]),
+            TypedTarget::List(elem) => list_cmp_doc(self, lhs, rhs, elem).doc,
         }
     }
 
@@ -259,6 +269,7 @@ impl<'a> Gen<'a> {
                     TypedTarget::Record(r) => r.eq_doc(a, all[0].doc, all[1].doc).into(),
                     TypedTarget::Adt(s) => s.eq_doc(a, all[0].doc, all[1].doc).into(),
                     TypedTarget::Tuple(t) => t.eq_doc(a, all[0].doc, all[1].doc).into(),
+                    TypedTarget::List(elem) => list_eq_doc(self, all[0].doc, all[1].doc, elem),
                 }
             }
             TypedMethod::Compare(target) => {
@@ -291,6 +302,7 @@ impl<'a> Gen<'a> {
                     TypedTarget::Tuple(t) => {
                         Code::call(call(a, a.alloc_str(&t.hash_fn()), [all[0].doc]))
                     }
+                    TypedTarget::List(elem) => list_hash_doc(self, all[0].doc, elem),
                 }
             }
             TypedMethod::Show(target) => {
@@ -312,6 +324,7 @@ impl<'a> Gen<'a> {
                     TypedTarget::Tuple(t) => {
                         Code::call(call(a, a.alloc_str(&t.show_fn()), [all[0].doc]))
                     }
+                    TypedTarget::List(elem) => list_show_doc(self, all[0].doc, elem),
                 }
             }
         };

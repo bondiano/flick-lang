@@ -225,6 +225,29 @@ pub fn check_proofs(
     #[cfg(not(target_arch = "wasm32"))] unused_premises: bool,
     #[cfg(not(target_arch = "wasm32"))] search: Option<&logic::ProofSearchRequest>,
 ) -> (Vec<Diagnostic>, Vec<Proven>) {
+    check_proofs_with_reads(
+        module,
+        typing,
+        run,
+        #[cfg(not(target_arch = "wasm32"))]
+        evidence,
+        #[cfg(not(target_arch = "wasm32"))]
+        unused_premises,
+        #[cfg(not(target_arch = "wasm32"))]
+        search,
+        None,
+    )
+}
+
+pub(crate) fn check_proofs_with_reads(
+    module: &resolve::Module,
+    typing: &Typing,
+    run: &Run,
+    #[cfg(not(target_arch = "wasm32"))] evidence: Option<&mut Vec<ProofEvidence>>,
+    #[cfg(not(target_arch = "wasm32"))] unused_premises: bool,
+    #[cfg(not(target_arch = "wasm32"))] search: Option<&logic::ProofSearchRequest>,
+    reads: Option<&RecordRead<'_>>,
+) -> (Vec<Diagnostic>, Vec<Proven>) {
     if typing.proofs.is_empty() && typing.laws.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -236,6 +259,7 @@ pub fn check_proofs(
     // the definitions a proof unfolds: the module's own, then the imported
     let own = super::lower(module, typing).ok();
     let program = Modules {
+        reads,
         own: own.as_ref(),
         project: run.project,
         builtins: (run.builtins)(),
@@ -296,6 +320,7 @@ pub fn observe_proofs(
         .then(|| super::lower(module, typing).ok())
         .flatten();
     let program = Modules {
+        reads: None,
         own: own.as_ref(),
         project: run.project,
         builtins: (run.builtins)(),
@@ -587,6 +612,7 @@ fn replay_lemmas(modules: &[String], run: &Run, depth: u32) -> Vec<logic::Lemma>
             continue;
         };
         let program = Modules {
+            reads: None,
             own: Some(ir),
             project: run.project,
             builtins: (run.builtins)(),
@@ -683,6 +709,7 @@ fn statement(lowered: &LoweredProof, info: &ProofInfo) -> Result<logic::Statemen
 
 /// The compiled modules a proof or contract reads definitions from.
 pub(super) struct Modules<'a, 'p: 'a> {
+    pub(super) reads: Option<&'a RecordRead<'a>>,
     pub(super) own: Option<&'a Module>,
     /// The modules of the run checked before this one.
     pub(super) project: &'a dyn Fn(&str) -> Option<&'p Module>,
@@ -697,26 +724,51 @@ impl<'a> Modules<'a, '_> {
     }
 }
 
-impl logic::Program for Modules<'_, '_> {
-    fn item(&self, module: &str, name: &str) -> Option<&Item> {
-        self.module(module)?.items.iter().find(|i| match &i.kind {
-            ItemKind::Value { name: n, .. } => n == name,
-            ItemKind::Foreign(f) => f.name == name,
+/// The two definition lookups performed by the proof kernel.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ProofLookup {
+    Value,
+    Instance,
+}
+
+type RecordRead<'a> = dyn Fn(ProofLookup, &str, &str, Option<&Item>) + 'a;
+
+impl ProofLookup {
+    pub(crate) fn find<'a>(self, ir: &'a Module, module: &str, name: &str) -> Option<&'a Item> {
+        ir.items.iter().find(|item| match (self, &item.kind) {
+            (Self::Value, ItemKind::Value { name: value, .. }) => value == name,
+            (Self::Value, ItemKind::Foreign(f)) => f.name == name,
+            (Self::Instance, ItemKind::Instance { info, .. }) => {
+                info.module == module && info.name == name
+            }
             _ => false,
         })
     }
+}
+
+impl Modules<'_, '_> {
+    fn lookup(&self, kind: ProofLookup, module: &str, name: &str) -> Option<&Item> {
+        let item = self
+            .module(module)
+            .and_then(|ir| kind.find(ir, module, name));
+        if let Some(record) = self.reads
+            && self.own.is_none_or(|own| own.name != module)
+        {
+            record(kind, module, name, item);
+        }
+        item
+    }
+}
+
+impl logic::Program for Modules<'_, '_> {
+    fn item(&self, module: &str, name: &str) -> Option<&Item> {
+        self.lookup(ProofLookup::Value, module, name)
+    }
 
     fn instance(&self, module: &str, name: &str) -> Option<(&InstanceInfo, &[(String, Expr)])> {
-        self.module(module)?
-            .items
-            .iter()
-            .find_map(|i| match &i.kind {
-                ItemKind::Instance { info, methods }
-                    if info.module == module && info.name == name =>
-                {
-                    Some((&**info, methods.as_slice()))
-                }
-                _ => None,
-            })
+        match &self.lookup(ProofLookup::Instance, module, name)?.kind {
+            ItemKind::Instance { info, methods } => Some((info, methods)),
+            _ => None,
+        }
     }
 }

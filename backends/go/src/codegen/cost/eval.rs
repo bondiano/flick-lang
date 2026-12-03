@@ -7,7 +7,7 @@ use super::scope::TypeEnv;
 use super::{FuncSig, GoInlineCost};
 use crate::codegen::adt::AdtShape;
 use crate::codegen::arith::Native;
-use crate::codegen::go_type::{GoType, OptCon, OptRepr};
+use crate::codegen::go_type::{GoType, OptCon, OptPayload, OptRepr};
 use crate::codegen::predict::lit_go_type;
 use crate::codegen::record::RecordShape;
 use crate::codegen::tuple::TupleShape;
@@ -30,6 +30,8 @@ pub(super) fn coerce_cost(actual: Option<&GoType>, expected: Option<&GoType>) ->
 
 pub(super) fn box_cost(gt: &GoType) -> u32 {
     match gt {
+        // O(len) slice allocation + element loop.
+        GoType::List(_) | GoType::Opt(OptRepr::Flag(OptPayload::List(_))) => 6,
         // Heap-allocates `*flickrt.Data`, `*T_*`, or `[]flickrt.Value` via `BoxOpt*` / `Box_A_*` / `Box_Tup_*`.
         GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) => 3,
         // Value-receiver `RecordView` interface boxing (0-sized `R_empty` is cheap).
@@ -42,6 +44,7 @@ pub(super) fn box_cost(gt: &GoType) -> u32 {
 
 pub(super) fn unbox_cost(gt: &GoType) -> u32 {
     match gt {
+        GoType::List(_) | GoType::Opt(OptRepr::Flag(OptPayload::List(_))) => 6,
         GoType::Opt(_) | GoType::Adt(_) | GoType::Record(_) | GoType::Tuple(_) => 2,
         GoType::Scalar(_) | GoType::Ordering => 1,
     }
@@ -171,6 +174,14 @@ impl GoInlineCost<'_> {
             {
                 return true;
             }
+        }
+        if module == "Option"
+            && matches!(name, "is_some" | "is_none" | "with_default" | "or_else")
+            && let Some(opt_arg) = args.last()
+            && self.opt_repr_of(opt_arg.ty.as_deref()).is_some()
+            && self.eval_any(opt_arg, env).0.is_none()
+        {
+            return true;
         }
         false
     }
@@ -305,6 +316,15 @@ impl GoInlineCost<'_> {
                 finish(None, cost, want)
             }
             ExprKind::List(items) => {
+                if !matches!(want, CostWant::Exact(None))
+                    && let Some(GoType::List(elem)) = self.go_type_of(e.ty.as_deref())
+                {
+                    let cost: u32 = items
+                        .iter()
+                        .map(|it| self.eval_expr(it, CostWant::Exact(Some(&elem)), env).1)
+                        .sum();
+                    return finish(Some(GoType::List(elem)), cost, want);
+                }
                 let cost: u32 = items
                     .iter()
                     .map(|it| self.eval_expr(it, CostWant::Exact(None), env).1)
@@ -369,7 +389,17 @@ impl GoInlineCost<'_> {
             && sig.params > 0
             && args.len() >= sig.params
         {
-            return self.eval_direct_call(sig, &args, want, env);
+            let (ty, mut cost) = self.eval_direct_call(sig, &args, want, env);
+            if module == "Option"
+                && matches!(name, "is_some" | "is_none" | "with_default" | "or_else")
+                && args.len() == sig.params
+                && let Some((opt_arg, _)) = args.last()
+                && let Some(repr) = self.opt_repr_of(opt_arg.ty.as_deref())
+                && self.eval_any(opt_arg, env).0.is_none()
+            {
+                cost += unbox_cost(&GoType::Opt(repr));
+            }
+            return (ty, cost);
         }
         let (_, ch) = self.eval_expr(head, CostWant::Exact(None), env);
         let ca: u32 = args

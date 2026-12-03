@@ -1,0 +1,113 @@
+//! Typed compiler identities and the executable body projection for native projects.
+//!
+//! The caller supplies locked origins for every referenced module. These keys
+//! describe executable code; checker interfaces and runtime state carry their
+//! own dependencies. Unsupported forms cannot be admitted to the store.
+//!
+//! Rust distinguishes a body, a closure and an action even before serialization.
+//!
+//! ```compile_fail,E0308
+//! use flick_core::ir::identity::{BodyHash, CodeRef};
+//! fn member(body: BodyHash) -> CodeRef {
+//!     CodeRef { group: body, member: 0 }
+//! }
+//! ```
+//!
+//! ```compile_fail,E0308
+//! use flick_core::ir::identity::{ActionKey, BodyHash};
+//! fn submit(_: ActionKey) {}
+//! fn submit_body(body: BodyHash) { submit(body) }
+//! ```
+use std::collections::{BTreeMap, BTreeSet};
+
+use ciborium::Value;
+use flick_ir::{Item, ItemKind};
+
+mod address;
+mod body;
+mod closed;
+mod logical;
+pub use address::{
+    ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
+    InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SourceHash,
+    SpecializationKey, TypeHash,
+};
+pub use closed::{CodeRef, ValueId, closed_code, visit_code_groups};
+pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId};
+#[cfg(test)]
+mod tests;
+
+/// The local body's framed bytes and digest.
+#[derive(Debug)]
+pub struct CanonicalBody {
+    bytes: Vec<u8>,
+    hash: BodyHash,
+    references: BTreeSet<ValueId>,
+}
+
+impl CanonicalBody {
+    /// Deterministic CBOR containing the domain, schema and payload.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The typed address of these bytes.
+    pub fn hash(&self) -> BodyHash {
+        self.hash
+    }
+}
+
+fn frame(domain: &str, schema: u8, payload: Value) -> Option<Vec<u8>> {
+    let mut bytes = vec![];
+    ciborium::into_writer(
+        &Value::Array(vec![domain.into(), schema.into(), payload]),
+        &mut bytes,
+    )
+    .ok()?;
+    Some(bytes)
+}
+
+/// Canonicalizes a checked value with resolved module origins.
+///
+/// Returns `None` if a node or its provenance cannot be represented by this
+/// schema. The result excludes declaration names, spans and external bodies.
+pub fn canonical_body(item: &Item, origins: &BTreeMap<String, String>) -> Option<CanonicalBody> {
+    let ItemKind::Value {
+        type_params,
+        dicts,
+        dict_constraints,
+        ty,
+        body,
+        ..
+    } = &item.kind
+    else {
+        return None;
+    };
+    if !dicts.is_empty() || !dict_constraints.is_empty() {
+        return None;
+    }
+    let mut encoder = body::Encoder::new(origins, type_params);
+    let scheme = encoder.optional_type(ty.as_ref())?;
+    let expression = encoder.expr(body)?;
+    let bytes = frame(
+        BodyHash::DOMAIN,
+        BodyHash::SCHEMA,
+        Value::Array(vec![
+            u64::try_from(type_params.len()).ok()?.into(),
+            scheme,
+            expression,
+        ]),
+    )?;
+    let hash = BodyHash::from_frame(&bytes);
+    Some(CanonicalBody {
+        bytes,
+        hash,
+        references: encoder.references,
+    })
+}
+
+#[cfg(test)]
+mod vectors;
+
+#[cfg(test)]
+mod address_tests;

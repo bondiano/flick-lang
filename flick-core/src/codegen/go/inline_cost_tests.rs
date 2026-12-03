@@ -72,6 +72,7 @@ fn compile_go_with_cost(mod_name: &str, src: &str, use_go_cost: bool) -> Compile
         &mut ir,
         &exported,
         &builtin_generic,
+        &builtin_generic,
         &builtin_arity,
         &primitives,
         cost_ref,
@@ -373,6 +374,7 @@ fn js_release_output_is_byte_identical_across_corpus() {
         let _ = opt::optimize_with_cost(
             &mut ir_cost,
             &exported,
+            &builtin_generic,
             &builtin_generic,
             &builtin_arity,
             &js_prims,

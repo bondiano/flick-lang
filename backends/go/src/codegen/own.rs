@@ -15,7 +15,7 @@
 //! The types are one file of the program: a constructor is used in many
 //! modules and declared, in Go, once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write};
 
 use flick_backend_support::Known;
@@ -90,18 +90,20 @@ pub(super) fn fields(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> Ct
 
 pub(super) fn records(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> Records {
     let mut out = Records::new();
+    let mut known = HashSet::new();
     for m in modules {
         for decl in &m.types {
             for ctor in &decl.constructors {
+                known.insert((m.name.as_str(), ctor.name.as_str()));
                 if let [field_ty] = ctor.fields.as_slice()
-                    && let Some(shape) = RecordShape::for_ctor_record(lang, decls, field_ty)
+                    && let Some(shape) = RecordShape::of(lang, decls, Some(field_ty))
                 {
                     out.insert((m.name.clone(), ctor.name.clone()), shape);
                 }
             }
         }
         for (c, labels) in &m.records {
-            if !labels.is_empty() {
+            if !labels.is_empty() && !known.contains(&(m.name.as_str(), c.as_str())) {
                 out.entry((m.name.clone(), c.clone()))
                     .or_insert_with(|| RecordShape::from_labels(labels));
             }

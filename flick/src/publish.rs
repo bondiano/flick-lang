@@ -35,11 +35,24 @@ struct Journal {
 /// Publishes `writes` and removes `removes` under `out`, then writes
 /// `manifest`. Paths are relative and validated by the caller; a failure
 /// before the commit point leaves `out` as it was.
+#[cfg(any(test, feature = "wasm-backends"))]
 pub(crate) fn commit<'a>(
     out: &Path,
     writes: impl IntoIterator<Item = &'a Artifact>,
     removes: &[String],
     manifest: Option<(PathBuf, Vec<u8>)>,
+) -> io::Result<()> {
+    commit_if(out, writes, removes, manifest, &|| Ok(()))
+}
+
+/// Validate the build revision while holding the output lock. A stale
+/// writer cannot replace an output another revision already committed.
+pub(crate) fn commit_if<'a>(
+    out: &Path,
+    writes: impl IntoIterator<Item = &'a Artifact>,
+    removes: &[String],
+    manifest: Option<(PathBuf, Vec<u8>)>,
+    current: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let writes: Vec<&Artifact> = writes.into_iter().collect();
     if let Some(path) = (writes.iter().map(|a| &a.path))
@@ -66,16 +79,23 @@ pub(crate) fn commit<'a>(
         manifest,
     };
     if record.writes.is_empty() && record.removes.is_empty() {
+        current()?;
         return finish(out, &journal, &record);
     }
-    let staged = stage(&journal, &writes, &record);
+    let staged = stage(&journal, &writes, &record).and_then(|()| current());
     if let Err(error) = staged {
         if !fail::crashed() {
             let _ = fs::remove_dir_all(&journal);
         }
         return Err(error);
     }
-    if let Err(error) = apply(out, &journal, &record) {
+    let applied = apply(out, &journal, &record)
+        .and_then(|()| current())
+        .and_then(|()| {
+            fail::point()?;
+            File::create(journal.join("committed")).map(drop)
+        });
+    if let Err(error) = applied {
         if !fail::crashed() {
             undo(out, &journal, &record)?;
         }
@@ -156,8 +176,7 @@ fn apply(out: &Path, journal: &Path, record: &Journal) -> io::Result<()> {
         fail::point()?;
         fs::rename(journal.join(format!("new/{i}")), &to)?;
     }
-    fail::point()?;
-    File::create(journal.join("committed")).map(drop)
+    Ok(())
 }
 
 /// Puts every earlier file back. A staged file that is no longer in the

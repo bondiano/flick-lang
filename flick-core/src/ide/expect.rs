@@ -86,6 +86,11 @@ impl Ide<'_> {
 }
 
 impl Expected<'_> {
+    /// The types a value or pattern there may have; empty when unknown.
+    pub(super) fn types(&self) -> &[Type] {
+        &self.types
+    }
+
     /// How far a candidate of `kind` and type `ty` goes back: 0 when it
     /// fits, as a value, applied to some of its arguments or, in a pattern,
     /// as a constructor; [`MISFIT`] otherwise, an unknown type included.

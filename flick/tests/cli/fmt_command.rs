@@ -4,8 +4,9 @@ use std::{fs, path};
 
 use common::{flick, flick_stdin};
 
-const MESSY: &str = "let  f x   =\n    x+1\n";
-const TIDY: &str = "let f x = x + 1\n";
+// three parameters: no shorter form, so these cases test the layout alone
+const MESSY: &str = "let  f x y z   =\n    x+y+z\n";
+const TIDY: &str = "let f x y z = x + y + z\n";
 
 #[test]
 fn fmt_stdin_omits_an_empty_error_row() {
@@ -185,4 +186,114 @@ fn fmt_rejects_repl_only_let_bang_without_panicking() {
         stderr.contains("FLICK-S019") && stderr.contains("src/ReplOnly.fl:3:1"),
         "{stderr}"
     );
+}
+
+const LONG: &str = "module App.Main exposing (main)
+
+bump : List Int -> List Int
+let bump xs = List.map (fun x ->   x + 1) xs
+
+main : Unit ->{Host.Console} Unit
+let main () = Host.Console.print_line (show (bump [1, 2]))
+";
+
+fn manifest(lint: &str) -> String {
+    format!("schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n{lint}")
+}
+
+/// Ordinary `flick fmt` writes the shorter forms `[lint] short-functions`
+/// asks for, then lays the file out; `--check` reports them and writes
+/// nothing, `--layout-only` and `short-functions = "off"` keep the written
+/// form, and a second run changes nothing (#1396).
+#[test]
+fn fmt_writes_the_canonical_functions_of_a_project() {
+    let dir = common::project(
+        "fmt_canonical",
+        &[("flick.toml", &manifest("")), ("src/App/Main.fl", LONG)],
+    );
+    let main = dir.join("src/App/Main.fl");
+    let read = || fs::read_to_string(&main).expect("read");
+    let laid_out = LONG.replace("(fun x ->   x + 1)", "(fun x -> x + 1)");
+    let canonical = LONG.replace("(fun x ->   x + 1)", "(+ 1)");
+
+    let check = common::flick_in(&dir, &["fmt", "--check", "--color", "never"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check.stderr).contains("FLICK-P002"));
+    assert_eq!(read(), LONG, "--check writes nothing");
+
+    assert!(
+        common::flick_in(&dir, &["fmt", "--layout-only"])
+            .status
+            .success()
+    );
+    assert_eq!(read(), laid_out, "--layout-only keeps the lambda");
+
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(read(), canonical);
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(read(), canonical, "a second run changes nothing");
+    assert!(common::flick_in(&dir, &["fmt", "--check"]).status.success());
+
+    fs::write(&main, LONG).expect("write");
+    let off = manifest("\n[lint]\nshort-functions = \"off\"\n");
+    fs::write(dir.join("flick.toml"), off).expect("write");
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(
+        read(),
+        laid_out,
+        "short-functions = \"off\" keeps the lambda"
+    );
+}
+
+/// `--stdin --stdin-filepath` formats the editor's text in its project,
+/// in place of the file on disk.
+#[test]
+fn fmt_stdin_shortens_the_editors_text_in_its_project() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let dir = common::project(
+        "fmt_canonical_stdin",
+        &[
+            ("flick.toml", &manifest("")),
+            ("src/App/Main.fl", "module App.Main\n"),
+        ],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["fmt", "--stdin", "--stdin-filepath", "src/App/Main.fl"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("flick runs");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(LONG.as_bytes()).expect("write stdin");
+    drop(stdin);
+    let out = child.wait_with_output().expect("flick exits");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        LONG.replace("(fun x ->   x + 1)", "(+ 1)")
+    );
+    let disk = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
+    assert_eq!(disk, "module App.Main\n", "the file on disk is left alone");
+}
+
+/// A CRLF file with Unicode and a type error elsewhere: the verified form is
+/// still written, the error stays where it is, and the text keeps its
+/// characters (the layout writes LF lines, as it always has).
+#[test]
+fn fmt_shortens_a_crlf_unicode_file_with_an_error_elsewhere() {
+    let source = "module App.Main exposing (run, broken)\r\n\r\n/// «hello» 👋\r\nbump : List Int -> List Int\r\nlet bump xs = List.map (fun x -> x + 1) xs\r\n\r\nrun : List Int -> List Int\r\nlet run xs = bump xs\r\n\r\nbroken : Int\r\nlet broken = \"not an int\"\r\n";
+    let lib = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
+    let dir = common::project(
+        "fmt_canonical_crlf",
+        &[("flick.toml", lib), ("src/App/Main.fl", source)],
+    );
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    let written = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
+    let expected = source
+        .replace("\r\n", "\n")
+        .replace("(fun x -> x + 1)", "(+ 1)");
+    assert_eq!(written, expected);
 }
