@@ -7,8 +7,7 @@ new_counter : Int ->{mut s} Local s Counter
 let new_counter n = { value = n }
 
 increment : Local s Counter ->{mut s} Unit
-let increment c =
-  c.value = c.value + 1
+let increment c = c.value = c.value + 1
 
 answer : Unit -> Int
 let answer () = mut {
