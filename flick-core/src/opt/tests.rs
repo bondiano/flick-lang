@@ -84,7 +84,7 @@ fn sum_pair_allocates_no_object() {
 }
 
 #[test]
-fn a_full_application_calls_the_worker_and_a_partial_one_keeps_the_closure() {
+fn a_full_application_and_a_partially_applied_value_call_the_worker() {
     let js = release(
         "module App exposing (add, both, inc, staged, first)\n\n\
          add : Float -> Float -> Float\nlet add left right =\n  if left > right then left - right else left + right\n\n\
@@ -99,8 +99,9 @@ fn a_full_application_calls_the_worker_and_a_partial_one_keeps_the_closure() {
         js.contains("export const both = (x) => add$2(x, 2);"),
         "{js}"
     );
+    // `add 1` makes a closure: as a value it is the function it stands for
     assert!(
-        js.contains("export const inc = /*#__PURE__*/ add(1);"),
+        js.contains("export const inc = ($eta0) => add$2(1, $eta0);"),
         "{js}"
     );
     // the first stage of `staged` computes: no worker joins its stages

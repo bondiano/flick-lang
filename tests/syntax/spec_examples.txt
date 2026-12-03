@@ -1,15 +1,12 @@
 # Fingerprints of the ```flick blocks of the Russian spec (docs/src/content/docs/ru/spec),
 # checked by flick-core/tests/corpus.rs.
 # A new or edited example fails the test until its parse is reviewed and its line added.
-438ba443bbdcdff5  01-direct-calls:8  type UserId = UserId String
-c792a8b0fdbb4111  01-direct-calls:57  type UserId = UserId String
 207af01e1f431aba  01-direct-calls:88  greet : String -> String -> String
 70dbe54f68949e1c  01-direct-calls:106  count : Atom.Writable Float
 c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 950aba5088199a59  02-computations:47  type UserId = UserId String
 0da8e6bb19c9ac86  02-computations:94  type UserId = UserId String
 5492f7fa1b3a949c  03-types-and-classes:42  class Functor (f : Type -> Type) =
-351c17a8bae37ce1  03-types-and-classes:67  class Show a =
 0132888d2341123b  03-types-and-classes:132  apply_twice :
 79fff19c5abba49b  03-types-and-classes:146  type alias User = { name : String }
 9bdd6c03c6da66f8  03b-records-and-instances:14  name :
@@ -23,7 +20,6 @@ a1b4b4d4111482b2  03b-records-and-instances:118  import Sdk exposing (ExternalId
 ac73e7b4530d3617  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)
 ce831b060f823d82  03c-generalization-and-monads:59  fresh_cell : forall a. Eff none none (Ref (Option a))
 659dd5e1c7324273  03c-generalization-and-monads:74  capture_cell : Ref (Option a) -> Eff none none (Ref (Option a))
-30bac568f94c41bf  04-higher-order:8  type UserId = UserId String
 7644f905482ebdd8  04-higher-order:55  pair_optional : Option a -> Option b -> Option (a, b)
 3cbab87c79864e89  04-higher-order:68  pair_optional : Option a -> Option b -> Option (a, b)
 7de9a4451432fdcb  05-errors-and-concurrency:12  type UserId = UserId String
@@ -31,7 +27,6 @@ ce831b060f823d82  03c-generalization-and-monads:59  fresh_cell : forall a. Eff n
 f5ce2e29dd858ae1  05-errors-and-concurrency:63  service Time =
 8d02c2ef73032167  05-errors-and-concurrency:89  type UserId = UserId String
 8649bca288383d5a  05-errors-and-concurrency:122  effect Emit a =
-17b6a846ff453f2c  05-errors-and-concurrency:174  type UserId = UserId String
 77ec8ad94fac68d4  05-errors-and-concurrency:262  import File exposing (File, Path, FileSystem, OpenError, ReadError)
 1c7460ca6702f465  05-errors-and-concurrency:267  import File exposing (File, Path, FileSystem, OpenError, ReadError)
 d7add3cdb4017b53  05-errors-and-concurrency:301  import File exposing (File, Path, FileSystem, OpenError, ReadError)
@@ -40,17 +35,22 @@ d7add3cdb4017b53  05-errors-and-concurrency:301  import File exposing (File, Pat
 86eec70443c62545  06-typescript-and-ffi:10  identity : a -> a
 1d4de52c15fcfbac  06-typescript-and-ffi:35  with_default : a -> Option a -> a
 12952dca34c63028  06-typescript-and-ffi:65  type alias Point = { x : Float; y : Float }
-438ba443bbdcdff5  06-typescript-and-ffi:100  type UserId = UserId String
 fc0a2efdd9333217  06-typescript-and-ffi:172  import JsError exposing (JsError)
 d80e7a9e80161f46  06-typescript-and-ffi:204  import File exposing (Path)
 969c35e8a198d3e4  06-typescript-and-ffi:273  unboxed type UserId = UserId String
 cab36df2bfcc70c7  06-typescript-and-ffi:297  type Emitter
-ecfe40849e18cf97  07-schema:69  refined type Email = String where Checks.email
 0027637b2b681c4e  07-schema:112  type alias Preferences = {
-16ddba9438dc4858  07-schema:159  type Tree a =
 4fe0a456611fab95  07-schema:265  increment : Ref Float ->{} Float
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
 390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 248a96779deeafd3  08-type-programming-and-edsl:93  type alias SaveButtonProps c = {
 571702ee93732db9  08-type-programming-and-edsl:121  component counter (start : Float) =
 c604707b0399741b  08-type-programming-and-edsl:156  import Cli
+5fa4bf429dc34f4f  01-direct-calls:8  type UserId = UserId String
+c569a511e03870bd  01-direct-calls:57  type UserId = UserId String
+b2881b394cb432c9  03-types-and-classes:67  class Show a =
+7e5240abca0f6eb1  04-higher-order:8  type UserId = UserId String
+0a54075012eb20ac  05-errors-and-concurrency:195  type UserId = UserId String
+5fa4bf429dc34f4f  06-typescript-and-ffi:100  type UserId = UserId String
+b1e3fbad5b3bbe2a  07-schema:59  refined type Email = String where Checks.email
+e76d7502159dcce7  07-schema:148  type Tree a =

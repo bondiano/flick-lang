@@ -47,7 +47,7 @@ let miss r =
   | Err (SchemaError issues) -> String.join ", " (List.map .message issues)
 
 json : Shape -> Result SchemaError Json
-let json s = Codec.encode_result (Codec.json Shape.schema) s
+let json = Codec.encode_result (Codec.json Shape.schema) _
 
 describe : JsonPatch.Operation -> String
 let describe op =

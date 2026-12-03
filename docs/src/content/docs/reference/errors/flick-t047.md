@@ -8,5 +8,5 @@ fix rewrites it, written either way or through `|>`.
 
 ```flick
 first_adult : List Float -> Option Float
-let first_adult ages = List.find (>= 18) ages
+let first_adult = List.find (>= 18) _
 ```

@@ -4,7 +4,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// `count` tickets from `cell`, stepping aside after each.
 take : Ref Int -> Int -> List Int ->{Async} List Int

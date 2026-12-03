@@ -16,7 +16,7 @@ const USERS: &str = r#"module Lib.Users exposing (greet)
 type Title = Mr | Ms
 
 trim : String -> String
-let trim name = String.trim name
+let trim = String.trim
 
 title : Title -> String
 let title t =

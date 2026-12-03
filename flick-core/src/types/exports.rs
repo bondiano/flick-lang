@@ -36,6 +36,10 @@ impl Checker<'_> {
             .filter(|(name, _)| exported.contains(&name.as_str()))
             .cloned()
             .collect();
+        interface.params = (exported.iter())
+            .map(|&name| (name.to_owned(), self.written_params(name)))
+            .filter(|(_, params)| *params > 0)
+            .collect();
         let makers = tagged(&self.typing.makers, &exported, |_| Vec::new());
         let servers = tagged(&self.typing.servers, &exported, Vec::clone);
         let tags = [(iface::MAKER, makers), (iface::SERVER, servers)];

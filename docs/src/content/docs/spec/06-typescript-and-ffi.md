@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: 9af512726809fd38
+source_hash: 9c5f9760447d4269
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -100,7 +100,7 @@ Branches are checked top to bottom, alternatives left to right; the first matchi
 # service Log =
 #   info : String ->{} Unit
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =

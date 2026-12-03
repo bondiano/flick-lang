@@ -12,7 +12,7 @@ import Resource exposing (Close(..), own)
 type error Boom = Boom String
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 quiet : Failure e ->{} Unit
 let quiet _ = ()

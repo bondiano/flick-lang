@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: d0b811028d9b2316
+source_hash: ae5d5138a3826470
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -78,7 +78,7 @@ Collections (модуль ядра, открытые классы возможн
 # import Collections
 #
 check_to_seq : Collections.ToSeq c a => c^d -> (Seq a)^d
-let check_to_seq xs = Collections.to_seq xs
+let check_to_seq = Collections.to_seq _
 ```
 
 | Член | Сигнатура | По умолчанию |

@@ -15,7 +15,7 @@ service Clock =
 type ShadowRes e a = Ok a | Err e
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 show_never : (a -> String) -> Result Never a -> String
 let show_never fmt r =

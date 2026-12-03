@@ -9,7 +9,7 @@ effect Emit =
   control emit : Int ->{} Unit
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 report : Failure e ->{Host.Console} Unit
 let report f = say ("supervised, an interruption: " ++ show (Cause.has_interrupts f))

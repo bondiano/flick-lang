@@ -7,7 +7,7 @@ module App.Main exposing (main)
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 emit_opt : String -> Option Int ->{Host.Console} Option Int
 let emit_opt label value =

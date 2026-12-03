@@ -16,8 +16,8 @@ let render () = Ui.text "hello"
 //              ^^^^^^^ FLICK-P064 `Ui` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `App.Main.render` → `Ui.text`)
 
 check_async : Reactivity.AsyncResult.AsyncResult Int none -> Bool
-let check_async res = Reactivity.AsyncResult.is_waiting res
-//                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-P064 `Reactivity.AsyncResult` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `App.Main.check_async` → `Reactivity.AsyncResult.is_waiting`)
+let check_async = Reactivity.AsyncResult.is_waiting
+//                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-P064 `Reactivity.AsyncResult` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `App.Main.check_async` → `Reactivity.AsyncResult.is_waiting`)
 
 main : Unit ->{} Unit
 let main () =

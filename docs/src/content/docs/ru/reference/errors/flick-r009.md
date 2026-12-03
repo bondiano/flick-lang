@@ -1,6 +1,6 @@
 ---
 title: "FLICK-R009"
-source_hash: "a67929f082737aa1"
+source_hash: "3aa37f543ca713db"
 ---
 
 Определение верхнего уровня имеет имя, которое модуль импортирует по имени в
@@ -11,5 +11,5 @@ source_hash: "a67929f082737aa1"
 import App.Text exposing (trim)
 
 trim : String -> String
-let trim s = String.trim s
+let trim = String.trim
 ```

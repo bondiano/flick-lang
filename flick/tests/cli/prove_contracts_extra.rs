@@ -406,3 +406,71 @@ let tests =
     assert_eq!(proved.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&proved.stderr).contains("FLICK-T087"));
 }
+
+#[test]
+fn shortened_helpers_prove_as_before_and_a_contract_keeps_its_parameters() {
+    let source = r"module App.Clamp exposing (clamped, bumped, doubled)
+
+clamp_nonneg : Int -> Int
+let clamp_nonneg x = Int.max 0 x
+
+bump : Int -> Int
+let bump x = x + 1
+
+twice : Int -> Int
+let twice x
+where
+  require (x < 1000 && x > -1000)
+  ensure (fun y -> y == x + x)
+=
+  x + x
+
+clamped : Int -> Int
+let clamped x
+where
+  ensure (fun y -> 0 <= y && y >= x)
+=
+  clamp_nonneg x
+
+bumped : Int -> Int
+let bumped x
+where
+  require (x < Int.max_value)
+  ensure (fun y -> y > x)
+=
+  bump x
+
+doubled : Int -> Int
+let doubled x
+where
+  require (x < 10 && x > -10)
+=
+  twice x
+";
+    let manifest = format!("{LIB}\n[lint]\nshort-functions = \"warn\"\n");
+    let dir = project(
+        "prove_contracts_shortened_helpers",
+        &[("flick.toml", &manifest), ("src/App/Clamp.fl", source)],
+    );
+    let prove = || {
+        let out = flick_in(&dir, &["prove"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let before = prove();
+
+    let fixed = flick_in(&dir, &["check", "--fix", "--only", "FLICK-T097"]);
+    assert!(fixed.status.success(), "{fixed:?}");
+    let short = fs::read_to_string(dir.join("src/App/Clamp.fl")).expect("source");
+    assert!(short.contains("let clamp_nonneg = Int.max 0\n"), "{short}");
+    assert!(short.contains("let bump = (+ 1)\n"), "{short}");
+    // the contract names `x`, so `twice` keeps it
+    assert!(short.contains("let twice x\nwhere\n"), "{short}");
+
+    assert_eq!(prove(), before);
+}

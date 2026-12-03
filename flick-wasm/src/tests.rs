@@ -132,9 +132,13 @@ fn playground_format_writes_canonical_function_forms() {
     let mut session = Session::new();
     let source = "module Demo exposing (run)\n\nbump : List Int -> List Int\nlet bump xs = List.map (fun x ->   x + 1) xs\n\nrun : List Int -> List Int\nlet run xs = bump xs\n";
     let reply: Value = serde_json::from_str(&session.format(source)).expect("json");
+    // the section first, then the private declaration that now only forwards
     assert_eq!(
         reply["text"],
-        source.replace("(fun x ->   x + 1)", "(+ 1)"),
+        source.replace(
+            "let bump xs = List.map (fun x ->   x + 1) xs",
+            "let bump = List.map (+ 1) _"
+        ),
         "{reply}"
     );
     let laid_out: Value = serde_json::from_str(&super::format::format(source)).expect("json");

@@ -19,7 +19,7 @@ effect Choose =
   control choose : Unit ->{} Bool
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 collect : forall a r e. (Unit ->{Emit a | r; e} Unit) ->{r; e} List a
 let collect body =

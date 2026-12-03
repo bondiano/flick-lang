@@ -21,7 +21,7 @@ let pow = (**)
 
 /// `show` of each number.
 shows : List Float -> List String
-let shows xs = List.map (show _) xs
+let shows = List.map (show _) _
 
 tests : List Test.Test
 let tests = [

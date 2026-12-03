@@ -79,7 +79,7 @@ let cause_of x =
   | Err _ -> "success"
 
 described : Ex -> String
-let described x = Exit.match_ (fun n -> "got " ++ show n) (fun f -> "failure " ++ flags f) x
+let described = Exit.match_ (fun n -> "got " ++ show n) (fun f -> "failure " ++ flags f) _
 
 rename : Boom -> Other
 let rename e =
