@@ -13,13 +13,13 @@ module ChildA exposing (answer, Greeter, speak) =
   service Greeter =
     greet : String ->{} String
   speak : String ->{Greeter} String
-  let speak = Greeter.greet _
+  let speak = Greeter.greet
 
 module ChildB exposing (Greeter, speak) =
   service Greeter =
     greet : String ->{} String
   speak : String ->{Greeter} String
-  let speak = Greeter.greet _
+  let speak = Greeter.greet
 
 type module SigA =
   answer : Int
