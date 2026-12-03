@@ -25,7 +25,7 @@ import Bridge exposing (attributes, highlight_flick)
 import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
-import State exposing (Backend(..), Cell, Model, running_text, status_text, tr)
+import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
 
 highlighted_phrase : Model -> String -> List Ui
 let highlighted_phrase m source =
@@ -71,10 +71,6 @@ let status_class m =
     "fr-status fr-status-busy"
   else
     "fr-status fr-status-ready"
-
-submission_disabled : Model -> Bool
-let submission_disabled m =
-  m.loading || m.running || (m.peer.role == "guest" && m.peer.phase != "idle")
 
 toolbar_actions : Atom.Writable Model -> Model -> Ui
 let toolbar_actions model m = ui {
