@@ -10,7 +10,7 @@
   ],
   "surroundingPairs": [["(", ")"], ["[", "]"], ["{", "}"], ["\"", "\""]],
   "indentationRules": {
-    "increaseIndentPattern": "(=|->|=>|\\bwith|\\bthen|\\belse|\\bdo|\\bwhere|[\\[({])\\s*$",
+    "increaseIndentPattern": "(=|->|=>|(?<![.\\w])fun|\\bwith|\\bthen|\\belse|\\bdo|\\bwhere|[\\[({])\\s*$",
     "decreaseIndentPattern": "^\\s*[\\])}]"
   },
   "onEnterRules": [

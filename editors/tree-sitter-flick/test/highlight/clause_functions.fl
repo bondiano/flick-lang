@@ -1,0 +1,15 @@
+let zip = fun
+//        ^ keyword
+  | Some x, _ when x > 0 -> x
+//^ operator
+//  ^ type
+//        ^ punctuation.delimiter
+//          ^ variable.special
+//            ^ keyword
+//                       ^ operator
+  | _, _ -> 0
+let tuple = fun | (None | Empty, _) -> 0
+//              ^ operator
+//                ^ punctuation.bracket
+//                      ^ operator
+//                             ^ punctuation.delimiter

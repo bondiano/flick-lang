@@ -1,0 +1,27 @@
+==================
+Clause function columns, tuple patterns and incomplete rows
+==================
+
+let zip = fun
+  | Err err, _ -> Err err
+  | _, Err err -> Err err
+  | Ok x, Ok y when x == y -> Ok (x, y)
+let one = fun | (Left x | Right x, y) -> y
+let editing = fun
+  | Some x,
+  | None, _ when
+
+---
+
+(source_file
+  (keyword) (identifier) (operator) (keyword)
+  (operator) (constructor) (identifier) (operator) (identifier) (operator) (constructor) (identifier)
+  (operator) (identifier) (operator) (constructor) (identifier) (operator) (constructor) (identifier)
+  (operator) (constructor) (identifier) (operator) (constructor) (identifier) (keyword) (identifier) (operator) (identifier) (operator) (constructor)
+  (parens (identifier) (operator) (identifier))
+  (keyword) (identifier) (operator) (keyword) (operator)
+  (parens (constructor) (identifier) (operator) (constructor) (identifier) (operator) (identifier))
+  (operator) (identifier)
+  (keyword) (identifier) (operator) (keyword)
+  (operator) (constructor) (identifier) (operator)
+  (operator) (constructor) (operator) (identifier) (keyword))

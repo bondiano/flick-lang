@@ -119,6 +119,8 @@ mod eval_generate_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod eval_primitives_tests;
 #[cfg(all(test, feature = "native-js"))]
+mod eval_structural_tests;
+#[cfg(all(test, feature = "native-js"))]
 mod eval_tests;
 #[cfg(test)]
 mod gadt_tests;
