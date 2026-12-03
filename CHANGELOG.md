@@ -6,6 +6,11 @@ break programs.
 
 ## Unreleased
 
+- **Multi-clause functions.** A `fun` can open directly with pattern-matching
+  clauses. In `| Some x, Some y -> …` the comma separates two curried
+  arguments. Supplying the last argument selects the first matching row
+  whose guard succeeds. A pair in parentheses is one argument.
+
 - **Breaking: canonical functions.** `_1`, `_2`, … are numbered placeholders,
   never names (`FLICK-S020`–`FLICK-S022`); `flick migrate
   numbered-placeholders` renames old names spelled that way. Operator

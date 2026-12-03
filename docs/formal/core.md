@@ -155,6 +155,7 @@ The reduction is specified normatively in `elaboration.md`. This table gives the
 | Expression `s` in a block before `rest` | `let _ : Unit = s in rest` |
 | `let p = e` with a pattern | `match e with p → rest` |
 | `if c then a else b` | `match c with True → a \| False → b` |
+| `fun \| p₁, …, pₙ [when g] → e …` | `λx₁ … λxₙ. match (x₁, …, xₙ) with (p₁, …, pₙ) [when g] → e …` for fresh locals. For one column the subject is `x₁` and the row pattern is `p₁`. Rows keep their written order. |
 | Annotation `let x : σ = e`, expression `(e : σ)` | `let x : σ = e in …`, `let x : σ = e in x` |
 | `from_result r` | `match r with Err v → raise v \| Ok v → v` |
 | Operation `S.op` of a service | `perform_{S.op}`; a service is an effect whose operations are all `tail` (§3.7) |
