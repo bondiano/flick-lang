@@ -215,6 +215,19 @@ came at the same time. A printed cause lists each failure and defect: an
 `Error` by its stack up to the first frame of the Effect runloop, another
 value by its `message` or as JSON.
 
+On Node, `rt` buffers stdout as the Go runtime does and writes it in chunks of
+up to 64 KiB. The buffer is written out when it is full, when no fiber is
+ready to run (so a program shows what it printed before it waits on a timer,
+I/O or stdin), before each write to stderr, and before the exit code is set,
+also after a signal, on `process.exit` and on an uncaught exception. Once a
+fiber has been forked beside `main`, each line is written out as soon as it is
+printed. stderr is not buffered, and the reports of `flick test` keep their
+order with what the tests print. So does other output: a write of foreign
+JavaScript to `process.stdout` or `process.stderr`, `console.log` among them,
+writes the buffer out first, and so does starting a child process, whose
+inherited output comes after it. In browsers and workers each line still goes
+to `console.log`; with `runtime = "effect"` each line is written at once.
+
 ## Effect coverage
 
 The standard library wraps the pinned Effect release (see [The boundary of the language core](../../spec/05-errors-and-concurrency/#the-boundary-of-the-language-core)): every public export of the entrypoints `effect`, `effect/cli`, `effect/devtools`,

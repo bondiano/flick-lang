@@ -202,3 +202,56 @@ let names people = List.map (fun p -> p.name) people
         fs::read_to_string(&domain_path).expect("domain")
     );
 }
+
+#[test]
+fn formatting_clause_functions_matches_the_cli_and_preserves_surrounding_sections() {
+    let source = "module App.Main exposing (choose, explicit, section)
+
+choose : Option Int -> Option Int -> Int
+let choose = fun
+      | Some x ,Some y when x>0 -> x + y
+      | _ ,_ -> 0
+
+explicit : Option Int -> Int
+let explicit = fun x ->
+  match x with
+  | Some n -> n
+  | None -> 0
+
+section : Option Int -> Int
+let section = (match _ with
+  | Some n -> n
+  | None -> 0)
+";
+    let dir = project(
+        "lsp_clause_format",
+        &[("flick.toml", LIB), ("src/App/Main.fl", source)],
+    );
+    let path = dir.join("src/App/Main.fl");
+    let mut lsp = Lsp::start(&dir);
+    lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": uri(&path), "languageId": "flick", "version": 1, "text": source } }));
+    let _ = lsp.diagnostics(&uri(&path));
+    let request = json!({ "textDocument": { "uri": uri(&path) }, "options": { "tabSize": 2, "insertSpaces": true } });
+    let format = lsp.request("textDocument/formatting", &request);
+    let incomplete = source.replace("Some y when x>0 -> x + y", "");
+    lsp.notify(
+        "textDocument/didChange",
+        &json!({ "textDocument": { "uri": uri(&path), "version": 2 }, "contentChanges": [{ "text": incomplete }] }),
+    );
+    assert!(!lsp.diagnostics(&uri(&path)).is_empty());
+    let refused = lsp.request("textDocument/formatting", &request);
+    assert_eq!(refused["result"], Value::Null, "{refused}");
+    lsp.close();
+    let edited = format["result"][0]["newText"]
+        .as_str()
+        .expect("formatted document");
+    assert!(
+        edited.contains("let choose = fun\n  | Some x, Some y when x > 0 -> x + y\n  | _, _ -> 0"),
+        "{edited}"
+    );
+    assert!(edited.contains("match _ with"), "{edited}");
+    assert_eq!(edited.matches("= fun\n").count(), 1, "{edited}");
+    let out = flick_in(&dir, &["fmt", "src/App/Main.fl"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(path).expect("formatted file"), edited);
+}

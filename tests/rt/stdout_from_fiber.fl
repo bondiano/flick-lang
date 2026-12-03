@@ -1,0 +1,31 @@
+// A fiber forked beside `main` prints while `main` waits for it: from then on
+// each line is written as it is printed, and on one pipe the lines keep their
+// order with what goes to stderr.
+module App.Main exposing (main)
+
+nap : Float ->{Async} Unit
+let nap millis =
+  match Duration.millis millis with
+  | Ok d -> Effect.sleep d
+  | Err _ -> ()
+
+quiet : Failure e ->{} Unit
+let quiet _ = ()
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  Platform.stdout_line "main starts"
+  scope owner {
+    let child =
+      Fiber.spawn
+        owner
+        quiet
+        (task {
+          Platform.stdout_line "fiber 1"
+          nap 10
+          Platform.stdout_line "fiber 2"
+        })
+    Fiber.join child
+  }
+  Platform.stderr_line "main joined"
+  Platform.stdout_line "main ends"

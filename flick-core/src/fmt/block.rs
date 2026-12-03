@@ -35,6 +35,7 @@ pub(super) fn hugs(n: &Node) -> bool {
             | K::ResultExpr
             | K::DoExpr
             | K::FunExpr
+            | K::ClauseFunExpr
             | K::FunType
             | K::ListType
     ) || matches!(n.kind, K::ForExpr | K::PluginExpr | K::LazyExpr) && n.has_token(K::LBrace)
@@ -95,9 +96,9 @@ impl<'a> Printer<'a> {
             _ => None,
         };
         let Some(value) = single else {
-            let items = self.items(&statements, end, Some(';'), &mut |p, n| p.statement(n));
+            let items = self.item_lines(&statements, end, Some(';'), &mut |p, n| p.statement(n));
             let after = after.map_or(a.empty(), |c| docvec![a, " ", c]);
-            let lines = docvec![a, a.line(), self.join_lines(&items)].nest(a, INDENT);
+            let lines = docvec![a, a.line(), items].nest(a, INDENT);
             let close = self.closing(closing, a.line());
             return docvec![a, head, after, lines, close].force_break(a);
         };

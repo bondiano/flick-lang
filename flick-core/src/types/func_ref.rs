@@ -80,7 +80,7 @@ impl Checker<'_> {
         }
         // a section and an application hole are typed as the lambda they stand for
         let what = match node.kind {
-            K::FunExpr => Some("lambda"),
+            K::FunExpr | K::ClauseFunExpr => Some("lambda"),
             K::SectionExpr | K::OperatorSection => Some("section"),
             K::AppExpr if has_hole(node) => Some("application hole"),
             _ => None,

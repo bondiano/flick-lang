@@ -63,6 +63,10 @@ impl Validator<'_> {
             cur = f;
         }
         for (i, p) in params.iter().enumerate() {
+            // A quantified result introduces type variables before the next value parameter.
+            while let IrType::Forall { body, .. } = cur {
+                cur = body;
+            }
             match cur {
                 IrType::Fun {
                     param,

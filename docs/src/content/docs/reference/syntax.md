@@ -742,6 +742,7 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 expr        = "fun" atom_pattern { atom_pattern } "->" block
+            | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -752,6 +753,7 @@ expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "lazy" expr                    // binds as `await`: `lazy f x` is `lazy (f x)`
             | operator expression over application [ "catch" arm { arm } ] (see the operator table)
 arm         = "|" or_pattern ["when" expr] "->" block
+fun_clause  = "|" or_pattern { "," or_pattern } ["when" expr] "->" block
 handler_arm = arm | "|" "return" or_pattern "->" block
             // an operation's arm is `| E.op p… -> …`, a pattern whose path ends in a name
 application = postfix { argument }
@@ -1033,6 +1035,38 @@ let describe shape =
   | Labeled { name = "origin" | "zero" } -> "special"
   | _ -> "other"
 ```
+
+### Functions with pattern-matching clauses
+
+A `fun` can start directly with its first `|`. Each clause has the same number of comma-separated argument patterns. For example, `| Some x, y ->` accepts two curried arguments, while `| (Some x, y) ->` accepts one tuple.
+
+```flick
+zip_results : Result e a -> Result e b -> Result e (a, b)
+let zip_results = fun
+  | Err e, _ -> Err e
+  | _, Err e -> Err e
+  | Ok a, Ok b -> Ok (a, b)
+```
+
+Applying `zip_results` to one argument returns a function. After the second argument is evaluated, the clauses are tried in order. With two errors the first row returns the left error. This has the meaning of `fun left right -> match (left, right) with …`. Evaluating an argument can itself perform effects. The effects of the selected body occur on the final application.
+
+A guard can use all the names in its row and values captured from the surrounding scope. It must be a pure `Bool`. A false guard continues the search. Unguarded rows must cover every possible input combination (`FLICK-T009`). An unreachable row produces `FLICK-T010`.
+
+```flick
+# type alias Message = { sid : String; text : String }
+# type Event = Incoming Message | Closed
+#
+for_sid : String -> Stream.Stream none none Event -> Stream.Stream none none Message
+let for_sid sid incoming =
+  incoming |> Stream.filter_map (fun
+    | Incoming msg when msg.sid == sid -> Ok msg
+    | Incoming _ | Closed -> Err ()
+  )
+```
+
+Here `Stream.filter_map` keeps a matching message returned as `Ok msg`. Its counterpart on lists, `List.filter_map`, keeps `Some msg` and drops `None`. For one argument, `(match _ with …)` also gives a callback.
+
+The channel dispatch program applies a 24-argument function in stages and exercises all 100 clauses. [Dispatch over 24 curried arguments](https://github.com/bondiano/flick-lang/tree/main/examples/clause-dispatch)
 
 ## Constructs Flick does not have
 

@@ -6,11 +6,11 @@
 //! Each column has the type of its values, when known: a constructor of a
 //! GADT that builds no value of that type is not among its constructors.
 
+mod fixes;
 mod matrix;
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write;
 use std::{iter, slice};
 
 pub(super) use matrix::arity;
@@ -30,6 +30,7 @@ use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::clause_arity;
 
 /// How many missing patterns the fix of a non-exhaustive `match` adds.
 const MISSING_SHOWN: usize = 8;
@@ -71,18 +72,31 @@ impl Checker<'_> {
                 count += 1;
             }
         }
-        let (missing, _) = self.missing_at(rows, tys);
+        let clause = node.kind == K::ClauseFunExpr;
+        let arity = if clause { clause_arity(node) } else { 1 };
+        let (missing, _) = self.missing_at(rows, tys, arity);
         let Some(first) = missing.first() else {
             return;
         };
         let start = node.range().0;
-        // A missing subject is an empty recovery node with range 0..0.
-        let end = node
-            .nodes()
-            .next()
-            .map_or(start, |s| s.range().1.max(start));
-        let span = Span::new(self.file, start, end);
-        let message = format!("`match` does not cover every value: `{first}` is not matched");
+        let (span, subject) = if clause {
+            let keyword = node
+                .child_tokens()
+                .next()
+                .map_or_else(|| self.span(node), |t| self.token_span(t));
+            (keyword, "function clauses do not cover every input")
+        } else {
+            // A missing subject is an empty recovery node with range 0..0.
+            let end = node
+                .nodes()
+                .next()
+                .map_or(start, |s| s.range().1.max(start));
+            (
+                Span::new(self.file, start, end),
+                "`match` does not cover every value",
+            )
+        };
+        let message = format!("{subject}: `{first}` is not matched");
         self.diagnostics.push(
             diagnostics::Diagnostic::error(codes::T009, message, span).with_fix(|| {
                 let title = match &missing[..] {
@@ -100,44 +114,29 @@ impl Checker<'_> {
     /// A handful of patterns `rows` miss, each the first one the rows before
     /// miss, and whether they are all of them.
     pub(super) fn missing_patterns(&self, rows: Vec<Vec<Pat>>) -> (Vec<String>, bool) {
-        self.missing_at(rows, &[])
+        self.missing_at(rows, &[], 1)
     }
 
-    fn missing_at(&self, mut rows: Vec<Vec<Pat>>, tys: &[Type]) -> (Vec<String>, bool) {
+    fn missing_at(
+        &self,
+        mut rows: Vec<Vec<Pat>>,
+        tys: &[Type],
+        arity: usize,
+    ) -> (Vec<String>, bool) {
         let mut missing = Vec::new();
         while let Some(witness) = self.useful_at(&rows, &[Pat::Wild], tys, &Coverage::new(self)) {
             if missing.len() == MISSING_SHOWN {
                 return (missing, false);
             }
-            missing.push(self.show_pat(&witness[0], false));
+            let pattern = match &witness[0] {
+                Pat::Ctor(Ctor::Tuple(_), args) if arity > 1 => self.show_pats(args),
+                Pat::Wild if arity > 1 => vec!["_"; arity].join(", "),
+                p => self.show_pat(p, false),
+            };
+            missing.push(pattern);
             rows.push(witness);
         }
         (missing, true)
-    }
-
-    /// Inserts `| pattern -> todo` for each pattern after the last arm, at
-    /// its indentation.
-    fn missing_arms(&self, node: &Node, missing: &[String]) -> Option<diagnostics::Edit> {
-        let last = node.nodes().filter(|n| n.kind == K::MatchArm).last()?;
-        let (arm_start, end) = last.range();
-        let line = self.text[..arm_start as usize]
-            .rfind('\n')
-            .map_or(0, |i| i + 1);
-        let before = &self.text[line..arm_start as usize];
-        let indent = if before.trim().is_empty() {
-            before.to_owned()
-        } else {
-            let lead = before.len() - before.trim_start().len();
-            format!("{}  ", &before[..lead])
-        };
-        let mut arms = String::new();
-        for p in missing {
-            let _ = write!(arms, "\n{indent}| {p} -> todo");
-        }
-        Some(diagnostics::Edit {
-            span: Span::new(self.file, end, end),
-            replacement: arms,
-        })
     }
 
     /// Whether `pat` matches every value of its type.

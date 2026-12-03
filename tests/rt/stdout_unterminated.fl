@@ -1,0 +1,7 @@
+// Text with no line break, written just before the program exits, is not lost.
+module App.Main exposing (main)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line "a line"
+  Platform.stdout_write "no line break"

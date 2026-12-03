@@ -189,7 +189,13 @@ impl Checker<'_> {
         // no list: a child, which the caller checks
         let by_expected = matches!(
             inner.kind,
-            K::FunExpr | K::LoopExpr | K::WhileExpr | K::RecordExpr | K::DoExpr | K::TaskExpr
+            K::FunExpr
+                | K::ClauseFunExpr
+                | K::LoopExpr
+                | K::WhileExpr
+                | K::RecordExpr
+                | K::DoExpr
+                | K::TaskExpr
         ) || super::holes::has_hole(inner);
         if by_expected {
             return None;

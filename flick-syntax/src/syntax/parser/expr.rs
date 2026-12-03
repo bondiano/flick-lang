@@ -641,6 +641,10 @@ pub(super) fn ahead(p: &Parser, kind: K) -> bool {
 fn fun_expr(p: &mut Parser) -> Done {
     let m = p.start();
     p.bump();
+    if p.at(K::Pipe) {
+        sections::barrier(p, super::handlers::fun_arms);
+        return p.complete(m, K::ClauseFunExpr);
+    }
     if !pattern::at_atom_start(p) {
         p.error_expected("a parameter");
     }

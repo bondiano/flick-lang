@@ -628,6 +628,8 @@ mod attr_tests;
 #[cfg(test)]
 mod branch_tests;
 #[cfg(test)]
+mod clause_tests;
+#[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 mod defer_tests;

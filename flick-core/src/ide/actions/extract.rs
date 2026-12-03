@@ -65,7 +65,8 @@ impl Ide<'_> {
             .rposition(|n| n.kind == K::Block && n.range().0 <= start)?;
         let block = path[b];
         let statement = *path.get(b + 1)?;
-        if statement.range() == node.range()
+        if path[b + 1..].iter().any(|n| n.kind == K::Guard)
+            || statement.range() == node.range()
             || !starts_line(text, statement.range().0)
             || lexical::captures_at_sites(self, m, node, &[statement.range().0], text)
         {
@@ -216,7 +217,8 @@ impl Ide<'_> {
         if !in_deferred && is_eager_effect_or_control(node) {
             return true;
         }
-        let child_deferred = in_deferred || matches!(node.kind, K::FunExpr | K::TaskExpr);
+        let child_deferred =
+            in_deferred || matches!(node.kind, K::FunExpr | K::ClauseFunExpr | K::TaskExpr);
         node.nodes()
             .any(|n| self.has_unsafe_cst(file, m, n, child_deferred))
     }
@@ -263,7 +265,7 @@ fn is_eager_effect_or_control(node: &Node) -> bool {
 /// Ranges of deferred value constructors (`fun`, `task`) whose bodies do not
 /// run when the expression itself is evaluated.
 fn collect_deferred(node: &Node, out: &mut Vec<(u32, u32)>) {
-    if matches!(node.kind, K::FunExpr | K::TaskExpr) {
+    if matches!(node.kind, K::FunExpr | K::ClauseFunExpr | K::TaskExpr) {
         out.push(node.range());
         return;
     }
@@ -276,7 +278,12 @@ fn collect_deferred(node: &Node, out: &mut Vec<(u32, u32)>) {
 /// duplicated or deferred when free names stay unshadowed.
 fn is_trivial_pure_value(node: &Node) -> bool {
     match node.kind {
-        K::Literal | K::UnitExpr | K::NameExpr | K::AccessorExpr | K::FunExpr => true,
+        K::Literal
+        | K::UnitExpr
+        | K::NameExpr
+        | K::AccessorExpr
+        | K::FunExpr
+        | K::ClauseFunExpr => true,
         K::ParenExpr => {
             let mut inner = node.nodes();
             matches!((inner.next(), inner.next()), (Some(e), None) if is_trivial_pure_value(e))
@@ -316,6 +323,7 @@ fn preserves_immediate_eval(
         }
         match ancestor.kind {
             K::FunExpr
+            | K::ClauseFunExpr
             | K::TaskExpr
             | K::LazyExpr
             | K::LoopExpr
@@ -374,7 +382,7 @@ fn has_effect_before(m: &Analyzed, stmt: &Node, offset: u32) -> bool {
 
 fn has_effect_cst_before(node: &Node, offset: u32) -> bool {
     let (s, e) = node.range();
-    if s >= offset || matches!(node.kind, K::FunExpr | K::TaskExpr) {
+    if s >= offset || matches!(node.kind, K::FunExpr | K::ClauseFunExpr | K::TaskExpr) {
         return false;
     }
     if e <= offset && is_eager_effect_or_control(node) {

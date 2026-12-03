@@ -1,27 +1,39 @@
-//! `match`, `try … with`, and postfix `catch` expressions.
+//! Pattern arms of `match`, clause functions, `try … with` and postfix `catch`.
 
 use super::expr::{expr, stmt};
 use super::{Done, K, Parser, pattern};
 use crate::diagnostics::codes;
 
-/// The arms of a `match`, a `try` or a `catch` (`handler`): there
-/// `| return p ->` is recognized as `ReturnKw` (`try` handles it, `catch`
-/// rejects it with a targeted diagnostic), and `return` alone is a name.
-fn arms(p: &mut Parser, handler: bool) {
-    arms_with(p, handler, "a match arm `| pattern -> …`");
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arms {
+    Match,
+    Handler,
+    Function,
 }
 
-fn arms_with(p: &mut Parser, handler: bool, expected: &str) {
+pub(super) fn fun_arms(p: &mut Parser) {
+    arms(p, Arms::Function, "a function clause `| pattern -> …`");
+}
+
+fn arms(p: &mut Parser, kind: Arms, expected: &str) {
     if !p.at(K::Pipe) {
         p.error_expected(expected);
     }
+    let mut arity = None;
     while p.at(K::Pipe) {
         let m = p.start();
         p.bump();
-        if handler && p.at_word("return") && !matches!(p.nth(1), K::Arrow | K::WhenKw | K::Pipe) {
+        if kind == Arms::Handler
+            && p.at_word("return")
+            && !matches!(p.nth(1), K::Arrow | K::WhenKw | K::Pipe)
+        {
             p.bump_as(K::ReturnKw);
         }
-        pattern::or_pattern(p);
+        if kind == Arms::Function {
+            clause_patterns(p, &mut arity);
+        } else {
+            pattern::or_pattern(p);
+        }
         if p.at(K::WhenKw) {
             let guard = p.start();
             p.bump();
@@ -35,10 +47,43 @@ fn arms_with(p: &mut Parser, handler: bool, expected: &str) {
     }
 }
 
+/// Group a comma-separated row as a tuple pattern with its original tokens.
+fn clause_patterns(p: &mut Parser, arity: &mut Option<usize>) {
+    if !pattern::at_atom_start(p) {
+        p.error_expected("a clause pattern");
+        return;
+    }
+    let start = p.raw().start;
+    let Some(first) = pattern::or_pattern(p) else {
+        return;
+    };
+    let mut count = 1;
+    if p.at(K::Comma) {
+        let row = p.precede(first);
+        while p.eat(K::Comma) {
+            count += 1;
+            if !pattern::at_atom_start(p) {
+                p.error_expected("a clause pattern after `,`");
+                break;
+            }
+            pattern::or_pattern(p);
+        }
+        p.complete(row, K::TuplePat);
+    }
+    let expected = *arity.get_or_insert(count);
+    if count != expected {
+        p.error_at(
+            codes::S007,
+            p.span(start, p.prev_end()),
+            format!("this clause has arity {count}, expected {expected} from the first clause"),
+        );
+    }
+}
+
 pub(super) fn catch_expr(p: &mut Parser, lhs: Done) -> Done {
     let m = p.precede(lhs);
     p.bump();
-    arms_with(p, true, "a catch arm `| ErrorPattern -> …`");
+    arms(p, Arms::Handler, "a catch arm `| ErrorPattern -> …`");
     if p.at(K::CatchKw) {
         let span = p.here_span();
         p.error_at(
@@ -56,7 +101,7 @@ pub(super) fn match_expr(p: &mut Parser) -> Done {
     p.bump();
     expr(p);
     if p.expect(K::WithKw) {
-        arms(p, false);
+        arms(p, Arms::Match, "a match arm `| pattern -> …`");
     }
     p.complete(m, K::MatchExpr)
 }
@@ -66,7 +111,7 @@ pub(super) fn try_expr(p: &mut Parser) -> Done {
     p.bump();
     p.body(K::Block, stmt);
     if p.expect(K::WithKw) {
-        arms(p, true);
+        arms(p, Arms::Handler, "a match arm `| pattern -> …`");
     }
     p.complete(m, K::TryExpr)
 }

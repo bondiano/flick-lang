@@ -23,7 +23,10 @@ pub(super) enum Part {
 /// `f a (fun x ->`, `f a [`, `f a {`, `f task {`.
 fn hugs(n: &Node) -> bool {
     match n.kind {
-        K::ParenExpr => n.nodes().next().is_some_and(|c| c.kind == K::FunExpr),
+        K::ParenExpr => n
+            .nodes()
+            .next()
+            .is_some_and(|c| matches!(c.kind, K::FunExpr | K::ClauseFunExpr)),
         K::ListExpr | K::RecordExpr | K::TupleExpr => n.nodes().next().is_some(),
         K::TaskExpr | K::ScopeExpr | K::ProvideExpr | K::DeferStmt | K::ResultExpr | K::DoExpr => {
             true
@@ -236,6 +239,10 @@ impl<'a> Printer<'a> {
         match inner.kind {
             K::FunExpr => {
                 let fun = self.fun(inner, &closing);
+                docvec![a, open, fun]
+            }
+            K::ClauseFunExpr => {
+                let fun = self.clause_fun(inner, &closing);
                 docvec![a, open, fun]
             }
             K::MatchExpr | K::TryExpr | K::CatchExpr | K::IfExpr => {

@@ -10,32 +10,10 @@
 import { type Cause, Exit, Raise, causeOf, raise, concat, failed, fromReasons, interrupt, isFail, sameReason, succeeded } from "./cause.ts";
 import { stressing } from "./fiber-stress.ts";
 import type { Owner } from "./owner.ts";
+import { Ctx, type OwnerEvidence, evidenced } from "./ctx.ts";
+import { flushEachLine, flushStdout } from "./host.ts";
 
-/** Lexical identity; transport never acquires or validates it. */
-export type OwnerEvidence = object | undefined;
-
-/** Services, default owner and independent lexical evidence. */
-export class Ctx {
-  declare readonly tag: object | null;
-  declare readonly impl: unknown;
-  declare readonly next: Ctx | null;
-  declare readonly owner: Owner | undefined;
-  /** Inert lexical candidate, independent of work/cancellation ownership. */
-  declare readonly stageOwner: OwnerEvidence;
-  /** Context supplied by the Effect adapter, when a crossing provides one. */
-  declare readonly host: unknown;
-  /** Effect Context derived from this evidence, cached for later crossings. */
-  declare bridged: unknown;
-  constructor(tag: object | null, impl: unknown, next: Ctx | null, owner: Owner | undefined, host: unknown = next?.host, evidence?: OwnerEvidence) {
-    this.tag = tag;
-    this.impl = impl;
-    this.next = next;
-    this.owner = owner;
-    this.host = host;
-    // Omission inherits; explicit undefined clears evidence.
-    this.stageOwner = arguments.length > 5 ? evidence : next?.stageOwner;
-  }
-}
+export { Ctx, type OwnerEvidence, evidenced, extend, hosted, owned } from "./ctx.ts";
 
 /** Effect's optional observer for child-fiber metrics. */
 export const fiberHooks: { started?: (ctx: Ctx, fiber: Fiber) => void } = {};
@@ -67,20 +45,6 @@ export const lookup = (tag: object): unknown => {
   }
   return undefined;
 };
-
-/** The evidence `ctx` with `impl` for `tag` on top. */
-export const extend = (ctx: Ctx, tag: object, impl: unknown): Ctx => new Ctx(tag, impl, ctx, ctx.owner);
-
-/** Change the default owner of `ctx`. */
-export const owned = (ctx: Ctx, owner: Owner | undefined): Ctx =>
-  ctx.owner === owner ? ctx : new Ctx(null, undefined, ctx, owner);
-
-/** The evidence `ctx` with a host Context from the Effect adapter. */
-export const hosted = (ctx: Ctx, host: unknown): Ctx => new Ctx(null, undefined, ctx, ctx.owner, host);
-
-/** Replace only lexical evidence, including explicit absence. */
-export const evidenced = (ctx: Ctx, owner: OwnerEvidence): Ctx =>
-  ctx.stageOwner === owner ? ctx : new Ctx(null, undefined, ctx, ctx.owner, ctx.host, owner);
 
 export const readOwnerEvidence = (): OwnerEvidence => currentCtx().stageOwner;
 
@@ -315,6 +279,8 @@ const evaluate = (fiber: Fiber): void => {
     current = fiberBefore;
     context = contextBefore;
   }
+  // woken by a timer or I/O, outside a round: the fibers wait again, and no round comes to write stdout out
+  if (fiberBefore === undefined && !running) flushStdout();
 };
 
 // The scheduler: tasks run in order on microtasks, a timer now and then so that
@@ -327,8 +293,10 @@ const round = (depth: number): void => {
   const batch = stress === undefined ? tasks : tasks.map((task) => [stress(), task] as const).toSorted((x, y) => x[0] - y[0]).map(([, task]) => task);
   tasks = [];
   for (const task of batch) task();
-  if (tasks.length === 0) running = false;
-  else starve(depth);
+  if (tasks.length === 0) {
+    running = false;
+    flushStdout();
+  } else starve(depth);
 };
 
 const starve = (depth: number): void => {
@@ -396,6 +364,8 @@ const runTasksUntil = (done: () => boolean): boolean => {
 
 /** Starts a fiber of `task`, with the evidence `ctx`, on a later turn. */
 export const fork = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
+  // forked from a running fiber, not by the entry runner: it runs beside `main`
+  if (current !== undefined) flushEachLine();
   const fiber = new Fiber();
   fiber.mask = mask;
   fiber.top = new Frame(started(task), ctx, null, null, false);
@@ -424,6 +394,7 @@ function* started(task: () => unknown): Run {
 
 /** Starts a fiber of `task` on this stack, up to where it first suspends. */
 export const forkNow = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
+  if (current !== undefined) flushEachLine();
   const fiber = new Fiber();
   fiber.mask = mask;
   fiber.top = new Frame(started(task), ctx, null, null, false);

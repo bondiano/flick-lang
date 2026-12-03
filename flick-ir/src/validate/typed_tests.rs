@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::validate;
 use crate::{
-    Arm, Constructor, ConstructorDecl, Dict, Expr, ExprKind, FileId, Item, ItemKind, Lit, Module,
-    Param, Pat, Program, Rep, Span, Stage, Stmt, TypeDecl, TypeInterner,
+    Arm, Constructor, ConstructorDecl, Dict, Expr, ExprKind, FileId, IrType, Item, ItemKind, Lit,
+    Module, Param, Pat, Program, Rep, Span, Stage, Stmt, TypeDecl, TypeInterner, TypeRef,
 };
 
 fn at(kind: ExprKind) -> Expr {
@@ -434,6 +434,68 @@ fn func_ref_agrees_only_with_the_function_it_refers_to() {
     assert!(check(func_ref.clone(), int_fn.clone()).is_empty());
     assert!(check(int_fn, func_ref.clone()).is_empty());
     assert!(!check(func_ref, str_fn).is_empty());
+}
+
+#[test]
+fn curried_lambda_checks_types_and_stages_beyond_forall() {
+    let files = BTreeSet::from([FileId::new(0)]);
+    let mut t = TypeInterner::new();
+    let flag = t.named("Prelude", "Bool", vec![]);
+    let a = t.var("a");
+    let inner = t.fun(a.clone(), Stage::Runtime, a.clone());
+    let quantified = t.intern(IrType::Forall {
+        vars: vec!["a".into()],
+        constraints: Vec::new(),
+        body: inner,
+    });
+    let signature = t.fun(flag.clone(), Stage::Pure, quantified);
+    let check = |stage, ty: &TypeRef| {
+        let span = Span::new(FileId::new(0), 0, 0);
+        let expr = Expr::with_ty(
+            ExprKind::Lambda {
+                params: vec![
+                    Param {
+                        pat: Pat::Wild,
+                        stage: Stage::Pure,
+                        ty: Some(flag.clone()),
+                        binder_types: vec![],
+                    },
+                    Param {
+                        pat: Pat::Bind("x".into()),
+                        stage,
+                        ty: Some(ty.clone()),
+                        binder_types: vec![("x".into(), ty.clone())],
+                    },
+                ],
+                body: Box::new(Expr::with_ty(
+                    ExprKind::Local("x".into()),
+                    span,
+                    Some(ty.clone()),
+                )),
+            },
+            span,
+            Some(signature.clone()),
+        );
+        validate(&program(expr), &|m| m == "Prelude", &files)
+    };
+    assert_eq!(check(Stage::Runtime, &a), Vec::<String>::new());
+    let wrong = check(Stage::Pure, &a);
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(
+        wrong[0].contains("lambda parameter 1 has stage Pure, type has Runtime"),
+        "{wrong:?}"
+    );
+    let wrong = check(Stage::Runtime, &flag);
+    assert!(
+        wrong
+            .iter()
+            .any(|e| e.contains("lambda parameter 1 has type")),
+        "{wrong:?}"
+    );
+    assert!(
+        wrong.iter().any(|e| e.contains("lambda body has type")),
+        "{wrong:?}"
+    );
 }
 
 mod record_overlay;

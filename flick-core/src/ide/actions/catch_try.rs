@@ -104,7 +104,13 @@ impl Ide<'_> {
         let after = &text[with_kw.end as usize..end as usize];
         let sep = if matches!(
             expr.kind,
-            K::IfExpr | K::MatchExpr | K::TryExpr | K::FunExpr | K::ForExpr | K::WhileExpr
+            K::IfExpr
+                | K::MatchExpr
+                | K::TryExpr
+                | K::FunExpr
+                | K::ClauseFunExpr
+                | K::ForExpr
+                | K::WhileExpr
         ) && !between.contains('\n')
         {
             format!("{}\n{base_indent}", between.trim_end())

@@ -14,6 +14,7 @@ use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::clause_parameters;
 use crate::syntax::sugar::use_parts;
 
 /// The locals in scope, innermost last.
@@ -79,9 +80,13 @@ impl Checker<'_> {
                     .into_iter()
                     .for_each(|b| self.scope_walk(b, scope));
             }
-            K::MatchExpr => {
+            K::MatchExpr | K::ClauseFunExpr => {
                 let mut parts = node.nodes();
-                let scrutinee = parts.next();
+                let scrutinee = if node.kind == K::MatchExpr {
+                    parts.next()
+                } else {
+                    None
+                };
                 if let Some(s) = scrutinee {
                     self.scope_walk(s, scope);
                 }
@@ -96,8 +101,11 @@ impl Checker<'_> {
                     inner.for_each(|n| self.scope_walk(n, scope));
                     scope.truncate(mark);
                 }
-                if let Some(s) = scrutinee {
-                    self.wildcard_arm(s, &arms);
+                let subject = scrutinee
+                    .map(|s| unparen(s).range())
+                    .or_else(|| clause_parameters(node).next().map(|t| (t.start, t.end)));
+                if let Some(at) = subject {
+                    self.wildcard_arm(at, &arms);
                 }
             }
             K::TryExpr | K::CatchExpr => {
@@ -256,7 +264,7 @@ impl Checker<'_> {
     }
 
     /// T055: an `_` arm in a `match` on a variant type of this module.
-    fn wildcard_arm(&mut self, scrutinee: &Node, arms: &[&Node]) {
+    fn wildcard_arm(&mut self, at: (u32, u32), arms: &[&Node]) {
         let Some(wildcard) = arms.iter().find_map(|arm| {
             let mut parts = arm.nodes();
             let pattern = parts.next()?;
@@ -266,7 +274,6 @@ impl Checker<'_> {
             return;
         };
         // the types of expressions are settled once the module is
-        let at = unparen(scrutinee).range();
         let Some((_, ty)) = self.typing.pending_types.iter().find(|(r, _)| *r == at) else {
             return;
         };

@@ -184,7 +184,7 @@ impl Checker<'_> {
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.tagged_under(app, heads, around, out));
         }
-        let entered = (node.kind == K::FunExpr)
+        let entered = matches!(node.kind, K::FunExpr | K::ClauseFunExpr)
             .then(|| (node.child_tokens()).find(|t| matches!(t.kind, K::FunKw | K::UseKw)))
             .flatten()
             .and_then(|keyword| heads.get(&(keyword.start, keyword.end)))

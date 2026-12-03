@@ -70,7 +70,7 @@ impl Checker<'_> {
         self.explain_argument(since, head, i, param);
         if watched {
             let folded = consteval::eval(arg, self.text);
-            let lambda = unparen(arg).kind == K::FunExpr;
+            let lambda = matches!(unparen(arg).kind, K::FunExpr | K::ClauseFunExpr);
             given.push((self.span(arg), argument.clone(), folded, lambda));
         }
         if eff {
@@ -118,7 +118,7 @@ pub(super) fn applied_where_written(head: &Node) -> bool {
     let head = unparen(head);
     match head.kind {
         // a section is the `fun` it stands for
-        K::AccessorExpr | K::SectionExpr | K::OperatorSection => true,
+        K::AccessorExpr | K::SectionExpr | K::OperatorSection | K::ClauseFunExpr => true,
         K::FunExpr => head
             .nodes()
             .find(|n| super::patterns::is_pattern(n.kind))

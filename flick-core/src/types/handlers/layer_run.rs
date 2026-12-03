@@ -1,3 +1,5 @@
+use crate::syntax::patterns::clause_arity;
+
 impl Checker<'_> {
     /// Whether `head` resolves to the built-in value lang item `item`,
     /// whether written qualified, aliased, opened, or parenthesized.
@@ -418,12 +420,8 @@ impl Checker<'_> {
 /// executes directly inside `Layer.run`'s provider scope.
 pub(super) fn is_immediate_thunk(arg: &Node) -> bool {
     let arg = super::sugar_lints::unparen(arg);
-    arg.kind == K::FunExpr
-        && arg
-            .nodes()
-            .filter(|n| is_pattern(n.kind))
-            .count()
-            == 1
+    (arg.kind == K::ClauseFunExpr && clause_arity(arg) == 1)
+        || arg.kind == K::FunExpr && arg.nodes().filter(|n| is_pattern(n.kind)).count() == 1
 }
 
 /// Builds `Provided` exclusion labels for the provided output row `outputs`.

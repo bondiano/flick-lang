@@ -224,3 +224,14 @@ let trivial_multi n =
     let out = applied(&text, &a);
     assert!(out.contains("42 + other + 42"), "{out}");
 }
+
+#[test]
+fn extract_keeps_a_clause_guard_at_the_final_application() {
+    // At construction this value must return a function, even when testing the guard would diverge.
+    let src = "module App.Main exposing (choose)\n\n\
+        probe : Unit -> Bool\nlet rec probe () = probe ()\n\n\
+        choose : Bool -> Bool -> Bool\nlet choose =\n  fun\n    | true, true when probe () -> true\n    | _, _ -> false\n";
+    let (f, _) = main(src);
+    let at = f.at("App.Main", "probe () -> true", 0);
+    assert!(action(&f, at, at + 8, "extract `").is_none());
+}

@@ -1,0 +1,10 @@
+// Stdout holds its lines until a line goes to stderr: on one pipe the two
+// streams keep the order the program wrote them in, on rt as on Go.
+module App.Main exposing (main)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line "out 1"
+  Platform.stdout_line "out 2"
+  Platform.stderr_line "err"
+  Platform.stdout_line "out 3"

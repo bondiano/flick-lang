@@ -12,6 +12,7 @@ use crate::project::Analyzed;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::{clause_parameters, column_group};
 use crate::types::lang::Lang;
 use crate::types::{Effects, Elem, Type, has_hole};
 
@@ -321,8 +322,14 @@ fn body(m: &Analyzed, parent: &Node, decl: &Node, text: &str) -> Vec<Type> {
 }
 
 /// The types the patterns of the arms of `outer` match: what a `match`
-/// takes apart, or the errors the calls in the body of a `try` may raise.
-fn pattern(m: &Analyzed, outer: &Node) -> (Vec<Type>, bool) {
+/// takes apart, what a clause parameter takes, or the errors a `try` handles.
+fn pattern(m: &Analyzed, outer: &Node, column: usize) -> (Vec<Type>, bool) {
+    if outer.kind == K::ClauseFunExpr {
+        let ty = clause_parameters(outer)
+            .nth(column)
+            .and_then(|token| m.typing.types.get(&(token.start, token.end)));
+        return (ty.into_iter().cloned().collect(), true);
+    }
     let mut out: Vec<Type> = Vec::new();
     let Some(subject) = outer.nodes().next() else {
         return (out, true);
@@ -351,6 +358,15 @@ fn pattern(m: &Analyzed, outer: &Node) -> (Vec<Type>, bool) {
         }
     }
     (out, true)
+}
+
+/// The expected pattern comes from the curried parameter after the preceding commas.
+fn clause_column(m: &Analyzed, fun: &Node, group: &Node, at: u32) -> (Vec<Type>, bool) {
+    let index = group
+        .child_tokens()
+        .filter(|t| t.kind == K::Comma && t.end <= at)
+        .count();
+    pattern(m, fun, index)
 }
 
 /// What the code around the word at the end of `path` expects of it.
@@ -394,7 +410,10 @@ fn around(m: &Analyzed, path: &[&Node], text: &str) -> (Vec<Type>, bool) {
             K::LetDecl if i >= 2 && last && child.kind == K::Block => {
                 return (body(m, path[i - 2], node, text), false);
             }
-            K::MatchArm if i >= 2 && first => return pattern(m, path[i - 2]),
+            K::TuplePat if i >= 3 && column_group(node) => {
+                return clause_column(m, path[i - 3], node, child.range().0);
+            }
+            K::MatchArm if i >= 2 && first => return pattern(m, path[i - 2], 0),
             _ => break,
         }
         i -= 1;
@@ -437,7 +456,8 @@ fn after(m: &Analyzed, path: &[&Node], before: u32, text: &str) -> (Vec<Type>, b
             }
         }
         K::LetDecl => (body(m, path[j - 1], node, text), false),
-        K::MatchArm => pattern(m, path[j - 1]),
+        K::MatchArm => pattern(m, path[j - 1], 0),
+        K::TuplePat if j >= 2 && column_group(node) => clause_column(m, path[j - 2], node, before),
         K::BinExpr if node.has_token(K::OrElse) => match orelse_expected(m, node) {
             Some(inner) => (vec![inner], false),
             None => around(m, &path[..=j], text),
@@ -463,6 +483,7 @@ fn calls<'m>(m: &'m Analyzed, path: &[&Node], text: &str) -> Calls<'m> {
         match node.kind {
             K::AppExpr if has_hole(node) => return Calls::Any,
             K::FunExpr
+            | K::ClauseFunExpr
             | K::TaskExpr
             | K::LazyExpr
             | K::ProvideExpr

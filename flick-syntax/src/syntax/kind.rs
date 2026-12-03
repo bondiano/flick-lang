@@ -352,6 +352,8 @@ syntax_kinds! {
         /// `...record` in a record literal.
         RecordSpread,
         FunExpr,
+        /// `fun | pattern, … -> body | …` with one or more match arms.
+        ClauseFunExpr,
         MatchExpr,
         MatchArm,
         Guard,

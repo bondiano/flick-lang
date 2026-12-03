@@ -1,0 +1,66 @@
+module App.Main exposing (main)
+
+zip_results : Result e a -> Result e b -> Result e (a, b)
+let zip_results = fun
+  | Err e, _ -> Err e
+  | _, Err e -> Err e
+  | Ok a, Ok b -> Ok (a, b)
+
+argument : String -> a ->{Host.Console} a
+let argument label value =
+  Platform.stdout_line label
+  value
+
+choose : Int -> Int ->{Host.Console} String
+let choose = fun
+  | x, y when x == y -> argument "equal body" "equal"
+  | _, _ -> argument "fallback body" "different"
+
+unary_pair : (Int, Int) -> Int
+let unary_pair = fun
+  | (x, y) -> x + y
+
+above : Result Int Int -> Int -> Int -> Int
+let above = fun
+  | Ok n | Err n, limit, _ when n > limit -> n
+  | _, _, fallback -> fallback
+
+sample : (Option Int -> Option Int) -> List (Option Int)
+let sample f = [f (Some 4), f None, f (Some 9)]
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let left : Result String Int = Err "left"
+  let right : Result String Int = Err "right"
+  let one : Result String Int = Ok 1
+  let two : Result String Int = Ok 2
+  Platform.stdout_line (show (zip_results one two))
+  Platform.stdout_line (show (zip_results left two))
+  Platform.stdout_line (show (zip_results one right))
+  let pending = zip_results (argument "first argument" left)
+  Platform.stdout_line "partially applied"
+  Platform.stdout_line (show (pending (argument "second argument" right)))
+  let compare = choose 3
+  Platform.stdout_line "before guards"
+  Platform.stdout_line (compare 4)
+  Platform.stdout_line (compare 3)
+  Platform.stdout_line (show (unary_pair (2, 5)))
+  let at_three = above (Err 4) 3
+  Platform.stdout_line (show (at_three 0, above (Ok 2) 3 8))
+  let offset = 1
+  let picked =
+    sample (fun
+      | Some n when n > offset -> Some (n + offset)
+      | _ -> None
+    )
+  Platform.stdout_line (show picked)
+  let explicit = fun item ->
+    match item with
+    | Some n when n > offset -> Some (n + offset)
+    | _ -> None
+  let section =
+    (match _ with
+    | Some n when n > offset -> Some (n + offset)
+    | _ -> None)
+  Platform.stdout_line (show (picked == sample explicit))
+  Platform.stdout_line (show (picked == sample section))
