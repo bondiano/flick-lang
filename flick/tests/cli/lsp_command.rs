@@ -13,6 +13,7 @@ mod isolation;
 mod logging;
 #[path = "lsp_editor/mod.rs"]
 mod lsp_editor;
+mod scopes;
 
 use std::fmt::Write as _;
 use std::fs;

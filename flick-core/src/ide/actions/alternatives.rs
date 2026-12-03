@@ -5,11 +5,12 @@
 
 use super::super::{Ide, tree};
 use super::{Action, edit};
+use crate::diagnostics::Edit;
 use crate::diagnostics::codes;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::section_holes;
+use crate::types::{section_arity, section_holes};
 
 impl Ide<'_> {
     /// `(_.price * 0.9)` as `(_1.price * 0.9)`: the same function, its one
@@ -150,6 +151,81 @@ impl Ide<'_> {
         })
     }
 
+    /// `let later = (_2 - _1)` with its two parameters swapped, `(_1 - _2)`,
+    /// and every call `later a b` as `later b a`: a change of signature a
+    /// user previews. Offered only when every use is a call with both
+    /// arguments, and a signature, if any, takes one type twice or has no
+    /// effect row to move.
+    pub(super) fn swap_parameters(&self, file: FileId, offset: u32) -> Option<Action> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let decl = *path.iter().rev().find(|n| n.kind == K::LetDecl)?;
+        let binder = (decl.nodes().find(|n| n.kind == K::VarPat))?
+            .child_tokens()
+            .find(|t| t.kind == K::Ident)?;
+        let mut value = decl.nodes().find(|n| n.kind == K::Block)?.nodes();
+        let (Some(section), None) = (value.next(), value.next()) else {
+            return None;
+        };
+        let holes = section_holes(section, text);
+        let numbered = (holes.iter()).all(|((s, e), _)| &text[*s as usize..*e as usize] != "_");
+        if section.kind != K::SectionExpr || !numbered || section_arity(&holes) != 2 {
+            return None;
+        }
+        let name = binder.text(text);
+        let mut edits: Vec<Edit> = (holes.iter())
+            .map(|&((s, e), index)| edit(file, s, e, if index == 1 { "_2" } else { "_1" }))
+            .collect();
+        // the signature's two parameter types, swapped when they differ
+        if let Some(signature) = signature_before(&m.tree, decl, name, text) {
+            let ty = signature.nodes().last()?;
+            let written = ty.text(text);
+            if written.contains("->{") {
+                return None;
+            }
+            let parts = arrows(&written);
+            if parts.len() < 3 {
+                return None;
+            }
+            if parts[0] != parts[1] {
+                let mut swapped = vec![parts[1].clone(), parts[0].clone()];
+                swapped.extend(parts[2..].iter().cloned());
+                let (s, e) = ty.range();
+                edits.push(edit(file, s, e, swapped.join(" -> ")));
+            }
+        }
+        let (symbol, _) = self.symbol_at(file, binder.start)?;
+        for (at_file, (start, end)) in self.references(&symbol) {
+            if (at_file, start) == (file, binder.start) {
+                continue;
+            }
+            let used = self.module(at_file)?;
+            let used_text = self.text(at_file);
+            let at = tree::path_to(&used.tree, start);
+            // the name a signature, an export or an import gives is no use
+            if (at.iter()).any(|n| matches!(n.kind, K::Signature | K::Exposing | K::ImportDecl)) {
+                continue;
+            }
+            let i = at.iter().rposition(|n| {
+                n.range() == (start, end) || n.range().0 == start && n.kind == K::NameExpr
+            })?;
+            let call = *at.get(i.checked_sub(1)?)?;
+            let parts: Vec<&Node> = call.nodes().collect();
+            if call.kind != K::AppExpr || parts.len() < 3 || parts[0].range().0 != start {
+                return None;
+            }
+            let (a, b) = (parts[1], parts[2]);
+            edits.push(edit(at_file, a.range().0, a.range().1, b.text(used_text)));
+            edits.push(edit(at_file, b.range().0, b.range().1, a.text(used_text)));
+        }
+        Some(Action {
+            title: format!("swap the parameters of `{name}` and its calls"),
+            kind: "refactor.rewrite.signature",
+            edits,
+        })
+    }
+
     /// A `_` no parentheses own (`FLICK-S018`), with the expression it
     /// stands in wrapped in parentheses: `_ + 1` becomes `(_ + 1)`, a
     /// function of the `_`.
@@ -191,6 +267,43 @@ impl Ide<'_> {
             edits: vec![edit(file, start, end, format!("({written})"))],
         })
     }
+}
+
+/// The signature of `name` right before `decl`, if it has one.
+fn signature_before<'t>(tree: &'t Node, decl: &Node, name: &str, text: &str) -> Option<&'t Node> {
+    let mut previous = None;
+    for n in tree.nodes() {
+        if n.range() == decl.range() {
+            break;
+        }
+        previous = Some(n);
+    }
+    previous.filter(|p| {
+        p.kind == K::Signature && super::super::tree::name_of(p, K::Ident, text) == Some(name)
+    })
+}
+
+/// The parts of an arrow type `A -> B -> C` written at its top level.
+fn arrows(written: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0_i32, 0);
+    let bytes = written.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'-' if depth == 0 && bytes.get(i + 1) == Some(&b'>') => {
+                parts.push(written[start..i].trim().to_owned());
+                start = i + 2;
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(written[start..].trim().to_owned());
+    parts
 }
 
 /// Whether `node` reads a placeholder or a `_` of the section around it.

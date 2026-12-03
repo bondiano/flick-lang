@@ -55,9 +55,11 @@ impl Ide<'_> {
         out.extend(self.to_accessor(file, start));
         out.extend(self.to_function(file, start));
         out.extend(self.expand_section(file, start));
+        out.extend(self.expand_nested(file, start));
         out.extend(self.number_placeholder(file, start));
         out.extend(self.to_composition(file, start));
         out.extend(self.reverse_composition(file, start));
+        out.extend(self.swap_parameters(file, start));
         out.extend(self.wrap_hole(file, start));
         out.extend(self.bind_capture(file, start, end));
         out.extend(self.expand_optional_path(file, start));

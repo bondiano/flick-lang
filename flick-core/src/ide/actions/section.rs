@@ -4,7 +4,7 @@
 //! types and lowers each as exactly that function, so the rewrite keeps the
 //! program's meaning; it lengthens the code, so it is never applied unasked.
 
-use super::super::sections::explicit;
+use super::super::sections::{explicit, inner_owners, nested_function};
 use super::super::{Ide, tree};
 use super::{Action, edit};
 use crate::source::FileId;
@@ -43,6 +43,34 @@ impl Ide<'_> {
             title: format!("write `{}` as a function", node.text(text)),
             kind: "refactor.rewrite",
             edits: vec![edit(file, start, end, &replacement)],
+        })
+    }
+
+    /// The innermost section around `offset` and the sections inside it,
+    /// each written as its `fun`: `(_1 + List.length (List.map (_ * 2) xs))`
+    /// becomes `fun a -> a + List.length (List.map (fun x -> x * 2) xs)`.
+    pub(super) fn expand_nested(&self, file: FileId, offset: u32) -> Option<Action> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let section = *path.iter().rev().find(|n| n.kind == K::SectionExpr)?;
+        let mut inner = Vec::new();
+        inner_owners(section, &mut inner);
+        if inner.is_empty() {
+            return None;
+        }
+        let mut taken: Vec<String> = (self.complete_names(file, offset, None).into_iter())
+            .map(|c| c.label)
+            .collect();
+        let function = nested_function(section, text, &mut taken)?;
+        let (start, end) = section.range();
+        Some(Action {
+            title: format!(
+                "write `{}` and the sections in it as functions",
+                section.text(text)
+            ),
+            kind: "refactor.rewrite",
+            edits: vec![edit(file, start, end, format!("({function})"))],
         })
     }
 }

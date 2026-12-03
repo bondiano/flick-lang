@@ -161,3 +161,30 @@ fn a_numbered_section_passed_on_gets_its_type_and_its_operator_a_token() {
             .contains(&(slash, slash + 1, operator))
     );
 }
+
+#[test]
+fn a_hover_names_the_instance_and_why_a_fun_stays_long() {
+    let text = "module App.Main exposing (..)
+
+type Color = Red | Green
+  deriving Eq
+
+same : List Color -> List Bool
+let same xs = List.map (== Red) xs
+
+pairs : List (Int, Int) -> List Int
+let pairs ps = List.map (fun (a, b) -> a - b) ps
+";
+    let f = fixture_of(&[("src/App/Main.fl", text)]);
+    let file = f.file("App.Main");
+    let ide = f.ide();
+    let op = f.at("App.Main", "== Red", 0);
+    let (markdown, _) = ide.hover(file, op).expect("a hover");
+    assert!(
+        markdown.contains("uses the instance `Eq Color`"),
+        "{markdown}"
+    );
+    let fun = f.at("App.Main", "fun (a, b)", 0);
+    let (markdown, _) = ide.hover(file, fun).expect("a hover");
+    assert!(markdown.contains("a parameter is a pattern"), "{markdown}");
+}

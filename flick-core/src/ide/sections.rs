@@ -13,6 +13,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{Ref, app_hole, section_arity, section_holes};
+use flick_ir::Dict;
 
 /// A placeholder or hole and its owner.
 pub(super) struct Owned<'t> {
@@ -102,9 +103,10 @@ impl Ide<'_> {
         };
         Some((
             format!(
-                "```flick\n{written} : {}\n```\n\n{of} of\n\n```flick\n{section}{whole}\n// fun {} -> {body}\n```{captured}",
+                "```flick\n{written} : {}\n```\n\n{of} of\n\n```flick\n{section}{whole}\n// fun {} -> {body}\n```{captured}{}",
                 m.typing.shown(at, ty),
                 params.join(" "),
+                instances(owned.owner.range(), &m.typing.dicts),
             ),
             range,
         ))
@@ -143,9 +145,10 @@ impl Ide<'_> {
         };
         Some((
             format!(
-                "```flick\n{}{whole}\n// fun {} -> {body}\n```\n\n{note}",
+                "```flick\n{}{whole}\n// fun {} -> {body}\n```\n\n{note}{}",
                 section.text(text),
-                params.join(" ")
+                params.join(" "),
+                instances(section.range(), &m.typing.dicts)
             ),
             (op.start, op.end),
         ))
@@ -184,6 +187,100 @@ impl Ide<'_> {
             (token.start, token.end),
         ))
     }
+}
+
+/// The instances the uses inside `range` select, as a hover line.
+fn instances(range: (u32, u32), dicts: &HashMap<(u32, u32), Vec<Dict>>) -> String {
+    let mut names: Vec<&str> = (dicts.iter())
+        .filter(|&(&(s, e), _)| range.0 <= s && e <= range.1)
+        .flat_map(|(_, ds)| ds)
+        .filter_map(|d| match d {
+            Dict::Instance { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nuses the instance {}",
+            names
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+impl Ide<'_> {
+    /// Why `fun`, the function whose keyword `offset` is on, keeps its long
+    /// form though `FLICK-T097` asks for shorter ones: a reason the lint
+    /// checks, or `None` when it reports the function or has no such reason.
+    pub(super) fn refusal_note(&self, file: FileId, offset: u32) -> Option<String> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let fun = *path.last().filter(|n| n.kind == K::FunExpr)?;
+        let keyword = fun.child_tokens().find(|t| t.kind == K::FunKw)?;
+        if !(keyword.start <= offset && offset <= keyword.end) {
+            return None;
+        }
+        let (start, end) = fun.range();
+        let reported = (self.analysis.diagnostics.iter()).any(|d| {
+            d.code == codes::T097
+                && d.span
+                    .is_some_and(|s| s.file == file && s.start <= start && end <= s.end)
+        });
+        if reported {
+            return None;
+        }
+        let written = fun.text(text);
+        let params: Vec<&Node> = fun.nodes().filter(|n| n.kind != K::Block).collect();
+        let body = fun.nodes().find(|n| n.kind == K::Block)?;
+        let names: Vec<String> = (params.iter())
+            .filter(|p| p.kind == K::VarPat)
+            .filter_map(|p| {
+                p.child_tokens()
+                    .find(|t| t.kind == K::Ident)
+                    .map(|t| t.text(text).to_owned())
+            })
+            .collect();
+        let reason = if written.contains("//") || written.contains("/*") {
+            "a comment inside would be lost"
+        } else if params.iter().any(|p| p.kind != K::VarPat) {
+            "a parameter is a pattern, which no placeholder takes apart"
+        } else if names.iter().any(|n| !mentions(body, n, text)) {
+            "a parameter it does not read has no placeholder"
+        } else if names.iter().any(|n| inside_owner(body, n, text, false)) {
+            "a parameter is read inside another function or barrier, where a placeholder would belong to that one"
+        } else {
+            return None;
+        };
+        Some(format!("\n\nIt keeps this form: {reason}."))
+    }
+}
+
+/// Whether `node` reads the name `name`.
+fn mentions(node: &Node, name: &str, text: &str) -> bool {
+    node.kind == K::NameExpr && node.text(text) == name
+        || node.nodes().any(|n| mentions(n, name, text))
+}
+
+/// Whether `node` reads `name` inside a function, section or barrier of its
+/// own, `owned` when an enclosing one was crossed.
+fn inside_owner(node: &Node, name: &str, text: &str, owned: bool) -> bool {
+    if node.kind == K::NameExpr && node.text(text) == name {
+        return owned;
+    }
+    let crosses = matches!(
+        node.kind,
+        K::FunExpr | K::SectionExpr | K::OperatorSection | K::LazyExpr | K::TaskExpr
+    );
+    node.nodes()
+        .any(|n| inside_owner(n, name, text, owned || crosses))
 }
 
 /// The names `section` reads from around it: locals it does not bind.
@@ -267,6 +364,60 @@ pub(super) fn explicit(node: &Node, text: &str, taken: &[String]) -> Option<(Vec
             Some((names, body))
         }
     }
+}
+
+/// The owners of holes directly inside `node`: sections, operator sections
+/// and applications with a hole, not those inside them.
+pub(super) fn inner_owners<'n>(node: &'n Node, out: &mut Vec<&'n Node>) {
+    for child in node.nodes() {
+        if matches!(child.kind, K::SectionExpr | K::OperatorSection) || app_hole(child).is_some() {
+            out.push(child);
+        } else {
+            inner_owners(child, out);
+        }
+    }
+}
+
+/// The section `node` written as its `fun`, `fun a b -> …`, with each
+/// section inside it written as its own: parameter names neither `taken`
+/// nor an outer function's.
+pub(super) fn nested_function(node: &Node, text: &str, taken: &mut Vec<String>) -> Option<String> {
+    let (params, flat) = explicit(node, text, taken)?;
+    if node.kind != K::SectionExpr {
+        return Some(format!("fun {} -> {flat}", params.join(" ")));
+    }
+    taken.extend(params.iter().cloned());
+    let start = node.range().0;
+    let mut edits: Vec<((u32, u32), String)> = (section_holes(node, text).into_iter())
+        .filter_map(|(range, index)| Some((range, params.get(index as usize - 1)?.clone())))
+        .collect();
+    let mut inner = Vec::new();
+    inner_owners(node, &mut inner);
+    for owner in inner {
+        let written = nested_function(owner, text, taken)?;
+        // a section keeps its parentheses; an application gets some unless
+        // it has them
+        let (from, to) = owner.range();
+        let grouped = owner.kind == K::AppExpr
+            && text[..from as usize].ends_with('(')
+            && text[to as usize..].starts_with(')');
+        let with = if grouped {
+            written
+        } else {
+            format!("({written})")
+        };
+        edits.push((owner.range(), with));
+    }
+    edits.sort_by_key(|&(range, _)| Reverse(range));
+    let mut body = node.text(text);
+    for ((from, to), with) in edits {
+        body.replace_range((from - start) as usize..(to - start) as usize, &with);
+    }
+    if !node.has_token(K::Comma) {
+        let inner = body.strip_prefix('(').and_then(|b| b.strip_suffix(')'));
+        body = inner.unwrap_or(&body).trim().to_owned();
+    }
+    Some(format!("fun {} -> {body}", params.join(" ")))
 }
 
 /// `count` parameter names `taken` does not hold: `x` for one, else `a`,
