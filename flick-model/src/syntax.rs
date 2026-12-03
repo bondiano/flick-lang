@@ -7,6 +7,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use flick_core::numeric::{Arith, Num};
+use flick_ir::StorageFieldMode;
 
 use crate::handler::{Cont, Handler, OpClass, Signal};
 use crate::native::Native;
@@ -102,9 +103,21 @@ pub enum Prim {
     Atom,
 }
 
+/// Saturated internal operations on a private record cell. A missing owner
+/// selects confined storage, whose operations require an ordinary runtime stage.
+#[derive(Clone, Debug)]
+pub enum Storage {
+    Block(Name),
+    Parameter(Name),
+    Alloc(Option<Name>, Rc<[(Name, StorageFieldMode)]>),
+    Load(Option<Name>, Name),
+    Store(Option<Name>, Name),
+}
+
 /// `c`: a constant of Γ₀ (§1.5).
 #[derive(Clone, Debug)]
 pub enum Const {
+    Storage(Storage),
     RefMake,
     RefGet,
     RefSet,
@@ -181,6 +194,8 @@ impl RegionOp {
 impl Const {
     pub fn arity(&self) -> usize {
         match self {
+            Const::Storage(Storage::Store(..)) => 2,
+            Const::Storage(_) => 1,
             Const::RefMake
             | Const::RefGet
             | Const::Raise

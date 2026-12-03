@@ -320,6 +320,7 @@ impl Checker<'_> {
             fields.push(field);
             t = (*r).clone();
         }
+        let t = self.retain_storage(t, &fields);
         if !self.hidden(&t, &mut Vec::new()) {
             return Ok(t);
         }
