@@ -1,0 +1,154 @@
+module Example exposing (..)
+
+import Backend.Bindings exposing (..)
+import Bytes
+
+capability : Capability
+let capability = {
+  name = "flick.check-target"
+  version = "0.1.0"
+}
+
+range : String -> String -> VersionRange
+let range start end_ = {
+  minimum = start
+  maximum_exclusive = end_
+}
+
+@export "describe"
+describe : Unit -> Descriptor
+let describe () = {
+  identity = {
+    id = "test/flick-echo"
+    version = "0.1.0"
+  }
+  backend_api = range "0.1.0" "0.2.0"
+  ir = range "0.20.0" "0.21.0"
+  language = range "0.2.0" "0.3.0"
+  runtime_abis = [
+    {
+      name = "flickrt"
+      versions = range "0.2.0" "0.3.0"
+    },
+    {
+      name = "flick.kernel"
+      versions = range "0.1.0" "0.2.0"
+    },
+  ]
+  environments = [
+    {
+      backend = "flick-echo"
+      platform = "archive"
+    },
+  ]
+  tags = ["flick-echo"]
+  axes = []
+  profiles = [ProfileDebug, ProfileRelease]
+  modes = [ModeWholeProgram]
+  capabilities = [capability]
+  options = []
+  launch_runtimes = []
+  host_tools = []
+  projections = []
+  stages_by_class_option = None
+  foreign_extension = None
+  foreign_suffixes = []
+  handled_services = []
+  foreign_adapters = []
+  type_form_attributes = []
+  value_abi = None
+}
+
+@export "check-target"
+check_target : BuildRequest -> Result (List Diagnostic) TargetSupport
+let check_target request =
+  if request.target.environment.platform == "archive" then
+    Ok { capabilities = [capability] }
+  else
+    Err [
+      {
+        code = "P012"
+        severity = SeverityError
+        message = "expected archive"
+        span = None
+        notes = []
+      },
+    ]
+
+@export "generate"
+generate : BuildRequest -> Result (List Diagnostic) BuildResult
+let generate request =
+  Ok {
+    artifacts = [
+      {
+        id = "program"
+        path = "program.cbor"
+        kind_ = ArtifactKindObject
+        bytes = request.program
+      },
+    ]
+    steps = []
+    runtime_dependencies = []
+    launches = []
+    diagnostics = []
+  }
+
+@export "package-files"
+package_files : Unit -> List String
+let package_files () = []
+
+@export "packages"
+packages : List ProjectFile -> List CommandDependency -> List OptionValue -> Packages
+let packages _ _ _ = {
+  name = None
+  version = None
+  declared = []
+  sources = []
+  runtime = []
+  inputs = []
+  diagnostics = []
+  needs = []
+}
+
+@export "flick:command/command@0.1.0#describe"
+command_describe : Unit -> List CommandDescriptor
+let command_describe _ = []
+
+@export "flick:command/command@0.1.0#run"
+command_run : CommandInvocation -> Result (List CommandDiagnostic) CommandPlan
+let command_run _ = Err []
+
+@export "flick:command/command@0.1.0#resume"
+command_resume :
+  Bytes.Bytes ->
+  List CommandFile ->
+  List CommandAnswer ->
+  Result (List CommandDiagnostic) CommandPlan
+let command_resume _ _ _ = Err []
+
+@export "flick:command/command@0.1.0#open"
+command_open : CommandInvocation -> Result (List CommandDiagnostic) CommandOpened
+let command_open _ = Err []
+
+@export "flick:command/command@0.1.0#handle"
+command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer -> Result String CommandHandled
+let command_handle _ _ _ = Err "no session"
+
+@export "flick:command/command@0.1.0#close"
+command_close : Bytes.Bytes -> CommandPlan
+let command_close _ = {
+  files = []
+  steps = []
+  diagnostics = []
+  stdout = Bytes.empty
+  resume = None
+  needs = []
+}
+
+@export "flick:command/command@0.1.0#templates"
+command_templates : Unit -> List CommandTemplateDescriptor
+let command_templates _ = []
+
+@export "flick:command/command@0.1.0#scaffold"
+command_scaffold : CommandTemplateRequest -> Result (List CommandDiagnostic) CommandPlan
+let command_scaffold _ = Err []

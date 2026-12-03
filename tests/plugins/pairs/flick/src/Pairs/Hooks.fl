@@ -1,0 +1,98 @@
+module Pairs.Hooks exposing (
+  emit,
+  load,
+  derive,
+  check,
+  check_calls,
+  collect,
+  publish,
+  expand,
+  command_describe,
+  command_run,
+  command_resume,
+  command_templates,
+  command_scaffold,
+  transform,
+)
+
+import Plugin.Bindings as B
+import Pairs.Loader as Loader
+import Pairs.Expand as Expand
+import Pairs.Diagnostics as Diagnostics
+import Bytes
+import Pairs.Path as Path
+import Pairs.Ir as Ir
+import Pairs.Commands as Commands
+import Pairs.State as State
+import Pairs.Derive as Derive
+
+/// Advance the first source-map mappings line to match the inserted JS comment.
+shift_map : String -> String
+let shift_map source =
+  let prefix = "\"mappings\":\""
+  match String.index_of prefix source with
+  | None -> source
+  | Some at ->
+    let after = at + String.length prefix
+    String.slice 0 after source ++ ";" ++ String.slice after (String.length source) source
+
+rewrite_artifact : B.Artifact -> B.Artifact
+let rewrite_artifact artifact =
+  let contents =
+    match Path.extension artifact.path with
+    | Some "js" -> "// pairs\n" ++ artifact.contents
+    | Some "map" -> shift_map artifact.contents
+    | _ -> artifact.contents
+  { path = artifact.path; contents = contents }
+
+emit : List B.Artifact -> Result (List B.Diagnostic) (List B.Artifact)
+let emit artifacts = Ok (List.map rewrite_artifact artifacts)
+
+load : String -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena
+let load path raw = Loader.load path raw
+
+derive :
+  B.DeriveTarget ->
+  String ->
+  Option B.Block ->
+  List B.DeriveTarget ->
+  Bytes.Bytes ->
+  Result (List B.Diagnostic) B.Arena
+let derive target cls arg types state = Derive.derive target cls arg types state
+
+check : B.Block -> Bytes.Bytes -> List B.Fact -> List B.Diagnostic
+let check block state facts = Diagnostics.check block state facts
+
+check_calls : List B.CallSite -> Bytes.Bytes -> List B.Diagnostic
+let check_calls calls state = Diagnostics.check_calls calls state
+
+collect : List B.Block ->{B.ReadFile} Bytes.Bytes
+let collect blocks = State.collect blocks
+
+publish : Bytes.Bytes -> List B.Published
+let publish state = State.publish state
+
+expand : B.Block -> Bytes.Bytes ->{B.ReadFile, B.Env, B.Fetch} Result (List B.Diagnostic) B.Arena
+let expand block state = Expand.expand block state
+
+command_describe : Unit -> List B.CommandDescriptor
+let command_describe arg0 = Commands.describe arg0
+
+command_run : B.CommandInvocation -> Result (List B.CommandDiagnostic) B.CommandPlan
+let command_run arg0 = Commands.run arg0
+
+command_resume :
+  Bytes.Bytes ->
+  List B.CommandFile ->
+  List B.CommandAnswer ->
+  Result (List B.CommandDiagnostic) B.CommandPlan
+let command_resume arg0 arg1 arg2 = Commands.resume arg0 arg1 arg2
+
+command_templates : Unit -> List B.CommandTemplateDescriptor
+let command_templates arg0 = Commands.templates arg0
+
+command_scaffold : B.CommandTemplateRequest -> Result (List B.CommandDiagnostic) B.CommandPlan
+let command_scaffold arg0 = Commands.scaffold arg0
+
+transform : Bytes.Bytes -> Result (List B.Diagnostic) Bytes.Bytes
+let transform program = Ir.transform program

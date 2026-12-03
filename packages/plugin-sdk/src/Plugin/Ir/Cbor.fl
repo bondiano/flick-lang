@@ -1,0 +1,155 @@
+/// Definite-length CBOR used by the compiler's versioned IR codec.
+/// Node IDs are byte offsets in the original snapshot. Scalar payloads stay
+/// in that snapshot, including floats, byte strings and 64-bit integers.
+module Plugin.Ir.Cbor exposing (..)
+
+import Bytes
+import Int
+
+type alias Node = {
+  start : Int
+  payload : Int
+  end_ : Int
+  major : Int
+  count : Int
+}
+
+type alias Head = { payload : Int; count : Int; major : Int }
+
+byte : Bytes.Bytes -> Int -> Int
+let byte bytes i = Option.with_default (-1) (Bytes.get i bytes)
+
+/// Lengths and indices must fit the nonnegative wasm32/Flick Int range.
+unsigned : Bytes.Bytes -> Int -> Int -> Int
+let unsigned bytes first width =
+  step : Int -> Int -> Int
+  let rec step at acc =
+    if at == first + width then
+      acc
+    else
+      let v = byte bytes at
+      if v < 0 || acc > (2147483647 - v) / 256 then -1 else step (at + 1) (acc * 256 + v)
+  step first 0
+
+header : Bytes.Bytes -> Int -> Option Head
+let header bytes at =
+  let tag = byte bytes at
+  let major = tag / 32
+  let info = Int.bit_and tag 31
+  let width = if info < 24 then 0 else if info <= 27 then Int.shift_left 1 (info - 24) else -1
+  if tag < 0 || width < 0 || at >= Bytes.length bytes - width then
+    None
+  else
+    let size =
+      if info < 24 then
+        info
+      else if major <= 1 || major >= 6 then
+        0
+      else
+        unsigned bytes (at + 1) width
+    if size < 0 then None else Some { major = major; payload = at + 1 + width; count = size }
+
+/// Skip a subtree iteratively. The depth of nested IR expressions does not
+/// consume the guest call stack.
+skip : Bytes.Bytes -> Int -> Int -> Int
+let rec skip bytes at pending =
+  if pending == 0 then
+    at
+  else
+    match header bytes at with
+    | None -> -1
+    | Some h ->
+      let n = h.count
+      let children =
+        if h.major == 4 then n else if h.major == 5 then n * 2 else if h.major == 6 then 1 else 0
+      let width = if h.major == 2 || h.major == 3 then n else 0
+      let left = Bytes.length bytes - h.payload
+      if width > left || children < 0 || children > left || pending - 1 > left - children then
+        -1
+      else
+        skip bytes (h.payload + width) (pending - 1 + children)
+
+node : Bytes.Bytes -> Int -> Option Node
+let node bytes at =
+  match header bytes at with
+  | None -> None
+  | Some h ->
+    let last = skip bytes at 1
+    if last < 0 then
+      None
+    else
+      Some { start = at; end_ = last; payload = h.payload; major = h.major; count = h.count }
+
+text : Bytes.Bytes -> Node -> Option String
+let text bytes n =
+  if n.major != 3 then None else Option.bind Bytes.decode_utf8 (Bytes.slice n.payload n.end_ bytes)
+
+integer : Bytes.Bytes -> Node -> Option Int
+let integer bytes n =
+  if n.major != 0 then
+    None
+  else
+    let info = Int.bit_and (byte bytes n.start) 31
+    let value = if info < 24 then info else unsigned bytes (n.start + 1) (n.payload - n.start - 1)
+    if value < 0 then None else Some value
+
+fold : (a -> Node -> a) -> a -> Bytes.Bytes -> Node -> a
+let fold f init bytes container =
+  step : Int -> a -> a
+  let rec step at acc =
+    if at >= container.end_ then
+      acc
+    else
+      match node bytes at with
+      | None -> acc
+      | Some child -> step child.end_ (f acc child)
+  if container.major == 4 || container.major == 5 || container.major == 6 then
+    step container.payload init
+  else
+    init
+
+field : String -> Bytes.Bytes -> Node -> Option Node
+let field label bytes object =
+  step : Int -> Option Node
+  let rec step at =
+    if at >= object.end_ then
+      None
+    else
+      match node bytes at with
+      | None -> None
+      | Some key ->
+        match node bytes key.end_ with
+        | None -> None
+        | Some value -> if text bytes key == Some label then Some value else step value.end_
+  if object.major == 5 then step object.payload else None
+
+at : Int -> Bytes.Bytes -> Node -> Option Node
+let at index bytes array =
+  if array.major != 4 || index < 0 || index >= array.count then
+    None
+  else
+    node bytes (skip bytes array.payload index)
+
+raw : Bytes.Bytes -> Node -> List Int
+let raw bytes n =
+  Option.with_default [] (Option.map Bytes.to_list (Bytes.slice n.start n.end_ bytes))
+
+prefix : Int -> Int -> List Int
+let prefix major n =
+  let tag = major * 32
+  if n < 24 then
+    [tag + n]
+  else if n < 256 then
+    [tag + 24, n]
+  else if n < 65536 then
+    [tag + 25, n / 256, n % 256]
+  else
+    [tag + 26, n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256]
+
+string : String -> List Int
+let string s =
+  let bs = Bytes.encode_utf8 s
+  prefix 3 (Bytes.length bs) ++ Bytes.to_list bs
+
+tagged : String -> List Int -> List Int
+let tagged key payload = [161] ++ string key ++ payload

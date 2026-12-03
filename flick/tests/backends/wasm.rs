@@ -1,0 +1,237 @@
+use wasmtime::component::{Component, Linker};
+use wasmtime::{Engine, Store};
+
+use super::common::{flick_in, project};
+
+#[test]
+fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
+    let root = project(
+        "wasm_component_export",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nwit = \"counter.wit\"\n",
+            ),
+            (
+                "counter.wit",
+                "package example:counter; world counter { export increment: func(value: s32) -> s32; }",
+            ),
+            (
+                "src/Counter.fl",
+                "module Counter exposing (increment)\n\n@export \"increment\"\nincrement : Int -> Int\nlet increment value = value + 1\n",
+            ),
+        ],
+    );
+    let check = flick_in(&root, &["check", "--offline"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let build = flick_in(&root, &["build", "--offline"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let engine = Engine::default();
+    let component = Component::from_file(&engine, root.join("dist/component.wasm"))
+        .expect("the selected backend emitted a component");
+    let mut store = Store::new(&engine, ());
+    let instance = Linker::new(&engine)
+        .instantiate(&mut store, &component)
+        .expect("instantiate the standalone counter");
+    let increment = instance
+        .get_typed_func::<(i32,), (i32,)>(&mut store, "increment")
+        .expect("the component exports the declared WIT type");
+    for (input, expected) in [(0, 1), (-15, -14), (i32::MAX, i32::MIN)] {
+        assert_eq!(
+            increment.call(&mut store, (input,)).expect("call"),
+            (expected,)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the Rust peer built by just backend-fixtures"]
+fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
+    use std::path::Path;
+    use wasmtime::{StoreLimits, StoreLimitsBuilder};
+
+    let root = project(
+        "wasm_component_peer",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nwit = \"peer.wit\"\nworld = \"flick-client\"\n",
+            ),
+            (
+                "peer.wit",
+                include_str!("../../../tests/backends/wasm-peer/wit/peer.wit"),
+            ),
+            (
+                "src/Client.fl",
+                include_str!("../../../tests/backends/wasm-peer/client.fl"),
+            ),
+        ],
+    );
+    let build = flick_in(&root, &["--offline", "build"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let engine = Engine::default();
+    let peer = Component::from_file(
+        &engine,
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/wasm32-wasip2/release/examples/peer.wasm"),
+    )
+    .expect("compiled Rust peer");
+    let mut store = Store::new(
+        &engine,
+        StoreLimitsBuilder::new().memory_size(4 << 20).build(),
+    );
+    store.limiter(|limits| limits);
+    let mut linker = Linker::<StoreLimits>::new(&engine);
+    linker
+        .define_unknown_imports_as_traps(&peer)
+        .expect("unused Rust runtime imports");
+    let rust = linker
+        .instantiate(&mut store, &peer)
+        .expect("instantiate Rust peer");
+    let namespace = rust
+        .get_export_index(&mut store, None, "fixture:peer/text@1.0.0")
+        .expect("Rust interface");
+    let tag = rust
+        .get_export_index(&mut store, Some(&namespace), "tag")
+        .expect("Rust tag");
+    let tag = rust
+        .get_typed_func::<(String,), (String,)>(&mut store, tag)
+        .expect("Rust string signature");
+    let mut linker = Linker::new(&engine);
+    linker
+        .instance("fixture:peer/text@1.0.0")
+        .expect("WIT import")
+        .func_wrap("tag", move |context, args: (String,)| {
+            tag.call(context, args)
+        })
+        .expect("route to Rust component");
+    let component =
+        Component::from_file(&engine, root.join("dist/component.wasm")).expect("Flick component");
+    let guest = linker
+        .instantiate(&mut store, &component)
+        .expect("instantiate Flick guest");
+    let call = guest
+        .get_typed_func::<(String,), (String,)>(&mut store, "call-peer")
+        .expect("import through guest");
+    for (input, expected) in [
+        ("", "Rust[0]!"),
+        ("a😀b", "Rust[6]a😀b!"),
+        ("\u{feff}\0", "Rust[4]\u{feff}\0!"),
+    ] {
+        assert_eq!(
+            call.call(&mut store, (input.to_owned(),))
+                .expect("both guest boundaries")
+                .0,
+            expected
+        );
+    }
+    type Nested = Result<Vec<String>, Option<String>>;
+    let mirror = guest
+        .get_typed_func::<(Nested,), (Nested,)>(&mut store, "mirror")
+        .expect("nested result");
+    for expected in [
+        Ok(vec![]),
+        Err(None),
+        Ok(vec![String::new(), "λ".into()]),
+        Err(Some(String::new())),
+    ] {
+        assert_eq!(
+            mirror
+                .call(&mut store, (expected.clone(),))
+                .expect("nested value")
+                .0,
+            expected
+        );
+    }
+    let text = "λ🍐".repeat(8192);
+    for expected in [Ok(vec![text.clone()]), Err(Some(text))]
+        .into_iter()
+        .cycle()
+        .take(128)
+    {
+        assert_eq!(
+            mirror
+                .call(&mut store, (expected.clone(),))
+                .expect("post-return reclaims success and error storage")
+                .0,
+            expected
+        );
+    }
+}
+
+#[test]
+fn the_host_uses_describe_check_target_and_generate_of_a_flick_backend() {
+    use flick_ir::{ItemKind, Program};
+    use std::fs;
+
+    let author = project(
+        "wasm_backend_author",
+        &[
+            (
+                "flick.toml",
+                include_str!("../../../tests/backends/flick/flick.toml"),
+            ),
+            (
+                "src/Example.fl",
+                include_str!("../../../tests/backends/flick/src/Example.fl"),
+            ),
+            (
+                "src/Backend/Bindings.fl",
+                include_str!("../../../tests/backends/flick/src/Backend/Bindings.fl"),
+            ),
+        ],
+    );
+    let result = flick_in(&author, &["--offline", "build"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bytes = fs::read(author.join("dist/component.wasm")).expect("Flick-authored backend");
+    let digest = flick_backend::sha256(&bytes);
+    let config = format!(
+        "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"flick-echo/archive\"\n[build.backend]\nid = \"test/flick-echo\"\nversion = \"0.1.0\"\ncomponent = \"backend.wasm\"\nsha256 = \"{digest}\"\n"
+    );
+    let consumer = project(
+        "wasm_backend_consumer",
+        &[
+            ("flick.toml", &config),
+            (
+                "src/Envelope.fl",
+                "module Envelope exposing (answer)\n\nanswer : Int\nlet answer = 42\n",
+            ),
+        ],
+    );
+    fs::write(consumer.join("backend.wasm"), bytes).expect("install pinned fixture");
+    for verb in ["check", "build"] {
+        let out = flick_in(&consumer, &["--offline", verb]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let generated = fs::read(consumer.join("dist/program.cbor")).expect("guest-generated artifact");
+    let ir = Program::from_cbor(&generated).expect("original request IR returned intact");
+    assert!(
+        ir.modules
+            .iter()
+            .find(|module| module.name == "Envelope")
+            .expect("input module")
+            .items
+            .iter()
+            .any(|item| matches!(&item.kind,ItemKind::Value{name,..} if name=="answer"))
+    );
+}

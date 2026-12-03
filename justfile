@@ -371,7 +371,10 @@ wasm-plugin-tests: wasm-backend-tests
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
-    cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
+    cargo build -p flick --profile e2e --features wasm-plugins
+    FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
+    {{flick}} --offline --project tests/plugins/pairs/flick build
+    FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
     FLICK_BIN="$PWD/target/e2e/flick" node examples/typed-dsl/check.mjs
 
 # Build the compiler and VM wasm32 modules the playground and web REPL load,

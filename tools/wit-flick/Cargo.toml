@@ -1,0 +1,18 @@
+[package]
+name = "flick-wit"
+description = "Generate Flick component bindings from a resolved WIT world"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wit-component = "=0.262.0"
+anyhow = "1"
+flick-syntax = { path = "../../flick-syntax" }
+wit-parser = { version = "=0.262.0", default-features = false, features = ["std"] }

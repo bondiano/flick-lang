@@ -145,6 +145,54 @@ fn pack_tarball_installs_via_flick_add_url_and_dependent_builds() {
 /// Plugin component declared in `[package] plugin` is included in the Flick
 /// source tarball and installs cleanly through `flick add --url --sha256`.
 #[test]
+fn pack_carries_the_source_guest_and_its_vendored_sdk() {
+    let lib = project(
+        "pack-source-guest",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[package]\nname = \"guest\"\nversion = \"1.0.0\"\nplugin = \"guest.wasm\"\nplugin-source = \"author\"\n[project]\nkind = \"lib\"\n",
+            ),
+            (
+                "src/Guest.fl",
+                "module Guest exposing (answer)\n\nanswer : Int\nlet answer = 42\n",
+            ),
+            (
+                "author/flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nhelpers = { path = \"../helpers\" }\n",
+            ),
+            (
+                "author/src/GuestHooks.fl",
+                "module GuestHooks exposing (..)\n",
+            ),
+            ("author/.flick/cache/previous", "scratch"),
+            ("author/dist/previous.wasm", "scratch"),
+            (
+                "helpers/flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n",
+            ),
+            ("helpers/src/Helpers.fl", "module Helpers exposing (..)\n"),
+        ],
+    );
+    let store = lib.join("store");
+    let packed = run_store(&lib, &store, &["pack", "--out-dir", "artifacts"]);
+    assert!(packed.status.success(), "{packed:?}");
+    let entries = tar_entries(&lib.join("artifacts/guest-1.0.0.tgz"));
+    for file in [
+        "author/flick.toml",
+        "author/src/GuestHooks.fl",
+        "helpers/flick.toml",
+        "helpers/src/Helpers.fl",
+    ] {
+        assert!(entries.contains(&format!("package/{file}")), "{entries:?}");
+    }
+    assert!(
+        !entries.iter().any(|e| e.contains("previous")),
+        "{entries:?}"
+    );
+}
+
+#[test]
 fn pack_includes_declared_plugin_component_in_source_tarball() {
     let store = project("pack_plugin_store", &[]);
     let lib = project(

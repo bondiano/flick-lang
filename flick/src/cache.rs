@@ -13,7 +13,7 @@ use flick_core::iface::IFACE_VERSION;
 use flick_core::plugin::reach::{SNAPSHOTS, hash};
 use flick_core::project::cache::{self, Key, Manifest};
 use flick_core::project::lock::{LOCK_FILE, Lock};
-use flick_core::project::{self, Project, config};
+use flick_core::project::{self, Project, config, store};
 use flick_core::source::{FileId, SourceMap};
 
 use crate::artifact::{self, Artifact};
@@ -261,6 +261,15 @@ fn input_files_for(
     }
     let lock = project::normalize(&project.root.join(LOCK_FILE));
     let raw_lock = files.contains(&lock);
+    if let Some(storage) = store::store_dir()
+        && let Ok(pins) = crate::fetch::lock_of(&project.root)
+    {
+        files.extend(
+            pins.plugins
+                .iter()
+                .filter_map(|pin| store::plugin_component(&storage, &pin.checksum)),
+        );
+    }
     files.push(lock);
     files.sort();
     files.dedup();

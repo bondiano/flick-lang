@@ -1,0 +1,36 @@
+[package]
+name = "flick-backend-wasm"
+description = "The Flick WebAssembly component and core-module emitter"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[package.metadata.flick]
+backend-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
+ir = { minimum = "0.20.0", maximum-exclusive = "0.21.0" }
+
+[features]
+guest = []
+
+[dependencies]
+flick-wit = { path = "../../tools/wit-flick" }
+flick-backend = { path = "../../flick-backend" }
+flick-backend-support = { path = "../../flick-backend-support", features = ["specialize"] }
+flick-ir = { path = "../../flick-ir", features = ["cbor"] }
+serde_json.workspace = true
+wasm-encoder = { version = "=0.262.0", features = ["wasmparser"] }
+wasmparser = "=0.262.0"
+wit-component = "=0.262.0"
+wit-parser = "=0.262.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+wasmtime.workspace = true

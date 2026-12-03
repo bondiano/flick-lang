@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use flick_backend::Generated;
+use flick_backend::{BUILD_ONLY_PLATFORM, Generated};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 
 use super::super::request::Prepared;
@@ -34,7 +34,12 @@ impl Package {
             .launch_runtimes
             .iter()
             .any(|id| !self.tools.iter().any(|t| t.pin.id == *id));
-        let require_runs = !(output.purpose == Purpose::Build && missing_runtime);
+        let platform = &prepared.request.target.environment.platform;
+        let build_only = descriptor.capabilities.iter().any(|c| {
+            c.version == "0.1.0"
+                && c.name.strip_prefix(BUILD_ONLY_PLATFORM) == Some(platform.as_str())
+        });
+        let require_runs = !(output.purpose == Purpose::Build && (missing_runtime || build_only));
         required_launches(result, output, require_runs).map_err(|why| Box::new(failure(why)))?;
         let private: BTreeSet<_> = result
             .artifacts

@@ -206,3 +206,17 @@ impl Expander for Traced {
         self.inner.check_calls(calls, state)
     }
 }
+
+/// Match the complete typed WIT contract before accepting a new authored or pinned artifact.
+pub(crate) fn validate_artifact(bytes: &[u8]) -> Result<(), String> {
+    flick_wit::builtin::validate_plugin(bytes).map_err(|e| {
+        format!(
+            "component is incompatible with flick:plugin@{}: {e:#}",
+            flick_plugin::VERSION
+        )
+    })
+}
+
+#[cfg(all(test, feature = "wasm-plugins"))]
+#[path = "../../../plugins/cli/flick/tests/parity.rs"]
+mod cli_flick_parity;

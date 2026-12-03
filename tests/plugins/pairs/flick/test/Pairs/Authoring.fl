@@ -1,0 +1,128 @@
+module Pairs.Authoring exposing (tests)
+
+import Bytes
+import Pairs.Commands as Commands
+import Pairs.Diagnostics as Diagnostics
+import Pairs.State as State
+import Plugin.Bindings as B
+import Pairs.Hooks as Hooks
+import Pairs.Path as Path
+
+tests : List Test.Test
+let tests = [
+  Test.test "dotfiles have no extension and mixed-case Flick suffixes are recognized" (fun () ->
+    Test.equal (None, false, true) (
+      Path.extension "pkg/.js",
+      Path.flick_source ".fl",
+      Path.flick_source "pkg/Main.fL",
+    )
+  ),
+  Test.test "eval command rounds a 16-byte source origin down to a UTF-8 boundary" (fun () ->
+    let input = {
+      path = "App/Main.fl"
+      bytes = Bytes.encode_utf8 "12345678901234🌍"
+      executable = false
+    }
+    let invocation = {
+      name = "pairs-eval"
+      arguments = []
+      inputs = [input]
+      sources = ""
+      tools = []
+      dependencies = []
+    }
+    match Commands.run invocation with
+    | Ok plan ->
+      match plan.steps with
+      | [B.CommandStepRunFlick run] ->
+        Test.equal (Some 14u32, Some "eval.raw") (Option.map .end run.origin, run.output)
+      | _ -> Test.is_true "expected one run-flick step" false
+    | _ -> Test.is_true "expected a plan" false
+  ),
+  Test.test "published count preserves the high unsigned bit" (fun () ->
+    let packed = Result.with_default Bytes.empty (Bytes.from_list [255, 255, 255, 255])
+    Test.equal 4294967295u32 (State.count packed)
+  ),
+  Test.test "published state uses its byte header and preserves embedded tabs" (fun () ->
+    let header = [2, 0, 0, 0, 3, 0, 0, 0]
+    let packed =
+      Result.with_default
+        Bytes.empty
+        (Bytes.from_list (header ++ Bytes.from_string "abcM\tname\tvalue\tmore\n"))
+    let notes = State.publish packed
+    match notes with
+    | [entry] ->
+      Test.equal (2u32, Some "abc", "M", "name", Some "value\tmore") (
+        State.count packed,
+        Bytes.decode_utf8 (State.reached packed),
+        entry.module_,
+        entry.name,
+        Bytes.decode_utf8 entry.data,
+      )
+    | _ -> Test.is_true "expected one published entry" false
+  ),
+  Test.test "contributed CLI descriptors include greet and eval" (fun () ->
+    Test.equal ["pairs-hello", "greet", "pairs-eval"] (List.map .name (Commands.describe ()))
+  ),
+  Test.test "unknown template reports the available project" (fun () ->
+    let req = { template = "missing"; init = true; compiler = "0.2.0"; name = "demo" }
+    match Commands.scaffold req with
+    | Err [d] ->
+      Test.equal
+        (
+          "P060",
+          "unsupported template `missing`; available templates:\n  pair-app — Minimal project from the pairs plugin",
+        )
+        (d.code, d.message)
+    | _ -> Test.is_true "expected a scaffold error" false
+  ),
+  Test.test "typed and linted diagnostics keep the source span" (fun () ->
+    let block = {
+      head = "linted"
+      text = "🌍x"
+      body = 0u32
+      place = B.PlaceExpression
+      tokens = []
+      docs = ""
+      signature = None
+      module_ = "Demo"
+    }
+    let at = { start = 4u32; end = 5u32 }
+    let fact = {
+      span = at
+      ty = { shown = "String"; exact = None; literal_of = None }
+      fields = None
+    }
+    match Diagnostics.check block Bytes.empty [fact] with
+    | [d] ->
+      match d.fixes with
+      | [fix] ->
+        match fix.edits with
+        | [e] -> Test.equal (Some "X003", "(x)", at, true) (d.code, e.replacement, e.span, fix.safe)
+        | _ -> Test.is_true "expected one edit" false
+      | _ -> Test.is_true "expected one fix" false
+    | _ -> Test.is_true "expected one diagnostic" false
+  ),
+  Test.test "loader labels the second line in UTF-8 bytes" (fun () ->
+    let result = Hooks.load "values.pairs" (Bytes.encode_utf8 "hi = \"🌍\"\nbroken\n")
+    match result with
+    | Err [d] -> Test.equal (Some "X004", 12u32, 18u32) (d.code, d.span.start, d.span.end)
+    | _ -> Test.is_true "expected one error" false
+  ),
+  Test.test "loader builds string declaration and group" (fun () ->
+    match Hooks.load "values.pairs" (Bytes.encode_utf8 "x = \"ok\"") with
+    | Ok arena -> Test.equal (3u32, 4) (arena.root, List.length arena.nodes)
+    | Err _ -> Test.is_true "expected an arena" false
+  ),
+  Test.test "emit adjusts JS source and only the first mappings field" (fun () ->
+    let map = { path = "app.map"; contents = "{\"mappings\":\"A\",\"mappings\":\"B\"}" }
+    let js = { path = "app.js"; contents = "42;" }
+    match Hooks.emit [js, map] with
+    | Ok [script, source] ->
+      Test.equal ("// pairs\n42;", "{\"mappings\":\";A\",\"mappings\":\"B\"}") (
+        script.contents,
+        source.contents,
+      )
+    | _ -> Test.is_true "expected both artifacts" false
+  ),
+]

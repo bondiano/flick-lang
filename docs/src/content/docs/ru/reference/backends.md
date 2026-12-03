@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: b3c873e254b2dce3
+source_hash: 1014f99d4ba018b0
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -15,6 +15,7 @@ source_hash: b3c873e254b2dce3
 | - | - | - | - |
 | `flick/js` | `js` (по умолчанию) | `js/node` | Официальный бэкенд JavaScript и TypeScript; также поддерживает `js/browser`, `js/bun` и `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Официальный бэкенд Go; генерирует модуль Go для каждого входа или набора тестов и запускает `go build` при разрешении `[tools] "flick/go" = ["go"]`. |
+| `flick/wasm` | `wasm` | `wasm/wasi` | Компоненты WASI и WIT, а также модули для Node.js и браузера с загрузчиком JavaScript. |
 | `flick/vm` | `vm` | `vm/native` | Встроенная внутрипроцессная ВМ на Rust (`flick build --target vm`, `flick run --target vm` и `flick test --target vm`), собирающая и исполняющая образы `.fvm` с нативными Rust-сервисами хоста (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`), а также среда выполнения `wasm32-unknown-unknown` (`flick-vm-wasm`) для браузеров и Node.js; на нативной платформе не требует Node или Go. |
 | `flick/lua` | `lua` | — | Выделенный репозиторий [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); выбирается через `[build.backend]` (или `FLICK_BACKENDS_PATH`) с явным окружением (`lua/love`, `lua/wow-retail`, `lua/wow-forever` или собственным пакетом `[host]`). |
 
@@ -60,7 +61,7 @@ component = "backends/example.wasm"
 
 ## Реестр, lock-файл и работа без сети
 
-Официальные бэкенды (`flick/js` и `flick/go`) поставляются как ассеты релизов и не вшиваются в исполняемый файл компилятора.
+Официальные бэкенды (`flick/js`, `flick/go` и `flick/wasm`) выполняются как отдельно закреплённые компоненты. В репозитории пакеты компонентов лежат в `backends/<имя>/package/`.
 
 1. При `flick new`, `flick install` или первой сборке без закрепления компилятор читает индекс бэкендов и выбирает самый новый выпуск нужного бэкенда, чьи диапазоны `backend_api` и `ir` принимают текущий компилятор.
 2. Он загружает `component.wasm`, проверяет его хеш SHA-256, сохраняет в `<store>/backends/<sha256>.wasm` (где `<store>` — `FLICK_STORE` или `flick/pkg` в каталоге кэша пользователя) и закрепляет в `flick.lock`:
@@ -84,6 +85,34 @@ url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.2.
 | `FLICK_BACKENDS_INDEX` | Подменяет индекс бэкендов другим URL или локальным JSON-файлом (имеет приоритет над checkout и `FLICK_BACKENDS_PATH`). |
 
 Отсутствующий бэкенд, несовместимый диапазон API/IR или несовпадение SHA-256 завершаются ошибкой `FLICK-P056` до генерации кода. Компилятор никогда не подставляет другой бэкенд.
+
+## Что собирает бэкенд WebAssembly
+
+| Окружение | Результат сборки | Как использовать |
+| - | - | - |
+| `wasm/wasi` | Компонент `<entry>.wasm` с экспортом `wasi:cli/run@0.2.0` | Запустить команду в Wasmtime. |
+| `wasm/component` | `component.wasm` с типизированным интерфейсом WIT | Передать компонент хосту, который реализует импорты выбранного мира. |
+| `wasm/node` | `program.wasm`, `program.mjs`, скрипт запуска для каждой точки входа | Запустить скрипт в Node.js. |
+| `wasm/browser` | `program.wasm` и `program.mjs` | В браузере вызвать экспортированную из `program.mjs` функцию `instantiate` с URL или байтами модуля и объектом импортов. |
+
+Для библиотеки, которую вызывает другое приложение, задайте мир WIT в манифесте. Путь к файлу или каталогу WIT отсчитывается от корня проекта.
+
+```toml
+[build]
+environment = "wasm/component"
+
+[target.wasm]
+wit = "counter.wit"
+world = "counter"
+```
+
+Если мир объявляет `export increment: func(value: s32) -> s32`, пометьте функцию Flick типа `Int -> Int` атрибутом `@export "increment"`. Команда `flick check` проверяет типы экспортов и используемых импортов. Команда `flick build` записывает компонент в `dist/component.wasm`. Для встроенных миров `plugin` и `backend` достаточно поля `world`. Внешние функции из интерфейса WIT объявляются через `foreign` с именем модуля `wit:<интерфейс>`.
+
+На границе компонента Canonical ABI преобразует записи, варианты, `option`, `result`, списки и строки в обе стороны. Строки передаются в UTF-16. Проверка отвергает непарные суррогаты, а пустая строка и пустой список допустимы. Хост читает результат синхронного вызова до `post-return`, после которого компонент освобождает временную память вызова. Для рекурсивных структур используйте таблицы и идентификаторы, как в снимке IR компилятора.
+
+Поддерживаются целые числа `Int` и `UInt` шириной 8, 16, 32 и 64 бита, `Float32` и `Float64`, проверяемые и циклические преобразования целых чисел. Генератор компилирует записи с известными полями, кортежи, алгебраические типы и сопоставление с образцом, строки, списки, байты, замыкания с захватом, частичное применение и хвостовые вызовы.
+
+Проверка охватывает код, достижимый из точек входа и экспортов. Диагностика `FLICK-P012` указывает на операции за пределами текущего профиля. К ним относятся арифметика `BigInt`, степень и остаток для чисел с плавающей точкой, `Show` для строк и чисел с плавающей точкой, открытые записи, словари классов типов с неизвестным конкретным типом, потоковые генераторы, приостановка и обработчики эффектов, а также произвольные вызовы FFI. Плагины используют синхронные WIT-импорты. [Плагины на Flick](../plugins/#как-написать-плагин-на-flick)
 
 ## Режимы среды выполнения JavaScript
 
@@ -169,6 +198,7 @@ world backend {
 | - | - | - | - | - |
 | `flick/js@0.2.0` | Официальный JS/TS-компонент | Wasmtime-хост CLI (по умолчанию) и изолированный браузерный воркер (`backend.worker.ts`) | `whole-program` (`per-module` для `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
 | `flick/go@0.2.0` | Официальный Go-компонент | Wasmtime-хост CLI (по умолчанию для `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
+| `flick/wasm@0.1.0` | Генератор WebAssembly | Компонент в Wasmtime CLI | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | Внешний Lua-компонент ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Явное закрепление `[build.backend]` или `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, собственный `[host]` |
 | Сторонний компонент (`[build.backend]`) | Внешний бэкенд | Wasmtime-хост CLI (только `inputs.read`, закреплённый SHA-256) | `per-module` и/или `whole-program` по `describe` | Любая пара `<backend>/<host>` из `describe` |
 | Нативный Rust `flick_backend::Backend` | Адаптер разработки и parity | Только внутрипроцессные тесты Rust (никогда не используется как скрытый откат в релизе) | Совпадает с контрактом компонента | Наборы разработки и проверки эквивалентности |

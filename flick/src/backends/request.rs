@@ -43,6 +43,7 @@ mod go_tests;
 mod inline;
 mod javascript;
 mod javascript_facts;
+mod plugin_effects;
 #[cfg(test)]
 mod projection_tests;
 mod resources;
@@ -52,7 +53,9 @@ mod tests;
 
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
+pub(super) use plugin_effects::plugin_effects;
 pub(crate) use resources::path_option_files;
+pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
 use target::target;
 

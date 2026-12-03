@@ -98,6 +98,7 @@ mod wasm {
     use super::common::project;
     use super::{APP, LIB, MAIN, PAIRS};
 
+    mod authoring;
     mod block_derive;
     mod commands;
     mod compiled;
@@ -111,8 +112,13 @@ mod wasm {
 
     /// The test plugin as a component, which `just wasm-plugins` builds.
     fn component() -> PathBuf {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../target/wasm32-wasip2/release/flick_test_pairs.wasm");
+        let path = std::env::var_os("FLICK_PAIRS_COMPONENT").map_or_else(
+            || {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../target/wasm32-wasip2/release/flick_test_pairs.wasm")
+            },
+            PathBuf::from,
+        );
         assert!(
             path.exists(),
             "no {}: run `just wasm-plugins`",

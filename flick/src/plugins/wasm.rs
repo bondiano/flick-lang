@@ -84,12 +84,12 @@ fn read(package: &str, path: &Path) -> Result<Wasm, String> {
                 flick_plugin::VERSION
             ));
         }
-        None => {
-            return Err(format!(
-                "`{}` is no component of `flick:plugin`",
+        None => super::validate_artifact(&bytes).map_err(|e| {
+            format!(
+                "`{}` is no component of `flick:plugin`: {e}",
                 path.display()
-            ));
-        }
+            )
+        })?,
     }
     let id = format!("{package} {}", fetch::hex(&Sha256::digest(&bytes)));
     Ok(Wasm {

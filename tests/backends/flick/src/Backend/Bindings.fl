@@ -1,0 +1,596 @@
+module Backend.Bindings exposing (..)
+
+import Bytes
+
+type CommandValueKind = CommandValueKindFlag | CommandValueKindText | CommandValueKindPath
+
+type alias CommandParameter = {
+  name : String
+  kind_ : CommandValueKind
+  multiple : Bool
+  required : Bool
+  help : String
+}
+
+type CommandStyle = CommandStylePlan | CommandStyleSession
+
+type alias CommandDescriptor = {
+  name : String
+  summary : String
+  positionals : List CommandParameter
+  options : List CommandParameter
+  inputs : List String
+  reads : List String
+  writes : List String
+  style : CommandStyle
+}
+
+type alias CommandArgument = {
+  name : String
+  values : List String
+}
+
+type alias CommandTool = {
+  id : String
+  version : String
+  sha256 : String
+}
+
+type alias CommandDependency = {
+  name : String
+  version : String
+  by : Option String
+}
+
+type alias CommandFile = {
+  path : String
+  bytes : Bytes.Bytes
+  executable : Bool
+}
+
+type alias CommandInvocation = {
+  name : String
+  arguments : List CommandArgument
+  sources : String
+  inputs : List CommandFile
+  tools : List CommandTool
+  dependencies : List CommandDependency
+}
+
+type alias CommandVariable = {
+  name : String
+  value : String
+}
+
+type alias CommandToolStep = {
+  id : String
+  tool : CommandTool
+  arguments : List String
+  environment : List CommandVariable
+  inputs : List String
+  reads : List String
+  outputs : List String
+  in_place : Bool
+}
+
+type alias CommandFlickModule = {
+  name : String
+  source : String
+}
+
+type CommandSeverity = CommandSeverityError | CommandSeverityWarning | CommandSeverityNote
+
+type alias CommandSpan = {
+  path : String
+  start : UInt32
+  end : UInt32
+}
+
+type alias CommandRunFlickStep = {
+  id : String
+  entry : String
+  modules : List CommandFlickModule
+  arguments : List String
+  output : Option String
+  origin : Option CommandSpan
+}
+
+type CommandStep = CommandStepTool CommandToolStep | CommandStepRunFlick CommandRunFlickStep
+
+type alias CommandDiagnostic = {
+  code : String
+  severity : CommandSeverity
+  message : String
+  notes : List String
+  span : Option CommandSpan
+  help : Option String
+}
+
+type alias CommandSource = {
+  path : String
+  text : Option String
+}
+
+type CommandNeed = CommandNeedTypescript CommandSource
+
+type alias CommandPlan = {
+  files : List CommandFile
+  steps : List CommandStep
+  diagnostics : List CommandDiagnostic
+  stdout : Bytes.Bytes
+  resume : Option Bytes.Bytes
+  needs : List CommandNeed
+}
+
+type alias CommandTsSpan = {
+  ts_start : UInt32
+  ts_end : UInt32
+  fl_start : UInt32
+  fl_end : UInt32
+  exact : Bool
+}
+
+type alias CommandTypescriptModule = {
+  path : String
+  source : String
+  text : String
+  spans : List CommandTsSpan
+}
+
+type CommandAnswer = CommandAnswerTypescript (Option CommandTypescriptModule)
+
+type alias CommandHandled = {
+  state : Bytes.Bytes
+  response : Option Bytes.Bytes
+  needs : List CommandNeed
+}
+
+type CommandOpened = CommandOpenedSession Bytes.Bytes | CommandOpenedPlan CommandPlan
+
+type alias CommandTemplateDescriptor = {
+  name : String
+  summary : String
+}
+
+type alias CommandTemplateRequest = {
+  template : String
+  name : String
+  compiler : String
+  init : Bool
+}
+
+type Profile = ProfileDebug | ProfileRelease
+
+type Mode = ModePerModule | ModeWholeProgram
+
+type Verb = VerbBuild | VerbRun | VerbDev | VerbTest | VerbInspect
+
+type alias Environment = {
+  backend : String
+  platform : String
+}
+
+type alias Abi = {
+  name : String
+  version : String
+}
+
+type alias VersionRange = {
+  minimum : String
+  maximum_exclusive : String
+}
+
+type alias NamedRange = {
+  name : String
+  versions : VersionRange
+}
+
+type alias BackendId = {
+  id : String
+  version : String
+}
+
+type alias BackendPin = {
+  identity : BackendId
+  sha256 : String
+}
+
+type alias Capability = {
+  name : String
+  version : String
+}
+
+type alias TagAxis = {
+  name : String
+  tags : List String
+  default : Option String
+  exclusive : Bool
+}
+
+type alias OptionDescriptor = {
+  parameter : CommandParameter
+  default : Option String
+  implicit_value : Option String
+  choices : List String
+  verbs : List Verb
+}
+
+type alias OptionValue = {
+  key : String
+  value : String
+}
+
+type alias EnvironmentServices = {
+  environment : Environment
+  services : List String
+}
+
+type AdapterArgKind = AdapterArgKindKeyword (List String) | AdapterArgKindParamIndex | AdapterArgKindUint | AdapterArgKindText | AdapterArgKindWord
+
+type alias AdapterArg = {
+  name : String
+  kind_ : AdapterArgKind
+}
+
+type alias AdapterWord = {
+  name : String
+  args : List AdapterArg
+  repeatable : Bool
+  doc : String
+}
+
+type alias TypeFormAttribute = {
+  name : String
+  doc : String
+}
+
+type AbiConversion = AbiConversionNone | AbiConversionCopy | AbiConversionView
+
+type AbiDirection = AbiDirectionIn | AbiDirectionOut | AbiDirectionBoth
+
+type alias ValueAbiEntry = {
+  key : String
+  flick_type : String
+  host_type : String
+  conversion : AbiConversion
+  direction : AbiDirection
+  notes : String
+}
+
+type alias ValueAbiRefusal = {
+  key : String
+  reason : String
+}
+
+type alias ValueAbi = {
+  abi : Abi
+  opaque_type : String
+  catch_error_type : String
+  catch_lang_item : Option String
+  entries : List ValueAbiEntry
+  unsupported : List ValueAbiRefusal
+  fallback_reason : String
+  admits_copied_data : Bool
+}
+
+type alias Descriptor = {
+  identity : BackendId
+  backend_api : VersionRange
+  ir : VersionRange
+  language : VersionRange
+  runtime_abis : List NamedRange
+  environments : List Environment
+  tags : List String
+  axes : List TagAxis
+  profiles : List Profile
+  modes : List Mode
+  capabilities : List Capability
+  options : List OptionDescriptor
+  launch_runtimes : List String
+  host_tools : List String
+  projections : List Abi
+  stages_by_class_option : Option OptionValue
+  foreign_extension : Option String
+  foreign_suffixes : List String
+  handled_services : List EnvironmentServices
+  foreign_adapters : List AdapterWord
+  type_form_attributes : List TypeFormAttribute
+  value_abi : Option ValueAbi
+}
+
+type alias TargetRequest = {
+  backend_api : String
+  ir_version : String
+  language_version : String
+  runtime_abis : List Abi
+  environment : Environment
+  tags : List String
+  host_package : Option String
+  profile : Profile
+  mode : Mode
+  required_capabilities : List Capability
+  options : List OptionValue
+}
+
+type alias TargetSupport = {
+  capabilities : List Capability
+}
+
+type alias Span = {
+  file : UInt32
+  start : UInt32
+  end : UInt32
+}
+
+type Severity = SeverityError | SeverityWarning | SeverityNote
+
+type alias Diagnostic = {
+  code : String
+  severity : Severity
+  message : String
+  span : Option Span
+  notes : List String
+}
+
+type InputKind = InputKindSource | InputKindForeign | InputKindInterface | InputKindTargetFacts | InputKindResource | InputKindLockfile
+
+type alias Input = {
+  id : String
+  kind_ : InputKind
+  sha256 : String
+  size : UInt64
+}
+
+type alias Source = {
+  name : String
+  input : String
+  line_starts : List UInt32
+}
+
+type ModuleRole = ModuleRoleOwn | ModuleRoleBuiltin | ModuleRoleExternal
+
+type alias ModuleInput = {
+  name : String
+  role : ModuleRole
+  package : Option String
+  output : String
+  interface : Option String
+}
+
+type alias Symbol = {
+  module_ : String
+  name : String
+}
+
+type alias Entry = {
+  name : String
+  symbol : Symbol
+  runner : Option String
+}
+
+type alias HostExport = {
+  name : String
+  symbol : Symbol
+  span : Span
+}
+
+type alias HeaderRequest = {
+  enabled : Bool
+  format : Option String
+}
+
+type alias ForeignBinding = {
+  module_ : String
+  specifier : String
+  resolved : String
+  abi : Abi
+  inputs : List String
+}
+
+type alias InlineForeign = {
+  module_ : String
+  name : Option String
+  code : String
+  span : Span
+}
+
+type alias Projection = {
+  module_ : String
+  schema : Abi
+  input : String
+}
+
+type alias TypescriptProjection = {
+  declarations : List String
+  annotations : List OptionValue
+  imports : String
+  modules : List String
+}
+
+type alias TypescriptFile = {
+  module_ : String
+  output : String
+  projection : TypescriptProjection
+}
+
+type alias TypescriptModuleProjection = {
+  files : List TypescriptFile
+}
+
+type alias JavascriptEntry = {
+  name : String
+  module_ : String
+  pure : Bool
+  host : List String
+}
+
+type alias JavascriptFile = {
+  module_ : String
+  output : String
+  source_paths : UInt32
+}
+
+type alias JavascriptSourcePaths = {
+  tables : List (List String)
+}
+
+type alias JavascriptProjection = {
+  builtin : Bool
+  exports : List String
+  entries : List JavascriptEntry
+  files : List JavascriptFile
+}
+
+type alias GoProjection = {
+  exports : List String
+  line_path : String
+}
+
+type alias PackageTarget = {
+  package : String
+  environments : List Environment
+}
+
+type alias RootHandler = {
+  environment : Environment
+  service_ : Symbol
+  handler : Symbol
+}
+
+type ArtifactKind = ArtifactKindSource | ArtifactKindSourceMap | ArtifactKindDeclaration | ArtifactKindObject | ArtifactKindExecutable | ArtifactKindResource | ArtifactKindMetadata
+
+type alias Artifact = {
+  id : String
+  path : String
+  kind_ : ArtifactKind
+  bytes : Bytes.Bytes
+}
+
+type alias Toolchain = {
+  id : String
+  version : String
+  sha256 : String
+}
+
+type InputRef = InputRefSource String | InputRefArtifact String
+
+type alias StepOutput = {
+  id : String
+  path : String
+  kind_ : ArtifactKind
+}
+
+type alias ToolchainStep = {
+  id : String
+  dependencies : List String
+  toolchain : Toolchain
+  arguments : List String
+  environment : List OptionValue
+  inputs : List InputRef
+  outputs : List StepOutput
+}
+
+type alias RuntimeDependency = {
+  package : String
+  version : String
+  sha256 : String
+}
+
+type alias BuildRequest = {
+  target : TargetRequest
+  backend : BackendPin
+  program : Bytes.Bytes
+  module_root : Option String
+  modules : List ModuleInput
+  sources : List Source
+  entries : List Entry
+  test_roots : List Symbol
+  foreign_ : List ForeignBinding
+  inline_foreign : List InlineForeign
+  projections : List Projection
+  package_targets : List PackageTarget
+  root_handlers : List RootHandler
+  inputs : List Input
+  toolchains : List Toolchain
+  runtime_dependencies : List RuntimeDependency
+  declared_dependencies : Option (List String)
+  exports : List HostExport
+  headers : Option HeaderRequest
+}
+
+type alias ProjectFile = {
+  path : String
+  real : String
+  bytes : Bytes.Bytes
+}
+
+type alias PackageRoot = {
+  package : String
+  version : String
+  root : String
+}
+
+type alias RuntimeNode = {
+  name : String
+  version : String
+  dir : String
+  dependencies : List (String, UInt32)
+}
+
+type alias RuntimeGraph = {
+  package : String
+  nodes : List RuntimeNode
+  skip : List String
+}
+
+type alias Packages = {
+  name : Option String
+  version : Option String
+  declared : List String
+  sources : List PackageRoot
+  runtime : List RuntimeGraph
+  inputs : List String
+  diagnostics : List Diagnostic
+  needs : List String
+}
+
+type LaunchKind = LaunchKindRun | LaunchKindTest
+
+type alias Launch = {
+  name : String
+  kind_ : LaunchKind
+  artifact : String
+  runtime : Option Toolchain
+  runtime_arguments : List String
+  arguments : List String
+  environment : List OptionValue
+}
+
+type alias BuildResult = {
+  artifacts : List Artifact
+  steps : List ToolchainStep
+  runtime_dependencies : List RuntimeDependency
+  launches : List Launch
+  diagnostics : List Diagnostic
+}
+
+type InputError = InputErrorUndeclared | InputErrorUnavailable | InputErrorDigestMismatch
+
+inputs_read : String ->{} Result InputError Bytes.Bytes
+foreign inputs_read from "wit:flick:backend/inputs@0.1.0" "read"
+
+type alias Exports (r : ServiceRow) = {
+  describe : Unit ->{r} Descriptor
+  check_target : BuildRequest ->{r} Result (List Diagnostic) TargetSupport
+  generate : BuildRequest ->{r} Result (List Diagnostic) BuildResult
+  package_files : Unit ->{r} List String
+  packages : List ProjectFile -> List CommandDependency -> List OptionValue ->{r} Packages
+  command_describe : Unit ->{r} List CommandDescriptor
+  command_run : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan
+  command_resume : Bytes.Bytes -> List CommandFile -> List CommandAnswer ->{r} Result (List CommandDiagnostic) CommandPlan
+  command_open : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandOpened
+  command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer ->{r} Result String CommandHandled
+  command_close : Bytes.Bytes ->{r} CommandPlan
+  command_templates : Unit ->{r} List CommandTemplateDescriptor
+  command_scaffold : CommandTemplateRequest ->{r} Result (List CommandDiagnostic) CommandPlan
+}

@@ -35,7 +35,7 @@ pub(super) fn check_environment(
     by_class: bool,
     library_target: bool,
     environment: &ResolvedEnvironment,
-    sources: &SourceMap,
+    sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if compilation.modules.is_empty() || diagnostics.iter().any(|d| d.severity == Severity::Error) {

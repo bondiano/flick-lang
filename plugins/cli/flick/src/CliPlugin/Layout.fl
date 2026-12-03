@@ -1,0 +1,44 @@
+module CliPlugin.Layout exposing (format)
+
+import CliPlugin.Read as R exposing (Clause(..))
+import Plugin.Bindings as B
+import Plugin.Source as Source
+
+clause : B.Block -> R.Clause -> List B.Piece
+let clause block item =
+  let docs = R.docs block (R.word item).start "\n"
+  let notes =
+    if docs == "" then
+      []
+    else
+      List.flat_map
+        (fun line -> [B.PieceText (String.trim_end ("/// " ++ line)), B.PieceLine])
+        (String.split "\n" docs)
+  let text at = B.PieceText (Source.text_of block at)
+  let hole kind_ at = B.PieceHole { kind_ = kind_; span = at }
+  let body =
+    match item with
+    | Description _ at -> [B.PieceText "description ", hole B.HoleKindExpr at]
+    | Handle _ at -> [B.PieceText "handle ", hole B.HoleKindExpr at]
+    | Subcommand _ at _ -> [B.PieceText "subcommand ", hole B.HoleKindExpr at]
+    | Parameter p ->
+      let aliases = List.flat_map (fun a -> [B.PieceText " ", text a]) p.aliases
+      let default =
+        match p.default with
+        | None -> []
+        | Some at -> [B.PieceText " = ", hole B.HoleKindExpr at]
+      [B.PieceText (if p.flag then "flag " else "arg "), text p.name]
+        ++ aliases
+        ++ [B.PieceText " : ", hole B.HoleKindTy p.ty]
+        ++ default
+  [B.PieceLine] ++ notes ++ body
+
+format : B.Block -> Option (List B.Piece)
+let format block =
+  match R.command block with
+  | Err _ -> None
+  | Ok cmd ->
+    Some
+      ([B.PieceText (Source.text_of block cmd.name), B.PieceText " {", B.PieceIndent]
+        ++ List.flat_map (clause block) cmd.clauses
+        ++ [B.PieceDedent, B.PieceLine])

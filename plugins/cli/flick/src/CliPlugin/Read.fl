@@ -1,0 +1,224 @@
+module CliPlugin.Read exposing (..)
+
+import Plugin.Bindings as B
+import Plugin.Source as Source
+
+type alias Param = {
+  flag : Bool
+  word : B.Span
+  name : B.Span
+  aliases : List B.Span
+  ty : B.Span
+  default : Option B.Span
+  multi : String
+  help : String
+}
+
+type Clause =
+  | Description B.Span B.Span
+  | Handle B.Span B.Span
+  | Subcommand B.Span B.Span String
+  | Parameter Param
+
+type alias Command = { name : B.Span; clauses : List Clause }
+
+word : Clause -> B.Span
+let word clause =
+  match clause with
+  | Description at _ -> at
+  | Handle at _ -> at
+  | Subcommand at _ _ -> at
+  | Parameter p -> p.word
+
+parameter : Clause -> Option Param
+let parameter clause =
+  match clause with
+  | Parameter p -> Some p
+  | Description _ _ -> None
+  | Subcommand _ _ _ -> None
+  | Handle _ _ -> None
+
+diagnostic : String -> B.Span -> String -> B.Diagnostic
+let diagnostic code at message = {
+  message = message
+  span = at
+  code = Some code
+  severity = B.SeverityError
+  fixes = []
+}
+
+docs : B.Block -> UInt32 -> String -> String
+let docs block offset separator =
+  let before = Source.text_of block { start = 0u32; end = offset }
+  String.split "\n" before
+  |> List.drop_right 1
+  |> List.reverse
+  |> List.map String.trim_start
+  |> List.take_while (String.starts_with "///")
+  |> List.map (fun line -> String.trim (String.slice 3 (String.length line) line))
+  |> List.reverse
+  |> String.join separator
+
+token_text : B.Block -> B.Token -> String
+let token_text block token = Source.text_of block token.span
+
+is_name : B.Token -> Bool
+let is_name t =
+  match t.kind_ with
+  | B.TokenKindIdent -> true
+  | B.TokenKindCon -> true
+  | _ -> false
+
+type_head : B.Block -> List B.Token -> (String, Bool)
+let rec type_head block tokens =
+  match tokens with
+  | [t, dot, next, ...rest] ->
+    if token_text block dot == "." && is_name next then
+      type_head block ([next] ++ rest)
+    else
+      (token_text block t, true)
+  | [t] -> (token_text block t, false)
+  | [t, ..._] -> (token_text block t, true)
+  | [] -> ("", false)
+
+multi : B.Block -> B.Span -> Bool -> String
+let multi block ty default =
+  let tokens = List.filter (ty.start <= _1.span.start && _1.span.end <= ty.end) block.tokens
+  let head =
+    if Option.exists is_name (List.head tokens)
+      && not (List.any (fun t -> token_text block t == "->") tokens) then
+      type_head block tokens
+    else
+      ("", false)
+  match head with
+  | ("Option", true) -> "optional"
+  | ("List", true) -> "many"
+  | ("NonEmpty", true) -> "some"
+  | ("Bool", false) -> if default then "default" else "switch"
+  | _ -> if default then "default" else "required"
+
+parse :
+  (UInt32 -> UInt32 -> Result B.Diagnostic B.Hole) ->
+  B.Block ->
+  List B.Token ->
+  Result B.Diagnostic (B.Span, List B.Token)
+let parse reader block tokens =
+  let end = (Source.whole block).end
+  let start = Option.with_default end (Option.map .span.start (List.head tokens))
+  Result.map
+    (fun hole -> (hole.span, List.drop_while (_.span.end <= hole.span.end) tokens))
+    (reader start end)
+
+param_type :
+  B.Block ->
+  B.Token ->
+  B.Token ->
+  List B.Span ->
+  List B.Token ->
+  Result B.Diagnostic (Clause, List B.Token)
+let param_type block token name aliases after =
+  match parse B.compiler_parse_type block after with
+  | Err err -> Err err
+  | Ok (ty, rest) ->
+    finish : Option B.Span -> List B.Token -> Result B.Diagnostic (Clause, List B.Token)
+    let finish default remaining =
+      Ok (
+        Parameter {
+          flag = token_text block token == "flag"
+          word = token.span
+          name = name.span
+          aliases = aliases
+          ty = ty
+          default = default
+          multi = multi block ty (Option.is_some default)
+          help = docs block token.span.start " "
+        },
+        remaining,
+      )
+    match rest with
+    | [eq, ...value] ->
+      if token_text block eq == "=" then
+        Result.bind
+          (fun (at, remaining) -> finish (Some at) remaining)
+          (parse B.compiler_parse_expr block value)
+      else
+        finish None rest
+    | [] -> finish None rest
+
+read_param :
+  B.Block -> B.Token -> String -> List B.Token -> Result B.Diagnostic (Clause, List B.Token)
+let read_param block token what tokens =
+  let missing =
+    diagnostic "L009" token.span ("`" ++ what ++ "` takes a name: `" ++ what ++ " name : T`")
+  match tokens with
+  | [name, ...tail] ->
+    match name.kind_ with
+    | B.TokenKindIdent ->
+      let (aliases, more) =
+        List.span
+          (match _.kind_ with
+          | B.TokenKindString -> true
+          | _ -> false)
+          tail
+      let no_colon =
+        diagnostic
+          "L009"
+          name.span
+          ("expected `: T` after `" ++ what ++ " " ++ token_text block name ++ "`")
+      match more with
+      | [colon, ...after] ->
+        if token_text block colon == ":" then
+          param_type block token name (List.map .span aliases) after
+        else
+          Err no_colon
+      | [] -> Err no_colon
+    | _ -> Err missing
+  | [] -> Err missing
+
+expression_clause : B.Block -> String -> B.Span -> B.Span -> Clause
+let expression_clause block name at value =
+  match name with
+  | "description" -> Description at value
+  | "handle" -> Handle at value
+  | _ -> Subcommand at value (docs block at.start " ")
+
+words : List String
+let words = ["description", "flag", "arg", "subcommand", "handle"]
+
+clauses : B.Block -> List B.Token -> List Clause -> Result B.Diagnostic (List Clause)
+let rec clauses block tokens found =
+  match tokens with
+  | [] -> Ok (List.reverse found)
+  | [token, ...rest] ->
+    let name = token_text block token
+    if name == ";" then
+      clauses block rest found
+    else if not (List.contains name words) || not (is_name token) then
+      Err
+        (diagnostic
+          "L009"
+          token.span
+          "expected a clause: `description`, `flag`, `arg`, `subcommand` or `handle`")
+    else
+      let item =
+        if name == "flag" || name == "arg" then
+          read_param block token name rest
+        else
+          Result.map
+            (fun (value, remaining) -> (expression_clause block name token.span value, remaining))
+            (parse B.compiler_parse_expr block rest)
+      match item with
+      | Err e -> Err e
+      | Ok (clause, next) -> clauses block next ([clause] ++ found)
+
+command : B.Block -> Result B.Diagnostic Command
+let command block =
+  let (args, body) = List.span (_.span.start < block.body) block.tokens
+  let missing =
+    diagnostic "L009" (Source.whole block) "a `cli` block names its command: `cli \"name\" { … }`"
+  match args with
+  | [name] ->
+    match name.kind_ with
+    | B.TokenKindString -> Result.map ({ name = name.span; clauses = _ }) (clauses block body [])
+    | _ -> Err missing
+  | _ -> Err missing

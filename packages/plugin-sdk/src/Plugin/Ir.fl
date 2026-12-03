@@ -1,0 +1,165 @@
+/// Inspect and edit a versioned compiler IR snapshot. Expression IDs are CBOR
+/// node offsets and type IDs index the snapshot's shared type table.
+module Plugin.Ir exposing (..)
+
+import Bytes
+import Plugin.Ir.Cbor as C
+
+type ExprId = ExprId Int
+type TypeId = TypeId Int
+type ModuleId = ModuleId Int
+
+type alias Snapshot = {
+  bytes : Bytes.Bytes
+  modules : C.Node
+  types : Option C.Node
+}
+
+type alias Expression = {
+  id : ExprId
+  kind_ : C.Node
+  ty : Option TypeId
+}
+
+type alias Patch = { first : Int; last : Int; bytes : List Int }
+
+decode : Bytes.Bytes -> Result String Snapshot
+let decode bytes =
+  match C.node bytes 0 with
+  | Some root ->
+    if root.end_ != Bytes.length bytes then
+      Err "trailing bytes in IR snapshot"
+    else
+      match
+        (Option.bind (C.text bytes) (C.field "ir_version" bytes root), C.field "modules" bytes root)
+      with
+      | (Some version, Some modules) ->
+        if not (String.starts_with "0.20." version) then
+          Err "unsupported IR version"
+        else if modules.major != 4 then
+          Err "invalid IR module table"
+        else
+          Ok { bytes = bytes; modules = modules; types = C.field "types" bytes root }
+      | _ -> Err "IR snapshot is missing its version or modules"
+  | None -> Err "malformed IR snapshot"
+
+type_at : Snapshot -> TypeId -> Option C.Node
+let type_at snapshot (TypeId i) = Option.bind (C.at i snapshot.bytes) snapshot.types
+
+as_expr : Snapshot -> C.Node -> Option Expression
+let as_expr snapshot n =
+  let bytes = snapshot.bytes
+  if n.major != 5 || n.count != 3 then
+    None
+  else
+    match (C.field "kind" bytes n, C.field "ty" bytes n, C.field "span" bytes n) with
+    | (Some k, Some t, Some _) ->
+      Some { id = ExprId n.start; kind_ = k; ty = Option.map TypeId (C.integer bytes t) }
+    | _ -> None
+
+expr_at : Snapshot -> ExprId -> Option Expression
+let expr_at snapshot (ExprId offset) = Option.bind (as_expr snapshot) (C.node snapshot.bytes offset)
+
+module_at : Snapshot -> ModuleId -> Option C.Node
+let module_at snapshot (ModuleId i) = C.at i snapshot.bytes snapshot.modules
+
+fold_modules : (a -> ModuleId -> C.Node -> a) -> a -> Snapshot -> a
+let fold_modules f init snapshot =
+  let (_, done_) =
+    C.fold
+      (fun (i, acc) item -> (i + 1, f acc (ModuleId i) item))
+      (0, init)
+      snapshot.bytes
+      snapshot.modules
+  done_
+
+/// Visits expressions in a value or instance body. Patterns, dictionaries,
+/// spans and layout records remain original nodes in the snapshot.
+walk : (a -> Expression -> a) -> a -> Snapshot -> C.Node -> a
+let rec walk f state snapshot n =
+  if n.major != 4 && n.major != 5 then
+    state
+  else
+    match as_expr snapshot n with
+    | Some e ->
+      C.fold (fun acc child -> walk f acc snapshot child) (f state e) snapshot.bytes e.kind_
+    | None -> C.fold (fun acc child -> walk f acc snapshot child) state snapshot.bytes n
+
+fold_bodies : Bool -> (a -> Expression -> a) -> a -> Snapshot -> C.Node -> a
+let fold_bodies instances f init snapshot module_ =
+  let bytes = snapshot.bytes
+  item : a -> C.Node -> a
+  let item acc entry =
+    match C.field "kind" bytes entry with
+    | None -> acc
+    | Some kind_ ->
+      match C.field "Value" bytes kind_ with
+      | Some value ->
+        match C.field "body" bytes value with
+        | Some body -> walk f acc snapshot body
+        | None -> acc
+      | None ->
+        if instances then
+          match Option.bind (C.field "methods" bytes) (C.field "Instance" bytes kind_) with
+          | Some methods ->
+            C.fold
+              (fun state pair ->
+                match C.at 1 bytes pair with
+                | Some body -> walk f state snapshot body
+                | None -> state
+              )
+              acc
+              bytes
+              methods
+          | None -> acc
+        else
+          acc
+  match C.field "items" bytes module_ with
+  | Some items -> C.fold item init bytes items
+  | None -> init
+
+literal_string : Snapshot -> Expression -> Option String
+let literal_string snapshot expr =
+  let bytes = snapshot.bytes
+  Option.bind (C.text bytes) (Option.bind (C.field "String" bytes) (C.field "Lit" bytes expr.kind_))
+
+replace : C.Node -> List Int -> Patch
+let replace n bytes = { first = n.start; last = n.end_; bytes = bytes }
+
+/// Edits use original offsets and may insert bytes at a zero-width range.
+/// Preserve all untouched data, including unknown fields and layout tables.
+encode : Snapshot -> List Patch -> Result String Bytes.Bytes
+let encode snapshot edits =
+  match edits with
+  | [] -> Ok snapshot.bytes
+  | _ ->
+    let sorted =
+      List.sort_by
+        (if _1.first < _2.first then
+          LT
+        else if _1.first > _2.first then
+          GT
+        else if _1.last < _2.last then
+          LT
+        else if _1.last > _2.last then
+          GT
+        else
+          EQ)
+        edits
+    let size = Bytes.length snapshot.bytes
+    slice : Int -> Int -> List Int
+    let slice lo hi =
+      Option.with_default [] (Option.map Bytes.to_list (Bytes.slice lo hi snapshot.bytes))
+    step : (Int, List (List Int)) -> Patch -> (Int, List (List Int))
+    let step (lo, parts) p =
+      if lo < 0 || p.first < lo || p.last < p.first || p.last > size then
+        (-1, [])
+      else
+        (p.last, [p.bytes, slice lo p.first] ++ parts)
+    let (end_, parts) = List.fold_left step (0, []) sorted
+    if end_ < 0 then
+      Err "overlapping or invalid IR edits"
+    else
+      Result.map_err
+        (fun _ -> "invalid byte in IR edits")
+        (Bytes.from_list (List.concat (List.reverse ([slice end_ size] ++ parts))))

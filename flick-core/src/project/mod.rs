@@ -49,7 +49,7 @@ pub use load::{ModuleStore, SavedModule};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
 #[cfg(feature = "native-project")]
-pub use packages::{library_dir, project_name};
+pub use packages::{library_dir, library_plugin, project_name};
 
 /// The libraries of `project` whose plugins take part in `hook`, as
 /// `hooks = ["emit"]` says, each with its component, in the order of the
@@ -161,7 +161,7 @@ pub trait Host {
         &self,
         project: &Project,
         compilation: &Compilation,
-        sources: &SourceMap,
+        sources: &mut SourceMap,
         environment: &ResolvedEnvironment,
         stages_by_class: bool,
     ) -> Vec<Diagnostic> {

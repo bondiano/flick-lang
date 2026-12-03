@@ -33,6 +33,10 @@ pub(super) struct RawPackage {
     version: String,
     flick: Option<String>,
     plugin: Option<String>,
+    #[serde(rename = "plugin-source")]
+    plugin_source: Option<String>,
+    #[serde(rename = "plugin-sha256")]
+    plugin_sha256: Option<String>,
     #[serde(default)]
     load: Vec<String>,
     #[serde(default)]
@@ -120,6 +124,8 @@ pub(super) fn package(
         version,
         flick,
         plugin,
+        plugin_source,
+        plugin_sha256,
         load,
         hooks,
         watch,
@@ -146,6 +152,26 @@ pub(super) fn package(
         return Err(error(format!(
             "`plugin = \"{plugin}\"` must be a path inside the package, without `..`"
         )));
+    }
+    if (plugin_source.is_some() || plugin_sha256.is_some()) && plugin.is_none() {
+        return Err(error(
+            "plugin-source and plugin-sha256 require a plugin component path".into(),
+        ));
+    }
+    if let Some(source) = &plugin_source
+        && source != "."
+        && !inside(source)
+    {
+        return Err(error(format!(
+            "plugin-source must name a project inside this package, found {source}"
+        )));
+    }
+    if let Some(digest) = &plugin_sha256
+        && !is_sha256(digest)
+    {
+        return Err(error(
+            "plugin-sha256 must contain 64 hexadecimal digits".into(),
+        ));
     }
     if !load.is_empty() && plugin.is_none() {
         return Err(error(
@@ -206,6 +232,8 @@ pub(super) fn package(
         version,
         flick,
         plugin,
+        plugin_source,
+        plugin_sha256,
         load,
         hooks,
         watch,

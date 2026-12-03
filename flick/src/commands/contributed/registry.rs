@@ -134,6 +134,8 @@ pub(super) enum SourceKind {
     Backend { official: bool },
     /// Dependency plugin WASM component.
     Plugin(PathBuf),
+    /// A declared plugin whose bytes do not match its pin.
+    Unavailable(String),
     /// Built-in first-party `std` contributor (in-memory, no WASM or cache).
     BuiltinStd,
 }
@@ -169,6 +171,9 @@ pub(super) struct Cached {
 }
 
 fn cache_path(digest: &str) -> Option<PathBuf> {
+    if digest.is_empty() {
+        return None;
+    }
     Some(
         store::store_dir()?
             .join("commands")
@@ -193,13 +198,22 @@ pub(super) fn sources(project: &Project) -> Vec<Source> {
             kind: SourceKind::Backend { official: false },
         });
     }
-    for (package, path) in plugin_commands::components(project) {
-        let Ok(bytes) = fs::read(&path) else { continue };
+    for (package, component) in plugin_commands::components(project) {
+        let (kind, digest) = match component {
+            Ok(path) => {
+                let Ok(bytes) = fs::read(&path) else { continue };
+                (
+                    SourceKind::Plugin(path),
+                    fetch::hex(&Sha256::digest(&bytes)),
+                )
+            }
+            Err(why) => (SourceKind::Unavailable(why), String::new()),
+        };
         sources.push(Source {
             short: package.clone(),
             id: package,
-            digest: fetch::hex(&Sha256::digest(&bytes)),
-            kind: SourceKind::Plugin(path),
+            digest,
+            kind,
         });
     }
     sources
@@ -209,6 +223,7 @@ pub(super) fn load(project: &Project, source: &Source) -> Result<Arc<dyn Contrib
     match &source.kind {
         SourceKind::BuiltinStd => Ok(Arc::new(NativeContributor::std())),
         SourceKind::Plugin(path) => plugins::contributor(&source.id, path),
+        SourceKind::Unavailable(why) => Err(why.clone()),
         SourceKind::Backend { official: true } => {
             backends::official_contributor(project, &source.id)
         }

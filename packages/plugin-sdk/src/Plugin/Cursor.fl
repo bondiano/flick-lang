@@ -1,0 +1,33 @@
+/// Read the tokens of the body of a block and splice parsed Flick source.
+module Plugin.Cursor exposing (arguments, body, start, parse, eat)
+
+import Plugin.Bindings as B
+import Plugin.Source as Source
+
+arguments : B.Block -> List B.Token
+let arguments block = List.take_while (_.span.start < block.body) block.tokens
+
+body : B.Block -> List B.Token
+let body block = List.drop_while (_.span.start < block.body) block.tokens
+
+start : B.Block -> List B.Token -> UInt32
+let start block tokens =
+  match tokens with
+  | [t, ..._] -> t.span.start
+  | [] -> (Source.whole block).end
+
+parse :
+  (UInt32 -> UInt32 -> Result B.Diagnostic B.Hole) ->
+  B.Block ->
+  List B.Token ->
+  Result (List B.Diagnostic) (B.Span, List B.Token)
+let parse parse_hole block tokens =
+  match parse_hole (start block tokens) (Source.whole block).end with
+  | Err issue -> Err [issue]
+  | Ok h -> Ok (h.span, List.drop_while (_.span.start < h.span.end) tokens)
+
+eat : String -> B.Block -> List B.Token -> (Bool, List B.Token)
+let eat word block tokens =
+  match tokens with
+  | [t, ...rest] when Source.text_of block t.span == word -> (true, rest)
+  | _ -> (false, tokens)

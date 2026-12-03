@@ -65,6 +65,19 @@ pub fn official_backends() -> Vec<BackendTags> {
             value_abi: go.value_abi,
         },
         BackendTags {
+            id: "flick/wasm".into(),
+            short: "wasm".into(),
+            tags: vec!["wasm".into()],
+            axes: Vec::new(),
+            environments: ["wasi", "component", "node", "browser"]
+                .map(|platform| ("wasm".into(), platform.into()))
+                .into(),
+            foreign_adapters: Vec::new(),
+            type_form_attributes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            value_abi: None,
+        },
+        BackendTags {
             id: "flick/vm".into(),
             short: "vm".into(),
             tags: vec!["vm".into()],

@@ -1,0 +1,133 @@
+module Pairs.Forms exposing (expand)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Cursor as C
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+type alias Made = Result (List B.Diagnostic) B.Arena
+
+capture : B.Span -> B.Span -> Made
+let capture at hole =
+  let (p, a) = Q.pat at (B.PatVar "x") Q.empty
+  let (held, b) = Q.expr at (B.ExprHole hole) a
+  let (own, c) = Q.name at "x" b
+  let (show, d) = Q.name at "show" c
+  let (version, e) = Q.name at "Pairs.version" d
+  let (shown, f) = Q.apply at show [version] e
+  let fields = [
+    { label = "held"; value = held },
+    { label = "own"; value = own },
+    { label = "shown"; value = shown },
+  ]
+  let (record, g) = Q.expr at (B.ExprRecord fields) f
+  let (lambda, h) = Q.expr at (B.ExprLambda { params = [p]; body = record }) g
+  let (shadow, i) = Q.text at "shadow" h
+  Ok (Q.finish (Q.apply at lambda [shadow] i))
+
+twice : B.Span -> B.Span -> B.Span -> Made
+let twice at pat value =
+  let (outer, a) = Q.pat at (B.PatHole pat) Q.empty
+  let (v, b) = Q.expr at (B.ExprHole value) a
+  let (seen, c) = Q.binding at "seen" [] None v b
+  let (inner, d) = Q.pat at (B.PatHole pat) c
+  let (subject, e) = Q.name at "seen" d
+  let (x, f) = Q.pat at (B.PatVar "x") e
+  let (yes, g) = Q.expr at (B.ExprBoolean true) f
+  let (no, h) = Q.expr at (B.ExprBoolean false) g
+  let (cond, i) = Q.expr at (B.ExprBoolean true) h
+  let (guard, j) = Q.expr at (B.ExprIf { condition = cond; then_ = yes; otherwise = no }) i
+  let (found, k) = Q.name at "x" j
+  let (other, l) = Q.pat at B.PatWildcard k
+  let (zero, m) = Q.expr at (B.ExprNumber 0.0) l
+  let arms = [
+    { pattern = x; guard = Some guard; body = found },
+    { pattern = other; guard = None; body = zero },
+  ]
+  let (chosen, n) = Q.expr at (B.ExprMatch { scrutinee = subject; arms = arms }) m
+  let (render, o) = Q.expr at (B.ExprLambda { params = [inner]; body = chosen }) n
+  let (setup, p) = Q.expr at (B.ExprBlock { items = [seen]; result = render }) o
+  Ok (Q.finish (Q.expr at (B.ExprLambda { params = [outer]; body = setup }) p))
+
+traced : B.Block -> B.Span -> Made
+let traced block at =
+  match C.parse B.compiler_parse_decl block block.tokens with
+  | Err issues -> Err issues
+  | Ok (span, _) ->
+    match List.find (_.kind_ == B.TokenKindIdent) block.tokens with
+    | None -> Err [Source.error "expected a name" at]
+    | Some token ->
+      let name = Source.text_of block token.span
+      let (kept, a) = Q.decl at (B.DeclHole span) Q.empty
+      let (body, b) = Q.text at name a
+      let (extra, c) = Q.binding at (name ++ "_name") [] None body b
+      Ok (Q.finish (Q.group at [kept, extra] c))
+
+signed : B.Block -> B.Span -> Made
+let signed block at =
+  match block.tokens with
+  | [key, ..._] when key.kind_ == B.TokenKindIdent ->
+    let name = Source.text_of block key.span
+    match block.signature with
+    | None -> Err [Source.error ("`" ++ name ++ "` needs a signature right above it") at]
+    | Some sig ->
+      match C.parse B.compiler_parse_expr block (C.body block) with
+      | Err issues -> Err issues
+      | Ok (value, _) ->
+        let start = Option.with_default 0u32 (Option.map .span.start (List.get 2 sig.tokens))
+        let span = { start = start; end = (Source.whole_bytes (Bytes.encode_utf8 sig.text)).end }
+        let (ty, a) = Q.ty at (B.TySigned span) Q.empty
+        let (signature, b) = Q.decl at (B.DeclSignature { name = name; ty = ty }) a
+        let (hole, c) = Q.expr at (B.ExprHole value) b
+        let (made, d) = Q.binding at name [] None hole c
+        let (mod_, e) = Q.text at block.module_ d
+        let (owner, f) = Q.binding at (name ++ "_module") [] None mod_ e
+        Ok (Q.finish (Q.group at [signature, made, owner] f))
+  | _ -> Err [Source.error "expected a name" at]
+
+variants : B.Block -> B.Span -> Made
+let variants block at =
+  match block.tokens with
+  | [key, ..._] when key.kind_ == B.TokenKindCon ->
+    con : B.Token -> B.Case
+    let con t = { name = Source.text_of block t.span; fields = [] }
+    let cases = List.map con (List.filter (_.kind_ == B.TokenKindCon) (C.body block))
+    adt : B.Adt
+    let adt = {
+      name = Source.text_of block key.span
+      params = []
+      cases = cases
+      deriving_ = ["Show"]
+      unboxed = false
+    }
+    Ok (Q.finish (Q.decl at (B.DeclAdt adt) Q.empty))
+  | _ -> Err [Source.error "expected the type's name" at]
+
+shows : String -> B.Span -> Made
+let shows name at =
+  let (cls, a) = Q.ty at (B.TyName "Show") Q.empty
+  let (t, b) = Q.ty at (B.TyName name) a
+  let (head, c) = Q.ty at (B.TyApply { function = cls; arguments = [t] }) b
+  let (p, d) = Q.pat at B.PatWildcard c
+  let (text, e) = Q.text at name d
+  let (show, f) = Q.binding at "show" [p] None text e
+  Ok (Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [show] }) f))
+
+expand : B.Block -> Made
+let expand block =
+  let at = Source.whole block
+  match block.head with
+  | "traced" -> traced block at
+  | "signed" -> signed block at
+  | "shows" -> shows (String.trim block.text) at
+  | "variants" -> variants block at
+  | "capture" ->
+    Result.bind (fun (v, _) -> capture at v) (C.parse B.compiler_parse_expr block (C.body block))
+  | _ ->
+    match C.parse B.compiler_parse_pat block block.tokens with
+    | Err issues -> Err issues
+    | Ok (pat, _) ->
+      Result.bind
+        (fun (v, _) -> twice at pat v)
+        (C.parse B.compiler_parse_expr block (C.body block))
