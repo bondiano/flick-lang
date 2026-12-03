@@ -10,7 +10,7 @@ effect Emit a =
   control emit : a ->{} Unit
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 abandon_first : (Unit ->{Emit Int} String) ->{} String
 let abandon_first body =

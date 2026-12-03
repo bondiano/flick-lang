@@ -426,7 +426,7 @@ fn pack_writes_the_sources_of_a_library() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn json_reporter_and_json_diagnostics_keep_their_streams() {
-    let suite = "module Test.Noisy exposing (tests)\n\nnote : String ->{Host.Console} Unit\nlet note text = Platform.stderr_line text\n\ntests : List Test.Test\nlet tests = [Test.effect_test \"logs\" (task { note \"to stderr\" })]\n";
+    let suite = "module Test.Noisy exposing (tests)\n\nnote : String ->{Host.Console} Unit\nlet note = Platform.stderr_line\n\ntests : List Test.Test\nlet tests = [Test.effect_test \"logs\" (task { note \"to stderr\" })]\n";
     let config = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
     let dir = project(
         "test_streams",

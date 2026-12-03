@@ -35,7 +35,7 @@ other : Ts.Checker -> Ts.Type -> Value
 let other c t = JObject [("k", JString "other"), ("text", JString (Ts.text c t))]
 
 symbol_name : Option Ts.Symbol -> Option String
-let symbol_name s = Option.map Ts.symbol_name s
+let symbol_name = Option.map Ts.symbol_name _
 
 /// The forms that are a single flag of the type, in the order they win.
 simple : List (String, String)
@@ -192,7 +192,7 @@ rec {
   object_shape : Ts.Checker -> Float -> Ts.Type -> Value
   let object_shape c depth t =
     deeper : Ts.Type -> Value
-    let deeper x = shape c (depth + 1) x
+    let deeper = shape c (depth + 1) _
     if Ts.is_tuple c t then
       if Ts.tuple_has_rest t || Ts.tuple_min_length t != Ts.tuple_fixed_length t then
         other c t

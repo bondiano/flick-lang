@@ -49,7 +49,7 @@ half : Filter.Filter Float Float Float
 let half n = if even n then Ok (n / 2) else Err n
 
 grow : NonEmpty.NonEmpty Float -> NonEmpty.NonEmpty Float
-let grow chunk = NonEmpty.map (* 10) chunk
+let grow = NonEmpty.map (* 10) _
 
 collect : Stream.Stream none none (NonEmpty.NonEmpty Float) ->{} List (List Float)
 let collect s = List.map NonEmpty.to_list (Stream.run_collect s)

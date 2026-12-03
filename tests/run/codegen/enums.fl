@@ -21,7 +21,7 @@ let name m =
 
 /// The literals of any enum of strings.
 literals : Enum t String => List t -> List String
-let literals values = List.map Enum.value values
+let literals = List.map Enum.value _
 
 /// Whether `literal` is none of `Method`'s, which no constant shows.
 unknown : String -> Bool

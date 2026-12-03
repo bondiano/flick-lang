@@ -7,7 +7,7 @@ type error Stop = Stop
 type alias Scores = TxHashMap.TxHashMap EqHash.Canonical String Float
 
 sorted : List (String, Float) -> List (String, Float)
-let sorted xs = List.sort_by (fun (a, _) (b, _) -> compare a b) xs
+let sorted = List.sort_by (fun (a, _) (b, _) -> compare a b) _
 
 entries_of : TxHashMap.TxHashMap w String Float ->{Tx.Transaction} List (String, Float)
 let entries_of m = sorted (TxHashMap.entries m)

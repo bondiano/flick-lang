@@ -36,10 +36,10 @@ rem : Float -> Float -> Float
 let rem n d = n - Float.floor (n / d) * d
 
 str : Check.Check String -> PureCodec Json String
-let str check = Check.apply check String.json
+let str = Check.apply _ String.json
 
 num : Check.Check Float -> PureCodec Json Float
-let num check = Check.apply check Float.json_finite
+let num = Check.apply _ Float.json_finite
 
 both : String -> String -> String -> Check.Check String ->{Host.Console} Unit
 let both name good bad check =

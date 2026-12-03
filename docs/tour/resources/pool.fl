@@ -1,7 +1,7 @@
 module Main exposing (main)
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 main : Unit ->{Async; AppError} Unit
 let main () = scope {

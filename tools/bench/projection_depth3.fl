@@ -9,7 +9,7 @@ total : Int
 let total = 4000000
 
 sum : List Int -> Int
-let sum xs = List.fold_left (fun acc x -> (acc + x) % 1000003) 0 xs
+let sum = List.fold_left (fun acc x -> (acc + x) % 1000003) 0 _
 
 rounds : List Row -> Int -> Int -> Int
 let rec rounds rows left acc =

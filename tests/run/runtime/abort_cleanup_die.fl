@@ -11,7 +11,7 @@ effect Stop =
   abort stop : forall a. String ->{} a
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 view : Failure e -> List String
 let view f =
@@ -26,7 +26,7 @@ let first_defect f =
   | Err _ -> ""
 
 outcome : Exit e String -> String
-let outcome ex = Exit.match_ ("value " ++) (fun f -> show (view f) ++ first_defect f) ex
+let outcome = Exit.match_ ("value " ++) (fun f -> show (view f) ++ first_defect f) _
 
 stopping : (Unit ->{Stop | r; e} String) ->{r; e} String
 let stopping body =

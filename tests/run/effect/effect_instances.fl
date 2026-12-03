@@ -31,7 +31,7 @@ let pair count name =
 
 /// Its body sees `Store String` only, wherever it is called.
 texts : (Unit ->{Store String | r; e} String) ->{-Store | r; e} String
-let texts body = with_store "inner" body
+let texts = with_store "inner"
 
 main : Unit ->{Host.Console} Unit
 let main () =

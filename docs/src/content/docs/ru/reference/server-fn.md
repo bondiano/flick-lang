@@ -1,6 +1,6 @@
 ---
 title: "Серверные функции"
-source_hash: 15846576e3d9fb5a
+source_hash: f2d4e761b6e9065d
 ---
 
 `server fn` — функция, которая выполняется на сервере и которую любой код,
@@ -116,8 +116,7 @@ let serve () = Server.handler [server App.Shop.place]
 # import Http.ServerResponse exposing (ServerResponse)
 #
 # route : (ServerRequest ->{} ServerResponse) -> Http.Router.Route none none
-let route functions =
-  Http.Router.route (Some Http.Method.POST) Server.path functions
+let route = Http.Router.route (Some Http.Method.POST) Server.path _
 ```
 
 ## Что идёт по сети

@@ -18,7 +18,7 @@ let to_http e =
   | Forbidden -> Http403
 
 failed : Errors {NotFound, Forbidden} -> Exit {NotFound, Forbidden} String
-let failed e = Exit.fail e
+let failed = Exit.fail
 
 status : Exit {Http404, Http403} String -> String
 let status ex =

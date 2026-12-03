@@ -34,6 +34,7 @@
 mod beta;
 pub mod cost;
 pub mod devirt;
+mod eta;
 pub mod eval;
 mod fold;
 mod fuse;
@@ -248,6 +249,7 @@ fn run_round(
     elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
     st: &mut RoundState,
 ) {
+    eta::module(module, elsewhere);
     constants(module, ctx.lang, st.preserve_types);
     let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
     let candidates = inline::candidates(&module.name, &module.items, ctx.exported);

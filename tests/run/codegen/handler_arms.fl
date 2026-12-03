@@ -24,7 +24,7 @@ service Render =
 type error Oops = Oops String
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// An error arm and an operation arm in one handler; `return` doubles the
 /// body's value, not the error arm's.

@@ -4,7 +4,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// Runs `f` on `name` between two lines.
 bracket : String -> (String ->{Host.Console} a) ->{Host.Console} a

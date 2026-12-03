@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use common::{APP, flick_in, project};
 
 /// Greets its arguments, then divides by their count less one: one
-/// argument is a defect on line 5.
-const MAIN: &str = "module App.Main exposing (main)
+/// argument is a defect on line 5 (`divide` is exposed, so it keeps it).
+const MAIN: &str = "module App.Main exposing (divide, main)
 
 divide : Int -> Int ->{} Int
 let divide a b =

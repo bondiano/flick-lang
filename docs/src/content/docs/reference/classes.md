@@ -287,7 +287,7 @@ Extending an open record needs `Lacks` for its row in the signature:
 
 ```flick
 tag : Record.Lacks "tag" { id : Float | r } => { id : Float | r } -> { id : Float; tag : String | r }
-let tag value = Record.extend (Record.label : Record.Label "tag") "t" value
+let tag = Record.extend (Record.label : Record.Label "tag") "t" _
 ```
 
 ### Computing a record type

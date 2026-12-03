@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: 3bf30a17769dd0d8
+source_hash: abe7f7d63e15df42
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -316,7 +316,7 @@ instance Hash LocalExternalId =
 
 ```flick
 tag : Record.Lacks "tag" { id : Float | r } => { id : Float | r } -> { id : Float; tag : String | r }
-let tag value = Record.extend (Record.label : Record.Label "tag") "t" value
+let tag = Record.extend (Record.label : Record.Label "tag") "t" _
 ```
 
 ### Вычисление типа записи

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 51d18d3d468253db
+source_hash: 8e3c40098dd278e1
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -943,7 +943,7 @@ type alias Address = { city : String }
 type alias User = { name : String; address : Address }
 
 cities : List User -> List String
-let cities users = List.map .address.city users
+let cities = List.map .address.city _
 
 name_of : User -> String
 let name_of user = user |> .name

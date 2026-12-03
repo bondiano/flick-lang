@@ -17,6 +17,7 @@ leaky : UserId ->{} User
 let leaky id = Users.get id
 //~ FLICK-E002 @17:16-17:28 does not allow service `Users` and error `NotFound`
 
-// The function this project checks keeps its long form, which
+// The functions this project checks keep their long form, which
 // `short-functions` reports (FLICK-T097).
 //~ FLICK-T097 @14:30-14:67
+//~ FLICK-T097 @17:1-17:28

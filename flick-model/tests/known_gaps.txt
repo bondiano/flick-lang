@@ -3,7 +3,7 @@
 # of a docs example. A `gap` is a form the model does not translate, a `disagree` a
 # divergence `docs/formal` records. The list may only shrink.
 
-gap docs/src/content/docs/reference/classes.md 2147921845e6081b # the row primitive `UnionDisjoint` has no λFlick form
+gap docs/src/content/docs/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/reference/cli-dsl.md 148570fbdefc9d19 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/cli-dsl.md 893351d5d410e61b # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/http-api.md 545aab0d8d467a6e # the row primitive `Lacks` has no λFlick form
@@ -11,7 +11,7 @@ gap docs/src/content/docs/reference/http-api.md b79edc80601e735d # the row primi
 gap docs/src/content/docs/reference/rpc.md 108722bcba2c5c31 # `Record.label` has no λFlick form
 gap docs/src/content/docs/reference/rpc.md f61f1463678e83be # `Record.label` has no λFlick form
 gap docs/src/content/docs/reference/rpc.md caee8694c8ad2cb0 # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/ru/reference/classes.md 2147921845e6081b # the row primitive `UnionDisjoint` has no λFlick form
+gap docs/src/content/docs/ru/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/ru/reference/cli-dsl.md 148570fbdefc9d19 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/cli-dsl.md 893351d5d410e61b # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/http-api.md 545aab0d8d467a6e # the row primitive `Lacks` has no λFlick form

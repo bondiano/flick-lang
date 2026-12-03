@@ -252,7 +252,7 @@ todos : Atom.Atom (Atom.Async (List Todo) {Rpc.ClientError})
 let todos = Atom.query ["todos"] (task { App.Api.list () })
 
 add : String ->{Async, Atom.Write; Server.Unauthorized, Rpc.ClientError} Todo
-let add title = Atom.mutation ["todos"] App.Api.add title
+let add = Atom.mutation ["todos"] App.Api.add _
 
 new_todo : Form.Draft NewTodo
 let new_todo = Form.draft NewTodo.form

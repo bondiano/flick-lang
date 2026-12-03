@@ -8,7 +8,7 @@ module Child exposing (Describe(..), Greeter, speak) =
     greet : String ->{} String
 
   speak : String ->{Greeter} String
-  let speak name = Greeter.greet name
+  let speak = Greeter.greet
 
 type module Sig =
   class Describe = Child.Describe

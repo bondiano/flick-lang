@@ -38,4 +38,4 @@ service Repo a =
   find : Float ->{} Option a
 
 lookup : Float ->{Repo String} Option String
-let lookup id = Repo.find id
+let lookup = Repo.find

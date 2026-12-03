@@ -1,4 +1,4 @@
-module App.Main exposing (describe, load)
+module App.Main exposing (describe, load, session_texts)
 
 import App.Domain exposing (User, UserId, Session, Shape(..), Box, new_id, first, wrap, Users)
 import Acme.Text as Text
