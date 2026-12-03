@@ -114,3 +114,43 @@ fn a_part_of_a_section_that_reads_no_placeholder_is_bound_once() {
     let reads = f.at("App.Main", "_1 * (y", 0);
     assert!(action(&f, reads, reads + 12, "evaluate `").is_none());
 }
+
+#[test]
+fn a_section_and_the_sections_in_it_become_functions() {
+    let text = format!(
+        "{PROGRAM}\ncounted : List Int -> List Int\nlet counted xs = List.map (_1 + List.length (List.map (_ * 2) xs)) xs\n"
+    );
+    let title = "write `(_1 + List.length (List.map (_ * 2) xs))` and the sections";
+    let fixed = rewritten(&text, "_1 + List.length", 0, title);
+    assert!(
+        fixed.contains("List.map (fun x -> x + List.length (List.map (fun x1 -> x1 * 2) xs)) xs"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn a_numbered_section_swaps_its_parameters_and_its_calls() {
+    let text = "module App.Main exposing (..)
+
+later : Int -> Int -> Int
+let later = (_2 - _1)
+
+used : Int
+let used = later 3 10 + later (1 + 1) 4
+";
+    let (f, text) = main(text);
+    let at = f.at("App.Main", "_2 - _1", 0);
+    let a = action(&f, at, at, "swap the parameters of `later`").expect("the swap");
+    assert_eq!(a.kind, "refactor.rewrite.signature");
+    let fixed = applied(&text, &a);
+    assert!(fixed.contains("let later = (_1 - _2)"), "{fixed}");
+    assert!(
+        fixed.contains("let used = later 10 3 + later 4 (1 + 1)"),
+        "{fixed}"
+    );
+    // a use that is no call with both arguments keeps the order
+    let partial = text.replace("later (1 + 1) 4", "List.length (List.map (later 1) [2])");
+    let (f, _) = main(&partial);
+    let at = f.at("App.Main", "_2 - _1", 0);
+    assert!(action(&f, at, at, "swap the parameters").is_none());
+}
