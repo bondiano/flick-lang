@@ -1,14 +1,16 @@
 //! An online installation must retain enough input to rebuild a released source guest offline.
 
 use std::{
+    env,
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{self, Command},
 };
 
 use flick_core::project::{lock::Lock, store};
 use flick_core::source::FileId;
+use flick_wit::builtin;
 use sha2::{Digest, Sha256};
 
 use super::{IMPLICIT_PACKAGES, project, released, serve_once};
@@ -42,10 +44,7 @@ fn publish(package: &Path, scratch: &Path) -> String {
 }
 
 fn publish_guest(repo: &Path) -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!(
-        "flick-fetched-source-plugin-{}",
-        std::process::id()
-    ));
+    let scratch = env::temp_dir().join(format!("flick-fetched-source-plugin-{}", process::id()));
     let root = project(
         scratch.to_str().expect("scratch directory"),
         &[
@@ -93,7 +92,7 @@ let expand block _ = Ok (Q.finish (Q.text (S.whole block) "published" Q.empty))
     let sdk = publish(&repo.join("packages/plugin-sdk"), &root);
     let author = root.join("library/author");
     fs::write(author.join("flick.toml"), format!("schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {sdk}\n{implicit}")).expect("author manifest");
-    let (resolve, world) = flick_wit::builtin::world("plugin").expect("plugin world");
+    let (resolve, world) = builtin::world("plugin").expect("plugin world");
     let entry = flick_wit::plugin_entry(
         &resolve,
         world,

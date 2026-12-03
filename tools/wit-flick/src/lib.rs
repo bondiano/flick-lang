@@ -17,17 +17,37 @@ pub use types::is_bytes;
 
 const SOURCE_WIDTH: usize = 100;
 
-fn write_signature(source: &mut String, name: &str, signature: &str, field: bool) -> fmt::Result {
-    let indent = if field { "  " } else { "" };
+#[derive(Clone, Copy)]
+enum SignatureSite {
+    Value,
+    Field,
+    Method,
+}
+
+fn write_signature(
+    source: &mut String,
+    name: &str,
+    signature: &str,
+    site: SignatureSite,
+) -> fmt::Result {
+    let indent = match site {
+        SignatureSite::Value => "",
+        SignatureSite::Field | SignatureSite::Method => "  ",
+    };
     let line = format!("{indent}{name} : {signature}");
     if line.len() <= SOURCE_WIDTH {
         return writeln!(source, "{line}");
     }
     write!(source, "{indent}{name} :")?;
-    if field {
+    if matches!(site, SignatureSite::Field) {
         source.push(' ');
     } else {
-        write!(source, "\n  ")?;
+        write!(source, "\n{indent}  ")?;
+        if matches!(site, SignatureSite::Method)
+            && indent.len() + 2 + signature.len() <= SOURCE_WIDTH
+        {
+            return writeln!(source, "{signature}");
+        }
     }
     let mut rest = signature;
     while let Some((argument, arrow)) = rest.split_once(" ->") {
@@ -90,6 +110,13 @@ struct GuestFunction<'a> {
 }
 
 impl GuestFunction<'_> {
+    fn export_args(&self) -> String {
+        (0..self.function.params.len().max(1))
+            .map(|index| format!("arg{index}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     fn service(&self) -> Option<&'static str> {
         if !self.compiler || self.binding.direction != Direction::Import {
             return None;
@@ -252,12 +279,12 @@ pub fn generate(resolve: &Resolve, world: WorldId, module_name: &str) -> Result<
             .signature(&types)
             .with_context(|| format!("generating {}", b.canonical_name()))?;
         if b.direction == Direction::Export {
-            write_signature(&mut fields, &b.flick_name, &signature, true)?;
+            write_signature(&mut fields, &b.flick_name, &signature, SignatureSite::Field)?;
             continue;
         }
         let mode = if entry.pure() { " pure" } else { "" };
         let interface = b.interface.as_deref().unwrap_or("$root");
-        write_signature(&mut body, &b.flick_name, &signature, false)?;
+        write_signature(&mut body, &b.flick_name, &signature, SignatureSite::Value)?;
         writeln!(
             body,
             "foreign{mode} {} from \"wit:{interface}\" \"{}\"",
@@ -286,6 +313,40 @@ pub fn generate(resolve: &Resolve, world: WorldId, module_name: &str) -> Result<
     })
 }
 
+mod author;
+pub use author::{class_entry, plugin_class};
+
+fn ensure_plugin_world(resolve: &Resolve, world: WorldId) -> Result<()> {
+    let owner = resolve.worlds[world]
+        .package
+        .context("plugin world has no package")?;
+    ensure!(
+        resolve.packages[owner].name.to_string() == "flick:plugin@0.6.0"
+            && resolve.worlds[world].name == "plugin",
+        "Plugin.Defaults implements flick:plugin/plugin@0.6.0"
+    );
+    Ok(())
+}
+
+fn plugin_services(spec: &str) -> Result<String> {
+    if spec.is_empty() {
+        return Ok(String::new());
+    }
+    let labels: Vec<_> = spec.split('+').collect();
+    ensure!(
+        labels
+            .iter()
+            .all(|s| matches!(*s, "ReadFile" | "Env" | "Fetch")),
+        "unknown plugin capability in {spec}"
+    );
+    let unique: BTreeSet<_> = labels.iter().collect();
+    ensure!(
+        unique.len() == labels.len(),
+        "duplicate plugin capability in {spec}"
+    );
+    Ok(labels.join(", "))
+}
+
 /// Emit a plugin component's entry module. Selected hooks delegate to the
 /// author's implementation and the other hooks use the SDK defaults.
 pub fn plugin_entry(
@@ -297,14 +358,7 @@ pub fn plugin_entry(
 ) -> Result<String> {
     valid_module(module)?;
     valid_module(implementation)?;
-    let owner = resolve.worlds[world]
-        .package
-        .context("plugin world has no package")?;
-    ensure!(
-        resolve.packages[owner].name.to_string() == "flick:plugin@0.6.0"
-            && resolve.worlds[world].name == "plugin",
-        "Plugin.Defaults implements flick:plugin/plugin@0.6.0"
-    );
+    ensure_plugin_world(resolve, world)?;
     let names = Names::for_world(resolve, world);
     let types = Types {
         resolve,
@@ -316,14 +370,7 @@ pub fn plugin_entry(
         let row = if services.is_empty() {
             String::new()
         } else {
-            let services: Vec<_> = services.split('+').collect();
-            ensure!(
-                services
-                    .iter()
-                    .all(|s| matches!(*s, "ReadFile" | "Env" | "Fetch")),
-                "unknown plugin capability in {spec}"
-            );
-            format!("{{{}}}", services.join(", "))
+            format!("{{{}}}", plugin_services(services)?)
         };
         ensure!(
             selected.insert(hook, row).is_none(),
@@ -353,12 +400,9 @@ pub fn plugin_entry(
         let signature = f
             .signature(&types)?
             .replace("{r}", &row.unwrap_or_default());
-        let args = (0..f.function.params.len().max(1))
-            .map(|index| format!("arg{index}"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let args = f.export_args();
         writeln!(source, "\n@export \"{}\"", f.binding.canonical_name())?;
-        write_signature(&mut source, name, &signature, false)?;
+        write_signature(&mut source, name, &signature, SignatureSite::Value)?;
         writeln!(source, "let {name} {args} = {target}.{name} {args}")?;
     }
     ensure!(selected.is_empty(), "unknown plugin hooks: {selected:?}");

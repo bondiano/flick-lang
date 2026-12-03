@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: 3ada4733a4ce9106
+source_hash: 32d84c868a73629e
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -408,6 +408,12 @@ cargo test --locked -p flick --features wasm-plugins --bin flick cli_flick_match
 
 ```sh
 cargo run --locked -p flick-wit -- --plugin-entry flick-plugin/wit plugin Demo.Entry Demo.Hooks metadata expand
+```
+
+Связанные хуки можно объединить в экземпляр класса `Plugin.Author.CompilerPlugin`. Экспортируйте его из модуля под именем `plugin`. У каждого из 23 методов плагина и команд есть реализация по умолчанию. В примере `Hello.Guest` переопределён `expand`, а `emit` унаследован. Чтобы сгенерировать точку входа WIT для этого примера, выполните команду из корня репозитория.
+
+```sh
+cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin Hello.Entry Hello.Guest
 ```
 
 Генератор ставит `@export` с точным именем WIT на каждый хук, включая команды интерфейса `flick:command/command@0.1.0`. Для бэкенда тот же инструмент читает `flick-backend/wit` и мир `backend`. Контракт бэкенда включает `describe`, `check-target` и `generate`.

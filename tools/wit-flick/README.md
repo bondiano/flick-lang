@@ -43,3 +43,11 @@ Unspecified hooks use `Plugin.Defaults`. A pure override is given by name.
 Effects are spelled `hook=ReadFile+Env+Fetch`, listing the capabilities that
 hook uses. The package must declare matching permissions and the caller must
 grant the resources the plugin requests.
+
+For instance-based plugins, `--plugin-class <wit-path> plugin` emits the
+`Plugin.Author` SDK module. Regenerate an author's entry module with
+`--plugin-class-entry <wit-path> plugin <entry-module> <instance-module>`.
+The instance module exposes a value named `plugin`. A final argument such
+as `ReadFile+Env` selects the instance's service row. The generated entry
+exports every canonical WIT function, including versioned command names,
+and dispatches each one to the corresponding class method on that value.

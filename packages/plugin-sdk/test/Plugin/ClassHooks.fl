@@ -1,0 +1,69 @@
+module Plugin.ClassHooks exposing (tests)
+
+import Bytes
+import Plugin.Author exposing (CompilerPlugin, Instance(..), emit, expand)
+import Plugin.Bindings as B exposing (ReadFile)
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+type Greeting = Greeting
+
+plugin : Instance Greeting {}
+let plugin = Instance Greeting
+
+instance CompilerPlugin Greeting {} =
+  let expand _ block _ = Ok (Q.finish (Q.text (Source.whole block) "hello" Q.empty))
+
+type FileGuest = FileGuest
+
+reader : Instance FileGuest {ReadFile}
+let reader = Instance FileGuest
+
+instance CompilerPlugin FileGuest {ReadFile} =
+  let expand _ block _ = Ok (Q.finish (Q.text (Source.whole block) "reader" Q.empty))
+
+tests : List Test.Test
+let tests = [
+  Test.effect_test
+    "a class instance overrides expand"
+    (task {
+      let block : B.Block = {
+        head = "hello"
+        text = "🌍"
+        body = 0u32
+        place = B.PlaceExpression
+        tokens = []
+        docs = ""
+        signature = None
+        module_ = "Demo"
+      }
+      match expand plugin block Bytes.empty with
+      | Ok arena ->
+        match arena.nodes with
+        | [node] ->
+          match node.kind_ with
+          | B.KindExpr (B.ExprText text) ->
+            Test.check (Test.equal ("hello", 0u32, 4u32) (text, node.origin.start, node.origin.end))
+          | _ -> Test.check (Test.is_true "expected a quoted string" false)
+        | _ -> Test.check (Test.is_true "expected one node" false)
+      | _ -> Test.check (Test.is_true "expected an arena" false)
+    }),
+  Test.effect_test
+    "an instance with ReadFile dispatches an inherited hook"
+    (task {
+      let artifacts = provide (Layer.succeed ReadFile {}) { emit reader [] }
+      let success =
+        match artifacts with
+        | Ok [] -> true
+        | _ -> false
+      Test.check (Test.is_true "expected an empty output" success)
+    }),
+  Test.effect_test
+    "an omitted emit preserves artifacts"
+    (task {
+      let artifact : B.Artifact = { path = "app.js"; contents = "42;" }
+      match emit plugin [artifact] with
+      | Ok [a] -> Test.check (Test.equal ("app.js", "42;") (a.path, a.contents))
+      | _ -> Test.check (Test.is_true "expected one artifact" false)
+    }),
+]

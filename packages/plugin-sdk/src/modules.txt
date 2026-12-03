@@ -5,3 +5,4 @@ Plugin.Quote
 Plugin.Cursor
 Plugin.Ir
 Plugin.Ir.Cbor
+Plugin.Author

@@ -408,6 +408,12 @@ A plugin project is a library with a dependency on `packages/plugin-sdk`, the `w
 cargo run --locked -p flick-wit -- --plugin-entry flick-plugin/wit plugin Demo.Entry Demo.Hooks metadata expand
 ```
 
+For a plugin with several related hooks, define an instance of `Plugin.Author.CompilerPlugin` and expose its value as `plugin`. The SDK supplies a default for each of the 23 plugin and command methods. The `Hello.Guest` example overrides `expand` and inherits `emit`. Generate its WIT entry with this command from the repository root.
+
+```sh
+cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin Hello.Entry Hello.Guest
+```
+
 The generator emits the exact WIT name on each `@export`, including the commands of `flick:command/command@0.1.0`. For a backend, the same binding generator reads `flick-backend/wit` and the `backend` world. The backend contract includes `describe`, `check-target` and `generate`.
 
 `Plugin.Cursor` asks the compiler to parse user code. `Plugin.Quote` builds an arena and records the originating source span for each node. A span counts UTF-8 bytes. In `a😀b`, the final letter starts at byte 5 and UTF-16 index 3. Use `Plugin.Source.slice` to read text from a span. `Plugin.Ir.decode` reads the CBOR snapshot passed to `transform`. Use `type_at`, `module_at` and `walk` to traverse its types, modules and expressions by ID.

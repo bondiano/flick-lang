@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use flick_wit::{Direction, generate};
+use flick_wit::{Direction, builtin, generate};
 use wit_parser::{Resolve, WorldItem, WorldKey};
 
 #[test]
@@ -172,4 +172,45 @@ fn regenerates_the_first_party_pairs_entry_with_its_actual_hooks() {
         entry,
         include_str!("../../../tests/plugins/pairs/flick/src/Pairs/Entry.fl")
     );
+}
+
+#[test]
+fn generates_class_hooks_and_the_complete_versioned_entry() {
+    let (resolve, world) = builtin::world("plugin").expect("plugin WIT");
+    let sdk = flick_wit::plugin_class(&resolve, world).expect("author class");
+    assert_eq!(
+        sdk,
+        include_str!("../../../packages/plugin-sdk/src/Plugin/Author.fl")
+    );
+    let example = flick_wit::class_entry(&resolve, world, "Hello.Entry", "Hello.Guest", "")
+        .expect("example entry");
+    assert_eq!(
+        example,
+        include_str!("../../../packages/plugin-sdk/examples/hello/src/Hello/Entry.fl")
+    );
+    assert!(sdk.contains("class CompilerPlugin p (r : ServiceRow) | p -> r ="));
+    assert!(sdk.contains("let metadata _ arg0 = Defaults.metadata arg0"));
+    assert_eq!(sdk.matches(" = Defaults.").count(), 23);
+    let entry = flick_wit::class_entry(
+        &resolve,
+        world,
+        "Hello.Entry",
+        "Hello.Guest",
+        "ReadFile+Fetch",
+    )
+    .expect("class entry");
+    assert_eq!(entry.matches("@export").count(), 23);
+    assert!(entry.contains("let expand arg0 arg1 = Author.expand Guest.plugin arg0 arg1"));
+    assert!(entry.contains("@export \"flick:command/command@0.1.0#scaffold\""));
+    assert!(entry.contains("->{ReadFile, Fetch}"));
+    let (resolve, backend) = builtin::world("backend").expect("backend WIT");
+    assert!(flick_wit::plugin_class(&resolve, backend).is_err());
+    let mut resolve = Resolve::default();
+    let pkg = resolve
+        .push_str("old.wit", "package flick:plugin@0.5.0; world plugin {}")
+        .expect("old world");
+    let world = resolve
+        .select_world(&[pkg], Some("plugin"))
+        .expect("old world");
+    assert!(flick_wit::class_entry(&resolve, world, "Hello.Entry", "Hello.Guest", "").is_err());
 }

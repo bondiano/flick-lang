@@ -16,13 +16,33 @@ let whole_bytes bytes = {
 whole : B.Block -> B.Span
 let whole block = whole_bytes (Bytes.encode_utf8 block.text)
 
+/// A checked source range with its WIT byte offsets and the text they select.
+opaque type Span = Span B.Span String
+
+/// Check both ends of a WIT byte range against the same source string.
+checked_span : B.Span -> String -> Option Span
+let checked_span span text =
+  let bytes = Bytes.encode_utf8 text
+  let boundary at =
+    match Bytes.get at bytes with
+    | Some byte -> byte < 128 || byte >= 192
+    | None -> at == Bytes.length bytes
+  match (Int32.from_uint32 span.start, Int32.from_uint32 span.end) with
+  | (Some first, Some last) when first <= last && boundary first && boundary last ->
+    Option.map (Span span) (Option.bind Bytes.decode_utf8 (Bytes.slice first last bytes))
+  | _ -> None
+
+/// The byte offsets to pass back to a WIT hook.
+to_wit : Span -> B.Span
+let to_wit (Span span _) = span
+
+/// Text selected from the source used to construct the span.
+span_text : Span -> String
+let span_text (Span _ text) = text
+
 /// Returns None for an out-of-range span or a split UTF-8 code point.
 slice : B.Span -> String -> Option String
-let slice span text =
-  let bytes = Bytes.encode_utf8 text
-  match (Int32.from_uint32 span.start, Int32.from_uint32 span.end) with
-  | (Some first, Some last) -> Option.bind Bytes.decode_utf8 (Bytes.slice first last bytes)
-  | _ -> None
+let slice span text = Option.map span_text (checked_span span text)
 
 text_of : B.Block -> B.Span -> String
 let text_of block span = Option.with_default "" (slice span block.text)

@@ -372,6 +372,8 @@ wasm-plugin-tests: wasm-backend-tests
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     cargo build -p flick --profile e2e --features wasm-plugins
+    {{flick}} --offline --project packages/plugin-sdk test --target vm
+    {{flick}} --offline --project packages/plugin-sdk/examples/hello build
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
