@@ -1,13 +1,25 @@
-use super::tests::{action, applied, main};
+use super::super::tests::Fixture;
+use super::Action;
+use super::tests::{applied, main};
 use crate::diagnostics::Severity;
 
 const TITLE: &str = "Convert match to function clauses";
+
+fn action(f: &Fixture, at: u32) -> Option<Action> {
+    f.ide()
+        .actions_with_analysis(f.file("App.Main"), at, at, &mut |candidate| {
+            let (checked, _) = main(candidate);
+            Some((checked.sources, checked.analysis.diagnostics))
+        })
+        .into_iter()
+        .find(|action| action.title == TITLE)
+}
 
 fn rewrite(source: &str, at: &str) -> String {
     let source = format!("module App.Main exposing (..)\n\n{source}\n");
     let (fixture, _) = main(&source);
     let at = fixture.at("App.Main", at, 0);
-    let selected = action(&fixture, at, at, TITLE).unwrap_or_else(|| {
+    let selected = action(&fixture, at).unwrap_or_else(|| {
         panic!(
             "missing action for {source}: {:?}",
             fixture.ide().analysis.diagnostics
@@ -117,7 +129,7 @@ fn unavailable(source: &str, at: &str) {
         .collect();
     assert!(errors.is_empty(), "{source}\n{errors:?}");
     let at = f.at("App.Main", at, 0);
-    assert!(action(&f, at, at, TITLE).is_none(), "{source}");
+    assert!(action(&f, at).is_none(), "{source}");
 }
 
 #[test]
@@ -187,7 +199,7 @@ fn preserves_an_existing_missing_case_and_an_unrelated_error() {
     let source = "module App.Main exposing (..)\n\nbad : Int\nlet bad = true\n\npick : Option Int -> Int\nlet pick x = match x with | Some n -> n\n";
     let (f, _) = main(source);
     let at = f.at("App.Main", "match", 0);
-    let a = action(&f, at, at, TITLE).expect("keeps the existing diagnostics");
+    let a = action(&f, at).expect("keeps the existing diagnostics");
     let (after, _) = main(&applied(source, &a));
     let codes = |f: &super::super::tests::Fixture| {
         let mut codes: Vec<_> = f
@@ -240,7 +252,7 @@ fn an_unfinished_arm_is_left_for_the_author() {
         "module App.Main exposing (..)\n\nlet f x = match x with | Some n -> n | None ->\n";
     let (f, _) = main(source);
     let at = f.at("App.Main", "match", 0);
-    assert!(action(&f, at, at, TITLE).is_none());
+    assert!(action(&f, at).is_none());
 }
 
 #[test]
@@ -257,4 +269,133 @@ let rec map_wrap transform step =
   | Value x -> Value x
   | Call action next -> Call (transform action) (fun x -> map_wrap transform (next x))";
     assert!(rewrite(source, "match step").contains("let rec map_wrap transform = fun"));
+}
+
+#[test]
+fn the_expanded_guard_must_be_pure_at_its_own_stage() {
+    let source = r#"log : Int ->{Host.Console} String
+let log n =
+  Platform.stdout_line (show n)
+  "seen"
+
+accept : a -> Bool
+let accept _ = true
+
+pick : Option Int ->{Host.Console} Int
+let pick opt =
+  match opt with
+  | Some n when accept (ui { text (log n) }) -> 1
+  | _ -> 0"#;
+    unavailable(source, "match opt");
+    let pure = source.replace("text (log n)", "text (show n)");
+    assert!(rewrite(&pure, "match opt").contains("Some n when accept (ui { text (show n) })"));
+    let deferred = source.replace("ui { text (log n) }", "fun () -> ui { text (log n) }");
+    assert!(rewrite(&deferred, "match opt").contains("Some n when accept (fun () -> ui"));
+    let effectful_body = pure.replace("-> 1", "->\n    Platform.stdout_line (log n)\n    1");
+    assert!(rewrite(&effectful_body, "match opt").contains("Platform.stdout_line (log n)"));
+}
+
+#[test]
+fn a_higher_rank_callback_in_a_plugin_body_keeps_its_prefix() {
+    let source = r#"sink : a -> Int
+let sink _ = 5
+
+pick : (forall a. a -> a) -> Option Int -> Int
+let pick transform opt =
+  match opt with
+  | Some n -> sink (ui { text (if transform true then show (transform n) else "unused") })
+  | None -> 0"#;
+    assert!(rewrite(source, "match opt").contains("let pick transform = fun"));
+}
+
+#[test]
+fn a_higher_rank_callback_using_a_generated_schema_keeps_its_prefix() {
+    let source = r#"type alias Data = { label : String }
+  deriving Schema
+
+sink : a -> Int
+let sink _ = 5
+
+pick : (forall a. a -> a) -> Option Int -> Int
+let pick transform opt =
+  match opt with
+  | Some n -> if transform true then sink (transform Data.schema) else n
+  | None -> 0"#;
+    assert!(rewrite(source, "match opt").contains("let pick transform = fun"));
+}
+
+#[test]
+fn a_section_in_a_plugin_hole_must_satisfy_its_expected_higher_rank_type() {
+    let source = r#"apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
+let apply f = f identity (Some 8)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let _view = ui { text (show (apply (match _2 with | Some n -> if _1 true then _1 n else 1 | None -> 0))) }
+  ()"#;
+    unavailable(source, "match _2");
+}
+
+#[test]
+fn the_hostless_entry_accepts_plain_functions_and_withholds_opaque_modules() {
+    let pick = "pick : Option Int -> Int\nlet pick x = match x with | Some n -> n | None -> 0";
+    for (extra, expected) in [
+        ("", true),
+        (
+            "type alias Data = { label : String }\n  deriving Schema\n\n",
+            false,
+        ),
+    ] {
+        let source = format!("module App.Main exposing (..)\n\n{extra}{pick}\n");
+        let (f, _) = main(&source);
+        let at = f.at("App.Main", "match", 0);
+        let found = super::tests::action(&f, at, at, TITLE).is_some();
+        assert_eq!(found, expected, "{source}");
+    }
+}
+
+#[test]
+fn candidate_diagnostics_use_paths_across_independent_source_maps() {
+    use crate::diagnostics::{Diagnostic, codes};
+    use crate::source::{SourceMap, Span};
+    let (mut f, _) = main(
+        "module App.Main exposing (..)\n\npick : Option Int -> Int\nlet pick x = match x with | Some n -> n\n",
+    );
+    let file = f.file("App.Main");
+    let path = f.sources.get(file).path.clone();
+    let other = f.sources.add("Other.fl", "some error");
+    f.analysis.diagnostics.push(Diagnostic::error(
+        codes::T003,
+        "existing",
+        Span::new(other, 2, 4),
+    ));
+    let at = f.at("App.Main", "match", 0);
+    for (message, missing_in_target, expected) in [
+        ("existing", true, true),
+        ("new in other module", true, false),
+        ("existing", false, false),
+    ] {
+        let actions = f
+            .ide()
+            .actions_with_analysis(file, at, at, &mut |candidate| {
+                let mut sources = SourceMap::default();
+                let target = sources.add(&path, candidate);
+                let dep = sources.add("Other.fl", "some error");
+                assert_ne!(target, file);
+                assert_ne!(dep, other);
+                let keyword = super::to_u32(candidate.find("fun |").expect("candidate"));
+                let missing = Diagnostic::error(
+                    codes::T009,
+                    "missing case",
+                    Span::new(
+                        if missing_in_target { target } else { dep },
+                        keyword,
+                        keyword + 3,
+                    ),
+                );
+                let other = Diagnostic::error(codes::T003, message, Span::new(dep, 2, 4));
+                Some((sources, vec![missing, other]))
+            });
+        assert_eq!(actions.iter().any(|a| a.title == TITLE), expected);
+    }
 }

@@ -182,8 +182,8 @@ impl Server {
         }
         let start = protocol::offset(&text, &params["range"]["start"]);
         let end = protocol::offset(&text, &params["range"]["end"]);
-        let versions = self.versions.clone();
-        let snapshot = self.snapshot_for(&path);
+        let context = self.snapshot_for(&path).context.clone();
+        let snapshot = &self.snapshots[&context];
         let Some(file) = snapshot.file(&path) else {
             return Ok(json!([]));
         };
@@ -206,10 +206,19 @@ impl Server {
                 }));
             }
         }
-        for action in ide(snapshot).actions(file, start, end) {
+        let mut overlays = None;
+        let mut check = |candidate: &str| {
+            let docs = overlays.get_or_insert_with(|| self.docs.clone());
+            docs.insert(path.clone(), candidate.to_owned());
+            let trial = analyze(docs, &path, &mut self.caches);
+            let edited = trial.file(&path)?;
+            (trial.sources.get(edited).text == candidate)
+                .then_some((trial.sources, trial.analysis.diagnostics))
+        };
+        for action in ide(snapshot).actions_with_analysis(file, start, end, &mut check) {
             // a change of signature is previewed before it is made
             let edit = if action.kind == "refactor.rewrite.signature" {
-                fix_project::signature_edit(&versions, &snapshot.sources, &action.edits)
+                fix_project::signature_edit(&self.versions, &snapshot.sources, &action.edits)
             } else {
                 json!({ "changes": changes(&snapshot.sources, &action.edits) })
             };

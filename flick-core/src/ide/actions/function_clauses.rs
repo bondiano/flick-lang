@@ -7,17 +7,23 @@ use rows::argument_rows;
 use std::collections::HashSet;
 
 use super::super::{Ide, locals, tree};
-use super::{Action, edit, indent_at};
+use super::{Action, AnalyzeEdit, edit, indent_at};
 use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::project::Analyzed;
-use crate::source::{FileId, Span};
+use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns;
 use crate::types::{Range, let_parts};
 
 impl Ide<'_> {
-    pub(super) fn function_clauses(&self, file: FileId, start: u32, end: u32) -> Option<Action> {
+    pub(super) fn function_clauses(
+        &self,
+        file: FileId,
+        start: u32,
+        end: u32,
+        mut check: Option<&mut AnalyzeEdit<'_>>,
+    ) -> Option<Action> {
         let module = self.module(file)?;
         let text = self.text(file);
         let path = tree::path_to(&module.tree, start);
@@ -54,18 +60,26 @@ impl Ide<'_> {
         if start > with.end {
             return None;
         }
+        if check.is_none()
+            && (module.inline
+                || module.expansion.is_some()
+                || !module.editing.is_empty()
+                || needs_project_context(&module.tree))
+        {
+            return None;
+        }
         if fun.node.kind == K::SectionExpr {
             let header = edit(file, fun.start, with.end, fun.header(text, with, first)?);
             let changes = self.section_rows(file, &fun, subject, &arms, header)?;
-            return self.checked_clauses(file, matched, changes);
+            return self.checked_clauses(file, matched, changes, &mut check);
         }
         let binders = subject_binders(module, subject, text)?;
         fun.keep_capture_stages(module)?;
 
-        let rewrite = |fun: &Function<'_>| {
+        let mut rewrite = |fun: &Function<'_>| {
             let header = edit(file, fun.start, with.end, fun.header(text, with, first)?);
             let changes = argument_rows(fun, module, text, &binders, &arms, header)?;
-            self.checked_clauses(file, matched, changes)
+            self.checked_clauses(file, matched, changes, &mut check)
         };
         rewrite(&fun).or_else(|| {
             // A signature may constrain the captures of the partial application,
@@ -83,7 +97,13 @@ impl Ide<'_> {
         })
     }
 
-    fn checked_clauses(&self, file: FileId, matched: &Node, changes: Vec<Edit>) -> Option<Action> {
+    fn checked_clauses(
+        &self,
+        file: FileId,
+        matched: &Node,
+        changes: Vec<Edit>,
+        check: &mut Option<&mut AnalyzeEdit<'_>>,
+    ) -> Option<Action> {
         let header = changes.first()?;
         let keyword = header.span.start + super::to_u32(header.replacement.find("fun")?);
         let mut candidate = self.text(file).to_owned();
@@ -94,48 +114,66 @@ impl Ide<'_> {
             );
         }
         let was_incomplete = self.analysis.diagnostics.iter().any(|d| {
-            d.code == codes::T009
+            d.severity == Severity::Error
+                && d.code == codes::T009
                 && d.span
                     .is_some_and(|s| s.file == file && s.start == matched.range().0)
         });
-        // Standalone checking can omit project-generated declarations. Only compare
-        // those diagnostics when the normal project analysis cannot explain one.
-        let mut baseline = None;
-        if !self.check_edit(file, &candidate, &mut |d| {
+        let source = self.sources.get(file);
+        let mut missing_preserved = !was_incomplete;
+        let mut previous: Vec<_> = self
+            .analysis
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        let mut accepts = |sources: &SourceMap, d: &Diagnostic| {
             if d.severity != Severity::Error {
                 return true;
             }
             let Some(span) = d.span else {
                 return false;
             };
-            if was_incomplete
-                && d.code == codes::T009
-                && span.start == keyword
-                && span.end == keyword + 3
-            {
-                return true;
-            }
-            let Some(old) = original_site(span, &changes) else {
-                return false;
+            let path = &sources.get(span.file).path;
+            let old = if *path == source.path {
+                if !missing_preserved
+                    && d.code == codes::T009
+                    && (span.start, span.end) == (keyword, keyword + 3)
+                {
+                    missing_preserved = true;
+                    return true;
+                }
+                let Some(old) = original_site(span, &changes) else {
+                    return false;
+                };
+                old
+            } else {
+                span
             };
-            let same = |prior: &Diagnostic| {
-                prior.code == d.code && prior.message == d.message && prior.span == Some(old)
-            };
-            self.analysis.diagnostics.iter().any(same)
-                || baseline
-                    .get_or_insert_with(|| {
-                        let mut errors = Vec::new();
-                        self.check_edit(file, self.text(file), &mut |prior| {
-                            if prior.severity == Severity::Error {
-                                errors.push(prior.clone());
-                            }
-                            true
-                        });
-                        errors
+            let prior = previous.iter().position(|prior| {
+                prior.code == d.code
+                    && prior.message == d.message
+                    && prior.span.is_some_and(|s| {
+                        self.sources.get(s.file).path == *path
+                            && s.start == old.start
+                            && s.end == old.end
                     })
-                    .iter()
-                    .any(same)
-        }) {
+            });
+            if let Some(i) = prior {
+                previous.swap_remove(i);
+            }
+            prior.is_some()
+        };
+        let valid = if let Some(analyze) = check.as_deref_mut() {
+            let (sources, diagnostics) = analyze(&candidate)?;
+            sources
+                .files()
+                .any(|f| f.path == source.path && f.text == candidate)
+                && diagnostics.iter().all(|d| accepts(&sources, d))
+        } else {
+            self.check_edit(file, &candidate, &mut |d| accepts(self.sources, d))
+        };
+        if !valid || !missing_preserved {
             return None;
         }
         Some(Action {
@@ -306,6 +344,15 @@ impl<'a> Function<'a> {
         }
         Some(out)
     }
+}
+
+/// A standalone module check cannot expand embedded blocks or reconstruct
+/// the lexical interfaces of nested or applied modules.
+fn needs_project_context(node: &Node) -> bool {
+    matches!(
+        node.kind,
+        K::PluginExpr | K::PluginDecl | K::InlineModuleDecl | K::ModuleApplyDecl
+    ) || node.nodes().any(needs_project_context)
 }
 
 fn has_syntax_error(node: &Node) -> bool {
