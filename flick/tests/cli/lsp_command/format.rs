@@ -44,7 +44,10 @@ fn formatting_writes_the_canonical_forms_of_the_open_documents() {
         "textDocument/formatting",
         &json!({ "textDocument": { "uri": uri(&main) }, "options": { "tabSize": 2, "insertSpaces": true } }),
     );
-    let canonical = MAIN.replace("(fun x ->   x + App.Domain.step)", "(+ App.Domain.step)");
+    let canonical = MAIN.replace(
+        "let bump xs = List.map (fun x ->   x + App.Domain.step) xs",
+        "let bump = List.map (+ App.Domain.step) _",
+    );
     assert_eq!(format["result"][0]["newText"], canonical, "{format}");
     lsp.close();
 }
@@ -98,7 +101,8 @@ let run xs = doubled xs
     assert!(cli.status.success(), "{cli:?}");
     assert_eq!(fixed, fs::read_to_string(&path).expect("read"));
     assert!(
-        fixed.contains("List.map (* 2) xs") && fixed.contains("List.map .name people"),
+        fixed.contains("let doubled = List.map (* 2) _")
+            && fixed.contains("let names = List.map .name _"),
         "{fixed}"
     );
 }
@@ -192,7 +196,8 @@ let names people = List.map (fun p -> p.name) people
         .as_array()
         .expect("edits");
     assert_eq!(edits.len(), 1, "{selected}");
-    assert_eq!(edits[0]["newText"], "(* 2)");
+    // the declaration's own fix, which a later pass follows with the section
+    assert_eq!(edits[0]["newText"], "= List.map (fun x -> x * 2) _");
     lsp.close();
     let cli = flick_in(&dir, &["check", "--fix"]);
     assert!(cli.status.success(), "{cli:?}");
