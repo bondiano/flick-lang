@@ -2,8 +2,9 @@
 // `fun a b -> b - a`, `(+ 10)` is `fun x -> x + 10` and `(10 +)` is
 // `fun x -> 10 + x`. Making one runs nothing; a repeated placeholder is one
 // parameter, so its argument runs once; arguments run in call order however
-// the body uses them. An effectful body runs when the last argument comes,
-// and reads a reference as it is then.
+// the body uses them; a placeholder used twice in calls that print runs
+// each call. An effectful body runs when the last argument comes, and
+// reads a reference as it is then.
 module App.Main exposing (main)
 
 traced : String -> Int ->{Host.Console} Int
@@ -36,3 +37,7 @@ let main () =
   Platform.stdout_line "first stage applied"
   Ref.set offset 100
   Platform.stdout_line (show (pending 5))
+  Platform.stdout_line (show (List.map (* 2) [1, 2, 3]))
+  Platform.stdout_line (show (List.fold_left (+) 0.0 [1.5, 2.5]))
+  Platform.stdout_line (show (({ ..._1; total = _1.total + 1 }) { total = 1; name = "a" }))
+  Platform.stdout_line (show ((traced "called" _1 + traced "called" _1) 5))

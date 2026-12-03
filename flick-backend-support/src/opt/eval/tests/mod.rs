@@ -1,6 +1,8 @@
 //! Unit tests for the bounded concrete evaluator over portable Flick IR (#803).
 
 mod budgets;
+mod definitions;
+mod generate;
 mod limits;
 mod primitives;
 mod primitives_decline;

@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ide::{Decision, Ide, Spot, fresh_prefix, substitute};
-use flick_core::project::{self, Host};
+use flick_core::project::{self, Host, Project};
 use flick_core::source::SourceMap;
 use flick_core::syntax;
 use serde_json::json;
@@ -116,49 +116,7 @@ fn numbered_placeholders(
             )),
         }
     }
-    let prefix = fresh_prefix(files.iter().map(|(_, text)| text.as_str()));
-    let substituted: Vec<_> = files
-        .iter()
-        .map(|(_, text)| substitute(text, &prefix))
-        .collect();
-    let mut planned = Vec::new();
-    if substituted.iter().any(|s| !s.spots.is_empty()) {
-        let docs: HashMap<PathBuf, String> = files
-            .iter()
-            .zip(&substituted)
-            .map(|((path, _), s)| (path.clone(), s.text.clone()))
-            .collect();
-        let overlay = snapshot::overlay(&docs);
-        let mut analyzed = SourceMap::default();
-        let roots: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
-        let analysis = project::analyze(&overlay, &mut analyzed, project.as_ref(), &roots);
-        let ide = Ide {
-            analysis: &analysis,
-            sources: &analyzed,
-        };
-        for ((path, original), s) in files.iter().zip(substituted) {
-            if s.spots.is_empty() {
-                continue;
-            }
-            let shown = path.display().to_string();
-            let decisions = match analysis
-                .modules
-                .iter()
-                .find(|m| analyzed.get(m.file).path == shown)
-            {
-                Some(m) => ide.placeholder_decisions(m.file, &s.spots),
-                // a file no module analyzed binds nothing it could prove
-                None => vec![Decision::Ambiguous; s.spots.len()],
-            };
-            planned.push(Planned {
-                path: path.clone(),
-                shown: host.display(path),
-                original: original.clone(),
-                spots: s.spots,
-                decisions,
-            });
-        }
-    }
+    let planned = plan(&files, project.as_ref(), |path| host.display(path));
     let written = if options.write {
         write(&planned, &mut outcome)
     } else {
@@ -176,6 +134,73 @@ fn numbered_placeholders(
     };
     let _ = io::stdout().lock().write_all(report.as_bytes());
     outcome
+}
+
+/// What the migration does to each of `files`: the spots of its names
+/// spelled `_1`, `_2`, … and the decision on each, `shown` giving the path
+/// a report names.
+fn plan(
+    files: &[(PathBuf, String)],
+    project: Option<&Project>,
+    shown: impl Fn(&Path) -> String,
+) -> Vec<Planned> {
+    let prefix = fresh_prefix(files.iter().map(|(_, text)| text.as_str()));
+    let substituted: Vec<_> = files
+        .iter()
+        .map(|(_, text)| substitute(text, &prefix))
+        .collect();
+    let mut planned = Vec::new();
+    if substituted.iter().any(|s| !s.spots.is_empty()) {
+        let docs: HashMap<PathBuf, String> = files
+            .iter()
+            .zip(&substituted)
+            .map(|((path, _), s)| (path.clone(), s.text.clone()))
+            .collect();
+        let overlay = snapshot::overlay(&docs);
+        let mut analyzed = SourceMap::default();
+        let roots: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
+        let analysis = project::analyze(&overlay, &mut analyzed, project, &roots);
+        let ide = Ide {
+            analysis: &analysis,
+            sources: &analyzed,
+        };
+        for ((path, original), s) in files.iter().zip(substituted) {
+            if s.spots.is_empty() {
+                continue;
+            }
+            let display = path.display().to_string();
+            let decisions = match analysis
+                .modules
+                .iter()
+                .find(|m| analyzed.get(m.file).path == display)
+            {
+                Some(m) => ide.placeholder_decisions(m.file, &s.spots),
+                // a file no module analyzed binds nothing it could prove
+                None => vec![Decision::Ambiguous; s.spots.len()],
+            };
+            planned.push(Planned {
+                path: path.clone(),
+                shown: shown(path),
+                original: original.clone(),
+                spots: s.spots,
+                decisions,
+            });
+        }
+    }
+    planned
+}
+
+/// The files of `files` the migration rewrites, each with its new text, as
+/// `flick migrate numbered-placeholders --write` would write it: what the
+/// editor's migration action edits.
+pub(crate) fn migrated(
+    files: &[(PathBuf, String)],
+    project: Option<&Project>,
+) -> Vec<(PathBuf, String)> {
+    (plan(files, project, |path| path.display().to_string()).into_iter())
+        .filter(Planned::writable)
+        .filter_map(|p| Some((p.path.clone(), p.migrated()?)))
+        .collect()
 }
 
 /// Writes each writable file whose text is still the one the plan read.

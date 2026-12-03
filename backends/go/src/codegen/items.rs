@@ -36,13 +36,18 @@ impl<'a> Gen<'a> {
             ItemKind::Value {
                 name, dicts, body, ..
             } => {
+                self.set_conv_item(name, Some(item.span));
                 let empty = super::go_type::TypeDecls::new();
                 let type_decls = self.decls.unwrap_or(&empty);
                 match super::shape(self.input, type_decls, self.module, &item.kind) {
-                    Shape::Var => {
+                    Shape::Var(ty) => {
+                        if let Some(ref gt) = ty {
+                            self.register_go_type(gt);
+                        }
+                        let go_ty = self.go_type_name(ty.as_ref());
                         let var = a.alloc_str(&names::var(self.module, name));
-                        decls.push((docvec![a, "var ", var, " flickrt.Value"], false));
-                        let (mut stmts, v) = self.block(|g| g.expr(body));
+                        decls.push((docvec![a, "var ", var, " ", go_ty], false));
+                        let (mut stmts, v) = self.block(|g| g.expr_into(body, ty.as_ref()));
                         stmts.push(statement(a, docvec![a, var, " = ", v]).into());
                         init.push(statement(a, block(a, stmts)));
                     }
@@ -53,6 +58,7 @@ impl<'a> Gen<'a> {
                 }
             }
             ItemKind::Destructure { pattern, body, .. } => {
+                self.set_conv_item("<destructure>", Some(item.span));
                 let mut binders = Vec::new();
                 pattern.binders(&mut binders);
                 let mut vars = Vec::with_capacity(binders.len());
@@ -67,8 +73,14 @@ impl<'a> Gen<'a> {
                     g.destructure(pattern, v.code.doc, v.ty);
                     for &(b, var) in &vars {
                         let local = a.text(a.alloc_str(&names::local(b)));
-                        let val = match g.go_types.get(b) {
-                            Some(gt) => gt.box_if_needed(a, local),
+                        let val = match g.go_types.get(b).cloned() {
+                            Some(gt) => {
+                                g.record_boundary_conv(
+                                    super::list_conv::ListConvDirection::Box,
+                                    &gt,
+                                );
+                                gt.box_if_needed(a, local)
+                            }
                             None => local,
                         };
                         g.emit(docvec![a, var, " = ", val]);
@@ -77,11 +89,14 @@ impl<'a> Gen<'a> {
                 init.push(statement(a, block(a, stmts)));
             }
             ItemKind::Foreign(f) => {
+                self.conv.suppress = true;
                 if let Some(decl) = self.foreign(f, item.span) {
                     decls.push((decl, self.lines > lines));
                 }
+                self.conv.suppress = false;
             }
             ItemKind::Instance { info, methods } => {
+                self.set_conv_item(&info.name, Some(item.span));
                 decls.extend(self.method_functions(&item.kind));
                 let id = a.alloc_str(&names::instance(self.module, &info.name));
                 let dicts = self.bind_givens(&info.context);
@@ -121,7 +136,7 @@ impl<'a> Gen<'a> {
         let effectful = shape.effectful();
         let types = match shape {
             Shape::Func { types, .. } => types,
-            Shape::Var => Types::default(),
+            Shape::Var(_) => Types::default(),
         };
         self.register_types(&types);
         self.fiber = effectful.then_some("fb");

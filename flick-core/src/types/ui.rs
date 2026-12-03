@@ -9,7 +9,7 @@ use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::sugar::use_application;
+use crate::syntax::sugar::on_use_application;
 
 impl Checker<'_> {
     /// The innermost module a block around the expression opens that exports
@@ -205,7 +205,7 @@ impl Keyed {
         }
         if node.kind == K::UseStmt {
             // what it applies and the function it passes
-            return self.walk(&use_application(node), in_function, names, watched);
+            return on_use_application(node, |app| self.walk(app, in_function, names, watched));
         }
         let parts: Vec<&Node> = node.nodes().collect();
         self.visit(node, &parts, in_function, names, watched);

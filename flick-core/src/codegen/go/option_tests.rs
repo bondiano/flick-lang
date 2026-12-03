@@ -115,7 +115,8 @@ fn concrete_option_layouts_choose_sentinel_or_flag_and_preserve_nesting() {
         "{go}"
     );
 
-    // Sentinel layouts for Bool and provably non-nil payloads (ADT, List, Record).
+    // Sentinel layouts for Bool and provably non-nil payloads (ADT, Record),
+    // and Opt[[]T] presence flag for concrete typed slices (so None != Some []).
     assert!(
         go.contains("func F_App__opt_bool(fb *flickrt.Fiber, l_b bool) flickrt.OptBool"),
         "{go}"
@@ -130,7 +131,7 @@ fn concrete_option_layouts_choose_sentinel_or_flag_and_preserve_nesting() {
     );
     assert!(
         go.contains(
-            "func F_App__opt_list(fb *flickrt.Fiber, l_ok bool, l_xs flickrt.Value) flickrt.OptRef"
+            "func F_App__opt_list(fb *flickrt.Fiber, l_ok bool, l_xs []int32) flickrt.Opt[[]int32]"
         ),
         "{go}"
     );

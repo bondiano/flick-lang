@@ -21,15 +21,20 @@ typed-ir = []
 # Opt-in whole-program polymorphic specialization + boxed-cell fallback for
 # layout-aware backends; omitted from existing JS/Go components and browser
 # builds until a target backend opts in.
-specialize = []
+specialize = ["dep:ciborium", "dep:sha2"]
 
 [build-dependencies]
 serde_json = { workspace = true }
 
 [dependencies]
+ciborium = { version = "0.2.2", optional = true }
+sha2 = { version = "0.10.9", optional = true }
 flick-ir = { path = "../flick-ir" }
 fln-literals = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Unit tests exercise specialization even when the production feature is off.
+ciborium = "0.2.2"
+sha2 = "0.10.9"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

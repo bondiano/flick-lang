@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::tests::{builtin_arity, builtin_generic};
+use super::tests::{builtin_arity, builtin_definition, builtin_generic};
 use crate::codegen::test_options::resolved_by;
 use crate::codegen::{EffectBridge, Known, Labels, Options, js};
 use crate::ir::lang_items;
@@ -33,16 +33,18 @@ pub(super) fn emit_js_with_reviewed_primitives(
         EffectBridge::Absent,
         &|_, _| None,
     );
-    let counters = portable::optimize_with_eval(
-        &mut ir,
-        &|name: &str| interface.exports_value(name),
-        &builtin_generic,
-        &builtin_arity,
-        &known,
-        &builtin,
-        config,
-        &primitives,
-    );
+    let ctx = portable::OptimizeContext {
+        exported: &|name: &str| interface.exports_value(name),
+        generics: &builtin_generic,
+        definitions: &builtin_definition,
+        arity: &builtin_arity,
+        lang: &known,
+        builtin: &builtin,
+        eval_config: config,
+        primitives: &primitives,
+        inline_cost: &portable::NoInlineCost,
+    };
+    let counters = portable::optimize_with_cost(&mut ir, &ctx).eval;
     let resolved = resolved_by(&ir, &str::to_owned);
     let options = Options {
         builtins: &[],

@@ -152,15 +152,17 @@ pub struct Extras {
 }
 
 /// The function `name` of `module`, a module of the build or a built-in one,
-/// with its dictionary parameters and body for the optimizer to copy.
+/// with its dictionary parameters and body: for the optimizer to copy, or,
+/// `kept`, also one that names what its module keeps, for the evaluator to run.
 fn generic_of(
     modules: &[Compiled],
     module: &str,
     name: &str,
     by_class: bool,
+    kept: bool,
 ) -> Option<opt::Generic> {
     if let Some(m) = modules.iter().find(|m| m.name == module) {
-        return opt::names_only(&m.ir, name, &|n| m.interface.exports_value(n));
+        return opt::names_only(&m.ir, name, &|n| kept || m.interface.exports_value(n));
     }
     let ir = builtin_modules_of(by_class)
         .iter()
@@ -168,7 +170,7 @@ fn generic_of(
     let interface = types::builtins_of(by_class)
         .iter()
         .find(|i| i.module == module)?;
-    opt::names_only(ir, name, &|n| interface.exports_value(n))
+    opt::names_only(ir, name, &|n| kept || interface.exports_value(n))
 }
 
 /// How many arguments `name` of `module` takes before its body runs, for
@@ -246,12 +248,14 @@ pub(super) fn optimized_with_cost(
                 .iter()
                 .any(|p| p.bindings.iter().any(|n| n == name))
     };
-    let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class);
+    let generics = |m: &str, name: &str| generic_of(modules, m, name, by_class, false);
+    let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
     let report = opt::optimize_with_cost(
         &mut ir,
         &exported,
         &generics,
+        &definitions,
         &arity,
         primitives,
         inline_cost,

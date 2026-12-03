@@ -20,7 +20,7 @@ ide = []
 native-js = ["dep:flick-backend-js"]
 # projects on disk: manifests, installed packages, published artifacts,
 # source maps and the docs of the built-in sources
-native-project = ["native-js", "dep:flick-backend-go", "dep:toml", "dep:semver", "dep:sha2", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project"]
+native-project = ["native-js", "dep:blake3", "dep:ciborium", "dep:flick-backend-go", "dep:toml", "dep:semver", "dep:sha2", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project"]
 # verification of function contracts in `PureTotalV2`, which `flick prove`
 # is the only caller of; off in browser builds
 contracts = []
@@ -48,6 +48,8 @@ toml = "1.1.8"
 rustix = { version = "1.1.6", features = ["time"] }
 
 [dependencies]
+blake3 = { version = "1.8.9", optional = true }
+ciborium = { version = "0.2.2", optional = true }
 flick-backend-go = { path = "../backends/go", optional = true }
 flick-backend-js = { path = "../backends/js", optional = true }
 flick-backend-support = { path = "../flick-backend-support", default-features = false }

@@ -159,6 +159,7 @@ fn run_opt(module: &mut Module, cost: &dyn InlineCost) -> ModuleInlineStats {
     let ctx = OptimizeContext {
         exported: &|_| true,
         generics: &|_, _| None,
+        definitions: &|_, _| None,
         arity: &|_, _| None,
         lang: &known,
         builtin: &|_| false,

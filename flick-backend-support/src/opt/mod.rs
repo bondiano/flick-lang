@@ -84,9 +84,9 @@ const NO_ARITY: usize = usize::MAX;
 pub type Generics<'a> = &'a dyn Fn(&str, &str) -> Option<Generic>;
 
 /// Optimizes `module` in place; `exported` tells the values importers see,
-/// `generics` what [`specialize`] may copy and [`inline`] may inline from
-/// other modules, `arity` how many arguments a function of another module
-/// takes before its body runs.
+/// `generics` what [`specialize`] may copy, [`inline`] may inline and the
+/// evaluator may run from other modules, `arity` how many arguments a
+/// function of another module takes before its body runs.
 pub fn optimize(
     module: &mut Module,
     exported: &dyn Fn(&str) -> bool,
@@ -128,6 +128,7 @@ pub fn optimize_legacy_bare(
     let ctx = OptimizeContext {
         exported,
         generics,
+        definitions: generics,
         arity,
         lang,
         builtin,
@@ -157,6 +158,7 @@ pub fn optimize_with_eval(
     let ctx = OptimizeContext {
         exported,
         generics,
+        definitions: generics,
         arity,
         lang,
         builtin,
@@ -168,7 +170,8 @@ pub fn optimize_with_eval(
 }
 
 /// Optimizes `module` in place with both [`eval::PrimitiveEval`] and a target
-/// [`InlineCost`] model, returning evaluator and per-module inlining statistics.
+/// [`InlineCost`] model, returning evaluator and per-module inlining statistics;
+/// the evaluator runs the `definitions` of other modules, not only `generics`.
 pub fn optimize_with_cost(module: &mut Module, ctx: &OptimizeContext<'_>) -> OptimizeReport {
     optimize_inner(module, ctx, true)
 }
@@ -320,12 +323,12 @@ fn run_round(
             }
         }
     }
-    let eval_lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
+    let eval_lookup = devirt::Lookup::new(module, ctx.definitions, ctx.lang);
     if eval::run_module_pass_with_types(
         module,
         ctx.exported,
         &eval_lookup,
-        ctx.generics,
+        ctx.definitions,
         ctx.lang,
         ctx.primitives,
         ctx.eval_config,

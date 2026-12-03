@@ -1,0 +1,14 @@
+diff --git a/backends/js/src/component/optimize.rs b/backends/js/src/component/optimize.rs
+index 8f75c875c..803cc20e7 100644
+--- a/backends/js/src/component/optimize.rs
++++ b/backends/js/src/component/optimize.rs
+@@ -87,6 +87,9 @@ pub(super) fn module(
+                 .any(|p| p.bindings.iter().any(|n| n == name))
+     };
+     let generics = |owner: &str, name: &str| {
++        if owner != module.name {
++            return None;
++        }
+         let module = data.program.modules.iter().find(|m| m.name == owner)?;
+         let facts = data.facts.get(owner)?;
+         opt::names_only(module, name, &|name| {

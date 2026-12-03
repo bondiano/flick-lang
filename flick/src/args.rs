@@ -292,6 +292,11 @@ pub struct FmtArguments {
     #[arg(long)]
     pub check: bool,
 
+    /// Lay files out only: keep each function in the form it is written,
+    /// even where `[lint] short-functions` asks for a shorter one.
+    #[arg(long)]
+    pub layout_only: bool,
+
     /// Format source from stdin to stdout (for editors).
     #[arg(long)]
     pub stdin: bool,

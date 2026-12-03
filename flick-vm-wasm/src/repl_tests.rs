@@ -220,12 +220,12 @@ fn live_ref_counter_persists_across_phrases_and_extracts_let_bang_binders() {
     assert_eq!(lb["binders"][0]["wireValue"]["kind"], "ref");
     assert_eq!(lb["binders"][0]["wireValue"]["inner"]["text"], "0");
 
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 1)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 1)")["kind"], "value");
     let v1 = d.eval("Ref.get c");
     assert_eq!(v1["kind"], "value");
     assert_eq!(v1["wireValue"], json!({ "kind": "number", "text": "1" }));
 
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 1)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 1)")["kind"], "value");
     let v2 = d.eval("Ref.get c");
     assert_eq!(v2["wireValue"], json!({ "kind": "number", "text": "2" }));
 
@@ -247,7 +247,7 @@ fn fuel_limit_stops_infinite_recursion_and_preserves_live_heap() {
     d.core.rollback_last();
 
     // Live Ref heap survived the runaway phrase intact.
-    assert_eq!(d.eval("Ref.update c (fun n -> n + 1)")["kind"], "value");
+    assert_eq!(d.eval("Ref.update c (+ 1)")["kind"], "value");
     let live = d.eval("Ref.get c");
     assert_eq!(live["wireValue"], json!({ "kind": "number", "text": "42" }));
 
@@ -428,7 +428,7 @@ fn handle_and_provide_persist_across_phrases() {
         d.eval("effect Ask =\n  ask : Unit ->{} Int")["kind"],
         "declaration"
     );
-    let h = d.handle("fun body -> try body () with | Ask.ask () -> 99");
+    let h = d.handle("(try _ () with | Ask.ask () -> 99)");
     assert_eq!(h["kind"], "declaration");
     let got = d.eval("Ask.ask ()");
     assert_eq!(got["kind"], "value");

@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use flick_ir::{Arith, BinOp, Dict, ExprKind, Item, ItemKind, Lit, Num, Stage, Stmt};
 
+use super::super::defs::MAX_EXTERNAL_DEFS;
 use super::super::materialize::{
     MaterializeContext, MaterializeLimits, check_profitability, expr_cost, materialize,
 };
@@ -512,9 +513,10 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
 fn external_polymorphic_preload_is_deterministic_at_cap() {
     use crate::opt::devirt;
 
-    // Reference 300 external instances in reversed insertion order alongside a
-    // polymorphic `Dict::Given` method call: `DefTable::build` must always load
-    // the exact same lexicographically first `MAX_EXTERNAL_DEFS` (256) entries.
+    // Reference more external instances than `MAX_EXTERNAL_DEFS`, in reversed
+    // insertion order, alongside a polymorphic `Dict::Given` method call:
+    // `DefTable::build` must always load the same lexicographically first
+    // `MAX_EXTERNAL_DEFS` entries.
     let poly_fn = Item {
         kind: ItemKind::Value {
             name: "poly".into(),
@@ -537,8 +539,9 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
         span: sp(0, 1),
     };
     let mut items = vec![poly_fn];
-    for idx in (0..300_usize).rev() {
-        let inst = format!("Inst{idx:03}");
+    let count = MAX_EXTERNAL_DEFS + 44;
+    for idx in (0..count).rev() {
+        let inst = format!("Inst{idx:04}");
         let call = app(
             ex(ExprKind::Dicts(
                 Box::new(global("App", "poly")),
@@ -550,7 +553,7 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
             )),
             int(0),
         );
-        items.push(val_item(&format!("use_{idx:03}"), call));
+        items.push(val_item(&format!("use_{idx:04}"), call));
     }
     let module = empty_module("App", items);
     let known = Known::of(&[]);
@@ -567,11 +570,15 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
 
     let first = DefTable::build(&module, &lookup, &generics, &known);
     let second = DefTable::build(&module, &lookup, &generics, &known);
-    for idx in 0..300_usize {
-        let inst = format!("Inst{idx:03}");
+    for idx in 0..count {
+        let inst = format!("Inst{idx:04}");
         let loaded_1 = first.method("Ext", &inst, "m").is_some();
         let loaded_2 = second.method("Ext", &inst, "m").is_some();
         assert_eq!(loaded_1, loaded_2, "determinism mismatch at {inst}");
-        assert_eq!(loaded_1, idx < 256, "unexpected preload boundary at {inst}");
+        assert_eq!(
+            loaded_1,
+            idx < MAX_EXTERNAL_DEFS,
+            "unexpected preload boundary at {inst}"
+        );
     }
 }

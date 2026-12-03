@@ -1,0 +1,244 @@
+// Unboxed concrete Go slices ([]T) and JS dense arrays (#1050):
+// literals, cons/spread sharing and immutability, tail-slice loops,
+// Option (List T) None vs Some [] distinction, nested lists and closed
+// aggregates, #743 fallback round-trips (order, show, and canonical JSON),
+// and stable List.sort / List.sort_by on typed lists.
+module Language.TypedLists exposing (tests)
+
+import Test
+
+type Tag = TagA Int | TagB (List Int) | TagEmpty
+  deriving Eq, Ord, Hash, Show, Schema
+
+type alias Item = { sku : String; qty : Int }
+  deriving Schema
+
+type alias Batch = {
+  id : Int
+  tags : List String
+  counts : List Int
+  note : Option (List Int)
+} deriving Schema
+
+// Self tail-recursive slice traversal over a typed `List Int` (`[]int32` on Go).
+sum_tail : Int -> List Int -> Int
+let rec sum_tail acc xs =
+  match xs with
+  | [] -> acc
+  | [head, ...rest] -> sum_tail (acc + head) rest
+
+// Non-empty two-element prefix pattern + tail slice.
+pair_deltas : List Int -> List Int -> List Int
+let rec pair_deltas acc xs =
+  match xs with
+  | [a, b, ...rest] -> pair_deltas ([b - a] ++ acc) ([b] ++ rest)
+  | _ -> List.reverse acc
+
+// Fallback #1: Polymorphic recursion under a `forall` signature.
+type Nested a = Flat a | Nest (Nested (List a))
+
+nested_sum_depth : forall a. Nested a -> Int
+let rec nested_sum_depth value =
+  match value with
+  | Flat _ -> 0
+  | Nest inner -> 1 + nested_sum_depth inner
+
+// Fallback #2: Higher-rank polymorphic list transformer (`[]T -> Value -> []T`).
+twice_poly :
+  (forall a. List a -> List a) -> List Int -> List (Int, String) -> (List Int, List (Int, String))
+let twice_poly f xs pairs = (f (f xs), f pairs)
+
+// Fallback #3: Packed first-class module holding an abstract `List Item`.
+type module BatchStore =
+  type T
+  initial : T
+  extend : T -> T
+  export_items : T -> List Item
+
+module ConcreteBatchStore exposing (T, initial, extend, export_items) =
+  type alias T = List Item
+
+  initial : T
+  let initial = [{ sku = "pen"; qty = 2 }, { sku = "pad"; qty = 5 }]
+
+  extend : T -> T
+  let extend = ([{ sku = "ink"; qty = 1 }] ++)
+
+  export_items : T -> List Item
+  let export_items xs = xs
+
+run_store : Module BatchStore -> List Item
+let run_store m =
+  unpack m as S in S.export_items (S.extend S.initial)
+
+// Fallback #4: Existential GADT holding `Show` + `Eq` dictionaries over typed lists.
+type AnyList =
+  | (Eq a, Show a) => AnyList (List a) : AnyList
+
+describe_any_list : AnyList -> String
+let describe_any_list box =
+  match box with
+  | AnyList xs ->
+    let doubled = xs ++ xs
+    show (xs == List.take (List.length xs) doubled) ++ ":" ++ show xs
+
+encode_json : Schema a -> a -> String
+let encode_json s value =
+  match Codec.encode_result (Codec.json s) value with
+  | Ok json -> Json.stringify json
+  | Err (SchemaError issues) -> String.join "; " (List.map (_1.path ++ ": " ++ _1.message) issues)
+
+roundtrip_json : Schema a -> a -> Result SchemaError a
+let roundtrip_json s value =
+  match Json.parse (encode_json s value) with
+  | Ok raw -> Codec.decode_result (Codec.json s) raw
+  | Err err -> Err err
+
+classify_opt_ints : Option (List Int) -> String
+let classify_opt_ints opt =
+  match opt with
+  | None -> "none"
+  | Some [] -> "some-empty"
+  | Some [x, ...rest] -> "some:" ++ show x ++ ":" ++ show (List.length rest)
+
+tests : List Test.Test
+let tests = [
+  Test.test
+    "typed slice literals, cons/append sharing without aliasing bugs, and tail-offset loops"
+    (fun () ->
+      let base = [10, 20, 30]
+      let left = [1] ++ base
+      let right = [2] ++ base
+      let appended1 = base ++ [40]
+      let appended2 = base ++ [50]
+      let taken = List.take 2 base
+      let grown_taken = taken ++ [99]
+      let nums = List.range 1 101
+      Test.all [
+        Test.equal [10, 20, 30] base,
+        Test.equal [1, 10, 20, 30] left,
+        Test.equal [2, 10, 20, 30] right,
+        Test.equal [10, 20, 30, 40] appended1,
+        Test.equal [10, 20, 30, 50] appended2,
+        Test.equal [10, 20, 99] grown_taken,
+        Test.equal [10, 20, 30] base,
+        Test.equal 5050 (sum_tail 0 nums),
+        Test.equal [3, -2, 7] (pair_deltas [] [4, 7, 5, 12]),
+      ]
+    ),
+  Test.test
+    "Option (List T) distinguishes None from Some [] across pattern matches, helpers, and aggregates"
+    (fun () ->
+      let none_ints : Option (List Int) = None
+      let some_empty : Option (List Int) = Some []
+      let some_vals : Option (List Int) = Some [7, 8]
+      Test.all [
+        Test.equal ("none", "some-empty", "some:7:1") (
+          classify_opt_ints none_ints,
+          classify_opt_ints some_empty,
+          classify_opt_ints some_vals,
+        ),
+        Test.equal (false, true, true) (
+          Option.is_some none_ints,
+          Option.is_some some_empty,
+          Option.is_some some_vals,
+        ),
+        Test.equal [99] (Option.with_default [99] none_ints),
+        Test.equal [] (Option.with_default [99] some_empty),
+        Test.equal (Some []) (List.tail [42]),
+        Test.equal None (List.tail ([] : List Int)),
+        Test.equal (Some []) (List.init [42]),
+        Test.equal None (List.init ([] : List Int)),
+        Test.equal false (none_ints == some_empty),
+        Test.equal ("None", "Some []") (show none_ints, show some_empty),
+      ]
+    ),
+  Test.test
+    "nested lists and lists inside closed records, concrete tuples, and closed ADTs"
+    (fun () ->
+      let matrix : List (List Int) = [[1, 2], [], [3, 4, 5]]
+      let flat = List.flat_map (List.map (* 10)) matrix
+      let bigs = List.sort [100000000000000000000n, -5n, 42n, 0n]
+      let zipped = List.zip [1, 2, 3] ["a", "b", "c"]
+      let (unz_i, unz_s) = List.unzip zipped
+      let adts = [TagEmpty, TagA 3, TagB [4, 5], TagB []]
+      let batch : Batch = {
+        id = 7
+        tags = ["go", "slices"]
+        counts = [10, 20]
+        note = Some []
+      }
+      Test.all [
+        Test.equal [10, 20, 30, 40, 50] flat,
+        Test.equal [-5n, 0n, 42n, 100000000000000000000n] bigs,
+        Test.equal "[-5n, 0n, 42n, 100000000000000000000n]" (show bigs),
+        Test.equal ([1, 2, 3], ["a", "b", "c"]) (unz_i, unz_s),
+        Test.equal true (TagB [1, 2] == TagB [1, 2]),
+        Test.equal false (TagB [1, 2] == TagB [1, 3]),
+        Test.equal LT (compare (TagB [1, 2]) (TagB [1, 3])),
+        Test.equal "[TagEmpty, TagA 3, TagB [4, 5], TagB []]" (show adts),
+        Test.equal (Ok batch) (roundtrip_json Batch.schema batch),
+      ]
+    ),
+  Test.test
+    "#743 fallback round-trips preserve elements, order, show, and canonical JSON"
+    (fun () ->
+      let depth = nested_sum_depth (Nest (Nest (Flat [[1, 2], [3]])))
+      let (rev2, rev_pairs) =
+        twice_poly List.reverse [1, 2, 3, 4] [(1, "one"), (2, "two"), (3, "three")]
+      let items = run_store (pack ConcreteBatchStore as BatchStore)
+      let gadt_int = describe_any_list (AnyList [10, 20, 30])
+      let gadt_pair = describe_any_list (AnyList [(1, "a"), (2, "b")])
+      let items_json = encode_json (Schema.list Item.schema) items
+      Test.all [
+        Test.equal 2 depth,
+        Test.equal [1, 2, 3, 4] rev2,
+        Test.equal [(3, "three"), (2, "two"), (1, "one")] rev_pairs,
+        Test.equal "[1, 2, 3, 4]" (show rev2),
+        Test.equal "[(3, \"three\"), (2, \"two\"), (1, \"one\")]" (show rev_pairs),
+        Test.equal
+          "[{ qty = 1, sku = \"ink\" }, { qty = 2, sku = \"pen\" }, { qty = 5, sku = \"pad\" }]"
+          (show items),
+        Test.equal
+          "[{\"qty\":1,\"sku\":\"ink\"},{\"qty\":2,\"sku\":\"pen\"},{\"qty\":5,\"sku\":\"pad\"}]"
+          items_json,
+        Test.equal (Ok items) (roundtrip_json (Schema.list Item.schema) items),
+        Test.equal "true:[10, 20, 30]" gadt_int,
+        Test.equal "true:[(1, \"a\"), (2, \"b\")]" gadt_pair,
+      ]
+    ),
+  Test.test "List.sort and List.sort_by are stable on typed lists with duplicate keys" (fun () ->
+    let keyed = [
+      (3, "first-3"),
+      (1, "first-1"),
+      (2, "first-2"),
+      (1, "second-1"),
+      (3, "second-3"),
+      (1, "third-1"),
+      (2, "second-2"),
+    ]
+    let by_key = List.sort_by (fun (k1, _) (k2, _) -> compare k1 k2) keyed
+    let full_ord =
+      List.sort [
+        (2, "b"),
+        (1, "b"),
+        (2, "a"),
+        (1, "a"),
+        (1, "b"),
+      ]
+    Test.all [
+      Test.equal
+        [
+          (1, "first-1"),
+          (1, "second-1"),
+          (1, "third-1"),
+          (2, "first-2"),
+          (2, "second-2"),
+          (3, "first-3"),
+          (3, "second-3"),
+        ]
+        by_key,
+      Test.equal [(1, "a"), (1, "b"), (1, "b"), (2, "a"), (2, "b")] full_ord,
+    ]
+  ),
+]
