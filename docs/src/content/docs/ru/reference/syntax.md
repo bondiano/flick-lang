@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 0345e903471ff2c2
+source_hash: 334ddb6bd7cb58cc
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -599,8 +599,7 @@ class Collection c a | c -> a =
   empty : c
 
 instance Show Shape =
-  let show shape =
-    match shape with
+  let show = fun
     | Circle _ _ -> "circle"
     | _ -> "other"
 
@@ -1116,6 +1115,8 @@ let for_sid sid incoming =
 ```
 
 В этом примере `Stream.filter_map` оставляет подходящее сообщение, возвращённое как `Ok msg`. Для списков `List.filter_map` оставляет `Some msg` и отбрасывает `None`. Для одного аргумента запись `(match _ with …)` тоже даёт функцию.
+
+Уже написанную функцию, всё тело которой состоит из `match` по аргументам, можно преобразовать в редакторе действием **Convert match to function clauses**. [Пример преобразования](../editor/#преобразование-match-в-функцию-с-ветвями)
 
 В примере с каналами функция принимает 24 аргумента в несколько этапов. Программа проверяет все 100 ветвей. [Пример с 24 каррированными аргументами](https://github.com/bondiano/flick-lang/blob/main/examples/clause-dispatch/README.ru.md)
 
