@@ -61,7 +61,7 @@ fn identities(
 
 #[test]
 fn callee_edit_changes_transitive_code_but_keeps_local_caller_body() {
-    let source = "module Calls exposing (outer, other)\n\
+    let source = "module Calls exposing (outer, other, middle)\n\
         leaf : Int -> Int\nlet leaf _ = 1\n\
         middle : Int -> Int\nlet middle n = leaf n\n\
         outer : Int -> Int\nlet outer n = middle n\n\
