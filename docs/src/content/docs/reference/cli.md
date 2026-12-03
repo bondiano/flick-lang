@@ -263,9 +263,11 @@ with `schema-version`: `diagnostic`, `log` (service messages),
 without a location), then `related` locations with their messages and
 `fixes` (a message, `safe` when `check --fix` applies it, and edits, each a
 `path`, a `range` and a `replacement`). A canonical rewrite (`FLICK-T097`)
-also has `rewrite`: its stable `rule` (`canonical.accessor`,
-`canonical.operator`, `canonical.operator-section`,
-`canonical.anonymous-section`, `canonical.numbered-section`), its `safety`
+also has `rewrite`: its stable `rule` (`canonical.reference`,
+`canonical.accessor`, `canonical.operator`,
+`canonical.partial-application`, `canonical.operator-section`,
+`canonical.application-hole`, `canonical.anonymous-section`,
+`canonical.numbered-section`), its `safety`
 (`desugaring-equivalent` and `proven-safe` are applied without asking,
 `manual-refactoring` and `unsupported` never), the `costs` of the written
 form and of the replacement (`tokens`, then the `rank` of the form's family;

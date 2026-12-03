@@ -43,12 +43,26 @@ impl Family {
     /// The stable id of the rule that rewrites a function to this family.
     fn rule(self) -> &'static str {
         match self {
+            Family::Reference => "canonical.reference",
             Family::Accessor => "canonical.accessor",
             Family::Operator => "canonical.operator",
+            Family::PartialApplication => "canonical.partial-application",
             Family::OperatorSection => "canonical.operator-section",
+            Family::ApplicationHole => "canonical.application-hole",
             Family::Anonymous => "canonical.anonymous-section",
             Family::Numbered => "canonical.numbered-section",
+            Family::Composition => "canonical.composition",
             Family::Lambda => "canonical.lambda",
+        }
+    }
+
+    /// Why a rewrite to this family keeps the function. A reference or a
+    /// partial application drops the `fun`, which the checker shows runs
+    /// nothing when it is made; the other forms desugar to the `fun`.
+    fn safety(self) -> Safety {
+        match self {
+            Family::Reference | Family::PartialApplication => Safety::ProvenSafe,
+            _ => Safety::DesugaringEquivalent,
         }
     }
 }
@@ -247,7 +261,7 @@ impl Checker<'_> {
         let edit = self.edit(start, end, &form);
         let rewrite = Rewrite {
             rule: after.1.rule(),
-            safety: Safety::DesugaringEquivalent,
+            safety: after.1.safety(),
             costs: [before, after].map(|(tokens, family)| Cost {
                 tokens: u32::try_from(tokens).unwrap_or(u32::MAX),
                 rank: family as u8,

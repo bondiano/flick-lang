@@ -400,3 +400,37 @@ fn neither_direction_of_a_one_operand_operator_is_rewritten_to_the_other() {
         );
     }
 }
+
+#[test]
+fn a_forwarding_rewrite_names_its_rule_and_why_it_keeps_the_function() {
+    for (body, rule, safety) in [
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> negate x) xs\n",
+            "canonical.reference",
+            Safety::ProvenSafe,
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add 1 x) xs\n",
+            "canonical.partial-application",
+            Safety::ProvenSafe,
+        ),
+        (
+            "f : List Int -> List Int\nlet f xs = List.map (fun x -> add x 1) xs\n",
+            "canonical.application-hole",
+            Safety::DesugaringEquivalent,
+        ),
+        (
+            "f : Item -> Float\nlet f = .price >> (* 0.9)\n",
+            "canonical.anonymous-section",
+            Safety::DesugaringEquivalent,
+        ),
+    ] {
+        let reports = run(&format!("{CALLED}{body}"), ShortFunctions::Require);
+        let [fix] = &reports[0].fixes[..] else {
+            panic!("{body}: {reports:?}")
+        };
+        let rewrite = fix.rewrite.as_ref().expect("a rewrite");
+        assert_eq!((rewrite.rule, rewrite.safety), (rule, safety), "{body}");
+        assert!(fix.safe, "{body}");
+    }
+}
