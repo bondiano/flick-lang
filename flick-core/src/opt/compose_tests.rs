@@ -191,3 +191,26 @@ fn a_call_that_acquires_into_an_owner_keeps_its_shape() {
     );
     assert_eq!(free, nested);
 }
+
+/// A value that is a known function given fewer arguments than it takes,
+/// each a value or a function written there, is the function it stands
+/// for: inlined and folded where it is called. Only the name of its
+/// parameter, which the source does not write, differs.
+#[test]
+fn a_partially_applied_value_is_the_function_it_stands_for() {
+    let same_but = |short: &str, long: &str, param: &str, uses: &str| {
+        assert_eq!(js(short, uses).replace("$eta0", param), js(long, uses));
+    };
+    same_but(
+        "count : Option Int -> Int\nlet count = Option.with_default 0\n\n",
+        "count : Option Int -> Int\nlet count o = Option.with_default 0 o\n\n",
+        "o",
+        "  say (show (count (Some (seen 12))))\n  say (show (count None))",
+    );
+    same_but(
+        "adults : List Int -> List Int\nlet adults = List.filter (>= 18)\n\n",
+        "adults : List Int -> List Int\nlet adults xs = List.filter (>= 18) xs\n\n",
+        "xs",
+        "  say (show (adults [seen 12, 30]))",
+    );
+}
