@@ -36,10 +36,9 @@ let run_inv_all = Invariant.run_choice_t identity _
 reverse_choices : (Choices a)^c -> (Choices a)^c
 let reverse_choices (Choices first rest) =
   rev_into : a^c -> (List a)^c -> (List a)^c -> (Choices a)^c
-  let rec rev_into head_acc tail_acc remaining =
-    match remaining with
-    | [] -> Choices head_acc tail_acc
-    | [item, ...more] -> rev_into item ([head_acc] ++ tail_acc) more
+  let rec rev_into = fun
+    | head_acc, tail_acc, [] -> Choices head_acc tail_acc
+    | head_acc, tail_acc, [item, ...more] -> rev_into item ([head_acc] ++ tail_acc) more
   rev_into first [] rest
 
 tests : List Test.Test

@@ -125,11 +125,10 @@ let rest priority order left queue pass =
 /// Whether a resting price is good enough for an order on `side` with
 /// `limit`.
 crosses : Side -> Price -> Int -> Bool
-let crosses side limit resting_price =
-  match (side, limit) with
-  | (_, Market) -> true
-  | (Buy, Limit price) -> resting_price <= price
-  | (Sell, Limit price) -> resting_price >= price
+let crosses = fun
+  | _, Market, _ -> true
+  | Buy, Limit price, resting_price -> resting_price <= price
+  | Sell, Limit price, resting_price -> resting_price >= price
 
 place : Order -> Book -> (Book, List Event)
 let place order (Book book) =
@@ -160,13 +159,12 @@ let refusal live order =
 
 /// The book after one command, and what happened, in order.
 step : Command -> Book -> (Book, List Event)
-let step command (Book book) =
-  match command with
-  | Cancel id ->
+let step = fun
+  | Cancel id, (Book book) ->
     match HashMap.get id book.live with
     | Some left -> (Book { ...book; live = HashMap.remove id book.live }, [Cancelled id left.qty])
     | None -> (Book book, [Refused id UnknownOrder])
-  | Place order ->
+  | Place order, (Book book) ->
     match refusal book.live order with
     | Some reason -> (Book book, [Refused order.id reason])
     | None -> place order (Book book)
@@ -180,10 +178,9 @@ let live_orders live queue =
 
 /// The resting orders of a side as `(id, price, quantity)`, best first.
 resting : Side -> Book -> List (Int, Int, Int)
-let resting side (Book book) =
-  match side with
-  | Buy -> live_orders book.live book.bids
-  | Sell -> live_orders book.live book.asks
+let resting = fun
+  | Buy, (Book book) -> live_orders book.live book.bids
+  | Sell, (Book book) -> live_orders book.live book.asks
 
 best_price : Ord p => Live -> PriorityQueue p Resting -> Option Int
 let best_price live queue =
@@ -215,7 +212,6 @@ let rec gather live n queue found =
 /// The first `n` price levels of a side, best first: each price with the
 /// quantity resting there.
 levels : Int -> Side -> Book -> List (Int, Int)
-let levels n side (Book book) =
-  match side with
-  | Buy -> List.reverse (gather book.live n book.bids [])
-  | Sell -> List.reverse (gather book.live n book.asks [])
+let levels = fun
+  | n, Buy, (Book book) -> List.reverse (gather book.live n book.bids [])
+  | n, Sell, (Book book) -> List.reverse (gather book.live n book.asks [])

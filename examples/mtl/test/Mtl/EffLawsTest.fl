@@ -41,8 +41,7 @@ samples : Arbitrary.Arbitrary (Float, Float, Float, Float)
 let samples = Arbitrary.zip4 ints ints ints ints
 
 require_passed : Arbitrary.CheckResult e a ->{; Test.AssertionFailed} Unit
-let require_passed result =
-  match result with
+let require_passed = fun
   | Arbitrary.Passed report -> expect report.runs |> to.equal 100
   | failed ->
     Test.check

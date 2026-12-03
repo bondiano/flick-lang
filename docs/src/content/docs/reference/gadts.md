@@ -58,8 +58,7 @@ different type for each input:
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | NatLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -83,8 +82,7 @@ relies on what it could learn:
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 is_literal : Expr a -> Bool
-let is_literal e =
-  match e with
+let is_literal = fun
   | NatLit _ -> true
   | BoolLit _ -> true
   | Add _ _ -> false
@@ -92,7 +90,7 @@ let is_literal e =
 ```
 
 Other local functions need no signature, but one that matches a value of a GADT
-does: without it the type of the value is not known in the `match`, which is
+does: without it the checker cannot determine the argument type and reports
 `FLICK-T057`.
 
 ## A type with structure
@@ -105,8 +103,7 @@ type Two a =
   | Both (Two x) (Two y) : Two (x, y)
 
 eval_two : forall a. Two a -> a
-let rec eval_two t =
-  match t with
+let rec eval_two = fun
   | One n -> n
   | Both l r -> (eval_two l, eval_two r)
 ```
@@ -125,8 +122,7 @@ A function that takes an `Expr Int` needs no `BoolLit` arm:
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 is_nat_literal : Expr Int -> Bool
-let is_nat_literal e =
-  match e with
+let is_nat_literal = fun
   | NatLit _ -> true
   | Add _ _ -> false
   | If _ _ _ -> false
@@ -134,7 +130,7 @@ let is_nat_literal e =
 
 An arm for `BoolLit` here is the warning `FLICK-T010`, since it is never
 reached. The `If` arm is required, because an `If` can build an `Expr Int`, and
-without it the `match` is `FLICK-T009`.
+omitting that clause produces `FLICK-T009`.
 
 ## Values that share a type
 
@@ -146,16 +142,15 @@ type Tagged a =
   | IsBool : Tagged Bool
 
 agree : Tagged a -> Tagged a -> Bool
-let agree x y =
-  match (x, y) with
-  | (IsNat, IsNat) -> true
-  | (IsBool, IsBool) -> true
+let agree = fun
+  | IsNat, IsNat -> true
+  | IsBool, IsBool -> true
 ```
 
-Once `x` is `IsNat`, `a` is `Int` and `y` cannot be `IsBool`, so a mixed pair is
-never built: it needs no arm, and an arm for it is `FLICK-T010`. With
-`Tagged a -> Tagged b` the two types may differ, and the same `match` is
-`FLICK-T009`. The same holds for an existential index shared by the fields of
+When the first argument is `IsNat`, `a` is `Int`, so the second argument
+must also be `IsNat`. A clause for a mixed pair would produce `FLICK-T010`.
+With `Tagged a -> Tagged b` the indices may differ, and these two clauses
+leave cases uncovered (`FLICK-T009`). The same holds for an existential index shared by the fields of
 one constructor: a `match` on `| Packed (Tagged x) (Tagged x) : Packed` needs
 only `Packed IsNat IsNat` and `Packed IsBool IsBool`, while separate `Packed`
 values keep independent indices.
@@ -169,8 +164,7 @@ type Equ a b =
   | Refl : Equ a a
 
 coerce : Equ a b -> a -> b
-let coerce eq =
-  match eq with
+let coerce = fun
   | Refl -> fun x -> x
 ```
 
@@ -194,8 +188,7 @@ type PlainTimezone =
   | PlainCdt
 
 convert_plain : PlainTimezone -> Result String PlainTimezone
-let convert_plain tz =
-  match tz with
+let convert_plain = fun
   | PlainEst -> Ok PlainEdt
   | PlainCst -> Ok PlainCdt
   | PlainEdt -> Err "already daylight"
@@ -221,8 +214,7 @@ type Timezone a =
   | Cdt : Timezone Daylight
 
 convert_to_daylight : Timezone Standard -> Timezone Daylight
-let convert_to_daylight tz =
-  match tz with
+let convert_to_daylight = fun
   | Est -> Edt
   | Cst -> Cdt
 ```
@@ -240,8 +232,7 @@ or `Cdt`, and rejects passing `Edt` or returning a standard timezone with
 #   | Cst : Timezone Standard
 #   | Cdt : Timezone Daylight
 bad_convert : Timezone Standard -> Timezone Daylight
-let bad_convert tz =
-  match tz with
+let bad_convert = fun
   | Est -> Edt
   | Cst -> Cst
 ```
@@ -260,8 +251,7 @@ checking its result against `Timezone Daylight`:
 #   | Cst : Timezone Standard
 #   | Cdt : Timezone Daylight
 to_daylight : forall a. Timezone a -> Timezone Daylight
-let to_daylight tz =
-  match tz with
+let to_daylight = fun
   | Est -> Edt
   | Edt -> Edt
   | Cst -> Cdt
@@ -284,10 +274,9 @@ type Number a =
   | FloatNum Float : Number Float
 
 add_numbers : forall a. Number a -> Number a -> a
-let add_numbers x y =
-  match (x, y) with
-  | (IntNum m, IntNum n) -> m + n
-  | (FloatNum m, FloatNum n) -> m + n
+let add_numbers = fun
+  | IntNum m, IntNum n -> m + n
+  | FloatNum m, FloatNum n -> m + n
 
 sum_ints : Int
 let sum_ints = add_numbers (IntNum 1) (IntNum 2)
@@ -305,10 +294,9 @@ at a call site is `FLICK-T003`:
 #   | IntNum Int : Number Int
 #   | FloatNum Float : Number Float
 # add_numbers : forall a. Number a -> Number a -> a
-# let add_numbers x y =
-#   match (x, y) with
-#   | (IntNum m, IntNum n) -> m + n
-#   | (FloatNum m, FloatNum n) -> m + n
+# let add_numbers = fun
+#   | IntNum m, IntNum n -> m + n
+#   | FloatNum m, FloatNum n -> m + n
 mixed : Int
 let mixed = add_numbers (IntNum 1) (FloatNum 2.0)
 ```
@@ -372,16 +360,14 @@ let batches = [
 ]
 
 sum_batch : AnyNumList -> AnyNum
-let sum_batch batch =
-  match batch with
+let sum_batch = fun
   | AnyNumList IntTy xs ->
     AnyNum IntTy (List.fold_left (+) 0 xs)
   | AnyNumList FloatTy xs ->
     AnyNum FloatTy (List.fold_left (+) 0.0 xs)
 
 format_num : AnyNum -> String
-let format_num num =
-  match num with
+let format_num = fun
   | AnyNum IntTy n -> show n
   | AnyNum FloatTy n -> show n
 
@@ -454,15 +440,13 @@ foreign pipe_to from "./stream.mjs" "pipeTo"
   arity 2
 
 on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
-let on ev handler stream =
-  match ev with
-  | Pipe -> on_raw stream "pipe" handler
-  | End -> on_raw stream "end" handler
-  | Data -> on_raw stream "data" handler
+let on = fun
+  | Pipe, handler, stream -> on_raw stream "pipe" handler
+  | End, handler, stream -> on_raw stream "end" handler
+  | Data, handler, stream -> on_raw stream "data" handler
 
 chunk_text : Chunk -> String
-let chunk_text chunk =
-  match chunk with
+let chunk_text = fun
   | Str text -> text
   | Bytes bytes -> show (List.length bytes) ++ " bytes"
 
@@ -494,11 +478,10 @@ parameter type) fails at compile time with `FLICK-T003`:
 #   arity 3
 #   this
 # on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
-# let on ev handler stream =
-#   match ev with
-#   | Pipe -> on_raw stream "pipe" handler
-#   | End -> on_raw stream "end" handler
-#   | Data -> on_raw stream "data" handler
+# let on = fun
+#   | Pipe, handler, stream -> on_raw stream "pipe" handler
+#   | End, handler, stream -> on_raw stream "end" handler
+#   | Data, handler, stream -> on_raw stream "data" handler
 wrong_stream : Stream Writable ->{} Unit
 let wrong_stream writer = writer |> on Data (fun _ -> ())
 ```
@@ -548,8 +531,7 @@ program; its output representation does not choose a different type equality.
 ## Row indices
 
 A constructor result can fix or relate indices of kind `ServiceRow`,
-`ErrorRow` or `CaptureRow`. A `match` branch checks its body under those
-equations. The function still needs a complete signature.
+`ErrorRow` or `CaptureRow`. The checker uses those equations in the body of each branch. The function still needs a complete signature.
 
 ```flick
 service Db =
@@ -560,8 +542,7 @@ type Cmd (r : ServiceRow) a =
   | Read Int : Cmd {Db} Int
 
 run : Cmd r a ->{r} a
-let run command =
-  match command with
+let run = fun
   | Value value -> value
   | Read key -> Db.get key
 ```
@@ -592,8 +573,7 @@ type Packed (r : ServiceRow) =
   | Packed (Eff s none Int) : Packed {Db | s}
 
 unpack : Packed {Db} ->{Db} Int
-let unpack packed =
-  match packed with
+let unpack = fun
   | Packed work -> await work
 ```
 
@@ -612,8 +592,7 @@ type RowCmd (r : ServiceRow) =
   | WithDb Int : RowCmd {Db}
 
 read_value : (Includes r r, RowCmd r) -> Int
-let read_value pair =
-  match pair with
+let read_value = fun
   | (Includes, WithDb value) -> value
 ```
 
@@ -633,9 +612,8 @@ type Share (c : CaptureRow) (d : CaptureRow) =
   | Share : Share c c
 
 share : Share c d -> (Unit -> Int)^c -> (Unit -> Int)^d
-let share proof callback =
-  match proof with
-  | Share -> callback
+let share = fun
+  | Share, callback -> callback
 ```
 
 This does not identify distinct regions. Parameters of kind `Region` and
@@ -648,8 +626,9 @@ and the [limits](#limits) below are the other constraints on a refining branch.
 
 ## Limits
 
-- Only an arm of a `match` learns a type. The pattern of a `let`, of a parameter
-  or an alternative of an or-pattern does not, and each is `FLICK-T058`.
+- A `match` arm or a function clause can refine a type. Attempting to refine it
+  in a `let` pattern, an ordinary parameter or an alternative of an or-pattern
+  produces `FLICK-T058`.
 - Patterns do not identify different regions (`FLICK-T058`).
   [Service, error and capture row indices](#row-indices) can be refined.
 - In a `.d.ts` file a constructor whose result fixes a parameter to a closed

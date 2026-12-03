@@ -6,7 +6,7 @@
 c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 950aba5088199a59  02-computations:47  type UserId = UserId String
 0da8e6bb19c9ac86  02-computations:94  type UserId = UserId String
-589f6dc98bbfef4f  03-types-and-classes:42  class Functor (f : Type -> Type) =
+5492f7fa1b3a949c  03-types-and-classes:42  class Functor (f : Type -> Type) =
 0132888d2341123b  03-types-and-classes:132  apply_twice :
 79fff19c5abba49b  03-types-and-classes:146  type alias User = { name : String }
 9bdd6c03c6da66f8  03b-records-and-instances:14  name :
@@ -34,7 +34,7 @@ d7add3cdb4017b53  05-errors-and-concurrency:301  import File exposing (File, Pat
 26c0a10afc3c3254  05-errors-and-concurrency:369  type UserId = UserId String
 86eec70443c62545  06-typescript-and-ffi:10  identity : a -> a
 1d4de52c15fcfbac  06-typescript-and-ffi:35  with_default : a -> Option a -> a
-01433f1e5e58aa84  06-typescript-and-ffi:65  type alias Point = { x : Float; y : Float }
+12952dca34c63028  06-typescript-and-ffi:65  type alias Point = { x : Float; y : Float }
 fc0a2efdd9333217  06-typescript-and-ffi:172  import JsError exposing (JsError)
 d80e7a9e80161f46  06-typescript-and-ffi:204  import File exposing (Path)
 969c35e8a198d3e4  06-typescript-and-ffi:273  unboxed type UserId = UserId String

@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: c1dbb71c928abe09
+source_hash: 0d01dfa9583a78ca
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -199,10 +199,9 @@ export const load_name = (id) => Effect.gen(function* () {
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum acc xs =
-  match xs with
-  | [] -> acc
-  | [x, ...rest] -> sum (acc + x) rest
+let rec sum = fun
+  | acc, [] -> acc
+  | acc, [x, ...rest] -> sum (acc + x) rest
 ```
 
 В debug и release рекурсивный вызов превращается в цикл. Следующие

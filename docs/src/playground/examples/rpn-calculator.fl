@@ -5,22 +5,21 @@ module Main exposing (main)
 type Token = Num Int | Add | Sub | Mul | Div
 
 step : List Int -> Token -> Result String (List Int)
-let step stack token =
-  match token with
-  | Num n -> Ok ([n] ++ stack)
-  | Add ->
+let step = fun
+  | stack, Num n -> Ok ([n] ++ stack)
+  | stack, Add ->
     match stack with
     | [b, a, ...rest] -> Ok ([a + b] ++ rest)
     | _ -> Err "not enough operands for +"
-  | Sub ->
+  | stack, Sub ->
     match stack with
     | [b, a, ...rest] -> Ok ([a - b] ++ rest)
     | _ -> Err "not enough operands for -"
-  | Mul ->
+  | stack, Mul ->
     match stack with
     | [b, a, ...rest] -> Ok ([a * b] ++ rest)
     | _ -> Err "not enough operands for *"
-  | Div ->
+  | stack, Div ->
     match stack with
     | [0, _, ..._] -> Err "division by zero"
     | [b, a, ...rest] -> Ok ([a / b] ++ rest)

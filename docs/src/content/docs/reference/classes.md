@@ -193,8 +193,7 @@ alias or a record does not give ownership; a nominal wrapper does:
 unboxed type LocalExternalId = LocalExternalId ExternalId
 
 instance Hash LocalExternalId =
-  let hash id =
-    match id with
+  let hash = fun
     | LocalExternalId raw -> hash_external raw
 #
 # instance Eq LocalExternalId =
@@ -428,23 +427,21 @@ primitive. Code generation passes them as arguments.
 
 A constructor of a GADT may hold dictionaries: the constraints before it,
 `C =>`, are solved where a value is built (`FLICK-C001` there), and the value
-keeps their dictionaries after its fields. An arm of a `match` on the
-constructor has them as assumptions, for the types the constructor hides
-too:
+keeps their dictionaries after its fields. Matching the constructor in a function clause or a `match` arm brings
+its constraints into that branch, including constraints on hidden types.
 
 ```flick
 type Showable =
   | Show b => Showable b : Showable
 
 describe : Showable -> String
-let describe s =
-  match s with
+let describe = fun
   | Showable x -> show x
 
 shown : List String
 let shown = List.map describe [Showable 1, Showable "two", Showable [3.5]]
 ```
 
-Only an arm of a `match` takes them out (`FLICK-T058` for the pattern of a
-`let` or a parameter). `==` compares the fields of such values, not their
+A `match` arm or a function clause can use the stored dictionaries. The
+pattern of a `let` or an ordinary parameter produces `FLICK-T058` here. `==` compares the fields of such values, not their
 dictionaries; in a `.d.ts` file a held dictionary is no field.

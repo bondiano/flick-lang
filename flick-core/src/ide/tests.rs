@@ -124,7 +124,7 @@ let items_of owner =
 
 pub(super) struct Fixture {
     pub(super) analysis: Analysis,
-    sources: SourceMap,
+    pub(super) sources: SourceMap,
 }
 
 fn fixture() -> Fixture {

@@ -1,6 +1,6 @@
 ---
 title: "Types and classes"
-source_hash: c388089e6ad336c6
+source_hash: 0bc1fec68281cd85
 ---
 
 ## Computations and kinds
@@ -48,10 +48,9 @@ instance Functor Option =
     forall c d a b.
     (forall v. a^v -> b)^c ->
     ((Option a)^d -> (Option b)^(c + d))^c
-  let map f value =
-    match value with
-    | None -> None
-    | Some x -> Some (f x)
+  let map = fun
+    | _, None -> None
+    | f, Some x -> Some (f x)
 ```
 
 This is the `Functor` of the Prelude. Its `map` takes a pure callback. `c` bounds its captures, `d` the captures of the input container; the result conservatively keeps `c + d`, because an abstract `f` may defer the application and retain the input/callback. `v` bounds each callback argument independently: a transformer can receive its state or environment later, when run. Partial application stores only the callback. `Option` applies it immediately; `Eff r e` creates a cold description.

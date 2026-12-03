@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: c47f49412744f0c0
+source_hash: d6e342f694f2294c
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -414,9 +414,10 @@ checked : Result NotFound User ->{; NotFound} User
 let checked = from_result
 ```
 
-`match` разбирает значение `Errors e` по ошибкам его строки: ветвь
-`NotFound id` сопоставляется с `NotFound` из строки. Ветви без условия
-покрывают каждую ошибку закрытой строки, иначе `match` вызывает `FLICK-T009`,
+Значение `Errors e` можно разобрать как в ветви функции, так и в ветви
+`match`. Образец `NotFound id` соответствует ошибке `NotFound` из строки.
+Ветви без условия должны покрывать каждую ошибку закрытой строки, иначе
+компилятор выдаст `FLICK-T009`,
 а исправление добавляет недостающие ветви; строке с переменной нужна ещё ветвь
 для остальных ошибок, а ветвь с ошибкой вне закрытой строки вызывает
 `FLICK-T003`. `match` чист и не убирает ошибок из строки. Если ошибки значения
@@ -432,8 +433,7 @@ let checked = from_result
 #   get : UserId ->{; NotFound, DbUnavailable} String
 #
 problem : Errors {NotFound, DbUnavailable} -> String
-let problem e =
-  match e with
+let problem = fun
   | NotFound id -> "no user " ++ id
   | DbUnavailable -> "try again later"
 
@@ -461,8 +461,7 @@ let name_or_problem id =
 # type error Http503
 #
 to_http : Errors {NotFound, DbUnavailable} -> Errors {Http404, Http503}
-let to_http e =
-  match e with
+let to_http = fun
   | NotFound id -> Http404 id
   | DbUnavailable -> Http503
 

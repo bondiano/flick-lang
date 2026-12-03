@@ -1,6 +1,6 @@
 ---
 title: "GADT"
-source_hash: 6613905c6a131fbc
+source_hash: c667e60b60eea1dc
 ---
 
 В обобщённом алгебраическом типе данных каждый конструктор сам говорит, какой
@@ -59,8 +59,7 @@ let bad = Add (NatLit 1) (BoolLit true)
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | NatLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -85,8 +84,7 @@ let rec eval e =
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 is_literal : Expr a -> Bool
-let is_literal e =
-  match e with
+let is_literal = fun
   | NatLit _ -> true
   | BoolLit _ -> true
   | Add _ _ -> false
@@ -94,7 +92,7 @@ let is_literal e =
 ```
 
 Другим локальным функциям сигнатура не нужна, а той, что сопоставляет значение
-GADT, нужна: без неё тип значения в `match` неизвестен, и это `FLICK-T057`.
+GADT, нужна: без неё компилятор не может определить тип аргумента и сообщает `FLICK-T057`.
 
 ## Тип со структурой
 
@@ -106,8 +104,7 @@ type Two a =
   | Both (Two x) (Two y) : Two (x, y)
 
 eval_two : forall a. Two a -> a
-let rec eval_two t =
-  match t with
+let rec eval_two = fun
   | One n -> n
   | Both l r -> (eval_two l, eval_two r)
 ```
@@ -126,8 +123,7 @@ let rec eval_two t =
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 is_nat_literal : Expr Int -> Bool
-let is_nat_literal e =
-  match e with
+let is_nat_literal = fun
   | NatLit _ -> true
   | Add _ _ -> false
   | If _ _ _ -> false
@@ -135,7 +131,7 @@ let is_nat_literal e =
 
 Ветвь `BoolLit` здесь даёт предупреждение `FLICK-T010`: она никогда не
 выполнится. Ветвь `If` обязательна, потому что `If` может построить `Expr Int`, и
-без неё `match` даёт `FLICK-T009`.
+без этой ветви возникает `FLICK-T009`.
 
 ## Значения с общим типом
 
@@ -147,16 +143,15 @@ type Tagged a =
   | IsBool : Tagged Bool
 
 agree : Tagged a -> Tagged a -> Bool
-let agree x y =
-  match (x, y) with
-  | (IsNat, IsNat) -> true
-  | (IsBool, IsBool) -> true
+let agree = fun
+  | IsNat, IsNat -> true
+  | IsBool, IsBool -> true
 ```
 
-Если `x` равен `IsNat`, то `a` равен `Int`, и `y` не может быть `IsBool`. Смешанную
-пару никто не построит, поэтому ветвь для неё не нужна, а написанная ветвь даёт
-`FLICK-T010`. При сигнатуре `Tagged a -> Tagged b` типы могут различаться, и тот же
-`match` даёт `FLICK-T009`. То же верно и для экзистенциального индекса, общего для
+Если первый аргумент равен `IsNat`, то `a` равен `Int` и второй аргумент
+тоже должен быть `IsNat`. Ветвь для смешанной пары дала бы `FLICK-T010`.
+При сигнатуре `Tagged a -> Tagged b` индексы могут различаться, и этих двух
+ветвей недостаточно (`FLICK-T009`). То же верно и для экзистенциального индекса, общего для
 полей одного конструктора: `match` по `| Packed (Tagged x) (Tagged x) : Packed`
 требует только `Packed IsNat IsNat` и `Packed IsBool IsBool`, а отдельные значения
 `Packed` сохраняют независимые индексы.
@@ -170,8 +165,7 @@ type Equ a b =
   | Refl : Equ a a
 
 coerce : Equ a b -> a -> b
-let coerce eq =
-  match eq with
+let coerce = fun
   | Refl -> fun x -> x
 ```
 
@@ -196,8 +190,7 @@ type PlainTimezone =
   | PlainCdt
 
 convert_plain : PlainTimezone -> Result String PlainTimezone
-let convert_plain tz =
-  match tz with
+let convert_plain = fun
   | PlainEst -> Ok PlainEdt
   | PlainCst -> Ok PlainCdt
   | PlainEdt -> Err "already daylight"
@@ -222,8 +215,7 @@ type Timezone a =
   | Cdt : Timezone Daylight
 
 convert_to_daylight : Timezone Standard -> Timezone Daylight
-let convert_to_daylight tz =
-  match tz with
+let convert_to_daylight = fun
   | Est -> Edt
   | Cst -> Cdt
 ```
@@ -241,8 +233,7 @@ let convert_to_daylight tz =
 #   | Cst : Timezone Standard
 #   | Cdt : Timezone Daylight
 bad_convert : Timezone Standard -> Timezone Daylight
-let bad_convert tz =
-  match tz with
+let bad_convert = fun
   | Est -> Edt
   | Cst -> Cst
 ```
@@ -261,8 +252,7 @@ let bad_convert tz =
 #   | Cst : Timezone Standard
 #   | Cdt : Timezone Daylight
 to_daylight : forall a. Timezone a -> Timezone Daylight
-let to_daylight tz =
-  match tz with
+let to_daylight = fun
   | Est -> Edt
   | Edt -> Edt
   | Cst -> Cdt
@@ -285,10 +275,9 @@ type Number a =
   | FloatNum Float : Number Float
 
 add_numbers : forall a. Number a -> Number a -> a
-let add_numbers x y =
-  match (x, y) with
-  | (IntNum m, IntNum n) -> m + n
-  | (FloatNum m, FloatNum n) -> m + n
+let add_numbers = fun
+  | IntNum m, IntNum n -> m + n
+  | FloatNum m, FloatNum n -> m + n
 
 sum_ints : Int
 let sum_ints = add_numbers (IntNum 1) (IntNum 2)
@@ -306,10 +295,9 @@ let sum_floats = add_numbers (FloatNum 1.0) (FloatNum 2.0)
 #   | IntNum Int : Number Int
 #   | FloatNum Float : Number Float
 # add_numbers : forall a. Number a -> Number a -> a
-# let add_numbers x y =
-#   match (x, y) with
-#   | (IntNum m, IntNum n) -> m + n
-#   | (FloatNum m, FloatNum n) -> m + n
+# let add_numbers = fun
+#   | IntNum m, IntNum n -> m + n
+#   | FloatNum m, FloatNum n -> m + n
 mixed : Int
 let mixed = add_numbers (IntNum 1) (FloatNum 2.0)
 ```
@@ -373,16 +361,14 @@ let batches = [
 ]
 
 sum_batch : AnyNumList -> AnyNum
-let sum_batch batch =
-  match batch with
+let sum_batch = fun
   | AnyNumList IntTy xs ->
     AnyNum IntTy (List.fold_left (+) 0 xs)
   | AnyNumList FloatTy xs ->
     AnyNum FloatTy (List.fold_left (+) 0.0 xs)
 
 format_num : AnyNum -> String
-let format_num num =
-  match num with
+let format_num = fun
   | AnyNum IntTy n -> show n
   | AnyNum FloatTy n -> show n
 
@@ -456,15 +442,13 @@ foreign pipe_to from "./stream.mjs" "pipeTo"
   arity 2
 
 on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
-let on ev handler stream =
-  match ev with
-  | Pipe -> on_raw stream "pipe" handler
-  | End -> on_raw stream "end" handler
-  | Data -> on_raw stream "data" handler
+let on = fun
+  | Pipe, handler, stream -> on_raw stream "pipe" handler
+  | End, handler, stream -> on_raw stream "end" handler
+  | Data, handler, stream -> on_raw stream "data" handler
 
 chunk_text : Chunk -> String
-let chunk_text chunk =
-  match chunk with
+let chunk_text = fun
   | Str text -> text
   | Bytes bytes -> show (List.length bytes) ++ " bytes"
 
@@ -497,11 +481,10 @@ let connect log reader writer =
 #   arity 3
 #   this
 # on : forall mode callback. Event mode callback -> callback -> Stream mode ->{} Unit
-# let on ev handler stream =
-#   match ev with
-#   | Pipe -> on_raw stream "pipe" handler
-#   | End -> on_raw stream "end" handler
-#   | Data -> on_raw stream "data" handler
+# let on = fun
+#   | Pipe, handler, stream -> on_raw stream "pipe" handler
+#   | End, handler, stream -> on_raw stream "end" handler
+#   | Data, handler, stream -> on_raw stream "data" handler
 wrong_stream : Stream Writable ->{} Unit
 let wrong_stream writer = writer |> on Data (fun _ -> ())
 ```
@@ -552,8 +535,7 @@ let widen cell = cell
 ## Индексы строк
 
 Результат конструктора может фиксировать или связывать индексы киндов
-`ServiceRow`, `ErrorRow` и `CaptureRow`. Тело ветви `match` проверяется
-под этими равенствами. Функции по-прежнему нужна полная сигнатура.
+`ServiceRow`, `ErrorRow` и `CaptureRow`. Тело каждой ветви проверяется с учётом этих равенств. Функции по-прежнему нужна полная сигнатура.
 
 ```flick
 service Db =
@@ -564,8 +546,7 @@ type Cmd (r : ServiceRow) a =
   | Read Int : Cmd {Db} Int
 
 run : Cmd r a ->{r} a
-let run command =
-  match command with
+let run = fun
   | Value value -> value
   | Read key -> Db.get key
 ```
@@ -596,8 +577,7 @@ type Packed (r : ServiceRow) =
   | Packed (Eff s none Int) : Packed {Db | s}
 
 unpack : Packed {Db} ->{Db} Int
-let unpack packed =
-  match packed with
+let unpack = fun
   | Packed work -> await work
 ```
 
@@ -616,8 +596,7 @@ type RowCmd (r : ServiceRow) =
   | WithDb Int : RowCmd {Db}
 
 read_value : (Includes r r, RowCmd r) -> Int
-let read_value pair =
-  match pair with
+let read_value = fun
   | (Includes, WithDb value) -> value
 ```
 
@@ -637,9 +616,8 @@ type Share (c : CaptureRow) (d : CaptureRow) =
   | Share : Share c c
 
 share : Share c d -> (Unit -> Int)^c -> (Unit -> Int)^d
-let share proof callback =
-  match proof with
-  | Share -> callback
+let share = fun
+  | Share, callback -> callback
 ```
 
 Это не отождествляет разные регионы. Параметры кинда `Region` и параметры
@@ -652,8 +630,9 @@ let share proof callback =
 
 ## Ограничения
 
-- Уточнение типа доступно только в ветви `match`. В образце `let`, образце параметра и альтернативе
-  or-образца оно недоступно; в этих случаях возникает `FLICK-T058`.
+- Ветви `match` и `fun` могут уточнять тип. Попытка
+  уточнить тип в образце `let`, обычного параметра или в альтернативе
+  or-образца даёт `FLICK-T058`.
 - Паттерны не отождествляют разные регионы (`FLICK-T058`).
   [Индексы строк сервисов, ошибок и захватов](#индексы-строк) могут уточняться.
 - В файле `.d.ts` конструктор, результат которого фиксирует параметр закрытым

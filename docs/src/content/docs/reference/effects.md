@@ -388,9 +388,9 @@ checked : Result NotFound User ->{; NotFound} User
 let checked = from_result
 ```
 
-A `match` takes a value of `Errors e` apart by the errors of its row: an arm
-`NotFound id` matches the `NotFound` of the row. The arms without a guard
-cover every error of a closed row, or the `match` is `FLICK-T009`, whose fix
+Both a function clause and a `match` arm can inspect a value of `Errors e`.
+The pattern `NotFound id` matches the `NotFound` error of the row. The arms without a guard
+must cover every error of a closed row to avoid `FLICK-T009`, whose fix
 adds the missing arms; a row with a variable also needs an arm for the rest,
 and an arm for an error outside a closed row is `FLICK-T003`. The `match` is
 pure and removes no error from a row. When the errors of the value are not
@@ -406,8 +406,7 @@ for the others when an arm without a guard matches every error:
 #   get : UserId ->{; NotFound, DbUnavailable} String
 #
 problem : Errors {NotFound, DbUnavailable} -> String
-let problem e =
-  match e with
+let problem = fun
   | NotFound id -> "no user " ++ id
   | DbUnavailable -> "try again later"
 
@@ -434,8 +433,7 @@ error alone; write the row where the value may be one of several:
 # type error Http503
 #
 to_http : Errors {NotFound, DbUnavailable} -> Errors {Http404, Http503}
-let to_http e =
-  match e with
+let to_http = fun
   | NotFound id -> Http404 id
   | DbUnavailable -> Http503
 

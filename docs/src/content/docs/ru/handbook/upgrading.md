@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.2
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.2.
-source_hash: 36e7008ec2b714ba
+source_hash: 2bf2984ba931889a
 ---
 
 До версии 1.0 минорные выпуски могут содержать несовместимые изменения.
@@ -529,8 +529,7 @@ type LocalId = LocalId Id
 
 instance Label LocalId =
   label : LocalId -> String
-  let label wrapped =
-    match wrapped with
+  let label = fun
     | LocalId (Id raw) -> raw
 ```
 
