@@ -340,10 +340,7 @@ impl Checker<'_> {
                     }
                     return;
                 }
-                if let Some(body) = parts.body {
-                    self.check(body, &ty);
-                }
-                ty
+                self.check_binding_initializer(parts.body, ty)
             }
             None => parts.body.map_or(Type::Error, |b| self.infer(b)),
         };
@@ -399,7 +396,7 @@ impl Checker<'_> {
             (self.lazy_assigned(index, node)).unwrap_or_else(|| self.cx.locals[index].ty.clone());
         self.note_type(span, &ty);
         if let Some(value) = value {
-            self.check(value, &ty);
+            self.check_binding_store(value, &ty, index);
         }
         unit
     }

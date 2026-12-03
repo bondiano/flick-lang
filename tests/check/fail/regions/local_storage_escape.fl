@@ -120,3 +120,30 @@ let store_through_helper () = mut outer {
   }
 }
 //~ FLICK-G002 @119:5-119:15
+
+assign_outer_binding : Unit -> Hidden
+let assign_outer_binding () =
+  let mut result = Hide 0
+  mut {
+    result = Hide (new_counter 2)
+  }
+  result
+
+read_hidden_slot : Unit -> Hidden
+let read_hidden_slot () = mut {
+  let c = new_counter 2
+  let slot = new_slot (Hide 0)
+  let alias = slot
+  alias.value = Hide c
+  slot.value
+}
+//~ FLICK-G002 @128:14-128:34
+//~ FLICK-G002 @138:3-138:13
+
+ascribed_mutable_binding : Unit -> Hidden
+let ascribed_mutable_binding () = mut {
+  let mut hidden : Hidden = Hide (new_counter 1)
+  hidden
+}
+//~ FLICK-G002 @146:3-146:9
+//~ FLICK-R020 @145:7-145:10

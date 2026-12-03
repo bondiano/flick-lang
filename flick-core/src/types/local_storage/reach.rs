@@ -6,6 +6,22 @@ use crate::diagnostics::Severity;
 use crate::types::ty::Norm;
 
 impl Checker<'_> {
+    /// An implicit local value bound may mention private storage. A written
+    /// capture qualifier still constrains the value. Its destination is
+    /// checked independently at a store, an effectful call or a region exit.
+    pub(in crate::types) fn expect_storage_value(
+        &mut self,
+        actual: &Type,
+        expected: &Type,
+        span: Span,
+    ) -> bool {
+        if self.cx.regions.open_storage.is_empty() || self.whnf_captured(expected).1.is_some() {
+            return self.expect(actual, expected, span);
+        }
+        let with_private = self.retain_storage(expected, [actual]);
+        self.expect(actual, &with_private, span)
+    }
+
     /// Keep the checked value at a join or ascription even when the expected
     /// type only describes a public existential, dictionary or callable.
     pub(in crate::types) fn storage_value(&mut self, node: &Node, ty: Type) -> Type {
@@ -145,7 +161,42 @@ impl Checker<'_> {
         self.check_stored_regions(self.captures_of(value), destination, span);
     }
 
-    fn check_stored_regions(&mut self, mut held: Norm, destination: Option<&Type>, span: Span) {
+    pub(in crate::types) fn check_binding_initializer(
+        &mut self,
+        body: Option<&Node>,
+        ty: Type,
+    ) -> Type {
+        let Some(body) = body else { return ty };
+        self.check(body, &ty);
+        self.storage_ascription(body, ty)
+    }
+
+    /// A legacy mutable binding outlives every block entered after it was
+    /// declared. Keep the actual reach of successful writes on later reads.
+    pub(in crate::types) fn check_binding_store(&mut self, value: &Node, ty: &Type, index: usize) {
+        let actual = self.check_value(value, ty);
+        if self.cx.regions.open_storage.is_empty() {
+            return;
+        }
+        let owner = self
+            .cx
+            .regions
+            .open_storage
+            .iter()
+            .rev()
+            .find(|(_, first_local)| *first_local <= index)
+            .map(|(id, _)| Type::Skolem(*id));
+        if self.check_stored_regions(self.captures_of(&actual), owner.as_ref(), self.span(value)) {
+            self.cx.locals[index].ty = self.retain_storage(&self.cx.locals[index].ty, [&actual]);
+        }
+    }
+
+    fn check_stored_regions(
+        &mut self,
+        mut held: Norm,
+        destination: Option<&Type>,
+        span: Span,
+    ) -> bool {
         self.filter_private_regions(&mut held);
         let destination = destination.map(|r| self.store.resolve(r));
         for (_, region) in held.entries {
@@ -158,14 +209,20 @@ impl Checker<'_> {
                     .regions
                     .open_storage
                     .iter()
-                    .position(|&s| *d == Type::Skolem(s))
+                    .position(|&(s, _)| *d == Type::Skolem(s))
             });
-            let source = self.cx.regions.open_storage.iter().position(|&s| s == id);
+            let source = self
+                .cx
+                .regions
+                .open_storage
+                .iter()
+                .position(|&(s, _)| s == id);
             if !matches!((source, nested_destination), (Some(source), Some(dest)) if source <= dest)
             {
                 self.region_escape(id, "the destination can outlive the stored value", span);
-                return;
+                return false;
             }
         }
+        true
     }
 }

@@ -107,7 +107,8 @@ pub struct State {
     pub rigid_kinds: Vec<(u32, Kind)>,
     /// Generative storage regions, retained until this declaration's constraints settle.
     pub storage_blocks: Vec<(u32, Span)>,
-    pub open_storage: Vec<u32>,
+    /// Open storage regions and the first local binding declared inside each.
+    pub open_storage: Vec<(u32, usize)>,
     pub storage_origins: Vec<(Type, Span)>,
     pub storage_values: HashMap<Range, Norm>,
     /// The rigid variables of the top-level signatures being checked: the

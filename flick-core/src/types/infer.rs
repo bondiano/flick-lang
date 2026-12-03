@@ -156,7 +156,7 @@ impl<'c> Checker<'c> {
             }
             _ => {
                 let actual = self.infer(node);
-                self.expect(&actual, expected, self.span(node));
+                self.expect_storage_value(&actual, expected, self.span(node));
                 actual_type = Some(actual);
             }
         }

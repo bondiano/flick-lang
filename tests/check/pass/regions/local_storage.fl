@@ -82,7 +82,8 @@ ascribed_hidden_stays_local : Unit -> Int
 let ascribed_hidden_stays_local () = mut {
   let c = new_counter 42
   let hidden : Hidden = Hide c
-  let slot = new_hidden_slot hidden
+  let slot = new_hidden_slot (Hide 0)
+  slot.value = hidden
   ignore slot.value
   c.value
 }

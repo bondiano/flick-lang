@@ -139,7 +139,10 @@ impl Checker<'_> {
         let external = self.cx.runtime;
         let calls = self.cx.stage.calls;
         let observed = self.cx.stage.storage.observed.len();
-        self.cx.regions.open_storage.push(id);
+        self.cx
+            .regions
+            .open_storage
+            .push((id, self.cx.locals.len()));
         self.cx.stage.storage.bound.push(region.clone());
         let result = self.block(body, expected);
         self.cx.stage.storage.bound.pop();
@@ -304,7 +307,10 @@ impl Checker<'_> {
             return Type::Error;
         }
         self.storage_operation(shape, at, mode == FieldMode::Mutable);
-        self.instantiate(ty, at)
+        let value = self.instantiate(ty, at);
+        // An alias may have stored a value in this field. Its abstract payload
+        // can still reach the cell's region, even after a later projection.
+        self.retain_storage(&value, shape.region.iter())
     }
 
     pub(super) fn write_storage_field(
