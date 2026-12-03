@@ -88,6 +88,24 @@ other way, and an arrow's parameter is compared the other way round. So
 matches its parameter in `f Int`, is `FLICK-T102`. A transparent alias of a
 constructor keeps the constructor's kind.
 
+## Variance, positivity and regions
+
+A field that is a type-level call has the variance of what it reduces to:
+`Neg a` with `type let Neg a = a -> Unit` places `a` negatively, as the
+field `a -> Unit` does, and `Elems a = List a` lets `a` move as in `List a`.
+A call that waits gives no evidence: every parameter it may hide is
+invariant. A recursive kind uses itself only strictly positively, also
+through the parameter of another kind (`FLICK-T098`).
+
+The type variables an index expression in a type uses are values of its
+environment, never names inside its body. A closure such as
+`fun _ -> File s` therefore keeps `s` where substitution reaches it and
+where the region checks look: a scope's value whose type holds the closure,
+inside a call that waits or after it reduces to `File s`, cannot leave the
+scope (`FLICK-G002`), while a use inside the scope can. An equality still
+waiting when the definition ends is an error (`FLICK-T101`), never a silent
+success.
+
 ## Comparison with the literature
 
 Kiss, Eisenbach, Field and Peyton Jones, [Higher-order type-level
@@ -118,3 +136,4 @@ unsolved variable.
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
 | Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |
 | Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
+| Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl` (implementation only) |
