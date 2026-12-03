@@ -151,5 +151,3 @@ impl Checker<'_> {
         (ty, kind)
     }
 }
-
-include!("convert_names.rs");

@@ -413,3 +413,5 @@ impl Checker<'_> {
         }
     }
 }
+
+include!("convert_names.rs");
