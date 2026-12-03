@@ -277,7 +277,12 @@ fn inside_owner(node: &Node, name: &str, text: &str, owned: bool) -> bool {
     }
     let crosses = matches!(
         node.kind,
-        K::FunExpr | K::SectionExpr | K::OperatorSection | K::LazyExpr | K::TaskExpr
+        K::FunExpr
+            | K::ClauseFunExpr
+            | K::SectionExpr
+            | K::OperatorSection
+            | K::LazyExpr
+            | K::TaskExpr
     );
     node.nodes()
         .any(|n| inside_owner(n, name, text, owned || crosses))
