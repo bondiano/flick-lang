@@ -4,6 +4,7 @@
 //! top-level values, so a name never needs shadowing in the generated code.
 
 mod abstraction;
+mod all_fields;
 mod applicative_do;
 mod comprehension;
 #[cfg(feature = "contracts")]
@@ -85,6 +86,14 @@ fn lower_inner<'a>(
     let mut items = Vec::new();
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
+    }
+    for (name, labels) in &typing.all_fields_instances {
+        items.push(all_fields::instance(
+            module.name,
+            name,
+            labels,
+            lower.span(module.tree),
+        ));
     }
     for info in &typing.instances {
         let span = Span::new(module.file, info.span.0, info.span.1);

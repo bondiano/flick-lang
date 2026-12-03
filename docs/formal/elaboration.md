@@ -26,6 +26,7 @@ Elaborated here:
 | Not covered | Where | How the model accounts for it |
 | - | - | - |
 | Solving the `Record` row primitives (`HasField`, `Lacks`, `Remove`, `Project`, `UnionDisjoint`, `Map`, `Labels`) | `classes/prims.rs` | Rule (Prim) of §2.3 is a black box: it yields a `Dict::Primitive` with the labels the operation needs at run time |
+| Visiting a structural record (`Record.AllFields p r`) | `classes/prims.rs`, `ir/lower/all_fields.rs` | A closed shape elaborates to an ordinary instance with one premise `p t` per field. A given supplies this instance in an open-row definition. `Formal/RecordFields.lean` checks the projected values, label order and field evidence once a plan is supplied. |
 | Captures and regions in dictionaries | `regions.md` | A dictionary is built from top-level values and has no captures of its own (`regions.md` §0) |
 | Sets of services and errors: `...`, `-` and aliases of a row | `types/convert/sets.rs` | Expanded when a type is converted, before the stage described here: the model sees plain rows |
 | Record sugar, field accessors `.a.b`, optional field paths `.a.?b` (`match`es on `Option`, no form of their own: Lean is unaffected), operators, `\|>`, `<\|`, `>>`, `<<`, expression holes `f a _ c`, sections `(+ 10)` and `(_2 - _1)`, `sql` and `ui` blocks | `core.md` §1.4 | Elaborated before the stage described here, or as constants of Γ₀ |

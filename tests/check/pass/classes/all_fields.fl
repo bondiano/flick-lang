@@ -1,0 +1,30 @@
+module App.AllFields exposing (..)
+
+texts : Record.AllFields Show { name : String | rest } => { name : String | rest } -> List String
+let texts record =
+  Record.map_fields (Record.ForFields : Record.ForFields Show) (fun _ value -> show value) record
+
+let short = texts { name = "Ada" }
+
+let expanded = texts { active = true; name = "Ada" }
+
+// An abstract predicate can use the dictionary for each field from its context.
+single : p a => Record.ForFields p -> (forall t. p t => String -> t -> out) -> a -> List out
+let single witness visit value = Record.map_fields witness visit { value = value }
+
+type Encodable =
+  | Record.AllFields Show r => Encodable r : Encodable
+
+from_package : Encodable -> List String
+let from_package package =
+  match package with
+  | Encodable value ->
+    Record.map_fields (Record.ForFields : Record.ForFields Show) (fun _ x -> show x) value
+
+type Printable : Type -> Constraint
+type let Printable t = Show t
+
+let aliases =
+  Record.map_fields (Record.ForFields : Record.ForFields Printable) (fun _ x -> show x) {
+    count = 2
+  }

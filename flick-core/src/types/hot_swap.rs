@@ -175,6 +175,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         contract_types: Vec::new(),
         opened_modules: Vec::new(),
         witness_counter: 0,
+        indices: super::type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
         sites: Vec::new(),

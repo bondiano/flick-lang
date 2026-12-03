@@ -10,7 +10,7 @@ use crate::types::{
     module_contract,
     ty::{Row, Type},
 };
-use std::{borrow::Cow, collections::HashSet, ptr};
+use std::{borrow::Cow, collections::HashSet};
 
 impl Checker<'_> {
     pub fn fresh(&mut self) -> Type {
@@ -118,62 +118,10 @@ impl Checker<'_> {
         (t, entered)
     }
 
-    fn borrowed_head_observing<'a>(
-        &'a self,
-        t: &'a Type,
-        stop_at_opaque: bool,
-        should_expand: &mut impl FnMut(&str, &str) -> bool,
-    ) -> Cow<'a, Type> {
-        let mut t = self.store.head(t);
-        for _ in 0..64 {
-            // only an application or a constructor has a head to reduce
-            if !matches!(*t, Type::App { .. } | Type::Con { .. }) {
-                break;
-            }
-            let (head, args) = t.spine();
-            if let Some(reduced) = self.project(head, &args) {
-                t = Cow::Owned(self.store.resolve(&reduced));
-                continue;
-            }
-            let resolved = self.store.head(head);
-            if !ptr::eq(resolved.as_ref(), head) && resolved.as_ref() != head {
-                t = Cow::Owned(Type::apps(resolved.into_owned(), args.into_iter().cloned()));
-                continue;
-            }
-            let Type::Con { module, name } = head else {
-                break;
-            };
-            let Some(Form::Alias {
-                params,
-                body,
-                opaque,
-            }) = self.env.type_def(module, name).map(|d| &d.form)
-            else {
-                break;
-            };
-            if args.len() < params.len() || (stop_at_opaque && *opaque) {
-                break;
-            }
-            if !should_expand(module, name) {
-                break;
-            }
-            let subst: Vec<(String, Type)> = params
-                .iter()
-                .cloned()
-                .zip(args.iter().map(|a| (*a).clone()))
-                .collect();
-            t = Cow::Owned(self.store.resolve(&Type::apps(
-                body.substitute(&subst),
-                args[params.len()..].iter().map(|a| (*a).clone()),
-            )));
-        }
-        t
-    }
-
     /// The fixed projections of a row into a type, once the row is known
     /// well enough: `Errors none` is `Never`, `Errors {E}` is `E`, and
     /// `ServiceImpl {S}` is `S.Impl`; `Record.Field "x" T` is `{ x : T }`.
-    fn project(&self, head: &Type, args: &[&Type]) -> Option<Type> {
+    pub(super) fn project(&self, head: &Type, args: &[&Type]) -> Option<Type> {
         if let ([label, field], Type::Con { module, name }) = (args, head)
             && lang::is(Lang::Field, module, name)
             && let Type::Symbol(label) = self.store.resolve(label)
@@ -306,6 +254,14 @@ impl Checker<'_> {
             }
             _ => {}
         }
+        let invalid = |ty: &Type| {
+            matches!(ty, Type::App { .. })
+                && super::super::row_functions::is_row_function(ty.application_head())
+                && self.checked_index_head(ty).is_err()
+        };
+        if invalid(&left) || invalid(&right) {
+            return Err(Mismatch::Types(left, right));
+        }
         if self.same_application(&left, &right) {
             return Ok(());
         }
@@ -333,6 +289,15 @@ impl Checker<'_> {
             (Type::Skolem(x), Type::Skolem(y)) if x == y => Ok(()),
             (Type::Var(x), Type::Var(y)) | (Type::Symbol(x), Type::Symbol(y)) if x == y => Ok(()),
             (Type::Con { .. }, Type::Con { .. }) if a == b => Ok(()),
+            (Type::App { .. }, Type::App { .. })
+                if self.is_type_computation(&a) || self.is_type_computation(&b) =>
+            {
+                if self.zonk(&a) == self.zonk(&b) {
+                    Ok(())
+                } else {
+                    Err(Mismatch::Types(a, b))
+                }
+            }
             (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
                 // an argument that is no error explains itself better than the application
                 self.unify(h1, h2).map_err(|m| {
@@ -471,6 +436,11 @@ impl Checker<'_> {
         let ((h1, args1), (h2, args2)) = (a.spine(), b.spine());
         if !matches!(h1, Type::Con { .. }) || h1 != h2 || args1.len() != args2.len() {
             return false;
+        }
+        // An open row computation can discard fields, so equal results
+        // supply no equalities between the underlying records.
+        if self.is_type_computation(h1) {
+            return self.zonk(&a) == self.zonk(&b);
         }
         self.inference_trial(|this| {
             args1

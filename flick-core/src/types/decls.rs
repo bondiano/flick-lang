@@ -34,6 +34,9 @@ impl Checker<'_> {
         for decl in decls.iter().filter(|d| d.kind == K::KindDecl) {
             self.kind_decl(decl);
         }
+        for decl in decls.iter().filter(|d| d.kind == K::KindDecl) {
+            self.kind_members(decl);
+        }
         let mut pending = Vec::new();
         for decl in decls {
             if let Some(p) = self.skeleton(decl) {
@@ -42,6 +45,9 @@ impl Checker<'_> {
         }
         self.declare_type_lets(decls);
         self.kind_signatures(decls);
+        self.indices.elaborating = true;
+        self.check_type_lets(decls);
+        self.indices.elaborating = false;
         // `@stores`: foreign code puts functions in its values (hidden storage)
         for name in makers::marked(decls, self.text, "stores", K::Con) {
             if let Some(TypeDef {
@@ -121,7 +127,6 @@ impl Checker<'_> {
         for p in &pending {
             self.check_abi(p.node, &p.name);
         }
-        self.check_type_lets(decls);
     }
 
     /// Registers the name and kind of a declaration before any body is read.

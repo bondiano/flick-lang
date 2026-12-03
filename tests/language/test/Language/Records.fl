@@ -55,6 +55,12 @@ let rec step_vec_loop n acc =
 
 tests : List Test.Test
 let tests = [
+  Test.test "Row.Overlay gives the winning value its right-hand field type" (fun () ->
+    let older = { id = 1 }
+    let newer = { id = "replacement" }
+    let combined : Row.Overlay { id : Int } { id : String } = { ...older; ...newer }
+    Test.equal "replacement" combined.id
+  ),
   Test.test "field access" (fun () -> Test.equal 2 (reversed 2 1).y),
   Test.test "update" (fun () -> Test.equal { x = 11; y = 2 } (move 10 { x = 1; y = 2 })),
   Test.test "update keeps the original" (fun () ->

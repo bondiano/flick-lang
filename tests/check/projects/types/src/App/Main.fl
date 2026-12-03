@@ -43,3 +43,9 @@ let token = .token
 piped_token : Session -> String
 let piped_token session = session |> .token
 //                                   ^^^^^^ FLICK-T003 `Session` has no field `token`
+
+// An imported opaque alias cannot expose its fields by visiting them.
+session_texts : Session -> List String
+let session_texts session =
+  Record.map_fields (Record.ForFields : Record.ForFields Show) (fun _ value -> show value) session
+//^^^^^^^^^^^^^^^^^ FLICK-C001 AllFields Show Session

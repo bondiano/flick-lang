@@ -23,6 +23,8 @@ pub(super) const CORE: &[(&str, &str)] = &[
     ("Prelude", builtin_source!("core", "Prelude.fl")),
     ("Instances", builtin_source!("core", "Instances.fl")),
     ("Flick.Defect", builtin_source!("core", "Flick/Defect.fl")),
+    ("Row", builtin_source!("core", "Row.fl")),
+    ("Symbol", builtin_source!("core", "Symbol.fl")),
     ("Record", builtin_source!("core", "Record.fl")),
     ("Enum", builtin_source!("core", "Enum.fl")),
     ("TypeEq", builtin_source!("core", "TypeEq.fl")),

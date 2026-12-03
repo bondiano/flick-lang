@@ -2,10 +2,12 @@
 title: "FLICK-C012"
 ---
 
-Some constraints are solved by the compiler: the row primitives of `Record`
-(`HasField`, `Lacks`, `Remove`, `Project`, `UnionDisjoint`, `Overlay`, `Map`, `Labels`)
-and `Eq`, `Ord`, `Hash`, `Show` of records and tuples, which every alias of
-the same form shares. Declare a nominal type to give it its own instance.
+The compiler solves `Record.HasField`, `Lacks`, `Remove`, `Project`,
+`UnionDisjoint`, `Overlay`, `Map`, `Labels`, and `AllFields`.
+For `AllFields p r`, provide an instance of `p` for each field type. The
+compiler builds the visitor dictionary from those instances.
+Records and tuples also share their `Eq`, `Ord`, `Hash`, and `Show` instances
+with every alias of the same form. Declare a nominal type to give it its own instance.
 The classes `Numeric` and `Iterable` are closed: their instances are the
 built-in ones, since the compiler emits their operations and `for` loops
 directly.

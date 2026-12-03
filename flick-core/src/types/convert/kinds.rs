@@ -7,6 +7,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
+use crate::types::lang::{self, Lang};
 use crate::types::type_let::is_index_expression;
 
 /// Whether a syntax node is a type rather than a row or annotation part.
@@ -42,6 +43,33 @@ impl Checker<'_> {
                     && self.text_of(children[0]) == "Row" =>
             {
                 Kind::Row(Box::new(self.kind(children[1])))
+            }
+            K::AppType if children.len() == 2 && children[0].kind == K::NameType => {
+                let Some((head, _)) = self.type_name(children[0], super::Free::Reject) else {
+                    return Kind::Type;
+                };
+                let arg = self.kind(children[1]);
+                let role = if head.is_lang(Lang::List) && arg == Kind::Symbol {
+                    Some(Lang::RowKeys)
+                } else if head.is_lang(Lang::Option) && arg == Kind::Type {
+                    Some(Lang::RowFieldType)
+                } else {
+                    None
+                };
+                if let Some(item) = role.and_then(|role| lang::table().find(role)) {
+                    Kind::Named {
+                        module: item.module.clone(),
+                        name: item.name.clone(),
+                    }
+                } else {
+                    let text = self.text_of(node);
+                    self.error(
+                        codes::T002,
+                        self.span(node),
+                        format!("`{text}` is not a kind"),
+                    );
+                    Kind::Type
+                }
             }
             K::NameType => {
                 let tokens: Vec<_> = node.child_tokens().filter(|t| t.kind != K::Dot).collect();

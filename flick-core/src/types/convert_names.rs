@@ -148,7 +148,7 @@ impl Checker<'_> {
                 );
                 None
             }
-            Form::TypeLet { .. } => {
+            Form::TypeLet { body: None, .. } if !self.indices.elaborating => {
                 self.unreduced(node, &format!("`{name}`"));
                 None
             }

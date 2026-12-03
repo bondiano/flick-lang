@@ -1,0 +1,38 @@
+module App.RowFunctionsFail exposing (..)
+
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+missing : Patch (Prefixed { id : Int; display : String })
+let missing = { api_id = Some 1 }
+//~ FLICK-T003 @10:15-10:34 field `api_display` is missing
+
+type NameAll : Symbol -> Symbol -> Symbol
+type let NameAll target _ = target
+
+type alias Collision = Row.RenameKeys (NameAll "x") { a : Int; b : Bool }
+//~ FLICK-T096 @16:24-16:74 fields `a` and `b` both rename to "x"
+
+type alias Reserved = Row.RenameKeys (NameAll "from") { a : Int }
+//~ FLICK-T096 @19:23-19:66 invalid record label "from"
+
+type alias Empty = Row.RenameKeys (NameAll "") { a : Int }
+//~ FLICK-T096 @22:20-22:59 invalid record label ""
+
+type alias NotOneWord = Row.RenameKeys (NameAll "not a key") { a : Int }
+//~ FLICK-T096 @25:25-25:73 invalid record label "not a key"
+
+type Optional (field : Option Type) = Optional
+
+not_known_absent : Optional (Row.Lookup "id" { name : String | rest }) -> Optional Row.None
+let not_known_absent x = x
+//~ FLICK-T003 @31:26-31:27 is not `None`
+
+kind Negative = Bad (Negative -> Symbol)
+//~ FLICK-T002 @34:21-34:41 a kind constructor payload
+
+type alias BadPredicate = Row.FilterKeys (fun _ -> "yes") { id : Int }
+//~ FLICK-T002 @37:52-37:57 has kind Symbol

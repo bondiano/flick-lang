@@ -460,7 +460,9 @@ variant     = Con { capture } ["=" literal] [":" type]
 literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
-kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
+kind_decl   = "kind" Con "=" ["|"] kind_variant { "|" kind_variant }
+kind_variant = Con { kind_atom }
+kind_atom   = Con { "." Con } | "(" kind ")"  // Type, Symbol or a named index kind
 kind_sig    = "type" Con ":" kind      // the kind of this module's `type`, `type alias` or `type let` Con
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
 index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
@@ -662,9 +664,11 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   `fun`, `if`, `match`, and local `let`s in the block of a `type let`. A
   keyword form owns the `->` after its parameters or pattern; elsewhere `->`
   is an arrow type. `type F : K` gives the kind of a declaration of the same
-  module, before or after it. This compiler checks these declarations and the
-  names in their bodies, but does not reduce an application of a `type let`
-  yet (`FLICK-T096`).
+  module, before or after it. Nonrecursive definitions can apply constructors
+  and type functions, capture a parameter in a `fun`, or partially apply a
+  function. These forms compute the record types in [Row primitives](../classes/#row-primitives).
+  Other index expressions, including recursive definitions and `match`,
+  currently receive `FLICK-T096` when their result is demanded.
 
 ```flick
 kind Truth = Yes | No

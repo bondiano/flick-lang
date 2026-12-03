@@ -199,12 +199,39 @@ impl Checker<'_> {
             },
         );
         self.env.declare(Namespace::Type, &name);
+    }
+
+    fn kind_members(&mut self, decl: &Node) {
+        let Some(name) = self.con_token(decl) else {
+            return;
+        };
+        let kind = Kind::Named {
+            module: self.env.module.clone(),
+            name,
+        };
         for variant in decl.nodes().filter(|n| n.kind == K::Variant) {
             if let Some(member) = self.con_token(variant) {
+                let params: Vec<_> = variant
+                    .nodes()
+                    .filter(|n| is_type(n.kind))
+                    .map(|n| {
+                        let param = self.kind(n);
+                        if !matches!(param, Kind::Type | Kind::Symbol | Kind::Named { .. }) {
+                            self.error(
+                                codes::T002,
+                                self.span(n),
+                                format!(
+                                    "a kind constructor payload must have kind Type, Symbol or a named index kind, found {param}"
+                                ),
+                            );
+                        }
+                        param
+                    })
+                    .collect();
                 self.env.define_type(
                     &member,
                     TypeDef {
-                        kind: kind.clone(),
+                        kind: Kind::arrows(params.into_iter(), kind.clone()),
                         form: Form::KindMember,
                         variance: Vec::new(),
                         native: None,

@@ -139,6 +139,9 @@ pub enum Form {
     /// constant without parameters.
     TypeLet {
         params: Vec<String>,
+        /// The checked result over the parameters, when its expression is reducible.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<Type>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         recursive: bool,
     },

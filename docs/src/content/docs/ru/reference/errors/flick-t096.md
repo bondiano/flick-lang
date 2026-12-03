@@ -1,21 +1,24 @@
 ---
 title: "FLICK-T096"
-source_hash: "4b9cdaa49a6e2853"
+source_hash: "4e05e6f016b42341"
 ---
 
-Здесь нужен тип, который проверяющий может сравнить, а записано вычисление уровня типов, которое к нему не сводится: применение `type let`, литеральный индекс, список, оператор, `fun`, `if` или `match`. Этот компилятор разбирает и проверяет объявления функций уровня типов, но пока не вычисляет их применения.
+Компилятор не смог вычислить выражение на уровне типов. Сообщение указывает операцию и её аргумент. Например, `Row.RenameKeys` требует, чтобы каждая полученная метка была допустимым именем поля.
 
 ```flick fail T096
-type Id : Type -> Type
-type let Id t = t
+type Bad : Type -> Type
+type let Bad = Row.RenameKeys (fun key -> "not a key")
 
-f : Id Int -> Int
-let f x = x
+f : Bad { id : Int } -> Unit
+let f _ = ()
 ```
 
-Запишите тип, который обозначает вычисление:
+Задайте переименование, которое даёт каждому полю своё допустимое имя.
 
 ```flick
-f : Int -> Int
-let f x = x
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+f : Prefixed { id : Int } -> Int
+let f r = r.api_id
 ```

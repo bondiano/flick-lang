@@ -42,6 +42,13 @@ signature and golden certificates.
 
 ## What is proved
 
+- **Record field visitors** (`Formal/RecordFields.lean`). Looking up a field
+  after mapping its type gives the mapped lookup. Given one dictionary for
+  each selected field's type, `visit_exact` pairs it with the projected value
+  and label in the supplied order. `visit_congr` preserves the result under
+  field-equivalent storage orders. Compiler tests cover evidence synthesis,
+  open tails and the choice of canonical UTF-16 label order.
+
 - **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
   selects the right input at every overlapping label, preserves field-map
   equivalence and unique labels, and associates by lookup. Its pointwise

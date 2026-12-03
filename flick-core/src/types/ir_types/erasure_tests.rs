@@ -2,8 +2,8 @@ use super::IrTypeLower;
 use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
-use crate::types::unify::test_checker::with_checker;
-use crate::types::{Elided, Kind, Type};
+use crate::types::unify::test_checker::{with_checker, with_source};
+use crate::types::{Elem, Elided, Kind, Row, Type};
 
 #[test]
 fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
@@ -16,6 +16,18 @@ fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
             Kind::Region,
             Kind::Symbol,
             Kind::Constraint,
+            Kind::Named {
+                module: "Row".into(),
+                name: "Truth".into(),
+            },
+            Kind::Named {
+                module: "Row".into(),
+                name: "FieldType".into(),
+            },
+            Kind::Named {
+                module: "Row".into(),
+                name: "Keys".into(),
+            },
             Kind::Row(Box::new(Kind::Symbol)),
             Kind::arrow(Kind::Type, Kind::Constraint),
             Kind::Type,
@@ -104,5 +116,28 @@ fn capture_qualifiers_bounds_and_static_constraints_share_the_bare_layout() {
                 "{qualified:?}"
             );
         }
+    });
+}
+
+#[test]
+fn substituted_row_functions_lower_to_their_records_and_open_shapes_wait() {
+    let source = "module Probe exposing (..)\n\
+                  type Patch : Type -> Type\n\
+                  type let Patch r = Row.MapTypes Option r\n\
+                  type alias Alias r = Patch r\n";
+    with_source(source, |checker, tree| {
+        checker.module(tree);
+        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
+        let input = Type::Var("r".into());
+        let record = |field| Type::Record(Row::closed(vec![(Elem::named("id"), field)]));
+        let applied = |r| Type::app(Type::con("Probe", "Alias"), r);
+        let int = Type::lang(Lang::Int);
+        let mut lower = IrTypeLower::new(checker);
+        let expected = lower
+            .lower(&record(Type::app(Type::lang(Lang::Option), int.clone())))
+            .expect("a closed record has a layout");
+        assert_eq!(lower.lower(&applied(record(int))), Some(expected));
+        assert_eq!(lower.lower(&applied(input)), None);
+        assert_eq!(lower.lower(&Type::lang(Lang::RowMapTypes)), None);
     });
 }

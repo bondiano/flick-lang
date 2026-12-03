@@ -187,21 +187,77 @@ impl Type {
                 constraints,
                 body,
             } => {
-                let inner: Vec<(String, Type)> = subst
+                let mut substitutions: Vec<(String, Type)> = subst
                     .iter()
                     .filter(|(n, _)| !vars.iter().any(|v| &v.name == n))
                     .cloned()
                     .collect();
+                let mut binders = vars.clone();
+                for binder in &mut binders {
+                    if !substitutions.iter().any(|(name, ty)| {
+                        free_variable(ty, &binder.name)
+                            && constraints
+                                .iter()
+                                .chain([body.as_ref()])
+                                .any(|part| free_variable(part, name))
+                    }) {
+                        continue;
+                    }
+                    // A free name of an argument must stay free beneath this
+                    // quantifier. Choose a name absent even from inner binders
+                    // so inserting it cannot capture one of their occurrences.
+                    let used = |candidate: &str| {
+                        vars.iter().any(|v| v.name == candidate)
+                            || substitutions
+                                .iter()
+                                .any(|(name, ty)| name == candidate || free_variable(ty, candidate))
+                            || constraints.iter().chain([body.as_ref()]).any(|ty| {
+                                ty.contains(&mut |t| match t {
+                                    Type::Var(name) => variable_name(name) == candidate,
+                                    Type::Forall { vars, .. } => {
+                                        vars.iter().any(|v| v.name == candidate)
+                                    }
+                                    _ => false,
+                                })
+                            })
+                    };
+                    let original = &binder.name;
+                    let mut n = 1u32;
+                    let mut fresh = format!("{original}{n}");
+                    while used(&fresh) {
+                        n += 1;
+                        fresh = format!("{original}{n}");
+                    }
+                    substitutions.push((binder.name.clone(), Type::Var(fresh.clone())));
+                    binder.name = fresh;
+                }
                 Type::Forall {
-                    vars: vars.clone(),
+                    vars: binders,
                     constraints: constraints
                         .iter()
-                        .map(|c| c.substitute_inner(&inner))
+                        .map(|c| c.substitute_inner(&substitutions))
                         .collect(),
-                    body: Box::new(body.substitute_inner(&inner)),
+                    body: Box::new(body.substitute_inner(&substitutions)),
                 }
             }
             _ => self.map_children(&mut |t| t.substitute_inner(subst)),
+        }
+    }
+}
+
+/// A class parameter binds the generated companion variable of its dictionary.
+fn variable_name(name: &str) -> &str {
+    name.strip_suffix("$Dict").unwrap_or(name)
+}
+
+fn free_variable(ty: &Type, name: &str) -> bool {
+    match ty {
+        Type::Var(var) => variable_name(var) == name,
+        Type::Forall { vars, .. } if vars.iter().any(|v| v.name == name) => false,
+        _ => {
+            let mut found = false;
+            ty.for_each_child(&mut |child| found = found || free_variable(child, name));
+            found
         }
     }
 }

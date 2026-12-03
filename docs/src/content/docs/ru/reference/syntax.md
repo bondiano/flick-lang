@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 604716d259378484
+source_hash: fef37e93f3e4823e
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -483,7 +483,9 @@ variant     = Con { capture } ["=" literal] [":" type]
 literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
-kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
+kind_decl   = "kind" Con "=" ["|"] kind_variant { "|" kind_variant }
+kind_variant = Con { kind_atom }
+kind_atom   = Con { "." Con } | "(" kind ")"  // Type, Symbol или именованный индексный кинд
 kind_sig    = "type" Con ":" kind      // кинд `type`, `type alias` или `type let` Con этого модуля
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
 index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
@@ -692,9 +694,12 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   операторы, `fun`, `if`, `match`, а в блоке `type let` — ещё и локальные
   `let`. Форма с ключевым словом владеет `->` после своих параметров или
   образца; в остальных местах `->` — тип-стрелка. `type F : K` задаёт кинд
-  объявления того же модуля, до или после него. Этот компилятор проверяет
-  такие объявления и имена в их телах, но пока не вычисляет применения
-  `type let` (`FLICK-T096`).
+  объявления того же модуля, до или после него. Нерекурсивное определение
+  может применять конструкторы и функции уровня типов, захватывать параметр
+  в `fun` или частично применять функцию. Примеры вычисления типов записей
+  приведены в [разделе о примитивах строк](../classes/#примитивы-строк).
+  Если нужен результат рекурсивного определения, `match` или другого пока
+  неподдерживаемого выражения, компилятор сообщает `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No

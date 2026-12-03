@@ -2,9 +2,10 @@
 //! the module's types, a kind signature gives the kind of the declaration
 //! of its module that has its name, and the body of a `type let` is checked
 //! for the phase of its names: type-level names and the parameters it binds,
-//! never a term. Reducing an application of a `type let` is not done here.
+//! never a term. Applicative bodies are kind-checked and stored for reduction.
 
 use std::collections::HashMap;
+use std::mem;
 
 use super::Checker;
 use super::env::{Form, Found, TypeDef};
@@ -18,12 +19,30 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::binders;
 
+#[derive(Default)]
+pub(super) struct State {
+    /// Declaration bodies keep references to functions declared later.
+    pub(super) elaborating: bool,
+    /// Row-domain obligations that may close during inference.
+    pub(super) pending: Vec<(Type, Span)>,
+}
+
 /// The index expressions of types, which only a reduction turns into a type.
 pub(super) fn is_index_expression(kind: K) -> bool {
     matches!(
         kind,
         K::FunType | K::IfType | K::MatchType | K::LitType | K::ListType | K::BinaryType
     )
+}
+
+/// After weak-head reduction a row function is neutral until its argument
+/// closes. Its result tells the solver nothing about its inputs.
+pub(super) fn neutral_row_equality(a: &Type, b: &Type) -> Option<bool> {
+    let neutral = |ty: &Type| {
+        matches!(ty, Type::App { .. })
+            && super::row_functions::is_row_function(ty.application_head())
+    };
+    (neutral(a) || neutral(b)).then(|| a == b)
 }
 
 impl Checker<'_> {
@@ -48,6 +67,7 @@ impl Checker<'_> {
                     form: Form::TypeLet {
                         params,
                         recursive: decl.has_token(K::RecKw),
+                        body: None,
                     },
                     variance: Vec::new(),
                     native: None,
@@ -232,6 +252,10 @@ impl Checker<'_> {
         let Some(root) = self.root else {
             return;
         };
+        if !decls.iter().any(|d| d.kind == K::TypeLetDecl) {
+            return;
+        }
+        let cyclic = self.cyclic_type_functions(decls);
         // the module's own terms, which a body must not use either
         let terms: Vec<String> = declarations(root, self.text, self.file)
             .into_iter()
@@ -239,12 +263,8 @@ impl Checker<'_> {
             .map(|d| d.name)
             .collect();
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
-            // an interface holds no open kind: what stays open becomes `Type`
-            if let Some(name) = self.con_token(decl)
-                && let Some(def) = self.env.type_def_mut(&name)
-            {
-                def.kind = self.kinds.zonk(&def.kind, true);
-            }
+            let before = self.diagnostics.len();
+            // Names are phase checked even in expression forms without a reducer.
             let mut scope = Vec::new();
             for child in decl.nodes() {
                 if child.kind == K::Params {
@@ -254,6 +274,16 @@ impl Checker<'_> {
                 } else {
                     self.index_names(child, &mut scope, &terms);
                 }
+            }
+            if before == self.diagnostics.len() && !cyclic.contains(&decl.range()) {
+                self.compile_type_function(decl);
+            }
+        }
+        for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
+            if let Some(name) = self.con_token(decl)
+                && let Some(def) = self.env.type_def_mut(&name)
+            {
+                def.kind = self.kinds.zonk(&def.kind, true);
             }
         }
     }
@@ -412,14 +442,42 @@ impl Checker<'_> {
         Type::Error
     }
 
+    /// Prefer the underlying reduction error when comparing computed types.
+    pub(super) fn index_mismatch(&self, left: &Type, right: &Type) -> Option<String> {
+        [left, right]
+            .into_iter()
+            .filter(|ty| self.is_type_computation(ty))
+            .find_map(|ty| self.checked_index_head(ty).err())
+    }
+
+    pub(super) fn check_pending_indices(&mut self) {
+        let mut errors = Vec::new();
+        for (ty, span) in mem::take(&mut self.indices.pending) {
+            if let Err(message) = self.checked_index_head(&ty)
+                && !errors
+                    .iter()
+                    .any(|(at, text)| *at == span && text == &message)
+            {
+                errors.push((span, message));
+            }
+        }
+        for (span, message) in errors {
+            if !self
+                .diagnostics
+                .iter()
+                .any(|d| d.code == codes::T096 && d.span == Some(span) && d.message == message)
+            {
+                self.error(codes::T096, span, message);
+            }
+        }
+    }
+
     /// The error for a type-level computation where a type is needed.
     pub(super) fn unreduced(&mut self, node: &Node, what: &str) {
         self.error(
             codes::T096,
             self.span(node),
-            format!(
-                "{what} is a type-level computation, and this compiler does not reduce type-level functions yet: write the type it stands for"
-            ),
+            format!("{what} uses a type-level expression that cannot be reduced here"),
         );
     }
 }
@@ -431,6 +489,8 @@ fn arity(kind: &Kind) -> usize {
         _ => 0,
     }
 }
+
+mod closure;
 
 #[cfg(test)]
 #[path = "type_let_tests.rs"]

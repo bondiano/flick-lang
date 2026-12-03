@@ -21,7 +21,10 @@ use crate::resolve::Interface;
 /// carry no layout information and are omitted from IR types and declarations.
 pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
     match kind {
-        Kind::Type | Kind::Module | Kind::Named { .. } | Kind::Meta(_) => true,
+        Kind::Type | Kind::Module | Kind::Meta(_) => true,
+        Kind::Named { module, name } => ![Lang::RowKeys, Lang::RowFieldType, Lang::RowTruth]
+            .iter()
+            .any(|role| lang::is(*role, module, name)),
         Kind::Row(inner) => is_layout_kind(inner),
         Kind::Arrow(_, result) => is_layout_kind(result),
         Kind::ServiceRow
@@ -195,11 +198,13 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 let name = self.checker.store.skolem_name(*id).to_owned();
                 Some(self.interner.var(name))
             }
-            Type::Con { module, name } => self.convert_named(module, name, &[], depth),
+            Type::Con { module, name } => self.convert_named(ty, module, name, &[], depth),
             Type::App { .. } => {
                 let (head, args) = ty.spine();
                 match head {
-                    Type::Con { module, name } => self.convert_named(module, name, &args, depth),
+                    Type::Con { module, name } => {
+                        self.convert_named(ty, module, name, &args, depth)
+                    }
                     other => {
                         let ir_head = self.convert(other, depth + 1)?;
                         let mut ir_args = Vec::with_capacity(args.len());
@@ -304,6 +309,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
 
     fn convert_named(
         &mut self,
+        ty: &Type,
         module: &str,
         name: &str,
         args: &[&Type],
@@ -323,10 +329,24 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 }
             }
         }
-        let alias = self
-            .checker
-            .env
-            .type_def(module, name)
+        let definition = self.checker.env.type_def(module, name);
+        // Substituting an alias parameter may close a previously open row
+        // computation. Only its resulting value type has a runtime layout.
+        if lang::table().row_operation(module, name).is_some()
+            || definition.is_some_and(|d| matches!(d.form, Form::TypeLet { .. }))
+        {
+            let reduced = self.checker.checked_index_head(ty).ok()?;
+            if self.checker.is_type_computation(&reduced) {
+                return None;
+            }
+            return self.convert(&reduced, depth + 1);
+        }
+        if definition
+            .is_some_and(|d| matches!(d.form, Form::KindMember) && !is_layout_kind(&d.kind))
+        {
+            return None;
+        }
+        let alias = definition
             .and_then(|def| match &def.form {
                 Form::Alias {
                     params,

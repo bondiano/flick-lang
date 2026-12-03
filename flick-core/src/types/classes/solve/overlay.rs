@@ -7,14 +7,20 @@ impl Checker<'_> {
     /// Two right-biased unions of the same input types have one result.
     #[inline(never)]
     pub(super) fn improve_pending_overlays(&mut self, pending: &[Wanted]) -> bool {
-        let mut seen: Vec<(Type, Type, Type)> = Vec::new();
+        let mut seen: Vec<(&[Type], Type, Type, Type)> = Vec::new();
         let mut changed = false;
         for wanted in pending {
             let constraint = self.canon(&wanted.constraint);
             let Some([left, right, out]) = overlay_args(&constraint) else {
                 continue;
             };
-            if let Some((_, _, previous)) = seen.iter().find(|(a, b, _)| a == left && b == right) {
+            // Equal inputs determine equal outputs within the same assumptions.
+            // Separate rank-2 callbacks may each bind an independent skolem
+            // under their own local Overlay evidence.
+            if let Some((_, _, _, previous)) = seen
+                .iter()
+                .find(|(scope, a, b, _)| *scope == wanted.givens && a == left && b == right)
+            {
                 if previous != out {
                     let before = self.canon(out);
                     if self
@@ -26,7 +32,7 @@ impl Checker<'_> {
                     changed |= self.canon(out) != before;
                 }
             } else {
-                seen.push((left.clone(), right.clone(), out.clone()));
+                seen.push((&wanted.givens, left.clone(), right.clone(), out.clone()));
             }
         }
         changed

@@ -266,6 +266,9 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                         body,
                         opaque: false,
                         ..
+                    }
+                    | Form::TypeLet {
+                        body: Some(body), ..
                     } => pending.push(Part::Type(body)),
                     Form::ModuleContract { requirements } => {
                         pending.extend(requirements.iter().map(Part::Requirement));

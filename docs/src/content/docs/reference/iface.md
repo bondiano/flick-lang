@@ -113,6 +113,7 @@ re-exported from `App.Domain`).
 | `error` | `type error E …` | — |
 | `kind` | `kind K = …` | — |
 | `kind-member` | a member of a `kind` | the kind |
+| `type-let` | `type let F … = …` | — |
 | `service` | `service` | — |
 | `class` | `class` | — |
 | `constructor` | a constructor | its type |
@@ -192,6 +193,12 @@ declaration and `{ "arrow": [K1, K2] }`.
 | `class` | `params`, `supers`, `fundeps` (`from`, `to`: parameter positions), `methods` | `class`; methods are `value` exports, their type starting with the class constraint |
 | `kind` | — | `kind K = …`; `kind` is the kind it names |
 | `kind-member` | — | a member of a `kind` |
+| `type-let` | `params`, optional `recursive` and `body` | a type-level function |
+
+Schema 37 stores the checked body of each reducible type-level function.
+If the body uses a private callback, its checked definition travels in
+`support_types`. Importers can then compute a record shape using the
+interface alone. Rebuild packages that supply version 36 interfaces.
 
 Transparent aliases are expanded in every exported type, so an importer never
 needs the alias of a module it does not import. An opaque type is `nominal`
