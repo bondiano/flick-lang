@@ -45,8 +45,11 @@ it is the function itself.
 ## Kinds
 
 `Type`, `ServiceRow`, `ErrorRow`, `CaptureRow`, `Row k` (`Row Type` is the
-kind of record fields), `Symbol`, `Region`, `Constraint`, the finite kinds of
-`kind` declarations, and arrows between them. A type parameter may state its
+kind of record fields), `Symbol`, `Region`, `Constraint`, the kinds of
+`kind` declarations, the index kinds `Nat`, `Int`, `Char`, `List k` and
+tuples, and arrows between them. A `kind` may take parameters, and its
+members fields: `kind Tree k = Leaf k | Fork (Tree k) (Tree k)` (see
+[type-level functions](../syntax/#types-rows-and-kinds)). A type parameter may state its
 kind; otherwise the kind follows from where the parameter is used, and what
 nothing determines is `Type`. The parameters of a module's declarations are
 inferred together, so declarations may use each other in any order.

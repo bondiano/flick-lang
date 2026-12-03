@@ -33,7 +33,7 @@ fn top_decl(p: &mut Parser) {
         K::ModuleKw => module_header(p),
         K::ImportKw => import(p),
         K::RecKw => rec_group(p),
-        K::KindKw => kind_decl(p),
+        K::KindKw => super::type_let::kind_decl(p),
         K::TypeKw if p.nth(1) == K::ErrorKw => error_decl(p),
         K::TypeKw if p.nth(1) == K::ModuleKw => module_type_decl(p),
         K::ServiceKw => service_decl(p),
@@ -212,7 +212,7 @@ fn rec_group(p: &mut Parser) {
 }
 
 /// `name`, or `(name : Kind)`.
-fn type_params(p: &mut Parser) {
+pub(super) fn type_params(p: &mut Parser) {
     while matches!(p.current(), K::Ident | K::LParen) {
         let m = p.start();
         if p.at(K::Ident) {
@@ -263,7 +263,7 @@ fn type_decl(p: &mut Parser) {
     p.complete(m, K::TypeDecl);
 }
 
-fn variants(p: &mut Parser, refinable: bool) {
+pub(super) fn variants(p: &mut Parser, refinable: bool) {
     p.eat(K::Pipe);
     variant(p, refinable);
     while p.eat(K::Pipe) {
@@ -414,15 +414,6 @@ fn deriving_decl(p: &mut Parser) {
     derived(p);
     super::types::type_(p);
     p.complete(m, K::DerivingDecl);
-}
-
-fn kind_decl(p: &mut Parser) {
-    let m = p.start();
-    p.bump();
-    if p.expect(K::Con) && p.expect(K::Eq) {
-        variants(p, false);
-    }
-    p.complete(m, K::KindDecl);
 }
 
 /// `type error Name params [= Name field…]`: the one constructor is named like the error.

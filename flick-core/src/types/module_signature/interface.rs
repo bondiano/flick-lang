@@ -87,7 +87,7 @@ impl ModuleSignature {
                             namespace: Namespace::Type,
                             name: name.clone(),
                         }),
-                        decl: if matches!(definition.form, Form::Kind) {
+                        decl: if matches!(definition.form, Form::Kind { .. }) {
                             Decl::Kind
                         } else {
                             Decl::KindMember

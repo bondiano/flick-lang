@@ -372,7 +372,7 @@ impl ModuleSignature {
                                 });
                             }
                             Form::ModuleContract { .. } | Form::ModuleSignature { .. } => {}
-                            Form::Kind | Form::KindMember => requirements.push(R::Kind {
+                            Form::Kind { .. } | Form::KindMember => requirements.push(R::Kind {
                                 name: export.entity.name.clone(),
                                 identity: (export.entity.module != interface.module)
                                     .then(|| export.entity.clone()),

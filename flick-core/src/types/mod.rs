@@ -411,6 +411,7 @@ fn checker_in<'a>(
         piped_late: None,
         holes: Vec::new(),
         hole_ok: false,
+        kind_vars: Vec::new(),
         control_effects: HashSet::new(),
         builtin: builtins::builtin_sources()
             .iter()

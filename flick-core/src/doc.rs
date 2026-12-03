@@ -331,7 +331,7 @@ fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) 
                 methods.join("\n")
             );
         }
-        Form::Kind => {
+        Form::Kind { .. } => {
             let members: Vec<&str> = interface
                 .members(name)
                 .map(|m| m.entity.name.as_str())

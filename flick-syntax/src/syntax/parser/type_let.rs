@@ -1,5 +1,6 @@
-//! The type-level declarations after `type`: a kind signature `type F : K`
-//! and a type-level binding `type let [rec] F params = body`.
+//! The type-level declarations: a kind signature `type F : K`, a
+//! type-level binding `type let [rec] F params = body`, and a kind
+//! `kind Name params = Member fields | …`.
 
 use super::{K, Marker, Parser, pattern, types};
 use crate::diagnostics::codes;
@@ -102,4 +103,17 @@ fn type_let_decl(p: &mut Parser, m: Marker, modified: bool) {
         p.body(K::TypeBlock, types::block_item);
     }
     p.complete(m, K::TypeLetDecl);
+}
+
+/// `kind Name params = Member fields | …`.
+pub(super) fn kind_decl(p: &mut Parser) {
+    let m = p.start();
+    p.bump();
+    if p.expect(K::Con) {
+        super::decl::type_params(p);
+        if p.expect(K::Eq) {
+            super::decl::variants(p, false);
+        }
+    }
+    p.complete(m, K::KindDecl);
 }

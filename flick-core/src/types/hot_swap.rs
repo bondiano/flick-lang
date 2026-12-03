@@ -210,6 +210,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         piped_late: None,
         holes: Vec::new(),
         hole_ok: false,
+        kind_vars: Vec::new(),
         control_effects: HashSet::new(),
         builtin: false,
         sugar: Vec::new(),
