@@ -8,6 +8,7 @@ use super::comments::{Comment, Comments};
 use super::plugins::Layouts;
 use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::column_group;
 
 pub(super) type Doc<'a> = Document<'a>;
 
@@ -138,6 +139,9 @@ impl<'a> Printer<'a> {
             K::BinExpr | K::BinaryType => self.binary(n, false, &[]),
             K::ParenExpr => self.paren(n, &[]),
             K::FunExpr | K::FunType => self.fun(n, &[]),
+            K::ClauseFunExpr => self.clause_fun(n, &[]),
+            K::Guard => self.guard(n),
+            K::TuplePat if column_group(n) => self.clause_columns(n),
             K::IfExpr | K::IfType => self.if_(n),
             K::MatchExpr | K::TryExpr | K::MatchType => self.match_(n),
             K::CatchExpr => self.catch_(n),
@@ -247,10 +251,33 @@ impl<'a> Printer<'a> {
         sep: Option<char>,
         build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
     ) -> Vec<Item<'a>> {
+        self.collect_items(nodes, end, sep, false, build)
+    }
+
+    /// A block whose arms or statements all start on fresh lines.
+    pub fn item_lines(
+        &mut self,
+        nodes: &[&'a Node],
+        end: u32,
+        sep: Option<char>,
+        build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
+    ) -> Doc<'a> {
+        let items = self.collect_items(nodes, end, sep, true, build);
+        self.join_lines(&items)
+    }
+
+    fn collect_items(
+        &mut self,
+        nodes: &[&'a Node],
+        end: u32,
+        sep: Option<char>,
+        starts_line: bool,
+        build: &mut dyn FnMut(&mut Self, &'a Node) -> Doc<'a>,
+    ) -> Vec<Item<'a>> {
         let mut items = Vec::with_capacity(nodes.len());
         for (i, node) in nodes.iter().enumerate() {
             let start = node.range().0;
-            let comments = self.comments.leading(start);
+            let comments = self.comments.before_item(start, starts_line);
             let first = comments.first().map_or(start, |c| c.start);
             let blank = i > 0 && self.comments.blank_before(first);
             let gap = !comments.is_empty() && self.comments.blank_before(start);

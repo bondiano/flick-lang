@@ -473,6 +473,8 @@ mod accessor_types_tests;
 #[cfg(test)]
 mod block_locals_tests;
 #[cfg(test)]
+mod clause_tests;
+#[cfg(test)]
 mod companion_tests;
 #[cfg(test)]
 mod contract_hover_tests;

@@ -1,0 +1,148 @@
+//! Branch checking shared by explicit matches and clause functions.
+
+use std::mem;
+
+use crate::diagnostics::Severity;
+use crate::source::Span;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::{clause_arity, clause_parameters};
+use crate::types::Checker;
+use crate::types::handle::failed_pattern;
+use crate::types::lang::Lang;
+use crate::types::patterns::{Pat, is_pattern};
+use crate::types::ty::Type;
+use crate::types::typing::range;
+
+impl Checker<'_> {
+    /// The implicit parameters form the subject matched inside the final
+    /// stage. Their types come from the same arrows as an explicit lambda.
+    pub(super) fn clause_function(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        let params = vec![None; clause_arity(node)];
+        let mut open = self.open_function(&params, expected, node);
+        let values = clause_parameters(node)
+            .zip(&open.stages)
+            .map(|(anchor, (ty, _))| {
+                let span = self.token_span(anchor);
+                let ty = self.instantiate(ty, span);
+                let ty = self.value_bound(ty);
+                self.note_type(span, &ty);
+                ty
+            })
+            .collect::<Vec<_>>();
+        let scrutinee = match values.as_slice() {
+            [] => Type::Error,
+            [one] => one.clone(),
+            _ => {
+                let tuple = Type::Tuple(values);
+                self.data_value(&tuple, self.captures_of(&tuple))
+            }
+        };
+        let expected = open.rest.take();
+        let result = self.match_arms(node, &scrutinee, expected.as_ref());
+        self.close_function(open, result, node)
+    }
+
+    pub(super) fn match_expr(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        let mut nodes = node.nodes();
+        let scrutinee = nodes.next().map_or(Type::Error, |s| self.infer(s));
+        self.match_arms(node, &scrutinee, expected)
+    }
+
+    /// Check all the written arms against a single subject, including the
+    /// implicit product of arguments in a clause function.
+    fn match_arms(&mut self, node: &Node, scrutinee: &Type, expected: Option<&Type>) -> Type {
+        let result = expected.cloned().unwrap_or_else(|| self.fresh());
+        let errors = self.diagnostics.len();
+        // an inferred `match` takes the type of its first arm
+        let open = expected.is_none();
+        let mut first = None;
+        let mut arms = Vec::new();
+        let outer = self.error_rows.replace(Vec::new());
+        for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
+            let since = self.diagnostics.len();
+            arms.push(self.check_arm(arm, scrutinee, &result, node.kind == K::ClauseFunExpr));
+            let body = arm
+                .nodes()
+                .find(|n| n.kind == K::Block)
+                .map(|b| self.span(b));
+            match first {
+                Some(first) if open => self.explain_since(since, &result, first, &|t| {
+                    format!("the first arm has type `{t}`")
+                }),
+                Some(_) => {}
+                None => first = body,
+            }
+        }
+        let rows = mem::replace(&mut self.error_rows, outer).unwrap_or_default();
+        self.close_error_rows(rows, &arms, scrutinee);
+        // an error in an arm makes its patterns unreliable; a warning does
+        // not, and must not let a `match` that misses a value through
+        if !self.diagnostics[errors..]
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            self.exhaustive(node, &arms, scrutinee);
+        }
+        result
+    }
+
+    /// One `| pattern [when guard] -> body`; its pattern and whether it is guarded.
+    pub fn arm(&mut self, arm: &Node, scrutinee: &Type, result: &Type) -> (Pat, bool, Span) {
+        self.check_arm(arm, scrutinee, result, false)
+    }
+
+    fn check_arm(
+        &mut self,
+        arm: &Node,
+        scrutinee: &Type,
+        result: &Type,
+        pure_guard: bool,
+    ) -> (Pat, bool, Span) {
+        let mark = self.cx.locals.len();
+        let mut pat = Pat::Wild;
+        let mut guarded = false;
+        let mut span = self.span(arm);
+        let frame = self.enter_arm();
+        // only the pattern of a `match` arm tells the rows it meets
+        let mut rows = self.error_rows.take();
+        for child in arm.nodes() {
+            // an arm that matches nothing is not checked: its patterns contradict
+            if self.gadt.dead {
+                break;
+            }
+            match child.kind {
+                K::Guard => {
+                    guarded = true;
+                    if let Some(condition) = child.nodes().next() {
+                        let pure = pure_guard.then(|| {
+                            self.cx
+                                .stage
+                                .pure
+                                .replace("a function clause guard must be pure".into())
+                        });
+                        self.check(condition, &Type::lang(Lang::Bool));
+                        if let Some(outer) = pure {
+                            self.cx.stage.pure = outer;
+                        }
+                    }
+                }
+                K::Block => self.check(child, result),
+                kind if is_pattern(kind) => {
+                    let child = failed_pattern(child, self.text).unwrap_or(child);
+                    span = self.span(child);
+                    self.error_rows = rows.take();
+                    pat = self.bind_arm_pattern(child, scrutinee);
+                    rows = self.error_rows.take();
+                }
+                _ => {}
+            }
+        }
+        self.error_rows = rows;
+        if self.leave_arm(frame) {
+            self.typing.dead_arms.insert(range(self.span(arm)));
+        }
+        self.cx.locals.truncate(mark);
+        (pat, guarded, span)
+    }
+}

@@ -59,3 +59,4 @@ buffer: [1, 2, 3, 4, 5, 6]
 buffer unbounded: [1, 2, 3, 4, 5, 6]
 buffer_chunks: [1, 2, 3, 4, 5]
 result: 2
+(["first", "last"], ["first", "last"])

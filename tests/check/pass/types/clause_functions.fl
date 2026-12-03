@@ -1,0 +1,49 @@
+module App.ClauseFunctions exposing (..)
+
+type Tag a =
+  | Text : Tag String
+  | Count : Tag Int
+
+render : Tag a -> a -> String
+let render = fun
+  | Text, s -> s
+  | Count, n -> Int.to_string n
+
+both : Tag a -> Tag a -> Bool
+let both = fun
+  | Count, Count -> true
+  | Text, Text -> false
+
+choose : Bool -> (Int -> Int)
+let choose = fun
+  | true -> (+ 1)
+  | false -> (+ 2)
+
+keep : Int -> List (Option Int) -> List Int
+let keep limit items =
+  List.filter_map
+    (fun
+      | Some value when value > limit -> Some value
+      | _ -> None
+    )
+    items
+
+apply_pair : (Int, Int) -> Int
+let apply_pair = fun
+  | (x, y) -> x + y
+
+service Audit =
+  write : Int ->{} Unit
+
+record : Option Int -> Int ->{Audit} Unit
+let record = fun
+  | Some n, threshold when n > threshold -> Audit.write n
+  | _, _ -> ()
+
+later : Option Int -> (Int ->{Audit} Unit)
+let later value = record value
+
+closed : FuncRef (Option Int -> Int)
+let closed = fun
+  | Some n -> n
+  | None -> 0

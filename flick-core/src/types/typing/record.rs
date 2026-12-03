@@ -140,7 +140,7 @@ impl Checker<'_> {
             K::MatchExpr => K::MatchKw,
             K::IfExpr => K::IfKw,
             K::FunExpr if node.has_token(K::UseKw) => K::UseKw,
-            K::FunExpr => K::FunKw,
+            K::FunExpr | K::ClauseFunExpr => K::FunKw,
             _ => return,
         };
         if let Some(kw) = node.child_tokens().find(|t| t.kind == head) {

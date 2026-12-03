@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 5d47c6ed8384394d
+source_hash: 604716d259378484
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -747,6 +747,7 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 expr        = "fun" atom_pattern { atom_pattern } "->" block
+            | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -757,6 +758,7 @@ expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "lazy" expr                    // binds as `await`: `lazy f x` is `lazy (f x)`
             | operator expression over application [ "catch" arm { arm } ] (see the operator table)
 arm         = "|" or_pattern ["when" expr] "->" block
+fun_clause  = "|" or_pattern { "," or_pattern } ["when" expr] "->" block
 handler_arm = arm | "|" "return" or_pattern "->" block
             // ветка операции — `| E.op p… -> …`, образец, чей путь кончается именем
 application = postfix { argument }
@@ -1050,6 +1052,38 @@ let describe shape =
   | Labeled { name = "origin" | "zero" } -> "special"
   | _ -> "other"
 ```
+
+### Функции с ветвями по образцам
+
+После `fun` можно сразу написать первую ветвь с `|`. Во всех ветвях одинаковое число образцов аргументов, разделённых запятыми. Запись `| Some x, y ->` принимает два каррированных аргумента, а `| (Some x, y) ->` принимает один кортеж.
+
+```flick
+zip_results : Result e a -> Result e b -> Result e (a, b)
+let zip_results = fun
+  | Err e, _ -> Err e
+  | _, Err e -> Err e
+  | Ok a, Ok b -> Ok (a, b)
+```
+
+Применение `zip_results` к одному аргументу возвращает функцию. После вычисления второго аргумента ветви проверяются по порядку. При двух ошибках первая ветвь возвращает левую. Это соответствует `fun left right -> match (left, right) with …`. Вычисление аргумента может само выполнять эффекты. Эффекты выбранного тела происходят на последнем применении.
+
+Условие `when` видит все имена своей ветви и захваченные значения из внешней области. Условие должно быть чистым выражением типа `Bool`. При ложном условии поиск продолжается. Ветви без условий должны покрывать все возможные сочетания аргументов (`FLICK-T009`). Недостижимая ветвь даёт предупреждение `FLICK-T010`.
+
+```flick
+# type alias Message = { sid : String; text : String }
+# type Event = Incoming Message | Closed
+#
+for_sid : String -> Stream.Stream none none Event -> Stream.Stream none none Message
+let for_sid sid incoming =
+  incoming |> Stream.filter_map (fun
+    | Incoming msg when msg.sid == sid -> Ok msg
+    | Incoming _ | Closed -> Err ()
+  )
+```
+
+В этом примере `Stream.filter_map` оставляет подходящее сообщение, возвращённое как `Ok msg`. Для списков `List.filter_map` оставляет `Some msg` и отбрасывает `None`. Для одного аргумента запись `(match _ with …)` тоже даёт функцию.
+
+В примере с каналами функция принимает 24 аргумента в несколько этапов. Программа проверяет все 100 ветвей. [Пример с 24 каррированными аргументами](https://github.com/bondiano/flick-lang/blob/main/examples/clause-dispatch/README.ru.md)
 
 ## Конструкции, которых нет во Flick
 

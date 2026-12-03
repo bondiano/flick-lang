@@ -26,6 +26,25 @@ let chunked = Stream.from_lists [[1, 2], [3, 4, 5]]
 even : Float -> Bool
 let even n = n % 2 == 0
 
+type Event = Message { sid : String; text : String } | Closed
+
+for_sid : String -> List Event ->{} (List String, List String)
+let for_sid sid events =
+  let stream =
+    Stream.from_list events
+    |> Stream.filter_map (fun
+      | Message msg when msg.sid == sid -> Ok msg.text
+      | Message _ | Closed -> Err ()
+    )
+  let list =
+    List.filter_map
+      (fun
+        | Message msg when msg.sid == sid -> Some msg.text
+        | Message _ | Closed -> None
+      )
+      events
+  (Stream.run_collect stream, list)
+
 half : Filter.Filter Float Float Float
 let half n = if even n then Ok (n / 2) else Err n
 
@@ -217,3 +236,11 @@ let main () =
   let checked : List (Result Boom Float) =
     Stream.run_collect (Stream.result (Stream.concat (Stream.fail (Boom 4)) (Stream.succeed 1)))
   Platform.stdout_line ("result: " ++ show (List.length checked))
+  Platform.stdout_line
+    (show
+      (for_sid "a" [
+        Message { sid = "a"; text = "first" },
+        Closed,
+        Message { sid = "b"; text = "other" },
+        Message { sid = "a"; text = "last" },
+      ]))

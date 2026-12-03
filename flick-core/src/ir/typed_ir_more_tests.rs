@@ -48,6 +48,53 @@ fn find_body<'a>(module: &'a flick_ir::Module, wanted: &str) -> &'a Expr {
 }
 
 #[test]
+fn clause_functions_keep_higher_rank_argument_types_after_partial_application() {
+    let src = "module App exposing (choose)\n\
+               choose : Bool -> (forall a. a -> a)\n\
+               let choose = fun | _, value -> value\n";
+    let module = lower_text("App", src).expect("a clause function with a polymorphic result");
+    let ExprKind::Lambda { params, body } = &find_body(&module, "choose").kind else {
+        panic!("expected a curried function")
+    };
+    let ExprKind::Match(subject, _) = &body.kind else {
+        panic!("expected an ordered match")
+    };
+    let ExprKind::Tuple(items) = &subject.kind else {
+        panic!("expected both arguments")
+    };
+    assert!(params[1].ty.is_some());
+    assert_eq!(params[1].ty, items[1].ty);
+    assert_eq!(params[1].ty, body.ty);
+    assert_eq!(validate_module(&module), Vec::<String>::new());
+}
+
+#[test]
+fn clause_functions_match_the_supplied_locals_in_argument_order() {
+    let src = "module App exposing (choose)\n\
+               choose : Bool -> Int -> Int\n\
+               let choose = fun\n  | true, x -> x\n  | false, _ -> 0\n";
+    let module = lower_text("App", src).expect("a two-argument clause function");
+    assert_eq!(validate_module(&module), Vec::<String>::new());
+    let ExprKind::Lambda { params, body } = &find_body(&module, "choose").kind else {
+        panic!("expected a curried function")
+    };
+    let ExprKind::Match(subject, arms) = &body.kind else {
+        panic!("expected an ordered match")
+    };
+    let ExprKind::Tuple(items) = &subject.kind else {
+        panic!("expected both arguments")
+    };
+    assert_eq!((params.len(), items.len(), arms.len()), (2, 2, 2));
+    for (param, item) in params.iter().zip(items) {
+        let (flick_ir::Pat::Bind(name), ExprKind::Local(read)) = (&param.pat, &item.kind) else {
+            panic!("expected a hygienic local for each supplied argument")
+        };
+        assert_eq!(name, read);
+        assert!(param.ty.is_some() && param.ty == item.ty);
+    }
+}
+
+#[test]
 fn do_applicative_do_and_for_methods_carry_type_args() {
     let src = "\
 module App exposing (..)

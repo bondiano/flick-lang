@@ -436,7 +436,7 @@ impl Lower<'_> {
         }
     }
 
-    fn arms(&mut self, node: &Node) -> Vec<Arm> {
+    pub(super) fn arms(&mut self, node: &Node) -> Vec<Arm> {
         // an arm the type of the matched value rules out was not checked
         let live: Vec<&Node> = node
             .nodes()

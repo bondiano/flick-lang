@@ -5,47 +5,19 @@
 use flick_ir::{IrType, TypeRef};
 
 use super::Lower;
-use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage};
+use super::lambda::hidden_read;
+use crate::ir::{Expr, ExprKind, Lit, Pat};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Range, StageKey, section_arity, section_holes};
+use crate::types::{section_arity, section_holes};
 
 impl Lower<'_> {
-    /// The `n` parameters of the function the checker typed at `key`, as
-    /// hidden locals with their types and stages.
-    fn section_params(&mut self, key: Range, n: usize) -> Vec<Param> {
-        let mut ty = self.ir_type(key);
-        let stages = self.typing.stages.get(&key).cloned().unwrap_or_default();
-        (0..n)
-            .map(|i| {
-                self.register_owner_entry(StageKey::Arrow {
-                    node: key,
-                    index: i,
-                });
-                let (param, rest) = match ty.as_deref() {
-                    Some(IrType::Fun { param, result, .. }) => {
-                        (Some(param.clone()), Some(result.clone()))
-                    }
-                    _ => (None, None),
-                };
-                ty = rest;
-                let name = self.hidden("$section");
-                Param {
-                    binder_types: param.iter().map(|t| (name.clone(), t.clone())).collect(),
-                    pat: Pat::Bind(name),
-                    stage: stages.get(i).copied().unwrap_or(Stage::Pure),
-                    ty: param,
-                }
-            })
-            .collect()
-    }
-
     /// `(_2 - _1)` or `(_, 0)` as the lambda over its placeholders.
     pub(super) fn section(&mut self, node: &Node, children: &[&Node], span: Span) -> Expr {
         let key = node.range();
         let holes = section_holes(node, self.text);
-        let params = self.section_params(key, section_arity(&holes));
+        let (params, _) = self.hidden_params(key, section_arity(&holes), "$section");
         let mut saved = Vec::with_capacity(holes.len());
         for &(range, index) in &holes {
             let Pat::Bind(name) = &params[index as usize - 1].pat else {
@@ -82,35 +54,16 @@ impl Lower<'_> {
         let op = node.child_tokens().find(|t| t.kind.is_section_op());
         let operand = children.first();
         let n = if operand.is_some() { 1 } else { 2 };
-        let params = self.section_params(key, n);
-        let result = result_type(self.ir_type(key), n);
-        let local = |p: &Param| match &p.pat {
-            Pat::Bind(name) => Box::new(Expr::with_ty(
-                ExprKind::Local(name.clone()),
-                span,
-                p.ty.clone(),
-            )),
-            _ => Box::new(Expr::new(ExprKind::Lit(Lit::Unit), span)),
-        };
+        let (params, result) = self.hidden_params(key, n, "$section");
+        let local = |i| Box::new(hidden_read(&params[i], span));
         let (lhs, rhs) = match operand {
-            None => (local(&params[0]), local(&params[1])),
+            None => (local(0), local(1)),
             Some(operand) if op.is_some_and(|op| operand.range().0 < op.start) => {
-                (self.boxed(operand), local(&params[0]))
+                (self.boxed(operand), local(0))
             }
-            Some(operand) => (local(&params[0]), self.boxed(operand)),
+            Some(operand) => (local(0), self.boxed(operand)),
         };
         let body = self.binary_of(key, op.map(|t| t.kind), lhs, rhs, result, span);
         self.lambda_of(params, body, span)
     }
-}
-
-/// What a function of type `ty` returns after `n` arguments.
-fn result_type(mut ty: Option<TypeRef>, n: usize) -> Option<TypeRef> {
-    for _ in 0..n {
-        ty = match ty.as_deref() {
-            Some(IrType::Fun { result, .. }) => Some(result.clone()),
-            _ => None,
-        };
-    }
-    ty
 }

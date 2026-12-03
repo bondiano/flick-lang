@@ -24,16 +24,15 @@ pub(super) fn defer_stmt(p: &mut Parser) -> Done {
 pub(super) fn while_ahead(p: &Parser) -> bool {
     let mut depth = 0;
     let mut conditional = 0;
-    let mut match_or_try = false;
+    let mut arms = false;
+    let mut in_pattern = false;
     let mut lambda = false;
     for i in p.pos + 1..p.toks.len() {
         let kind = p.toks[i].kind;
         if depth == 0 {
             if p.sep_at(i).is_some()
-                || matches!(
-                    kind,
-                    K::Comma | K::Semi | K::RParen | K::RBracket | K::RBrace
-                )
+                || (kind == K::Comma && !in_pattern)
+                || matches!(kind, K::Semi | K::RParen | K::RBracket | K::RBrace)
             {
                 return false;
             }
@@ -44,10 +43,15 @@ pub(super) fn while_ahead(p: &Parser) -> bool {
                 K::IfKw => conditional += 1,
                 K::ThenKw | K::ElseKw if conditional == 0 => return false,
                 K::ElseKw => conditional -= 1,
-                K::MatchKw | K::TryKw | K::CatchKw => match_or_try = true,
-                K::WithKw | K::Pipe if !match_or_try => return false,
-                K::FunKw => lambda = true,
-                K::Arrow if !match_or_try && !lambda => return false,
+                K::MatchKw | K::TryKw | K::CatchKw => arms = true,
+                K::WithKw | K::Pipe if !arms => return false,
+                K::FunKw => {
+                    lambda = true;
+                    arms |= p.toks.get(i + 1).is_some_and(|t| t.kind == K::Pipe);
+                }
+                K::Pipe => in_pattern = true,
+                K::Arrow if !arms && !lambda => return false,
+                K::WhenKw | K::Arrow => in_pattern = false,
                 _ => {}
             }
         }

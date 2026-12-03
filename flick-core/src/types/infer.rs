@@ -9,7 +9,7 @@ use super::convert::is_type;
 use super::regions::Held;
 use super::ty::Type;
 use super::typing::Ref;
-use crate::diagnostics::{Severity, codes};
+use crate::diagnostics::codes;
 use crate::numeric;
 use crate::source;
 use crate::syntax::cst::Node;
@@ -17,6 +17,8 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::split_number_suffix;
 use crate::syntax::sugar::on_use_application;
 use crate::types::lang::Lang;
+
+mod matching;
 
 /// The body of a function the checker types, given the type of its first
 /// parameter and the result its stages leave, if known; called once.
@@ -83,6 +85,9 @@ impl<'c> Checker<'c> {
             (K::ParenExpr, _) => actual_type = Some(self.check_value(children[0], expected)),
             (K::Block, _) => {
                 self.block(node, Some(expected));
+            }
+            (K::ClauseFunExpr, _) => {
+                self.clause_function(node, Some(expected));
             }
             (K::FunExpr, _) => {
                 self.lambda(node, Some(expected));
@@ -438,6 +443,7 @@ impl<'c> Checker<'c> {
             K::OperatorSection => self.operator_section(node, None),
             K::RecordExpr => self.record(node, None),
             K::FunExpr => self.lambda(node, None),
+            K::ClauseFunExpr => self.clause_function(node, None),
             K::Block => self.block(node, None),
             K::MatchExpr => self.match_expr(node, None),
             K::TryExpr => self.try_expr(node, None),
@@ -806,7 +812,16 @@ impl<'c> Checker<'c> {
         self.leave_apart();
         let closures: Vec<_> = closures
             .into_iter()
-            .map(|(locals, expected)| (self.held_since(uses, locals), expected))
+            .enumerate()
+            .map(|(i, (locals, expected))| {
+                let mut held = self.held_since(uses, locals);
+                if node.kind == K::ClauseFunExpr {
+                    // The implicit subject reads every argument in the final
+                    // stage, so each partial application holds the earlier ones.
+                    held.extend(stages[..i].iter().map(|(t, _)| (None, t.clone())));
+                }
+                (held, expected)
+            })
             .collect();
         self.cx.locals.truncate(mark);
         self.classes.givens.truncate(givens);
@@ -866,91 +881,6 @@ impl<'c> Checker<'c> {
             }
         }
         ty
-    }
-
-    fn match_expr(&mut self, node: &Node, expected: Option<&Type>) -> Type {
-        let mut nodes = node.nodes();
-        let scrutinee = nodes.next().map_or(Type::Error, |s| self.infer(s));
-        let result = expected.cloned().unwrap_or_else(|| self.fresh());
-        let errors = self.diagnostics.len();
-        // an inferred `match` takes the type of its first arm
-        let open = expected.is_none();
-        let mut first = None;
-        let mut arms = Vec::new();
-        let outer = self.error_rows.replace(Vec::new());
-        for arm in nodes.filter(|n| n.kind == K::MatchArm) {
-            let since = self.diagnostics.len();
-            arms.push(self.arm(arm, &scrutinee, &result));
-            let body = arm
-                .nodes()
-                .find(|n| n.kind == K::Block)
-                .map(|b| self.span(b));
-            match first {
-                Some(first) if open => self.explain_since(since, &result, first, &|t| {
-                    format!("the first arm has type `{t}`")
-                }),
-                Some(_) => {}
-                None => first = body,
-            }
-        }
-        let rows = mem::replace(&mut self.error_rows, outer).unwrap_or_default();
-        self.close_error_rows(rows, &arms, &scrutinee);
-        // an error in an arm makes its patterns unreliable; a warning does
-        // not, and must not let a `match` that misses a value through
-        if !self.diagnostics[errors..]
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            self.exhaustive(node, &arms, &scrutinee);
-        }
-        result
-    }
-
-    /// One `| pattern [when guard] -> body`; its pattern and whether it is guarded.
-    pub fn arm(
-        &mut self,
-        arm: &Node,
-        scrutinee: &Type,
-        result: &Type,
-    ) -> (super::patterns::Pat, bool, source::Span) {
-        let mark = self.cx.locals.len();
-        let mut pat = super::patterns::Pat::Wild;
-        let mut guarded = false;
-        let mut span = self.span(arm);
-        let frame = self.enter_arm();
-        // only the pattern of a `match` arm tells the rows it meets
-        let mut rows = self.error_rows.take();
-        for child in arm.nodes() {
-            // an arm that matches nothing is not checked: its patterns contradict
-            if self.gadt.dead {
-                break;
-            }
-            match child.kind {
-                K::Guard => {
-                    guarded = true;
-                    if let Some(condition) = child.nodes().next() {
-                        self.check(condition, &Type::lang(Lang::Bool));
-                    }
-                }
-                K::Block => self.check(child, result),
-                kind if super::patterns::is_pattern(kind) => {
-                    let child = super::handle::failed_pattern(child, self.text).unwrap_or(child);
-                    span = self.span(child);
-                    self.error_rows = rows.take();
-                    pat = self.bind_arm_pattern(child, scrutinee);
-                    rows = self.error_rows.take();
-                }
-                _ => {}
-            }
-        }
-        self.error_rows = rows;
-        if self.leave_arm(frame) {
-            self.typing
-                .dead_arms
-                .insert(super::typing::range(self.span(arm)));
-        }
-        self.cx.locals.truncate(mark);
-        (pat, guarded, span)
     }
 }
 

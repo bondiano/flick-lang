@@ -104,7 +104,9 @@ fn in_defer_scope(tree: &Node, offset: u32) -> bool {
         match node.kind {
             K::ScopeExpr => return true,
             K::AppExpr if has_hole(node) => return false,
-            K::FunExpr | K::TaskExpr | K::LazyExpr | K::DeferStmt => return false,
+            K::FunExpr | K::ClauseFunExpr | K::TaskExpr | K::LazyExpr | K::DeferStmt => {
+                return false;
+            }
             // the rest of a block after `use` is the body of a function
             K::UseStmt if path.get(i + 1).is_some_and(|c| c.kind == K::Block) => return false,
             K::LetDecl

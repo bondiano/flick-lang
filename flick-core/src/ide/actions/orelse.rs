@@ -252,6 +252,7 @@ fn needs_lhs_parens(node: &Node) -> bool {
             .child_tokens()
             .any(|t| matches!(t.kind, K::OrElse | K::LtPipe | K::PipeGt)),
         K::FunExpr
+        | K::ClauseFunExpr
         | K::IfExpr
         | K::MatchExpr
         | K::TryExpr

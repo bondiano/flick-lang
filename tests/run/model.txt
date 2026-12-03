@@ -22,6 +22,7 @@ codegen/eval_order
 codegen/local_functions
 codegen/local_generic
 codegen/sections
+codegen/clause_functions
 codegen/shadowed_globals
 codegen/stage_order
 codegen/lift

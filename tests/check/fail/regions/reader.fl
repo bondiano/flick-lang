@@ -19,6 +19,22 @@ let held =
     fun () -> Seq.to_list xs
   )
 
+clause_capture : Atom.Atom (Unit -> List Float)
+let clause_capture =
+  Atom.derived (fun () ->
+    let xs = for n <- [1] yield Atom.value count + n
+    fun | () -> Seq.to_list xs
+  )
+
+partial : Atom.Atom (Unit -> List Float)
+let partial =
+  Atom.derived (fun () ->
+    let xs = for n <- [1] yield Atom.value count + n
+    (fun | ys, () -> Seq.to_list ys) xs
+  )
+
 //~ FLICK-G001 @10:38-10:77 holds the reader of a lazy `for`
 //~ FLICK-G001 @13:17-13:56 holds the reader of a lazy `for`
 //~ FLICK-G002 @19:5-19:29 cannot leave the function whose atoms it reads
+//~ FLICK-G002 @26:5-26:31 this function uses `xs`, which holds the reader
+//~ FLICK-G002 @33:6-33:36 this function holds the reader

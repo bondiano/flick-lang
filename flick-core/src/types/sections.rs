@@ -22,6 +22,7 @@ pub fn section_holes(section: &Node, text: &str) -> Vec<(Range, u32)> {
                 K::SectionExpr
                 | K::OperatorSection
                 | K::FunExpr
+                | K::ClauseFunExpr
                 | K::TaskExpr
                 | K::LazyExpr
                 | K::ScopeExpr

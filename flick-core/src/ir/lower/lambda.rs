@@ -2,14 +2,80 @@
 
 use std::iter;
 
+use flick_ir::{IrType, TypeRef};
+
 use super::{Lower, types};
-use crate::ir::{Expr, ExprKind, Lit, Param, Stage};
+use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{StageKey, is_pattern};
+use crate::syntax::patterns::clause_arity;
+use crate::types::{Range, StageKey, is_pattern};
 
 impl Lower<'_> {
+    /// The `n` parameters of the function the checker typed at `key`, as
+    /// hidden locals with their types and stages.
+    pub(super) fn hidden_params(
+        &mut self,
+        key: Range,
+        n: usize,
+        prefix: &str,
+    ) -> (Vec<Param>, Option<TypeRef>) {
+        let mut ty = self.ir_type(key);
+        let stages = self.typing.stages.get(&key).cloned().unwrap_or_default();
+        let params = (0..n)
+            .map(|i| {
+                self.register_owner_entry(StageKey::Arrow {
+                    node: key,
+                    index: i,
+                });
+                let mut arrow = ty.as_deref();
+                while let Some(IrType::Forall { body, .. }) = arrow {
+                    arrow = Some(body);
+                }
+                let (param, rest) = match arrow {
+                    Some(IrType::Fun { param, result, .. }) => {
+                        (Some(param.clone()), Some(result.clone()))
+                    }
+                    _ => (None, None),
+                };
+                ty = rest;
+                let name = self.hidden(prefix);
+                Param {
+                    binder_types: param.iter().map(|t| (name.clone(), t.clone())).collect(),
+                    pat: Pat::Bind(name),
+                    stage: stages.get(i).copied().unwrap_or(Stage::Pure),
+                    ty: param,
+                }
+            })
+            .collect();
+        (params, ty)
+    }
+
+    /// Match all supplied arguments inside the final stage of the curried function.
+    pub(super) fn clause_fun(&mut self, node: &Node) -> Expr {
+        let span = self.span(node);
+        let (params, result) = self.hidden_params(node.range(), clause_arity(node), "$clause");
+        let subject = match params.as_slice() {
+            [one] => hidden_read(one, span),
+            many => {
+                let items = many.iter().map(|p| hidden_read(p, span)).collect();
+                let ty = many
+                    .iter()
+                    .map(|p| p.ty.clone())
+                    .collect::<Option<Vec<_>>>()
+                    .map(|items| TypeRef::new(IrType::Tuple(items)));
+                Expr::with_ty(ExprKind::Tuple(items), span, ty)
+            }
+        };
+        let body = Expr::with_ty(
+            ExprKind::Match(Box::new(subject), self.arms(node)),
+            span,
+            result,
+        );
+        self.lambda_of(params, body, span)
+    }
+
     /// `fun params -> body`.
     pub(super) fn lambda(&mut self, node: &Node, children: &[&Node]) -> Expr {
         let span = self.span(node);
@@ -103,4 +169,12 @@ impl Lower<'_> {
             )
         }
     }
+}
+
+/// A reference to a binder allocated by `hidden_params`.
+pub(super) fn hidden_read(param: &Param, span: Span) -> Expr {
+    let Pat::Bind(name) = &param.pat else {
+        unreachable!("a generated parameter always binds a single local")
+    };
+    Expr::with_ty(ExprKind::Local(name.clone()), span, param.ty.clone())
 }

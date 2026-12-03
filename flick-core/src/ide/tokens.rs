@@ -43,7 +43,7 @@ const PROPERTY: u32 = 9;
 const OPERATOR: u32 = 10;
 
 /// Nodes worth folding when they span several lines.
-const FOLDED: [K; 20] = [
+const FOLDED: [K; 21] = [
     K::LetDecl,
     K::ProofDecl,
     K::LawDecl,
@@ -53,6 +53,7 @@ const FOLDED: [K; 20] = [
     K::InstanceDecl,
     K::ForeignPreamble,
     K::MatchExpr,
+    K::ClauseFunExpr,
     K::CatchExpr,
     K::RecordExpr,
     K::RecordType,

@@ -11,7 +11,9 @@ use crate::syntax::kind::SyntaxKind as K;
 /// `fun` whose own branches/arms could break to the enclosing line's column.
 fn has_layout_branch(n: &Node) -> bool {
     match n.kind {
-        K::IfExpr | K::MatchExpr | K::TryExpr | K::CatchExpr | K::FunExpr => true,
+        K::IfExpr | K::MatchExpr | K::TryExpr | K::CatchExpr | K::FunExpr | K::ClauseFunExpr => {
+            true
+        }
         K::ParenExpr
         | K::TupleExpr
         | K::ListExpr

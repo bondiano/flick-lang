@@ -162,6 +162,16 @@ let callback counter =
     (next, next)
   )
 
+pick_value : Option a -> a -> a
+let pick_value = fun
+  | Some value, _ -> value
+  | None, fallback -> fallback
+
+same_pair : (Int, Int) -> Bool
+let same_pair = fun
+  | (x, y) when x == y -> true
+  | _ -> false
+
 unit : Unit -> Unit
 let unit () = ()
 
