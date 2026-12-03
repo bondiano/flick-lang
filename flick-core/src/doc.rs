@@ -18,7 +18,7 @@ use crate::syntax;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{
-    Form, ModuleNominalKind, ModuleRequirement, ModuleSignature, TypeDef, decl_param_names,
+    Form, Kind, ModuleNominalKind, ModuleRequirement, ModuleSignature, TypeDef, decl_param_names,
     format_markdown, show_signature, show_type,
 };
 
@@ -262,6 +262,19 @@ fn module_contract(name: &str, requirements: &[ModuleRequirement], out: &mut Str
     );
 }
 
+/// A kind constructor is applied to one payload per arrow in its checked kind.
+fn kind_member(member: &Export) -> String {
+    let mut rendered = member.entity.name.clone();
+    if let Some(definition) = &member.definition {
+        let mut kind = &definition.kind;
+        while let Kind::Arrow(payload, result) = kind {
+            let _ = write!(rendered, " {payload}");
+            kind = result;
+        }
+    }
+    rendered
+}
+
 fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) {
     let name = &e.entity.name;
     match form {
@@ -332,10 +345,7 @@ fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) 
             );
         }
         Form::Kind => {
-            let members: Vec<&str> = interface
-                .members(name)
-                .map(|m| m.entity.name.as_str())
-                .collect();
+            let members: Vec<_> = interface.members(name).map(kind_member).collect();
             let _ = writeln!(
                 out,
                 "\n```flick\nkind {name} = {}\n```",
@@ -351,10 +361,21 @@ fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) 
 }
 
 #[cfg(test)]
-mod module_signature_tests {
+mod tests {
     use crate::ir::tests::check_text;
     use crate::source::FileId;
     use crate::syntax;
+
+    #[test]
+    fn kind_member_payloads_are_rendered_from_the_interface() {
+        let source = "module App.Index exposing (Index(..))\nkind Index = End | One Type | More Symbol Index\n";
+        let (_, interface) = check_text("App.Index", source).expect("checked kind");
+        let page = super::page(&interface, "");
+        assert!(
+            page.contains("\nkind Index = End | One Type | More Symbol Index\n"),
+            "{page}"
+        );
+    }
 
     #[test]
     fn exported_contract_aliases_document_members_of_private_source_signatures() {
