@@ -34,4 +34,7 @@ fln-literals = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# Unit tests exercise specialization even when the production feature is off.
+ciborium = "0.2.2"
+sha2 = "0.10.9"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

@@ -1,5 +1,6 @@
 {
   lib,
+  go,
   rustPlatform,
 }:
 
@@ -51,6 +52,11 @@ rustPlatform.buildRustPackage {
   # fuzzing. consteval_node is left out: it shells out to node. scaling is left
   # out: its wall-clock ratios are not stable inside the build sandbox.
   doCheck = true;
+  nativeCheckInputs = [ go ];
+  # Go codegen fixtures compile and run emitted modules without a writable HOME.
+  preCheck = ''
+    export GOCACHE="$TMPDIR/go-build" GOPATH="$TMPDIR/go" GOPROXY=off
+  '';
   cargoTestFlags = [
     "--package"
     "flick-core"
