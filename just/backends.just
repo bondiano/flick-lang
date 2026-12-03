@@ -24,11 +24,15 @@ check-component name: (backend-component name)
 backend-fixtures: js-component go-component
     cargo build -p flick-test-backend --features guest --target wasm32-wasip2 --release
 
-# A real third-party backend fixture through the separate component world.
-wasm-backends: backend-fixtures
+backend-test-runtimes:
     pnpm install --frozen-lockfile
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
+
+# Test third-party components and the CLI's shipped default backend.
+wasm-backends: wasm-backend-tests wasm-default-backend
+
+wasm-backend-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-test-backend --features guest --target wasm32-wasip2 -- -D warnings
     just check-component js
     just check-component go
@@ -36,9 +40,12 @@ wasm-backends: backend-fixtures
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings
     cargo test -p flick --profile e2e --features wasm-backends --bin flick --test backends -- --include-ignored
-    cargo test -p flick --release --features wasm-plugins --test default_backend -- --include-ignored
     node --test tools/backend-conformance/report.test.mjs
     node tools/backend-conformance/index.mjs {{flick}} target/backends/js.wasm
+
+# Test the release CLI with the component in the checked-in backend package.
+wasm-default-backend: backend-test-runtimes
+    cargo test -p flick --release --features wasm-plugins --test default_backend -- --include-ignored
 
 # tests/kernel on both JS runtimes, as a Go executable, and on flick-vm's shared
 # primitive library, in debug and release, then the tests/language modules

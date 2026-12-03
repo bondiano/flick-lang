@@ -231,20 +231,24 @@ jobs:
           name: junit-${{ github.job }}-${{ matrix.shard }}
           path: target/nextest/ci/junit.xml
 
-  # plugins built as WebAssembly components, run by wasmtime
+  # The release CLI uses the shipped backend. It can build while the other
+  # runner verifies fresh components, conformance and plugins with Wasmtime.
   plugins:
+    name: ${{ matrix.part.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - {name: plugins, recipe: wasm-plugin-tests}
+          - {name: default-backend-release, recipe: wasm-default-backend}
     runs-on: ubuntu-26.04
-    # Cold guest, host, e2e and release builds plus conformance and plugin
-    # suites can exceed 35m on slower runners; match the 60m budget of `test`,
-    # `e2e-js` and `model` without skipping checks.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # keep a dedicated rust-cache key: `just wasm-plugins` also builds `dev`
-      # clippy, `--release` (`default_backend`) and wasm32 guest targets that
-      # `shared-key: e2e` jobs never compile and therefore never save
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.part.name }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod
@@ -257,7 +261,7 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      - run: just wasm-plugins
+      - run: just ${{ matrix.part.recipe }}
 
   postgres:
     runs-on: ubuntu-26.04
