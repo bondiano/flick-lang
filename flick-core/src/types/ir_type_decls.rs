@@ -42,12 +42,8 @@ impl Checker<'_> {
             if typing.ir_values.contains_key(at) {
                 continue;
             }
-            lower.waiting = false;
             if let Some(ir_ty) = lower.lower(ty) {
                 typing.ir_values.insert(*at, ir_ty);
-            }
-            if lower.waiting && !waiting.iter().any(|(w, _)| w == at) {
-                waiting.push((*at, self.show(ty)));
             }
         }
         for (at, ty) in &pending_coercions {
@@ -121,31 +117,21 @@ impl Checker<'_> {
         }
 
         // Module type declarations and constructor field types.
-        self.collect_ir_type_decls(&mut lower, typing);
+        self.collect_ir_type_decls(&mut lower, typing, &mut waiting);
         drop(lower);
         self.refuse_waiting(waiting);
     }
 
-    /// P012 for each declaration with a value whose type waits on a
-    /// type-level call: its runtime type depends on the call (#1368).
-    fn refuse_waiting(&mut self, mut waiting: Vec<((u32, u32), String)>) {
-        // one report for each declaration: its parts are refused with it
-        waiting.sort_by_key(|((start, _), _)| *start);
-        let decls: Vec<(u32, u32)> = self
-            .root
-            .map_or_else(Vec::new, |root| root.nodes().map(Node::range).collect());
-        let mut reported: Vec<Option<(u32, u32)>> = Vec::new();
+    /// P012 for each type declaration whose fields wait on a type-level call
+    /// over its parameters: a declared type takes no hidden parameter.
+    // shortcut: a field type that waits is refused, until #1368 erases calls before the IR
+    fn refuse_waiting(&mut self, waiting: Vec<((u32, u32), String)>) {
         for ((start, end), shown) in waiting {
-            let decl = decls.iter().copied().find(|&(s, e)| s <= start && end <= e);
-            if decl.is_some() && reported.contains(&decl) {
-                continue;
-            }
-            reported.push(decl);
             self.error(
                 codes::P012,
                 Span::new(self.file, start, end),
                 format!(
-                    "a value of type `{shown}` waits on a type-level call, which this compiler cannot compile yet: write a type that reduces"
+                    "a field of `{shown}` waits on a type-level call over the type's parameters, which this compiler cannot compile yet: write a type that reduces"
                 ),
             );
         }
@@ -210,7 +196,12 @@ impl Checker<'_> {
         }
     }
 
-    fn collect_ir_type_decls(&self, lower: &mut IrTypeLower<'_, '_>, typing: &mut Typing) {
+    fn collect_ir_type_decls(
+        &self,
+        lower: &mut IrTypeLower<'_, '_>,
+        typing: &mut Typing,
+        waiting: &mut Vec<((u32, u32), String)>,
+    ) {
         let Some(root) = self.root else { return };
         let module = &self.env.module;
         let mut seen = BTreeSet::new();
@@ -238,6 +229,7 @@ impl Checker<'_> {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);
+            lower.waiting = false;
             let kinds = kind_params(&def.kind);
             let written_names = decl_param_names(root, self.text, &name);
             let params: Vec<String> = kinds
@@ -285,6 +277,9 @@ impl Checker<'_> {
                     .ir_ctor_fields
                     .insert(name.clone(), cdecl.fields.clone());
                 constructors.push(cdecl);
+            }
+            if lower.waiting {
+                waiting.push((decl.range(), name.clone()));
             }
             typing.ir_type_decls.push(TypeDecl {
                 name,

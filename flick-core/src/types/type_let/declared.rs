@@ -40,7 +40,7 @@ impl Checker<'_> {
     }
 
     /// `ty` with every type-level call in it reduced as far as it goes.
-    fn reduce_calls(&self, ty: &Type) -> Type {
+    pub(in crate::types) fn reduce_calls(&self, ty: &Type) -> Type {
         if let Type::Index(index) = ty
             && matches!(**index, Index::Apply { .. })
         {

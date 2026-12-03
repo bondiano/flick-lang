@@ -470,6 +470,8 @@ mod compare;
 mod coverage;
 mod declared;
 mod eval;
+#[cfg(not(target_arch = "wasm32"))]
+mod hidden;
 mod index;
 mod kind_decl;
 mod obligations;

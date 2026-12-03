@@ -91,9 +91,17 @@ reaches the model is a translation gap.
 
 ## Compiling
 
-Types reach the IR reduced. A value whose own type still waits on a call,
-such as `pick : ElemOrSelf t -> t -> ElemOrSelf t`, checks, but is not
-compiled yet (`FLICK-P012`): its runtime type depends on the call, and
+Types reach the IR reduced. A value whose own type still waits on a call
+takes the call's answer as a hidden type parameter, after the written
+ones: `pick : ElemOrSelf t -> t -> ElemOrSelf t` is compiled as
+`forall t e. e -> t -> e`, where `e` stands for `ElemOrSelf t` in the
+scheme and in the body, and `pick 5 [1, 2]` passes `t := List Int` and
+`e := Int`, what the call reduces to at the use. A use where the call still
+waits, inside another function over `t`, passes that function's own hidden
+parameter. Since a call is never taken apart, a hidden parameter is fixed
+by the written ones, and the backends treat it as any other type
+parameter. A declared type takes no hidden parameter, so a field that waits
+on a call over the type's parameters is not compiled yet (`FLICK-P012`);
 erasing calls before the IR is #1368.
 
 ## Applicable and matchable arrows
@@ -137,4 +145,5 @@ unsolved variable.
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
 | Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |
+| Hidden type parameters: the scheme, the answer each use passes, IR validation | `a_call_that_waits_is_a_hidden_type_parameter_of_its_function` (`flick-core/src/types/type_let_tests.rs`), `every_passing_fixture_lowers` on `type_conversion.fl` |
 | Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
