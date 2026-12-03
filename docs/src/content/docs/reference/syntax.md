@@ -928,7 +928,7 @@ type alias Address = { city : String }
 type alias User = { name : String; address : Address }
 
 cities : List User -> List String
-let cities users = List.map .address.city users
+let cities = List.map .address.city _
 
 name_of : User -> String
 let name_of user = user |> .name

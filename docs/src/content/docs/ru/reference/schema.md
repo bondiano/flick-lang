@@ -1,6 +1,6 @@
 ---
 title: "Схемы и кодеки"
-source_hash: f4b4254c2bcc3c7a
+source_hash: 262545b90b157261
 ---
 
 Схема описывает структуру значений типа и доступна во время выполнения.
@@ -119,8 +119,7 @@ let incomplete n = if n > 0 then Some (Port.prove n) else None
 #   deriving Schema
 #
 tree_schema : Schema a -> Schema (Tree a)
-let tree_schema item_schema =
-  Tree.schema item_schema
+let tree_schema = Tree.schema
 ```
 
 Для каждого поля должна быть схема. Поддерживаются примитивы, `List`,

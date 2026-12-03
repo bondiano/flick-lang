@@ -31,6 +31,16 @@ pub(crate) fn check_text_with(
     text: &str,
     builtins: &[Interface],
 ) -> Result<(super::Module, Interface), Vec<Diagnostic>> {
+    check_text_at(name, text, builtins, types::Thresholds::default())
+}
+
+/// [`check_text_with`] under the lint `thresholds`.
+pub(crate) fn check_text_at(
+    name: &str,
+    text: &str,
+    builtins: &[Interface],
+    thresholds: types::Thresholds,
+) -> Result<(super::Module, Interface), Vec<Diagnostic>> {
     let mut sources = SourceMap::default();
     let file = sources.add(format!("{name}.fl"), text);
     let parse = syntax::parse(text, file);
@@ -53,7 +63,7 @@ pub(crate) fn check_text_with(
         local: &local,
         limits: types::Limits::default(),
         no_let_assert: false,
-        thresholds: types::Thresholds::default(),
+        thresholds,
         watched: Watched::none(),
         stages_by_class: false,
         foreign_backend: ForeignBackendSpec::default_js(),

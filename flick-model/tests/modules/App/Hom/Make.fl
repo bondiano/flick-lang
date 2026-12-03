@@ -9,4 +9,4 @@ answer : Int
 let answer = K.seed + 1
 
 same : Value -> Value -> Bool
-let same a b = eq a b
+let same = eq

@@ -113,8 +113,7 @@ Mount the handler on `Http.Router` as a POST of `Server.path`:
 # import Http.ServerResponse exposing (ServerResponse)
 #
 # route : (ServerRequest ->{} ServerResponse) -> Http.Router.Route none none
-let route functions =
-  Http.Router.route (Some Http.Method.POST) Server.path functions
+let route = Http.Router.route (Some Http.Method.POST) Server.path _
 ```
 
 ## What crosses the network

@@ -26,11 +26,26 @@ itself and a partial application are offered only when making them runs
 nothing and the function checks the same way as a value: it is a value
 whose type quantifies over no region and holds no capture qualifier, and
 a partial application gives values to a constructor or to a function of
-the same module that names more parameters. `T.prove` and a constructor
-with an invariant are only applied, so they get the hole. `fun x -> add (count ()) x` runs `count ()` at each call, and
-so does the hole; `add (count ())` would run it once. A composition is
-written as a section only when the section's operand is a value. A
-declaration keeps its parameters. A `fun` whose parameter is a pattern, is bound
+the same module that names more parameters. A declaration checked against
+a plain type of its own, a local one or a top-level one under its
+signature, goes further. Its body may also be a class method or a service
+operation unapplied, since each finds its instance or service when it is
+called: `let render x = show x` is `let render = show`. It may also be a
+function of another module given fewer arguments than its definition
+names, as that module's interface records it, and an argument may be a
+function written there. An argument position keeps the hole for these: the
+type expected there, such as `forall t. a^{t} -> b`, checks a value apart
+from a `fun`. `T.prove` and a constructor with an invariant are only
+applied, so they get the hole.
+`fun x -> add (count ()) x` runs `count ()` at each call, and so does the
+hole; `add (count ())` would run it once. A composition is written as a
+section only when the section's operand is a value.
+
+A private or local declaration takes the same forms after its `=`:
+`let say line = Platform.stdout_line line` is `let say = Platform.stdout_line`,
+keeping its name, signature and documentation. An exposed declaration,
+`rec`, a result annotation, a contract, an attribute, a native body and a
+comment inside keep their parameters. A `fun` whose parameter is a pattern, is bound
 again inside, sits under another owner of holes or a `task`, `lazy` or
 `fun`, or carries a comment is left alone.
 

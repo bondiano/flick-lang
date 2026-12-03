@@ -41,7 +41,7 @@ let rec size e =
   | Lit _ -> 1
 
 as_int : TypeEq a Int -> a -> Int
-let as_int eq x = TypeEq.cast eq x
+let as_int = TypeEq.cast
 
 /// A value whose type a tag tells: in each branch `a` is that type, so
 /// `+`, `show` and `==` are those of `Int` or `String`.

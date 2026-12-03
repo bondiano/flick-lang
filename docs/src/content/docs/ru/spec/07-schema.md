@@ -76,8 +76,7 @@ let profile_json =
   }
 
 parse_profile : Unknown -> Result SchemaError Profile
-let parse_profile input =
-  Codec.decode_result profile_json input
+let parse_profile = Codec.decode_result profile_json _
 ```
 
 В DSL кодеков каждое поле декодируемой записи задаётся ровно один раз. Совпадение имён во внешнем формате, неизвестное поле или пропущенное обязательное поле — ошибка компиляции. По умолчанию лишние входные ключи отвергаются; `ignore_extra_fields` явно строит проверенную проекцию без них. Чтобы сохранять неизвестные поля, нужно объявить поле подходящего типа. В примере `None` кодируется как JSON null; отсутствующий ключ, null или Option с меткой варианта не выбираются неявно по одному `Option a`. [Представления Effect Schema](https://effect.website/docs/v4/schema/effect-data-types).
@@ -152,8 +151,7 @@ type Tree a =
   deriving Schema
 
 tree_schema : Schema a -> Schema (Tree a)
-let tree_schema item_schema =
-  Tree.schema item_schema
+let tree_schema = Tree.schema
 
 type alias PairOf f = {
   count : f Float;
@@ -162,8 +160,7 @@ type alias PairOf f = {
 
 pair_of_schema :
   (forall a. Schema a -> Schema (f a)) -> Schema (PairOf f)
-let pair_of_schema make_schema =
-  PairOf.schema make_schema
+let pair_of_schema = PairOf.schema _
 ```
 
 `List` здесь — API Flick для неизменяемой коллекции на основе JS-массива без пропусков. `make_schema` применяется к разным типам и проверяется с полиморфизмом высших рангов. `Schema a` — явно передаваемое значение-свидетельство, а не скрытое ограничение класса.

@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: 8995b0e7caba5e65
+source_hash: 5a12cb5356d65645
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -77,10 +77,10 @@ type alias Orders = {...Reads, Billing; OrderNotFound}
 type alias Quiet = {...Orders, -Log; -InvalidEmail}
 
 load : UserId ->{...Orders} User
-let load id = Users.get id
+let load = Users.get
 
 wider : UserId ->{...Orders, Async | r; Boom} User
-let wider id = load id
+let wider = load
 ```
 
 Набор раскрывается там, где назван: `->{...Reads}` — та же строка, что
@@ -132,7 +132,7 @@ quiet : Layer none none {Log} -> Eff r none a ->{-Log | r} a
 let quiet layer work = provide layer { await work }
 
 timed : Layer none none {Log} -> Eff {Clock, Log} none a ->{Clock} a
-let timed layer work = quiet layer work
+let timed = quiet
 ```
 
 Без `provide` телу `quiet` был бы нужен `Log`, когда `r` его держит, а сигнатура

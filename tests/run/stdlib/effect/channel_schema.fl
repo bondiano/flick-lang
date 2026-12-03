@@ -12,7 +12,7 @@ text : Codec none none Json String
 let text = Codec.general String.json
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 issues : SchemaError -> String
 let issues (SchemaError found) =

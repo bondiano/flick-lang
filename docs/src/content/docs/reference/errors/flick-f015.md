@@ -13,7 +13,7 @@ function around it counts as a capture.
 
 ```flick fail F015
 apply : FuncRef (Int -> Int) -> Int -> Int
-let apply r x = FuncRef.fun r x
+let apply = FuncRef.fun
 
 shift : Int -> Int -> Int
 let shift by x = apply (fun n -> n + by) x
@@ -23,7 +23,7 @@ Pass what the function needs as an argument, or write it at the top level:
 
 ```flick
 apply : FuncRef (Int -> Int -> Int) -> Int -> Int -> Int
-let apply r by x = FuncRef.fun r by x
+let apply = FuncRef.fun
 
 shift : Int -> Int -> Int
 let shift by x = apply (fun step n -> n + step) by x

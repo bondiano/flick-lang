@@ -18,7 +18,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 38;
+pub const IFACE_VERSION: u32 = 39;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -232,6 +232,12 @@ pub struct Interface {
     /// compiler a sort and a map's code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suspended: Vec<(String, Vec<usize>)>,
+    /// The parameters each exported value's definition names, where it
+    /// names some: `let f a b = …` names two. Applying `f` to fewer
+    /// arguments only builds a function, so an importer's canonical form
+    /// may write `f a` for `fun x -> f a x`. A list, as `suspended` is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<(String, usize)>,
     /// The instances of the module and of every module it depends on: an
     /// importer sees them all, whatever it imports by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

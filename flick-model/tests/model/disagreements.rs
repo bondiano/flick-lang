@@ -120,7 +120,7 @@ keep : Fiber.Provided r s => Fiber.Owner s -> (Unit ->{r} Unit) ->{r} Unit
 let keep _ f = f ()
 
 group : Fiber.Owner s ->{Async} Unit
-let group o = keep o nap
+let group = keep _ nap
 
 main : Unit ->{Host.Console, Async} Unit
 let main () =

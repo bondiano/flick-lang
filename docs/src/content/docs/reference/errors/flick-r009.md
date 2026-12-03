@@ -10,5 +10,5 @@ definition or drop the name from the import's `exposing` list and qualify it.
 import App.Text exposing (trim)
 
 trim : String -> String
-let trim s = String.trim s
+let trim = String.trim
 ```

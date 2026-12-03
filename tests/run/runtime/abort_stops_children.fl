@@ -6,7 +6,7 @@ effect Throw =
   abort throw : forall a. String ->{} a
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 quiet : Failure e ->{} Unit
 let quiet _ = ()

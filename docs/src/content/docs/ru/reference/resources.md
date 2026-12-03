@@ -1,6 +1,6 @@
 ---
 title: "Ресурсы и их освобождение"
-source_hash: b1dfadf6bdae6302
+source_hash: 7e8443f9c1658682
 ---
 
 `scope` владеет тем, что получено в нём, и освобождает это, когда его тело
@@ -47,7 +47,7 @@ own : forall s a. Close a => a^{} ->{Async, Scope s} a^{s}
 import Resource exposing (Close(..), own)
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 type Conn = Conn String
 
@@ -110,7 +110,7 @@ defer :
   forall r s c.
   (Detached r, Fiber.Outlives c s, Fiber.Provided r s) =>
   (forall e b. Exit e b ->{r} Unit)^c ->{Scope s | r} Unit
-# let defer cleanup = Scope.defer cleanup
+# let defer = Scope.defer _
 ```
 
 `Resource.make acquire release` выполняет `acquire` и делает ближайший
@@ -135,7 +135,7 @@ defer :
 type error Refused = Refused String
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 ended : Exit e b -> String
 let ended exit = if Exit.is_success exit then "succeeded" else "failed"
@@ -241,7 +241,7 @@ LIFO-стеке финализаторов области без ручного 
 type error Failed = Failed String
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 step : Bool ->{; Failed} String
 let step should_fail = scope {
@@ -266,7 +266,7 @@ boom
 
 ```flick fail G004
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 outside : Unit ->{} Unit
 let outside () =
@@ -361,7 +361,7 @@ effect Stop =
   abort stop : forall b. String ->{} b
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 collect : forall r e. (Unit ->{Emit | r; e} Unit) ->{r; e} List String
 let collect body =

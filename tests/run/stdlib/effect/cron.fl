@@ -18,7 +18,7 @@ utc : DateTime.TimeZone
 let utc = DateTime.zone_make_offset 0
 
 dates : List DateTime.DateTime -> List String
-let dates ts = List.map DateTime.format_iso ts
+let dates = List.map DateTime.format_iso _
 
 on : Option DateTime.DateTime -> String
 let on o =

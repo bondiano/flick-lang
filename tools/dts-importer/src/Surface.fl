@@ -104,7 +104,7 @@ entry : String -> Ts.Symbol -> (String, String)
 let entry = (_1, kind_of _2 ++ " " ++ fingerprint _2)
 
 by_key : List (String, v) -> List (String, v)
-let by_key pairs = List.sort_by (fun (a, _) (b, _) -> compare a b) pairs
+let by_key = List.sort_by (fun (a, _) (b, _) -> compare a b) _
 
 /// `Module.name` → `kind fingerprint` for every export of the entrypoint's modules.
 exports_of : String -> String ->{} List (String, String)

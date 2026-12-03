@@ -635,7 +635,13 @@ pub(super) fn meta_item(p: &mut Parser) {
         }
         // metadata takes words and values; an accessor is no metadata
         while expr::at_arg_start(p) && !p.at(K::Dot) {
+            let before = p.pos;
             expr::postfix(p);
+            // a token that starts an argument but is no atom, a bare `not`,
+            // ends the metadata: the next item reports it
+            if p.pos == before {
+                break;
+            }
         }
     } else {
         p.error_expected("foreign metadata such as `arity 1`");

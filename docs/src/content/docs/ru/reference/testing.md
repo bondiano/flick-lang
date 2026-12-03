@@ -1,6 +1,6 @@
 ---
 title: "Тестирование"
-source_hash: 7e4ac0ee6737a511
+source_hash: 0f0ca1024691638f
 ---
 
 Модуль тестового корня записывает свои тесты блоками: `suite "name" { … }`
@@ -131,7 +131,7 @@ test "misses bob" { expect (task { find "bob" }) |> to.fail_with (NotFound "bob"
 module App.Users
 
 # trim : String -> String
-# let trim name = String.trim name
+# let trim = String.trim
 #
 test "trims a name" { Test.check (Test.equal "Ada" (trim "  Ada ")) }
 ```
@@ -299,7 +299,7 @@ module App.AccountsTest
 import Resource exposing (Close(..), own)
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 /// A transaction: it commits when its case passes and rolls back otherwise.
 type Tx = Tx String

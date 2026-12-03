@@ -13,7 +13,7 @@ greeter : Greeter.Impl
 let greeter = { greet = ("hi " ++) }
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 nums : Channel.Channel none none i Float Unit ie id
 let nums = Channel.from_list [1, 2, 3]

@@ -185,10 +185,10 @@ type error FsErr = FsErr String
 type error AbiErr = AbiErr String
 
 from_fs_err : String -> FsErr
-let from_fs_err msg = FsErr msg
+let from_fs_err = FsErr
 
 from_abi_err : String -> AbiErr
-let from_abi_err msg = AbiErr msg
+let from_abi_err = AbiErr
 
 type OpaqueBox
 

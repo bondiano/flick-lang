@@ -16,7 +16,7 @@ call : String -> String -> String ->{Async} String
 foreign call from "./wire.mjs" "call"
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 item : Codec none none Json Item
 let item = Codec.general (Codec.json Item.schema)

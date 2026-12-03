@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// Feeds 1 to 5 in chunks of two to the sink; its end.
 run : Sink.Sink r none Float Float a ->{r} Sink.End a Float

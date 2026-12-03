@@ -28,10 +28,10 @@ let invariant_pair base = do {
 }
 
 run_cov_all : Covariant.Choice Choices a -> Choices a
-let run_cov_all tree = Covariant.run_choice_m identity tree
+let run_cov_all = Covariant.run_choice_m identity _
 
 run_inv_all : Invariant.ChoiceT Choices Choices a -> Choices a
-let run_inv_all action = Invariant.run_choice_t identity action
+let run_inv_all = Invariant.run_choice_t identity _
 
 reverse_choices : (Choices a)^c -> (Choices a)^c
 let reverse_choices (Choices first rest) =

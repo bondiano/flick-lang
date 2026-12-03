@@ -137,7 +137,7 @@ let port_of server =
   | Http.Server.UnixAddress _ -> 0
 
 cookie_of : Http.Cookies.Cookies -> Option Http.Cookies.Cookie
-let cookie_of jar = Http.Cookies.get "a" jar
+let cookie_of = Http.Cookies.get "a" _
 
 form_of : Http.Multipart.Persisted -> Int
 let form_of persisted = List.length (Http.Multipart.fields persisted)

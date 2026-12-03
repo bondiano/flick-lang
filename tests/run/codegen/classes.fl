@@ -31,7 +31,7 @@ let largest x y =
   | _ -> x
 
 same : Ord a => a -> a -> Bool
-let same x y = eq x y
+let same = eq
 
 both : (forall a. Show a => a -> String) -> String
 let both render = render 1 ++ " " ++ render "two"

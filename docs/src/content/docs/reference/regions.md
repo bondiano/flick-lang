@@ -70,7 +70,7 @@ value:
 
 ```flick
 with_region : (forall s. Fiber.Owner s ->{Scope s; none} String) ->{} String
-let with_region body = Scope.run body
+let with_region = Scope.run _
 ```
 
 Lowering to `Scope.run` does not mean source typing equivalence, so `scope`

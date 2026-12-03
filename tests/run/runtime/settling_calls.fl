@@ -12,7 +12,7 @@ under_way : String ->{Async} Unit
 foreign under_way from "./calls.mjs" "underWay"
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 quiet : Failure e ->{} Unit
 let quiet _ = ()

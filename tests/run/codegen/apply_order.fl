@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// Fails as soon as it has its first argument.
 early : Int -> Unit -> Int

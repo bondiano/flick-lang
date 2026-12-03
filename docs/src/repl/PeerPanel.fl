@@ -75,7 +75,7 @@ let action id label disabled act =
     ])
 
 clear_fields : Atom.Writable Model ->{Atom.Write} Unit
-let clear_fields model = Atom.update model ({ ..._; peer_input = ""; peer_copy_note = "" })
+let clear_fields = Atom.update _ ({ ..._; peer_input = ""; peer_copy_note = "" })
 
 create_invite : Atom.Writable Model ->{Atom.Write, Async} Unit
 let create_invite model =
@@ -157,34 +157,36 @@ let code_input model m =
     else
       tr m.locale "Paste an invitation" "Вставьте приглашение"
   let disabled = String.trim m.peer_input == "" || m.loading || m.running
-  Ui.keyed m.peer.phase (ui {
-    div { class_name = "fr-peer-code-row" }
-      Ui.with_host
-        {
-          ...Ui.host
-          id = Some "fr-peer-input"
-          aria_label = Some label
-          auto_capitalize = Some false
-          auto_correct = Some false
-          wrap = Some false
-        }
-        textarea {
-          value = m.peer_input
-          placeholder = label
-          on_input =
-            Ui.Event.latest (fun ev -> task {
-              Atom.update model ({ ..._; peer_input = ev.value })
-            })
-        }
-      if accepting then
-        action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
-            peer_accept m.peer_input
+  Ui.keyed
+    m.peer.phase
+    (ui {
+      div { class_name = "fr-peer-code-row" }
+        Ui.with_host
+          {
+            ...Ui.host
+            id = Some "fr-peer-input"
+            aria_label = Some label
+            auto_capitalize = Some false
+            auto_correct = Some false
+            wrap = Some false
+          }
+          textarea {
+            value = m.peer_input
+            placeholder = label
+            on_input =
+              Ui.Event.latest (fun ev -> task {
+                Atom.update model ({ ..._; peer_input = ev.value })
+              })
+          }
+        if accepting then
+          action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
+              peer_accept m.peer_input
+            )
+        else
+          action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
+            peer_answer m.peer_input
           )
-      else
-        action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
-          peer_answer m.peer_input
-        )
-  })
+    })
 
 invite_controls : Atom.Writable Model -> Model -> Ui
 let invite_controls model m = ui {
@@ -330,7 +332,7 @@ let start_room model origin =
   peer_create_room origin
 
 primary : Ui -> Ui
-let primary node = Ui.with_host { ...Ui.host; class_name = Some "fr-btn fr-primary" } node
+let primary = Ui.with_host { ...Ui.host; class_name = Some "fr-btn fr-primary" } _
 
 uses_pipe : Model -> Bool
 let uses_pipe m = m.peer.room_server == "https://ppng.io" || m.peer.room_server == ""

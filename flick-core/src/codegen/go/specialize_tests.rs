@@ -162,7 +162,7 @@ fn ac1_list_sort_int_calls_no_method_no_apply2_and_makes_no_data() {
     let src = r"module App.Main exposing (main)
 
 sorted_ints : List Int -> List Int
-let sorted_ints xs = List.sort xs
+let sorted_ints = List.sort
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))

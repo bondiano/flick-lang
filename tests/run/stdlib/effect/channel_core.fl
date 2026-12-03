@@ -6,7 +6,7 @@ module App.Main exposing (main)
 type error Boom = Boom String
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 note : Ref (List String) -> String ->{} Unit
 let note log line = Ref.set log (Ref.get log ++ [line])

@@ -76,7 +76,7 @@ Collections (core module, open capability classes over c : Type)
 # import Collections
 #
 check_to_seq : Collections.ToSeq c a => c^d -> (Seq a)^d
-let check_to_seq xs = Collections.to_seq xs
+let check_to_seq = Collections.to_seq _
 ```
 
 | Member | Signature | Default |

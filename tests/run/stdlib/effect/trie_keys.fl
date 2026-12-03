@@ -68,7 +68,7 @@ let rec grow steps step seed trie model acc =
     grow steps (step + 1) (next after) trie2 model2 (acc ++ [(trie2, model2)])
 
 versions : Int -> List (Trie.Trie Int, Model)
-let versions steps = grow steps 0 7 Trie.empty [] []
+let versions = grow _ 0 7 Trie.empty [] []
 
 history : Unit ->{Host.Console} Unit
 let history () =
