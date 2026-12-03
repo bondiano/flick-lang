@@ -106,6 +106,9 @@ impl<'t> Comments<'t> {
             self.next += 1;
             from = c.start as usize + c.text.len();
         }
+        if self.next == first {
+            return None;
+        }
         // a closer after them ends the item too, as in `{ a = 1; /* c */ }`
         let rest = self.text[from..]
             .split('\n')

@@ -8,6 +8,7 @@ use super::comments::{Comment, Comments};
 use super::plugins::Layouts;
 use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::column_group;
 
 pub(super) type Doc<'a> = Document<'a>;
 
@@ -138,6 +139,9 @@ impl<'a> Printer<'a> {
             K::BinExpr | K::BinaryType => self.binary(n, false, &[]),
             K::ParenExpr => self.paren(n, &[]),
             K::FunExpr | K::FunType => self.fun(n, &[]),
+            K::ClauseFunExpr => self.clause_fun(n, &[]),
+            K::Guard => self.guard(n),
+            K::TuplePat if column_group(n) => self.clause_columns(n),
             K::IfExpr | K::IfType => self.if_(n),
             K::MatchExpr | K::TryExpr | K::MatchType => self.match_(n),
             K::CatchExpr => self.catch_(n),

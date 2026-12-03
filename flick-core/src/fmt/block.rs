@@ -35,6 +35,7 @@ pub(super) fn hugs(n: &Node) -> bool {
             | K::ResultExpr
             | K::DoExpr
             | K::FunExpr
+            | K::ClauseFunExpr
             | K::FunType
             | K::ListType
     ) || matches!(n.kind, K::ForExpr | K::PluginExpr | K::LazyExpr) && n.has_token(K::LBrace)

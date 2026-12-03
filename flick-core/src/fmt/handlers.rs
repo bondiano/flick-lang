@@ -1,4 +1,4 @@
-//! Layout of `match`, `try … with`, and postfix `catch`.
+//! Patterns and guards in `match`, clause functions, `try … with`, and postfix `catch`.
 
 use std::{mem, ptr};
 
@@ -7,7 +7,7 @@ use flick_pretty::docvec;
 use super::binary::operator;
 use super::block::Value;
 use super::expr::Part;
-use super::printer::{Doc, INDENT, Printer, position, token};
+use super::printer::{Doc, INDENT, Printer, node_position, position, token};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -34,16 +34,8 @@ impl<'a> Printer<'a> {
             let with = self.tok(with);
             docvec![a, keyword, subject, a.break_("", " "), with].group(a)
         };
-        let arms: Vec<&Node> = n
-            .nodes()
-            .filter(|c| matches!(c.kind, K::MatchArm | K::TypeArm))
-            .collect();
-        let last = arms.last().copied();
-        let items = self.items(&arms, n.range().1, None, &mut |p, arm| {
-            p.inline_body = inline && last.is_some_and(|l| ptr::eq(l, arm));
-            p.arm(arm)
-        });
-        docvec![a, head, a.line(), self.join_lines(&items)].force_break(a)
+        let arms = self.arm_lines(n, n.range().1, inline);
+        docvec![a, head, a.line(), arms].force_break(a)
     }
 
     /// `try body with`: one line when the body is one expression that fits.
@@ -106,16 +98,52 @@ impl<'a> Printer<'a> {
         } else {
             head.group(a)
         };
+        let arms = self.arm_lines(n, n.range().1, inline);
+        docvec![a, head, a.line(), arms].force_break(a)
+    }
+
+    /// `fun` followed by indented rows. Parentheses around a callback close
+    /// on their own line, after any comment belonging to the last row.
+    pub fn clause_fun(&mut self, n: &'a Node, closing: &[Part]) -> Doc<'a> {
+        let a = self.a;
+        let inline = mem::take(&mut self.tail_inline);
+        let Some(keyword) = token(n, K::FunKw) else {
+            return self.generic(n);
+        };
+        let mut head = self.tok(keyword);
+        let first = n.nodes().next().map_or(keyword.end, |arm| arm.range().0);
+        if let Some(comment) = self.comments.trailing(first, None) {
+            head = docvec![a, head, " ", comment];
+        }
+        let end = match closing.first() {
+            Some(Part::Token(t)) => t.start,
+            _ => n.range().1,
+        };
+        let arms = self.arm_lines(n, end, inline);
+        let dangling = self.comments.leading(end);
+        let mut rows = docvec![a, a.line(), arms];
+        if !dangling.is_empty() {
+            rows = docvec![a, rows, a.line(), self.comment_block(&dangling)];
+        }
+        let close = if closing.is_empty() {
+            a.empty()
+        } else {
+            docvec![a, a.line(), self.suffix(closing)]
+        };
+        docvec![a, head, rows.nest(a, INDENT), close].force_break(a)
+    }
+
+    fn arm_lines(&mut self, n: &'a Node, end: u32, inline: bool) -> Doc<'a> {
         let arms: Vec<&Node> = n
             .nodes()
             .filter(|c| matches!(c.kind, K::MatchArm | K::TypeArm))
             .collect();
         let last = arms.last().copied();
-        let items = self.items(&arms, n.range().1, None, &mut |p, arm| {
+        let items = self.items(&arms, end, None, &mut |p, arm| {
             p.inline_body = inline && last.is_some_and(|l| ptr::eq(l, arm));
             p.arm(arm)
         });
-        docvec![a, head, a.line(), self.join_lines(&items)].force_break(a)
+        self.join_lines(&items)
     }
 
     /// `| pattern when guard -> body`.
@@ -126,7 +154,63 @@ impl<'a> Printer<'a> {
         if !matches!(block.kind, K::Block | K::TypeBlock) {
             return self.generic(n);
         }
-        let head = self.elements(n, &n.children[..=arrow]);
+        let guard = node_position(n, K::Guard);
+        let mut head = self.elements(n, &n.children[..guard.unwrap_or(arrow)]);
+        for index in guard.into_iter().chain([arrow]) {
+            head = self.arm_part(head, &n.children[index]);
+        }
         self.body(head, Value::Block(block), n.range().1, &[])
+    }
+
+    /// The unparenthesized tuple pattern of a clause. A comment after a
+    /// comma belongs to that column, before the next pattern.
+    pub fn clause_columns(&mut self, n: &'a Node) -> Doc<'a> {
+        let mut parts = n
+            .children
+            .iter()
+            .filter(|part| !matches!(part, Element::Token(t) if t.kind.is_trivia()));
+        let Some(Element::Node(first)) = parts.next() else {
+            return self.generic(n);
+        };
+        let first = self.node(first);
+        parts.fold(first, |head, part| self.arm_part(head, part))
+    }
+
+    /// Keep a comment between parts of an arm at its boundary. The
+    /// continuation belongs one level inside the current arm.
+    fn arm_part(&mut self, head: Doc<'a>, next: &'a Element) -> Doc<'a> {
+        let a = self.a;
+        let start = match next {
+            Element::Token(t) => t.start,
+            Element::Node(n) => n.range().0,
+        };
+        let trailing = self.comments.trailing(start, None);
+        let leading = self.comments.leading(start);
+        let space = !matches!(next, Element::Token(t) if t.kind == K::Comma);
+        let next = match next {
+            Element::Token(t) => self.tok(*t),
+            Element::Node(n) => self.node(n),
+        };
+        if trailing.is_none() && leading.is_empty() {
+            return docvec![a, head, if space { " " } else { "" }, next];
+        }
+        let trailing = trailing.map_or(a.empty(), |c| docvec![a, " ", c]);
+        let comments = if leading.is_empty() {
+            a.empty()
+        } else {
+            self.comment_lines(&leading)
+        };
+        let continuation = docvec![a, a.line(), comments, next].nest(a, INDENT);
+        docvec![a, head, trailing, continuation]
+    }
+
+    /// `when e`, including a comment explaining the condition on its own line.
+    pub fn guard(&mut self, n: &'a Node) -> Doc<'a> {
+        let condition = n.children.iter().find(|e| matches!(e, Element::Node(_)));
+        let (Some(keyword), Some(condition)) = (token(n, K::WhenKw), condition) else {
+            return self.generic(n);
+        };
+        let head = self.tok(keyword);
+        self.arm_part(head, condition)
     }
 }

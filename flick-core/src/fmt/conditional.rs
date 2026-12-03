@@ -103,6 +103,7 @@ impl<'a> Printer<'a> {
                         | K::TryExpr
                         | K::CatchExpr
                         | K::FunExpr
+                        | K::ClauseFunExpr
                         | K::IfType
                         | K::MatchType
                         | K::FunType
