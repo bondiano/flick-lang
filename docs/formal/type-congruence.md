@@ -139,6 +139,14 @@ syntax and is invariant under congruence. Ordinary application and arrow
 constructors strictly increase this measure. Raw AST size would not be a
 valid measure after row idempotence and subtraction.
 
+## Type-level calls
+
+The checker also reduces applications of `type let`s before comparing types.
+A call is never a constructor in this equality: [type-level.md](type-level.md)
+states when two types with calls are equal, what a waiting call lets
+unification, GADT branches and class search conclude, and which of it the
+Lean fragment does not cover yet.
+
 ## Checks and limits
 
 `Formal.IndexedRows` checks the named elements above, and `Formal.InstanceHandlers`
