@@ -84,11 +84,7 @@ fn declaration(decl: &Node, text: &str, file: FileId, defs: &mut Vec<Def>) {
         | K::ClassDecl => {
             let Some(name) = first(K::Con) else { return };
             let parent = name.text(text);
-            let variants: Vec<Token> = decl
-                .nodes()
-                .filter(|n| n.kind == K::Variant)
-                .filter_map(|v| v.child_tokens().find(|t| t.kind == K::Con))
-                .collect();
+            let variants = members(decl, text, parent);
             // a constructor only generated code can name is the declaring
             // code's alone: the type leaves the module without it
             let sealed = variants.iter().any(|v| v.text(text).contains('$'));
@@ -140,6 +136,16 @@ fn declaration(decl: &Node, text: &str, file: FileId, defs: &mut Vec<Def>) {
         }
         _ => {}
     }
+}
+
+/// The names of the variants of a declaration; a member of a kind named
+/// like its kind is the kind's own entity.
+fn members(decl: &Node, text: &str, parent: &str) -> Vec<Token> {
+    decl.nodes()
+        .filter(|n| n.kind == K::Variant)
+        .filter_map(|v| v.child_tokens().find(|t| t.kind == K::Con))
+        .filter(|t| decl.kind != K::KindDecl || t.text(text) != parent)
+        .collect()
 }
 
 /// `foreign <mode> <name> …`; `foreign blocked <name> "<reason>"`.

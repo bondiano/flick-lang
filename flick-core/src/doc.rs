@@ -263,16 +263,38 @@ fn module_contract(name: &str, requirements: &[ModuleRequirement], out: &mut Str
 }
 
 /// A kind constructor is applied to one payload per arrow in its checked kind.
-fn kind_member(member: &Export) -> String {
-    let mut rendered = member.entity.name.clone();
-    if let Some(definition) = &member.definition {
-        let mut kind = &definition.kind;
-        while let Kind::Arrow(payload, result) = kind {
-            let _ = write!(rendered, " {payload}");
-            kind = result;
-        }
+fn kind_member(name: &str, mut kind: &Kind) -> String {
+    let mut rendered = name.to_owned();
+    while let Kind::Arrow(payload, result) = kind {
+        let _ = write!(rendered, " {}", payload.atom());
+        kind = result;
     }
     rendered
+}
+
+fn kind_declaration(
+    interface: &Interface,
+    name: &str,
+    params: &[(String, bool)],
+    members: &[String],
+    own_member: Option<&Kind>,
+) -> String {
+    let mut declaration = format!("kind {name}");
+    for (param, _) in params {
+        let _ = write!(declaration, " {param}");
+    }
+    let mut exported: HashMap<_, _> = interface
+        .members(name)
+        .filter_map(|m| Some((m.entity.name.as_str(), &m.definition.as_ref()?.kind)))
+        .collect();
+    if let Some(kind) = own_member {
+        exported.insert(name, kind);
+    }
+    let variants: Vec<_> = members
+        .iter()
+        .filter_map(|m| exported.get(m.as_str()).map(|kind| kind_member(m, kind)))
+        .collect();
+    format!("{declaration} = {}", variants.join(" | "))
 }
 
 fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) {
@@ -344,13 +366,13 @@ fn definition(interface: &Interface, e: &Export, form: &Form, out: &mut String) 
                 methods.join("\n")
             );
         }
-        Form::Kind => {
-            let members: Vec<_> = interface.members(name).map(kind_member).collect();
-            let _ = writeln!(
-                out,
-                "\n```flick\nkind {name} = {}\n```",
-                members.join(" | ")
-            );
+        Form::Kind {
+            params,
+            members,
+            member,
+        } => {
+            let declaration = kind_declaration(interface, name, params, members, member.as_ref());
+            let _ = writeln!(out, "\n```flick\n{declaration}\n```");
         }
         Form::Nominal { .. } | Form::KindMember | Form::TypeLet { .. } => {
             if e.decl == Decl::Opaque {
@@ -368,11 +390,11 @@ mod tests {
 
     #[test]
     fn kind_member_payloads_are_rendered_from_the_interface() {
-        let source = "module App.Index exposing (Index(..))\nkind Index = End | One Type | More Symbol Index\n";
+        let source = "module App.Index exposing (Index(..))\nkind Index k = End | Index k | More Symbol (Index k)\n";
         let (_, interface) = check_text("App.Index", source).expect("checked kind");
         let page = super::page(&interface, "");
         assert!(
-            page.contains("\nkind Index = End | One Type | More Symbol Index\n"),
+            page.contains("\nkind Index k = End | Index k | More Symbol (Index k)\n"),
             "{page}"
         );
     }

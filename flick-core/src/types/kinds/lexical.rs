@@ -87,14 +87,7 @@ impl KindStore {
                         .then(|| coordinate.clone())
                 })))
             }
-            Kind::Arrow(a, b) => Ok(Kind::arrow(
-                self.restrict_lexical(a, allowed, bound)?,
-                self.restrict_lexical(b, allowed, bound)?,
-            )),
-            Kind::Row(inner) => Ok(Kind::Row(Box::new(
-                self.restrict_lexical(inner, allowed, bound)?,
-            ))),
-            _ => Ok(kind),
+            other => other.try_map(|k| self.restrict_lexical(k, allowed, bound)),
         }
     }
 }

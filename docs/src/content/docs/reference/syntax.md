@@ -460,10 +460,11 @@ variant     = Con { capture } ["=" literal] [":" type]
 literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
-kind_decl   = "kind" Con "=" ["|"] kind_variant { "|" kind_variant }
-kind_variant = Con { kind_atom }
-kind_atom   = Con { "." Con } | "(" kind ")"  // Type, Symbol or a named index kind
-kind_sig    = "type" Con ":" kind      // the kind of this module's `type`, `type alias` or `type let` Con
+kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
+member      = Con { kind_atom }          // Fork (Tree k) (Tree k)
+kind_atom   = name | Con { "." Con } | "(" kind { "," kind } ")"
+kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
+            // the kind of this module's `type`, `type alias` or `type let` Con
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
 index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
             // local `let`s, then the result
@@ -658,16 +659,31 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   trailing `| r` opens it.
 - `T^c`, `T^{s}`, `T^(c + d)` qualify a type with the captures it holds; `^`
   binds tighter than application, so `List a^c` is `List (a^c)`.
-- Kinds use the same grammar: `Type`, `Type -> Type`, `ServiceRow`.
+- Kinds use the same grammar: `Type`, `Type -> Type`, `ServiceRow`, the index
+  kinds `Nat`, `Int`, `Char`, `Symbol`, `List k` and `(k, l)`, and the kinds
+  `kind` declares, applied to their arguments: `Tree Nat`. `List Nat` is a
+  list of indices; `List Int` in a type is the type of lists of values.
+  `forall k l.` binds kind variables only at the start of a kind signature;
+  each use of the declaration chooses them again.
+- A `kind` with parameters gives each member a kind for every argument:
+  `Leaf : k -> Tree k`. A kind that uses itself does so only in strictly
+  positive positions (`FLICK-T098`), and a member may share its kind's name.
 - Index expressions stand wherever a type does: literals, lists, operators,
   `fun`, `if`, `match`, and local `let`s in the block of a `type let`. A
   keyword form owns the `->` after its parameters or pattern; elsewhere `->`
   is an arrow type. `type F : K` gives the kind of a declaration of the same
-  module, before or after it. Nonrecursive definitions can apply constructors
-  and type functions, capture a parameter in a `fun`, or partially apply a
-  function. These forms compute the record types in [Row primitives](../classes/#row-primitives).
-  Other index expressions, including recursive definitions and `match`,
-  currently receive `FLICK-T096` when their result is demanded.
+  module, before or after it.
+- The body of a `type let` has the kind its signature gives. A number takes
+  the kind expected of it, `Nat` when nothing says and `Int` when it is
+  negative; a list has one kind of element; `if`, `&&` and comparisons use
+  `Truth`; a `fun` parameter has one kind. The arms of a `match` cover the
+  kind (`FLICK-T099`): `0` and `Succ n` cover `Nat`, `[]` and `[x, ...rest]` a
+  list.
+- Nonrecursive definitions can apply constructors and type functions, capture a
+  parameter in a `fun`, or partially apply a function. These forms compute the
+  record types in [Row primitives](../classes/#row-primitives). Other index
+  expressions, including recursive definitions and `match`, receive
+  `FLICK-T096` when their result is demanded.
 
 ```flick
 kind Truth = Yes | No
@@ -680,6 +696,16 @@ type let Not x =
 
 type Xor : Truth -> Truth -> Truth
 type let Xor x y = if x then Not y else y
+```
+
+```flick
+kind Tree k = Leaf k | Fork (Tree k) (Tree k)
+
+type Leftmost : forall k. Tree k -> k
+type let rec Leftmost t =
+  match t with
+  | Leaf x -> x
+  | Fork l _ -> Leftmost l
 ```
 
 ```flick

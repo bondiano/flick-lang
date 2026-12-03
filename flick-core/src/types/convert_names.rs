@@ -139,21 +139,37 @@ impl Checker<'_> {
         } else {
             Type::con(&module, name)
         };
-        match def.form {
-            Form::Kind => {
+        self.named_type(node, name, ty, def)
+    }
+
+    /// A type-level name as a type of its kind, fresh for each use of a
+    /// declaration that quantifies; a kind or a `type let` is reported.
+    fn named_type(
+        &mut self,
+        node: &Node,
+        name: &str,
+        ty: Type,
+        def: super::env::TypeDef,
+    ) -> Option<(Type, Kind)> {
+        let kind = match def.form {
+            Form::Kind {
+                member: Some(kind), ..
+            } => kind,
+            Form::Kind { .. } => {
                 self.error(
                     codes::T002,
                     self.span(node),
                     format!("`{name}` is a kind, not a type"),
                 );
-                None
+                return None;
             }
             Form::TypeLet { body: None, .. } if !self.indices.elaborating => {
                 self.unreduced(node, &format!("`{name}`"));
-                None
+                return None;
             }
-            _ => Some((ty, def.kind)),
-        }
+            _ => def.kind,
+        };
+        Some((ty, self.kinds.instantiate(&kind)))
     }
 
     /// The definition of a type-level name; `None` after a diagnostic or

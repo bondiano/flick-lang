@@ -28,6 +28,7 @@ fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
                 module: "Row".into(),
                 name: "Keys".into(),
             },
+            Kind::List(Box::new(Kind::Symbol)),
             Kind::Row(Box::new(Kind::Symbol)),
             Kind::arrow(Kind::Type, Kind::Constraint),
             Kind::Type,

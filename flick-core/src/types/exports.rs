@@ -245,7 +245,7 @@ impl Checker<'_> {
                 Form::ModuleContract { .. } | Form::ModuleSignature { .. } => Decl::ModuleType,
                 Form::Service { .. } => Decl::Service,
                 Form::Class { .. } => Decl::Class,
-                Form::Kind => Decl::Kind,
+                Form::Kind { .. } => Decl::Kind,
                 Form::KindMember => Decl::KindMember,
                 Form::TypeLet { .. } => Decl::TypeLet,
             },

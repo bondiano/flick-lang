@@ -224,12 +224,17 @@ impl Relocation<'_> {
             K::Named { module, name } => {
                 self.name(module, name);
             }
-            K::Row(inner) => self.kind(inner),
-            K::Arrow(param, result) => {
+            K::Row(inner) | K::List(inner) => self.kind(inner),
+            K::Arrow(param, result) | K::App(param, result) => {
                 self.kind(param);
                 self.kind(result);
             }
+            K::Tuple(parts) => parts.iter_mut().for_each(|k| self.kind(k)),
             K::Type
+            | K::Nat
+            | K::Int
+            | K::Char
+            | K::Var(_)
             | K::Module
             | K::ServiceRow
             | K::ErrorRow
@@ -267,7 +272,10 @@ impl Relocation<'_> {
                     }
                 }
             }
-            F::Alias { body, .. } => self.ty(body),
+            F::Alias { body, .. }
+            | F::TypeLet {
+                body: Some(body), ..
+            } => self.ty(body),
             F::ModuleContract { requirements } => self.requirements(requirements, members),
             F::ModuleSignature { signature } => self.signature(signature, members),
             F::Service { operations, .. } => {
@@ -287,7 +295,14 @@ impl Relocation<'_> {
                     self.ty(ty);
                 }
             }
-            F::Nominal { .. } | F::Error | F::Kind | F::KindMember | F::TypeLet { .. } => {}
+            F::Kind {
+                member: Some(kind), ..
+            } => self.kind(kind),
+            F::Nominal { .. }
+            | F::Error
+            | F::Kind { member: None, .. }
+            | F::KindMember
+            | F::TypeLet { body: None, .. } => {}
         }
     }
 
@@ -460,8 +475,17 @@ mod declaration_reference_tests {
             variance: Vec::new(),
             native: None,
         });
+        let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
+        type_function.definition = Some(TypeDef::of(
+            Kind::Type,
+            Form::TypeLet {
+                params: vec![],
+                body: Some(Type::con("Parent.Child", "Box")),
+                recursive: false,
+            },
+        ));
         let published = Interface {
-            exports: vec![constructor, own, alias],
+            exports: vec![constructor, own, alias, type_function],
             ..Interface::default()
         };
         let mut runtime = published.clone();
@@ -489,6 +513,16 @@ mod declaration_reference_tests {
         }) = &runtime.exports[2].definition
         else {
             panic!("alias")
+        };
+        assert_eq!(*body, Type::con("Parent", "Child$Box"));
+        let Some(TypeDef {
+            form: Form::TypeLet {
+                body: Some(body), ..
+            },
+            ..
+        }) = &runtime.exports[3].definition
+        else {
+            panic!("type-level function")
         };
         assert_eq!(*body, Type::con("Parent", "Child$Box"));
         let once = runtime.clone();

@@ -32,7 +32,7 @@ let not_known_absent x = x
 //~ FLICK-T003 @31:26-31:27 is not `None`
 
 kind Negative = Bad (Negative -> Symbol)
-//~ FLICK-T002 @34:21-34:41 a kind constructor payload
+//~ FLICK-T098 @34:21-34:41 occurs left of an arrow
 
 type alias BadPredicate = Row.FilterKeys (fun _ -> "yes") { id : Int }
 //~ FLICK-T002 @37:52-37:57 has kind Symbol

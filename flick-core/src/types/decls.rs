@@ -31,12 +31,7 @@ struct Pending<'n> {
 
 impl Checker<'_> {
     pub fn declare_types(&mut self, decls: &[&Node]) {
-        for decl in decls.iter().filter(|d| d.kind == K::KindDecl) {
-            self.kind_decl(decl);
-        }
-        for decl in decls.iter().filter(|d| d.kind == K::KindDecl) {
-            self.kind_members(decl);
-        }
+        self.declare_kinds(decls);
         let mut pending = Vec::new();
         for decl in decls {
             if let Some(p) = self.skeleton(decl) {

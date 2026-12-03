@@ -164,6 +164,9 @@ struct Checker<'a> {
     holes: Vec<(Span, Type, bool)>,
     /// Whether the type being converted may have holes.
     hole_ok: bool,
+    /// The kind variables in scope: the parameters of a `kind` declaration,
+    /// or what a kind signature quantifies.
+    kind_vars: Vec<String>,
     /// Whether the module is a built-in one, written with the code the
     /// shape lints suggest against.
     builtin: bool,

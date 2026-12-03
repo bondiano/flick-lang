@@ -20,9 +20,6 @@ fn supported(node: &Node) -> bool {
         K::FunType => node
             .nodes()
             .all(|n| simple_parameter(n) || (n.kind == K::TypeBlock && supported(n))),
-        K::ListType => node
-            .nodes()
-            .all(|n| n.kind == K::NameType && n.has_token(K::String)),
         _ => node.nodes().all(supported),
     }
 }

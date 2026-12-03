@@ -57,3 +57,15 @@ computed_absence :
   Record.Lacks "id" (Row.MapTypes Option r) =>
   Witness (Row.Lookup "id" (Row.MapTypes Option r)) -> Witness None
 let computed_absence x = x
+
+kind Packed k = PackedKeys k
+type Wrapped (v : Packed (List Symbol)) = Wrapped
+
+packed : Wrapped (PackedKeys (Row.Labels { id : Int })) -> Wrapped (PackedKeys ["id"])
+let packed x = x
+
+empty_keys : Keys (Row.Labels {}) -> Keys Row.Nil
+let empty_keys x = x
+
+explicit_keys : Keys (Row.Cons "id" Row.Nil) -> Keys ["id"]
+let explicit_keys x = x

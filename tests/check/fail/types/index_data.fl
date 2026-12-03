@@ -1,0 +1,73 @@
+module App.IndexData exposing (Truth(..))
+
+kind Truth = Yes | No
+
+kind Bad = Roll (Bad -> Truth)
+
+kind Contra k = Contra (k -> Truth)
+
+kind Worse = Wrap (Contra Worse)
+
+kind Nest k = Nest (Nest (Nest k))
+
+kind Holder = Hold (forall k. k -> k)
+
+kind Tree k = Leaf k | Fork (Tree k) (Tree k)
+
+type Leftmost : forall k. Tree k -> k
+type let rec Leftmost t =
+  match t with
+  | Leaf x -> x
+
+type Arity : forall k. Tree k -> k
+type let rec Arity t =
+  match t with
+  | Leaf x -> x
+  | Fork l -> Arity l
+
+type Negative : Nat
+type let Negative = -1
+
+type let Mixed = [1, "x"]
+
+type let Empty = []
+
+type let Both = fun f -> (f Yes, f 3)
+
+type Fraction : Nat
+type let Fraction = 1.5
+
+type Values : List Nat
+type let Values = List Int
+
+type Total : Nat -> Truth
+type let Total n =
+  match n with
+  | 0 -> Yes
+
+type Twice : Nat -> Nat
+type let Twice n =
+  match n with
+  | Succ (Succ m) -> m
+  | Twice m -> m
+
+
+type let Accent = ['é']
+
+//~ FLICK-T098 @5:17-5:31 `Bad` occurs left of an arrow in a field of `Bad`: a recursive kind occurs only
+//~ FLICK-T098 @9:19-9:33 `Worse` is an argument of `Contra`, whose parameter `k` is not strictly positive
+//~ FLICK-T098 @11:20-11:35 `Nest` occurs in an argument of a kind of its own recursion
+//~ FLICK-T002 @13:21-13:37 a kind quantifies its variables only at the start of a kind signature
+//~ FLICK-T099 @19:3-20:16 this `match` does not cover `Fork _ _`
+//~ FLICK-T002 @26:5-26:11 `Fork` takes 2 field(s), but the pattern gives 1
+//~ FLICK-T002 @29:21-29:23 `-1` is negative, but a `Nat` is expected here
+//~ FLICK-T002 @31:19-31:20 `1` is a number, but a Symbol is expected here
+//~ FLICK-T002 @33:18-33:20 the kind of the elements of `[]` is unknown
+//~ FLICK-T002 @35:36-35:37 `3` is a number, but a Truth is expected here
+//~ FLICK-T002 @38:21-38:24 `1.5` is not an index
+//~ FLICK-T002 @41:19-41:27 `List Int` has kind Type, but a List Nat is expected here
+//~ FLICK-T099 @45:3-46:13 this `match` does not cover `Succ _`
+//~ FLICK-T002 @52:5-52:12 `Twice` is a type-level function: a pattern matches members of kinds
+// a `Char` is one Unicode scalar: `é` written as two is not a char literal
+//~ FLICK-S007 @55:20-55:22 expected a type, found `'e`
+//~ FLICK-S003 @55:22-55:24 unexpected characters

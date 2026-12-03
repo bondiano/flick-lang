@@ -41,7 +41,7 @@ impl Ide<'_> {
         }
         let definition = definition?;
         Some(match &definition.form {
-            Form::Kind => source
+            Form::Kind { .. } => source
                 .and_then(|source| {
                     source
                         .tree

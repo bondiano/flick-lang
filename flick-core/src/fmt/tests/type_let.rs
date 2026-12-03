@@ -57,3 +57,13 @@ fn index_expressions_print_as_terms_do() {
         "f : Map (fun x -> List x) [Int, String] -> Vec 3 Int\n"
     );
 }
+
+#[test]
+fn a_kind_keeps_its_parameters_and_the_fields_of_its_members() {
+    let src = "kind Tree k = Leaf k | Fork (Tree k) (Tree k)\n\nkind Glyph = Glyph Symbol Symbol Symbol\n";
+    assert_eq!(fmt(src), src);
+    assert_eq!(
+        fmt("kind  Choice k=NothingHere|Chosen k\n"),
+        "kind Choice k = NothingHere | Chosen k\n"
+    );
+}

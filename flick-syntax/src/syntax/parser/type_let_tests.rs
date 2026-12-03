@@ -128,3 +128,18 @@ fn a_type_let_is_a_module_declaration() {
         ["FLICK-S007 type let"]
     );
 }
+
+#[test]
+fn a_kind_takes_parameters_and_its_members_take_fields() {
+    assert_eq!(
+        sexp("kind Tree k = Leaf k | Fork (Tree k) (Tree k)"),
+        "(KindDecl kind Tree (TypeParam k) = (Variant Leaf (NameType k)) | (Variant Fork \
+         (ParenType ( (AppType (NameType Tree) (NameType k)) )) (ParenType ( (AppType (NameType \
+         Tree) (NameType k)) ))))"
+    );
+    assert_eq!(
+        sexp("kind Truth = Yes | No"),
+        "(KindDecl kind Truth = (Variant Yes) | (Variant No))"
+    );
+    assert_eq!(errors("kind Pair a b = Pair a b"), Vec::<String>::new());
+}

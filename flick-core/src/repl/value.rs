@@ -201,7 +201,7 @@ impl TypePrintContext {
                             }
                             Form::Adt { .. }
                             | Form::Error
-                            | Form::Kind
+                            | Form::Kind { .. }
                             | Form::KindMember
                             | Form::Service { .. }
                             | Form::Class { .. }

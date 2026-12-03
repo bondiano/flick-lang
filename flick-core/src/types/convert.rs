@@ -178,8 +178,7 @@ impl Checker<'_> {
                 (ty, kind)
             }
             K::FunType => return self.type_closure(node, expected, free),
-            K::ListType if matches!(self.kinds.resolve(expected), Kind::Named {module, name} if super::lang::is(Lang::RowKeys, &module, &name)) =>
-            {
+            K::ListType if self.symbol_list(expected, &children) => {
                 return children
                     .iter()
                     .map(|child| self.ty(child, &Kind::Symbol, free))

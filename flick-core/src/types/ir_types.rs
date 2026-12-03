@@ -21,7 +21,7 @@ use crate::resolve::Interface;
 /// carry no layout information and are omitted from IR types and declarations.
 pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
     match kind {
-        Kind::Type | Kind::Module | Kind::Meta(_) => true,
+        Kind::Type | Kind::Module | Kind::App(..) | Kind::Var(_) | Kind::Meta(_) => true,
         Kind::Named { module, name } => ![Lang::RowKeys, Lang::RowFieldType, Lang::RowTruth]
             .iter()
             .any(|role| lang::is(*role, module, name)),
@@ -33,7 +33,12 @@ pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
         | Kind::Symbol
         | Kind::Region
         | Kind::Constraint
-        | Kind::Service => false,
+        | Kind::Service
+        | Kind::Nat
+        | Kind::Int
+        | Kind::Char
+        | Kind::List(_)
+        | Kind::Tuple(_) => false,
     }
 }
 

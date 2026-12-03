@@ -1,8 +1,8 @@
 //! Type-level functions and kind signatures. A `type let` is declared with
 //! the module's types, a kind signature gives the kind of the declaration
 //! of its module that has its name, and the body of a `type let` is checked
-//! for the phase of its names: type-level names and the parameters it binds,
-//! never a term. Applicative bodies are kind-checked and stored for reduction.
+//! against that kind ([`index`]): type-level names and the parameters it
+//! binds, never a term. Applicative bodies are stored for reduction.
 
 use std::collections::HashMap;
 use std::mem;
@@ -17,7 +17,7 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::patterns::binders;
+use index::Elab;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -105,7 +105,7 @@ impl Checker<'_> {
             let Some(kind_node) = sig.nodes().last() else {
                 continue;
             };
-            let signed = self.kind(kind_node);
+            let signed = self.kind_scheme(kind_node);
             self.apply_kind_signature(owner, &name, &signed, kind_node);
         }
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
@@ -131,6 +131,23 @@ impl Checker<'_> {
                 ),
             );
         }
+    }
+
+    /// The kind of a kind signature: `forall k l.` at its start binds
+    /// variables that each use of the declaration takes fresh.
+    fn kind_scheme(&mut self, node: &Node) -> Kind {
+        let Some(body) = node.nodes().last().filter(|_| node.kind == K::ForallType) else {
+            return self.kind(node);
+        };
+        let vars = node
+            .child_tokens()
+            .filter(|t| t.kind == K::Ident)
+            .map(|t| t.text(self.text).to_owned())
+            .collect();
+        let outer = mem::replace(&mut self.kind_vars, vars);
+        let kind = self.kind(body);
+        self.kind_vars = outer;
+        kind
     }
 
     /// The declaration a kind signature of `name` describes, or `None`
@@ -246,8 +263,9 @@ impl Checker<'_> {
             .map_or_else(|| self.span(decl), |t| Span::new(self.file, t.start, t.end))
     }
 
-    /// Checks the names of every `type let` body: type-level names, and the
-    /// lowercase parameters and locals the body binds.
+    /// Checks every `type let` body against the kind of its declaration;
+    /// what stays open of a binding without a signature is an error, or
+    /// `Type` after one: an interface holds no open kind.
     pub(super) fn check_type_lets(&mut self, decls: &[&Node]) {
         let Some(root) = self.root else {
             return;
@@ -262,174 +280,84 @@ impl Checker<'_> {
             .filter(|d| d.namespace == Namespace::Value)
             .map(|d| d.name)
             .collect();
+        let module = self.env.module.clone();
+        let mut checked = Vec::new();
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
+            let Some(name) = self.con_token(decl) else {
+                continue;
+            };
+            let Some(mut kind) = self.env.type_def(&module, &name).map(|d| d.kind.clone()) else {
+                continue;
+            };
             let before = self.diagnostics.len();
-            // Names are phase checked even in expression forms without a reducer.
-            let mut scope = Vec::new();
-            for child in decl.nodes() {
-                if child.kind == K::Params {
-                    for param in child.nodes() {
-                        self.index_pattern(param, &mut scope);
+            let mut cx = Elab {
+                terms: terms.clone(),
+                ..Elab::default()
+            };
+            let params = decl
+                .nodes()
+                .filter(|n| n.kind == K::Params)
+                .flat_map(Node::nodes);
+            for param in params {
+                let from = match self.kinds.resolve(&kind) {
+                    Kind::Arrow(from, to) => {
+                        kind = *to;
+                        *from
                     }
-                } else {
-                    self.index_names(child, &mut scope, &terms);
-                }
+                    Kind::Meta(_) => {
+                        let (from, to) = self.arrow_of(&kind, decl);
+                        kind = to;
+                        from
+                    }
+                    // more parameters than its signature has arrows: reported with the signature
+                    _ => {
+                        kind = self.kinds.fresh();
+                        self.kinds.fresh()
+                    }
+                };
+                self.index_irrefutable(param, &from, &mut cx);
             }
-            if before == self.diagnostics.len() && !cyclic.contains(&decl.range()) {
+            if let Some(body) = decl.nodes().find(|n| n.kind == K::TypeBlock) {
+                self.index(body, &kind, &mut cx);
+            }
+            self.settle_indices(&mut cx);
+            // one with a signature, or one that needs one, was reported with the signatures
+            let inferred = !decl.has_token(K::RecKw)
+                && !self.exposes_type(&name)
+                && !decls.iter().any(|d| {
+                    d.kind == K::KindSignature && self.con_token(d).as_deref() == Some(&name)
+                });
+            let clean = self.diagnostics.len() == before && !cx.broken;
+            if clean
+                && !cx.symbolic
+                && !cyclic.contains(&decl.range())
+                && cx
+                    .list_elements
+                    .iter()
+                    .all(|element| self.kinds.resolve(element) == Kind::Symbol)
+            {
                 self.compile_type_function(decl);
             }
+            checked.push((name, inferred && clean, decl));
         }
-        for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
-            if let Some(name) = self.con_token(decl)
-                && let Some(def) = self.env.type_def_mut(&name)
-            {
-                def.kind = self.kinds.zonk(&def.kind, true);
-            }
-        }
-    }
-
-    /// The names of an index expression, with `scope` the lowercase names
-    /// bound around it.
-    fn index_names(&mut self, node: &Node, scope: &mut Vec<String>, terms: &[String]) {
-        let mark = scope.len();
-        match node.kind {
-            K::NameType => self.index_name(node, scope, terms),
-            K::FunType => {
-                for child in node.nodes() {
-                    if child.kind == K::TypeBlock {
-                        self.index_names(child, scope, terms);
-                    } else {
-                        self.index_pattern(child, scope);
-                    }
-                }
-            }
-            K::TypeArm => {
-                let mut parts = node.nodes();
-                if let Some(pattern) = parts.next() {
-                    self.index_pattern(pattern, scope);
-                }
-                for body in parts {
-                    self.index_names(body, scope, terms);
-                }
-            }
-            K::TypeBlock => {
-                // a local `let` scopes over the items after it
-                for item in node.nodes() {
-                    if item.kind != K::TypeLet {
-                        self.index_names(item, scope, terms);
-                        continue;
-                    }
-                    let mut parts = item.nodes();
-                    let binder = parts.next();
-                    let local = scope.len();
-                    for part in parts {
-                        if part.kind == K::Params {
-                            for param in part.nodes() {
-                                self.index_pattern(param, scope);
-                            }
-                        } else {
-                            self.index_names(part, scope, terms);
-                        }
-                    }
-                    scope.truncate(local);
-                    if let Some(binder) = binder {
-                        self.index_pattern(binder, scope);
-                    }
-                }
-            }
-            K::ForallType => {
-                scope.extend(
-                    node.child_tokens()
-                        .filter(|t| t.kind == K::Ident)
-                        .map(|t| t.text(self.text).to_owned()),
-                );
-                for child in node.nodes() {
-                    self.index_names(child, scope, terms);
-                }
-            }
-            _ => {
-                for child in node.nodes() {
-                    self.index_names(child, scope, terms);
-                }
-            }
-        }
-        scope.truncate(mark);
-    }
-
-    /// A pattern of a type-level `match`, `fun` or `let`: its constructors
-    /// are type-level names, and its variables join `scope`.
-    fn index_pattern(&mut self, pattern: &Node, scope: &mut Vec<String>) {
-        let mut names = Vec::new();
-        binders(pattern, &mut names);
-        self.index_constructors(pattern);
-        scope.extend(names.into_iter().map(|t| t.text(self.text).to_owned()));
-    }
-
-    fn index_constructors(&mut self, pattern: &Node) {
-        if pattern.kind == K::ConPat {
-            self.index_name(pattern, &[], &[]);
-        }
-        for child in pattern.nodes() {
-            self.index_constructors(child);
-        }
-    }
-
-    /// One name of an index expression: a bound lowercase name, or a
-    /// type-level name in scope; a term there is an error of its phase.
-    fn index_name(&mut self, node: &Node, scope: &[String], terms: &[String]) {
-        let tokens: Vec<_> = node
-            .child_tokens()
-            .filter(|t| matches!(t.kind, K::Con | K::Ident | K::Dot))
-            .collect();
-        let path: Vec<&str> = tokens
-            .iter()
-            .filter(|t| t.kind != K::Dot)
-            .map(|t| t.text(self.text))
-            .collect();
-        let Some((&name, qualifier)) = path.split_last() else {
-            return;
-        };
-        let span = self.span(node);
-        let lowercase = tokens.last().is_some_and(|t| t.kind == K::Ident);
-        if lowercase && qualifier.is_empty() {
-            if scope.iter().any(|s| s == name) {
-                return;
-            }
-            if terms.iter().any(|t| t == name)
-                || !matches!(self.env.find(Namespace::Value, name), Found::Missing)
-            {
+        for (name, open_is_error, decl) in checked {
+            let Some(kind) = self.env.type_def(&module, &name).map(|d| d.kind.clone()) else {
+                continue;
+            };
+            if open_is_error && self.kinds.resolve_deep(&kind).has_meta() {
                 self.error(
-                    codes::T095,
-                    span,
+                    codes::T094,
+                    self.signature_name_span(decl),
                     format!(
-                        "`{name}` is a term, and a type-level expression uses only type-level names: a type-level function is declared with `type let` and capitalized"
-                    ),
-                );
-            } else {
-                self.error(
-                    codes::T001,
-                    span,
-                    format!(
-                        "unknown type-level variable `{name}`: bind it as a parameter or with `let`"
+                        "the body of `{name}` does not determine its kind: add `type {name} : …` to the module"
                     ),
                 );
             }
-            return;
+            let closed = self.kinds.zonk(&kind, true);
+            if let Some(def) = self.env.type_def_mut(&name) {
+                def.kind = closed;
+            }
         }
-        if qualifier.is_empty()
-            && matches!(self.env.find(Namespace::Type, name), Found::Missing)
-            && !matches!(self.env.find(Namespace::Constructor, name), Found::Missing)
-        {
-            self.error(
-                codes::T095,
-                span,
-                format!(
-                    "`{name}` is a constructor of a term type: a type-level expression builds indices of a `kind` and types"
-                ),
-            );
-            return;
-        }
-        let _ = self.find_type(node, &qualifier.join("."), name);
     }
 
     /// A type node of no other form: an index expression where a type is
@@ -491,6 +419,12 @@ fn arity(kind: &Kind) -> usize {
 }
 
 mod closure;
+mod coverage;
+mod index;
+mod kind_decl;
+mod operators;
+mod patterns;
+mod positivity;
 
 #[cfg(test)]
 #[path = "type_let_tests.rs"]

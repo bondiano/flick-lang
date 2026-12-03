@@ -131,8 +131,18 @@ pub enum Form {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         derive: bool,
     },
-    /// `kind K = …`
-    Kind,
+    /// `kind K params = …`: each parameter with whether it occurs only
+    /// strictly positively in the fields of the members, and the members.
+    Kind {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        params: Vec<(String, bool)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        members: Vec<String>,
+        /// The kind of the member named like the kind, `Glyph` of
+        /// `kind Glyph = Glyph Symbol`: one entity is both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<Kind>,
+    },
     /// A member of a `kind` declaration.
     KindMember,
     /// `type let [rec] F params = body`: a type-level function, or a
