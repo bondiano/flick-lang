@@ -106,8 +106,8 @@ pub fn branches(node: &Node) -> u32 {
             total += match child.kind {
                 K::IfExpr | K::Guard | K::GuardStmt => 1,
                 K::LetDecl if child.has_token(K::ElseKw) => 1,
-                K::MatchExpr if is_lookup(child) => 0,
-                K::MatchExpr => {
+                K::MatchExpr | K::ClauseFunExpr if is_lookup(child) => 0,
+                K::MatchExpr | K::ClauseFunExpr => {
                     u32::try_from(child.nodes().filter(|a| a.kind == K::MatchArm).count())
                         .map_or(0, |n| n.saturating_sub(1))
                 }
@@ -141,6 +141,7 @@ fn depths(node: &Node, depth: u32, limit: u32, out: &mut Vec<Nesting>) {
                 K::IfExpr
                     | K::MatchExpr
                     | K::FunExpr
+                    | K::ClauseFunExpr
                     | K::DoExpr
                     | K::TaskExpr
                     | K::LazyExpr
