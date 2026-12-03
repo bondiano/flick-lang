@@ -10,8 +10,7 @@ argument.
 type Shape = Circle Float Float | Empty
 
 radius : Shape -> Float
-let radius shape =
-  match shape with
+let radius = fun
   | Circle _ r -> r
   | Empty -> 0
 ```

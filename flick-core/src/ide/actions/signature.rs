@@ -5,8 +5,8 @@ use super::{Action, edit, indent_at, line_start};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Kind, Type, Watched, show_signature, without_value_captures};
-use crate::{diagnostics::Severity, resolve, syntax, types};
+use crate::types::{Kind, Type, show_signature, without_value_captures};
+use crate::{resolve, types};
 
 impl Ide<'_> {
     /// Propose a complete GADT signature for a type-level `todo` only after
@@ -97,7 +97,7 @@ impl Ide<'_> {
                         let (start, end) = hole.range();
                         let mut candidate = text.to_owned();
                         candidate.replace_range(start as usize..end as usize, &replacement);
-                        if !self.signature_candidate_checks(file, &candidate) {
+                        if !self.candidate_checks(file, &candidate, None) {
                             continue;
                         }
                         return Some(Action {
@@ -132,60 +132,6 @@ impl Ide<'_> {
                     .map(str::to_owned),
             )
             .collect()
-    }
-
-    fn signature_candidate_checks(&self, file: FileId, text: &str) -> bool {
-        let Some(m) = self.module(file) else {
-            return false;
-        };
-        let parsed = syntax::parse(text, file);
-        if parsed
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            return false;
-        }
-        let syntax = resolve::module_syntax(&parsed.tree, text, file);
-        let module = resolve::Module {
-            name: &m.name,
-            file,
-            text,
-            tree: &parsed.tree,
-            syntax: &syntax,
-            generated: resolve::NO_GENERATED,
-        };
-        let imported = |name: &str| self.interface(name).cloned();
-        let (mut interface, resolved) = resolve::resolve(&module, &imported);
-        if resolved.iter().any(|d| d.severity == Severity::Error) {
-            return false;
-        }
-        let local = |_: &str| true;
-        let options = types::Options {
-            local: &local,
-            limits: types::Limits::default(),
-            no_let_assert: false,
-            // the edit is checked for meaning, not for style
-            thresholds: types::Thresholds {
-                short_functions: types::ShortFunctions::Off,
-                ..types::Thresholds::default()
-            },
-            watched: Watched::none(),
-            stages_by_class: false,
-            foreign_backend: &self.analysis.foreign_backend,
-            validate_foreign_metadata: true,
-            native_overrides: None,
-            plugin_attributes: &self.analysis.plugin_attributes,
-        };
-        !types::check(
-            &module,
-            &imported,
-            types::builtins(),
-            options,
-            &mut interface,
-        )
-        .iter()
-        .any(|d| d.severity == Severity::Error)
     }
 
     /// For the header of a `let name = …` with no signature above it; a

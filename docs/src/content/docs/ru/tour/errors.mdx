@@ -2,7 +2,7 @@
 title: Типизированные ошибки
 description: Типизированные ошибки указываются в строке эффектов функции.
 tableOfContents: false
-source_hash: b40eb09394f8e22a
+source_hash: ca4801a06ee28f4e
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -12,8 +12,8 @@ import TourLesson from "../../../../components/TourLesson.astro";
 `type error` объявляет ожидаемую ошибку. `find` указывает оба варианта после
 `;`. `try` ловит ошибку (постфиксный `expr catch | NotFound _ -> …` тоже подходит,
 когда обрабатываются только типизированные ошибки); его ветка получает значение типа
-`Errors {NotFound, Unavailable}`. Чистый `match` разбирает это значение.
-Сам `match` ничего не ловит и не убирает ошибки из строки функции.
+`Errors {NotFound, Unavailable}`. Чистая функция `problem` выбирает сообщение
+по конструктору ошибки. Сам сбой обрабатывает окружающий `try`.
 
 `to_http` возвращает отдельную ошибку там, где ожидается содержащая её строка.
 `Exit.map_error` переводит результат с помощью этой функции.

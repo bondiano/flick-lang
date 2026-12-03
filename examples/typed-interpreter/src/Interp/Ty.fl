@@ -11,19 +11,17 @@ type Ty a =
 
 /// Evidence that two described types are one, when they are.
 equal : forall a b. Ty a -> Ty b -> Option (TypeEq a b)
-let rec equal a b =
-  match (a, b) with
-  | (TInt, TInt) -> Some Refl
-  | (TBool, TBool) -> Some Refl
-  | (TFun pa ra, TFun pb rb) ->
+let rec equal = fun
+  | TInt, TInt -> Some Refl
+  | TBool, TBool -> Some Refl
+  | TFun pa ra, TFun pb rb ->
     match (equal pa pb, equal ra rb) with
     | (Some Refl, Some Refl) -> Some Refl
     | _ -> None
-  | _ -> None
+  | _, _ -> None
 
 describe : forall a. Ty a -> String
-let rec describe t =
-  match t with
+let rec describe = fun
   | TInt -> "Int"
   | TBool -> "Bool"
   | TFun p r -> "(\{describe p} -> \{describe r})"

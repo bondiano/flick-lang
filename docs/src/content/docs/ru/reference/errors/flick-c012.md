@@ -1,6 +1,6 @@
 ---
 title: "FLICK-C012"
-source_hash: "6c312f07f9994b2f"
+source_hash: "fe9caa69f7bffc38"
 ---
 
 Компилятор разрешает ограничения `Record.HasField`, `Lacks`, `Remove`,
@@ -18,7 +18,6 @@ type User = User { name : String }
 
 instance Show User =
   show : User -> String
-  let show user =
-    match user with
+  let show = fun
     | User fields -> fields.name
 ```

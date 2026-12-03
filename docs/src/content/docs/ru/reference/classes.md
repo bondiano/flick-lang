@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: 142e7a4f3019ec43
+source_hash: 3bf30a17769dd0d8
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -209,8 +209,7 @@ instance MonadState m s => MonadState (ReaderT r m) s
 unboxed type LocalExternalId = LocalExternalId ExternalId
 
 instance Hash LocalExternalId =
-  let hash id =
-    match id with
+  let hash = fun
     | LocalExternalId raw -> hash_external raw
 #
 # instance Eq LocalExternalId =
@@ -527,22 +526,21 @@ type Pair a = Pair a a
 
 Конструктор GADT может хранить словари: ограничения перед ним, `C =>`,
 разрешаются там, где строится значение (там же `FLICK-C001`), и значение
-хранит их словари после своих полей. Ветвь `match` по такому конструктору
-получает их как предположения, в том числе для скрытых им типов:
+хранит их словари после своих полей. Если образец ветви `fun` или `match`
+разбирает такой конструктор, в ветви доступны его ограничения, в том числе для скрытых типов.
 
 ```flick
 type Showable =
   | Show b => Showable b : Showable
 
 describe : Showable -> String
-let describe s =
-  match s with
+let describe = fun
   | Showable x -> show x
 
 shown : List String
 let shown = List.map describe [Showable 1, Showable "two", Showable [3.5]]
 ```
 
-Достаёт словари только ветвь `match` (для образца `let` или параметра —
-`FLICK-T058`). `==` сравнивает поля таких значений, а не словари; в `.d.ts`
+Сохранённые словари доступны в ветвях `match` и `fun`.
+Образец `let` или обычного параметра в этом случае даёт `FLICK-T058`. `==` сравнивает поля таких значений, а не словари; в `.d.ts`
 хранимый словарь не становится полем.

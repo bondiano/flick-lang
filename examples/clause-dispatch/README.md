@@ -36,3 +36,5 @@ prewarmed Go and Wasmtime caches. The repeat builds the unchanged project
 and checks for a whole-build cache hit. The wall time includes writing the
 artifacts. After timing, the runner executes each artifact and checks all
 five output lines. It runs the VM image on both tiers.
+
+[Build times by target across five paired rounds on Apple M4 Max](https://github.com/bondiano/flick-lang/issues/1650#issuecomment-7374849663)

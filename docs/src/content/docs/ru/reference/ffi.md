@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: 0d74723cb599c4a1
+source_hash: 6fc8291f7dc4b4c2
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -417,8 +417,7 @@ let make x = Box x
   @native "./box.mjs" "make" when js || go
 
 value : Box a -> a
-let value b =
-  match b with
+let value = fun
   | Box x -> x
   @native "./box.mjs" "value" when js || go
 ```

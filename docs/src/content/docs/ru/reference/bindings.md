@@ -1,6 +1,6 @@
 ---
 title: "Связывания и локальное исполнение"
-source_hash: bb9a23aa0c5aa056
+source_hash: fbd7fd4e75a807c4
 ---
 
 ## Блоки
@@ -179,8 +179,7 @@ let first_sum target xs ys =
 type Nested a = Flat a | Nest (Nested (List a))
 
 depth : forall a. Nested a -> Float
-let rec depth value =
-  match value with
+let rec depth = fun
   | Flat _ -> 0
   | Nest inner -> 1 + depth inner
 ```

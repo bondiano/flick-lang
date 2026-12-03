@@ -19,8 +19,7 @@ let rewrite text =
     json
 
 print_result : Result SchemaError String ->{Host.Console} Unit
-let print_result result =
-  match result with
+let print_result = fun
   | Ok json -> Platform.stdout_line json
   | Err (SchemaError issues) -> for issue <- issues do {
     Platform.stdout_line "Invalid field: \{issue.path}"

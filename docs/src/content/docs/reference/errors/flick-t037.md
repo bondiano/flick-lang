@@ -12,7 +12,7 @@ values at once.
 # named : User -> String
 # let named u = u.name
 label : Option User -> String
-let label user = match user with
+let label = fun
   | Some u -> named u
   | None -> "anonymous"
 ```

@@ -76,17 +76,15 @@ instance MonadWriter m w => MonadWriter (MaybeT m) w =
   listen : (MaybeT m a)^c -> (MaybeT m (a, w))^c
   let listen (MaybeT action) =
     finish : (Option a, w) -> Option (a, w)
-    let finish (optional, output) =
-      match optional with
-      | None -> None
-      | Some value -> Some (value, output)
+    let finish = fun
+      | (None, _) -> None
+      | (Some value, output) -> Some (value, output)
     MaybeT (map finish (listen action))
 
   pass : (MaybeT m (a, (w -> w)^c))^d -> (MaybeT m a)^(c + d)
   let pass (MaybeT action) =
     adapt : Option (a, (w -> w)^c) -> (Option a, (w -> w)^c)
-    let adapt optional =
-      match optional with
+    let adapt = fun
       | None ->
         unchanged : (w -> w)^c
         let unchanged output = output

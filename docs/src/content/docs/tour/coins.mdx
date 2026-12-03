@@ -1,6 +1,6 @@
 ---
 title: "Practice: count the coins"
-description: Variants, `match` and a loop in one function.
+description: Pattern matching and a loop for counting coins.
 tableOfContents: false
 ---
 
@@ -9,10 +9,10 @@ import TourLesson from "../../../components/TourLesson.astro";
 <TourLesson locale="en" id="coins">
 
 The chapter's exercise. `count_coins` counts the fewest coins that make an
-amount: as many quarters as fit, then dimes, nickels and pennies. It uses a
-variant type, a `match` and a `for` loop.
+amount: as many quarters as fit, then dimes, nickels and pennies. The function `cents` gives the value
+of each coin, and `count_coins` uses those values in a `for` loop.
 
-The `match` in `cents` forgets a coin, so the compiler reports `FLICK-T009`.
+The function `cents` forgets a coin, so the compiler reports `FLICK-T009`.
 Cover every coin, then press **Check answer**.
 
 </TourLesson>

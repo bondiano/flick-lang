@@ -1,6 +1,6 @@
 ---
 title: Variants
-description: A type with several forms, and `match` to take it apart.
+description: Match the constructors of a variant type.
 tableOfContents: false
 ---
 
@@ -12,8 +12,9 @@ A `type` with `|` lists the forms its values take. A `Shape` is a `Circle`
 with a radius or a `Rect` with two sides. `Circle` and `Rect` are
 constructors and are called like functions: `Circle 1`.
 
-`match` takes a value apart. Each arm names a form and the values inside it,
-and gives the result for that form.
+The function `area` has a clause for each constructor. Its pattern binds
+the dimensions, and the expression after `->` computes the area. You can use
+the same patterns in a `match` inside a larger expression.
 
 `deriving Eq, Show` asks the compiler for equality and for `show`; the
 chapter on classes explains what that means.
