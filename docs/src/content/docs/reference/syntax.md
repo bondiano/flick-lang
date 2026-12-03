@@ -1041,6 +1041,8 @@ let for_sid sid incoming =
 
 Here `Stream.filter_map` keeps a matching message returned as `Ok msg`. Its counterpart on lists, `List.filter_map`, keeps `Some msg` and drops `None`. For one argument, `(match _ with …)` also gives a callback.
 
+The channel dispatch program applies a 24-argument function in stages and exercises all 100 clauses. [Dispatch over 24 curried arguments](https://github.com/bondiano/flick-lang/tree/main/examples/clause-dispatch)
+
 ## Constructs Flick does not have
 
 A `do` block laid out without braces, `let*` binding operators and JSX `<…>`

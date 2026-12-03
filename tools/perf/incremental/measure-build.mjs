@@ -127,12 +127,17 @@ export function measureBuild({ binary, target, project, env, expected, errorCode
     assert.deepEqual(errors, []);
     const directory = path.join(project, "dist");
     const goName = process.platform === "win32" ? "flick-main.exe" : "flick-main";
-    const executable = path.join(directory, target === "js" ? "flick-main.js" : goName);
-    const run = spawnSync(target === "js" ? process.execPath : executable, target === "js" ? [executable] : [],
-      { cwd: project, env, encoding: "utf8", timeout: 60_000 });
-    if (run.error) throw run.error;
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout, expected + "\n");
+    const commands = {
+      js: [[process.execPath, path.join(directory, "flick-main.js")]],
+      go: [[path.join(directory, goName)]],
+      vm: ["0", "1"].map((tier) => [binary, "run", "--target", "vm", "--vm-tier", tier, path.join(directory, "main.fvm")]),
+    };
+    for (const [command, ...args] of commands[target]) {
+      const run = spawnSync(command, args, { cwd: project, env, encoding: "utf8", timeout: 60_000 });
+      if (run.error) throw run.error;
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, expected + "\n");
+    }
     stdout = expected;
     artifactSha256 = artifactHash(directory);
   }

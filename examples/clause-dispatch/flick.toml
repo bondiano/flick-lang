@@ -1,0 +1,17 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+
+[build]
+out-dir = "dist"
+profile = "release"
+target = "js"
+
+[target.js]
+runtime = "effect"
+
+[tools]
+"flick/go" = ["go"]
