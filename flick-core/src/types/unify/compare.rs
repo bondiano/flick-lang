@@ -333,6 +333,7 @@ impl Checker<'_> {
             (Type::Skolem(x), Type::Skolem(y)) if x == y => Ok(()),
             (Type::Var(x), Type::Var(y)) | (Type::Symbol(x), Type::Symbol(y)) if x == y => Ok(()),
             (Type::Con { .. }, Type::Con { .. }) if a == b => Ok(()),
+            (Type::Index(x), Type::Index(y)) => self.unify_indices(x, y, (&a, &b)),
             (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
                 // an argument that is no error explains itself better than the application
                 self.unify(h1, h2).map_err(|m| {

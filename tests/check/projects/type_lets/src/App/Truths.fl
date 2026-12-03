@@ -1,0 +1,6 @@
+module App.Truths exposing (Truth(..), Not)
+
+kind Truth = Yes | No
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes

@@ -1,0 +1,117 @@
+module App.TypeEval exposing (
+  Truth(..),
+  Verdict(..),
+  Verdicts(..),
+  Tag(..),
+  composed,
+  partial,
+  constructor,
+  callback,
+  free,
+  lazy_and,
+  unused,
+  negated,
+  counted,
+  element,
+  itself,
+  renamed,
+  opened,
+)
+
+kind Truth = Yes | No
+
+// a type that only carries an index, to compare computed indices
+type Verdict (v : Truth) = Verdict
+
+type Verdicts (vs : List Truth) = Verdicts
+
+type Tag (n : Nat) = Tag
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes
+
+type And : Truth -> Truth -> Truth
+type let And x y = if x then y else No
+
+type Compose : forall i j k. (j -> k) -> (i -> j) -> i -> k
+type let Compose f g = fun x -> f (g x)
+
+type Apply : forall k l. (k -> l) -> k -> l
+type let Apply f x = f x
+
+type Map : forall k l. (k -> l) -> List k -> List l
+type let rec Map f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f x) (Map f rest)
+
+type If : forall k. Truth -> k -> k -> k
+type let If b yes no = if b then yes else no
+
+type Count : Nat -> Nat
+type let rec Count n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Count m
+
+// the inner `y` is another binder than the free `y` it is applied to
+type Free : Truth -> Truth
+type let Free y = (fun x -> fun y -> x) y No
+
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+// renaming the inner binder gives the same answer
+type Renamed : Truth -> Truth
+type let Renamed y = (fun x -> fun z -> x) y No
+
+// a partial application keeps the functions it captured
+type Twice : Truth -> Truth
+type let Twice = Compose Not Not
+
+type NegateAll : List Truth -> List Truth
+type let NegateAll = Map Not
+
+composed : Verdict (Compose Not Not Yes) -> Verdict Yes
+let composed v = v
+
+partial : Verdict (Twice Yes) -> Verdict Yes
+let partial v = v
+
+constructor : Option Int -> Apply Option Int
+let constructor o = o
+
+callback : Verdict (Apply (Compose Not Not) No) -> Verdict No
+let callback v = v
+
+free : Verdict (Free b) -> Verdict b
+let free v = v
+
+lazy_and : Verdict (And No b) -> Verdict No
+let lazy_and v = v
+
+// the branch `If` does not select is never computed
+unused : Tag (If Yes 3 (Count 1000000)) -> Tag 3
+let unused t = t
+
+negated : Verdicts (NegateAll [Yes, No]) -> Verdicts [No, Yes]
+let negated v = v
+
+counted : Tag (Count 5 + 2) -> Tag (Succ 1)
+let counted t = t
+
+element : ElemOrSelf (List Int) -> Int
+let element x = x
+
+itself : ElemOrSelf String -> String
+let itself s = s
+
+renamed : Verdict (Renamed b) -> Verdict b
+let renamed v = v
+
+// with `t` unknown, `ElemOrSelf t` waits, and equals itself
+opened : ElemOrSelf t -> ElemOrSelf t
+let opened x = x

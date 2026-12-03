@@ -4,8 +4,9 @@
 //! use the module's `Truth`.
 
 use std::mem;
+use std::sync::Arc;
 
-use super::index::Elab;
+use super::index::{Elab, reported};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
@@ -15,39 +16,40 @@ use crate::syntax::literal;
 use crate::types::Checker;
 use crate::types::env::{Form, Found};
 use crate::types::kinds::Kind;
+use crate::types::ty::{Lit, Op, Term};
 
 impl Checker<'_> {
-    pub(super) fn index_literal(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) {
-        if node.has_token(K::Char) {
+    pub(super) fn index_literal(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) -> Term {
+        if let Some(token) = node.child_tokens().find(|t| t.kind == K::Char) {
             self.expect_kind(&Kind::Char, expected, node);
-            return;
+            return Term::Lit(Lit::Char(char_value(token.text(self.text))));
         }
         let Some(value) = self.literal_number(node) else {
-            return;
+            return reported();
         };
         self.index_number(node, value < 0, expected, cx);
+        Term::Lit(Lit::Int(value))
     }
 
     /// The value of a number literal, `-` included, after reporting one an
     /// index cannot be.
-    pub(super) fn literal_number(&mut self, node: &Node) -> Option<i128> {
+    pub(super) fn literal_number(&mut self, node: &Node) -> Option<i64> {
         let token = node.child_tokens().find(|t| t.kind == K::Number)?;
         let text = token.text(self.text);
-        let value =
-            literal::integer_value(text).filter(|_| literal::split_number_suffix(text).1.is_none());
+        let sign = if node.has_token(K::Minus) { -1 } else { 1 };
+        // shortcut: indices are 64-bit; exact numbers of any size are #1360
+        let value = literal::integer_value(text)
+            .filter(|_| literal::split_number_suffix(text).1.is_none())
+            .and_then(|v| i64::try_from(v * sign).ok());
         let Some(value) = value else {
             self.error(
                 codes::T002,
                 self.span(node),
-                format!("`{text}` is not an index: a type-level number is a whole number without a suffix"),
+                format!("`{text}` is not an index: a type-level number is a whole 64-bit number without a suffix"),
             );
             return None;
         };
-        Some(if node.has_token(K::Minus) {
-            -value
-        } else {
-            value
-        })
+        Some(value)
     }
 
     /// A number of kind `expected`, which is `Nat` or `Int`.
@@ -110,9 +112,9 @@ impl Checker<'_> {
         children: &[&Node],
         expected: &Kind,
         cx: &mut Elab,
-    ) {
+    ) -> Term {
         let [left, right] = children else {
-            return;
+            return reported();
         };
         let op = node
             .child_tokens()
@@ -124,33 +126,60 @@ impl Checker<'_> {
         {
             return self.as_type(node, expected, cx);
         }
+        let binary = |op, a, b, truth: &Kind| {
+            let module = match truth {
+                Kind::Named { module, .. } => module.clone(),
+                _ => String::new(),
+            };
+            Term::Op(op, Arc::new(a), Arc::new(b), module)
+        };
         match op {
             K::Plus | K::Minus | K::Star | K::Slash | K::Percent => {
-                self.index(left, expected, cx);
-                self.index(right, expected, cx);
+                let a = self.index(left, expected, cx);
+                let b = self.index(right, expected, cx);
                 cx.numbers
                     .push((self.span(node), self.text_of(node), expected.clone(), false));
+                let op = match op {
+                    K::Plus => Op::Add,
+                    K::Minus => Op::Sub,
+                    K::Star => Op::Mul,
+                    K::Slash => Op::Div,
+                    _ => Op::Rem,
+                };
+                binary(op, a, b, &Kind::Type)
             }
             K::Lt | K::Le | K::Gt | K::Ge | K::EqEq | K::NotEq => {
                 let operand = self.kinds.fresh();
-                self.index(left, &operand, cx);
-                self.index(right, &operand, cx);
+                let a = self.index(left, &operand, cx);
+                let b = self.index(right, &operand, cx);
                 if !matches!(op, K::EqEq | K::NotEq) {
                     cx.numbers
                         .push((self.span(left), self.text_of(left), operand, false));
                 }
                 let truth = self.truth(node);
                 self.expect_kind(&truth, expected, node);
+                let op = match op {
+                    K::Lt => Op::Lt,
+                    K::Le => Op::Le,
+                    K::Gt => Op::Gt,
+                    K::Ge => Op::Ge,
+                    K::EqEq => Op::Eq,
+                    _ => Op::Ne,
+                };
+                binary(op, a, b, &self.kinds.resolve(&truth))
             }
             K::AndAnd | K::OrOr => {
                 let truth = self.truth(node);
-                self.index(left, &truth, cx);
-                self.index(right, &truth, cx);
+                let a = self.index(left, &truth, cx);
+                let b = self.index(right, &truth, cx);
                 self.expect_kind(&truth, expected, node);
+                let op = if op == K::AndAnd { Op::And } else { Op::Or };
+                binary(op, a, b, &self.kinds.resolve(&truth))
             }
             K::PipeGt => {
-                let argument = self.infer_index(left, cx);
-                self.index(right, &Kind::arrow(argument, expected.clone()), cx);
+                let (argument, kind) = self.infer_index(left, cx);
+                let function = self.index(right, &Kind::arrow(kind, expected.clone()), cx);
+                Term::App(Arc::new(function), Arc::new(argument))
             }
             _ => {
                 let text = node
@@ -162,6 +191,7 @@ impl Checker<'_> {
                     self.span(node),
                     format!("`{text}` is not an operator of type-level expressions"),
                 );
+                reported()
             }
         }
     }
@@ -230,4 +260,11 @@ fn article(kind: &Kind) -> String {
     let text = kind.to_string();
     let vowel = text.starts_with(['A', 'E', 'I', 'O', 'U']);
     format!("{} {text}", if vowel { "an" } else { "a" })
+}
+
+/// The scalar of a char literal: `'a'`, `'\n'`, `'\u{1F98C}'`.
+pub(super) fn char_value(text: &str) -> char {
+    let inner = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\''));
+    let decoded = literal::string_value(&format!("\"{}\"", inner.unwrap_or(text)));
+    decoded.chars().next().unwrap_or('\0')
 }

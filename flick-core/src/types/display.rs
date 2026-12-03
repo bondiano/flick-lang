@@ -1,6 +1,7 @@
 //! Types as diagnostics show them, in source syntax.
 
 mod checker;
+mod index;
 
 use crate::numeric::NumLang;
 use crate::types::Elem;
@@ -172,6 +173,7 @@ impl Printer<'_, '_> {
             Type::Symbol(label) => {
                 let _ = write!(out, "{label:?}");
             }
+            Type::Index(index) => self.print_index(index, prec, out),
             Type::Skolem(s) => out.push_str(self.store.skolem_name(*s)),
             // a number literal's type is `Int`, or `Float` with a fraction,
             // unless something says otherwise

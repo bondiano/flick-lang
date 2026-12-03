@@ -46,7 +46,9 @@ pub(super) fn open_field(interface: &Interface) -> Option<String> {
         open_field(nested).map(|field| format!("module `{name}`, {field}"))
     })
 }
-use crate::types::{Form, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef};
+use crate::types::{
+    Form, Fun, Index, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef,
+};
 
 pub(crate) fn export_is_closed(export: &Export) -> bool {
     let closed = export.scheme.as_ref().is_none_or(type_is_closed)
@@ -76,6 +78,23 @@ pub(crate) fn instance_is_closed(instance: &Instance) -> bool {
 fn type_is_closed(ty: &Type) -> bool {
     match ty {
         Type::Con { .. } | Type::Var(_) | Type::Symbol(_) => true,
+        // a closure or a thunk is not written to an interface yet
+        Type::Index(index)
+            if matches!(
+                &**index,
+                Index::Apply {
+                    fun: Fun::Closure { .. } | Fun::Thunk { .. },
+                    ..
+                }
+            ) =>
+        {
+            false
+        }
+        Type::Index(index) => {
+            let mut closed = true;
+            index.for_each_type(&mut |t| closed &= type_is_closed(t));
+            closed
+        }
         Type::Meta(_) | Type::Skolem(_) | Type::Error => false,
         Type::App { head, arg } => type_is_closed(head) && type_is_closed(arg),
         Type::Fun {

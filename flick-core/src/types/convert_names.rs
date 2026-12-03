@@ -129,6 +129,9 @@ impl Checker<'_> {
         {
             return Some((ty.clone(), kind.clone()));
         }
+        if let Some(found) = self.builtin_index(&qualifier, name) {
+            return Some(found);
+        }
         let (module, def) = self.find_type(node, &qualifier, name)?;
         let named = (module.clone(), (*name).to_owned());
         self.typing
@@ -164,8 +167,20 @@ impl Checker<'_> {
                 return None;
             }
             Form::TypeLet { .. } => {
-                self.unreduced(node, &format!("`{name}`"));
-                return None;
+                let Type::Con { module, .. } = ty else {
+                    return None;
+                };
+                if module != self.env.module {
+                    self.unreduced(node, &format!("`{name}`"));
+                    return None;
+                }
+                let fun = super::ty::Fun::Let {
+                    module,
+                    name: name.to_owned(),
+                };
+                let args = Vec::new();
+                let call = Type::Index(Box::new(super::ty::Index::Apply { fun, args }));
+                return Some((call, self.kinds.instantiate(&def.kind)));
             }
             _ => def.kind,
         };

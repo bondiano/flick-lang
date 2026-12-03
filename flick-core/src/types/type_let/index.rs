@@ -1,22 +1,23 @@
-//! The kinds of type-level expressions: the body of a `type let` is checked
-//! against the kind its signature, or inference, gives the result. A
-//! literal takes the numeric kind expected of it, `Nat` when nothing says
-//! and `Int` when it is negative; a list has one kind of element; `if`
-//! takes a `Truth`; a `fun` parameter has one kind in its body. Ordinary
-//! type syntax, such as arrows and records, is converted as a type with the
-//! names the expression binds in scope.
+//! Type-level expressions, checked and turned into [`Term`]s. The body of a
+//! `type let` is checked against the kind its signature, or inference,
+//! gives the result; numbers, lists and operators are in
+//! [`super::operators`]. A `fun` parameter has one kind in its body.
+//! Ordinary type syntax, such as arrows and records, is converted as a type
+//! with the names the expression binds in scope.
 
-use super::patterns::Pat;
+use std::sync::Arc;
+
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::literal;
 use crate::types::Checker;
 use crate::types::convert::{Free, TyVar};
 use crate::types::env::{Form, Found};
 use crate::types::kinds::Kind;
-use crate::types::ty::Type;
+use crate::types::ty::{Builtin, Ctor, Lam, Lit, Pat, Term, Type};
 
 /// What checking one declaration's expressions keeps.
 #[derive(Default)]
@@ -32,101 +33,103 @@ pub(super) struct Elab {
     pub(super) empties: Vec<(Span, Kind)>,
     /// Whether the parser reported part of the expression.
     pub(super) broken: bool,
+    /// Where the expression stands in a type, what a new type variable
+    /// there means.
+    pub(super) free: Option<Free>,
 }
 
-/// The identity of a type-level constructor a pattern can match.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Ctor {
-    /// A member of a `kind`.
-    Member {
-        module: String,
-        name: String,
-    },
-    Zero,
-    Succ,
-    Nil,
-    Cons,
-    Tuple(usize),
-    /// A literal of a kind without a finite set of members.
-    Lit(String),
-    /// A rigid type constructor, matched on a type.
-    Type {
-        module: String,
-        name: String,
-    },
-    /// A `type let`, which no pattern can match.
-    Let,
+impl Elab {
+    /// The de Bruijn index of the local at `position`.
+    fn index_of(&self, position: usize) -> u32 {
+        u32::try_from(self.locals.len() - 1 - position).expect("few locals")
+    }
+}
+
+/// What stands for an expression that was reported.
+pub(super) fn reported() -> Term {
+    Term::Ty(Type::Error, Vec::new())
 }
 
 impl Checker<'_> {
     /// Checks a type-level expression against `expected`.
-    pub(super) fn index(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) {
+    pub(super) fn index(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) -> Term {
         let children: Vec<&Node> = node.nodes().collect();
         match node.kind {
             K::ParenType => self.index(children[0], expected, cx),
             K::TypeBlock => self.index_block(&children, expected, cx),
             K::NameType if node.has_token(K::String) => {
                 self.expect_kind(&Kind::Symbol, expected, node);
+                let text = node.child_tokens().find(|t| t.kind == K::String);
+                let text = text.map_or("", |t| t.text(self.text));
+                Term::Lit(Lit::Symbol(literal::string_value(text)))
             }
             K::NameType if node.has_token(K::NoneKw) => self.as_type(node, expected, cx),
-            K::NameType => {
-                if let Some(found) = self.index_name(node, cx) {
+            K::NameType => match self.index_name(node, cx) {
+                Some((term, found)) => {
                     self.expect_kind(&found, expected, node);
+                    term
                 }
-            }
+                None => reported(),
+            },
             K::AppType => self.index_app(node, &children, expected, cx),
             K::LitType => self.index_literal(node, expected, cx),
             K::ListType => {
                 let element = self.element_kind(node, expected);
-                for item in &children {
-                    self.index(item, &element, cx);
-                }
                 if children.is_empty() {
-                    cx.empties.push((self.span(node), element));
+                    cx.empties.push((self.span(node), element.clone()));
                 }
+                let items = children.iter().map(|item| self.index(item, &element, cx));
+                Term::List(items.collect())
             }
             K::TupleType if self.kinds.resolve(expected) == Kind::Type => {
-                self.as_type(node, expected, cx);
+                self.as_type(node, expected, cx)
             }
             K::TupleType => {
                 let parts: Vec<Kind> = children.iter().map(|_| self.kinds.fresh()).collect();
                 self.expect_kind(&Kind::Tuple(parts.clone()), expected, node);
-                for (child, part) in children.iter().zip(&parts) {
-                    self.index(child, part, cx);
-                }
+                let items = children.iter().zip(&parts);
+                Term::Tuple(
+                    items
+                        .map(|(child, part)| self.index(child, part, cx))
+                        .collect(),
+                )
             }
             K::FunType => self.index_fun(&children, expected, node, cx),
             K::IfType => {
                 let truth = self.truth(node);
-                self.index(children[0], &truth, cx);
-                for branch in &children[1..] {
-                    self.index(branch, expected, cx);
-                }
+                let condition = self.index(children[0], &truth, cx);
+                let mut branches = children[1..].iter().map(|b| self.index(b, expected, cx));
+                let yes = branches.next().unwrap_or_else(reported);
+                let no = branches.next().unwrap_or_else(reported);
+                Term::If(Arc::new(condition), Arc::new(yes), Arc::new(no))
             }
             K::MatchType => self.index_match(node, &children, expected, cx),
             K::BinaryType | K::UnionType => self.index_operator(node, &children, expected, cx),
-            K::Error => cx.broken = true,
+            K::Error => {
+                cx.broken = true;
+                reported()
+            }
             K::HoleType => {
                 self.error(
                     codes::T002,
                     self.span(node),
                     "a type-level expression has no holes: write the index",
                 );
+                reported()
             }
             _ => self.as_type(node, expected, cx),
         }
     }
 
-    /// The kind of an expression, from the expression alone.
-    pub(super) fn infer_index(&mut self, node: &Node, cx: &mut Elab) -> Kind {
+    /// An expression and its kind, from the expression alone.
+    pub(super) fn infer_index(&mut self, node: &Node, cx: &mut Elab) -> (Term, Kind) {
         let kind = self.kinds.fresh();
-        self.index(node, &kind, cx);
-        kind
+        (self.index(node, &kind, cx), kind)
     }
 
     /// Ordinary type syntax, converted as a type with the bound names in
     /// scope as type variables of their kinds.
-    pub(super) fn as_type(&mut self, node: &Node, expected: &Kind, cx: &Elab) {
+    pub(super) fn as_type(&mut self, node: &Node, expected: &Kind, cx: &Elab) -> Term {
         let mark = self.cx.tyvars.len();
         self.cx
             .tyvars
@@ -135,20 +138,28 @@ impl Checker<'_> {
                 ty: Type::Var(name.clone()),
                 kind: kind.clone(),
             }));
-        self.ty(node, expected, Free::Reject);
+        let ty = self.ty(node, expected, Free::Reject);
         self.cx.tyvars.truncate(mark);
+        // the innermost binding of each name the type may use
+        let mut names: Vec<(String, u32)> = Vec::new();
+        for (position, (name, _)) in cx.locals.iter().enumerate().rev() {
+            if !names.iter().any(|(n, _)| n == name) {
+                names.push((name.clone(), cx.index_of(position)));
+            }
+        }
+        Term::Ty(ty, names)
     }
 
     /// Local `let`s, then the result.
-    fn index_block(&mut self, items: &[&Node], expected: &Kind, cx: &mut Elab) {
+    fn index_block(&mut self, items: &[&Node], expected: &Kind, cx: &mut Elab) -> Term {
         let mark = cx.locals.len();
         let Some((result, lets)) = items.split_last() else {
-            return;
+            return reported();
         };
+        let mut bound: Vec<(Pat, Term)> = Vec::new();
         for item in lets {
             if item.kind != K::TypeLet {
-                let kind = self.kinds.fresh();
-                self.index(item, &kind, cx);
+                self.infer_index(item, cx);
                 continue;
             }
             let parts: Vec<&Node> = item.nodes().collect();
@@ -166,34 +177,51 @@ impl Checker<'_> {
             // `let f x = …` is `let f = fun x -> …`: its parameters scope over its body alone
             let inner = cx.locals.len();
             let mut kinds = Vec::new();
+            let mut patterns = Vec::new();
             for param in &params {
                 let kind = self.kinds.fresh();
-                self.index_irrefutable(param, &kind, cx);
+                patterns.push(self.index_irrefutable(param, &kind, cx));
                 kinds.push(kind);
             }
-            let result_kind = self.infer_index(body, cx);
+            let (mut value, result_kind) = self.infer_index(body, cx);
             cx.locals.truncate(inner);
+            for pat in patterns.into_iter().rev() {
+                value = Term::Lam(Arc::new(Lam { pat, body: value }));
+            }
             let kind = Kind::arrows(kinds.into_iter(), result_kind);
-            self.index_irrefutable(binder, &kind, cx);
+            bound.push((self.index_irrefutable(binder, &kind, cx), value));
         }
-        self.index(result, expected, cx);
+        let result = self.index(result, expected, cx);
         cx.locals.truncate(mark);
+        bound.into_iter().rev().fold(result, |rest, (pat, value)| {
+            Term::Local(pat, Arc::new(value), Arc::new(rest))
+        })
     }
 
     /// `fun p … -> body`: each parameter takes an arrow of `expected`.
-    fn index_fun(&mut self, children: &[&Node], expected: &Kind, node: &Node, cx: &mut Elab) {
+    fn index_fun(
+        &mut self,
+        children: &[&Node],
+        expected: &Kind,
+        node: &Node,
+        cx: &mut Elab,
+    ) -> Term {
         let mark = cx.locals.len();
         let Some((body, params)) = children.split_last() else {
-            return;
+            return reported();
         };
         let mut rest = expected.clone();
+        let mut pats = Vec::new();
         for param in params {
             let (from, to) = self.arrow_of(&rest, node);
-            self.index_irrefutable(param, &from, cx);
+            pats.push(self.index_irrefutable(param, &from, cx));
             rest = to;
         }
-        self.index(body, &rest, cx);
+        let body = self.index(body, &rest, cx);
         cx.locals.truncate(mark);
+        pats.into_iter()
+            .rev()
+            .fold(body, |body, pat| Term::Lam(Arc::new(Lam { pat, body })))
     }
 
     /// The parameter and the result of an arrow kind, made one if unknown.
@@ -207,11 +235,17 @@ impl Checker<'_> {
     }
 
     /// `f a b`: the function's kind gives the kind of each argument.
-    fn index_app(&mut self, node: &Node, children: &[&Node], expected: &Kind, cx: &mut Elab) {
+    fn index_app(
+        &mut self,
+        node: &Node,
+        children: &[&Node],
+        expected: &Kind,
+        cx: &mut Elab,
+    ) -> Term {
         let Some((head, args)) = children.split_first() else {
-            return;
+            return reported();
         };
-        let mut kind = self.infer_index(head, cx);
+        let (mut term, mut kind) = self.infer_index(head, cx);
         for arg in args {
             let (from, to) = match self.kinds.resolve(&kind) {
                 Kind::Arrow(from, to) => (*from, *to),
@@ -223,28 +257,42 @@ impl Checker<'_> {
                         self.span(arg),
                         format!("`{text}` has kind {other}, which takes no more arguments"),
                     );
-                    return;
+                    return reported();
                 }
             };
-            self.index(arg, &from, cx);
+            let arg = self.index(arg, &from, cx);
+            term = Term::App(Arc::new(term), Arc::new(arg));
             kind = to;
         }
         self.expect_kind(&kind, expected, node);
+        term
     }
 
-    /// The kind of a name in an expression: a bound name, or a type-level
-    /// name in scope; a term is an error of its phase.
-    fn index_name(&mut self, node: &Node, cx: &Elab) -> Option<Kind> {
+    /// A name in an expression and its kind: a bound name, a variable of the
+    /// signature around it, or a type-level name in scope; a term is an
+    /// error of its phase.
+    fn index_name(&mut self, node: &Node, cx: &Elab) -> Option<(Term, Kind)> {
         let lowercase = node
             .child_tokens()
             .last()
             .is_some_and(|t| t.kind == K::Ident);
         if !lowercase {
-            return self.index_con(node).map(|(_, kind)| kind);
+            let (ctor, kind) = self.index_con(node)?;
+            return Some((con_term(ctor), kind));
         }
         let name = node.child_tokens().last()?.text(self.text).to_owned();
-        if let Some((_, kind)) = cx.locals.iter().rev().find(|(n, _)| *n == name) {
-            return Some(kind.clone());
+        if let Some(position) = cx.locals.iter().rposition(|(n, _)| *n == name) {
+            return Some((
+                Term::Var(cx.index_of(position)),
+                cx.locals[position].1.clone(),
+            ));
+        }
+        if let Some(var) = self.cx.tyvars.iter().rev().find(|v| v.name == name) {
+            return Some((Term::Ty(var.ty.clone(), Vec::new()), var.kind.clone()));
+        }
+        if let Some(free) = cx.free {
+            let (ty, kind) = self.type_name(node, free)?;
+            return Some((Term::Ty(ty, Vec::new()), kind));
         }
         let span = self.span(node);
         if cx.terms.contains(&name)
@@ -324,10 +372,16 @@ impl Checker<'_> {
                 return None;
             }
             Form::KindMember => (member, def.kind),
-            Form::TypeLet { .. } => (Ctor::Let, def.kind),
+            Form::TypeLet { .. } => (
+                Ctor::Let {
+                    module: module.clone(),
+                    name: name.clone(),
+                },
+                def.kind,
+            ),
             _ => (
                 Ctor::Type {
-                    module,
+                    module: module.clone(),
                     name: name.clone(),
                 },
                 def.kind,
@@ -338,22 +392,31 @@ impl Checker<'_> {
 
     /// `match t with | p -> body …`: every arm's pattern has the kind of
     /// `t`, and together they cover it.
-    fn index_match(&mut self, node: &Node, children: &[&Node], expected: &Kind, cx: &mut Elab) {
+    fn index_match(
+        &mut self,
+        node: &Node,
+        children: &[&Node],
+        expected: &Kind,
+        cx: &mut Elab,
+    ) -> Term {
         let Some((scrutinee, arms)) = children.split_first() else {
-            return;
+            return reported();
         };
-        let kind = self.infer_index(scrutinee, cx);
+        let (subject, kind) = self.infer_index(scrutinee, cx);
         let mut rows: Vec<Pat> = Vec::new();
+        let mut terms = Vec::new();
         for arm in arms {
             let mark = cx.locals.len();
             let mut parts = arm.nodes();
-            if let Some(pattern) = parts.next() {
-                rows.push(self.index_pattern(pattern, &kind, cx));
-            }
-            for body in parts {
-                self.index(body, expected, cx);
-            }
+            let pat = parts
+                .next()
+                .map_or(Pat::Any, |p| self.index_pattern(p, &kind, cx));
+            let body = parts
+                .next()
+                .map_or_else(reported, |b| self.index(b, expected, cx));
             cx.locals.truncate(mark);
+            rows.push(pat.clone());
+            terms.push((pat, body));
         }
         if let Some(missing) = self.uncovered(&rows, &kind) {
             self.error(
@@ -364,5 +427,19 @@ impl Checker<'_> {
                 ),
             );
         }
+        Term::Match(Arc::new(subject), terms)
+    }
+}
+
+/// The term a type-level constructor or name stands for.
+fn con_term(ctor: Ctor) -> Term {
+    match ctor {
+        Ctor::Succ => Term::Builtin(Builtin::Succ),
+        Ctor::Cons => Term::Builtin(Builtin::Cons),
+        Ctor::Let { module, name } => Term::Let { module, name },
+        Ctor::Member { module, name } | Ctor::Type { module, name } => {
+            Term::Ty(Type::con(&module, &name), Vec::new())
+        }
+        _ => reported(),
     }
 }

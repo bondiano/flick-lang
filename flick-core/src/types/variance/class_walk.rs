@@ -44,6 +44,11 @@ pub(super) fn occurs_free(a: &str, ty: &Type) -> bool {
                 || occurs_free(a, result)
         }
         Type::Tuple(items) => items.iter().any(|t| occurs_free(a, t)),
+        Type::Index(index) => {
+            let mut found = false;
+            index.for_each_type(&mut |t| found |= occurs_free(a, t));
+            found
+        }
         Type::Record(row) | Type::Row(row) => {
             row.entries
                 .iter()

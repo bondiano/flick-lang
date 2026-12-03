@@ -190,6 +190,21 @@ impl Relocation<'_> {
                 self.ty(b);
             }
             T::Without { row, .. } => self.ty(row),
+            T::Index(index) => {
+                // shortcut: the names inside a closure's body stay as written, until #1369 publishes bodies
+                if let types::Index::Apply {
+                    fun: types::Fun::Let { module, name },
+                    ..
+                } = &mut **index
+                {
+                    self.name(module, name);
+                }
+                **index = index.map_types(&mut |t| {
+                    let mut t = t.clone();
+                    self.ty(&mut t);
+                    t
+                });
+            }
             T::Forall {
                 vars,
                 constraints,

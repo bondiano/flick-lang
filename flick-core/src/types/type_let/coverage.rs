@@ -6,11 +6,10 @@
 
 use std::{iter, slice};
 
-use super::index::Ctor;
-use super::patterns::Pat;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
+use crate::types::ty::{Ctor, Pat};
 
 /// One row of patterns, a column for each value matched.
 type Row = Vec<Pat>;
@@ -61,7 +60,7 @@ impl Checker<'_> {
         // a constructor no row names, or any value when there are infinitely many
         let default: Vec<Row> = rows
             .iter()
-            .filter(|r| matches!(r[0], Pat::Any))
+            .filter(|r| matches!(r[0], Pat::Any | Pat::Var))
             .map(|r| r[1..].to_vec())
             .collect();
         let mut found = self.index_missing(default, rest)?;
@@ -162,7 +161,7 @@ fn expand_or(rows: Vec<Row>) -> Vec<Row> {
 /// own; `None` when the row's first pattern is another constructor.
 fn specialize(row: &Row, ctor: &Ctor, arity: usize) -> Option<Row> {
     let fields = match &row[0] {
-        Pat::Any => vec![Pat::Any; arity],
+        Pat::Any | Pat::Var => vec![Pat::Any; arity],
         Pat::Con(c, fields) if c == ctor => fields.clone(),
         _ => return None,
     };
@@ -191,7 +190,7 @@ fn show(ctor: &Ctor, args: &[String]) -> String {
         Ctor::Nil => "[]".to_owned(),
         Ctor::Cons => format!("[{}, ...{}]", args[0], args[1]),
         Ctor::Tuple(_) => format!("({})", args.join(", ")),
-        Ctor::Lit(text) => text.clone(),
-        Ctor::Let => "_".to_owned(),
+        Ctor::Lit(lit) => lit.to_string(),
+        Ctor::Let { .. } => "_".to_owned(),
     }
 }

@@ -196,9 +196,12 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         }
         match ty {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.convert(ty, depth),
+            // an index carries no layout, as a symbol does not; a stuck
+            // type-level application is erased before IR (#1368)
             Type::Error
             | Type::Meta(_)
             | Type::Symbol(_)
+            | Type::Index(_)
             | Type::Union(..)
             | Type::Without { .. } => None,
             Type::Var(name) => Some(self.interner.var(name)),

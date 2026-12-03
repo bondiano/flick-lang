@@ -166,6 +166,11 @@ struct Checker<'a> {
     /// The kind variables in scope: the parameters of a `kind` declaration,
     /// or what a kind signature quantifies.
     kind_vars: Vec<String>,
+    /// The checked bodies of the module's `type let`s, by name.
+    type_lets: Vec<(String, Arc<ty::Body>)>,
+    /// How many calls of type-level functions the type being converted is
+    /// an argument of: an argument waits until its call selects it.
+    let_args: u32,
     /// Whether the module is a built-in one, written with the code the
     /// shape lints suggest against.
     builtin: bool,

@@ -6,7 +6,7 @@ use crate::types::Elided;
 use std::mem;
 
 use super::Checker;
-use super::env::{Form, Found, ModuleRequirement};
+use super::env::{Form, Found};
 use super::kinds::Kind;
 use super::ty::{Binder, Row, Scope, Type};
 use crate::diagnostics::codes;
@@ -17,6 +17,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::lang::Lang;
 
+mod applied;
 mod arrows;
 pub(super) mod callbacks;
 mod kinds;
@@ -201,6 +202,10 @@ impl Checker<'_> {
                     (ty, expected)
                 }
             }
+            // `n + 1` where a number is expected is a sum, not a union of rows
+            K::UnionType if matches!(self.kinds.resolve(expected), Kind::Nat | Kind::Int) => {
+                self.other_type(node, expected, free)
+            }
             K::UnionType => {
                 let left = self.ty(children[0], expected, free);
                 let right = children
@@ -301,7 +306,7 @@ impl Checker<'_> {
                     body: Box::new(body),
                 };
             }
-            _ => return self.other_type(node),
+            _ => self.other_type(node, expected, free),
         };
         if !self.expect_kind(&kind, expected, node) {
             // an ill-kinded type kept in a row would grow that row without end
@@ -400,120 +405,6 @@ impl Checker<'_> {
                 .collect(),
             _ => vec![self.ty(node, &Kind::Constraint, free)],
         }
-    }
-
-    /// A name or an application `F a b`, with its kind.
-    #[allow(clippy::too_many_lines)]
-    fn applied(&mut self, node: &Node, children: &[&Node], free: Free) -> (Type, Kind) {
-        let (head_node, args) = match node.kind {
-            K::AppType => (children[0], &children[1..]),
-            _ => (node, &[][..]),
-        };
-        let (head, mut kind) = if head_node.kind == K::NameType {
-            match self.type_name(head_node, free) {
-                Some(found) => found,
-                None => return (Type::Error, Kind::Type),
-            }
-        } else {
-            let kind = self.kinds.fresh();
-            (self.ty(head_node, &kind, free), kind)
-        };
-        let first_class_module =
-            matches!(&head, Type::Con { module, name } if module == "Prelude" && name == "Module");
-        if let Type::Con { module, name } = &head
-            && let Some(Form::Alias { params, .. }) =
-                self.env.type_def(module, name).map(|d| &d.form)
-            && params.len() > args.len()
-            && !self.env.is_witness_manifest_alias(module, name)
-        {
-            let n = params.len();
-            self.error(
-                codes::T002,
-                self.span(node),
-                format!(
-                    "type alias `{name}` needs {n} type argument(s), here it has {}",
-                    args.len()
-                ),
-            );
-            return (Type::Error, Kind::Type);
-        }
-        let mut ty = head;
-        for arg in args {
-            let (param, result) = match self.kinds.resolve(&kind) {
-                Kind::Arrow(p, r) => (*p, *r),
-                Kind::Meta(_) => {
-                    let (p, r) = (self.kinds.fresh(), self.kinds.fresh());
-                    let _ = self.kinds.unify(&kind, &Kind::arrow(p.clone(), r.clone()));
-                    (p, r)
-                }
-                other => {
-                    let text = self.text_of(head_node);
-                    self.error(
-                        codes::T002,
-                        self.span(arg),
-                        format!("`{text}` has kind {other} and takes no more type arguments"),
-                    );
-                    return (Type::Error, Kind::Type);
-                }
-            };
-            ty = Type::app(ty, self.ty(arg, &param, free));
-            kind = result;
-        }
-        if first_class_module {
-            let (_, applied) = ty.spine();
-            let static_parameterized = if let [signature] = &applied[..]
-                && let Type::Con { module, name } = self.whnf(signature)
-                && let Some(definition) = self.env.type_def(&module, &name)
-            {
-                match &definition.form {
-                    Form::ModuleSignature { signature } => signature.has_parameterized(),
-                    Form::ModuleContract { requirements } => requirements
-                        .iter()
-                        .any(|r| matches!(r, ModuleRequirement::Module { .. })),
-                    _ => false,
-                }
-            } else {
-                false
-            };
-            if static_parameterized {
-                self.error(
-                    codes::T068,
-                    self.span(node),
-                    "a static parameterized module or nested module cannot be carried by `Module Sig`; apply factories and flatten the runtime contract before packing",
-                );
-            }
-            let (_, applied) = ty.spine();
-            if let [signature] = &applied[..]
-                && let Type::Con { module, name } = self.whnf(signature)
-                && let Some(super::env::TypeDef {
-                    form: Form::ModuleContract { requirements },
-                    ..
-                }) = self.env.type_def(&module, &name)
-            {
-                let abstract_names: Vec<String> = requirements
-                    .iter()
-                    .filter_map(|requirement| match requirement {
-                        super::ModuleRequirement::Nominal {
-                            name,
-                            identity: None,
-                            ..
-                        } => Some(name.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                for name in abstract_names {
-                    self.error(
-                        codes::T063,
-                        self.span(node),
-                        format!(
-                            "`Module {}` cannot carry abstract class or service `{name}`; use a manifest identity in the contract",
-                            self.text_of(args[0])
-                        ),
-                    );
-                }
-            }
-        }
-        (ty, kind)
     }
 }
 

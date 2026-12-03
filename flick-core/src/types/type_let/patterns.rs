@@ -3,25 +3,22 @@
 //! type constructors on `Type`, variables and `_`. A pattern binds each name
 //! once; a parameter's pattern matches every index of its kind.
 
-use super::index::{Ctor, Elab};
+use std::slice;
+
+use super::index::Elab;
+use super::operators::char_value;
 use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::literal;
 use crate::types::Checker;
 use crate::types::kinds::Kind;
-
-/// A checked pattern, as coverage reads it.
-#[derive(Debug, Clone)]
-pub(super) enum Pat {
-    Any,
-    Con(Ctor, Vec<Pat>),
-    Or(Vec<Pat>),
-}
+use crate::types::ty::{Ctor, Lit, Pat};
 
 /// The largest `Nat` literal a pattern spells as `Succ`s; a larger one is
 /// one value among infinitely many.
 // shortcut: a literal above this needs a `_` arm to cover Nat; lift it with a count of Succs
-const SPELLED_NAT: i128 = 64;
+const SPELLED_NAT: i64 = 64;
 
 impl Checker<'_> {
     /// A pattern of kind `expected`, its names bound in `cx` once each.
@@ -44,9 +41,14 @@ impl Checker<'_> {
 
     /// A pattern of a parameter or of a local `let`, which must match every
     /// index of its kind.
-    pub(super) fn index_irrefutable(&mut self, pattern: &Node, expected: &Kind, cx: &mut Elab) {
+    pub(super) fn index_irrefutable(
+        &mut self,
+        pattern: &Node,
+        expected: &Kind,
+        cx: &mut Elab,
+    ) -> Pat {
         let pat = self.index_pattern(pattern, expected, cx);
-        if let Some(missing) = self.uncovered(&[pat], expected) {
+        if let Some(missing) = self.uncovered(slice::from_ref(&pat), expected) {
             self.error(
                 codes::T099,
                 self.span(pattern),
@@ -55,6 +57,7 @@ impl Checker<'_> {
                 ),
             );
         }
+        pat
     }
 
     fn pattern_of(&mut self, pattern: &Node, expected: &Kind, cx: &mut Elab) -> Pat {
@@ -62,11 +65,10 @@ impl Checker<'_> {
         match pattern.kind {
             K::WildcardPat => Pat::Any,
             K::VarPat => {
-                if let Some(name) = pattern.child_tokens().find(|t| t.kind == K::Ident) {
-                    cx.locals
-                        .push((name.text(self.text).to_owned(), expected.clone()));
-                }
-                Pat::Any
+                let name = pattern.child_tokens().find(|t| t.kind == K::Ident);
+                let name = name.map_or("_", |t| t.text(self.text));
+                cx.locals.push((name.to_owned(), expected.clone()));
+                Pat::Var
             }
             K::ParenPat if children.len() == 1 => self.pattern_of(children[0], expected, cx),
             K::LitPat => self.literal_pattern(pattern, expected, cx),
@@ -114,15 +116,14 @@ impl Checker<'_> {
     }
 
     fn literal_pattern(&mut self, pattern: &Node, expected: &Kind, cx: &mut Elab) -> Pat {
-        let text = self.text_of(pattern);
-        let literal = |text| Pat::Con(Ctor::Lit(text), Vec::new());
-        if pattern.has_token(K::String) {
+        let literal = |lit| Pat::Con(Ctor::Lit(lit), Vec::new());
+        if let Some(token) = pattern.child_tokens().find(|t| t.kind == K::String) {
             self.expect_kind(&Kind::Symbol, expected, pattern);
-            return literal(text);
+            return literal(Lit::Symbol(literal::string_value(token.text(self.text))));
         }
-        if pattern.has_token(K::Char) {
+        if let Some(token) = pattern.child_tokens().find(|t| t.kind == K::Char) {
             self.expect_kind(&Kind::Char, expected, pattern);
-            return literal(text);
+            return literal(Lit::Char(char_value(token.text(self.text))));
         }
         let Some(value) = self.literal_number(pattern) else {
             return Pat::Any;
@@ -130,7 +131,7 @@ impl Checker<'_> {
         self.index_number(pattern, value < 0, expected, cx);
         // a `Nat` literal is `Succ` of a smaller one, so `0` and `Succ n` cover `Nat`
         if self.kinds.resolve(expected) == Kind::Int || !(0..=SPELLED_NAT).contains(&value) {
-            return literal(text);
+            return literal(Lit::Int(value));
         }
         (0..value).fold(Pat::Con(Ctor::Zero, Vec::new()), |inner, _| {
             Pat::Con(Ctor::Succ, vec![inner])
@@ -152,7 +153,7 @@ impl Checker<'_> {
             .filter(|t| t.kind == K::Con)
             .last()
             .map_or_else(String::new, |t| t.text(self.text).to_owned());
-        if ctor == Ctor::Let {
+        if matches!(ctor, Ctor::Let { .. }) {
             self.error(
                 codes::T002,
                 self.span(pattern),

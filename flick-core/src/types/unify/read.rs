@@ -427,7 +427,8 @@ impl Kinding for Read<'_, '_> {
             | Type::Captured { .. }
             | Type::Bounded { .. } => Some(Kind::Type),
             Type::Symbol(_) => Some(Kind::Symbol),
-            Type::Row(_) | Type::Error => None,
+            // an index has the kind its computation gave it, which is not kept
+            Type::Row(_) | Type::Index(_) | Type::Error => None,
             Type::Union(a, b) => {
                 let a = self.head_kind(a, binders)?;
                 let b = self.head_kind(b, binders)?;

@@ -120,6 +120,7 @@ pub(super) fn collect_type_vars(ty: &Type, out: &mut BTreeSet<String>) {
             collect_type_vars(b, out);
         }
         Type::Without { row, .. } => collect_type_vars(row, out),
+        Type::Index(index) => index.for_each_type(&mut |t| collect_type_vars(t, out)),
         Type::Captured { ty, .. } | Type::Bounded { ty, .. } => collect_type_vars(ty, out),
         Type::Forall {
             vars,
@@ -315,6 +316,7 @@ impl Unifier {
             | Type::Union(_, _)
             | Type::Without { .. }
             | Type::Exists { .. }
+            | Type::Index(_)
             | Type::Meta(_)
             | Type::Skolem(_)
             | Type::Error => UType::Any,
