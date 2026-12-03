@@ -404,8 +404,9 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-26.04-arm}
-          - {os: macos-15, name: 'macos-15, 1/2', shard: 1/2}
-          - {os: macos-15, name: 'macos-15, 2/2', shard: 2/2}
+          - {os: macos-15, name: 'macos-15, 1/3', shard: 1/3}
+          - {os: macos-15, name: 'macos-15, 2/3', shard: 2/3}
+          - {os: macos-15, name: 'macos-15, 3/3', shard: 3/3}
           - {os: windows-latest}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -426,8 +427,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      - name: Go runtime
-        run: just go-test
       # Windows is the slowest of the three: PRs and a push to main hold it
       # to tests/run/runtime; a nightly run and a release, which
       # call this workflow with another event or ref, run every portable case
@@ -436,11 +435,12 @@ jobs:
         if: ${{ runner.os == 'Windows' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         shell: bash
         run: printf '%s\n' "FLICK_E2E_ONLY=runtime\\" >> "$GITHUB_ENV"
-      - name: Portable cases, the go executable and a non-ASCII project path
+      - name: Portable cases on the Go target
         env:
           FLICK_E2E_SHARD: ${{ matrix.shard }}
-        run: just e2e-go
+        run: just e2e-go-cases
       # the node half and the comparison of both reports run in `just e2e`;
       # the compiler is the one the step above built for its tests
-      - name: Language tests on the go target
-        run: just language-go
+      - name: Go runtime, CLI, FFI, non-ASCII project path and language tests
+        if: ${{ !matrix.shard || matrix.shard == '1/3' }}
+        run: just go-test e2e-go-platform language-go
