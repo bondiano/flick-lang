@@ -9,20 +9,19 @@ type Event = Pay | Ship String | Cancel
   deriving Show
 
 step : State -> Event -> Result String State
-let step state event =
-  match state with
-  | AwaitingPayment ->
+let step = fun
+  | AwaitingPayment, event ->
     match event with
     | Pay -> Ok Paid
     | Cancel -> Ok Cancelled
     | Ship _ -> Err "payment required"
-  | Paid ->
+  | Paid, event ->
     match event with
     | Ship tracking -> Ok (Shipped tracking)
     | Cancel -> Ok Cancelled
     | Pay -> Err "already paid"
-  | Shipped _ -> Err "already shipped"
-  | Cancelled -> Err "already cancelled"
+  | Shipped _, _ -> Err "already shipped"
+  | Cancelled, _ -> Err "already cancelled"
 
 apply : State -> Event ->{Host.Console} State
 let apply state event =

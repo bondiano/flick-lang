@@ -44,10 +44,9 @@ let by_username username =
 
 /// Whether another user than `except` has the account `found`.
 other : Option BigInt -> Option Account -> Bool
-let other except found =
-  match found with
-  | Some account -> Some account.id != except
-  | None -> false
+let other = fun
+  | except, Some account -> Some account.id != except
+  | _, None -> false
 
 /// The fields among `username` and `email` another user than `except`
 /// already has.

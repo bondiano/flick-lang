@@ -54,8 +54,7 @@ type Expr a =
   | Named String (Expr a)
 
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Plus -> (+)
@@ -90,11 +89,10 @@ type Ty a =
   | TBool : Ty Bool
 
 equal : forall a b. Ty a -> Ty b -> Option (TypeEq a b)
-let equal a b =
-  match (a, b) with
-  | (TInt, TInt) -> Some Refl
-  | (TBool, TBool) -> Some Refl
-  | _ -> None
+let equal = fun
+  | TInt, TInt -> Some Refl
+  | TBool, TBool -> Some Refl
+  | _, _ -> None
 
 coerce : forall a b. Ty a -> Ty b -> a -> Result String b
 let coerce got want x =
@@ -120,16 +118,15 @@ type Showable =
   | Show a => Showable a : Showable
 
 shown : Showable -> String
-let shown s =
-  match s with
+let shown = fun
   | Showable x -> show x
 
 lines : List String
 let lines = List.map shown [Showable 1, Showable true, Showable [2, 3]]
 ```
 
-Only a `match` arm takes the dictionary out: the pattern of a `let` or of a
-parameter cannot, since what it learns would have no end.
+A `match` arm or a function clause can use the stored dictionary. Its scope
+ends with the branch.
 
 ## What is where
 

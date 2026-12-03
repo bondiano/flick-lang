@@ -3,8 +3,7 @@
 module Main exposing (main)
 
 max_profit : List Int -> Int
-let max_profit prices =
-  match prices with
+let max_profit = fun
   | [] -> 0
   | [first, ...rest] ->
     let mut cheapest = first

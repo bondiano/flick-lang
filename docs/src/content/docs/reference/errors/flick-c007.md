@@ -11,7 +11,6 @@ without repeating a variable more often. `Eq a => Eq (List a)` is fine.
 // not `instance Show (List a) => Show (Wrap a)`
 instance Show a => Show (Wrap a) =
   show : Wrap a -> String
-  let show w =
-    match w with
+  let show = fun
     | Wrap x -> show x
 ```

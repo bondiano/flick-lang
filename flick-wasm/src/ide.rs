@@ -3,12 +3,16 @@
 //! the rewrites offered for a range. Offsets cross the boundary as UTF-16
 //! units, like every other position of the module.
 
+use std::slice;
+
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
 use flick_core::ide::{Ide, TOKEN_TYPES};
+use flick_core::project::{self, ModuleCache};
+use flick_core::source::SourceMap;
 
-use crate::{Session, byte_offset, utf16_offset};
+use crate::{Demo, Session, byte_offset, path, utf16_offset};
 
 #[cfg(test)]
 #[path = "field_tests.rs"]
@@ -82,8 +86,22 @@ impl Session {
         };
         let start = byte_offset(&self.text, from);
         let end = byte_offset(&self.text, to).max(start);
+        let mut cache = ModuleCache::default();
+        let mut check = |candidate: &str| {
+            let mut sources = SourceMap::default();
+            let root = path();
+            let trial = project::analyze_with(
+                &Demo(candidate),
+                &mut sources,
+                Some(&self.rt),
+                slice::from_ref(&root),
+                &mut cache,
+            );
+            let edited = trial.modules.iter().find(|module| module.path == root)?;
+            (sources.get(edited.file).text == candidate).then_some((sources, trial.diagnostics))
+        };
         let actions: Vec<Value> = ide
-            .actions(file, start, end)
+            .actions_with_analysis(file, start, end, &mut check)
             .into_iter()
             .map(|action| {
                 let edits: Vec<Value> = action

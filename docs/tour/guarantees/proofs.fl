@@ -1,8 +1,7 @@
 module Main exposing (main)
 
 is_some : Option a -> Bool
-let is_some value =
-  match value with
+let is_some = fun
   | Some _ -> true
   | None -> false
 

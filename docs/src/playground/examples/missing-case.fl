@@ -1,11 +1,10 @@
-// A `match` must cover every value: this one forgets `Paused`.
+// These function clauses leave out `Paused`.
 module Main exposing (main)
 
 type Status = Running | Paused | Done
 
 label : Status -> String
-let label status =
-  match status with
+let label = fun
   | Running -> "running"
   | Done -> "done"
 

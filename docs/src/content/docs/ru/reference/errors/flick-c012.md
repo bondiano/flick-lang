@@ -1,6 +1,6 @@
 ---
 title: "FLICK-C012"
-source_hash: "ffcd70b0fb836877"
+source_hash: "de21904f3ba34444"
 ---
 
 Некоторые ограничения решаются компилятором: примитивы строк `Record`
@@ -16,7 +16,6 @@ type User = User { name : String }
 
 instance Show User =
   show : User -> String
-  let show user =
-    match user with
+  let show = fun
     | User fields -> fields.name
 ```

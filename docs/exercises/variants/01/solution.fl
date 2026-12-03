@@ -4,8 +4,7 @@ type Light = Red | Yellow | Green
   deriving Show
 
 next : Light -> Light
-let next light =
-  match light with
+let next = fun
   | Green -> Yellow
   | Yellow -> Red
   | Red -> Green

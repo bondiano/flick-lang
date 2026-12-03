@@ -3,10 +3,9 @@ module Main exposing (main)
 type Maybe a = Empty | Full a
 
 instance Functor Maybe =
-  let map f value =
-    match value with
-    | Empty -> Empty
-    | Full x -> Full (f x)
+  let map = fun
+    | _, Empty -> Empty
+    | f, Full x -> Full (f x)
 
 proof maybe_identity (v : Maybe a)
 where equal (map identity v) v =

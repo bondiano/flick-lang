@@ -9,8 +9,7 @@ type Expr a =
   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | Num n -> n
   | Yes b -> b
   | Add x y -> eval x + eval y
