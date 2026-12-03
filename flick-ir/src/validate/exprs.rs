@@ -2,6 +2,7 @@
 
 use super::Validator;
 use super::agree::matches_scheme;
+use crate::storage::is_storage_handle;
 use crate::{Expr, ExprKind, IrType, Lang, Lit, Num, Param, TypeRef};
 
 impl Validator<'_> {
@@ -226,8 +227,24 @@ impl Validator<'_> {
                     }
                 }
             }
+            ExprKind::Field(receiver, _) | ExprKind::Update(receiver, _) => {
+                if self
+                    .effective_expr_type(receiver)
+                    .as_deref()
+                    .is_some_and(is_storage_handle)
+                {
+                    self.problems.push(format!(
+                        "`{module}` storage handle requires an explicit storage access"
+                    ));
+                }
+            }
             ExprKind::RecordOverlay(left, right) => self.check_record_overlay(e, left, right),
             ExprKind::Record(fields) => {
+                if e.ty.as_deref().is_some_and(is_storage_handle) {
+                    self.problems.push(format!(
+                        "`{module}` structural record cannot mint storage ownership evidence"
+                    ));
+                }
                 if let Some(ty) = &e.ty
                     && let IrType::Record {
                         fields: ty_fields,

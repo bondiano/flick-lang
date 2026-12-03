@@ -6,7 +6,6 @@ use flick_ir::{Constraint, IrType, Stage, TypeInterner, TypeRef};
 
 use super::Checker;
 use super::env::Form;
-use super::gadt::scheme::is_hidden_captures;
 use super::kinds::Kind;
 use super::lang::{self, Lang};
 use super::options::ModuleLookup;
@@ -15,10 +14,12 @@ use super::typing::passes_dictionary;
 use crate::iface::Namespace;
 use crate::resolve::Interface;
 
+mod storage;
+
 /// Whether a type parameter or argument of kind `kind` affects value layout.
 ///
 /// Effect, service, error, capture, region, symbol, and constraint parameters
-/// carry no layout information and are omitted from IR types and declarations.
+/// carry no layout information. A `Local` owner has separate region evidence.
 pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
     match kind {
         Kind::Type | Kind::Module | Kind::App(..) | Kind::Var(_) | Kind::Meta(_) => true,
@@ -93,6 +94,7 @@ pub(super) fn peel_scheme(ty: &Type) -> (Vec<Binder>, Vec<Type>, &Type) {
 pub(super) struct IrTypeLower<'a, 'c> {
     checker: &'a Checker<'c>,
     ir_lookup: Option<ModuleLookup<'a>>,
+    pub(super) storage_regions: HashMap<u32, String>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
 }
@@ -110,6 +112,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         IrTypeLower {
             checker,
             ir_lookup,
+            storage_regions: HashMap::new(),
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
         }
@@ -131,13 +134,9 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
     ) -> Option<(Vec<String>, Vec<Constraint>, TypeRef)> {
         let zonked = self.checker.zonk(scheme);
         let (vars, constraints, body) = peel_scheme(&zonked);
-        let type_params: Vec<String> = vars
-            .iter()
-            .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-            .map(|v| v.name.clone())
-            .collect();
         let dict_constraints = self.lower_constraints(&constraints);
         let body_ty = self.convert(body, 0)?;
+        let type_params = Self::ir_params(&vars, body, Some(&body_ty));
         Some((type_params, dict_constraints, body_ty))
     }
 
@@ -249,19 +248,16 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                     items.iter().map(|t| self.convert(t, depth + 1)).collect();
                 Some(self.interner.tuple(ir_items?))
             }
-            Type::Record(row) | Type::Row(row) => self.convert_record(row, depth),
+            Type::Record(row) => self.convert_value_record(ty, row, depth),
+            Type::Row(row) => self.convert_record(row, depth),
             Type::Forall {
                 vars,
                 constraints,
                 body,
             } => {
-                let ir_vars: Vec<String> = vars
-                    .iter()
-                    .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-                    .map(|v| v.name.clone())
-                    .collect();
                 let ir_constraints = self.lower_constraints(constraints);
                 let ir_body = self.convert(body, depth + 1)?;
+                let ir_vars = Self::ir_params(vars, body, Some(&ir_body));
                 if ir_vars.is_empty() && ir_constraints.is_empty() {
                     Some(ir_body)
                 } else {
@@ -320,6 +316,16 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         args: &[&Type],
         depth: u8,
     ) -> Option<TypeRef> {
+        if lang::is(Lang::LocalStorage, module, name) {
+            if let Some(shape) = self.checker.storage_shape(ty) {
+                return self.convert_storage(&shape, depth);
+            }
+            if let [region, payload] = args {
+                let r = self.interner.var(self.storage_region_name(region));
+                let payload = self.convert(payload, depth + 1)?;
+                return Some(self.interner.named("$storage", "Local", vec![r, payload]));
+            }
+        }
         if lang::is(Lang::Errors, module, name)
             && let [row] = args
         {

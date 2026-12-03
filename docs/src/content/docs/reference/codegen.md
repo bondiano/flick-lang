@@ -826,15 +826,26 @@ mismatches). Sibling `.go` files and `from inline` bindings keep the
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
 
-## Portable IR (0.20.0)
+<span id="portable-ir-0200"></span>
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.20.0"`),
-checked against the `ir` version range (`[0.20.0, 0.21.0)`) in its descriptor.
+## Portable IR
+
+IR 0.21 adds `Storage` expressions. `Region` begins a fresh local-state region and
+`RegionParam` binds the region of a helper at function entry. `Alloc` evaluates
+initializers in written order and returns a fresh handle. `Load` reads its current
+slot and `Store` evaluates its receiver before the new value and returns Unit.
+The handle type retains its owner, region and plain, mutable or atomic slot modes.
+JS and Go implement local and owner-confined storage with private objects.
+Transfer, callback loans and ordered atomic instructions carry separate backend
+capabilities. A backend must advertise the required capabilities before generation.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.21.0"`),
+checked against the `ir` version range (`[0.21.0, 0.22.0)`) in its descriptor.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
 adapter words and contract metadata (`Foreign.adapter.{words, owned, callbacks, retention}`), and fixed-width numeric types
-(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.20.0` carries the
+(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.21.0` carries the
 layout-relevant types the checker inferred so layout-aware and monomorphizing
 backends can lay out values by value without calling back into the checker:
 

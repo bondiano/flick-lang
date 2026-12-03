@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::slice;
 
 use super::{Check, Checker, error};
 
@@ -320,11 +321,12 @@ impl Checker<'_> {
             fields.push(field);
             t = (*r).clone();
         }
+        let t = self.retain_storage(t, &fields);
         if !self.hidden(&t, &mut Vec::new()) {
             return Ok(t);
         }
         let q = self.fresh_caps();
-        self.hold(&fields, &[t.clone()], &q, "Con");
+        self.hold(&fields, slice::from_ref(&t), &q, "Con");
         Ok(Type::Captured(Rc::new(t), q))
     }
 

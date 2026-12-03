@@ -12,6 +12,7 @@ mod solve;
 mod subsume;
 mod widen;
 
+use super::local_storage::Permissions;
 use super::ty::{Effects, Type, Written};
 use super::{Checker, Kind};
 use crate::diagnostics::codes;
@@ -55,6 +56,9 @@ pub struct Stage {
     /// In an arm of a `tail` operation, which runs on the caller's stack:
     /// the rows whose effects it may still suspend through.
     pub tail_arm: Option<Vec<Type>>,
+    /// Local regions supplied to operations in this stage. A deferred computation
+    /// starts with its own stage and cannot inherit an enclosing block's permission.
+    pub storage: Permissions,
 }
 
 /// Where the upper bound of a stage comes from, for diagnostics.
@@ -88,6 +92,7 @@ impl Stage {
             scopes: 0,
             provides: 0,
             tail_arm: None,
+            storage: Permissions::default(),
         }
     }
 }
@@ -116,6 +121,7 @@ impl Checker<'_> {
             scopes: self.cx.regions.open.len(),
             provides: self.cx.regions.provides.len(),
             tail_arm: None,
+            storage: Permissions::default(),
         }
     }
 
@@ -142,6 +148,11 @@ impl Checker<'_> {
                     "this function must be pure: the expected type has `->`, not `->{…}`".to_owned()
                 }
             }),
+            Some(effects) if let Some(region) = effects.local_region() => {
+                let mut stage = Stage::pure("this arrow permits only mutation in its declared region");
+                stage.storage.bound.push(region.clone());
+                stage
+            }
             Some(effects) => {
                 let at = self.span(node);
                 let site = match (name, expected) {
@@ -167,6 +178,9 @@ impl Checker<'_> {
 
     /// The rows an inferred stage ended up with, if it ran a runtime call.
     pub fn stage_effects(stage: &Stage) -> Option<Box<Effects>> {
+        if let Some(region) = &stage.storage.required {
+            return Some(Box::new(Effects::local((**region).clone())));
+        }
         stage.runtime.then(|| {
             Box::new(Effects {
                 sync: false,
@@ -183,6 +197,14 @@ impl Checker<'_> {
         self.cx.runtime = true;
         self.cx.stage.runtime = true;
         self.cx.stage.calls += 1;
+        if self.cx.stage.storage.required.is_some() {
+            self.error(
+                codes::E001,
+                span,
+                "a local-state arrow cannot also perform an external runtime call",
+            );
+            return;
+        }
         if let Some(reason) = &self.cx.stage.pure {
             let message = format!("this is a runtime call, but {reason}");
             if !self.diagnostics.iter().any(|d| d.span == Some(span)) {
@@ -205,6 +227,11 @@ impl Checker<'_> {
     /// A call of `effects` at `span`: performed and recorded for code
     /// generation, unless the stage allows Sync calls alone.
     pub fn call_effects(&mut self, effects: &Effects, span: Span) {
+        if let Some(region) = effects.local_region() {
+            self.require_local(region, span);
+            self.record_call(effects, super::typing::range(span));
+            return;
+        }
         if !effects.sync && !self.runtime_allowed(span) {
             return;
         }

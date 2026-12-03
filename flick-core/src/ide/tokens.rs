@@ -306,6 +306,7 @@ fn contextual_keywords(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
             t.kind,
             K::CatchKw
                 | K::AndKw
+                | K::AtomicKw
                 | K::PluginKw
                 | K::EffectKw
                 | K::TailKw

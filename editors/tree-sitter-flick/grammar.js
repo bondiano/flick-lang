@@ -33,6 +33,8 @@ module.exports = grammar({
     [$._fixture, $.identifier], [$._case], [$._fixture], [$._foreign],
     [$._await_signature, $.keyword], [$._await_definition, $.keyword],
     [$._use, $.identifier],
+    [$._field_mode, $.identifier], [$._field_mode, $.keyword],
+    [$.braces, $.operator], [$.braces, $._token],
   ],
 
   rules: {
@@ -81,7 +83,18 @@ module.exports = grammar({
 
     parens: $ => seq('(', repeat($._token), ')'),
     brackets: $ => seq('[', repeat($._token), ']'),
-    braces: $ => seq('{', repeat($._token), '}'),
+    braces: $ => seq('{', optional($._field_mode), repeat(choice(
+      seq(choice(alias(';', $.operator), $._newline), $._field_mode),
+      $._token,
+    )), '}'),
+
+    // Only the modifier before a record label and colon. In `{ atomic : Int }`
+    // the same word is the label itself.
+    _field_mode: $ => prec.dynamic(1, seq(
+      alias(choice('mut', 'atomic'), $.field_mode),
+      choice($.identifier, alias(choice('catch', 'orelse'), $.keyword)),
+      alias(':', $.operator),
+    )),
 
     _newline: _ => '\n',
     _loop: $ => prec.dynamic(1, seq(alias('loop', $.keyword), $.braces)),
@@ -162,7 +175,7 @@ module.exports = grammar({
     identifier: $ => choice(
       $._identifier, 'loop', 'defer', 'errdefer', 'result', 'while', 'suite', 'test', 'timeout', 'before_all', 'before_each', 'after_each', 'after_all',
       'fixture', 'shared', 'concurrent', 'parallel',
-      'use',
+      'use', 'atomic',
     ),
     constructor: _ => /[A-Z][A-Za-z0-9_]*/,
 

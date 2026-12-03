@@ -24,6 +24,7 @@ js_value Type Prelude.JsValue
 list Type Prelude.List
 seq Type Prelude.Seq
 ref Type Prelude.Ref
+local_storage Type Prelude.Local
 redacted Type Prelude.Redacted
 schema Type Prelude.Schema
 url Type Prelude.Url

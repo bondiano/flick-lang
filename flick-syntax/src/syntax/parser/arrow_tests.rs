@@ -50,3 +50,70 @@ fn a_suspended_parameter_wraps_its_type() {
         "(Signature f : (ArrowType (SuspendedType ~ (CaptureType (ParenType ( (AppType (NameType Eff) (NameType r) (NameType e) (NameType a)) )) ^ (NameType c))) -> (EffectAnnot { (Row (NameType r)) }) (NameType a)))"
     );
 }
+
+#[test]
+fn local_state_syntax_preserves_region_names_and_old_arrows() {
+    let source = "increment : Local heap Counter ->{mut heap} Unit\n\
+                  let f = mut outer { mut inner { mut { 1 } } }";
+    assert_eq!(
+        sexp(source),
+        "(Signature increment : (ArrowType (AppType (NameType Local) (NameType heap) (NameType Counter)) -> (EffectAnnot { mut (NameType heap) }) (NameType Unit)))\n\
+         (LetDecl let (VarPat f) = (Block (MutExpr mut outer { (Block (MutExpr mut inner { (Block (MutExpr mut { (Block (Literal 1)) })) })) })))"
+    );
+    let parsed = parse_str(source);
+    assert_eq!(parsed.tree.text(source), source);
+    let regions: Vec<_> = parsed
+        .tree
+        .tokens()
+        .into_iter()
+        .filter(|t| t.text(source) == "heap")
+        .map(|t| (t.start, t.end))
+        .collect();
+    assert_eq!(regions, [(18, 22), (38, 42)]);
+    assert!(
+        sexp("f : A -> B ->{} C ->{local s} D")
+            .contains("(Row (AppType (NameType local) (NameType s)))")
+    );
+    assert!(sexp("let f = use_it mut s { 42 }").contains("(AppExpr (NameExpr use_it) (MutExpr"));
+}
+
+#[test]
+fn malformed_local_state_syntax_preserves_the_next_declaration() {
+    for (bad, token) in [
+        ("f : A ->{mut} B", "}"),
+        ("f : A ->{mut Upper} B", "Upper"),
+        ("f : A ->{mut s t} B", "t"),
+        ("let f = mut Upper { 1 }", "Upper"),
+    ] {
+        let source = format!("{bad}\nlet next = 7");
+        let p = parse_str(&source);
+        assert_eq!(p.diagnostics.len(), 1, "{source}: {:?}", p.diagnostics);
+        assert_eq!(
+            &source[p.diagnostics[0]
+                .span
+                .expect("unexpected token span")
+                .range()],
+            token
+        );
+        let ast = super::tests::sexp_of(&p.tree, &source);
+        assert!(
+            ast.ends_with("(LetDecl let (VarPat next) = (Block (Literal 7)))"),
+            "{ast}"
+        );
+    }
+}
+
+#[test]
+fn an_unclosed_local_state_annotation_leaves_the_following_signature_intact() {
+    for incomplete in ["mut", "mut s"] {
+        for prefix in ["", "let outer () =\n  "] {
+            let indent = if prefix.is_empty() { "" } else { "  " };
+            let source =
+                format!("{prefix}f : A ->{{{incomplete}\n{indent}next : Int\n{indent}let next = 7");
+            let p = parse_str(&source);
+            assert_eq!(p.diagnostics.len(), 1, "{source}: {:?}", p.diagnostics);
+            let ast = super::tests::sexp_of(&p.tree, &source);
+            assert!(ast.contains("(Signature next : (NameType Int))"), "{ast}");
+        }
+    }
+}

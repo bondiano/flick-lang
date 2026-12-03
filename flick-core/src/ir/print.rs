@@ -156,6 +156,9 @@ pub fn expr(e: &Expr) -> String {
         ExprKind::Lit(l) => lit(l),
         ExprKind::Local(n) => n.clone(),
         ExprKind::Var(n) => format!("!{n}"),
+        ExprKind::Storage(storage) => {
+            format!("(storage {:?} {})", storage.op, exprs(&storage.operands))
+        }
         ExprKind::Global { module, name, .. } => format!("{module}.{name}"),
         ExprKind::Method { dict: d, name, .. } => format!("{}.{name}", dict(d)),
         ExprKind::Con(c) => c.name.clone(),

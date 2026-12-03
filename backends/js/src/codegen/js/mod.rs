@@ -48,6 +48,7 @@ mod paths;
 mod pattern;
 mod release;
 mod services;
+mod storage;
 pub use paths::relative;
 mod view;
 

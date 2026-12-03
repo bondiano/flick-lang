@@ -5,7 +5,9 @@ use flick_backend_support::specialize::{
     SpecArm, SpecDict, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm, SpecParam,
     SpecPat, SpecStmt, ValueRep,
 };
-use flick_ir::{Arm, Dict, ExprKind, Handled, Handler, OpArm, Param, Pat, Stmt, TypeRef};
+use flick_ir::{
+    Arm, Dict, ExprKind, Handled, Handler, OpArm, Param, Pat, Stmt, StorageExpr, TypeRef,
+};
 
 use super::materialize::{SymbolMap, spec_expr_to_ir};
 
@@ -300,6 +302,13 @@ pub(super) fn spec_expr_kind_tail(expr: &SpecExpr, sym_map: &SymbolMap<'_>) -> E
         SpecExprKind::Within(owner, inner) => {
             ExprKind::Within(owner.clone(), Box::new(spec_expr_to_ir(inner, sym_map)))
         }
+        SpecExprKind::Storage(op, args) => ExprKind::Storage(Box::new(StorageExpr {
+            op: op.clone(),
+            operands: args
+                .iter()
+                .map(|arg| spec_expr_to_ir(arg, sym_map))
+                .collect(),
+        })),
         SpecExprKind::ReadOwnerEvidence => ExprKind::ReadOwnerEvidence,
         SpecExprKind::WithOwnerEvidence(ev, inner) => ExprKind::WithOwnerEvidence(
             Box::new(spec_expr_to_ir(ev, sym_map)),

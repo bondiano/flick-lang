@@ -124,7 +124,7 @@ fn incomplete_graphs_and_inconsistent_source_metadata_are_rejected() {
                 input: "missing".into(),
             }),
             "external-interface" => request.modules[0].role = ModuleRole::External,
-            "ir" => request.target.ir_version = "0.21.0".into(),
+            "ir" => request.target.ir_version = "0.22.0".into(),
             "ir-old" => request.target.ir_version = "0.15.0".into(),
             "api" => request.target.backend_api = "0.2.0".into(),
             "pin" => request.backend.sha256 = "missing".into(),
@@ -331,4 +331,45 @@ fn invalid_host_exports_and_header_requests_are_rejected() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn an_imported_storage_program_needs_the_actual_instruction_capability_and_region() {
+    use flick_ir::{Expr, ExprKind, ItemKind, StorageExpr, StorageOp};
+    let mut request = common::request();
+    let mut program = Program::from_cbor(&request.program).expect("fixture program");
+    let ItemKind::Value { body, .. } = &mut program.modules[0].items[0].kind else {
+        unreachable!()
+    };
+    let span = body.span;
+    *body = Expr::new(
+        ExprKind::Storage(Box::new(StorageExpr {
+            op: StorageOp::RegionParam {
+                region: "forged".into(),
+            },
+            operands: vec![Expr::new(ExprKind::Lit(flick_ir::Lit::Unit), span)],
+        })),
+        span,
+    );
+    request.program = program.to_cbor();
+    let check = |r: &flick_backend::BuildRequest| {
+        validate_request(r, &mut common::inputs(r), Limits::default())
+    };
+    assert!(
+        check(&request)
+            .expect_err("invalid storage program must be rejected")
+            .contains("undeclared storage capability")
+    );
+    request
+        .target
+        .required_capabilities
+        .push(flick_backend::Capability {
+            name: "storage.local".into(),
+            version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
+        });
+    assert!(
+        check(&request)
+            .expect_err("invalid storage program must be rejected")
+            .contains("region parameter outside")
+    );
 }

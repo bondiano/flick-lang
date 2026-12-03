@@ -1,0 +1,19 @@
+==================
+Record field modes and contextual labels
+==================
+
+type alias Counters = { mut count : Int; atomic requests : Int; atomic : Bool }
+let atomic = { requests = 0 }
+type alias Old = { @tag atomic hits : Int }
+
+---
+
+(source_file
+  (keyword) (identifier) (constructor) (operator)
+  (braces
+    (field_mode) (identifier) (operator) (constructor) (operator)
+    (field_mode) (identifier) (operator) (constructor) (operator)
+    (identifier) (operator) (constructor))
+  (keyword) (identifier) (operator) (braces (identifier) (operator) (number))
+  (keyword) (identifier) (constructor) (operator)
+  (braces (attribute) (identifier) (identifier) (operator) (constructor)))

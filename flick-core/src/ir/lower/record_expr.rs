@@ -3,6 +3,11 @@ impl Lower<'_> {
     /// the next; overlays never discard evaluation of an overwritten field.
     fn record_expr(&mut self, node: &Node) -> Expr {
         let span = self.span(node);
+        if let Some(owner) = self.typing.storage_accesses.get(&node.range()).cloned() {
+            let (labels, operands) = self.fields(node).into_iter().unzip();
+            let op = flick_ir::StorageOp::Alloc { owner, labels };
+            return self.storage_expr(op, operands, node);
+        }
         if !node.nodes().any(|n| n.kind == K::RecordSpread) {
             return Expr::new(ExprKind::Record(self.fields(node)), span);
         }

@@ -3,6 +3,7 @@
 mod checker;
 
 use crate::numeric::NumLang;
+use crate::syntax::fields::FieldMode;
 use crate::types::Elem;
 use std::fmt::Write;
 
@@ -268,6 +269,11 @@ impl Printer<'_, '_> {
         self.print(param, Prec::App, out);
         match effects {
             None => out.push_str(" -> "),
+            Some(e) if let Some(region) = e.local_region() => {
+                out.push_str(" ->{mut ");
+                self.print(region, Prec::Arg, out);
+                out.push_str("} ");
+            }
             Some(e) => {
                 out.push_str(" ->{");
                 if !is_empty(&e.services) {
@@ -483,6 +489,12 @@ impl Printer<'_, '_> {
         for (i, (label, ty)) in row.entries.iter().enumerate() {
             if i > 0 {
                 out.push_str("; ");
+            }
+            let (mode, ty) = super::local_storage::slot_parts(ty);
+            match mode {
+                FieldMode::Mutable => out.push_str("mut "),
+                FieldMode::Atomic => out.push_str("atomic "),
+                FieldMode::Plain => {}
             }
             let _ = write!(out, "{label} : ");
             self.print(ty, Prec::Top, out);

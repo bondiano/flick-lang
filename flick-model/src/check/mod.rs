@@ -180,6 +180,8 @@ pub struct Checker<'d> {
     /// Enclosing lexical type, row, capture and region variables in scope for
     /// local signatures, innermost last.
     tyvars: Vec<(Name, Inst)>,
+    // Each lexical state region and its eager uses for the value restriction.
+    local_blocks: Vec<(Type, u64)>,
 }
 
 /// `σ` as the model reads a signature: with the `Live` elision adds
@@ -223,6 +225,7 @@ impl<'d> Checker<'d> {
             error_rows: None,
             own: None,
             tyvars: Vec::new(),
+            local_blocks: Vec::new(),
         }
     }
 

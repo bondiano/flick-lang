@@ -17,9 +17,9 @@ use crate::codegen::ts::Typing;
 use crate::codegen::{self, Resolved};
 #[cfg(feature = "native-js")]
 use crate::codegen::{EffectBridge, Known, Options};
-use crate::diagnostics::Diagnostic;
 #[cfg(feature = "native-js")]
-use crate::diagnostics::{Severity, codes};
+use crate::diagnostics::Severity;
+use crate::diagnostics::{Diagnostic, codes};
 #[cfg(feature = "native-js")]
 use crate::iface::Interface;
 #[cfg(feature = "native-js")]
@@ -216,6 +216,17 @@ pub fn preflight(
     settings: &Settings,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    for module in &compilation.modules {
+        module.ir.each_storage_requirement(|name, span| {
+            if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+                diagnostics.push(Diagnostic::error(
+                    codes::P012,
+                    format!("unsupported JavaScript storage capability `{name}`"),
+                    span,
+                ));
+            }
+        });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     super::target_preflight::check_settings(compilation, settings, sources, diagnostics);
     #[cfg(target_arch = "wasm32")]

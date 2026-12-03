@@ -1,7 +1,10 @@
 impl Checker<'_> {
     /// `Γ ⊢ e : τ ! φ`, `φ` joined into `self.stage`.
     pub(super) fn infer(&mut self, e: &Term) -> Check<Type> {
-        let t = self.infer_node(e)?;
+        let mut t = self.infer_node(e)?;
+        if !self.local_blocks.is_empty() && matches!(e, Term::Lam(..) | Term::Task(_)) {
+            t = Self::qualify_hidden(t, &[self.captured_storage(e)]);
+        }
         if self.trace.is_some() {
             let instance = self
                 .instanced
@@ -155,6 +158,13 @@ impl Checker<'_> {
                 self.close_within(&expected, &inner, s, Some(&full))
                     .map(drop)
             }
+            (Term::App(f, arg), Type::Dict(..) | Type::Module(_) | Type::Exists(..))
+                if let Term::Apply(Head::Const(Const::Storage(Storage::Block(s))), given) = &**f
+                    && given.is_empty()
+                    && let Term::Lam(_, body) = &**arg =>
+            {
+                self.mut_block(s, body, Some(&full)).map(drop)
+            }
             (Term::Scope(s, body), _) => self.scope(s, body, Some(&full)).map(drop),
             // (List) against a bare `List τ`: each element against `τ`, so
             // (Sub) may widen it, as `[text "x"] : List (Ui^c)`
@@ -245,6 +255,7 @@ impl Checker<'_> {
             body = Self::qualify_hidden(body, &[qualifier]);
         }
         let outer = mem::replace(&mut self.stage, Stage::Pure);
+        let steps = self.storage_steps();
         let checked = self.check(e, &body);
         if rec.is_some() {
             self.locals.pop();
@@ -254,7 +265,7 @@ impl Checker<'_> {
         self.regions.facts.truncate(facts);
         self.forget_givens(givens);
         checked?;
-        if !s.vars.is_empty() && inner != Stage::Pure {
+        if !s.vars.is_empty() && (inner != Stage::Pure || steps != self.storage_steps()) {
             return error(
                 "Let-Sig",
                 format!(

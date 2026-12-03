@@ -1,0 +1,13 @@
+module Syntax.LocalState exposing (..)
+
+increment : Local heap Counter ->{mut heap} Unit
+let increment counter = write counter
+
+run : Unit ->{} Unit
+let run () = work ()
+
+answer : Unit -> Int
+let answer () = mut outer {
+  let n = mut inner { read () }
+  n + 1
+}

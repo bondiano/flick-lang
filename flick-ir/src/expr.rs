@@ -274,6 +274,8 @@ pub enum ExprKind {
     Handle(Box<Handler>),
     /// A pure function value used where a runtime one is expected.
     Lift(Box<Expr>, Lift),
+    /// A checked storage operation, distinct from structural projection and update.
+    Storage(Box<crate::StorageExpr>),
 }
 
 /// How many arguments `S.op` of `stages` takes before it looks its service
