@@ -3,7 +3,7 @@
 //! operators, `fun`, `if`, `match` and local `let`s, allowed wherever a
 //! type is.
 
-use super::{Ctx, Done, K, Parser, Sep, decl, expr, pattern};
+use super::{Ctx, Done, K, Parser, Sep, Tok, decl, expr, pattern};
 use crate::diagnostics::{Diagnostic, Edit, codes};
 
 /// `forall a b. T`, `C => T` or an arrow type.
@@ -81,12 +81,30 @@ fn arrow(p: &mut Parser) -> Option<Done> {
     Some(p.complete(m, K::ArrowType))
 }
 
-/// Whether the token at `offset` starts a record type field (`name :` or `@attr`):
-/// a row type never starts with `@` or `name :`.
+fn field_mode(p: &Parser, tok: Tok) -> Option<K> {
+    match tok.kind {
+        K::MutKw => Some(K::MutKw),
+        K::Ident if p.text_of(tok) == "atomic" => Some(K::AtomicKw),
+        _ => None,
+    }
+}
+
+/// Require a label and colon after any modes: `{atomic s}` can be a row
+/// application and `->{mut s}` a local-state effect.
 fn is_record_start(p: &Parser, offset: usize) -> bool {
-    let at = |i: usize| p.toks[(p.pos + i).min(p.toks.len() - 1)].kind;
-    let first = at(offset);
-    first == K::At || ((first == K::Ident || first.is_record_label()) && at(offset + 1) == K::Colon)
+    let words = &p.toks[p.pos + offset..];
+    if words.first().is_some_and(|t| t.kind == K::At) {
+        return true;
+    }
+    for (i, pair) in words.windows(2).enumerate() {
+        if pair[1].kind == K::Colon {
+            return pair[0].kind == K::Ident || pair[0].kind.is_record_label();
+        }
+        if field_mode(p, pair[0]).is_none() || p.sep_at(p.pos + offset + i + 1).is_some() {
+            break;
+        }
+    }
+    false
 }
 
 /// Whether the `{` here opens a record type, `{ f : T; … }`: a row never
@@ -117,7 +135,17 @@ fn effect_annot(p: &mut Parser) {
     let opener = p.raw();
     p.bump();
     p.push(Ctx::Bracket);
-    if p.raw().kind != K::RBrace {
+    if p.eat(K::MutKw) {
+        // With a missing region and closing brace, keep the next signature intact.
+        let next_signature = p.raw().line_start && p.nth(1) == K::Colon;
+        if p.at(K::Ident) && !next_signature {
+            let name = p.start();
+            p.bump();
+            p.complete(name, K::NameType);
+        } else {
+            p.error_expected("a local state region name");
+        }
+    } else if p.raw().kind != K::RBrace {
         // without `;` the errors are none, as in `->{A, B}`
         row(p);
         if !p.at(K::RBrace) && p.expect(K::Semi) {
@@ -369,6 +397,21 @@ fn record_type_field(p: &mut Parser) {
         if p.sep() == Some(Sep::Next) {
             p.sep_taken = Some(p.pos);
         }
+    }
+    let mut has_mode = false;
+    while p.current() != K::LayoutSep
+        && p.nth(1) != K::Colon
+        && let Some(kind) = field_mode(p, p.raw())
+    {
+        if has_mode {
+            p.error_at(
+                codes::S007,
+                p.here_span(),
+                "a record field can have only one access mode".into(),
+            );
+        }
+        p.bump_as(kind);
+        has_mode = true;
     }
     let ok = if p.at_record_label() {
         p.bump_as(K::Ident);

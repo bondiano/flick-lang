@@ -37,6 +37,10 @@
           "named": true
         },
         {
+          "type": "field_mode",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -579,6 +583,10 @@
     "named": false
   },
   {
+    "type": "atomic",
+    "named": false
+  },
+  {
     "type": "attribute",
     "named": true
   },
@@ -667,6 +675,10 @@
   {
     "type": "false",
     "named": false
+  },
+  {
+    "type": "field_mode",
+    "named": true
   },
   {
     "type": "fixture",
