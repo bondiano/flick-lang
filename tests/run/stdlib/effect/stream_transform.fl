@@ -56,14 +56,6 @@ let collect s = List.map NonEmpty.to_list (Stream.run_collect s)
 
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  Platform.stdout_line
-    (show
-      (for_sid "a" [
-        Message { sid = "a"; text = "first" },
-        Closed,
-        Message { sid = "b"; text = "other" },
-        Message { sid = "a"; text = "last" },
-      ]))
   line ("map", (Stream.run_collect (Stream.map (_1 * _1) nums)))
   line ("as_", (Stream.run_collect (Stream.as_ 0 (Stream.take 2 nums))))
   line ("map_chunks", (Stream.run_collect (Stream.map_chunks grow chunked)))
@@ -244,3 +236,11 @@ let main () =
   let checked : List (Result Boom Float) =
     Stream.run_collect (Stream.result (Stream.concat (Stream.fail (Boom 4)) (Stream.succeed 1)))
   Platform.stdout_line ("result: " ++ show (List.length checked))
+  Platform.stdout_line
+    (show
+      (for_sid "a" [
+        Message { sid = "a"; text = "first" },
+        Closed,
+        Message { sid = "b"; text = "other" },
+        Message { sid = "a"; text = "last" },
+      ]))

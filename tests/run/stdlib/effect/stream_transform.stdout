@@ -1,4 +1,3 @@
-(["first", "last"], ["first", "last"])
 map: [1, 4, 9, 16, 25, 36]
 as_: [0, 0]
 map_chunks: [10, 20, 30, 40, 50]
@@ -60,3 +59,4 @@ buffer: [1, 2, 3, 4, 5, 6]
 buffer unbounded: [1, 2, 3, 4, 5, 6]
 buffer_chunks: [1, 2, 3, 4, 5]
 result: 2
+(["first", "last"], ["first", "last"])
