@@ -19,6 +19,7 @@ use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
 use flick_core::project::{self, CONFIG_FILE, store};
 use flick_core::source::SourceMap;
+#[cfg(feature = "wasm-backends")]
 use sha2::{Digest, Sha256};
 
 use crate::saved;
