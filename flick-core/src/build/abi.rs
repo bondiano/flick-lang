@@ -117,19 +117,9 @@ fn derived_method(class: &str) -> &'static str {
     }
 }
 
-/// Summaries of the exported values. `partial` is the least fixpoint over
-/// the module: a value is total once its body calls only what is known to
-/// be total, so a recursive value stays partial.
-fn summaries(
-    module: &Module,
-    interface: &Interface,
-    interface_of: &dyn Fn(&str) -> Option<Interface>,
-) -> Vec<Summary> {
-    let exported = |name: &str| {
-        interface
-            .find(Namespace::Value, name)
-            .is_some_and(|e| e.entity.module == module.name)
-    };
+/// The values and foreign values of `module`, each partial until shown
+/// total, with the body a value runs once given its parameters.
+fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
     let mut all: Vec<(Summary, Option<&Expr>)> = Vec::new();
     for item in &module.items {
         match &item.kind {
@@ -171,6 +161,23 @@ fn summaries(
             _ => {}
         }
     }
+    all
+}
+
+/// Summaries of the exported values. `partial` is the least fixpoint over
+/// the module: a value is total once its body calls only what is known to
+/// be total, so a recursive value stays partial.
+fn summaries(
+    module: &Module,
+    interface: &Interface,
+    interface_of: &dyn Fn(&str) -> Option<Interface>,
+) -> Vec<Summary> {
+    let exported = |name: &str| {
+        interface
+            .find(Namespace::Value, name)
+            .is_some_and(|e| e.entity.module == module.name)
+    };
+    let mut all = local_summaries(module);
     // a list, searched: a map of this type would bring its own sort and
     // tree code into the wasm compiler for a handful of modules
     let mut imported: Vec<(String, Vec<Summary>)> = Vec::new();
@@ -213,7 +220,9 @@ fn summaries(
                     for _ in 0..8 {
                         let local = at.0 == module.name;
                         let Some((head, args)) = (all.iter())
-                            .find(|(s, _)| local && s.name == at.1 && s.stages.is_empty() && !s.partial)
+                            .find(|(s, _)| {
+                                local && s.name == at.1 && s.stages.is_empty() && !s.partial
+                            })
                             .and_then(|(_, body)| alias(body.as_deref()?))
                         else {
                             break;

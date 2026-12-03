@@ -467,7 +467,10 @@ where
     let fixed = flick_in(&dir, &["check", "--fix", "--only", "FLICK-T097"]);
     assert!(fixed.status.success(), "{fixed:?}");
     let short = fs::read_to_string(dir.join("src/App/Clamp.fl")).expect("source");
-    assert!(short.contains("let clamp_nonneg = Int.max 0 _\n"), "{short}");
+    assert!(
+        short.contains("let clamp_nonneg = Int.max 0 _\n"),
+        "{short}"
+    );
     assert!(short.contains("let bump = (+ 1)\n"), "{short}");
     // the contract names `x`, so `twice` keeps it
     assert!(short.contains("let twice x\nwhere\n"), "{short}");

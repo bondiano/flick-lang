@@ -138,7 +138,9 @@ fn shortened_private_declarations_keep_the_interface_and_its_declarations() {
 
 #[test]
 fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
-    let module = |body: &str| format!("module App.Main exposing (main)\n\n{body}main : Unit -> Int\nlet main () = 0\n");
+    let module = |body: &str| {
+        format!("module App.Main exposing (main)\n\n{body}main : Unit -> Int\nlet main () = 0\n")
+    };
     for kept in [
         // a native body, a contract on a named parameter, an inner comment
         "twice : Int -> Int\nlet twice x = x * 2\n  @native \"./twice.mjs\" \"twice\" when js\n\n",
@@ -149,7 +151,9 @@ fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
         assert_eq!(shortened(&source), source);
     }
     // without a signature the declaration asks for one, in either form
-    let unsigned = module("negate_all : List Int -> List Int\nlet negate_all xs = List.map negate xs\n\nlet negate x = 0 - x\n\n");
+    let unsigned = module(
+        "negate_all : List Int -> List Int\nlet negate_all xs = List.map negate xs\n\nlet negate x = 0 - x\n\n",
+    );
     let short = shortened(&unsigned);
     assert_ne!(short, unsigned);
     let t004 = |s: &str| {
@@ -160,4 +164,3 @@ fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
     assert_eq!(t004(&short), t004(&unsigned));
     assert_eq!(t004(&unsigned), 1);
 }
-
