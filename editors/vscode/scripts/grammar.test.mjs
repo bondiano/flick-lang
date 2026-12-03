@@ -291,3 +291,24 @@ test("a char index is one character, and a loop label stays a label", () => {
   }
   assert.ok(scopesFor("'outer: loop { break 'outer }", "'outer").includes("entity.name.label.flick"));
 });
+
+test("clause functions highlight complete and incomplete rows", () => {
+  const row = "  | return , Some x | Other x when x > 0 -> x";
+  assert.ok(scopesFor(row, "return").includes("variable.other.flick"));
+  for (const [word, scope] of [
+    ["Some", "entity.name.type.flick"], [",", "punctuation.separator.flick"],
+    ["when", "keyword.control.flick"], ["->", "keyword.operator.flick"],
+  ]) {
+    assert.ok(scopesFor(row, word).includes(scope), word);
+  }
+  assert.ok(scopesFor("(fun", "fun").includes("keyword.other.flick"));
+  assert.ok(scopesFor("  | Some x,", ",").includes("punctuation.separator.flick"));
+});
+
+test("pressing Enter after a clause function head indents its rows", () => {
+  const url = new URL("../language-configuration.json", import.meta.url);
+  const pattern = new RegExp(JSON.parse(readFileSync(url, "utf8")).indentationRules.increaseIndentPattern);
+  assert.match("let zip = fun", pattern);
+  assert.match("xs |> List.map (fun", pattern);
+  assert.doesNotMatch("let f = config.fun", pattern);
+});
