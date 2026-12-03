@@ -109,6 +109,8 @@ impl Backend for Wasm {
                 CHECK_TARGET_CAPABILITY,
                 "flick.build-only.browser",
                 "flick.build-only.component",
+                "flick.launch-runtime.node.node",
+                "flick.launch-runtime.wasi.wasmtime",
             ]
             .map(|name| Capability {
                 name: name.into(),

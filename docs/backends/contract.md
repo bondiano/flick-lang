@@ -634,3 +634,5 @@ An environment that only produces artifacts can advertise the capability
 without entry launchers on that platform. A run still requires its requested
 launcher. For example, a browser build can emit a module and loader that a
 web page imports.
+
+A multi-platform backend can declare `flick.launch-runtime.<platform>.<tool>` at version `0.1.0` for each tool a platform needs. Each tool must also appear in `launch-runtimes`. Platforms without these capabilities use the descriptor's full runtime list.

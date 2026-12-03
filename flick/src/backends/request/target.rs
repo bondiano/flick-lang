@@ -4,6 +4,7 @@ use flick_backend::{Abi, Descriptor, Environment, Mode, OptionValue, Profile, Ta
 use flick_backend_support::kernel;
 use flick_core::project::{Compilation, Project};
 
+use crate::backends::options::OFFICIAL_WASM;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::toolchain;
 
@@ -63,7 +64,7 @@ pub(super) fn target(
         option("labels", &format!("{:?}", extras.labels).to_lowercase()),
     ];
     options.extend(output.options.to_wire());
-    if descriptor.identity.id == crate::backends::options::OFFICIAL_WASM {
+    if descriptor.identity.id == OFFICIAL_WASM {
         options.extend(super::plugin_effects(project, compilation));
     }
 

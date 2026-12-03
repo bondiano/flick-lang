@@ -73,24 +73,7 @@ impl Body {
                 }
                 self.op(I::I32Const(1));
             }
-            SpecPat::Lit(literal) => {
-                self.literal(genr, literal, span)?;
-                let expected = self.save(ValType::I64);
-                if matches!(literal, Lit::String(_)) {
-                    self.compare_units(value, expected);
-                    self.op(I::I64Eqz);
-                } else if matches!(literal, Lit::Float(_) | Lit::Float32(_)) {
-                    self.float_cmp(
-                        flick_ir::BinOp::Eq,
-                        value,
-                        expected,
-                        matches!(literal, Lit::Float(_)),
-                        span,
-                    )?;
-                } else {
-                    self.ops([I::LocalGet(value), I::LocalGet(expected), I::I64Eq]);
-                }
-            }
+            SpecPat::Lit(literal) => self.literal_pattern(genr, literal, value, span)?,
             SpecPat::Or(alternatives) => {
                 self.op(I::Block(BlockType::Result(ValType::I32)));
                 // All alternatives assign the same binders. Dedicated slots
@@ -152,6 +135,14 @@ impl Body {
             SpecPat::Con { ctor, args, .. } => {
                 self.variant_pattern(genr, &ctor.name, args, value, required()?, span)?;
             }
+            SpecPat::List(items, rest) if items.is_empty() => {
+                if let Some(rest) = rest {
+                    self.pattern(genr, rest, value, ty, span)?;
+                } else {
+                    self.length(value);
+                    self.op(I::I64Eqz);
+                }
+            }
             SpecPat::List(items, rest) => {
                 self.list_pattern(genr, items, rest.as_deref(), value, required()?, span)?;
             }
@@ -165,6 +156,31 @@ impl Body {
         Ok(())
     }
 
+    fn literal_pattern(
+        &mut self,
+        genr: &mut Generator<'_>,
+        literal: &Lit,
+        value: u32,
+        span: Span,
+    ) -> Result<()> {
+        self.literal(genr, literal, span)?;
+        let expected = self.save(ValType::I64);
+        if matches!(literal, Lit::String(_)) {
+            self.compare_units(value, expected);
+            self.op(I::I64Eqz);
+        } else if matches!(literal, Lit::Float(_) | Lit::Float32(_)) {
+            self.float_cmp(
+                flick_ir::BinOp::Eq,
+                value,
+                expected,
+                matches!(literal, Lit::Float(_)),
+                span,
+            )?;
+        } else {
+            self.ops([I::LocalGet(value), I::LocalGet(expected), I::I64Eq]);
+        }
+        Ok(())
+    }
     fn variant_pattern(
         &mut self,
         genr: &mut Generator<'_>,

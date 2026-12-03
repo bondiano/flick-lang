@@ -4,7 +4,7 @@
 //! interfaces and sources of dependencies), and the manifest of what each
 //! build wrote, which `flick clean` follows.
 
-use crate::package_cache;
+use crate::{fetch, package_cache};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -262,7 +262,7 @@ fn input_files_for(
     let lock = project::normalize(&project.root.join(LOCK_FILE));
     let raw_lock = files.contains(&lock);
     if let Some(storage) = store::store_dir()
-        && let Ok(pins) = crate::fetch::lock_of(&project.root)
+        && let Ok(pins) = fetch::lock_of(&project.root)
     {
         files.extend(
             pins.plugins

@@ -415,16 +415,11 @@ impl Libraries<'_> {
             .filter(|d| !is_implicit_package(&d.name))
             .map(|d| d.name.clone())
             .collect();
-        let plugin = match self
+        let plugin = self
             .fetched
             .plugin(host, &at, dependency, library.package.as_ref())
-        {
-            Ok(plugin) => plugin,
-            Err(message) => {
-                diagnostics.push(error(message));
-                return None;
-            }
-        };
+            .map_err(|message| diagnostics.push(error(message)))
+            .ok()?;
         out.push(Package {
             name: dependency.name.clone(),
             installed: true,

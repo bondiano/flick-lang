@@ -5,16 +5,18 @@ use tracing::debug;
 
 use super::{BuildCommand, BuildPlan, Emission};
 use crate::cache;
+use crate::fetch::PLUGIN_BUILD_STATE;
 use crate::progress::Progress;
 use crate::sources::FsHost;
 use std::borrow::Cow;
+use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// Install builds keep all mutable build state beside the generated component.
 /// The authoring project's paths still determine the compiler inputs and cache key.
 pub(super) fn state_root(project: &Project) -> Cow<'_, Path> {
-    std::env::var_os(crate::fetch::PLUGIN_BUILD_STATE)
+    env::var_os(PLUGIN_BUILD_STATE)
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
         .map_or_else(|| Cow::Borrowed(project.root.as_path()), Cow::Owned)

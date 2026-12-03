@@ -30,11 +30,8 @@ impl Package {
         steps_dur: &mut Duration,
     ) -> Result<(), Box<Diagnostic>> {
         let result = generated.result();
-        let missing_runtime = descriptor
-            .launch_runtimes
-            .iter()
-            .any(|id| !self.tools.iter().any(|t| t.pin.id == *id));
         let platform = &prepared.request.target.environment.platform;
+        let missing_runtime = self.missing_runtime(descriptor, platform).is_some();
         let build_only = descriptor.capabilities.iter().any(|c| {
             c.version == "0.1.0"
                 && c.name.strip_prefix(BUILD_ONLY_PLATFORM) == Some(platform.as_str())

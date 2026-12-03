@@ -112,6 +112,44 @@ fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+fn validate_plugin(
+    plugin: Option<&str>,
+    plugin_source: Option<&str>,
+    plugin_sha256: Option<&str>,
+    at: Span,
+) -> Result<(), Diagnostic> {
+    let error = |message: String| Diagnostic::error(codes::P032, message, at);
+    // a fetched library names a file of its own, not one beside it
+    if let Some(plugin) = plugin
+        && !inside(plugin)
+    {
+        return Err(error(format!(
+            "`plugin = \"{plugin}\"` must be a path inside the package, without `..`"
+        )));
+    }
+    if (plugin_source.is_some() || plugin_sha256.is_some()) && plugin.is_none() {
+        return Err(error(
+            "plugin-source and plugin-sha256 require a plugin component path".into(),
+        ));
+    }
+    if let Some(source) = plugin_source
+        && source != "."
+        && !inside(source)
+    {
+        return Err(error(format!(
+            "plugin-source must name a project inside this package, found {source}"
+        )));
+    }
+    if let Some(digest) = plugin_sha256
+        && !is_sha256(digest)
+    {
+        return Err(error(
+            "plugin-sha256 must contain 64 hexadecimal digits".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `[package]`, with a `flick` requirement that parses as one.
 pub(super) fn package(
     raw: Spanned<RawPackage>,
@@ -145,34 +183,12 @@ pub(super) fn package(
             ))
         })?;
     }
-    // a fetched library names a file of its own, not one beside it
-    if let Some(plugin) = &plugin
-        && !inside(plugin)
-    {
-        return Err(error(format!(
-            "`plugin = \"{plugin}\"` must be a path inside the package, without `..`"
-        )));
-    }
-    if (plugin_source.is_some() || plugin_sha256.is_some()) && plugin.is_none() {
-        return Err(error(
-            "plugin-source and plugin-sha256 require a plugin component path".into(),
-        ));
-    }
-    if let Some(source) = &plugin_source
-        && source != "."
-        && !inside(source)
-    {
-        return Err(error(format!(
-            "plugin-source must name a project inside this package, found {source}"
-        )));
-    }
-    if let Some(digest) = &plugin_sha256
-        && !is_sha256(digest)
-    {
-        return Err(error(
-            "plugin-sha256 must contain 64 hexadecimal digits".into(),
-        ));
-    }
+    validate_plugin(
+        plugin.as_deref(),
+        plugin_source.as_deref(),
+        plugin_sha256.as_deref(),
+        at,
+    )?;
     if !load.is_empty() && plugin.is_none() {
         return Err(error(
             "`load` needs the `plugin` that loads the files".into(),

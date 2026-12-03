@@ -33,6 +33,7 @@ use flick_plugin::{
     Arena, Block, CallSite, Completion, DeriveTarget, Diagnostic, Fact, Highlight, Hover, Piece,
     PluginMetadata, Published,
 };
+use flick_wit::builtin;
 
 pub use cache::{cached, save};
 pub use outside::{outside, set_offline};
@@ -209,7 +210,7 @@ impl Expander for Traced {
 
 /// Match the complete typed WIT contract before accepting a new authored or pinned artifact.
 pub(crate) fn validate_artifact(bytes: &[u8]) -> Result<(), String> {
-    flick_wit::builtin::validate_plugin(bytes).map_err(|e| {
+    builtin::validate_plugin(bytes).map_err(|e| {
         format!(
             "component is incompatible with flick:plugin@{}: {e:#}",
             flick_plugin::VERSION

@@ -14,7 +14,9 @@ use flick_core::project::{
 use sha2::{Digest, Sha256};
 
 use super::{Options, PLUGIN_BUILD_STATE, hex, manifest};
-use crate::saved;
+#[cfg(feature = "wasm-backends")]
+use crate::backends;
+use crate::{plugins, saved};
 
 fn digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
@@ -91,7 +93,7 @@ impl Context<'_> {
             let author = inside(dir, source)?;
             if author.join(CONFIG_FILE).is_file() {
                 #[cfg(feature = "wasm-backends")]
-                crate::backends::pin_authoring_backend(self.lock, options.locked, options.offline)
+                backends::pin_authoring_backend(self.lock, options.locked, options.offline)
                     .map_err(|diagnostic| diagnostic.message)?;
                 let built = build(&author, storage, self.lock)?;
                 if let Some(bytes) = &published {
@@ -124,7 +126,7 @@ impl Context<'_> {
             if options.locked {
                 check_digest(name, &bytes, old.map(|p| p.checksum.as_str()))?;
             }
-            crate::plugins::validate_artifact(&bytes)?;
+            plugins::validate_artifact(&bytes)?;
             let destination =
                 store::plugin_component(storage, &hash).ok_or("invalid component checksum")?;
             if read_if_present(&destination)?.as_deref() != Some(&bytes) {
@@ -156,8 +158,12 @@ fn build(source: &Path, storage: &Path, resolved: &Lock) -> Result<Vec<u8>, Stri
         ));
     }
     let key = digest(source.as_os_str().as_encoded_bytes());
-    let dir =
-        std::path::absolute(storage.join("plugin-builds").join(key)).map_err(|e| e.to_string())?;
+    fs::create_dir_all(storage).map_err(|e| e.to_string())?;
+    let dir = storage
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .join("plugin-builds")
+        .join(key);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let lock = File::options()
         .write(true)

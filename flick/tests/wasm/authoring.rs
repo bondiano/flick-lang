@@ -1,8 +1,9 @@
 //! Source-only, content-pinned and prebuilt publications run through the normal CLI.
 
-use std::fs;
+use flick_wit::builtin;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::{fs, io};
 
 use flick_core::project::{lock::Lock, store};
 use flick_core::source::FileId;
@@ -32,7 +33,7 @@ let expand block _ = Ok (Q.finish (Q.text (S.whole block) "first" Q.empty))
 "#;
 
 fn source_project(name: &str, overrides: &[&str], implementation: &str) -> PathBuf {
-    let (resolve, world) = flick_wit::builtin::world("plugin").expect("plugin WIT");
+    let (resolve, world) = builtin::world("plugin").expect("plugin WIT");
     let hooks = overrides
         .iter()
         .map(|name| (*name).to_owned())
@@ -42,7 +43,7 @@ fn source_project(name: &str, overrides: &[&str], implementation: &str) -> PathB
     let sdk = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../packages/plugin-sdk")
         .canonicalize()
-        .unwrap();
+        .expect("SDK checkout");
     let author = format!(
         "schema-version = 1\n[package]\nname = \"hello\"\nversion = \"1.0.0\"\n[project]\nkind = \"lib\"\n[build]\nenvironment = \"wasm/component\"\n[target.wasm]\nworld = \"plugin\"\n[dependencies]\nplugin-sdk = {{ path = '{}' }}\n",
         sdk.display()
@@ -112,7 +113,7 @@ fn cached(root: &Path) -> PathBuf {
 }
 
 #[test]
-fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used() {
+fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used() -> io::Result<()> {
     let root = source_project("authored-install", &["metadata", "expand"], SOURCE);
     let lib = root.join("library");
     let author = lib.join("author");
@@ -127,14 +128,10 @@ fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used()
     assert!(!published.exists());
     success(&run(&root, "app", &["install", "--locked"]));
     success(&run(&root, "app", &["check"]));
-    assert!(
-        fs::read_to_string(root.join("trace"))
-            .unwrap()
-            .contains("expand")
-    );
+    assert!(fs::read_to_string(root.join("trace"))?.contains("expand"));
 
     let source = author.join("src/Hello/Guest.fl");
-    fs::write(&source, SOURCE.replace("\"first\"", "\"second\"")).unwrap();
+    fs::write(&source, SOURCE.replace("\"first\"", "\"second\""))?;
     refuses(
         &run(&root, "app", &["install", "--locked"]),
         "digest mismatch",
@@ -143,14 +140,14 @@ fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used()
     success(&run(&root, "app", &["install"]));
     let current = cached(&root);
     assert_ne!(old, current);
-    assert_eq!(fs::read(&old).unwrap(), original);
-    let bytes = fs::read(&current).unwrap();
-    fs::rename(&author, lib.join("retired")).unwrap();
+    assert_eq!(fs::read(&old)?, original);
+    let bytes = fs::read(&current)?;
+    fs::rename(&author, lib.join("retired"))?;
     success(&run(&root, "app", &["install", "--locked"]));
     success(&run(&root, "app", &["check"]));
-    fs::write(&current, &original).unwrap();
+    fs::write(&current, &original)?;
     refuses(&run(&root, "app", &["check"]), "digest mismatch");
-    fs::write(&current, &bytes).unwrap();
+    fs::write(&current, &bytes)?;
 
     let pin = format!("{:x}", Sha256::digest(&bytes));
     fs::write(
@@ -159,12 +156,11 @@ fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used()
             "[project]",
             &format!("plugin-sha256 = \"{pin}\"\n[project]"),
         ),
-    )
-    .unwrap();
-    fs::write(&published, &bytes).unwrap();
+    )?;
+    fs::write(&published, &bytes)?;
     success(&run(&root, "app", &["install", "--locked"]));
     success(&run(&root, "app", &["check"]));
-    fs::write(&published, &original).unwrap();
+    fs::write(&published, &original)?;
     refuses(
         &run(&root, "app", &["install", "--locked"]),
         "digest mismatch",
@@ -173,23 +169,23 @@ fn source_and_prebuilt_plugins_work_locked_offline_and_validate_the_bytes_used()
 
     let unrelated = wat::parse_str("(component)").expect("valid empty component");
     let other_pin = format!("{:x}", Sha256::digest(&unrelated));
-    fs::write(&published, unrelated).unwrap();
+    fs::write(&published, unrelated)?;
     fs::write(
         lib.join("flick.toml"),
         LIB.replace(
             "[project]",
             &format!("plugin-sha256 = \"{other_pin}\"\n[project]"),
         ),
-    )
-    .unwrap();
+    )?;
     refuses(
         &run(&root, "app", &["install"]),
         "incompatible with flick:plugin",
     );
+    Ok(())
 }
 
 #[test]
-fn both_check_and_build_require_the_authors_net_grant() {
+fn both_check_and_build_require_the_authors_net_grant() -> io::Result<()> {
     let source = r#"module Hello.Guest exposing (expand)
 
 import Bytes
@@ -213,11 +209,11 @@ let expand block state =
         assert!(String::from_utf8_lossy(&out.stderr).contains(".fl"));
     }
     let file = root.join("library/author/flick.toml");
-    let manifest = fs::read_to_string(&file).unwrap();
+    let manifest = fs::read_to_string(&file)?;
     fs::write(
         file,
         format!("{manifest}\n[plugins.hello]\nnet = [\"example.invalid\"]\n"),
-    )
-    .unwrap();
+    )?;
     success(&run(&root, "library/author", &["build"]));
+    Ok(())
 }

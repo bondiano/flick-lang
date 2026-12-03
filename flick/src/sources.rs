@@ -24,7 +24,7 @@ use flick_core::source::{FileId, SourceMap};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::plugins;
+use crate::{fetch, plugins};
 
 mod snapshot;
 
@@ -113,7 +113,7 @@ impl Host for FsHost {
             .is_some_and(|name| name == project::lock::LOCK_FILE)
             && let Some(root) = path.parent()
         {
-            resolved = crate::fetch::lock_path(root);
+            resolved = fetch::lock_path(root);
             resolved.as_path()
         } else {
             path

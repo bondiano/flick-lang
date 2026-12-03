@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use flick_backend::host::WasmBackend;
 use flick_backend::{
-    Backend, BackendId, BackendPin, Failure, Generated, Limits, OptionValue, Policy,
-    RuntimeDependency,
+    Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
+    Limits, OptionValue, Policy, RuntimeDependency,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
@@ -121,24 +121,26 @@ impl Package {
         super::foreign::check_runtime_with(&*self.backend, &self.root, options)
     }
 
-    fn preflight(
-        &self,
-        project: Option<&Project>,
-        compilation: &Compilation,
-        output: &BuildPlan,
-    ) -> Vec<Diagnostic> {
-        let mut diagnostics = host_preflight(project, compilation, output);
-        let descriptor = self.backend.describe();
-        if !matches!(output.purpose, Purpose::Build | Purpose::Inspect) {
-            for rt_id in &descriptor.launch_runtimes {
-                if !self.tools.iter().any(|t| t.pin.id == *rt_id) {
-                    diagnostics.push(failure(format!(
-                        "the selected operation requires the `{rt_id}` runtime on PATH"
-                    )));
-                }
-            }
-        }
-        diagnostics
+    /// Legacy descriptors require every launch runtime. A multi-platform backend
+    /// can identify the subset needed for one platform without granting new tools.
+    fn missing_runtime<'a>(&self, descriptor: &'a Descriptor, platform: &str) -> Option<&'a str> {
+        let prefix = format!("{LAUNCH_RUNTIME_PLATFORM}{platform}.");
+        let selected = || {
+            descriptor
+                .capabilities
+                .iter()
+                .filter(|c| c.version == "0.1.0")
+                .filter_map(|c| c.name.strip_prefix(&prefix))
+        };
+        let scoped = selected().next().is_some();
+        descriptor
+            .launch_runtimes
+            .iter()
+            .map(String::as_str)
+            .find(|id| {
+                (!scoped || selected().any(|rt| rt == *id))
+                    && !self.tools.iter().any(|tool| tool.pin.id == *id)
+            })
     }
 
     #[allow(clippy::too_many_lines)]
@@ -154,7 +156,7 @@ impl Package {
         let emission_start = timing.then(Instant::now);
         let mut attributed = Duration::ZERO;
         let t_preflight = timing.then(Instant::now);
-        let diagnostics = self.preflight(project, compilation, output);
+        let diagnostics = host_preflight(project, compilation, output);
         if !diagnostics.is_empty() {
             return Emission {
                 artifacts: vec![],
@@ -181,6 +183,14 @@ impl Package {
             let d = t.elapsed();
             attributed = attributed.saturating_add(d);
             timings::phase("backend prepare request", d);
+        }
+        if !matches!(output.purpose, Purpose::Build | Purpose::Inspect)
+            && let Some(runtime) =
+                self.missing_runtime(&descriptor, &prepared.request.target.environment.platform)
+        {
+            prepared.diagnostics.push(failure(format!(
+                "the selected operation requires the `{runtime}` runtime on PATH"
+            )));
         }
         if prepared
             .diagnostics

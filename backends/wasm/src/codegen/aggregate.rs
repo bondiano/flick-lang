@@ -181,6 +181,12 @@ impl Body {
     }
 
     pub fn aggregate(&mut self, genr: &mut Generator<'_>, e: &SpecExpr) -> Result<()> {
+        if matches!(&e.kind,E::List(items) if items.is_empty()) {
+            // All empty sequences have the same immutable two-word descriptor.
+            // No element is stored, so its polymorphic layout is immaterial.
+            self.op(I::I64Const(i64::from(genr.string("")?)));
+            return Ok(());
+        }
         let ty = typed(e)?;
         let layout = genr.layout(ty)?;
         let ptr = match &e.kind {

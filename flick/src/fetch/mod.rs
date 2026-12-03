@@ -12,8 +12,8 @@ pub use download::bytes;
 pub use download::hex;
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 use flick_core::project::config::{self, Dependency, Source};
 use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
@@ -318,8 +318,8 @@ pub fn lock_of(root: &Path) -> Result<Lock, String> {
 /// During source installation the authoring subprocess consumes the installer's
 /// resolved packages and official toolchain from its private build directory.
 pub(crate) fn lock_path(root: &Path) -> PathBuf {
-    if let Some(state) = std::env::var_os(PLUGIN_BUILD_STATE)
-        && std::env::current_dir().is_ok_and(|cwd| cwd == root)
+    if let Some(state) = env::var_os(PLUGIN_BUILD_STATE)
+        && env::current_dir().is_ok_and(|cwd| cwd == root)
     {
         return PathBuf::from(state).join(LOCK_FILE);
     }

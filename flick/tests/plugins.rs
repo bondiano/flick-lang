@@ -86,7 +86,6 @@ mod without {
 
 #[cfg(feature = "wasm-plugins")]
 mod wasm {
-    use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
@@ -94,6 +93,7 @@ mod wasm {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
+    use std::{env, fs};
 
     use super::common::project;
     use super::{APP, LIB, MAIN, PAIRS};
@@ -112,7 +112,7 @@ mod wasm {
 
     /// The test plugin as a component, which `just wasm-plugins` builds.
     fn component() -> PathBuf {
-        let path = std::env::var_os("FLICK_PAIRS_COMPONENT").map_or_else(
+        let path = env::var_os("FLICK_PAIRS_COMPONENT").map_or_else(
             || {
                 Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../target/wasm32-wasip2/release/flick_test_pairs.wasm")

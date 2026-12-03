@@ -373,6 +373,7 @@ wasm-plugin-tests: wasm-backend-tests
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     cargo build -p flick --profile e2e --features wasm-plugins
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
+    cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
     FLICK_BIN="$PWD/target/e2e/flick" node examples/typed-dsl/check.mjs

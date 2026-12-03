@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
@@ -52,12 +54,79 @@ fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
     }
 }
 
-#[test]
-#[ignore = "requires the Rust peer built by just backend-fixtures"]
-fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
-    use std::path::Path;
-    use wasmtime::{StoreLimits, StoreLimitsBuilder};
+type Nested = Result<Vec<String>, Option<String>>;
 
+#[test]
+#[ignore = "needs Node to run the browser loader and the Node launcher"]
+fn core_environments_deliver_a_working_loader_and_wasi_delivers_a_command() {
+    let main = "main : Unit -> Unit\nlet main () = ()\n";
+    for platform in ["node", "browser", "wasi"] {
+        let config = format!(
+            "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"Echo\"\n[build]\nenvironment = \"wasm/{platform}\"\n"
+        );
+        let source = if platform == "wasi" {
+            format!("module Echo exposing (main)\n\n{main}")
+        } else {
+            format!(
+                "module Echo exposing (main, increment)\n\n{main}\n@export \"increment\"\nincrement : Int -> Int\nlet increment n = n + 1\n"
+            )
+        };
+        let root = project(
+            &format!("wasm-target-{platform}"),
+            &[("flick.toml", &config), ("src/Echo.fl", &source)],
+        );
+        let build = flick_in(&root, &["--offline", "build"]);
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        if platform == "wasi" {
+            let engine = Engine::default();
+            let component =
+                Component::from_file(&engine, root.join("dist/main.wasm")).expect("WASI component");
+            let mut store = Store::new(&engine, ());
+            let guest = Linker::new(&engine)
+                .instantiate(&mut store, &component)
+                .expect("instantiate WASI command");
+            let interface = guest
+                .get_export_index(&mut store, None, "wasi:cli/run@0.2.0")
+                .expect("WASI interface");
+            let run = guest
+                .get_export_index(&mut store, Some(&interface), "run")
+                .expect("WASI run");
+            assert_eq!(
+                guest
+                    .get_typed_func::<(), (Result<(), ()>,)>(&mut store, run)
+                    .expect("typed run")
+                    .call(&mut store, ())
+                    .expect("WASI command"),
+                (Ok(()),)
+            );
+        } else {
+            let output = Command::new("node").current_dir(root.join("dist")).args([
+                "--input-type=module", "-e",
+                "import {readFile} from 'node:fs/promises'; import {instantiate} from './program.mjs'; const api=await instantiate(await readFile('./program.wasm')); console.log(api['Echo.increment'](-9));",
+            ]).output().expect("JavaScript host");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.stdout, b"-8\n");
+            if platform == "node" {
+                let run = flick_in(&root, &["--offline", "run"]);
+                assert!(
+                    run.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&run.stderr)
+                );
+            }
+        }
+    }
+}
+
+fn compiled_peer_client() -> PathBuf {
     let root = project(
         "wasm_component_peer",
         &[
@@ -81,6 +150,14 @@ fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
         "{}",
         String::from_utf8_lossy(&build.stderr)
     );
+    root.join("dist/component.wasm")
+}
+
+#[test]
+#[ignore = "requires the Rust peer built by just backend-fixtures"]
+fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
+    use wasmtime::{StoreLimits, StoreLimitsBuilder};
+
     let engine = Engine::default();
     let peer = Component::from_file(
         &engine,
@@ -117,8 +194,7 @@ fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
             tag.call(context, args)
         })
         .expect("route to Rust component");
-    let component =
-        Component::from_file(&engine, root.join("dist/component.wasm")).expect("Flick component");
+    let component = Component::from_file(&engine, compiled_peer_client()).expect("Flick component");
     let guest = linker
         .instantiate(&mut store, &component)
         .expect("instantiate Flick guest");
@@ -137,7 +213,6 @@ fn a_flick_guest_calls_a_rust_guest_and_reclaims_nested_wit_values() {
             expected
         );
     }
-    type Nested = Result<Vec<String>, Option<String>>;
     let mirror = guest
         .get_typed_func::<(Nested,), (Nested,)>(&mut store, "mirror")
         .expect("nested result");
