@@ -684,7 +684,11 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   function that keeps both. An argument is computed only when the body uses
   it, so `If Yes 3 (Count 1000000)` is `3`. A `match` tries its arms in
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
-  is until `t` is. A reduction has a budget of steps (`FLICK-T100`); a
+  is until `t` is, and equals another type only once it reduces
+  (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
+  of `a` and `b`. A type-level function goes where a function is expected,
+  not where a declared type matches its parameter (`FLICK-T102`). A
+  reduction has a budget of steps (`FLICK-T100`); a
   primitive outside its domain, such as a division by zero, and a `type let`
   of another module, which this compiler does not reduce yet, are
   `FLICK-T096`.
