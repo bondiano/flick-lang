@@ -1,15 +1,18 @@
 // stdout on Flick's own runtime is buffered on Node, as on the Go runtime: one
-// `write` per 64 KiB, and the buffer is written out when the scheduler goes
-// idle, before stderr, at the end of `runMain`, per line once a fiber runs
-// beside `main`, and synchronously when the process exits or crashes.
+// `write` per 64 KiB, and the buffer is written out when the fibers wait,
+// before stderr and other writes to the streams, before a child process
+// starts, at the end of `runMain`, per line once a fiber runs beside `main`,
+// and synchronously when the process exits or crashes.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { mainHooks, runMain } from "../src/rt/entry.ts";
-import { currentCtx, fork } from "../src/rt/fiber.ts";
+import { Suspend, currentCtx, fork } from "../src/rt/fiber.ts";
 import { flushStdout, writeStderr, writeStdout } from "../src/rt/host.ts";
+import { processHooks, processSpawn } from "../src/rt/runner/host.ts";
+import { root, sleep } from "./rt-support.ts";
 
 const host = fileURLToPath(new URL("../src/rt/host.ts", import.meta.url));
 
@@ -79,6 +82,48 @@ test("runMain writes out what is printed after the scheduler went idle, before i
     process.exitCode = 0;
   }
   assert.deepEqual(written, ["one\n", "from a hook"]);
+});
+
+test("a fiber woken by a timer writes out what it printed before it waits again", async (t) => {
+  const written: Array<string> = [];
+  const write = process.stdout.write.bind(process.stdout);
+  // the test runner reports on stdout, as bytes, while the timers run
+  t.mock.method(process.stdout, "write", (s: string | Uint8Array) => (typeof s === "string" ? written.push(s) > 0 : write(s)));
+  const seen: Array<Array<string>> = [];
+  await root(function* () {
+    yield sleep(1);
+    writeStdout("woke\n");
+    yield new Suspend((resolve) => {
+      setTimeout(() => {
+        seen.push([...written]);
+        resolve(undefined);
+      }, 1);
+    });
+  });
+  assert.deepEqual(seen, [["woke\n"]]);
+});
+
+test("a child process starts after what stdout holds is written out", (t) => {
+  const written: Array<string> = [];
+  t.mock.method(process.stdout, "write", (s: string) => written.push(s) > 0);
+  const seen: Array<Array<string>> = [];
+  const spawn = processHooks.spawn;
+  processHooks.spawn = () => seen.push([...written]);
+  try {
+    writeStdout("before the child\n");
+    processSpawn(undefined);
+  } finally {
+    processHooks.spawn = spawn;
+  }
+  assert.deepEqual(seen, [["before the child\n"]]);
+});
+
+test("console.log, console.error and process.stdout.write come after what stdout holds", () => {
+  const { out, status } = run(
+    `writeStdout("one\\n"); console.log("log"); writeStdout("two\\n"); process.stdout.write("raw\\n"); writeStdout("three\\n"); console.error("error"); writeStdout("four\\n");`,
+  );
+  assert.equal(out, "one\nlog\ntwo\nraw\nthree\nerror\nfour\n");
+  assert.equal(status, 0);
 });
 
 test("what is left at exit is written out, after stderr in order", () => {

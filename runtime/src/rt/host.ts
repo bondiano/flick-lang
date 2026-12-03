@@ -2,9 +2,13 @@
 // standard streams are the console and there are no signals or files.
 type SignalName = "SIGINT" | "SIGTERM";
 
+interface Stream {
+  write(chunk: string | Uint8Array, ...rest: Array<unknown>): unknown;
+}
+
 interface Process {
-  readonly stdout: { write(text: string): unknown };
-  readonly stderr: { write(text: string): unknown };
+  readonly stdout: Stream;
+  readonly stderr: Stream;
   readonly env: Readonly<Record<string, string | undefined>>;
   exitCode?: number | string | null | undefined;
   on(event: SignalName | "exit", handler: () => void): unknown;
@@ -18,7 +22,7 @@ const host = (): Process | undefined => (globalThis as { process?: Process }).pr
 const STDOUT_LIMIT = 64 * 1024;
 let pending = "";
 let eachLine = false;
-let exitHooked = false;
+let hooked = false;
 
 /** From now on a line is written out as soon as it is printed: a fiber runs beside `main`, as Go's `concurrent`. */
 export const flushEachLine = (): void => {
@@ -38,6 +42,15 @@ const flushAtExit = (): void => {
   if (pending === "") return;
   nodeFs().writeSync(1, pending);
   pending = "";
+};
+
+/** Makes a write to `stream` that bypasses `writeStdout`, as foreign `console.log` does, come after what stdout holds. */
+const afterPending = (stream: Stream): void => {
+  const write = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => {
+    flushStdout();
+    return write(chunk, ...rest);
+  };
 };
 
 /** Writes `text` to stderr, after what stdout holds so far. */
@@ -80,14 +93,23 @@ export const nodeFs = () => {
   return fs;
 };
 
+/** Writes `text` to stdout at once: for the Effect adapter, whose fibers have no point where they go idle to write a buffer out. */
+export const writeStdoutNow = (text: string): void => {
+  const p = host();
+  if (p === undefined) console.log(text.replace(/\n$/, ""));
+  else p.stdout.write(text);
+};
+
 export const writeStdout = (text: string): void => {
   const p = host();
   if (p === undefined) console.log(text.replace(/\n$/, ""));
   else {
-    if (!exitHooked) {
-      exitHooked = true;
+    if (!hooked) {
+      hooked = true;
       // also on a crash: Node emits `exit` before it reports the exception on stderr
       p.on("exit", flushAtExit);
+      afterPending(p.stdout);
+      afterPending(p.stderr);
     }
     pending += text;
     if (pending.length >= STDOUT_LIMIT || (eachLine && text.endsWith("\n"))) flushStdout();

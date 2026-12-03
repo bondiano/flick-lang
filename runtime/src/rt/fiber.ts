@@ -316,6 +316,8 @@ const evaluate = (fiber: Fiber): void => {
     current = fiberBefore;
     context = contextBefore;
   }
+  // woken by a timer or I/O, outside a round: the fibers wait again, and no round comes to write stdout out
+  if (fiberBefore === undefined && !running) flushStdout();
 };
 
 // The scheduler: tasks run in order on microtasks, a timer now and then so that

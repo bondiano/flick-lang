@@ -222,10 +222,11 @@ I/O or stdin), before each write to stderr, and before the exit code is set,
 also after a signal, on `process.exit` and on an uncaught exception. Once a
 fiber has been forked beside `main`, each line is written out as soon as it is
 printed. stderr is not buffered, and the reports of `flick test` keep their
-order with what the tests print. Foreign JavaScript that writes to
-`process.stdout` or calls `console.log` directly bypasses the buffer, so its
-output can come before Flick lines that were printed earlier but not written
-out yet. In browsers and workers each line still goes to `console.log`.
+order with what the tests print. So does other output: a write of foreign
+JavaScript to `process.stdout` or `process.stderr`, `console.log` among them,
+writes the buffer out first, and so does starting a child process, whose
+inherited output comes after it. In browsers and workers each line still goes
+to `console.log`; with `runtime = "effect"` each line is written at once.
 
 ## Effect coverage
 
