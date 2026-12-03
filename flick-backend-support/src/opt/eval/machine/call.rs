@@ -7,6 +7,7 @@ use flick_ir::{Dict, Expr, ExprKind, Lang};
 
 use super::apply::is_builtin_method;
 use super::generate::shown_list_element;
+use super::structural::shows_structure;
 use super::{Control, FrameKind, Machine};
 use crate::opt::eval::StopReason;
 use crate::opt::eval::value::{
@@ -138,6 +139,21 @@ impl<'a> Machine<'a, '_> {
                 }
                 _ => Err(StopReason::UnknownOp),
             },
+            DictValue::Structural { class, fields } => {
+                if !shows_structure(&class, method, self.lang) {
+                    return Err(StopReason::UnknownOp);
+                }
+                let bytes =
+                    CLOSURE_BYTES.saturating_add(u32::try_from(method.len()).unwrap_or(u32::MAX));
+                self.budget.charge_bytes(bytes)?;
+                Ok(Control::Return(Value::Callable(Rc::new(
+                    Callable::Method {
+                        dict: DictValue::Structural { class, fields },
+                        name: rc_str(method),
+                        args: empty_values(),
+                    },
+                ))))
+            }
             DictValue::Instance {
                 module,
                 name: instance,
@@ -216,6 +232,24 @@ impl<'a> Machine<'a, '_> {
                     module: rc_str(module),
                     name: rc_str(name),
                     args: Rc::new(resolved_args),
+                })
+            }
+            Dict::Structural { class, fields } => {
+                let bytes = SLOT_BYTES
+                    .saturating_add(
+                        u32::try_from(fields.len())
+                            .unwrap_or(u32::MAX)
+                            .saturating_mul(SLOT_BYTES),
+                    )
+                    .saturating_add(u32::try_from(class.len()).unwrap_or(u32::MAX));
+                self.budget.charge_bytes(bytes)?;
+                let mut resolved = Vec::new();
+                for field in fields {
+                    resolved.push(self.resolve_dict(field, env, depth + 1)?);
+                }
+                Ok(DictValue::Structural {
+                    class: rc_str(class),
+                    fields: Rc::new(resolved),
                 })
             }
             Dict::Given(name) => env

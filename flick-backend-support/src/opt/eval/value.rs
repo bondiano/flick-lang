@@ -105,6 +105,12 @@ pub enum DictValue<'a> {
     },
     /// Explicitly constructed dictionary record (`ExprKind::Dictionary`).
     Record(Rc<Vec<(Rc<str>, Value<'a>)>>),
+    /// The compiler-owned instance of `class` for a tuple or a record, over
+    /// the dictionaries of its parts: by position, or by label in UTF-16 order.
+    Structural {
+        class: Rc<str>,
+        fields: Rc<Vec<DictValue<'a>>>,
+    },
 }
 
 /// Immutable persistent environment mapping lexical names and `Dict::Given`
