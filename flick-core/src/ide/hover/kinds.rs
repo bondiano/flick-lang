@@ -45,8 +45,18 @@ pub(super) fn kind_description(kind: &Kind) -> &'static str {
             "The kind of record field rows, equivalent to `Row Type`. An open record can have a field-row tail such as `{ name : String | rest }`."
         }
         Kind::Row(_) => ROW_KIND_DESCRIPTION,
-        Kind::Named { .. } => {
-            "A finite kind defined by the listed members. Use one of them as a type-level argument."
+        Kind::Named { .. } | Kind::App(..) => {
+            "A kind defined by a `kind` declaration and its members. Use one of them as a type-level argument."
+        }
+        Kind::Nat => "The kind of exact non-negative type-level numbers: `0`, `1`, … and `Succ n`.",
+        Kind::Int => "The kind of exact signed type-level numbers, such as `-1`.",
+        Kind::Char => "The kind of one Unicode scalar at the type level, such as `'a'`.",
+        Kind::List(_) => {
+            "The kind of type-level lists, such as `[1, 2]`; the type `List a` of values is a different thing."
+        }
+        Kind::Tuple(_) => "The kind of a type-level tuple, such as `(1, 'a')`.",
+        Kind::Var(_) => {
+            "A kind variable of a kind signature: each use of the declaration chooses its kind."
         }
         Kind::Arrow(_, _) => ARROW_KIND_DESCRIPTION,
         Kind::Meta(_) => {

@@ -5,24 +5,8 @@
 
 #[path = "codes/code.rs"]
 mod code;
+use code::codes;
 pub use code::{Area, Code, CodeInfo, lookup, plugin};
-
-macro_rules! codes {
-    ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
-        $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
-
-        pub(super) fn named(code: Code) -> Option<&'static str> {
-            $($(if code == $name { return Some($spelling); })?)*
-            None
-        }
-
-        pub static REGISTRY: &[CodeInfo] = &[$(CodeInfo {
-            code: $name,
-            title: $title,
-            explain: include_str!(concat!("explain/", stringify!($name), ".md")),
-        },)*];
-    };
-}
 
 codes! {
     S001 = Syntax 1, "source file is not valid UTF-8";
@@ -168,6 +152,8 @@ codes! {
     T095 = Types 95, "a term in a type-level expression";
     T096 = Types 96, "a type-level computation that does not reduce";
     T097 = Types 97, "a function with a shorter equivalent form";
+    T098 = Types 98, "a recursive kind that occurs where it is not strictly positive";
+    T099 = Types 99, "a type-level match that does not cover every index";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

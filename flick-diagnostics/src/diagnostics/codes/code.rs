@@ -3,6 +3,27 @@ use super::{REGISTRY, named};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fmt, str};
 
+/// The registry in `codes.rs`: a constant for each code, its spelling when
+/// it has a name, and its title and explanation. An explanation is read
+/// from `explain/` next to `codes.rs`, where the registry is written.
+macro_rules! codes {
+    ($($name:ident = $area:ident $number:literal, $title:literal $(as $spelling:literal)?;)*) => {
+        $(pub const $name: Code = Code { area: Area::$area, number: $number };)*
+
+        pub(super) fn named(code: Code) -> Option<&'static str> {
+            $($(if code == $name { return Some($spelling); })?)*
+            None
+        }
+
+        pub static REGISTRY: &[CodeInfo] = &[$(CodeInfo {
+            code: $name,
+            title: $title,
+            explain: include_str!(concat!("explain/", stringify!($name), ".md")),
+        },)*];
+    };
+}
+pub(super) use codes;
+
 #[derive(Debug)]
 pub struct CodeInfo {
     pub code: Code,

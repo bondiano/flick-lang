@@ -1,8 +1,10 @@
 //! Kinds: `Type`, the three effect-row kinds,
-//! `Row k` for record fields, labels, regions, constraints, finite kinds a
-//! `kind` declaration introduces, and arrows between them. Kinds of type
+//! `Row k` for record fields, labels, regions, constraints, the kinds a
+//! `kind` declaration introduces, the kinds of index data (`Nat`, `Int`,
+//! `Char`, lists and tuples) and arrows between them. Kinds of type
 //! variables are inferred from their positions; what stays open becomes `Type`.
 
+use std::convert::Infallible;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -25,12 +27,28 @@ pub enum Kind {
     Service,
     /// `Row k`; `Row Type` is the kind of record fields.
     Row(Box<Kind>),
-    /// A finite kind declared with `kind K = A | B`.
+    /// A kind declared with `kind K = A | B`; applied to its arguments
+    /// with `App` when the declaration has parameters.
     Named {
         module: String,
         name: String,
     },
     Arrow(Box<Kind>, Box<Kind>),
+    /// Exact non-negative indices: `0`, `1`, … and `Succ n`.
+    Nat,
+    /// Exact signed indices.
+    Int,
+    /// One Unicode scalar.
+    Char,
+    /// `List k`: a list of indices, not the type `List a` of terms.
+    List(Box<Kind>),
+    /// `(k1, k2, …)`: a tuple of indices.
+    Tuple(Vec<Kind>),
+    /// `K k1`: a `kind` declaration with parameters, applied.
+    App(Box<Kind>, Box<Kind>),
+    /// A variable that a kind signature or a `kind` declaration quantifies;
+    /// each use of the declaration takes it fresh.
+    Var(String),
     /// An unknown kind while kinds are inferred.
     #[serde(skip)]
     Meta(MetaOccurrence),
@@ -59,9 +77,7 @@ impl Kind {
     pub fn has_meta_view(&self) -> bool {
         match self {
             Kind::Meta(meta) => meta.legacy_root().is_none(),
-            Kind::Row(inner) => inner.has_meta_view(),
-            Kind::Arrow(a, b) => a.has_meta_view() || b.has_meta_view(),
-            _ => false,
+            other => other.parts().iter().any(|k| k.has_meta_view()),
         }
     }
 
@@ -93,6 +109,9 @@ impl Kind {
             "Symbol" => Kind::Symbol,
             "Region" => Kind::Region,
             "Constraint" => Kind::Constraint,
+            "Nat" => Kind::Nat,
+            "Int" => Kind::Int,
+            "Char" => Kind::Char,
             _ => return None,
         })
     }
@@ -112,9 +131,18 @@ impl fmt::Display for Kind {
             Kind::Service => f.write_str("Service"),
             Kind::Row(k) if matches!(**k, Kind::Arrow(..)) => write!(f, "Row ({k})"),
             Kind::Row(k) => write!(f, "Row {k}"),
-            Kind::Named { name, .. } => f.write_str(name),
+            Kind::Named { name, .. } | Kind::Var(name) => f.write_str(name),
             Kind::Arrow(a, b) if matches!(**a, Kind::Arrow(..)) => write!(f, "({a}) -> {b}"),
             Kind::Arrow(a, b) => write!(f, "{a} -> {b}"),
+            Kind::Nat => f.write_str("Nat"),
+            Kind::Int => f.write_str("Int"),
+            Kind::Char => f.write_str("Char"),
+            Kind::List(k) => write!(f, "List {}", Atom(k)),
+            Kind::Tuple(ks) => {
+                let parts: Vec<String> = ks.iter().map(ToString::to_string).collect();
+                write!(f, "({})", parts.join(", "))
+            }
+            Kind::App(head, arg) => write!(f, "{head} {}", Atom(arg)),
             Kind::Meta(_) => f.write_str("_"),
         }
     }
@@ -274,11 +302,7 @@ impl KindStore {
 
     /// Recursively observe solved kinds without introducing defaults.
     pub fn resolve_deep(&self, kind: &Kind) -> Kind {
-        match self.resolve(kind) {
-            Kind::Row(inner) => Kind::Row(Box::new(self.resolve_deep(&inner))),
-            Kind::Arrow(a, b) => Kind::arrow(self.resolve_deep(&a), self.resolve_deep(&b)),
-            other => other,
-        }
+        self.resolve(kind).map(|k| self.resolve_deep(k))
     }
 
     /// Solves every unknown it can; with `default`, open unknowns become `Type`.
@@ -294,9 +318,7 @@ impl KindStore {
                 );
                 Kind::Type
             }
-            Kind::Row(k) => Kind::Row(Box::new(self.zonk(&k, default))),
-            Kind::Arrow(a, b) => Kind::arrow(self.zonk(&a, default), self.zonk(&b, default)),
-            other => other,
+            other => other.map(|k| self.zonk(k, default)),
         }
     }
 
@@ -371,11 +393,15 @@ impl KindStore {
             return Ok(());
         }
         match (&a, &b) {
-            (Kind::Row(x), Kind::Row(y)) => self.unify_inner(x, y),
-            (Kind::Arrow(a1, b1), Kind::Arrow(a2, b2)) => {
+            (Kind::Row(x), Kind::Row(y)) | (Kind::List(x), Kind::List(y)) => self.unify_inner(x, y),
+            (Kind::Arrow(a1, b1), Kind::Arrow(a2, b2)) | (Kind::App(a1, b1), Kind::App(a2, b2)) => {
                 self.unify_inner(a1, a2)?;
                 self.unify_inner(b1, b2)
             }
+            (Kind::Tuple(xs), Kind::Tuple(ys)) if xs.len() == ys.len() => xs
+                .iter()
+                .zip(ys)
+                .try_for_each(|(x, y)| self.unify_inner(x, y)),
             _ if a == b => Ok(()),
             _ => Err((self.zonk(&a, false), self.zonk(&b, false))),
         }
@@ -384,14 +410,13 @@ impl KindStore {
     fn occurs(&self, m: u32, kind: &Kind) -> bool {
         match self.resolve(kind) {
             Kind::Meta(meta) => meta.inference_kind_root() == Some(m),
-            Kind::Row(k) => self.occurs(m, &k),
-            Kind::Arrow(a, b) => self.occurs(m, &a) || self.occurs(m, &b),
-            _ => false,
+            other => other.parts().iter().any(|k| self.occurs(m, k)),
         }
     }
 }
 
 include!("kinds/context.rs");
+include!("kinds/shape.rs");
 include!("kinds/lexical.rs");
 
 #[cfg(test)]

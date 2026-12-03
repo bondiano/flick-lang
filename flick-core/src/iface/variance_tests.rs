@@ -436,7 +436,11 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
             module: "App.Mod".into(),
             name: "Mode".into(),
         },
-        form: Form::Kind,
+        form: Form::Kind {
+            params: Vec::new(),
+            members: Vec::new(),
+            member: None,
+        },
         variance: vec![Variance::Covariant],
         native: None,
     };

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 75f77333ac168bf6
+source_hash: 8282e006cc2b53e8
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -483,8 +483,10 @@ variant     = Con { capture } ["=" literal] [":" type]
 literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
-kind_decl   = "kind" Con "=" ["|"] Con { "|" Con }
-kind_sig    = "type" Con ":" kind      // кинд `type`, `type alias` или `type let` Con этого модуля
+kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
+member      = Con { kind }               // каждое поле — кинд: `Fork (Tree k) (Tree k)`
+kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
+            // кинд `type`, `type alias` или `type let` Con этого модуля
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
 index_block = block of: "let" (name { atom_pattern } | pattern) "=" index_block | type
             // локальные `let`, затем результат
@@ -686,14 +688,28 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   закрытая строка; хвост `| r` делает её открытой.
 - `T^c`, `T^{s}`, `T^(c + d)` задают верхнюю границу захватов значения.
   Приоритет `^` выше применения, поэтому `List a^c` — это `List (a^c)`.
-- Кинды записываются по той же грамматике: `Type`, `Type -> Type`, `ServiceRow`.
+- Кинды записываются по той же грамматике: `Type`, `Type -> Type`,
+  `ServiceRow`, кинды индексов `Nat`, `Int`, `Char`, `Symbol`, `List k` и
+  `(k, l)`, а также кинды из объявлений `kind`, применённые к аргументам:
+  `Tree Nat`. `List Nat` — список индексов; `List Int` в типе — тип списков
+  значений. `forall k l.` связывает переменные кинда только в начале
+  kind-сигнатуры; каждое использование объявления выбирает их заново.
+- `kind` с параметрами даёт каждому члену кинд для любого аргумента:
+  `Leaf : k -> Tree k`. Кинд, который использует сам себя, делает это только
+  в строго положительных позициях (`FLICK-T098`); член может называться так
+  же, как его кинд.
 - Выражения индексов допустимы везде, где допустим тип: литералы, списки,
   операторы, `fun`, `if`, `match`, а в блоке `type let` — ещё и локальные
   `let`. Форма с ключевым словом владеет `->` после своих параметров или
   образца; в остальных местах `->` — тип-стрелка. `type F : K` задаёт кинд
-  объявления того же модуля, до или после него. Этот компилятор проверяет
-  такие объявления и имена в их телах, но пока не вычисляет применения
-  `type let` (`FLICK-T096`).
+  объявления того же модуля, до или после него.
+- Тело `type let` имеет кинд из его сигнатуры. Число получает ожидаемый
+  кинд, `Nat`, если ничего не известно, и `Int`, если оно отрицательное;
+  у списка один кинд элементов; `if`, `&&` и сравнения используют `Truth`;
+  параметр `fun` имеет один кинд. Ветви `match` покрывают кинд
+  (`FLICK-T099`): `0` и `Succ n` покрывают `Nat`, `[]` и `[x, ...rest]` —
+  список. Этот компилятор пока не вычисляет применения `type let`
+  (`FLICK-T096`).
 
 ```flick
 kind Truth = Yes | No
@@ -706,6 +722,16 @@ type let Not x =
 
 type Xor : Truth -> Truth -> Truth
 type let Xor x y = if x then Not y else y
+```
+
+```flick
+kind Tree k = Leaf k | Fork (Tree k) (Tree k)
+
+type Leftmost : forall k. Tree k -> k
+type let rec Leftmost t =
+  match t with
+  | Leaf x -> x
+  | Fork l _ -> Leftmost l
 ```
 
 ```flick

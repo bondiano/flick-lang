@@ -131,9 +131,14 @@ fn kind_is_closed(kind: &Kind) -> bool {
         | Kind::Region
         | Kind::Constraint
         | Kind::Service
-        | Kind::Named { .. } => true,
-        Kind::Row(inner) => kind_is_closed(inner),
-        Kind::Arrow(left, right) => kind_is_closed(left) && kind_is_closed(right),
+        | Kind::Named { .. }
+        | Kind::Nat
+        | Kind::Int
+        | Kind::Char
+        | Kind::Var(_) => true,
+        Kind::Row(_) | Kind::Arrow(..) | Kind::List(_) | Kind::Tuple(_) | Kind::App(..) => {
+            kind.parts().into_iter().all(kind_is_closed)
+        }
         Kind::Meta(_) => false,
     }
 }
@@ -147,7 +152,7 @@ fn form_is_closed(form: &Form) -> bool {
         Form::Nominal { .. }
         | Form::Adt { .. }
         | Form::Error
-        | Form::Kind
+        | Form::Kind { .. }
         | Form::KindMember
         | Form::TypeLet { .. } => true,
         Form::Alias { body, .. } => type_is_closed(body),

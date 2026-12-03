@@ -185,7 +185,7 @@ type Indexed (index : App.Mode.Type)
         "{markdown}"
     );
     assert!(
-        markdown.contains("A finite kind defined by the listed members."),
+        markdown.contains("A kind defined by a `kind` declaration and its members."),
         "{markdown}"
     );
 }
