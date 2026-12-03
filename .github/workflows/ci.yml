@@ -106,8 +106,7 @@ jobs:
           tool: just@1.59.0
       - run: just feature-test
 
-  # the JS packages, the playground's compiler, the Go runtime, the language
-  # tests on both targets and the bundle budgets
+  # Workspace typecheck and lint, docs tests with fresh WASM, and the site in Chromium
   e2e-js:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -150,10 +149,7 @@ jobs:
         run: |
           binaryen=$(nix build --no-link --print-out-paths .#binaryen)
           echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - run: just e2e-js
-      - run: just go-test
-      - run: just language
-      - run: just bundle-size >> "$GITHUB_STEP_SUMMARY"
+      - run: just e2e-docs
 
   # the e2e suites of the compiler but the cases of tests/run
   e2e-tests:
@@ -225,6 +221,11 @@ jobs:
         if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: echo 'FLICK_E2E_TS_BUILD_ONLY=1' >> "$GITHUB_ENV"
       - run: just e2e-cases ${{ matrix.shard }}/3
+      # Reuse the prepared compiler and runtimes for the workspace and language checks.
+      - if: matrix.shard == 1
+        run: just e2e-js-packages go-test language
+      - if: matrix.shard == 1
+        run: just bundle-size >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

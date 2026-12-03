@@ -169,11 +169,18 @@ e2e-prepare: e2e-compiler
 # The JS packages, with the playground's compiler: typecheck, lint, tests, the
 # site's translations, and the built site, its links and in a browser
 # (`CHROMIUM=$(which chromium)`, or `pnpm -C docs exec playwright install chromium` once)
-e2e-js: docs-wasm e2e-prepare
+e2e-js: e2e-js-packages e2e-docs
+
+# Test every workspace package outside docs, whose tests need the browser WASM builds.
+e2e-js-packages: e2e-prepare
+    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --workspace-concurrency=1 test
+
+# Check the full JS workspace, then test the docs package and built site.
+e2e-docs: docs-wasm e2e-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
-    FLICK_BIN={{flick}} pnpm -r --workspace-concurrency=1 test
+    FLICK_BIN={{flick}} pnpm -r --filter ./docs --workspace-concurrency=1 test
     FLICK_BIN={{flick}} pnpm -C docs build
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs
