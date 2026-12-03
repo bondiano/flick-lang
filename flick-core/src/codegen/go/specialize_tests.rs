@@ -7,9 +7,10 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::tests::run_fixture;
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::go::specialize::{GoSpecializeReport, SpecializeConfig, specialize_program};
 use crate::codegen::go::{Input, go_release};
@@ -146,16 +147,10 @@ pub(super) fn run_emitted_go(artifacts: &[Artifact]) -> String {
         fs::write(&full, &art.contents).expect("write artifact");
     }
     let mod_dir = dir.join("go/main");
-    let out = Command::new("go")
-        .args(["run", "."])
-        .current_dir(&mod_dir)
-        .env("GOTOOLCHAIN", "local")
-        .env("CGO_ENABLED", "0")
-        .output()
-        .expect("spawn `go run .`");
+    let out = run_fixture(&mod_dir, &[("GOTOOLCHAIN", "local"), ("CGO_ENABLED", "0")]);
     assert!(
         out.status.success(),
-        "`go run .` failed:\nstdout:\n{}\nstderr:\n{}",
+        "Go fixture failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );

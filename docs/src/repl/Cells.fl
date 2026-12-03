@@ -25,7 +25,7 @@ import Bridge exposing (attributes, highlight_flick)
 import Icons
 import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
-import State exposing (Backend(..), Cell, Model, running_text, status_text, tr)
+import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
 
 highlighted_phrase : Model -> String -> List Ui
 let highlighted_phrase m source =
@@ -101,7 +101,7 @@ let toolbar_actions model m = ui {
     Ui.with_host
       { ...Ui.host; class_name = Some "fr-btn" }
       button {
-        disabled = m.loading || m.running
+        disabled = submission_disabled m
         on_click = Ui.Event.exhaust (fun _ -> task { submit_input model ":help" })
       }
         Icons.help
@@ -268,7 +268,7 @@ let prompt_area model m = ui {
       Ui.with_host
         { ...Ui.host; id = Some "fr-run-btn"; class_name = Some "fr-btn fr-primary" }
         button {
-          disabled = m.running || m.loading
+          disabled = submission_disabled m
           on_click = Ui.Event.exhaust (fun _ -> task { submit_pending model })
         }
           Icons.play
@@ -356,7 +356,7 @@ let sample_chip model m phrase =
     { ...Ui.host; class_name = Some "fr-code fr-sample-chip" }
     (Ui.button
       {
-        disabled = m.loading || m.running
+        disabled = submission_disabled m
         on_click = Ui.Event.exhaust (fun _ -> task { submit_input model phrase })
       }
       [Ui.span { class_name = "fr-sample-code" } (highlighted_phrase m phrase)])
@@ -392,7 +392,10 @@ view : Atom.Writable Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "fr" }
     hidden_trigger "fr-edit" (fun () -> sync_from_editor model)
-    hidden_trigger "fr-submit" (fun () -> submit_pending model)
+    if not (submission_disabled m) then
+      hidden_trigger "fr-submit" (fun () -> submit_pending model)
+    else
+      empty
     hidden_trigger "fr-cell-edit-sync" (fun () -> sync_from_cell_editor model)
     hidden_trigger "fr-cell-edit-submit" (fun () -> resubmit_edited_cell model)
     hidden_trigger "fr-cell-edit-cancel" (fun () -> cancel_edit_cell model)

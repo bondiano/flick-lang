@@ -87,3 +87,113 @@ test("cancelling during SDP creation rejects promptly and detaches the old chann
   assert.deepEqual(messages, []);
   assert.deepEqual(closes, []);
 });
+
+async function classroomPair(t: TestContext, guestConfirms = true, hostConfirms = true) {
+  const dropped: Array<string | Uint8Array> = [];
+  class Endpoint extends Channel {
+    readonly sent: Array<string | Uint8Array> = [];
+    other!: Endpoint;
+    override readyState: RTCDataChannelState = "connecting";
+    override send(data: string | Uint8Array) {
+      this.sent.push(data);
+      // A receiver whose native channel is still connecting discards the frame.
+      if (this.other.readyState !== "open") { dropped.push(data); return; }
+      const payload = typeof data === "string" ? data : data.slice().buffer;
+      queueMicrotask(() => this.other.dispatchEvent(new MessageEvent("message", { data: payload })));
+    }
+  }
+  const guestChannel = new Endpoint();
+  const hostChannel = new Endpoint();
+  guestChannel.other = hostChannel;
+  hostChannel.other = guestChannel;
+  const connections: Connection[] = [];
+  class Connection extends EventTarget {
+    readonly localDescription = { sdp: "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:local" };
+    readonly iceGatheringState = "complete";
+    readonly signalingState = "have-local-offer";
+    constructor() { super(); connections.push(this); }
+    createDataChannel() { return guestChannel; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    close() {}
+  }
+  const original = globalThis.RTCPeerConnection;
+  Object.assign(globalThis, { RTCPeerConnection: Connection });
+  const events: string[] = [];
+  const seed = '{"type":"seed","cells":[]}';
+  const guest = new PeerTransport({
+    open: () => events.push("guest open"), message: text => events.push(text), close: reason => events.push(reason),
+  }, { confirmOpen: guestConfirms });
+  const host = new PeerTransport({
+    open() { events.push("host open"); host.send(seed); }, message: text => events.push(text), close: reason => events.push(reason),
+  }, { confirmOpen: hostConfirms });
+  t.after(() => { guest.close(); host.close(); Object.assign(globalThis, { RTCPeerConnection: original }); });
+  const offer = await guest.offer();
+  const answer = await host.answer(offer);
+  await guest.accept(answer);
+  return { guest, host, guestChannel, hostChannel, dropped, events, seed,
+    openGuest(notify = true) {
+      guestChannel.readyState = "open";
+      if (notify) guestChannel.dispatchEvent(new Event("open"));
+    },
+    openHost() {
+      hostChannel.readyState = "open";
+      connections[1]!.dispatchEvent(Object.assign(new Event("datachannel"), { channel: hostChannel }));
+      hostChannel.dispatchEvent(new Event("open"));
+    } };
+}
+
+for (const first of ["host", "guest"] as const) {
+  test(`classroom delivers the seed once when the ${first} channel opens first`, async t => {
+    const pair = await classroomPair(t);
+    if (first === "host") pair.openHost(); else pair.openGuest();
+    assert.deepEqual(pair.events, []);
+    assert.deepEqual(pair.dropped, ["flick-repl/1/ready"]);
+    if (first === "host") pair.openGuest(); else pair.openHost();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const marker = "flick-repl/1/ready";
+    for (const channel of [pair.hostChannel, pair.guestChannel]) {
+      channel.dispatchEvent(new MessageEvent("message", { data: marker }));
+      assert.deepEqual(channel.sent.filter(frame => typeof frame === "string"), [marker, marker]);
+    }
+    assert.equal(pair.events.filter(event => event === "host open").length, 1);
+    assert.deepEqual(pair.events.filter(event => event !== "host open"), ["guest open", pair.seed]);
+    assert.ok(pair.hostChannel.sent.at(-1) instanceof Uint8Array);
+  });
+}
+
+test("classroom accepts remote readiness before its local open notification and ignores frames after close", async t => {
+  const pair = await classroomPair(t);
+  pair.openGuest(false);
+  pair.openHost();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  pair.guestChannel.dispatchEvent(new Event("open"));
+  assert.deepEqual(pair.events, ["guest open", "host open", pair.seed]);
+  pair.guest.close();
+  pair.guestChannel.dispatchEvent(new MessageEvent("message", { data: "flick-repl/1/ready" }));
+  assert.deepEqual(pair.guestChannel.sent, ["flick-repl/1/ready"]);
+});
+
+test("a closing classroom link cannot send a seed or become ready afterwards", async t => {
+  const pair = await classroomPair(t);
+  pair.openHost();
+  assert.throws(() => pair.host.send(pair.seed), /not connected/);
+  pair.host.close();
+  pair.openGuest();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(pair.events, []);
+  assert.deepEqual(pair.hostChannel.sent, ["flick-repl/1/ready"]);
+});
+
+for (const legacy of ["host", "guest"] as const) {
+  test(`classroom uses ordinary binary frames with a legacy ${legacy}`, async t => {
+    const pair = await classroomPair(t, legacy !== "guest", legacy !== "host");
+    pair.openGuest();
+    pair.openHost();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(pair.events, ["guest open", "host open", pair.seed]);
+    assert.deepEqual(pair.guestChannel.sent, []);
+    assert.equal(pair.hostChannel.sent.length, 1);
+    assert.ok(pair.hostChannel.sent[0] instanceof Uint8Array);
+  });
+}

@@ -89,6 +89,7 @@ import State exposing (
   info_output,
   locale_code,
   toggle_expanded,
+  submission_disabled,
   tr,
 )
 
@@ -1162,7 +1163,7 @@ submit : Atom.Writable Model -> String -> Bool ->{Atom.Write, Async} Unit
 let submit model raw from_prompt =
   let trimmed = String.trim raw
   let m = Atom.current model
-  if trimmed != "" && not m.running && not m.loading then
+  if trimmed != "" && not (submission_disabled m) then
     let peer = PeerIO.peer_status ()
     let problem = send_shared m peer raw
     if problem != "" then

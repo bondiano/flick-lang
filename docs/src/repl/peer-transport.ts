@@ -1,6 +1,7 @@
 // One manually paired WebRTC data channel. Only the two participants exchange SDP.
 const PROTOCOL = "flick-repl/1";
 const CODE_PREFIX = PROTOCOL + ".";
+const READY = PROTOCOL + "/ready";
 const MAX_CODE = 64 * 1024;
 const MAX_MESSAGE = 1024 * 1024;
 const PACKET = 16 * 1024;
@@ -13,6 +14,7 @@ interface Signal {
   type: Kind;
   id: string;
   sdp: string;
+  confirmOpen?: boolean;
 }
 
 interface Callbacks {
@@ -37,7 +39,7 @@ function readCode(code: string, type: Kind): Signal {
     || typeof value.sdp !== "string") throw invalid;
   const media = value.sdp.match(/^m=[^\r\n]*/gm);
   if (media?.length !== 1 || !media[0]!.startsWith("m=application ")) throw invalid;
-  return { type, id: value.id, sdp: value.sdp };
+  return { type, id: value.id, sdp: value.sdp, confirmOpen: value.confirmOpen === true };
 }
 
 function writeCode(signal: Signal): string {
@@ -56,12 +58,14 @@ export class PeerTransport {
   private offerId?: string;
   private accepting = false;
   private opened = false;
+  private confirmOpen: boolean;
   private timer?: ReturnType<typeof setTimeout>;
   private incoming?: Uint8Array;
   private received = 0;
 
-  constructor(callbacks: Callbacks) {
+  constructor(callbacks: Callbacks, { confirmOpen = false }: { confirmOpen?: boolean } = {}) {
     this.callbacks = callbacks;
+    this.confirmOpen = confirmOpen;
   }
 
   private deadline(ms: number, reason: string): void {
@@ -120,7 +124,7 @@ export class PeerTransport {
     }
     const sdp = pc.localDescription?.sdp;
     if (!sdp || !/^a=candidate:/m.test(sdp)) throw new Error(NO_DIRECT_ROUTE);
-    return writeCode({ type, id, sdp });
+    return writeCode({ type, id, sdp, ...(this.confirmOpen && { confirmOpen: true }) });
   }
 
   async offer(): Promise<string> {
@@ -139,6 +143,7 @@ export class PeerTransport {
   async answer(code: string): Promise<string> {
     const offer = readCode(code, "offer");
     const pc = this.start();
+    this.confirmOpen &&= offer.confirmOpen === true;
     try {
       await this.whileOpen(pc.setRemoteDescription(offer));
       return await this.whileOpen(this.localCode(pc, "answer", offer.id));
@@ -155,6 +160,7 @@ export class PeerTransport {
       throw new Error("Create an invitation before accepting an answer.");
     }
     if (answer.id !== this.offerId) throw new Error("This answer belongs to a different invitation.");
+    this.confirmOpen &&= answer.confirmOpen === true;
     this.accepting = true;
     try {
       await this.whileOpen(pc.setRemoteDescription(answer));
@@ -175,18 +181,37 @@ export class PeerTransport {
     this.channel = channel;
     channel.binaryType = "arraybuffer";
     const options = { signal: this.life.signal };
-    const open = () => {
+    const announce = () => {
       if (this.opened) return;
       this.opened = true;
       clearTimeout(this.timer);
       this.callbacks.open();
     };
+    // A native channel can send before its peer can receive. The later opener's
+    // marker reaches the earlier opener, whose reply precedes any session data.
+    const sendReady = () => {
+      try { channel.send(READY); return true; }
+      catch { this.fail("Sending the peer message failed."); return false; }
+    };
+    let advertised = false;
+    const open = () => {
+      if (!this.confirmOpen) announce();
+      else if (!advertised && !this.opened) {
+        advertised = true;
+        sendReady();
+      }
+    };
     channel.addEventListener("open", open, options);
     channel.addEventListener("close", () => this.fail(this.disconnectReason()), options);
     channel.addEventListener("error", () => this.fail(this.disconnectReason()), options);
     channel.addEventListener("message", e => {
+      if (this.confirmOpen && e.data === READY) {
+        if (!this.opened && sendReady()) announce();
+        return;
+      }
       let text: string | undefined;
       try {
+        if (this.confirmOpen && !this.opened) throw new Error("peer not ready");
         text = this.receive(e.data);
       } catch {
         this.fail("Invalid message from the peer.");
@@ -219,7 +244,7 @@ export class PeerTransport {
 
   send(text: string): void {
     const channel = this.channel;
-    if (channel?.readyState !== "open") throw new Error("The peer is not connected.");
+    if (channel?.readyState !== "open" || (this.confirmOpen && !this.opened)) throw new Error("The peer is not connected.");
     if (text.length > MAX_MESSAGE) throw new Error("Peer messages are limited to 1 MiB.");
     const payload = encoder.encode(text);
     if (payload.length > MAX_MESSAGE) throw new Error("Peer messages are limited to 1 MiB.");

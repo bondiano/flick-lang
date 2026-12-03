@@ -77,6 +77,39 @@ test("similar functions keep distinct constants and observable import calls", (t
   assert.equal(calls, 2);
 });
 
+test("named functions have the same packaged order in either link order", (t) => {
+  const directory = temporary(t);
+  const left = "(func $alpha (result i32) (i32.mul (call $touch) (i32.const 6)))";
+  const right = "(func $beta (result i32) (i32.add (call $touch) (i32.const 1)))";
+  const outputs = [[left, right], [right, left]].map((bodies, i) => {
+    const file = join(directory, `order-${i}.wasm`);
+    const input = `(module (import "env" "touch" (func $touch (result i32)))
+      ${bodies.join("\n")}
+      (export "left" (func $alpha)) (export "right" (func $beta)))`;
+    execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+    execFileSync(process.execPath, [script, file]);
+    const bytes = readFileSync(file);
+    const module = new WebAssembly.Module(bytes);
+    const { exports } = new WebAssembly.Instance(module, { env: { touch: () => 7 } });
+    assert.equal(exports.left(), 42);
+    assert.equal(exports.right(), 8);
+    return bytes;
+  });
+  assert.deepEqual(outputs[0], outputs[1]);
+});
+
+test("packaging keeps the function order of a stripped constant module", (t) => {
+  const file = join(temporary(t), "stripped.wasm");
+  const functions = Array.from({ length: 12 }, (_, i) =>
+    `(func (export "value${i}") (result i32) (i32.const ${i}))`);
+  execFileSync("wasm-opt", ["-", "-Oz", "--strip-debug", "--strip-producers", "-o", file], {
+    input: `(module ${functions.join("\n")})`,
+  });
+  const before = readFileSync(file);
+  execFileSync(process.execPath, [script, file]);
+  assert.deepEqual(readFileSync(file), before);
+});
+
 test("lost bindgen metadata rejects the output without replacing the input", (t) => {
   const directory = temporary(t);
   const file = join(directory, "compiler.wasm");

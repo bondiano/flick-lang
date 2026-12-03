@@ -614,7 +614,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-result .fp-pane-header .fp-choice {
   height: 2rem;
   min-height: 2rem;
-  padding: 0.36rem 0.48rem 0.14rem;
+  padding: 0.4rem 0.48rem 0.1rem;
   font-size: 0.8125rem;
 }
 

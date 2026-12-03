@@ -113,7 +113,7 @@ let course_pip done_keys next_key key =
 course_segment : List String -> String -> CourseGroup -> Ui
 let course_segment done_keys next_key group =
   let total = List.length group.keys
-  let solved = List.length (List.filter (fun k -> List.contains k done_keys) group.keys)
+  let solved = List.length (List.filter (List.contains _ done_keys) group.keys)
   let cls =
     if total > 0 && solved == total then
       "lp-seg lp-seg-done"
@@ -175,7 +175,7 @@ let course_view input done_keys =
       (List.filter
         (fun g ->
           let n = List.length g.keys
-          n > 0 && List.length (List.filter (fun k -> List.contains k done_keys) g.keys) == n
+          n > 0 && List.length (List.filter (List.contains _ done_keys) g.keys) == n
         )
         input.groups)
   let summary =
@@ -220,7 +220,7 @@ let tour_pip seen_ids done_keys last_id lesson_id all =
 tour_segment : List String -> List String -> String -> List TourItem -> TourGroup -> Ui
 let tour_segment seen_ids done_keys last_id all group =
   let total = List.length group.ids
-  let seen = List.length (List.filter (fun id -> List.contains id seen_ids) group.ids)
+  let seen = List.length (List.filter (List.contains _ seen_ids) group.ids)
   let cls =
     if total > 0 && seen == total then
       "lp-seg lp-seg-done"
@@ -230,7 +230,7 @@ let tour_segment seen_ids done_keys last_id all group =
       "lp-seg"
   ui {
     div { class_name = cls }
-      List.map (fun id -> tour_pip seen_ids done_keys last_id id all) group.ids
+      List.map (tour_pip seen_ids done_keys last_id _ all) group.ids
   }
 
 after_lesson : String -> List TourItem -> Option TourItem

@@ -57,19 +57,25 @@ async function prepare(context: BrowserContext, broker: LocalPeerServer) {
   });
   await context.addInitScript(() => {
     const channels = new Set<RTCDataChannel>();
+    const firstFrames: string[] = [];
+    function track(channel: RTCDataChannel) {
+      channels.add(channel);
+      channel.addEventListener("message", event => firstFrames.push(typeof event.data === "string" ? event.data : "binary"), { once: true });
+    }
     const NativePeer = window.RTCPeerConnection;
     window.RTCPeerConnection = class extends NativePeer {
       constructor(config?: RTCConfiguration) {
         // All browsers are on this machine. Native ICE uses LAN candidates without an external STUN service.
         super({ ...config, iceServers: [] });
-        this.addEventListener("datachannel", event => channels.add(event.channel));
+        this.addEventListener("datachannel", event => track(event.channel));
       }
       override createDataChannel(label: string, options?: RTCDataChannelInit) {
         const channel = super.createDataChannel(label, options);
-        channels.add(channel);
+        track(channel);
         return channel;
       }
     };
+    Object.defineProperty(window, "classroomFirstFrames", { value: firstFrames });
     Object.defineProperty(window, "classroomOpenChannels", {
       get: () => [...channels].filter(channel => channel.readyState === "open").length,
     });
@@ -125,7 +131,7 @@ test("a Pages classroom shares one VM with twelve guests over native WebRTC", as
       expect(broker.registrations).toHaveLength(joined + 1);
       await Promise.all(batch.map(page => page.locator("#fr-room-join").click()));
       await Promise.all(batch.map(page =>
-        expect(page.locator("#fr-peer-status")).toHaveAttribute("data-role", "guest", { timeout: 45_000 })));
+        expect(page.locator('#fr-peer-status[data-role="guest"]')).toHaveAttribute("data-phase", "idle", { timeout: 45_000 })));
       guests.push(...batch);
     }
 
@@ -133,6 +139,10 @@ test("a Pages classroom shares one VM with twelve guests over native WebRTC", as
     await expect(status).toHaveAttribute("data-peers", String(size));
     await expect.poll(() => openChannels(host)).toBe(size);
     await expect.poll(() => Promise.all(guests.map(openChannels))).toEqual(Array(size).fill(1));
+    for (const page of [host, ...guests]) {
+      const firstFrames = await page.evaluate(() => Reflect.get(window, "classroomFirstFrames") as string[]);
+      expect(firstFrames).toEqual(Array(page === host ? size : 1).fill("flick-repl/1/ready"));
+    }
     expect(broker.registrations).toHaveLength(size + 1);
     const kinds = broker.frames.map(raw => JSON.parse(raw).type);
     for (const kind of ["OFFER", "ANSWER"]) expect(kinds.filter(type => type === kind)).toHaveLength(size);

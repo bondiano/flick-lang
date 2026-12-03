@@ -15,7 +15,7 @@ use flick_core::repl::framing::{read_json_frame, write_json_frame};
 use serde_json::{Value, json};
 
 use super::auth::AuthToken;
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use super::auth::verify_unix_peer_uid;
 use super::config::{AttachDiagnosticEvent, AttachDiagnosticSink};
 use super::server::{QueuedAttachWork, SharedFrameWriter};
@@ -36,7 +36,7 @@ impl Drop for ActiveSessionGuard {
 #[cfg(unix)]
 pub(super) fn spawn_unix_accept_loop(
     listener: UnixListener,
-    expected_uid: u32,
+    #[cfg(any(target_os = "linux", target_os = "android"))] expected_uid: u32,
     work_tx: Sender<QueuedAttachWork>,
     eval_interrupt: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
@@ -52,6 +52,7 @@ pub(super) fn spawn_unix_accept_loop(
                 match listener.accept() {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
+                        #[cfg(any(target_os = "linux", target_os = "android"))]
                         if let Err(reason) = verify_unix_peer_uid(&stream, expected_uid) {
                             diagnostics.on_event(&AttachDiagnosticEvent::ConnectionRefused {
                                 peer: "unix".to_owned(),
