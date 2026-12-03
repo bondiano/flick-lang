@@ -1,6 +1,6 @@
 ---
 title: "Решения по реализации"
-source_hash: 5a9aacec92e1d9f3
+source_hash: 630415af0282b117
 ---
 
 ## Архитектура компилятора
@@ -584,7 +584,7 @@ WASI-доступа к файловой системе, сети, часам, г
 | pnpm | Версия закреплена через `packageManager` (`pnpm@12.16.1`) в шаблонах `backends/js` и сверяется в `flick js:doctor`. Команды управления зависимостями отключают автозагрузку Corepack и перезапись поля менеджера до запуска pnpm, поэтому отказ установки с `--frozen-lockfile` не меняет `package.json` и `pnpm-lock.yaml` |
 | Effect | Точная версия `4.1.2`, коммит `506eef143bcc1750ce58920aac1e45da7265d103`, закреплённая в `packages/effect-ts/package.json` (см. [Сложный Cause](../../spec/05-errors-and-concurrency/#сложный-cause-что-обещает-строка-ошибок), [Архитектура компилятора](#архитектура-компилятора) и [Версия Effect](../../reference/runtime/#версия-effect)) |
 | Покрытие Effect API | Каждый экспорт `effect`, `effect/cli`, `effect/http` и `effect/http-api` классифицирован в `flick-effect-surface`; тест-линтер в `cargo test` падает при появлении неклассифицированного, устаревшего или сменившего сигнатуру экспорта (см. [Покрытие Effect](../../reference/runtime/#покрытие-effect)) |
-| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); внешние таргеты подключаются через `[build.backend]`; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir-0200)) |
+| Бэкенды и таргеты | Контрактом служат правила выполнения Flick. `flick/js` по умолчанию использует собственную среду `rt` (`[target.js] runtime = "effect"` или `--runtime effect` включает адаптер Effect); `flick/go` генерирует код поверх `runtime-go/flickrt` с распакованными структурами закрытых записей, значенческими ADT и нишевыми опциями (`OptBool`, `OptRef`, `Opt[T]`); внешние таргеты подключаются через `[build.backend]`; `flick/vm` (`--target vm`) собирает образы `.fvm` для `flick-vm` без внешних компиляторов (см. [Бэкенды](../../reference/backends/) и [Переносимый IR](../../reference/codegen/#переносимый-ir)) |
 | Числа фиксированной и произвольной ширины | Переносимый IR сохраняет точные значения литералов (`Int`, `Float`, `BigInt`, а также `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) и исполняет арифметику и преобразования по единой спецификации `flick.kernel@0.1.0` в JS, Go и ВМ (см. [Ядро примитивов](../../reference/kernel/)) |
 | Платформа Node для Effect | Серверный HTTP и `Terminal`/`FileSystem`/`Path` в режиме Effect приходят из `@effect/platform-node`, закреплённого на `4.1.2` вместе с Effect в `@flick-lang/effect-ts`; штатная среда `rt`, Go и ВМ используют собственные реализации сервисов хоста |
 | Драйвер PostgreSQL | `pg` (`node-postgres`) на JS (необязательная peer-зависимость `@flick-lang/effect-ts`, привязанная в `Database.pg`) и нативный стек `database/sql` с протоколом PostgreSQL на Go для одних и тех же проверенных блоков `sql { … }` |

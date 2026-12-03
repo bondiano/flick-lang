@@ -826,7 +826,9 @@ mismatches). Sibling `.go` files and `from inline` bindings keep the
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
 
-## Portable IR (0.21.0)
+<span id="portable-ir-0200"></span>
+
+## Portable IR
 
 IR 0.21 adds `Storage` expressions. `Region` begins a fresh local-state region and
 `RegionParam` binds the region of a helper at function entry. `Alloc` evaluates
