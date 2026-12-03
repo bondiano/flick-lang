@@ -21,7 +21,10 @@ export const PROGRAMS = [
   // and since Effect 4.1 `Schema` (13 KB), whose `isSchemaError` hydration calls
   { name: "counter", source: "tests/run/ui/counter.fl", budget: 118, unused: ["effect/dist/Graph.js"] },
   // the same counter on Flick's own runtime: React and the kernel, no Effect at all
-  { name: "counter-rt", source: "tests/run/ui/counter.fl", rt: true, budget: 80, effectFree: true },
+  {
+    name: "counter-rt", source: "tests/run/ui/counter.fl", rt: true, budget: 81, effectFree: true,
+    reason: "Buffering stdout on Node as the Go runtime does (#1075) adds about 0.3 KB, which the browser bundle carries unused; main was at 79.9 KB of the former 80 KB.",
+  },
   {
     name: "playground", source: "docs/src/playground/Playground.fl", budget: 150,
     reason: "The exercise goal panel filled the former 129 KB; the owner set 150 KB as headroom for the playground's next browser interactions.",

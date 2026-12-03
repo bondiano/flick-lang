@@ -10,6 +10,11 @@
 ../rt/deep_control
 ../rt/late_effect
 ../rt/layers
+../rt/stdout_from_fiber
+../rt/stdout_then_defect
+../rt/stdout_then_failure
+../rt/stdout_then_stderr
+../rt/stdout_unterminated
 ../rt/wake_chain
 bootstrap/app_fail
 codegen/bigints

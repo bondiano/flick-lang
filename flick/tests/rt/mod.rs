@@ -1,16 +1,19 @@
-//! The cases of tests/run on Flick's own runtime.
+//! The cases of tests/run on Flick's own runtime, and when what a program
+//! prints shows, on it as on Go.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::{env, fs, thread};
 
 use flick_test_support::files as fixture_files;
 
 use super::{
-    assert_go, jobs, listed_cases, parallel, portable, run_case, run_case_with, shard, trace,
+    assert_go, build_case, jobs, listed_cases, parallel, portable, program, run_case,
+    run_case_with, shard, trace,
 };
 
 /// How long a case not in `rt.txt` may run: some never end on this runtime.
@@ -225,4 +228,135 @@ fn unlisted_passing(
         started.elapsed()
     );
     passing.into_iter().flatten().collect()
+}
+
+/// Flick's own runtime and the go target: a name, and what `flick build`
+/// emits for each.
+const TARGETS: [(&str, &str); 2] = [("rt", "js"), ("Go", "go")];
+
+/// A program that prints a line and then sleeps for ten minutes.
+const SLEEPING: &str = "module App.Main exposing (main)
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  Platform.stdout_line \"before the sleep\"
+  match Duration.minutes 10 with
+  | Ok d -> Effect.sleep d
+  | Err _ -> ()
+  Platform.stdout_line \"after the sleep\"
+";
+
+/// A program that prints lines and waits for a signal; its scope prints
+/// `cleanup` as it closes.
+#[cfg(unix)]
+const WAITING: &str = "module App.Main exposing (main)
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  Platform.stdout_line \"one\"
+  Platform.stdout_line \"two\"
+  scope {
+    Resource.acquire_release (task { Platform.stdout_line \"started\" }) (fun _ -> Platform.stdout_line \"cleanup\")
+    Effect.never ()
+  }
+";
+
+/// `source` built in debug for `emit`, on Flick's own runtime for JS, as
+/// the program to run; `name` names its files under the output directory.
+fn built(name: &str, emit: &str, source: &str) -> Command {
+    let out_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("e2e-rt-stdout");
+    fs::create_dir_all(&out_root).expect("the output directory is made");
+    let case = out_root.join(format!("{name}.fl"));
+    fs::write(&case, source).expect("the program is written");
+    let out_dir = out_root.join(name).join(emit);
+    let flags: &[&str] = if emit == "go" {
+        &[]
+    } else {
+        &["--runtime", "rt"]
+    };
+    if let Some(problem) = build_case(&case, &out_dir, emit, "debug", flags).problem {
+        panic!("{name} ({emit}):\n{problem}");
+    }
+    program(&out_dir, emit)
+}
+
+/// The lines of the child's stdout as they come.
+fn lines(child: &mut Child) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    let stdout = child.stdout.take().expect("piped stdout");
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// A program that prints a line and then sleeps shows the line while it
+/// sleeps: stdout is written out before a fiber waits on a timer.
+#[test]
+#[ignore = "needs Node, Go and `pnpm install`; run `just e2e-tests`"]
+fn a_line_shows_before_a_sleep_ends() {
+    assert_go();
+    for (target, emit) in TARGETS {
+        let mut child = built("sleeping", emit, SLEEPING)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the program runs");
+        let first = lines(&mut child).recv_timeout(Duration::from_mins(1));
+        // a sleep of ten minutes has not ended yet
+        let sleeping = child.try_wait().expect("the program is polled").is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(first.as_deref(), Ok("before the sleep"), "{target}");
+        assert!(sleeping, "{target}: the program ended before its sleep did");
+    }
+}
+
+/// After SIGINT a program keeps every line it printed, and those its
+/// cleanup prints, and exits with 130: stdout is written out as `main`
+/// ends after a signal too. Windows has no signal to send another process.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs Node, Go and `pnpm install`; run `just e2e-tests`"]
+fn lines_outlive_an_interrupt() {
+    assert_go();
+    for (target, emit) in TARGETS {
+        let mut child = built("waiting", emit, WAITING)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the program runs");
+        let rx = lines(&mut child);
+        let mut seen: Vec<String> = Vec::new();
+        // the program waits for a signal once its scope has started
+        while seen.last().is_none_or(|line| line != "started") {
+            match rx.recv_timeout(Duration::from_mins(1)) {
+                Ok(line) => seen.push(line),
+                Err(e) => panic!("{target}: no line `started` after {seen:?}: {e}"),
+            }
+        }
+        let sent = Command::new("kill")
+            .args(["-s", "INT", &child.id().to_string()])
+            .status();
+        assert!(sent.is_ok_and(|s| s.success()), "kill");
+        // up to the end of stdout
+        while let Ok(line) = rx.recv_timeout(Duration::from_mins(1)) {
+            seen.push(line);
+        }
+        let status = child.wait().expect("the program is awaited");
+        let mut stderr = String::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            let _ = pipe.read_to_string(&mut stderr);
+        }
+        assert_eq!(
+            seen,
+            ["one", "two", "started", "cleanup"],
+            "{target}: {stderr}"
+        );
+        assert_eq!(status.code(), Some(130), "{target}: {stderr}");
+    }
 }

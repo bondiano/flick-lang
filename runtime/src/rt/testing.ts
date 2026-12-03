@@ -7,6 +7,7 @@ import { type Cause, type Exit, combine, fail, failed, hasDies, hasInterruptsOnl
 import { CLOCK, TestClock, currentTestClock } from "./clock.ts";
 import { allOf, timeoutOption } from "./concurrency.ts";
 import { describeReport, report } from "./describe.ts";
+import { flushStdout } from "./host.ts";
 import type { Duration } from "./duration.ts";
 import { pretty } from "./entry.ts";
 import { type LazyCell, lazyForce, lazyMake } from "./effect/Lazy.ts";
@@ -382,6 +383,12 @@ const engine: Engine<Task, Layer> = (selected, seed, jobs, hooks) => {
 /** The `tests` of each test module, by module name. */
 export type Suites = SuitesOf<Task, Layer>;
 
+/** Writes a line of the report after what the tests printed so far, which stdout still holds. */
+const writeReport = (text: string): void => {
+  flushStdout();
+  process.stdout.write(text);
+};
+
 /** Runs the `tests` of each module on the kernel, and sets the exit code (`runTestsWith`). */
 export const runTests = (modules: Suites, options: TestOptions = parseTestArgs(process.argv.slice(2))): Promise<void> =>
-  runTestsWith(modules, options, engine);
+  runTestsWith(modules, { ...options, write: options.write ?? writeReport }, engine);

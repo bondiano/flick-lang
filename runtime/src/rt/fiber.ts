@@ -10,6 +10,7 @@
 import { type Cause, Exit, Raise, causeOf, raise, concat, failed, fromReasons, interrupt, isFail, sameReason, succeeded } from "./cause.ts";
 import { stressing } from "./fiber-stress.ts";
 import type { Owner } from "./owner.ts";
+import { flushEachLine, flushStdout } from "./host.ts";
 
 /** Lexical identity; transport never acquires or validates it. */
 export type OwnerEvidence = object | undefined;
@@ -315,6 +316,8 @@ const evaluate = (fiber: Fiber): void => {
     current = fiberBefore;
     context = contextBefore;
   }
+  // woken by a timer or I/O, outside a round: the fibers wait again, and no round comes to write stdout out
+  if (fiberBefore === undefined && !running) flushStdout();
 };
 
 // The scheduler: tasks run in order on microtasks, a timer now and then so that
@@ -327,8 +330,10 @@ const round = (depth: number): void => {
   const batch = stress === undefined ? tasks : tasks.map((task) => [stress(), task] as const).toSorted((x, y) => x[0] - y[0]).map(([, task]) => task);
   tasks = [];
   for (const task of batch) task();
-  if (tasks.length === 0) running = false;
-  else starve(depth);
+  if (tasks.length === 0) {
+    running = false;
+    flushStdout();
+  } else starve(depth);
 };
 
 const starve = (depth: number): void => {
@@ -396,6 +401,8 @@ const runTasksUntil = (done: () => boolean): boolean => {
 
 /** Starts a fiber of `task`, with the evidence `ctx`, on a later turn. */
 export const fork = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
+  // forked from a running fiber, not by the entry runner: it runs beside `main`
+  if (current !== undefined) flushEachLine();
   const fiber = new Fiber();
   fiber.mask = mask;
   fiber.top = new Frame(started(task), ctx, null, null, false);
@@ -424,6 +431,7 @@ function* started(task: () => unknown): Run {
 
 /** Starts a fiber of `task` on this stack, up to where it first suspends. */
 export const forkNow = (task: () => unknown, ctx: Ctx, mask = 0): Fiber => {
+  if (current !== undefined) flushEachLine();
   const fiber = new Fiber();
   fiber.mask = mask;
   fiber.top = new Frame(started(task), ctx, null, null, false);

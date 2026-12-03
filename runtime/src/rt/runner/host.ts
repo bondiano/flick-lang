@@ -5,6 +5,7 @@ import { flickNext } from "../effect/Random.ts";
 import { platformArgs, platformEnv, platformVars, stderrLine, stdoutLine, stdoutWrite } from "../effects.ts";
 import { Under, currentCtx, extend, readOwnerEvidence } from "../fiber.ts";
 import { service } from "../handle.ts";
+import { flushStdout } from "../host.ts";
 import { type Services } from "../layer.ts";
 import { within } from "../owner.ts";
 
@@ -44,6 +45,8 @@ export const processHooks: { spawn: ((command: unknown) => unknown) | undefined 
 /** `Host.Process.spawn` of the live service. */
 export const processSpawn = (command: unknown): unknown => {
   if (processHooks.spawn === undefined) throw new Error("`Host.Process` needs the Effect adapter, `@flick-lang/effect-ts`");
+  // a child that inherits stdout writes to it directly, after what this process printed
+  flushStdout();
   return processHooks.spawn(command);
 };
 

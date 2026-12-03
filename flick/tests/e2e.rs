@@ -2,9 +2,12 @@
 //! the runner in Node with source maps and compares stdout, stderr and exit
 //! code with `<name>.stdout` (required), `<name>.stderr` (default empty) or
 //! `<name>.stderr.contains` (lines stderr must contain), and `<name>.exit`
-//! (default `0`). Cases run in parallel, `FLICK_E2E_JOBS` at a time
-//! (default: the number of CPUs). `FLICK_E2E_ONLY` runs the cases whose path
-//! contains it, or one of its comma-separated parts.
+//! (default `0`). A case with `<name>.combined` that passes runs once more
+//! with stdout and stderr on one pipe, which must carry exactly those bytes:
+//! how the two streams interleave, as a terminal shows them. Cases run in
+//! parallel, `FLICK_E2E_JOBS` at a time (default: the number of CPUs).
+//! `FLICK_E2E_ONLY` runs the cases whose path contains it, or one of its
+//! comma-separated parts.
 //!
 //! The cases `tests/run/portable.txt` lists also run on the go target in
 //! both profiles and must give the same output; the others are listed as
@@ -35,8 +38,9 @@ mod times;
 mod trace;
 
 use std::collections::HashMap;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -77,6 +81,37 @@ impl Ran {
     }
 }
 
+/// The program `emit` built into `out_dir`: the Go executable, or the
+/// runner in Node with source maps.
+fn program(out_dir: &Path, emit: &str) -> Command {
+    if emit == "go" {
+        Command::new(out_dir.join(executable(MAIN_ENTRY)))
+    } else {
+        let mut node = Command::new("node");
+        node.arg("--enable-source-maps")
+            .arg(out_dir.join(runner_path(emit == "ts")));
+        node
+    }
+}
+
+/// What `command` writes on stdout and stderr through one pipe, in the
+/// order it writes it.
+fn one_pipe(mut command: Command) -> String {
+    let (mut reader, writer) = io::pipe().expect("a pipe");
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone().expect("a pipe"))
+        .stderr(writer)
+        .spawn()
+        .expect("the program runs");
+    // the command holds the writing ends: without them the pipe ends with the program
+    drop(command);
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).expect("the pipe is read");
+    child.wait().expect("the program is awaited");
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Builds and runs one case, as JS, TypeScript or Go, in a profile.
 fn run_case(case: &Path, rel: &Path, out_dir: &Path, emit: &str, profile: &str) -> Ran {
     run_case_with(case, rel, out_dir, emit, profile, &[], None)
@@ -96,14 +131,7 @@ fn run_case_with(
     if built.problem.is_some() {
         return built;
     }
-    let mut command = if emit == "go" {
-        Command::new(out_dir.join(executable(MAIN_ENTRY)))
-    } else {
-        let mut node = Command::new("node");
-        node.arg("--enable-source-maps")
-            .arg(out_dir.join(runner_path(emit == "ts")));
-        node
-    };
+    let mut command = program(out_dir, emit);
     let started = Instant::now();
     let output = rt::output_within(command.env("FLICK_TRACE", out_dir.join(trace::FILE)), limit);
     let run_time = started.elapsed();
@@ -124,7 +152,7 @@ fn run_case_with(
         .as_ref()
         .err()
         .map(|violation| format!("  λRT: {violation}"));
-    let problems: Vec<_> = [
+    let mut problems: Vec<_> = [
         compare(
             "stdout",
             &expected(case, "stdout").expect("`<name>.stdout` exists"),
@@ -144,6 +172,13 @@ fn run_case_with(
     .into_iter()
     .flatten()
     .collect();
+    // only a run that passed goes again: one that never ends would not end here either
+    if problems.is_empty()
+        && let Some(combined) = expected(case, "combined")
+    {
+        let actual = one_pipe(program(out_dir, emit));
+        problems.extend(compare("stdout and stderr on one pipe", &combined, &actual));
+    }
     Ran {
         problem: (!problems.is_empty()).then(|| problems.join("\n")),
         built: built.built,
