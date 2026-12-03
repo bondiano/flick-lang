@@ -11,7 +11,7 @@ use crate::types::{
     AxisTagModel, BackendTagModel, ForeignBackendSpec, HostTagModel, NativeOverrideEnv,
 };
 
-/// Built-in metadata for the official `flick/js`, `flick/go`, and `flick/vm` backends.
+/// Built-in metadata for the official JS, Go, Wasm, and VM targets.
 /// `flick/js` and `flick/go` must stay in sync with `backends/js/src/component.rs`
 /// and `backends/go/src/component.rs`.
 pub fn official_backends() -> Vec<BackendTags> {
