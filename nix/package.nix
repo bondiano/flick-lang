@@ -1,6 +1,7 @@
 {
   lib,
   rustPlatform,
+  go,
 }:
 
 rustPlatform.buildRustPackage {
@@ -51,6 +52,12 @@ rustPlatform.buildRustPackage {
   # fuzzing. consteval_node is left out: it shells out to node. scaling is left
   # out: its wall-clock ratios are not stable inside the build sandbox.
   doCheck = true;
+  # The Go codegen tests of flick-core build and run the programs they emit;
+  # the sandbox's HOME is read-only, so Go keeps its caches in the build dir.
+  nativeCheckInputs = [ go ];
+  preCheck = ''
+    export GOCACHE="$TMPDIR/go-cache" GOPATH="$TMPDIR/go" GOFLAGS=-modcacherw
+  '';
   cargoTestFlags = [
     "--package"
     "flick-core"
