@@ -160,6 +160,9 @@ pub enum Type {
     Tag(Row),
     /// `C.Dict τ̄`, the dictionary of a class (§1.6).
     Dict(Path, Rc<[Type]>),
+    /// `F τ̄`: a call of the `type let` `F` that waits for what it needs to
+    /// be known. Equal only to the same call: never taken apart.
+    Stuck(Path, Rc<[Type]>),
     /// `Module Sig`: a packed first-class module value of contract `Sig`.
     Module(Path),
     /// An opened `Module Sig` inside `unpack`, carrying a unique witness id.
@@ -454,7 +457,9 @@ impl fmt::Display for Atom<'_> {
             | Type::Tag(_) => {
                 write!(f, "{}", self.0)
             }
-            Type::Dict(_, args) if args.is_empty() => write!(f, "{}", self.0),
+            Type::Dict(_, args) | Type::Stuck(_, args) if args.is_empty() => {
+                write!(f, "{}", self.0)
+            }
             t => write!(f, "({t})"),
         }
     }
@@ -503,6 +508,10 @@ impl fmt::Display for Type {
                 }
                 Ok(())
             }
+            Type::Stuck(fun, args) => {
+                write!(f, "{}", fun.name)?;
+                args.iter().try_for_each(|a| write!(f, " {}", Atom(a)))
+            }
             Type::Module(sig) | Type::OpenedModule(sig, _) => write!(f, "Module {}", sig.name),
             Type::Exists(k, sig, body) => write!(f, "exists {k} : {}. {body}", sig.name),
             Type::OpenedExists(sig, _, body) => write!(f, "exists _ : {}. {body}", sig.name),
@@ -518,57 +527,4 @@ impl fmt::Display for Type {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn name(n: &str) -> Path {
-        Path::new("M", n)
-    }
-
-    /// `{-names | s}`.
-    fn less(names: &[&str]) -> Row {
-        let mut row = Row::none();
-        row.add_var(
-            &Var::Named("s".into()),
-            &names.iter().map(|n| name(n)).collect(),
-        );
-        row
-    }
-
-    #[test]
-    fn a_variable_is_within_what_names_all_it_is_taken_without() {
-        let (s, log) = (less(&[]), Row::one(name("Log")));
-        assert!(less(&["Log"]).within(&s));
-        assert!(!s.within(&less(&["Log"])));
-        assert!(s.within(&log.sum(&less(&["Log"])).expect("no name twice")));
-        assert!(!s.within(&log.sum(&less(&["Clock", "Log"])).expect("no name twice")));
-        assert!(
-            less(&["Clock"]).within(&log.sum(&less(&["Clock", "Log"])).expect("no name twice"))
-        );
-    }
-
-    #[test]
-    fn a_variable_twice_is_without_what_both_are_without() {
-        assert_eq!(
-            less(&["Log"]).sum(&less(&[])).expect("no name twice"),
-            less(&[])
-        );
-        let both = less(&["Clock", "Log"])
-            .sum(&less(&["Log"]))
-            .expect("no name twice");
-        assert_eq!(both, less(&["Log"]));
-    }
-
-    #[test]
-    fn what_stands_for_a_variable_loses_the_names_taken_out() {
-        let mut inner = Row::one(name("Log"))
-            .sum(&Row::one(name("Clock")))
-            .expect("no name twice");
-        inner.add_var(&Var::Named("r".into()), &BTreeSet::new());
-        let mut out = Row::none();
-        out.add_less(&inner, &BTreeSet::from([name("Log")]));
-        let mut want = Row::one(name("Clock"));
-        want.add_var(&Var::Named("r".into()), &BTreeSet::from([name("Log")]));
-        assert_eq!(out, want);
-    }
-}
+mod tests;

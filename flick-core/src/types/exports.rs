@@ -175,6 +175,14 @@ impl Checker<'_> {
                 literals: Vec::new(),
                 hidden,
             },
+            // the body is the module's own, for the reference model
+            Form::TypeLet {
+                params, recursive, ..
+            } if export.is_some() => Form::TypeLet {
+                params,
+                recursive,
+                body: None,
+            },
             Form::Alias { params, body, .. } => Form::Alias {
                 params,
                 body: self.exported(&body),

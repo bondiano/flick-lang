@@ -76,6 +76,26 @@ says nothing of `Yes ~ No`.
   constraint makes the match wait, and a call in an instance head is never
   inverted to choose an instance argument.
 
+## The reference model
+
+`flick-model` translates a call of a `type let` into `Stuck(F, args)`, equal
+only to the same call, and index data into rigid constructors. It reduces a
+call with its own reducer over the checked bodies, with the same ordered,
+three-valued matching and the same budget. Unification in the model never
+takes a call apart; an equality that still waits when a top-level check
+ends is the model error `≡-Call`. The reducer is first-order: it reads
+variables, type templates, `if`, `match` on variables, `_` and constructors,
+and calls of other `type let`s. A body with any other form has no model
+body, so its calls stay stuck in the model, and a closure or thunk that
+reaches the model is a translation gap.
+
+## Compiling
+
+Types reach the IR reduced. A value whose own type still waits on a call,
+such as `pick : ElemOrSelf t -> t -> ElemOrSelf t`, checks, but is not
+compiled yet (`FLICK-P012`): its runtime type depends on the call, and
+erasing calls before the IR is #1368.
+
 ## Applicable and matchable arrows
 
 A type constructor's kind `k → l` (`Kind::Arrow`) is matchable: `Option a`
@@ -131,7 +151,7 @@ unsolved variable.
 
 | Property | Checked by |
 | --- | --- |
-| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; `flick-model/tests/model/type_lets.rs` |
+| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; the model checks `type_eval.fl` (`flick-model/tests/model/type_lets.rs`) |
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
 | Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |

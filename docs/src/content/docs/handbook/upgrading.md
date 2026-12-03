@@ -500,8 +500,7 @@ type LocalId = LocalId Id
 
 instance Label LocalId =
   label : LocalId -> String
-  let label wrapped =
-    match wrapped with
+  let label = fun
     | LocalId (Id raw) -> raw
 ```
 

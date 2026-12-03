@@ -1,6 +1,6 @@
 ---
 title: "FLICK-C006"
-source_hash: "164a7836d82c6ea7"
+source_hash: "1329f872394733cb"
 ---
 
 Только пакет класса или пакет номинального типа в начале первого типа экземпляра может объявлять экземпляр. Другой пакет оборачивает тип в собственный номинальный тип; прозрачный алиас таковым не является.
@@ -16,7 +16,6 @@ type LocalExternalId = LocalExternalId ExternalId
 
 instance Hash LocalExternalId =
   hash : LocalExternalId -> Int
-  let hash id =
-    match id with
+  let hash = fun
     | LocalExternalId raw -> hash_external raw
 ```

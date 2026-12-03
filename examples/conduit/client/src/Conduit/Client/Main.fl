@@ -55,8 +55,7 @@ let body page user = ui {
 
 /// Waits for the user of a stored token before a page that needs one.
 waiting : Page -> Bool
-let waiting page =
-  match page with
+let waiting = fun
   | Editor _ -> true
   | Settings -> true
   | Home listing -> listing.feed == Some "following"

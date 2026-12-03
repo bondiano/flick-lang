@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: f695e30659df5987
+source_hash: cda8189272223edb
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
@@ -175,9 +175,9 @@ User(Ada) : User
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac n = match n with
+.. let rec fac = fun
 ..   | 0 -> 1
-..   | _ -> n * fac (n - 1)
+..   | n -> n * fac (n - 1)
 ..
 flick> fac 5
 120 : Int

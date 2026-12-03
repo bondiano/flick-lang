@@ -5,13 +5,11 @@ unboxed type Celsius = Celsius Float
 unboxed type Fahrenheit = Fahrenheit Float
 
 instance Into Celsius Fahrenheit =
-  let into c =
-    match c with
+  let into = fun
     | Celsius t -> Fahrenheit (t * 9.0 / 5.0 + 32.0)
 
 degrees : Fahrenheit -> Float
-let degrees f =
-  match f with
+let degrees = fun
   | Fahrenheit t -> t
 
 half : Int -> Float

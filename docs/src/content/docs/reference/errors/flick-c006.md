@@ -17,7 +17,6 @@ type LocalExternalId = LocalExternalId ExternalId
 
 instance Hash LocalExternalId =
   hash : LocalExternalId -> Int
-  let hash id =
-    match id with
+  let hash = fun
     | LocalExternalId raw -> hash_external raw
 ```

@@ -10,6 +10,8 @@
 
 mod rewrite;
 
+pub(crate) use self::rewrite::map_type_children;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 

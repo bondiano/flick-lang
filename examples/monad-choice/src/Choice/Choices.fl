@@ -35,17 +35,16 @@ let to_list (Choices first rest) = [first] ++ rest
 length : (Choices a)^c -> Int
 let length (Choices _ rest) =
   count : (List a)^c -> Int
-  let rec count items =
-    match items with
+  let rec count = fun
     | [] -> 0
     | [_, ...more] -> 1 + count more
   1 + count rest
 
 nth_or : Int -> a^c -> (List a)^c -> a^c
-let rec nth_or index fallback items =
-  match items with
-  | [] -> fallback
-  | [item, ...more] -> if index <= 0 then item else nth_or (index - 1) fallback more
+let rec nth_or = fun
+  | _, fallback, [] -> fallback
+  | index, fallback, [item, ...more] ->
+    if index <= 0 then item else nth_or (index - 1) fallback more
 
 /// Total selection wrapping any 32-bit `Int` into `[0, length choices)`.
 at_modulo : Int -> (Choices a)^c -> a^c
@@ -73,8 +72,7 @@ append_choices : (Choices a)^c -> (Choices a)^d -> (Choices a)^(c + d)
 let append_choices (Choices first rest) right = Choices first (append_lists rest (to_list right))
 
 concat_map_list : (a^v -> (Choices b)^(c + v))^c -> (List a)^d -> (List b)^(c + d)
-let rec concat_map_list f items =
-  match items with
+let rec concat_map_list f = fun
   | [] -> []
   | [item, ...more] -> append_lists (to_list (f item)) (concat_map_list f more)
 

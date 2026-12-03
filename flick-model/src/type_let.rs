@@ -1,0 +1,177 @@
+//! The bodies of `type let`s in the model: a first-order language of names,
+//! types with holes, `if` on `Yes` and `No`, `match` on type constructors
+//! and members of kinds, and calls of `type let`s, translated from the body
+//! flick-core checked. A body with any other form is not kept: the calls of
+//! its `type let` wait for good. [`reduce`] runs the calls of a type.
+
+mod reduce;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use flick_core::types::{self as fc, Ctor};
+
+use crate::check::{Inst, substitute as substitute_all};
+use crate::decls::Decls;
+use crate::syntax::{Name, Path};
+use crate::translate::types::Types;
+use crate::types::{Type, Var};
+pub(crate) use reduce::Reducer;
+
+/// A body: a pattern for each parameter, then the expression.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Body {
+    pub params: Vec<Pat>,
+    pub expr: Expr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expr {
+    /// A name bound around the expression: 0 is the innermost.
+    Var(u32),
+    /// A type whose variables named here stand for the values of those names.
+    Ty(Type, Vec<(Name, u32)>),
+    /// `if c then a else b`, by the member `Yes` or `No` that `c` is.
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
+    /// The arms are tried in order.
+    Match(Box<Expr>, Vec<(Pat, Expr)>),
+    /// A call of a `type let` with at least the arguments it takes. An
+    /// argument is a name, a type or an application, which a call computes
+    /// when it needs it.
+    Call(Path, Vec<Expr>),
+    /// A type applied to arguments, as `List Int`.
+    Apply(Box<Expr>, Vec<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pat {
+    Any,
+    /// A name, bound to what it matches.
+    Var,
+    /// A type constructor or a member of a kind, applied to its fields.
+    Con(Path, Vec<Pat>),
+}
+
+/// The model's body of a `type let`, if each of its forms has one; `lets`
+/// are the parameters each `type let` takes.
+pub(crate) fn body(tr: &Types, lets: &HashMap<Path, usize>, b: &fc::Body) -> Option<Body> {
+    let params = (b.params.iter())
+        .map(|p| match p {
+            fc::Pat::Any => Some(Pat::Any),
+            fc::Pat::Var => Some(Pat::Var),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    Some(Body {
+        params,
+        expr: expr(tr, lets, &b.term)?,
+    })
+}
+
+fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr> {
+    let go = |t: &fc::Term| expr(tr, lets, t).map(Box::new);
+    Some(match term {
+        fc::Term::Var(i) => Expr::Var(*i),
+        fc::Term::Ty(ty, names) => Expr::Ty(
+            tr.ty(ty),
+            names
+                .iter()
+                .map(|(n, i)| (Name::from(n.as_str()), *i))
+                .collect(),
+        ),
+        fc::Term::If(c, yes, no) => Expr::If(go(c)?, go(yes)?, go(no)?),
+        fc::Term::Match(subject, arms) => Expr::Match(
+            go(subject)?,
+            (arms.iter())
+                .map(|(p, e)| Some((pat(tr, p)?, expr(tr, lets, e)?)))
+                .collect::<Option<_>>()?,
+        ),
+        fc::Term::Let { .. } | fc::Term::App(..) => {
+            let mut args = Vec::new();
+            let mut head = term;
+            while let fc::Term::App(f, a) = head {
+                args.push(&**a);
+                head = f;
+            }
+            // an argument the call may never need is never computed: only
+            // the forms that compute nothing at once are kept
+            let lazy = |a: &&fc::Term| {
+                matches!(
+                    a,
+                    fc::Term::Var(_) | fc::Term::Ty(..) | fc::Term::Let { .. } | fc::Term::App(..)
+                )
+            };
+            let n = args.len();
+            let args = (args.iter().rev())
+                .map(|a| lazy(a).then(|| expr(tr, lets, a)).flatten())
+                .collect::<Option<_>>()?;
+            match head {
+                fc::Term::Let { module, name } => {
+                    let path = Path::new(module, name);
+                    (n >= *lets.get(&path)?).then_some(Expr::Call(path, args))?
+                }
+                head => Expr::Apply(go(head)?, args),
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn pat(tr: &Types, p: &fc::Pat) -> Option<Pat> {
+    let fc::Pat::Con(Ctor::Member { module, name } | Ctor::Type { module, name }, fields) = p
+    else {
+        return match p {
+            fc::Pat::Any => Some(Pat::Any),
+            fc::Pat::Var => Some(Pat::Var),
+            _ => None,
+        };
+    };
+    // the constructor as the model has it: a form of the core, as `Ref a`
+    // or `Eff r e a`, is no nominal type applied to its fields
+    let holes: Vec<String> = (0..fields.len()).map(|i| format!("${i}")).collect();
+    let written = (holes.iter()).fold(fc::Type::con(module, name), |h, v| {
+        fc::Type::app(h, fc::Type::Var(v.clone()))
+    });
+    let path = Path::new(module, name);
+    let mut model = tr.ty(&written);
+    for hole in holes.iter().rev() {
+        let Type::App(h, a) = model else { return None };
+        if *a != Type::Var(Var::Named(hole.as_str().into())) {
+            return None;
+        }
+        model = (*h).clone();
+    }
+    if model != Type::Con(path.clone()) {
+        return None;
+    }
+    let fields = fields.iter().map(|f| pat(tr, f)).collect::<Option<_>>()?;
+    Some(Pat::Con(path, fields))
+}
+
+/// `t[x̄ := τ̄]`; a row or a set of captures as a value stands for what
+/// a variable of its kind stands for.
+pub fn substitute(t: &Type, map: &[(Name, Type)]) -> Type {
+    let inst = |t: &Type| match t {
+        Type::Errors(r) => Inst::Row(r.clone()),
+        Type::Caps(c) => Inst::Caps(c.clone()),
+        t => Inst::Type(t.clone()),
+    };
+    let map = map.iter().map(|(n, t)| (n.clone(), inst(t))).collect();
+    substitute_all(t, &map)
+}
+
+/// `t` with each call of a `type let` in it reduced by the bodies of
+/// `decls`, as far as they go.
+pub fn reduce(decls: &Decls, t: &Type) -> Type {
+    Reducer::new(&decls.type_lets, &Type::clone).normal(t)
+}
+
+/// `f a`: an argument of a call that waits is one more argument of it.
+pub(crate) fn apply(f: Type, a: Type) -> Type {
+    match f {
+        Type::Stuck(fun, args) => {
+            Type::Stuck(fun, args.iter().cloned().chain([a]).collect::<Rc<[Type]>>())
+        }
+        f => Type::app(f, a),
+    }
+}

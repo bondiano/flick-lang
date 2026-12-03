@@ -12,11 +12,10 @@ type Showable =
 /// The value of a typed expression as a `Showable`, where its type has a
 /// `Show`.
 showable : Ty a -> a -> Option Showable
-let showable t x =
-  match t with
-  | TInt -> Some (Showable x)
-  | TBool -> Some (Showable x)
-  | TFun _ _ -> None
+let showable = fun
+  | TInt, x -> Some (Showable x)
+  | TBool, x -> Some (Showable x)
+  | TFun _ _, _ -> None
 
 /// What a term evaluates to, or why it has no type.
 run : Term -> Result String Showable

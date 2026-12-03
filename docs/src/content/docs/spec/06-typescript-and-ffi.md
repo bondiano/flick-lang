@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: 3a04f1e2dab0a41e
+source_hash: 9af512726809fd38
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -64,27 +64,25 @@ The right-hand side of `type` always lists variants, and the leading `|` is opti
 type Shape = Circle Point Float | Rect Float Float | Empty
 
 area : Shape -> Float
-let area shape =
-  match shape with
+let area = fun
   | Circle _ radius -> Float.pi * radius ** 2
   | Rect width height when width == height -> width ** 2
   | Rect width height -> width * height
   | Empty -> 0
 
 is_round : Shape -> Bool
-let is_round shape =
-  match shape with
+let is_round = fun
   | Circle _ _ | Empty -> true
   | Rect _ _ -> false
 ```
 
-A `match` or `try` branch may have a guard `when e`, and a pattern may have alternatives `p | q`. The restrictions follow Rust:
+A branch of `fun`, `match` or `try` can have a guard `when e`, and a pattern can have alternatives `p | q`. The restrictions follow Rust:
 
 | Rule | Where it is checked |
 | - | - |
 | All alternatives `p \| q` bind the same names of the same types | Names — parser (`FLICK-S012`), types — checker |
 | A name is bound at most once by one pattern or by the parameters of one function | Parser (`FLICK-S012`) |
-| An or-pattern is allowed in a `match`/`try` branch and nested: in parentheses, record fields and List elements | Grammar |
+| An or-pattern may appear in a `fun`, `match` or `try` branch and inside parentheses, record fields and List elements | Grammar |
 | A guard applies to the whole branch, including all its alternatives, sees the names of its pattern and binds no new ones | Grammar |
 | A guard is a pure expression of type `Bool`; a runtime call in a guard is forbidden, otherwise the order of checking branches would become observable | Checker |
 | A branch with a guard does not count in the exhaustiveness proof | Checker |

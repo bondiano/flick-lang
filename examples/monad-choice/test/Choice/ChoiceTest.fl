@@ -14,10 +14,9 @@ import Test exposing (expect, to)
 step_chooser : (List a)^c -> (StateT (List Int, Int, Int) Identity (Option a))^c
 let step_chooser items =
   nth : Int -> (List a)^c -> Option (a^c)
-  let rec nth idx xs =
-    match xs with
-    | [] -> None
-    | [head, ...rest] -> if idx <= 0 then Some head else nth (idx - 1) rest
+  let rec nth = fun
+    | _, [] -> None
+    | idx, [head, ...rest] -> if idx <= 0 then Some head else nth (idx - 1) rest
   do {
     (cursors, depth, visits) <- StateT.get
     let idx = Option.with_default 0 (List.get depth cursors)

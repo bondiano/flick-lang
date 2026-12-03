@@ -427,7 +427,7 @@ pub(super) fn nested_function(node: &Node, text: &str, taken: &mut Vec<String>) 
 
 /// `count` parameter names `taken` does not hold: `x` for one, else `a`,
 /// `b`, … in order, each with a number after it once the letters are used.
-fn fresh(taken: &[String], count: usize) -> Vec<String> {
+pub(super) fn fresh(taken: &[String], count: usize) -> Vec<String> {
     let letters: Vec<char> = if count == 1 {
         vec!['x']
     } else {

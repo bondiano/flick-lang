@@ -112,7 +112,7 @@ pub(super) fn reach_into(decls: &Decls, t: &Type, out: &mut Caps) {
         }
         Type::Ref(a) => reach_into(decls, a, out),
         Type::Record(f) => f.fields.values().for_each(|x| reach_into(decls, x, out)),
-        Type::Tuple(ts) => ts.iter().for_each(|x| reach_into(decls, x, out)),
+        Type::Tuple(ts) | Type::Stuck(_, ts) => ts.iter().for_each(|x| reach_into(decls, x, out)),
         Type::Captured(inner, c) | Type::Bounded(inner, c) => {
             reach_into(decls, inner, out);
             *out = out.union(c);
@@ -271,6 +271,10 @@ pub fn subst_type(decls: &Decls, t: &Type, sigma: &TypeSubst) -> Type {
         Type::Tag(r) => Type::Tag(subst_row(decls, r, sigma)),
         Type::Dict(c, args) => Type::Dict(
             c.clone(),
+            args.iter().map(|a| subst_type(decls, a, sigma)).collect(),
+        ),
+        Type::Stuck(f, args) => Type::Stuck(
+            f.clone(),
             args.iter().map(|a| subst_type(decls, a, sigma)).collect(),
         ),
         Type::Env(r) => Type::Env(subst_row(decls, r, sigma)),

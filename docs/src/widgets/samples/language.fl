@@ -37,8 +37,7 @@ type Expr a =
   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | Num n -> n
   | Less x y -> eval x < eval y
   | If c t f -> if eval c then eval t else eval f

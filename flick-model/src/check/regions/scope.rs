@@ -250,7 +250,7 @@ impl Checker<'_> {
                 .fields
                 .values()
                 .for_each(|t| self.free_regions_into(t, out)),
-            Type::Tuple(ts) | Type::Dict(_, ts) => {
+            Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
                 ts.iter().for_each(|t| self.free_regions_into(t, out));
             }
             Type::Caps(c) => caps(c, out),
@@ -429,7 +429,9 @@ pub(in crate::check) fn names_into(t: &Type, out: &mut BTreeSet<Name>) {
         Type::Ref(x) => names_into(x, out),
         Type::Layer(a, b, c) => [a, b, c].iter().for_each(|r| row(r, out)),
         Type::Record(f) => f.fields.values().for_each(|t| names_into(t, out)),
-        Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().for_each(|t| names_into(t, out)),
+        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
+            ts.iter().for_each(|t| names_into(t, out));
+        }
         Type::Caps(c) => caps(c, out),
         Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
         Type::Forall(s) => {

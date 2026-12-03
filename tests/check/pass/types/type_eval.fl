@@ -15,7 +15,6 @@ module App.TypeEval exposing (
   element,
   itself,
   renamed,
-  opened,
 )
 
 kind Truth = Yes | No
@@ -111,7 +110,3 @@ let itself s = s
 
 renamed : Verdict (Renamed b) -> Verdict b
 let renamed v = v
-
-// with `t` unknown, `ElemOrSelf t` waits, and equals itself
-opened : ElemOrSelf t -> ElemOrSelf t
-let opened x = x

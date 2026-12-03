@@ -54,6 +54,7 @@ impl Checker<'_> {
                     form: Form::TypeLet {
                         params,
                         recursive: decl.has_token(K::RecKw),
+                        body: None,
                     },
                     variance: Vec::new(),
                     native: None,
@@ -308,8 +309,15 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx);
-            self.type_lets
-                .push((name.clone(), Arc::new(Body { params, term })));
+            let body = Arc::new(Body { params, term });
+            if let Some(TypeDef {
+                form: Form::TypeLet { body: kept, .. },
+                ..
+            }) = self.env.type_def_mut(&name)
+            {
+                *kept = Some(body.clone());
+            }
+            self.type_lets.push((name.clone(), body));
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
                 && !self.exposes_type(&name)
@@ -464,6 +472,7 @@ fn arity(kind: &Kind) -> usize {
 
 mod compare;
 mod coverage;
+mod declared;
 mod eval;
 mod index;
 mod kind_decl;

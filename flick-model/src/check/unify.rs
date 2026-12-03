@@ -101,7 +101,7 @@ impl Checker<'_> {
                     out.insert(m);
                 }
             }
-            Type::Tuple(ts) | Type::Dict(_, ts) => ts
+            Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => ts
                 .iter()
                 .for_each(|t| self.metas_zonked(t, skip_vacuous_bounds, out)),
             Type::Caps(c) => caps(c, out),
@@ -173,6 +173,9 @@ impl Checker<'_> {
             return xs.iter().zip(&ys).try_for_each(|(x, y)| self.unify(x, y));
         }
         let (a, b) = (self.follow(a), self.follow(b));
+        if let Some(done) = self.unify_calls(&a, &b) {
+            return done;
+        }
         match (&a, &b) {
             (Type::Var(Var::Meta(m)), Type::Var(Var::Meta(n))) if m == n => Ok(()),
             (Type::Var(Var::Meta(m)), t) | (t, Type::Var(Var::Meta(m))) => self.unify_meta(*m, t),
