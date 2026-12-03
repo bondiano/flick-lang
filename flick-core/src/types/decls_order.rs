@@ -180,38 +180,4 @@ impl Checker<'_> {
             );
         }
     }
-
-    fn kind_decl(&mut self, decl: &Node) {
-        let Some(name) = self.con_token(decl) else {
-            return;
-        };
-        let kind = Kind::Named {
-            module: self.env.module.clone(),
-            name: name.clone(),
-        };
-        self.env.define_type(
-            &name,
-            TypeDef {
-                kind: kind.clone(),
-                form: Form::Kind,
-                variance: Vec::new(),
-                native: None,
-            },
-        );
-        self.env.declare(Namespace::Type, &name);
-        for variant in decl.nodes().filter(|n| n.kind == K::Variant) {
-            if let Some(member) = self.con_token(variant) {
-                self.env.define_type(
-                    &member,
-                    TypeDef {
-                        kind: kind.clone(),
-                        form: Form::KindMember,
-                        variance: Vec::new(),
-                        native: None,
-                    },
-                );
-                self.env.declare(Namespace::Type, &member);
-            }
-        }
-    }
 }

@@ -155,7 +155,7 @@ impl<K: Kinding, I: Identities> Actual<'_, K, I> {
             Form::Nominal { .. }
             | Form::Adt { .. }
             | Form::Error
-            | Form::Kind
+            | Form::Kind { .. }
             | Form::KindMember
             | Form::TypeLet { .. } => {}
         }

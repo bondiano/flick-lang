@@ -368,7 +368,7 @@ fn kind_note(definition: Option<&TypeDef>) -> Option<String> {
     match definition {
         Some(TypeDef {
             kind,
-            form: Form::Kind,
+            form: Form::Kind { .. },
             ..
         }) => Some(kind_description(kind).to_owned()),
         Some(TypeDef {

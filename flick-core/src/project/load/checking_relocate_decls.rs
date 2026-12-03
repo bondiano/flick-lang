@@ -224,12 +224,17 @@ impl Relocation<'_> {
             K::Named { module, name } => {
                 self.name(module, name);
             }
-            K::Row(inner) => self.kind(inner),
-            K::Arrow(param, result) => {
+            K::Row(inner) | K::List(inner) => self.kind(inner),
+            K::Arrow(param, result) | K::App(param, result) => {
                 self.kind(param);
                 self.kind(result);
             }
+            K::Tuple(parts) => parts.iter_mut().for_each(|k| self.kind(k)),
             K::Type
+            | K::Nat
+            | K::Int
+            | K::Char
+            | K::Var(_)
             | K::Module
             | K::ServiceRow
             | K::ErrorRow
@@ -287,7 +292,7 @@ impl Relocation<'_> {
                     self.ty(ty);
                 }
             }
-            F::Nominal { .. } | F::Error | F::Kind | F::KindMember | F::TypeLet { .. } => {}
+            F::Nominal { .. } | F::Error | F::Kind { .. } | F::KindMember | F::TypeLet { .. } => {}
         }
     }
 
