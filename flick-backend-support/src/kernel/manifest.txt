@@ -319,3 +319,4 @@ toLocaleUpperCase host
 [flick:ui/server] adapter
 [flick:ui/tracing] adapter
 [flick:Version] adapter
+[wit:flick:plugin/compiler@0.6.0] host
