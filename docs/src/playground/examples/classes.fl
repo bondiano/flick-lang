@@ -8,8 +8,7 @@ type Weather = Sun | Rain
   deriving Eq, Show
 
 instance Describe Weather =
-  let describe w =
-    match w with
+  let describe = fun
     | Sun -> "go outside"
     | Rain -> "take an umbrella"
 

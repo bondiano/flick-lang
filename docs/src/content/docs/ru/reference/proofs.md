@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: 4ede55225153d208
+source_hash: 638188d978624a66
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -41,8 +41,7 @@ proof same where same_type a a = refl
 
 ```flick
 is_some : Option a -> Bool
-let is_some v =
-  match v with
+let is_some = fun
   | Some _ -> true
   | None -> false
 
@@ -124,8 +123,7 @@ proof add_zero (x : Int) where equal (x + 0) x = refl
 
 ```flick fail T082
 last : List a -> Option a
-let rec last xs =
-  match xs with
+let rec last = fun
   | [] -> None
   | [x] -> Some x
   | [_, ...rest] -> last rest
@@ -181,9 +179,8 @@ class Wrap (f : Type -> Type) =
 type Box a = Box a
 
 instance Functor Box =
-  let map f value =
-    match value with
-    | Box x -> Box (f x)
+  let map = fun
+    | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
 where equal (map identity v) v =
@@ -210,9 +207,8 @@ proof box where lawful Functor Box = {
 type Box a = Box a
 
 instance Functor Box =
-  let map f value =
-    match value with
-    | Box x -> Box (f x)
+  let map = fun
+    | f, Box x -> Box (f x)
 
 proof box_identity (v : Box a)
 where equal (map identity v) v =

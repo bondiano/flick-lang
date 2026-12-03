@@ -23,8 +23,7 @@ type Listed = Listed (Option String) String Bool
 profiles :
   Atom.Family Key (Atom.Atom (Atom.Async ProfileBody {HttpApi.ClientError, NotFound, Unauthorized}))
 let profiles =
-  Atom.family (fun key ->
-    match key with
+  Atom.family (fun
     | Key jwt name ->
       Atom.query
         ["profiles"]
@@ -40,8 +39,7 @@ let profiles =
 listed :
   Atom.Family Listed (Atom.Atom (Atom.Async ArticlesBody {HttpApi.ClientError, Unauthorized}))
 let listed =
-  Atom.family (fun key ->
-    match key with
+  Atom.family (fun
     | Listed jwt name favorites ->
       Atom.query
         ["articles"]

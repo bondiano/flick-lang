@@ -5,8 +5,10 @@
 mod accessor;
 mod alternatives;
 mod catch_try;
+mod checked;
 mod defer;
 mod extract;
+mod function_clauses;
 mod import_class;
 mod let_else;
 mod lexical;
@@ -20,8 +22,10 @@ mod signature;
 mod to_ref;
 
 use super::Ide;
-use crate::diagnostics::Edit;
-use crate::source::{FileId, Span};
+use crate::diagnostics::{Diagnostic, Edit};
+use crate::source::{FileId, SourceMap, Span};
+
+type AnalyzeEdit<'a> = dyn FnMut(&str) -> Option<(SourceMap, Vec<Diagnostic>)> + 'a;
 
 /// A rewrite: what it does, its LSP kind and its edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +38,28 @@ pub struct Action {
 impl Ide<'_> {
     /// The rewrites offered for the range `start..end` of `file`.
     pub fn actions(&self, file: FileId, start: u32, end: u32) -> Vec<Action> {
+        self.collect_actions(file, start, end, None)
+    }
+
+    /// Check alternative clause rewrites against a fresh analysis of this
+    /// project's sources with the candidate replacing the edited document.
+    pub fn actions_with_analysis(
+        &self,
+        file: FileId,
+        start: u32,
+        end: u32,
+        check: &mut AnalyzeEdit<'_>,
+    ) -> Vec<Action> {
+        self.collect_actions(file, start, end, Some(check))
+    }
+
+    fn collect_actions(
+        &self,
+        file: FileId,
+        start: u32,
+        end: u32,
+        check: Option<&mut AnalyzeEdit<'_>>,
+    ) -> Vec<Action> {
         let mut out: Vec<Action> = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         out.extend(self.scaffold_laws(file, start));
@@ -42,6 +68,7 @@ impl Ide<'_> {
         out.extend(self.import_class(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
+        out.extend(self.function_clauses(file, start, end, check));
         out.extend(self.expand_orelse(file, start));
         out.extend(self.fold_match_to_orelse(file, start));
         out.extend(self.qualify(file, start));
@@ -106,6 +133,8 @@ mod accessor_tests;
 mod alternatives_tests;
 #[cfg(test)]
 mod extract_tests;
+#[cfg(test)]
+mod function_clauses_tests;
 #[cfg(test)]
 mod lexical_tests;
 #[cfg(test)]

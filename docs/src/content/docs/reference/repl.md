@@ -168,9 +168,9 @@ in a terminal with bracketed paste support to keep its line breaks and indentati
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac n = match n with
+.. let rec fac = fun
 ..   | 0 -> 1
-..   | _ -> n * fac (n - 1)
+..   | n -> n * fac (n - 1)
 ..
 flick> fac 5
 120 : Int

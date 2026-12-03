@@ -29,8 +29,7 @@ let empty = {
 }
 
 reason_code : Reason -> Int
-let reason_code reason =
-  match reason with
+let reason_code = fun
   | NonPositiveQuantity -> 1
   | NonPositivePrice -> 2
   | DuplicateId -> 3
@@ -38,8 +37,7 @@ let reason_code reason =
 
 /// A number for the event, for the checksum.
 code : Event -> Int
-let code event =
-  match event with
+let code = fun
   | Traded trade -> trade.taker * 3 + trade.maker * 5 + trade.price * 7 + trade.qty
   | Rested id -> id * 11 + 1
   | Dropped id left -> id * 13 + left

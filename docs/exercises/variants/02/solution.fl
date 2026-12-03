@@ -3,8 +3,7 @@ module Main exposing (main, square_area)
 type Shape = Square Int | Rect Int Int
 
 area : Shape -> Int
-let area shape =
-  match shape with
+let area = fun
   | Square side -> side * side
   | Rect width height -> width * height
 

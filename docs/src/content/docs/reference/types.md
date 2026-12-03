@@ -256,8 +256,7 @@ type Expr a =
   | Lit a
 
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -283,8 +282,7 @@ type, and an arm for one is the warning `FLICK-T010`:
 #   | BoolLit Bool : Expr Bool
 #   | Add (Expr Int) (Expr Int) : Expr Int
 size : Expr Int -> Int
-let rec size e =
-  match e with
+let rec size = fun
   | IntLit _ -> 1
   | Add x y -> size x + size y
 ```
@@ -299,9 +297,9 @@ value is known where it is matched, and nothing from outside the branch gets
 its type from what the branch learned; such a type needs an annotation. A
 `let` in the branch is not generalized. An existential type cannot leave its
 branch (`FLICK-T007`). What a field holds, the value holds, so a scoped
-resource hidden in a value cannot leave its scope either. Only an arm of a
-`match` refines or hides types: the pattern of a `let`, of a parameter or an
-alternative of an or-pattern does not (`FLICK-T058`). Regions retain their
+resource hidden in a value cannot leave its scope either. A `match` arm or a
+function clause can refine or hide types. Attempting this in a `let` pattern,
+an ordinary parameter or an alternative of an or-pattern produces `FLICK-T058`. Regions retain their
 identities; [row indices](../gadts/#row-indices) can be refined.
 
 `TypeEq a b` of the core module `TypeEq` is evidence that two types are one:
@@ -315,11 +313,10 @@ type Ty a =
   | TStr : Ty String
 
 equal_types : forall a b. Ty a -> Ty b -> Option (TypeEq a b)
-let equal_types a b =
-  match (a, b) with
-  | (TInt, TInt) -> Some Refl
-  | (TStr, TStr) -> Some Refl
-  | _ -> None
+let equal_types = fun
+  | TInt, TInt -> Some Refl
+  | TStr, TStr -> Some Refl
+  | _, _ -> None
 
 coerce : forall a b. Ty a -> Ty b -> a -> Option b
 let coerce a b x =

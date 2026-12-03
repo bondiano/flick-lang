@@ -21,9 +21,8 @@ let insert ahead entry entries =
 /// Fills up to `qty` of `taker` from the best of `side` while `good` holds
 /// for its price: the quantity left, the side after and the events.
 fill : Int -> (Int -> Bool) -> Int -> List Entry -> List Event -> (Int, List Entry, List Event)
-let rec fill taker good qty side events =
-  match side with
-  | [maker, ...others] when qty > 0 && good maker.price ->
+let rec fill = fun
+  | taker, good, qty, [maker, ...others], events when qty > 0 && good maker.price ->
     let filled = Int.min qty maker.qty
     let events =
       events ++ [Traded { taker = taker; maker = maker.id; price = maker.price; qty = filled }]
@@ -31,7 +30,7 @@ let rec fill taker good qty side events =
       fill taker good (qty - filled) others events
     else
       (0, [{ ...maker; qty = maker.qty - filled }] ++ others, events)
-  | _ -> (qty, side, events)
+  | _, _, qty, side, events -> (qty, side, events)
 
 holds : Int -> Model -> Option Entry
 let holds id model = List.find (_.id == id) (model.bids ++ model.asks)
@@ -57,11 +56,10 @@ let refusal model order =
 
 /// Whether an order on `side` with `limit` takes a resting `price`.
 good : Side -> Price -> Int -> Bool
-let good side limit price =
-  match (side, limit) with
-  | (_, Market) -> true
-  | (Buy, Limit most) -> price <= most
-  | (Sell, Limit least) -> price >= least
+let good = fun
+  | _, Market, _ -> true
+  | Buy, Limit most, price -> price <= most
+  | Sell, Limit least, price -> price >= least
 
 /// The own side after the unfilled `left` of `order` rests there, or is
 /// dropped.
@@ -92,10 +90,9 @@ let place order model =
 
 /// The model after one command, and what happened.
 step : Command -> Model -> (Model, List Event)
-let step command model =
-  match command with
-  | Cancel id -> cancel id model
-  | Place order ->
+let step = fun
+  | Cancel id, model -> cancel id model
+  | Place order, model ->
     match refusal model order with
     | Some reason -> (model, [Refused order.id reason])
     | None -> place order model

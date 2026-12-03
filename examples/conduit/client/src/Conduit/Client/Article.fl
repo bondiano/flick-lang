@@ -36,8 +36,7 @@ let slug_of text =
 articles :
   Atom.Family Key (Atom.Atom (Atom.Async ArticleBody {HttpApi.ClientError, NotFound, Unauthorized}))
 let articles =
-  Atom.family (fun key ->
-    match key with
+  Atom.family (fun
     | Key jwt slug ->
       Atom.query
         ["articles"]
@@ -144,8 +143,7 @@ module Comments exposing (thread) =
       Key
       (Atom.Atom (Atom.Async CommentsBody {HttpApi.ClientError, NotFound, Unauthorized}))
   let comments =
-    Atom.family (fun key ->
-      match key with
+    Atom.family (fun
       | Key jwt slug ->
         Atom.query
           ["comments"]

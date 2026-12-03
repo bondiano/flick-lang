@@ -15,8 +15,7 @@ let typed term =
 
 /// A showable value shown: only a `match` arm takes its `Show` out.
 shown : Showable -> String
-let shown s =
-  match s with
+let shown = fun
   | Showable x -> show x
 
 suite "interpreter" {
