@@ -21,7 +21,7 @@ effect Abort =
   abort bail : forall a. String ->{} a
 
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 outer_layer : Layer none none {Outer}
 let outer_layer = Layer.succeed Outer { log = fun msg -> say ("outer:" ++ msg) }

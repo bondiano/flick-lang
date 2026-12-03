@@ -190,7 +190,7 @@ in a separate module, so an application that never enables it can drop that code
 
 ```flick
 observe_actions : (Eff r e a)^c ->{r; e} a
-let observe_actions mount = Ui.Tracing.with_action_spans true mount
+let observe_actions = Ui.Tracing.with_action_spans true _
 ```
 
 When enabled, each task an action or event handler of a mounted root runs is a span,

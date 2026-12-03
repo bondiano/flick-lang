@@ -9,7 +9,7 @@ type error Oops = Oops String
 
 /// Prints through the trusted host adapter, which a release may use.
 say : String ->{} Unit
-let say line = Host.raw_stdout_line line
+let say = Host.raw_stdout_line
 
 nap : Float ->{Async} Unit
 let nap millis =

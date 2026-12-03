@@ -18,7 +18,7 @@ and no import of `Main`; it can see private `trim`.
 module Main
 import Test exposing (expect, to)
 # trim : String -> String
-# let trim name = String.trim name
+# let trim = String.trim
 test "private trim" { expect (trim "  Ada  ") |> to.equal "Ada" }
 ```
 

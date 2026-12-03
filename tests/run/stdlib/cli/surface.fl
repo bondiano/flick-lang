@@ -138,7 +138,7 @@ let tags = Cli.between 1 2
 
 /// The text of `text` parsed by the `Cli.Value` instance of `a`.
 parsed : Cli.Value a => String ->{} Result String a
-let parsed text = Cli.parse text
+let parsed = Cli.parse
 
 /// `attempt`, printing the temporary directory `dir` as `$TMP` and a
 /// Windows separator as `/`.

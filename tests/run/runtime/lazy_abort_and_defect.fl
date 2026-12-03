@@ -8,7 +8,7 @@ effect Stop =
   abort stop : forall a. String ->{} a
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 view : Failure e -> List String
 let view f =
@@ -17,7 +17,7 @@ let view f =
   List.map label (Cause.reasons f)
 
 outcome : Exit e Int -> String
-let outcome ex = Exit.match_ (fun v -> "ok:" ++ show v) (fun f -> "fail:" ++ show (view f)) ex
+let outcome = Exit.match_ (fun v -> "ok:" ++ show v) (fun f -> "fail:" ++ show (view f)) _
 
 stopping : (Unit ->{Stop | r; e} Int) ->{r; e} Int
 let stopping body =

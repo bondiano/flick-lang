@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: aa457e59a097a524
+source_hash: c47f49412744f0c0
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -93,8 +93,7 @@ let both left right =
 # let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all numbers =
-  each (fun n -> Log.info "number") numbers
+let log_all = each (fun n -> Log.info "number")
 ```
 
 Если ожидаемый тип не задан, последняя стрелка лямбды становится эффектной
@@ -140,10 +139,10 @@ let log_all numbers =
 #   info : String ->{} Unit
 #
 fail : String ->{; AppError} a
-# let fail message = App.fail message
+# let fail = App.fail
 
 log_line : String ->{Log} Unit
-# let log_line line = Log.info line
+# let log_line = Log.info
 ```
 
 Пустые строки не делают вызов чистым. `a ->{} b` остаётся эффектной
@@ -314,7 +313,7 @@ SendFailed a` возвращает значение, которое не уда�
 #   get : UserId ->{; NotFound} User
 # type error DbUnavailable = DbUnavailable
 # find_user : UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user id = Users.get id
+# let find_user = Users.get
 #
 find_optional : UserId ->{Users; DbUnavailable} Option User
 let find_optional id =
@@ -412,8 +411,7 @@ let load_result id =
 # type error NotFound = NotFound String
 #
 checked : Result NotFound User ->{; NotFound} User
-let checked result =
-  from_result result
+let checked = from_result
 ```
 
 `match` разбирает значение `Errors e` по ошибкам его строки: ветвь
@@ -469,7 +467,7 @@ let to_http e =
   | DbUnavailable -> Http503
 
 mapped : Exit {NotFound, DbUnavailable} String -> Exit {Http404, Http503} String
-let mapped exit = Exit.map_error to_http exit
+let mapped = Exit.map_error to_http _
 ```
 
 `Fail.fail` завершает вычисление с ошибкой напрямую. Вторая строка стрелки —

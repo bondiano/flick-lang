@@ -161,7 +161,7 @@ let semaphores () =
   Platform.stdout_line ("permits: " ++ show (taken, more, one, released, all) ++ " " ++ show three)
 
 capacity_of : PartitionedSemaphore.PartitionedSemaphore k -> Int
-let capacity_of sem = PartitionedSemaphore.capacity sem
+let capacity_of = PartitionedSemaphore.capacity
 
 partitions : Unit ->{Host.Console, Async} Unit
 let partitions () =

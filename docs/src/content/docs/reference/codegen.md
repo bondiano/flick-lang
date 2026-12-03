@@ -112,7 +112,7 @@ untagged type Priority = Low = 1 | High = 2
 
 literals : Enum.Enum t String => List t -> List String
 // `literals Method.all` is `["GET", "POST", "DELETE"]`
-let literals values = List.map Enum.value values
+let literals = List.map Enum.value _
 ```
 
 `==` is canonical structural equality: SameValueZero on numbers, so
@@ -137,7 +137,7 @@ calls are `yield*`; pure calls in it stay plain calls:
 # service Log =
 #   info : String ->{} Unit
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =

@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: c1ded3616bf49ce0
+source_hash: c1dbb71c928abe09
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -128,7 +128,7 @@ untagged type Priority = Low = 1 | High = 2
 
 literals : Enum.Enum t String => List t -> List String
 // `literals Method.all` — `["GET", "POST", "DELETE"]`
-let literals values = List.map Enum.value values
+let literals = List.map Enum.value _
 ```
 
 `==` — каноническое структурное равенство: SameValueZero для чисел, поэтому
@@ -154,7 +154,7 @@ let literals values = List.map Enum.value values
 # service Log =
 #   info : String ->{} Unit
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 load_name : UserId ->{Users, Log; NotFound} String
 let load_name id =

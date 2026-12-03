@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 twice : Functor f => f Float -> f Float
-let twice values = map (* 2) values
+let twice = map (* 2) _
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
