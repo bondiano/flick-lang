@@ -310,7 +310,7 @@ let pick transform opt =
 
 #[test]
 fn a_higher_rank_callback_using_a_generated_schema_keeps_its_prefix() {
-    let source = r#"type alias Data = { label : String }
+    let source = "type alias Data = { label : String }
   deriving Schema
 
 sink : a -> Int
@@ -320,19 +320,19 @@ pick : (forall a. a -> a) -> Option Int -> Int
 let pick transform opt =
   match opt with
   | Some n -> if transform true then sink (transform Data.schema) else n
-  | None -> 0"#;
+  | None -> 0";
     assert!(rewrite(source, "match opt").contains("let pick transform = fun"));
 }
 
 #[test]
 fn a_section_in_a_plugin_hole_must_satisfy_its_expected_higher_rank_type() {
-    let source = r#"apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
+    let source = "apply : ((forall a. a -> a) -> Option Int -> Int) -> Int
 let apply f = f identity (Some 8)
 
 main : Unit ->{Host.Console} Unit
 let main () =
   let _view = ui { text (show (apply (match _2 with | Some n -> if _1 true then _1 n else 1 | None -> 0))) }
-  ()"#;
+  ()";
     unavailable(source, "match _2");
 }
 
