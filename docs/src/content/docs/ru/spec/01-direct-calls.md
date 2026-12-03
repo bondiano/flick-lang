@@ -64,7 +64,7 @@ load_name :
 # type alias UserView = { id : UserId; title : String }
 #
 render : Show a => a -> String
-let render = show _
+let render = show
 
 to_view : User -> UserView
 let to_view user =

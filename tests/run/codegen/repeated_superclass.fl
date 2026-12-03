@@ -25,10 +25,10 @@ instance Iso Celsius Fahrenheit =
   let label _ _ = "C<->F"
 
 there : Iso a b => a -> b
-let there = convert _
+let there = convert
 
 back : Iso a b => b -> a
-let back = convert _
+let back = convert
 
 show_f : Fahrenheit -> String
 let show_f f =

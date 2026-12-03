@@ -153,7 +153,7 @@ let json = codec Profile.schema {
 }
 
 tree : Schema a -> Schema (Tree a)
-let tree item = Tree.schema item
+let tree = Tree.schema _
 
 callback : Ref Float ->{} Float
 let callback counter =

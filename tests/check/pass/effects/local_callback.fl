@@ -19,10 +19,10 @@ service Db =
   save : String ->{} Unit
 
 shout : String ->{Log} Unit
-let shout = Log.info _
+let shout = Log.info
 
 store : String ->{Db} Unit
-let store = Db.save _
+let store = Db.save
 
 lines : Unit ->{Log} Unit
 let lines () =

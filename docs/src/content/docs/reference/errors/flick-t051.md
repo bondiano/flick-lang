@@ -9,5 +9,5 @@ rewrites it. A `None` arm that computes or fails is left alone:
 
 ```flick
 count : Option Float -> Float
-let count = Option.with_default 0 _
+let count = Option.with_default 0
 ```

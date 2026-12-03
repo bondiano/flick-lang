@@ -785,6 +785,20 @@ expression: json
   "docs": {
     "later": "A thunk of `h`."
   },
+  "params": [
+    [
+      "area",
+      1
+    ],
+    [
+      "wrap",
+      1
+    ],
+    [
+      "later",
+      1
+    ]
+  ],
   "instances": [
     {
       "module": "App.Shapes",

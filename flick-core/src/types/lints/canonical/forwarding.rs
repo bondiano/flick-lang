@@ -2,8 +2,9 @@
 //! passes its parameters on to a call is that call's function: `fun x -> f x`
 //! is `f`. With arguments written before them, `fun x -> f a x` is `f a`
 //! only when making `f a` runs nothing: `f` is a constructor or a top-level
-//! function of this module with more written parameters than the arguments,
-//! and each argument is a value. Otherwise it is the application hole
+//! function, of this module or as its interface records it, with more
+//! written parameters than the arguments, and each argument is a value. A
+//! class method or a service operation is `f` unapplied. Otherwise it is the application hole
 //! `f a _`, which is checked and lowered as that `fun`, so every evaluation
 //! stays at the call. A composition evaluates its operands once, where it is
 //! written: an accessor composed with an operator section is the anonymous
@@ -12,12 +13,14 @@
 use std::iter;
 
 use super::super::super::Checker;
+use super::super::super::env::Form;
 use super::super::super::holes::{app_hole, has_hole};
 use super::super::super::kinds::Kind;
 use super::super::super::pipes::composition;
 use super::super::super::sugar_lints::unparen;
 use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
+use super::super::single;
 use super::{Family, Function};
 use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;
@@ -29,6 +32,7 @@ pub(super) fn hole_function(call: &Node) -> Option<Function<'_>> {
     Some(Function {
         family: Family::ApplicationHole,
         declaration: false,
+        own_type: false,
         uses: vec![vec![hole.range()]],
         body: call,
     })
@@ -78,8 +82,13 @@ impl Checker<'_> {
                 || self.typing.hole_body_lifts.contains_key(at)
                 || self.typing.hole_body_coercions.contains_key(at)
         });
+        let owned = if f.declaration {
+            f.own_type
+        } else {
+            self.declared_alone(call)
+        };
         if let Some(applied) = applied.filter(|_| trailing && !retyped)
-            && self.made_by_nothing(head, applied)
+            && self.made_by_nothing(head, applied, owned)
         {
             let text = iter::once(head)
                 .chain(applied.iter().copied())
@@ -106,39 +115,109 @@ impl Checker<'_> {
         out
     }
 
-    /// Whether evaluating `head` applied to `applied` runs nothing: `head`
-    /// is a value, each argument is one, and the application only builds a
-    /// function, of a constructor or of a top-level function of this module
-    /// that names more parameters than it is given.
-    fn made_by_nothing(&self, head: &Node, applied: &[&Node]) -> bool {
+    /// Whether evaluating `head` applied to `applied` runs nothing: each
+    /// argument is a value, and the application only builds a function, of
+    /// a constructor or of a top-level function that names more parameters
+    /// than it is given. A local, a class method or a service operation is
+    /// that only unapplied: a method's instance and an operation's service
+    /// are found when it is called.
+    fn made_by_nothing(&self, head: &Node, applied: &[&Node], owned: bool) -> bool {
         let head = unparen(head);
-        if !self.is_pure_value(head) || !applied.iter().all(|a| self.is_pure_value(a)) {
+        let made = |a: &&Node| {
+            if owned {
+                self.builds_nothing(a)
+            } else {
+                self.is_pure_value(a)
+            }
+        };
+        if self.has_purity_overlay(head.range()) || !applied.iter().all(made) {
             return false;
         }
+        // the value is checked against the `fun`'s type as a whole rather
+        // than applied: only a type that checks the same way
+        let imported = |module: &str, name: &str| {
+            let entity = Entity {
+                module: module.to_owned(),
+                namespace: Namespace::Value,
+                name: name.to_owned(),
+            };
+            self.env.value(&entity).is_some_and(plain)
+        };
         match self.typing.names.get(&head.range()) {
             // `T.prove` and a constructor with an invariant are no function
             // to name alone: each is only applied, where its argument is proved
-            Some(Ref::Constructor(c)) => self.proofs.bound(&c.module, &c.name).is_none(),
-            Some(Ref::Local) => applied.is_empty(),
+            Some(Ref::Constructor(c)) => {
+                self.is_pure_value(head) && self.proofs.bound(&c.module, &c.name).is_none()
+            }
+            Some(Ref::Local) => self.is_pure_value(head) && applied.is_empty(),
+            Some(Ref::Value { module, name }) if *module == self.env.module => {
+                self.is_pure_value(head)
+                    && self.signed_type(name).is_some_and(|t| plain(&t))
+                    && (applied.is_empty() || self.written_params(name) > applied.len())
+            }
             Some(Ref::Value { module, name }) => {
-                // the value is checked against the `fun`'s type as a whole
-                // rather than applied: only a type that checks the same way
-                let scheme = if *module == self.env.module {
-                    self.signed_type(name)
-                } else {
-                    let entity = Entity {
-                        module: module.clone(),
-                        namespace: Namespace::Value,
-                        name: name.clone(),
-                    };
-                    self.env.value(&entity).cloned()
-                };
-                scheme.is_some_and(|t| plain(&t))
+                self.is_pure_value(head)
+                    && imported(module, name)
                     && (applied.is_empty()
-                        || (*module == self.env.module
-                            && self.written_params(name) > applied.len()))
+                        || (owned && self.imported_params(module, name) > applied.len()))
+            }
+            Some(Ref::Method { module, name }) => {
+                owned && applied.is_empty() && imported(module, name)
+            }
+            Some(Ref::Operation { service, name, .. }) => {
+                owned
+                    && applied.is_empty()
+                    && self.declared_operation(service, name).is_some_and(plain)
             }
             _ => false,
+        }
+    }
+
+    /// Whether evaluating the argument `arg` runs nothing: it is a value, or
+    /// a function written there, whose body runs only when it is called.
+    fn builds_nothing(&self, arg: &Node) -> bool {
+        self.is_pure_value(arg)
+            || (!self.has_purity_overlay(arg.range())
+                && matches!(
+                    unparen(arg).kind,
+                    K::FunExpr | K::SectionExpr | K::OperatorSection | K::AccessorExpr
+                ))
+    }
+
+    /// Whether `call` is all a top-level declaration without parameters
+    /// is, `let f = g a _`, under a plain signature: the type the call is
+    /// checked against is then the declaration's own.
+    fn declared_alone(&self, call: &Node) -> bool {
+        let Some(root) = self.root else { return false };
+        (root.nodes().filter(|n| n.kind == K::LetDecl)).any(|decl| {
+            let parts: Vec<&Node> = decl.nodes().collect();
+            let name = parts.first().map_or("", |n| self.source_of(n).trim());
+            !parts.iter().any(|n| n.kind == K::Params)
+                && (parts.iter().find(|n| n.kind == K::Block))
+                    .and_then(|b| single(b))
+                    .is_some_and(|b| unparen(b).range() == call.range())
+                && self.signed_type(name).is_some_and(|t| plain(&t))
+        })
+    }
+
+    /// The parameters the definition of `module`'s exported value `name`
+    /// names, as its interface records them; none when it does not.
+    fn imported_params(&self, module: &str, name: &str) -> usize {
+        (self.env.interface(module).into_iter())
+            .flat_map(|i| &i.params)
+            .find(|(n, _)| n == name)
+            .map_or(0, |(_, params)| *params)
+    }
+
+    /// The type the service `service` (`Module.Service`) declares for its
+    /// operation `name`.
+    fn declared_operation(&self, service: &str, name: &str) -> Option<&Type> {
+        let (module, service) = service.rsplit_once('.')?;
+        match &self.env.type_def(module, service)?.form {
+            Form::Service { operations, .. } => {
+                (operations.iter()).find(|o| o.name == name).map(|o| &o.ty)
+            }
+            _ => None,
         }
     }
 
@@ -183,7 +262,7 @@ impl Checker<'_> {
 /// and with no capture qualifier or packed module inside. A region or a
 /// capture of the value is checked against the `fun`'s whole type, which
 /// may refuse what the application accepts.
-fn plain(t: &Type) -> bool {
+pub(super) fn plain(t: &Type) -> bool {
     fn inner(t: &Type) -> bool {
         match t {
             Type::Forall { .. }

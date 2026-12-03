@@ -16,5 +16,5 @@ service Users =
 
 // was: load_user : UserId -> User
 load_user : UserId ->{Users; NotFound} User
-let load_user = Users.get _
+let load_user = Users.get
 ```

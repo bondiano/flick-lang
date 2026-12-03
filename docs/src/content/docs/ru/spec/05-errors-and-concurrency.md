@@ -202,7 +202,7 @@ type error DbUnavailable = DbUnavailable String
 
 find_user :
   UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user = Users.get _
+# let find_user = Users.get
 
 find_optional :
   UserId ->{Users; DbUnavailable} Option User

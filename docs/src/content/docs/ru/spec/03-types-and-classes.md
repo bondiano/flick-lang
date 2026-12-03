@@ -68,7 +68,7 @@ class Show a =
   show : a -> String
 
 render : Show a => a -> String
-let render = show _
+let render = show
 ```
 
 ```ts

@@ -9,6 +9,7 @@
 //! application, operator section, application hole, anonymous section,
 //! numbered section, composition, lambda.
 
+mod declarations;
 mod forwarding;
 
 use super::super::holes::has_hole;
@@ -72,6 +73,9 @@ struct Function<'n> {
     family: Family,
     /// Whether it is a declaration's parameters and body.
     declaration: bool,
+    /// Whether it is checked against a plain type of its own (see
+    /// `declarations`), so that more heads may stand for it.
+    own_type: bool,
     /// Each parameter's uses in `body`, by range.
     uses: Vec<Vec<(u32, u32)>>,
     body: &'n Node,
@@ -143,57 +147,6 @@ impl Checker<'_> {
             }
             _ => {}
         }
-    }
-
-    /// `let f x = x + 1` as `let f = (+ 1)`: a private or local declaration
-    /// with plain parameters, keeping its name, signature and documentation.
-    fn shorten_declaration(&mut self, decl: &Node, top: bool) {
-        let Some(params) = decl.nodes().find(|n| n.kind == K::Params) else {
-            return;
-        };
-        // a result annotation, `rec`, a contract, an attribute or a native
-        // body is written on the parameters, and a public declaration keeps
-        // its own
-        let written_form = decl.has_token(K::Colon)
-            || decl.has_token(K::RecKw)
-            || decl.has_token(K::MutKw)
-            || decl.has_token(K::LazyKw)
-            || decl.has_token(K::AssertKw)
-            || decl
-                .nodes()
-                .any(|n| matches!(n.kind, K::Contract | K::Attribute | K::NativeOverride));
-        let name = decl.nodes().next().map_or("", |n| self.source_of(n).trim());
-        if written_form || (top && self.exposes(name)) {
-            return;
-        }
-        let Some(body) = decl.nodes().find(|n| n.kind == K::Block) else {
-            return;
-        };
-        let params: Vec<&Node> = params.nodes().collect();
-        let function = single(body)
-            .and_then(|b| self.function_of(&params, b))
-            .map(|f| Function {
-                declaration: true,
-                ..f
-            });
-        let (start, _) = params.first().map_or((0, 0), |p| p.range());
-        let (_, end) = body.range();
-        self.shorten(decl, function, Some((start, end)));
-    }
-
-    /// Whether the module's `exposing` names `name`, or exposes everything.
-    fn exposes(&self, name: &str) -> bool {
-        let Some(root) = self.root else { return true };
-        root.nodes()
-            .filter(|n| n.kind == K::ModuleHeader)
-            .flat_map(|h| h.nodes().filter(|n| n.kind == K::Exposing))
-            .any(|exposing| {
-                exposing.has_token(K::DotDot)
-                    || exposing.nodes().any(|item| {
-                        let text = self.source_of(item).trim();
-                        text == ".." || text == name
-                    })
-            })
     }
 
     /// Reports `function`, written as `whole`, when a shorter form spells it.
@@ -315,6 +268,7 @@ impl Checker<'_> {
         (!rebound).then_some(Function {
             family: Family::Lambda,
             declaration: false,
+            own_type: false,
             uses,
             body,
         })
@@ -343,6 +297,7 @@ impl Checker<'_> {
                 Family::Anonymous
             },
             declaration: false,
+            own_type: false,
             uses,
             body: section.nodes().next()?,
         })

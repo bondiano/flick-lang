@@ -47,10 +47,10 @@ db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
 571702ee93732db9  08-type-programming-and-edsl:121  component counter (start : Float) =
 c604707b0399741b  08-type-programming-and-edsl:156  import Cli
 5fa4bf429dc34f4f  01-direct-calls:8  type UserId = UserId String
-bec07a248a0ae5b2  01-direct-calls:57  type UserId = UserId String
-2afa6c9a30eaed72  03-types-and-classes:67  class Show a =
+c569a511e03870bd  01-direct-calls:57  type UserId = UserId String
+b2881b394cb432c9  03-types-and-classes:67  class Show a =
 7e5240abca0f6eb1  04-higher-order:8  type UserId = UserId String
-e8e29b31178d2f27  05-errors-and-concurrency:195  type UserId = UserId String
+0a54075012eb20ac  05-errors-and-concurrency:195  type UserId = UserId String
 5fa4bf429dc34f4f  06-typescript-and-ffi:100  type UserId = UserId String
 b1e3fbad5b3bbe2a  07-schema:59  refined type Email = String where Checks.email
 e76d7502159dcce7  07-schema:148  type Tree a =

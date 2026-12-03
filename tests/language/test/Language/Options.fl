@@ -43,7 +43,7 @@ poly_id : a -> a
 let poly_id x = x
 
 poly_show : Show a => a -> String
-let poly_show = show _
+let poly_show = show
 
 encode_codec : PureCodec Json a -> a -> String
 let encode_codec c v =

@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: c52ebbaa94f12969
+source_hash: c47f49412744f0c0
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -93,7 +93,7 @@ let both left right =
 # let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all = each (fun n -> Log.info "number") _
+let log_all = each (fun n -> Log.info "number")
 ```
 
 Если ожидаемый тип не задан, последняя стрелка лямбды становится эффектной
@@ -142,7 +142,7 @@ fail : String ->{; AppError} a
 # let fail = App.fail
 
 log_line : String ->{Log} Unit
-# let log_line = Log.info _
+# let log_line = Log.info
 ```
 
 Пустые строки не делают вызов чистым. `a ->{} b` остаётся эффектной
@@ -313,7 +313,7 @@ SendFailed a` возвращает значение, которое не уда�
 #   get : UserId ->{; NotFound} User
 # type error DbUnavailable = DbUnavailable
 # find_user : UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user = Users.get _
+# let find_user = Users.get
 #
 find_optional : UserId ->{Users; DbUnavailable} Option User
 let find_optional id =

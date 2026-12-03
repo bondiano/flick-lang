@@ -45,13 +45,13 @@ poly_swap : (a, b) -> (b, a)
 let poly_swap (a, b) = (b, a)
 
 poly_show : Show a => a -> String
-let poly_show = show _
+let poly_show = show
 
 poly_eq : Eq a => a -> a -> Bool
-let poly_eq a b = eq a b
+let poly_eq = eq
 
 poly_cmp : Ord a => a -> a -> Ordering
-let poly_cmp a b = compare a b
+let poly_cmp = compare
 
 is_lt_int : Int -> Int -> Bool
 let is_lt_int a b = compare a b == LT

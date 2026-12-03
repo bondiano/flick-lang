@@ -31,7 +31,7 @@ service Db =
   query : String ->{} String
 
 unused : String ->{Db} String
-let unused = Db.query _
+let unused = Db.query
 
 main : Unit ->{} Unit
 let main () = ()

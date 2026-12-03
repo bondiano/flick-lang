@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: 82683e4f6b3e374b
+source_hash: 5a12cb5356d65645
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -77,7 +77,7 @@ type alias Orders = {...Reads, Billing; OrderNotFound}
 type alias Quiet = {...Orders, -Log; -InvalidEmail}
 
 load : UserId ->{...Orders} User
-let load = Users.get _
+let load = Users.get
 
 wider : UserId ->{...Orders, Async | r; Boom} User
 let wider = load

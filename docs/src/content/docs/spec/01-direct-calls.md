@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: 3e0b97b6fa7875c1
+source_hash: b910b2d8bc9d30b1
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -61,7 +61,7 @@ Every named function at the top level has a full signature directly above its de
 # type alias UserView = { id : UserId; title : String }
 #
 render : Show a => a -> String
-let render = show _
+let render = show
 
 to_view : User -> UserView
 let to_view user =

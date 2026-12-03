@@ -164,3 +164,56 @@ fn a_declaration_the_rewrite_cannot_keep_stays_as_written() {
     assert_eq!(t004(&short), t004(&unsigned));
     assert_eq!(t004(&unsigned), 1);
 }
+
+/// A class method and a service operation are named alone, since each finds
+/// its instance or its service only when called. A function of another
+/// module is applied to fewer arguments than its definition names, as the
+/// interface records them, and so is one of this module given a function
+/// written there. An argument that a call computes keeps the hole, so that
+/// it is computed at each call.
+#[test]
+fn methods_operations_and_imported_functions_take_their_shorter_forms() {
+    let module = |body: &str| {
+        format!(
+            "module App.Main exposing (main)\n\nservice Greeter =\n  greet : String ->{{}} String\n\n{body}main : Unit -> Int\nlet main () = 0\n"
+        )
+    };
+    for (written, short) in [
+        (
+            "render : Int -> String\nlet render x = show x\n\n",
+            "let render = show\n",
+        ),
+        (
+            "speak : String ->{Greeter} String\nlet speak name = Greeter.greet name\n\n",
+            "let speak = Greeter.greet\n",
+        ),
+        (
+            "count : Option Int -> Int\nlet count o = Option.with_default 0 o\n\n",
+            "let count = Option.with_default 0\n",
+        ),
+        (
+            "keep : (Int -> Bool) -> List Int -> List Int\nlet keep p xs = if List.any p xs then xs else []\n\nadults : List Int -> List Int\nlet adults xs = keep (>= 18) xs\n\n",
+            "let adults = keep (>= 18)\n",
+        ),
+        (
+            "timed : Int -> Int\nlet timed x = Int.max (List.length [1, 2]) x\n\n",
+            "let timed = Int.max (List.length [1, 2]) _\n",
+        ),
+        // an argument keeps the hole: the type expected there may check a
+        // method apart from a `fun`, as `Pool.use` does with its region
+        (
+            "labels : List Int -> List String\nlet labels xs = List.map (fun x -> show x) xs\n\n",
+            "List.map (show _)",
+        ),
+    ] {
+        let short_source = shortened(&module(written));
+        assert!(short_source.contains(short), "{short} in:\n{short_source}");
+    }
+    // the interface records the parameters a definition names, and none of
+    // a value that is a function
+    let source = "module App.Main exposing (two, none)\n\ntwo : Int -> Int -> Int\nlet two a b = a + b\n\nnone : Int -> Int -> Int\nlet none = (+)\n";
+    let (_, interface) =
+        check_text_at("App.Main", source, types::builtins(), Thresholds::default())
+            .expect("checks");
+    assert_eq!(interface.params, [("two".to_owned(), 2)]);
+}

@@ -15,7 +15,7 @@ let compose f g x = f (g x)
 
 /// Fails at 0.
 inverse : Int -> Int
-let inverse = Int.unsafe_div 1 _
+let inverse = Int.unsafe_div 1
 
 shown : Option Int -> String
 let shown v =

@@ -17,7 +17,7 @@ let say = Platform.stdout_line
 
 /// The operation in a function of its own, run under each provider.
 greeting : String ->{Greeter} String
-let greeting = Greeter.greet _
+let greeting = Greeter.greet
 
 /// A provider per turn, and the one around the loop between them.
 looped : Unit ->{Greeter, Host.Console} Unit

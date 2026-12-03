@@ -84,7 +84,7 @@ row variables of the called function, its calls decide them:
 # let each f xs = List.each_effect f xs
 #
 log_all : List Float ->{Log; none} Unit
-let log_all = each (fun n -> Log.info "number") _
+let log_all = each (fun n -> Log.info "number")
 ```
 
 Where no type is expected, a lambda's last arrow is runtime exactly when its
@@ -127,7 +127,7 @@ fail : String ->{; AppError} a
 # let fail = App.fail
 
 log_line : String ->{Log} Unit
-# let log_line = Log.info _
+# let log_line = Log.info
 ```
 
 An empty row does not make a call pure. `a ->{} b` is still a runtime arrow:
@@ -291,7 +291,7 @@ handlers need is added:
 #   get : UserId ->{; NotFound} User
 # type error DbUnavailable = DbUnavailable
 # find_user : UserId ->{Users; NotFound, DbUnavailable} User
-# let find_user = Users.get _
+# let find_user = Users.get
 #
 find_optional : UserId ->{Users; DbUnavailable} Option User
 let find_optional id =

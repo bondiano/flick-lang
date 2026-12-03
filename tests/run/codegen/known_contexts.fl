@@ -46,7 +46,7 @@ let wrapped x = area (Some x) + area x
 
 /// A dictionary passed on.
 labelled : Area a => a -> String
-let labelled = label _
+let labelled = label
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
