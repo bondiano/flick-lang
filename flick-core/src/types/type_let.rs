@@ -359,12 +359,16 @@ impl Checker<'_> {
             free: Some(free),
             ..Elab::default()
         };
+        for var in &self.cx.tyvars {
+            cx.locals.push((var.name.clone(), var.kind.clone()));
+            cx.outer.push(var.ty.clone());
+        }
         let term = self.index(node, expected, &mut cx);
         self.settle_indices(&mut cx);
         let thunk = Type::Index(Box::new(Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(term),
-                env: Vec::new(),
+                env: cx.outer,
             },
             args: Vec::new(),
         }));

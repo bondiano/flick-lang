@@ -36,6 +36,11 @@ pub(super) struct Elab {
     /// Where the expression stands in a type, what a new type variable
     /// there means.
     pub(super) free: Option<Free>,
+    /// The values of the names bound outside the expression, the bottom of
+    /// `locals`: the type variables around a type it is written in, which a
+    /// closure keeps in its environment, where substitution and the region
+    /// checks see them.
+    pub(super) outer: Vec<Type>,
 }
 
 impl Elab {
@@ -273,7 +278,7 @@ impl Checker<'_> {
     /// A name in an expression and its kind: a bound name, a variable of the
     /// signature around it, or a type-level name in scope; a term is an
     /// error of its phase.
-    fn index_name(&mut self, node: &Node, cx: &Elab) -> Option<(Term, Kind)> {
+    fn index_name(&mut self, node: &Node, cx: &mut Elab) -> Option<(Term, Kind)> {
         let lowercase = node
             .child_tokens()
             .last()
@@ -293,8 +298,11 @@ impl Checker<'_> {
             return Some((Term::Ty(var.ty.clone(), Vec::new()), var.kind.clone()));
         }
         if let Some(free) = cx.free {
+            // a variable the type brings in here is bound outside the expression
             let (ty, kind) = self.type_name(node, free)?;
-            return Some((Term::Ty(ty, Vec::new()), kind));
+            cx.locals.insert(0, (name, kind.clone()));
+            cx.outer.insert(0, ty);
+            return Some((Term::Var(cx.index_of(0)), kind));
         }
         let span = self.span(node);
         if cx.terms.contains(&name)

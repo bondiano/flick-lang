@@ -1,0 +1,79 @@
+module App.TypeSafety exposing (..)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type Neg : Type -> Type
+type let Neg a = a -> Unit
+
+// `a -> Unit` and `Neg a` both place `a` left of an arrow
+type FunBox a = FunBox (a -> Unit)
+
+type NegBox a = NegBox (Neg a)
+
+fun_widens : FunBox ((Float -> Float)^{c}) -> FunBox ((Float -> Float)^{c, d})
+let fun_widens x = x
+
+neg_widens : NegBox ((Float -> Float)^{c}) -> NegBox ((Float -> Float)^{c, d})
+let neg_widens x = x
+
+fun_narrows : FunBox ((Float -> Float)^{c, d}) -> FunBox ((Float -> Float)^{c})
+let fun_narrows x = x
+
+neg_narrows : NegBox ((Float -> Float)^{c, d}) -> NegBox ((Float -> Float)^{c})
+let neg_narrows x = x
+
+// a call that waits gives no evidence for the parameters it may hide
+type Choose : Truth -> Type -> Type
+type let Choose b t = if b then t else Unit
+
+type Held b a = Held (Choose b a)
+
+held_widens : Held Yes ((Float -> Float)^{c}) -> Held Yes ((Float -> Float)^{c, d})
+let held_widens x = x
+
+held_narrows : Held Yes ((Float -> Float)^{c, d}) -> Held Yes ((Float -> Float)^{c})
+let held_narrows x = x
+
+type File (s : Region)
+
+type error OpenError = OpenError String
+
+service FileSystem =
+  open_scoped : forall s. String ->{Scope s; OpenError} File s
+
+type Pick : Truth -> (Truth -> Type) -> Type
+type let Pick b f = if b then f b else Unit
+
+// the closure's argument holds no region: the file's is in what it captured
+service Leaks =
+  hold : forall s b. File s -> Verdict b ->{} Pick b (fun _ -> File s)
+
+kept_waiting : Verdict b -> String ->{FileSystem, Leaks; OpenError} Unit
+let kept_waiting v path =
+  let _kept = scope {
+    let file = FileSystem.open_scoped path
+    Leaks.hold file v
+  }
+  ()
+
+yes : Verdict Yes
+let yes = Verdict
+
+kept_reduced : String ->{FileSystem, Leaks; OpenError} Unit
+let kept_reduced path =
+  let _kept = scope {
+    let file = FileSystem.open_scoped path
+    Leaks.hold file yes
+  }
+  ()
+
+//~ FLICK-G001 @16:20-16:21 this value holds `d`, but the expected type `(Float -> Float)^{c}` allows only `c`
+//~ FLICK-G001 @19:20-19:21 this value holds `d`, but the expected type `(Float -> Float)^{c}` allows only `c`
+//~ FLICK-G001 @22:21-22:22 this value holds `d`, but the expected type `(Float -> Float)^{c}` holds no captures: add the region to the qualifier: `
+//~ FLICK-G001 @25:21-25:22 this value holds `d`, but the expected type `(Float -> Float)^{c}` holds no captures: add the region to the qualifier: `
+//~ FLICK-T003 @34:21-34:22 expected `Held Yes (Float -> Float)^{c, d}`, found `(Held Yes (Float -> Float)^{c})^captures$0`
+//~ FLICK-T003 @37:22-37:23 expected `Held Yes (Float -> Float)^{c}`, found `(Held Yes (Float -> Float)^{c, d})^captures$0`
+//~ FLICK-G002 @56:5-57:22 the value of this `scope` has type `Pick b (fun …)`: region `s` ends with its `scope`, so the value cannot leave it
+//~ FLICK-G002 @67:5-68:24 the value of this `scope` has type `Pick Yes (fun …)`: region `s` ends with its `scope`, so the value cannot leave it
