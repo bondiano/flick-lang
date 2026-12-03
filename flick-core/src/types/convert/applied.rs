@@ -52,7 +52,7 @@ impl Checker<'_> {
         let mut ty = head;
         for arg in args {
             let (param, result) = match self.kinds.resolve(&kind) {
-                Kind::Arrow(p, r) => (*p, *r),
+                Kind::Arrow(p, r) | Kind::Fun(p, r) => (*p, *r),
                 Kind::Meta(_) => {
                     let (p, r) = (self.kinds.fresh(), self.kinds.fresh());
                     let _ = self.kinds.unify(&kind, &Kind::arrow(p.clone(), r.clone()));

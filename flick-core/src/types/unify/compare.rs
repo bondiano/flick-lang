@@ -126,6 +126,13 @@ impl Checker<'_> {
     ) -> Cow<'a, Type> {
         let mut t = self.store.head(t);
         for _ in 0..64 {
+            // a type-level call reduces once what it waits for is known
+            if let Type::Index(_) = *t
+                && let Some(reduced) = self.reduce_head(&t)
+            {
+                t = Cow::Owned(reduced);
+                continue;
+            }
             // only an application or a constructor has a head to reduce
             if !matches!(*t, Type::App { .. } | Type::Con { .. }) {
                 break;
@@ -333,7 +340,7 @@ impl Checker<'_> {
             (Type::Skolem(x), Type::Skolem(y)) if x == y => Ok(()),
             (Type::Var(x), Type::Var(y)) | (Type::Symbol(x), Type::Symbol(y)) if x == y => Ok(()),
             (Type::Con { .. }, Type::Con { .. }) if a == b => Ok(()),
-            (Type::Index(x), Type::Index(y)) => self.unify_indices(x, y, (&a, &b)),
+            (Type::Index(_), _) | (_, Type::Index(_)) => self.unify_index_with(&a, &b),
             (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
                 // an argument that is no error explains itself better than the application
                 self.unify(h1, h2).map_err(|m| {

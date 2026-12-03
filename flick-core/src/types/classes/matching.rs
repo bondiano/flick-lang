@@ -5,7 +5,8 @@
 use super::has_metas;
 use crate::types::Elem;
 use crate::types::regions::strip_live;
-use crate::types::ty::{Row, Type};
+use crate::types::ty::{Index, Row, Type};
+use crate::types::type_let::waits;
 
 /// Whether a head matches; `Unknown` when only unknown types in the
 /// constraint stand in the way.
@@ -43,6 +44,17 @@ pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
             }
         },
         (_, Type::Meta(_)) => Match::Unknown,
+        // a type-level call that waits may still reduce to what the head
+        // names; a call is never taken apart to choose its arguments
+        (_, Type::Index(_)) if waits(target) => Match::Unknown,
+        (Type::Index(p), Type::Index(t)) => match (&**p, &**t) {
+            (Index::List(ps), Index::List(ts)) if ps.len() == ts.len() => ps
+                .iter()
+                .zip(ts)
+                .fold(Match::Yes, |m, (a, b)| m.and(|| match_type(a, b, subst))),
+            _ if p == t => Match::Yes,
+            _ => Match::No,
+        },
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
             match_type(h1, h2, subst).and(|| match_type(a1, a2, subst))
         }

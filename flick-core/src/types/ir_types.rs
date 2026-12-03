@@ -29,7 +29,7 @@ pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
         | Kind::Var(_)
         | Kind::Meta(_) => true,
         Kind::Row(inner) => is_layout_kind(inner),
-        Kind::Arrow(_, result) => is_layout_kind(result),
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => is_layout_kind(result),
         Kind::ServiceRow
         | Kind::ErrorRow
         | Kind::CaptureRow

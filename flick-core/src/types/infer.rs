@@ -47,7 +47,9 @@ struct OpenFunction {
 
 impl<'c> Checker<'c> {
     pub fn check(&mut self, node: &Node, expected: &Type) {
+        let outer = self.cx.index.at.replace(self.span(node));
         self.check_value(node, expected);
+        self.cx.index.at = outer;
     }
 
     /// Whether `node` names a top-level value, a constructor or an operation,
@@ -362,6 +364,13 @@ impl<'c> Checker<'c> {
     }
 
     pub fn infer(&mut self, node: &Node) -> Type {
+        let outer = self.cx.index.at.replace(self.span(node));
+        let ty = self.infer_here(node);
+        self.cx.index.at = outer;
+        ty
+    }
+
+    fn infer_here(&mut self, node: &Node) -> Type {
         // `use p <- e` and the rest of its block are `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.infer(app));

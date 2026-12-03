@@ -155,9 +155,12 @@ fn kind_is_closed(kind: &Kind) -> bool {
         | Kind::Int
         | Kind::Char
         | Kind::Var(_) => true,
-        Kind::Row(_) | Kind::Arrow(..) | Kind::List(_) | Kind::Tuple(_) | Kind::App(..) => {
-            kind.parts().into_iter().all(kind_is_closed)
-        }
+        Kind::Row(_)
+        | Kind::Arrow(..)
+        | Kind::Fun(..)
+        | Kind::List(_)
+        | Kind::Tuple(_)
+        | Kind::App(..) => kind.parts().into_iter().all(kind_is_closed),
         Kind::Meta(_) => false,
     }
 }

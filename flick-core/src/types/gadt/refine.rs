@@ -9,7 +9,8 @@ use super::row_facts::{self, Equation, RowKind};
 use crate::types::Checker;
 use crate::types::kinds::Kind;
 use crate::types::regions::{AliasKey, Unfold, leave_alias};
-use crate::types::ty::{Binder, Type};
+use crate::types::ty::{Binder, Index, Type};
+use crate::types::type_let::waits;
 
 /// The outcome of matching a constructor against a value's type.
 #[derive(Debug, Clone, PartialEq)]
@@ -325,6 +326,15 @@ impl Refiner<'_, '_> {
                     _ => Err(Stop::Unsupported(Unsupported::Row)),
                 }
             }
+            // from `F a ~ F b` a branch learns nothing of `a` and `b`
+            (Type::Index(_), _) | (_, Type::Index(_)) if waits(&a) || waits(&b) => {
+                if a == b {
+                    Ok(())
+                } else {
+                    Err(Stop::Unknown)
+                }
+            }
+            (Type::Index(x), Type::Index(y)) => self.unify_index_data(x, y),
             (Type::Record(_) | Type::Row(_) | Type::Union(..) | Type::Without { .. }, _)
             | (_, Type::Record(_) | Type::Row(_) | Type::Union(..) | Type::Without { .. }) => {
                 if self.full(&a) == self.full(&b) {
@@ -332,6 +342,35 @@ impl Refiner<'_, '_> {
                 } else {
                     Err(Stop::Unsupported(Unsupported::Row))
                 }
+            }
+            _ => Err(Stop::Impossible),
+        }
+    }
+
+    /// Index data unify by their constructors, which are injective.
+    fn unify_index_data(&mut self, left: &Index, right: &Index) -> Result<(), Stop> {
+        let number = |n: i64| Type::Index(Box::new(Index::Int(n)));
+        let list = |items: &[Type]| Type::Index(Box::new(Index::List(items.to_vec())));
+        match (left, right) {
+            _ if left == right => Ok(()),
+            (Index::List(lefts), Index::List(rights)) if lefts.len() == rights.len() => lefts
+                .iter()
+                .zip(rights)
+                .try_for_each(|(l, r)| self.unify(l, r)),
+            (Index::Cons(head, tail), Index::Cons(other_head, other_tail)) => {
+                self.unify(head, other_head)?;
+                self.unify(tail, other_tail)
+            }
+            (Index::Cons(head, tail), Index::List(items))
+            | (Index::List(items), Index::Cons(head, tail))
+                if !items.is_empty() =>
+            {
+                self.unify(head, &items[0])?;
+                self.unify(tail, &list(&items[1..]))
+            }
+            (Index::Succ(inner), Index::Succ(other)) => self.unify(inner, other),
+            (Index::Succ(inner), Index::Int(n)) | (Index::Int(n), Index::Succ(inner)) if *n > 0 => {
+                self.unify(inner, &number(n - 1))
             }
             _ => Err(Stop::Impossible),
         }

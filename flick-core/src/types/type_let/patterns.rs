@@ -231,7 +231,7 @@ impl Checker<'_> {
 /// How many arrows a kind has: the fields of a member of that kind.
 pub(super) fn arrows(kind: &Kind) -> usize {
     match kind {
-        Kind::Arrow(_, result) => 1 + arrows(result),
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => 1 + arrows(result),
         _ => 0,
     }
 }

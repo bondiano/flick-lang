@@ -613,6 +613,8 @@ struct ItemCx {
     held_facts: Vec<Vec<proofs::Fact>>,
     /// Nesting depth inside postfix `catch` arms, where `resume` is never bound.
     catch_arm: u32,
+    /// Type-level equalities that wait for an unknown.
+    index: type_let::Obligations,
 }
 
 include!("checker_state.rs");

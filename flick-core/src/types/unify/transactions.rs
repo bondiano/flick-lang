@@ -129,6 +129,7 @@ impl Checker<'_> {
         let kinds = self.kinds.checkpoint();
         let deferred = self.cx.regions.deferred.len();
         let widened = self.cx.widened_rows.len();
+        let waiting = self.cx.index.pending.len();
         let result = check(self);
         if result.is_ok() {
             self.store.commit(types);
@@ -138,6 +139,7 @@ impl Checker<'_> {
             self.kinds.rollback(kinds);
             self.cx.regions.deferred.truncate(deferred);
             self.cx.widened_rows.truncate(widened);
+            self.cx.index.pending.truncate(waiting);
         }
         result
     }

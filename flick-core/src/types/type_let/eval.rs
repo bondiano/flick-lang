@@ -93,6 +93,9 @@ impl Checker<'_> {
             Type::Index(index) => match *index {
                 Index::Cons(head, tail) => cons(part(&head), part(&tail)),
                 Index::Succ(inner) => succ(part(&inner)),
+                // a function or a call that waits keeps its arguments as
+                // they are: one it never uses is never computed
+                apply @ Index::Apply { .. } => Type::Index(Box::new(apply)),
                 other => Type::Index(Box::new(other.map_types(&mut part))),
             },
             other => other.map_children(&mut part),

@@ -40,6 +40,7 @@ impl Checker<'_> {
     /// Solves the constraints that can be solved now; with `report`, every
     /// other one is an error, otherwise it waits for more information.
     pub fn solve_classes(&mut self, report: bool) {
+        self.settle_indices_now(report);
         let mut pending = mem::take(&mut self.classes.wanted);
         if report {
             // Grow any active subrows and holds before closing unconstrained

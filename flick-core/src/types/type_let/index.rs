@@ -226,11 +226,13 @@ impl Checker<'_> {
 
     /// The parameter and the result of an arrow kind, made one if unknown.
     pub(super) fn arrow_of(&mut self, kind: &Kind, node: &Node) -> (Kind, Kind) {
-        if let Kind::Arrow(from, to) = self.kinds.resolve(kind) {
+        if let Kind::Arrow(from, to) | Kind::Fun(from, to) = self.kinds.resolve(kind) {
             return (*from, *to);
         }
+        // a parameter or a `fun` of a type-level expression is a function
         let (from, to) = (self.kinds.fresh(), self.kinds.fresh());
-        self.expect_kind(&Kind::arrow(from.clone(), to.clone()), kind, node);
+        let fun = Kind::Fun(Box::new(from.clone()), Box::new(to.clone()));
+        self.expect_kind(&fun, kind, node);
         (from, to)
     }
 
@@ -248,7 +250,7 @@ impl Checker<'_> {
         let (mut term, mut kind) = self.infer_index(head, cx);
         for arg in args {
             let (from, to) = match self.kinds.resolve(&kind) {
-                Kind::Arrow(from, to) => (*from, *to),
+                Kind::Arrow(from, to) | Kind::Fun(from, to) => (*from, *to),
                 Kind::Meta(_) => self.arrow_of(&kind, head),
                 other => {
                     let text = self.text_of(head);

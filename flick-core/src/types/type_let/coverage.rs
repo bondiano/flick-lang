@@ -127,7 +127,7 @@ impl Checker<'_> {
         };
         let mut rest = self.kinds.instantiate(&declared);
         let mut fields = Vec::new();
-        while let Kind::Arrow(from, to) = self.kinds.resolve(&rest) {
+        while let Kind::Arrow(from, to) | Kind::Fun(from, to) = self.kinds.resolve(&rest) {
             fields.push(*from);
             rest = *to;
         }

@@ -8,7 +8,9 @@ struct Atom<'k>(&'k Kind);
 impl fmt::Display for Atom<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Kind::Arrow(..) | Kind::App(..) | Kind::List(_) | Kind::Row(_) => write!(f, "({})", self.0),
+            Kind::Arrow(..) | Kind::Fun(..) | Kind::App(..) | Kind::List(_) | Kind::Row(_) => {
+                write!(f, "({})", self.0)
+            }
             other => write!(f, "{other}"),
         }
     }
@@ -19,7 +21,7 @@ impl Kind {
     pub fn parts(&self) -> Vec<&Kind> {
         match self {
             Kind::Row(k) | Kind::List(k) => vec![k],
-            Kind::Arrow(a, b) | Kind::App(a, b) => vec![a, b],
+            Kind::Arrow(a, b) | Kind::Fun(a, b) | Kind::App(a, b) => vec![a, b],
             Kind::Tuple(ks) => ks.iter().collect(),
             _ => Vec::new(),
         }
@@ -31,6 +33,7 @@ impl Kind {
             Kind::Row(k) => Kind::Row(Box::new(f(k)?)),
             Kind::List(k) => Kind::List(Box::new(f(k)?)),
             Kind::Arrow(a, b) => Kind::arrow(f(a)?, f(b)?),
+            Kind::Fun(a, b) => Kind::Fun(Box::new(f(a)?), Box::new(f(b)?)),
             Kind::App(a, b) => Kind::App(Box::new(f(a)?), Box::new(f(b)?)),
             Kind::Tuple(ks) => Kind::Tuple(ks.iter().map(f).collect::<Result<_, _>>()?),
             other => other.clone(),
@@ -68,7 +71,49 @@ impl Kind {
     }
 }
 
+impl Kind {
+    /// The kind with every arrow the arrow of a type-level function: what
+    /// a `type let`'s signature writes.
+    #[must_use]
+    pub fn as_functions(&self) -> Kind {
+        match self {
+            Kind::Arrow(a, b) | Kind::Fun(a, b) => {
+                Kind::Fun(Box::new(a.as_functions()), Box::new(b.as_functions()))
+            }
+            other => other.map(Kind::as_functions),
+        }
+    }
+}
+
 impl KindStore {
+    /// Whether a type of kind `found` may stand where `expected` is: as
+    /// [`Self::unify`], but a constructor may go where a function is
+    /// expected, and a function never where a constructor is; an arrow's
+    /// parameter goes the other way.
+    pub fn subkind(&mut self, found: &Kind, expected: &Kind) -> Result<(), (Kind, Kind)> {
+        let checkpoint = self.checkpoint();
+        let result = self.subkind_inner(found, expected);
+        if result.is_ok() {
+            self.commit(checkpoint);
+        } else {
+            self.rollback(checkpoint);
+        }
+        result
+    }
+
+    fn subkind_inner(&mut self, found: &Kind, expected: &Kind) -> Result<(), (Kind, Kind)> {
+        match (self.resolve(found), self.resolve(expected)) {
+            (Kind::Fun(..), Kind::Arrow(..)) => {
+                Err((self.zonk(found, false), self.zonk(expected, false)))
+            }
+            (Kind::Arrow(a, b) | Kind::Fun(a, b), Kind::Arrow(c, d) | Kind::Fun(c, d)) => {
+                self.subkind_inner(&c, &a)?;
+                self.subkind_inner(&b, &d)
+            }
+            _ => self.unify_inner(found, expected),
+        }
+    }
+
     /// The kind with a fresh unknown for each variable it quantifies, the
     /// same for every occurrence of one name.
     pub fn instantiate(&mut self, kind: &Kind) -> Kind {

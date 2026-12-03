@@ -34,6 +34,10 @@ pub enum Kind {
         name: String,
     },
     Arrow(Box<Kind>, Box<Kind>),
+    /// The arrow of a type-level function: it can be applied, but unlike
+    /// a type constructor's `Arrow` it cannot be matched or taken apart. A
+    /// constructor goes where a function is expected, not the other way.
+    Fun(Box<Kind>, Box<Kind>),
     /// Exact non-negative indices: `0`, `1`, … and `Succ n`.
     Nat,
     /// Exact signed indices.
@@ -132,8 +136,12 @@ impl fmt::Display for Kind {
             Kind::Row(k) if matches!(**k, Kind::Arrow(..)) => write!(f, "Row ({k})"),
             Kind::Row(k) => write!(f, "Row {k}"),
             Kind::Named { name, .. } | Kind::Var(name) => f.write_str(name),
-            Kind::Arrow(a, b) if matches!(**a, Kind::Arrow(..)) => write!(f, "({a}) -> {b}"),
-            Kind::Arrow(a, b) => write!(f, "{a} -> {b}"),
+            Kind::Arrow(a, b) | Kind::Fun(a, b)
+                if matches!(**a, Kind::Arrow(..) | Kind::Fun(..)) =>
+            {
+                write!(f, "({a}) -> {b}")
+            }
+            Kind::Arrow(a, b) | Kind::Fun(a, b) => write!(f, "{a} -> {b}"),
             Kind::Nat => f.write_str("Nat"),
             Kind::Int => f.write_str("Int"),
             Kind::Char => f.write_str("Char"),
@@ -394,7 +402,9 @@ impl KindStore {
         }
         match (&a, &b) {
             (Kind::Row(x), Kind::Row(y)) | (Kind::List(x), Kind::List(y)) => self.unify_inner(x, y),
-            (Kind::Arrow(a1, b1), Kind::Arrow(a2, b2)) | (Kind::App(a1, b1), Kind::App(a2, b2)) => {
+            (Kind::Arrow(a1, b1), Kind::Arrow(a2, b2))
+            | (Kind::Fun(a1, b1), Kind::Fun(a2, b2))
+            | (Kind::App(a1, b1), Kind::App(a2, b2)) => {
                 self.unify_inner(a1, a2)?;
                 self.unify_inner(b1, b2)
             }

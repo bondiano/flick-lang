@@ -22,6 +22,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use eval::{Fuel, Stop};
 use index::Elab;
+pub(super) use obligations::{Obligations, waits};
 
 /// The index expressions of types, which only a reduction turns into a type.
 pub(super) fn is_index_expression(kind: K) -> bool {
@@ -90,7 +91,10 @@ impl Checker<'_> {
             let Some(kind_node) = sig.nodes().last() else {
                 continue;
             };
-            let signed = self.kind_scheme(kind_node);
+            let mut signed = self.kind_scheme(kind_node);
+            if owner_is_type_let(decls, self, &name) {
+                signed = signed.as_functions();
+            }
             self.apply_kind_signature(owner, &name, &signed, kind_node);
         }
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
@@ -282,7 +286,7 @@ impl Checker<'_> {
                 .flat_map(Node::nodes);
             for param in written {
                 let from = match self.kinds.resolve(&kind) {
-                    Kind::Arrow(from, to) => {
+                    Kind::Arrow(from, to) | Kind::Fun(from, to) => {
                         kind = *to;
                         *from
                     }
@@ -438,10 +442,18 @@ impl Checker<'_> {
     }
 }
 
+/// Whether the declaration a kind signature of `name` describes is a
+/// `type let`, whose arrows are those of functions.
+fn owner_is_type_let(decls: &[&Node], checker: &Checker<'_>, name: &str) -> bool {
+    decls
+        .iter()
+        .any(|d| d.kind == K::TypeLetDecl && checker.con_token(d).as_deref() == Some(name))
+}
+
 /// The arrows of a kind: how many parameters it takes.
 fn arity(kind: &Kind) -> usize {
     match kind {
-        Kind::Arrow(_, result) => 1 + arity(result),
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => 1 + arity(result),
         _ => 0,
     }
 }
@@ -451,6 +463,7 @@ mod coverage;
 mod eval;
 mod index;
 mod kind_decl;
+mod obligations;
 mod operators;
 mod patterns;
 mod positivity;
