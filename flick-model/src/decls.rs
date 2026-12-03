@@ -11,6 +11,7 @@ use flick_core::types::{self as fc, Form, default_method};
 use crate::syntax::{Name, Path};
 use crate::translate::instance;
 use crate::translate::types::{Types, binders, kind};
+use crate::type_let;
 use crate::types::{Kind, Scheme, Stage, Type};
 use crate::variance::{self, Sign};
 
@@ -104,6 +105,10 @@ pub struct Decls {
     pub class_signs: HashMap<Path, Vec<Sign>>,
     /// Local `let` / `let rec` schemes keyed by `(Module, item_key, unique_local)`.
     pub local_schemes: HashMap<(Name, String, Name), Scheme>,
+    /// How many parameters each `type let` takes.
+    pub type_let_params: HashMap<Path, usize>,
+    /// The body of each `type let` the model can reduce.
+    pub type_lets: HashMap<Path, type_let::Body>,
 }
 
 /// The arity of a constructor's scheme: its arrows.
@@ -126,6 +131,9 @@ impl Decls {
             while let fc::Kind::Arrow(param, result) = k {
                 params.push(kind(param).unwrap_or(Kind::Type));
                 k = result;
+            }
+            if let Form::TypeLet { params, .. } = &def.form {
+                self.type_let_params.insert(path.clone(), params.len());
             }
             if !params.is_empty() {
                 self.params.insert(path, params);
@@ -159,7 +167,7 @@ impl Decls {
     }
     pub fn add(&mut self, interface: &Interface) {
         self.add_kinds(interface);
-        let tr = Types::new(&self.params);
+        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
         for export in &interface.exports {
             let path = Path::new(&export.entity.module, &export.entity.name);
             match export.entity.namespace {
@@ -235,6 +243,13 @@ impl Decls {
                             self.module_contracts
                                 .insert(path, tr.module_contract(requirements));
                         }
+                        Form::TypeLet {
+                            body: Some(body), ..
+                        } => {
+                            if let Some(body) = type_let::body(&tr, &self.type_let_params, body) {
+                                self.type_lets.insert(path, body);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -244,7 +259,7 @@ impl Decls {
     }
 
     fn add_support_instances_and_locals(&mut self, interface: &Interface) {
-        let tr = Types::new(&self.params);
+        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
         for support in &interface.support_types {
             if let Form::ModuleContract { requirements } = &support.definition.form {
                 let path = Path::new(&support.entity.module, &support.entity.name);

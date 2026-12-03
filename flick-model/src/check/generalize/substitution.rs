@@ -145,6 +145,9 @@ pub(crate) fn substitute(t: &Type, map: &HashMap<Name, Inst>) -> Type {
         Type::Impl(r) => Type::Impl(substitute_row(r, map)),
         Type::Tag(r) => Type::Tag(substitute_row(r, map)),
         Type::Dict(c, ts) => Type::Dict(c.clone(), ts.iter().map(|t| substitute(t, map)).collect()),
+        Type::Stuck(f, ts) => {
+            Type::Stuck(f.clone(), ts.iter().map(|t| substitute(t, map)).collect())
+        }
         Type::Env(r) => Type::Env(substitute_row(r, map)),
         Type::Forall(sc) => {
             let inner: HashMap<Name, Inst> = map

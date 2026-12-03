@@ -188,7 +188,8 @@ pub use services::{OpClass, Operation};
 pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::{
-    Binder, Effects, Elided, Fun, Index, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of,
+    Binder, Body, Ctor, Effects, Elided, Fun, Index, MetaOccurrence, Pat, Row, Scope, ScopeId,
+    Stage, Term, Type, stage_of,
 };
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,

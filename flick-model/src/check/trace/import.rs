@@ -81,6 +81,13 @@ impl Checker<'_> {
                     .map(|ty| self.import_trace_body(ty, metas))
                     .collect(),
             ),
+            Type::Stuck(path, types) => Type::Stuck(
+                path.clone(),
+                types
+                    .iter()
+                    .map(|ty| self.import_trace_body(ty, metas))
+                    .collect(),
+            ),
             Type::Forall(scheme) => Type::Forall(Rc::new(self.import_traced_scheme(scheme, metas))),
             Type::Exists(name, path, ty) => Type::Exists(
                 name.clone(),

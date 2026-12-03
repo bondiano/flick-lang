@@ -33,6 +33,7 @@ mod rows;
 mod runtime;
 mod subtyping;
 pub mod trace;
+mod type_calls;
 mod unify;
 mod widen;
 mod zonk;
@@ -67,6 +68,7 @@ pub use compat::{
 };
 pub(crate) use constants::prim_scheme;
 pub(crate) use generalize::{Inst, in_regions, substitute};
+pub(crate) use modules::map_type_children;
 pub(crate) use regions::{live_service, scope_service};
 pub use runtime::check_config;
 
@@ -126,6 +128,8 @@ pub struct Checker<'d> {
     stage_bound: Option<Stage>,
     /// `ρ ⊆ ρ'` whose left side waits for a meta to be solved.
     pending: Vec<(Row, Row, row_facts::Givens)>,
+    /// `τ ≡ τ'` where a call of a `type let` waits for a meta to be solved.
+    calls: Vec<(Type, Type)>,
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
@@ -199,6 +203,7 @@ impl<'d> Checker<'d> {
             stage: Stage::Pure,
             stage_bound: None,
             pending: Vec::new(),
+            calls: Vec::new(),
             widened_rows: Vec::new(),
             row_instances: Vec::new(),
             solving_row_upper: false,
@@ -286,6 +291,7 @@ impl<'d> Checker<'d> {
         for t in mem::take(&mut self.ordered) {
             self.ordered_operand(&t)?;
         }
+        self.settle_calls()?;
         self.settle()?;
         self.check_row_instances()?;
         self.close_widened_rows()?;

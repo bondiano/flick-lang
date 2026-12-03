@@ -1,0 +1,225 @@
+//! Calls of `type let`s in the model: the type-level fixtures check with
+//! the bodies the model reduces, a call substituted into gives what
+//! flick-core computes for the closed call, a call is never taken apart,
+//! and a type-level form the model lacks is a translation gap.
+
+use std::path::{Path as FsPath, PathBuf};
+use std::rc::Rc;
+use std::slice;
+use std::sync::Arc;
+
+use flick_core::types as fc;
+use flick_model::check::Checker;
+use flick_model::decls::Decls;
+use flick_model::run;
+use flick_model::syntax::{Name, Path, Term};
+use flick_model::translate;
+use flick_model::type_let::{reduce, substitute};
+use flick_model::types::{Kind, Scheme, Stage, Type, Var};
+
+fn fixture(name: &str) -> PathBuf {
+    FsPath::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/check/pass/types")
+        .join(name)
+}
+
+fn decls_of(name: &str) -> Decls {
+    run::decls(&run::compile(&fixture(name)).expect("flick-core accepts the fixture"))
+}
+
+#[test]
+fn the_type_level_fixtures_check_in_the_model() {
+    for name in ["type_eval.fl", "type_conversion.fl"] {
+        let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
+        let errors = run::check(&modules, &run::program(&modules));
+        assert!(errors.is_empty(), "{name}: {errors:#?}");
+    }
+    let decls = decls_of("type_conversion.fl");
+    for name in ["ElemOrSelf", "F", "Always", "Not"] {
+        let path = Path::new("App.TypeConversion", name);
+        assert!(
+            decls.type_lets.contains_key(&path),
+            "no model body of `{name}`"
+        );
+    }
+}
+
+const CONVERSION: &str = r"module App.Conversion exposing (Truth(..), pick, listed, plain, ints, yes, no)
+
+kind Truth = Yes | No
+
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+type F : Truth -> Type
+type let F b = if b then List Int else String
+
+pick : ElemOrSelf t -> t -> ElemOrSelf t
+let pick x _ = x
+
+listed : ElemOrSelf (List Int) -> Unit
+let listed _ = ()
+
+plain : ElemOrSelf String -> Unit
+let plain _ = ()
+
+ints : List Int -> Unit
+let ints _ = ()
+
+yes : ElemOrSelf (F Yes) -> Unit
+let yes _ = ()
+
+no : ElemOrSelf (F No) -> Unit
+let no _ = ()
+";
+
+const MODULE: &str = "App.Conversion";
+
+/// The parameter of the function `name`, as flick-core computed it.
+fn param(decls: &Decls, name: &str) -> Type {
+    match &decls.values[&Path::new(MODULE, name)].body {
+        Type::Fun(p, _, _) => (**p).clone(),
+        other => panic!("`{name}` is no function: {other}"),
+    }
+}
+
+fn call(module: &str, fun: &str, args: &[Type]) -> Type {
+    Type::Stuck(Path::new(module, fun), Rc::from(args))
+}
+
+fn var(name: &str) -> Type {
+    Type::Var(Var::Named(name.into()))
+}
+
+#[test]
+fn each_substitution_into_an_open_call_gives_what_flick_core_computes() {
+    let modules = run::compile_source(CONVERSION).expect("flick-core accepts the source");
+    let decls = run::decls(&modules);
+    // the open term of `pick`'s scheme
+    let open = param(&decls, "pick");
+    assert_eq!(open, call(MODULE, "ElemOrSelf", &[var("t")]));
+    assert_eq!(reduce(&decls, &open), open, "a call on a variable waits");
+    let t = Name::from("t");
+    let list_int = param(&decls, "ints");
+    let string = param(&decls, "plain");
+    assert_eq!(string, Type::con("Prelude", "String"));
+    for (arg, computed) in [(&list_int, "listed"), (&string, "plain")] {
+        let at = [(t.clone(), arg.clone())];
+        let reduced = reduce(&decls, &substitute(&open, &at));
+        assert_eq!(reduced, param(&decls, computed), "`ElemOrSelf {arg}`");
+        // the whole scheme, which holds the call twice
+        let scheme = &decls.values[&Path::new(MODULE, "pick")].body;
+        let expected = Type::fun(
+            reduced.clone(),
+            Stage::Pure,
+            Type::fun(arg.clone(), Stage::Pure, reduced.clone()),
+        );
+        assert_eq!(reduce(&decls, &substitute(scheme, &at)), expected);
+    }
+    // a call that reduces before the substitution gives the same after it
+    let nested = call(
+        MODULE,
+        "ElemOrSelf",
+        &[Type::app(Type::con("Prelude", "List"), var("t"))],
+    );
+    let early = reduce(&decls, &nested);
+    assert_eq!(early, var("t"));
+    for arg in [&list_int, &string] {
+        let at = [(t.clone(), arg.clone())];
+        assert_eq!(
+            reduce(&decls, &substitute(&nested, &at)),
+            substitute(&early, &at)
+        );
+    }
+    // a call on a call: `ElemOrSelf (F b)` at `b := Yes` and `b := No`
+    let open = call(MODULE, "ElemOrSelf", &[call(MODULE, "F", &[var("b")])]);
+    for (member, computed) in [("Yes", "yes"), ("No", "no")] {
+        let at = [(Name::from("b"), Type::con(MODULE, member))];
+        let reduced = reduce(&decls, &substitute(&open, &at));
+        assert_eq!(
+            reduced,
+            param(&decls, computed),
+            "`ElemOrSelf (F {member})`"
+        );
+    }
+}
+
+const TYPE_CONVERSION: &str = "App.TypeConversion";
+
+/// Infers `f k`, with `f : ∀a. call(a) → a` and `k : call(Int)`.
+fn apply_to_int(decls: &mut Decls, fun: &str) -> Result<Type, String> {
+    let int = Type::con("Prelude", "Int");
+    let (f, k) = (Path::new("Test", "f"), Path::new("Test", "k"));
+    let a = Type::Var(Var::Named("a".into()));
+    let body = Type::fun(
+        call(TYPE_CONVERSION, fun, slice::from_ref(&a)),
+        Stage::Pure,
+        a,
+    );
+    let scheme = Scheme::new(vec![("a".into(), Kind::Type)], body);
+    decls.values.insert(f.clone(), scheme);
+    decls.values.insert(
+        k.clone(),
+        Scheme::new(Vec::new(), call(TYPE_CONVERSION, fun, &[int])),
+    );
+    let term = Term::app(Term::Global(f), Term::Global(k));
+    Checker::new(decls)
+        .infer_top(&term)
+        .map(|(t, _)| t)
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_call_is_never_taken_apart() {
+    let mut decls = decls_of("type_conversion.fl");
+    // `G ?a ≡ G Int` of a call that waits binds nothing: `?a` stays open
+    let undecided = apply_to_int(&mut decls, "NoBody").expect_err("the call waits");
+    assert!(undecided.starts_with("(≡-Call)"), "{undecided}");
+    // `Always ?a ≡ Always Int`: both reduce to `Yes`, which says nothing of `?a`
+    let open = apply_to_int(&mut decls, "Always").expect("both sides are `Yes`");
+    assert!(
+        matches!(open, Type::Var(Var::Meta(_))),
+        "`?a` was bound to `{open}`"
+    );
+    // `Verdict (Always Yes) → Verdict (Always No)` holds by reduction, not by `Yes ≡ No`
+    let verdict = |f: &str, member: &str| {
+        let member = Type::con(TYPE_CONVERSION, member);
+        Type::app(
+            Type::con(TYPE_CONVERSION, "Verdict"),
+            call(TYPE_CONVERSION, f, &[member]),
+        )
+    };
+    let identity = Term::lam("v", Term::Var("v".into()));
+    let same = |f: &str| {
+        let scheme = Scheme::new(
+            Vec::new(),
+            Type::fun(verdict(f, "Yes"), Stage::Pure, verdict(f, "No")),
+        );
+        Checker::new(&decls).check_top(&identity, &scheme)
+    };
+    same("Always").expect("`Always Yes` and `Always No` are both `Yes`");
+    let error = same("Not").expect_err("`Not Yes` is `No` and `Not No` is `Yes`");
+    assert_eq!(error.rule, "≡", "{error}");
+}
+
+#[test]
+fn a_type_level_form_the_model_lacks_is_a_translation_gap() {
+    let thunk = fc::Type::Index(Box::new(fc::Index::Apply {
+        fun: fc::Fun::Thunk {
+            term: Arc::new(fc::Term::Var(0)),
+            env: Vec::new(),
+        },
+        args: Vec::new(),
+    }));
+    let t = translate::types::scheme(&thunk).body;
+    let scheme = Scheme::new(Vec::new(), Type::fun(t.clone(), Stage::Pure, t));
+    let identity = Term::lam("x", Term::Var("x".into()));
+    let decls = Decls::default();
+    let error = Checker::new(&decls)
+        .check_top(&identity, &scheme)
+        .expect_err("a thunk has no form in the model");
+    assert_eq!(error.rule, "Translation", "{error}");
+}
