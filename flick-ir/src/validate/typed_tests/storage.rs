@@ -344,3 +344,40 @@ fn malformed_layouts_and_region_binders_are_rejected_after_import() {
             .any(|e| e.contains("malformed storage type evidence"))
     );
 }
+
+#[test]
+fn forwarding_an_abstract_local_payload_preserves_its_owner_when_instantiated() {
+    use crate::storage::{StorageLayout, is_storage_handle, malformed_storage_type};
+    let mut types = TypeInterner::new();
+    let region = types.var("s");
+    let payload = types.var("a");
+    let generic = types.named("$storage", "Local", vec![region, payload]);
+    assert!(is_storage_handle(&generic));
+    assert!(!malformed_storage_type(&generic));
+    assert!(StorageLayout::from_type(&generic).is_none());
+    let owner = StorageOwner::Local("outer".into());
+    let (confined, _, _) = fields(StorageOwner::Confined, StorageFieldMode::Mutable);
+    let (expected, _, _) = fields(owner.clone(), StorageFieldMode::Mutable);
+    let outer = types.var("outer");
+    let actual = generic.substitute(&[("s", &outer), ("a", &confined)], &mut types);
+    assert_eq!(actual, expected);
+    let (exclusive, _, _) = fields(StorageOwner::Exclusive, StorageFieldMode::Mutable);
+    let wrong = generic.substitute(&[("s", &outer), ("a", &exclusive)], &mut types);
+    assert!(malformed_storage_type(&wrong));
+    let (_, int, _) = fields(owner, StorageFieldMode::Mutable);
+    let mut receiver = at(ExprKind::Local("abstract".into()));
+    receiver.ty = Some(generic);
+    let load = operation(
+        StorageOp::Load {
+            owner: StorageOwner::Local("s".into()),
+            field: "n".into(),
+        },
+        vec![receiver],
+        Some(int),
+    );
+    assert!(
+        errors(load)
+            .iter()
+            .any(|e| e.contains("requires a checked storage handle"))
+    );
+}

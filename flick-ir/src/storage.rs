@@ -218,6 +218,47 @@ impl TypeInterner {
     }
 }
 
+/// Abstract payloads can be forwarded without granting field access.
+pub(crate) fn local_region(ty: &IrType) -> Option<&str> {
+    let IrType::Named { module, name, args } = ty else {
+        return None;
+    };
+    let [region, _] = args.as_slice() else {
+        return None;
+    };
+    let IrType::Var(region) = &**region else {
+        return None;
+    };
+    (module == STORAGE && name == "Local").then_some(region)
+}
+
+pub(crate) fn is_storage_handle(ty: &IrType) -> bool {
+    local_region(ty).is_some() || StorageLayout::from_type(ty).is_some()
+}
+
+/// In a standalone type argument a mutable record carries its confined owner.
+/// A Local handle already supplies an owner, so substitute its unqualified layout.
+pub(crate) fn substitute_local_payload(original: &IrType, args: &mut [TypeRef]) {
+    let IrType::Named { args: previous, .. } = original else {
+        return;
+    };
+    if local_region(original).is_some()
+        && matches!(&*previous[1], IrType::Var(_))
+        && let [_, payload] = args
+        && let IrType::Named {
+            module,
+            name,
+            args: wrapped,
+        } = &**payload
+        && module == STORAGE
+        && name == "Confined"
+        && let [row] = wrapped.as_slice()
+        && matches!(&**row, IrType::Record { tail: None, .. })
+    {
+        *payload = row.clone();
+    }
+}
+
 pub(crate) fn malformed_storage_type(ty: &IrType) -> bool {
     let IrType::Named { module, name, args } = ty else {
         return false;
@@ -226,6 +267,7 @@ pub(crate) fn malformed_storage_type(ty: &IrType) -> bool {
         return false;
     }
     match name.as_str() {
+        "Local" if local_region(ty).is_some() && matches!(&*args[1], IrType::Var(_)) => false,
         "AtomicSlot" | "MutableSlot" | "PublicationSlot" | "Publication" => args.len() != 1,
         _ => StorageLayout::from_type(ty).is_none(),
     }

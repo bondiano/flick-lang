@@ -133,7 +133,10 @@ against the program and the descriptor before generation. JS, Go and the counted
 `storage.exclusive` and `storage.transfer` require explicit profile support.
 Allocation requires both the owner's capability and those of the declared slots.
 The reserved IR type namespace `$storage` preserves the qualified handle and
-slot modes through the existing type pool and substitutions. Structural
+slot modes through the existing type pool and substitutions. A generic
+`Local s a` can forward its handle. Substituting a mutable record for `a`
+preserves the local owner and installs the record’s slot layout. Field access
+requires that concrete layout. Structural
 projection of a handle is invalid. The operands of a store are its receiver
 and new value, in that evaluation order.
 

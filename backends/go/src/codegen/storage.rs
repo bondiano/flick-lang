@@ -1,7 +1,7 @@
 use flick_ir::{Span, StorageExpr, StorageOp};
 use flick_pretty::docvec;
 
-use super::layout::{Code, list};
+use super::layout::{Code, StmtItem, block, list, statement};
 use super::{Gen, names};
 
 impl<'a> Gen<'a> {
@@ -11,6 +11,30 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let args = &storage.operands;
         match &storage.op {
+            StorageOp::Region { .. } if self.fiber.is_none() => {
+                let context = self.context();
+                let saved = (
+                    self.fiber.replace("localFb"),
+                    self.context.replace("localFb"),
+                );
+                let (stmts, value) = self.block(|g| g.expr(&args[0]));
+                (self.fiber, self.context) = saved;
+                let result = self.temp();
+                self.emit(docvec![a, "var ", result, " flickrt.Value"]);
+                self.emit_guard(result);
+                let body = [
+                    StmtItem::from(statement(
+                        a,
+                        docvec![a, "localFb := flickrt.LocalStateContext(", context, ")"],
+                    )),
+                    StmtItem::Guard("localFb"),
+                ]
+                .into_iter()
+                .chain(stmts)
+                .chain([statement(a, docvec![a, result, " = ", value]).into()]);
+                self.emit(block(a, body));
+                self.code(result)
+            }
             StorageOp::Region { .. } | StorageOp::RegionParam { .. } => self.expr(&args[0]),
             StorageOp::Alloc { labels, .. } => {
                 let values = self.ordered(&args.iter().collect::<Vec<_>>());

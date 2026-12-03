@@ -1,0 +1,40 @@
+// The decimal digits record receiver and RHS evaluation in order.
+module App.Main exposing (main)
+
+type alias Cell = { mut value : Int }
+
+type error Stopped = Stopped
+
+make : Int ->{} Cell
+let make value = { value = value }
+
+mark : Ref Int -> Int ->{} Unit
+let mark log digit = Ref.set log (Ref.get log * 10 + digit)
+
+receiver : Ref Int -> Cell ->{} Cell
+let receiver log cell =
+  mark log 1
+  cell
+
+next_value : Ref Int ->{} Int
+let next_value log =
+  mark log 2
+  42
+
+interrupted_value : Ref Int ->{; Stopped} Int
+let interrupted_value log =
+  mark log 3
+  Fail.fail Stopped
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let log = Ref.make 0
+  let cell = make 7
+  let alias = cell
+  (receiver log cell).value = next_value log
+  Platform.stdout_line (show (Ref.get log))
+  Platform.stdout_line (show alias.value)
+  try (receiver log cell).value = interrupted_value log with
+  | Stopped -> ()
+  Platform.stdout_line (show (Ref.get log))
+  Platform.stdout_line (show alias.value)

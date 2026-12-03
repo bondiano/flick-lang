@@ -1,8 +1,8 @@
 mod common;
-#[path = "contract/storage.rs"]
-mod storage;
 #[path = "contract/launch.rs"]
 mod launch;
+#[path = "contract/storage.rs"]
+mod storage;
 #[path = "contract/timings.rs"]
 mod timings;
 

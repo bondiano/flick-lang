@@ -1,0 +1,24 @@
+// Each call allocates its own counter. Both calls must start at forty.
+module App.Main exposing (main)
+
+type alias Counter = { mut value : Int }
+
+new_counter : Int ->{mut s} Local s Counter
+let new_counter n = { value = n }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c =
+  c.value = c.value + 1
+
+answer : Unit -> Int
+let answer () = mut {
+  let c = new_counter 40
+  increment c
+  increment c
+  c.value
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (answer ()))
+  Platform.stdout_line (show (answer ()))

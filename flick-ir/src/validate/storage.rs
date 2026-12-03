@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use super::Validator;
 use crate::storage::StorageLayout;
+use crate::storage::local_region;
 use crate::{
     AtomicAccess, Expr, ExprKind, IrType, Lang, Stage, StorageExpr, StorageFieldMode, StorageOp,
     StorageOwner, TypeRef,
@@ -297,9 +298,7 @@ impl Validator<'_> {
 }
 
 fn mentions_region(ty: &IrType, region: &str) -> bool {
-    if let Some(layout) = StorageLayout::from_type(ty)
-        && matches!(layout.owner, StorageOwner::Local(s) if s == region)
-    {
+    if local_region(ty) == Some(region) {
         return true;
     }
     let mut found = false;
