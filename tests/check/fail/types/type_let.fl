@@ -57,5 +57,5 @@ let flip x = x
 //~ FLICK-T002 @29:14-29:18 `Wrong` is declared with kind _ -> Type, but its kind signature says T
 //~ FLICK-T093 @32:6-32:11 a kind signature describes a `type`, a `type alias` or a `type let`; `
 //~ FLICK-T002 @34:12-34:26 `Two` takes 2 parameter(s), but its kind signature has 1 arrow(s)
-//~ FLICK-T096 @40:8-40:11 `Not` is a type-level computation, and this compiler does not reduce t
-//~ FLICK-T096 @43:15-43:16 `3` is a type-level computation, and this compiler does not reduce typ
+//~ FLICK-T096 @40:8-40:11 `Not` uses a type-level expression that cannot be reduced here
+//~ FLICK-T096 @43:15-43:16 `3` uses a type-level expression that cannot be reduced here

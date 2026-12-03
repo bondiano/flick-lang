@@ -424,6 +424,11 @@ impl Checker<'_> {
             (Type::App { .. }, Type::App { .. }) => {
                 let ((head, args), (other_head, expected_args)) =
                     (actual.spine(), expected.spine());
+                if super::row_functions::is_row_function(head)
+                    || super::row_functions::is_row_function(other_head)
+                {
+                    return self.unify(actual, expected);
+                }
                 let signs = match (head, other_head) {
                     (
                         Type::Con { module, name },

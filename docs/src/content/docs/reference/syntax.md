@@ -461,7 +461,8 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
-member      = Con { kind }               // each field a kind: `Fork (Tree k) (Tree k)`
+member      = Con { kind_atom }          // Fork (Tree k) (Tree k)
+kind_atom   = name | Con { "." Con } | "(" kind { "," kind } ")"
 kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
             // the kind of this module's `type`, `type alias` or `type let` Con
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
@@ -677,8 +678,12 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   negative; a list has one kind of element; `if`, `&&` and comparisons use
   `Truth`; a `fun` parameter has one kind. The arms of a `match` cover the
   kind (`FLICK-T099`): `0` and `Succ n` cover `Nat`, `[]` and `[x, ...rest]` a
-  list. This compiler does not reduce an application of a `type let` yet
-  (`FLICK-T096`).
+  list.
+- Nonrecursive definitions can apply constructors and type functions, capture a
+  parameter in a `fun`, or partially apply a function. These forms compute the
+  record types in [Row primitives](../classes/#row-primitives). Other index
+  expressions, including recursive definitions and `match`, receive
+  `FLICK-T096` when their result is demanded.
 
 ```flick
 kind Truth = Yes | No

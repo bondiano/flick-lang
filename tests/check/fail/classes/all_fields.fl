@@ -1,0 +1,43 @@
+module App.AllFields exposing (..)
+
+import Record exposing (AllFields)
+
+type Attachment = Attachment String
+
+class CsvCell a =
+  csv_cell : a -> String
+
+instance CsvCell String =
+  let csv_cell text = text
+
+cells : Record.AllFields CsvCell r => r -> List String
+let cells record =
+  Record.map_fields (Record.ForFields : Record.ForFields CsvCell) (fun _ value -> csv_cell value) record
+
+missing : List String
+let missing = cells { customer = "Ada"; attachment = Attachment "receipt" }
+
+abstract_tail : { customer : String | rest } -> List String
+let abstract_tail record = cells record
+
+instance AllFields CsvCell Attachment
+
+let forged = AllFields.dictionary { map_fields = fun _ _ _ -> [] }
+//~ FLICK-C001 @18:15-18:20 field `attachment` requires this instance
+//~ FLICK-C001 @21:28-21:33 cannot deduce `AllFields CsvCell
+//~ FLICK-C012 @23:1-23:38 `AllFields` is a row primitive
+//~ FLICK-C012 @25:14-25:34 only the compiler can supply its field dictionaries
+
+type Hidden =
+  | Hidden r : Hidden
+
+from_hidden : Hidden -> List String
+let from_hidden packed =
+  match packed with
+  | Hidden value -> cells value
+//~ FLICK-C001 @37:21-37:26 cannot deduce `AllFields CsvCell
+
+without_predicate :
+  Record.ForFields p -> (forall t. p t => String -> t -> out) -> a -> List out
+let without_predicate witness visit value = Record.map_fields witness visit { value = value }
+//~ FLICK-C001 @42:45-42:62 field `value` requires this instance

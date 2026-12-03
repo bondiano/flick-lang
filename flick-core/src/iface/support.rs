@@ -255,9 +255,7 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                 Kind::Named { module, name } => {
                     names.insert(entity(module, name));
                 }
-                Kind::Arrow(a, b) => pending.extend([Part::Kind(a), Part::Kind(b)]),
-                Kind::Row(inner) => pending.push(Part::Kind(inner)),
-                _ => {}
+                other => pending.extend(other.parts().into_iter().map(Part::Kind)),
             },
             Part::Definition(def) => {
                 pending.push(Part::Kind(&def.kind));
@@ -266,7 +264,11 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                         body,
                         opaque: false,
                         ..
+                    }
+                    | Form::TypeLet {
+                        body: Some(body), ..
                     } => pending.push(Part::Type(body)),
+                    Form::Kind { member, .. } => pending.extend(member.iter().map(Part::Kind)),
                     Form::ModuleContract { requirements } => {
                         pending.extend(requirements.iter().map(Part::Requirement));
                     }

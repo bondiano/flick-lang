@@ -53,11 +53,24 @@ pub struct Sync {
     pub reader: bool,
 }
 
+const ROW_OPERATIONS: [Lang; 8] = [
+    Lang::RowLabels,
+    Lang::RowLookup,
+    Lang::RowHasKey,
+    Lang::RowMapTypes,
+    Lang::RowFilterKeys,
+    Lang::RowRenameKeys,
+    Lang::RowOverlay,
+    Lang::SymbolAppend,
+];
+
 /// The lang items of a set of modules, indexed by [`Lang`], and the
 /// services they mark `@sync`.
 #[derive(Debug)]
 pub struct Table {
     items: Vec<Option<Item>>,
+    /// Grouped by module so head reduction skips ordinary constructors cheaply.
+    row_operations: Vec<(String, Vec<(String, Lang)>)>,
     pub sync: Vec<Sync>,
 }
 
@@ -66,6 +79,7 @@ impl Table {
     pub fn of(sources: &[(&str, &str)]) -> Table {
         let mut table = Table {
             items: vec![None; Lang::ALL.len()],
+            row_operations: Vec::new(),
             sync: Vec::new(),
         };
         for &(module, text) in sources {
@@ -94,7 +108,31 @@ impl Table {
                 }
             }
         }
+        for role in ROW_OPERATIONS {
+            if let Some(item) = &table.items[role as usize] {
+                if let Some((_, ops)) = table
+                    .row_operations
+                    .iter_mut()
+                    .find(|(module, _)| module == &item.module)
+                {
+                    ops.push((item.name.clone(), role));
+                } else {
+                    table
+                        .row_operations
+                        .push((item.module.clone(), vec![(item.name.clone(), role)]));
+                }
+            }
+        }
         table
+    }
+
+    pub(super) fn row_operation(&self, module: &str, name: &str) -> Option<Lang> {
+        let (_, ops) = self
+            .row_operations
+            .iter()
+            .find(|(owner, _)| owner == module)?;
+        ops.iter()
+            .find_map(|(item, role)| (item == name).then_some(*role))
     }
 
     /// The declaration of `lang`, if the modules declare it.
@@ -243,7 +281,12 @@ fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<Str
             // `@derive` beside `@lang` marks the same declaration
             K::Attribute => pending = lang_of(child, text).or(pending),
             K::Members => collect(child, text, found),
-            K::TypeDecl => {
+            K::TypeDecl | K::KindDecl => {
+                let namespace = if child.kind == K::KindDecl {
+                    Namespace::Type
+                } else {
+                    Namespace::Constructor
+                };
                 for variant in child.nodes().filter(|n| n.kind == K::Variant) {
                     if let Some(lang) = variant
                         .nodes()
@@ -251,7 +294,7 @@ fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<Str
                         .find_map(|a| lang_of(a, text))
                     {
                         let name = first(variant, K::Con, text);
-                        found.push((lang, Namespace::Constructor, name));
+                        found.push((lang, namespace, name));
                     }
                 }
             }
@@ -273,7 +316,7 @@ fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<Str
 fn marked(lang: Lang, decl: &Node, text: &str) -> (Lang, Namespace, Option<String>) {
     match decl.kind {
         K::ModuleHeader => (lang, Namespace::Type, None),
-        K::TypeDecl | K::ErrorDecl | K::ClassDecl | K::ServiceDecl => {
+        K::TypeDecl | K::KindDecl | K::ErrorDecl | K::ClassDecl | K::ServiceDecl => {
             (lang, Namespace::Type, first(decl, K::Con, text))
         }
         _ => (lang, Namespace::Value, first(decl, K::Ident, text)),

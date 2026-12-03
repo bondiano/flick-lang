@@ -178,6 +178,8 @@ pub struct Typing {
     pub(super) pending_foreigns: Vec<super::ffi::PendingForeign>,
     /// Instances declared or derived in this module.
     pub instances: Vec<InstanceInfo>,
+    /// Compiler-generated `AllFields` visitors, with labels in dictionary argument order.
+    pub all_fields_instances: BTreeMap<String, Vec<String>>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.
     pub wire_codecs: HashMap<Range, super::wire::WireCodec>,
     /// The type of each `_` of generated code, for its plugin's `check`.

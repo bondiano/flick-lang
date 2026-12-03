@@ -1,0 +1,7 @@
+/// Type-level operations on field names and other symbols.
+module Symbol exposing (Append)
+
+type Append : Symbol -> Symbol -> Symbol
+@lang symbol_append
+/// Concatenate the two symbols in order, preserving their Unicode scalars.
+type Append

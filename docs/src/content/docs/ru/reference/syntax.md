@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 8282e006cc2b53e8
+source_hash: 8e3c40098dd278e1
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -484,7 +484,8 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
-member      = Con { kind }               // каждое поле — кинд: `Fork (Tree k) (Tree k)`
+member      = Con { kind_atom }          // Fork (Tree k) (Tree k)
+kind_atom   = name | Con { "." Con } | "(" kind { "," kind } ")"
 kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
             // кинд `type`, `type alias` или `type let` Con этого модуля
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
@@ -708,8 +709,12 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   у списка один кинд элементов; `if`, `&&` и сравнения используют `Truth`;
   параметр `fun` имеет один кинд. Ветви `match` покрывают кинд
   (`FLICK-T099`): `0` и `Succ n` покрывают `Nat`, `[]` и `[x, ...rest]` —
-  список. Этот компилятор пока не вычисляет применения `type let`
-  (`FLICK-T096`).
+  список.
+- Нерекурсивное определение может применять конструкторы и функции уровня
+  типов, захватывать параметр в `fun` или частично применять функцию.
+  Примеры вычисления типов записей приведены в [разделе о примитивах строк](../classes/#примитивы-строк).
+  Если нужен результат рекурсивного определения, `match` или другого пока
+  неподдерживаемого выражения, компилятор сообщает `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No

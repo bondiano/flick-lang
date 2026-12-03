@@ -55,15 +55,24 @@ let check_die () =
 
 check_interrupt : Unit ->{Host.Console, Async} Unit
 let check_interrupt () =
+  let started : Deferred.Deferred none Unit = Deferred.make ()
   let gate : Deferred.Deferred none Unit = Deferred.make ()
   let int_runs = Ref.make 0
   let int_task = task {
     Ref.set int_runs (Ref.get int_runs + 1)
+    ignore (Deferred.succeed () started)
     Deferred.await_ gate
     99
   }
   let int_cell = lazy_make_local int_task
-  let cut = timeout_option 5 (task { await int_cell })
+  // Interrupt only after the lazy body starts. Keep its gate closed until the race settles.
+  let cut =
+    race_first
+      (task { Some (await int_cell) })
+      (task {
+        Deferred.await_ started
+        None
+      })
   ignore (Deferred.succeed () gate)
   let after1 = await int_cell
   let after2 = await int_cell

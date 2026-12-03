@@ -16,6 +16,7 @@ use crate::types::Checker;
 use crate::types::convert::{Free, TyVar};
 use crate::types::env::{Form, Found};
 use crate::types::kinds::Kind;
+use crate::types::lang::{self, Lang};
 use crate::types::ty::Type;
 
 /// What checking one declaration's expressions keeps.
@@ -30,6 +31,10 @@ pub(super) struct Elab {
     pub(super) numbers: Vec<(Span, String, Kind, bool)>,
     /// Empty lists, with the kind of their elements.
     pub(super) empties: Vec<(Span, Kind)>,
+    /// An index form without a representation in the applicative reducer.
+    pub(super) symbolic: bool,
+    /// The reducer represents lists of symbols once their element kind is known.
+    pub(super) list_elements: Vec<Kind>,
     /// Whether the parser reported part of the expression.
     pub(super) broken: bool,
 }
@@ -78,6 +83,7 @@ impl Checker<'_> {
             K::LitType => self.index_literal(node, expected, cx),
             K::ListType => {
                 let element = self.element_kind(node, expected);
+                cx.list_elements.push(element.clone());
                 for item in &children {
                     self.index(item, &element, cx);
                 }
@@ -89,6 +95,7 @@ impl Checker<'_> {
                 self.as_type(node, expected, cx);
             }
             K::TupleType => {
+                cx.symbolic = true;
                 let parts: Vec<Kind> = children.iter().map(|_| self.kinds.fresh()).collect();
                 self.expect_kind(&Kind::Tuple(parts.clone()), expected, node);
                 for (child, part) in children.iter().zip(&parts) {
@@ -234,13 +241,16 @@ impl Checker<'_> {
 
     /// The kind of a name in an expression: a bound name, or a type-level
     /// name in scope; a term is an error of its phase.
-    fn index_name(&mut self, node: &Node, cx: &Elab) -> Option<Kind> {
+    fn index_name(&mut self, node: &Node, cx: &mut Elab) -> Option<Kind> {
         let lowercase = node
             .child_tokens()
             .last()
             .is_some_and(|t| t.kind == K::Ident);
         if !lowercase {
-            return self.index_con(node).map(|(_, kind)| kind);
+            let (ctor, kind) = self.index_con(node)?;
+            cx.symbolic |= matches!(ctor, Ctor::Succ | Ctor::Cons)
+                && !self.typing.type_names.contains_key(&node.range());
+            return Some(kind);
         }
         let name = node.child_tokens().last()?.text(self.text).to_owned();
         if let Some((_, kind)) = cx.locals.iter().rev().find(|(n, _)| *n == name) {
@@ -323,6 +333,8 @@ impl Checker<'_> {
                 );
                 return None;
             }
+            Form::KindMember if lang::is(Lang::RowNil, &module, name) => (Ctor::Nil, def.kind),
+            Form::KindMember if lang::is(Lang::RowCons, &module, name) => (Ctor::Cons, def.kind),
             Form::KindMember => (member, def.kind),
             Form::TypeLet { .. } => (Ctor::Let, def.kind),
             _ => (

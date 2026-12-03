@@ -15,6 +15,11 @@ impl fmt::Display for Atom<'_> {
 }
 
 impl Kind {
+    /// Displays one constructor argument, grouping compound kinds.
+    pub(crate) fn atom(&self) -> impl fmt::Display + '_ {
+        Atom(self)
+    }
+
     /// The kinds this one is built from.
     pub fn parts(&self) -> Vec<&Kind> {
         match self {

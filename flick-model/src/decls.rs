@@ -3,7 +3,7 @@
 //! constructors of each type for `Exh`, services, classes and instances.
 //! Read from the declarations flick-core keeps with each IR module.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::types::{self as fc, Form, default_method};
@@ -11,7 +11,7 @@ use flick_core::types::{self as fc, Form, default_method};
 use crate::syntax::{Name, Path};
 use crate::translate::instance;
 use crate::translate::types::{Types, binders, kind};
-use crate::types::{Kind, Scheme, Stage, Type};
+use crate::types::{Fields, Kind, Scheme, Stage, Type, Var};
 use crate::variance::{self, Sign};
 
 /// A class: its parameters, superclasses and methods.
@@ -276,6 +276,37 @@ impl Decls {
                 tr.scheme(&local.scheme),
             );
         }
+    }
+
+    /// One dictionary argument per field. The generated method must type-check
+    /// for every predicate and every choice of field types at these labels.
+    pub(crate) fn add_field_visitor(&mut self, info: &fc::InstanceInfo) {
+        let predicate: Name = "p".into();
+        let mut vars = vec![(
+            predicate.clone(),
+            Kind::Arrow(Kind::Type.into(), Kind::Type.into()),
+        )];
+        let predicate = Type::Var(Var::Named(predicate));
+        let mut premises = Vec::new();
+        let mut fields = Fields {
+            fields: BTreeMap::new(),
+            tail: None,
+            excluded: BTreeSet::new(),
+        };
+        for (index, label) in info.context.iter().enumerate() {
+            let binder: Name = format!("field{index}").into();
+            vars.push((binder.clone(), Kind::Type));
+            let ty = Type::Var(Var::Named(binder));
+            fields.fields.insert(label.as_str().into(), ty.clone());
+            premises.push(Type::app(predicate.clone(), ty));
+        }
+        let class = Path::new(&info.class.0, &info.class.1);
+        let result = Type::Dict(class, [predicate, Type::Record(fields)].into());
+        let body = premises.into_iter().rev().fold(result, |next, premise| {
+            Type::fun(premise, Stage::Pure, next)
+        });
+        self.instances
+            .insert(instance(&info.module, &info.name), Scheme::new(vars, body));
     }
 
     /// The arities of the constructors, and the scheme of each method's

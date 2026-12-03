@@ -202,6 +202,12 @@ impl Checker<'_> {
         let expected = mismatch.diagnostic_type(expected);
         let (actual, expected) = (&actual, &expected);
         let mismatch = mismatch.reason();
+        if let Mismatch::Types(left, right) = mismatch
+            && let Some(message) = self.index_mismatch(left, right)
+        {
+            self.error(codes::T096, span, message);
+            return;
+        }
         let reported = self.diagnostics.len();
         self.report_mismatch(mismatch, actual, expected, span);
         // a type that lacks only `Async` says so where it is written
