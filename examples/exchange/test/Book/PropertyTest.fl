@@ -98,16 +98,15 @@ type alias Prices = HashMap EqHash.Canonical Int Int
 /// Whether a fill is at the price its resting order was placed at, and no
 /// worse than the limit of the order that took it.
 fair_fill : Prices -> Command -> Event -> Bool
-let fair_fill prices command event =
-  match (event, command) with
-  | (Traded trade, Place order) ->
+let fair_fill = fun
+  | prices, Place order, Traded trade ->
     let within =
       match (order.side, order.price) with
       | (_, Market) -> true
       | (Buy, Limit most) -> trade.price <= most
       | (Sell, Limit least) -> trade.price >= least
     HashMap.get trade.maker prices == Some trade.price && within
-  | _ -> true
+  | _, _, _ -> true
 
 /// Whether every fill is fair. An id may be placed again once its order is
 /// gone, so a resting order's price is the one of its id's latest placing.
@@ -140,12 +139,12 @@ let credit id n accounts = HashMap.modify id ({ ..._1; seen = _1.seen + n }) acc
 credited : Accounts -> List Event -> Accounts
 let credited accounts events =
   List.fold_left
-    (fun accounts event ->
-      match event with
-      | Traded trade -> credit trade.maker trade.qty (credit trade.taker trade.qty accounts)
-      | Dropped id left -> credit id left accounts
-      | Cancelled id left -> credit id left accounts
-      | _ -> accounts
+    (fun
+      | accounts, Traded trade ->
+        credit trade.maker trade.qty (credit trade.taker trade.qty accounts)
+      | accounts, Dropped id left -> credit id left accounts
+      | accounts, Cancelled id left -> credit id left accounts
+      | accounts, _ -> accounts
     )
     accounts
     events

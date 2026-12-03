@@ -1,6 +1,6 @@
 ---
 title: Every case
-description: A `match` covers every value, and the compiler names the one it forgets.
+description: The compiler names a missing pattern.
 tableOfContents: false
 ---
 
@@ -8,10 +8,9 @@ import TourLesson from "../../../components/TourLesson.astro";
 
 <TourLesson locale="en" id="exhaustive">
 
-This program does not compile, on purpose. A `match` covers every value, and
-`label` forgets `Paused`. The compiler reports `FLICK-T009` and names the
-missing case. When you add a form to a type, it points at every `match` that
-now has to handle it.
+The function `label` needs a branch for every status. It forgets `Paused`,
+so the compiler reports `FLICK-T009` and names the missing case. Adding a
+constructor to a type also reveals which patterns need another branch.
 
 Nothing runs until the error is fixed.
 

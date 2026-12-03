@@ -573,8 +573,7 @@ class Collection c a | c -> a =
   empty : c
 
 instance Show Shape =
-  let show shape =
-    match shape with
+  let show = fun
     | Circle _ _ -> "circle"
     | _ -> "other"
 
@@ -1065,6 +1064,8 @@ let for_sid sid incoming =
 ```
 
 Here `Stream.filter_map` keeps a matching message returned as `Ok msg`. Its counterpart on lists, `List.filter_map`, keeps `Some msg` and drops `None`. For one argument, `(match _ with …)` also gives a callback.
+
+To convert an existing function whose entire body matches its arguments, use the editor action **Convert match to function clauses**. [Before and after](../editor/#convert-a-match-to-function-clauses)
 
 The channel dispatch program applies a 24-argument function in stages and exercises all 100 clauses. [Dispatch over 24 curried arguments](https://github.com/bondiano/flick-lang/tree/main/examples/clause-dispatch)
 

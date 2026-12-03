@@ -4,8 +4,7 @@ show_bytes : Bytes.Bytes -> String
 let show_bytes bytes = show (Bytes.to_list bytes)
 
 describe : Result Bytes.ByteError Bytes.Bytes -> String
-let describe result =
-  match result with
+let describe = fun
   | Ok bytes -> "\{show (Bytes.length bytes)} bytes: \{show_bytes bytes}"
   | Err (Bytes.ByteOutOfRange index value) -> "\{show value} at \{show index} is not a byte"
 

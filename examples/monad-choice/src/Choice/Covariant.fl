@@ -27,26 +27,23 @@ type ChoiceT (f : Type -> Type) (m : Type -> Type) a =
 type alias Choice f a = ChoiceT f Identity a
 
 instance Functor (ChoiceT f m) =
-  let rec map f step =
-    match step with
-    | FixedT value -> FixedT (f value)
-    | LiftThenT action next -> LiftThenT action (fun x -> map f (next x))
-    | ChooseThenT options next -> ChooseThenT options (fun x -> map f (next x))
+  let rec map = fun
+    | f, FixedT value -> FixedT (f value)
+    | f, LiftThenT action next -> LiftThenT action (fun x -> map f (next x))
+    | f, ChooseThenT options next -> ChooseThenT options (fun x -> map f (next x))
 
 instance Applicative (ChoiceT f m) =
   let pure value = FixedT value
-  let rec map2 f left right =
-    match left with
-    | FixedT a -> map (f a) right
-    | LiftThenT action next -> LiftThenT action (fun x -> map2 f (next x) right)
-    | ChooseThenT options next -> ChooseThenT options (fun x -> map2 f (next x) right)
+  let rec map2 = fun
+    | f, FixedT a, right -> map (f a) right
+    | f, LiftThenT action next, right -> LiftThenT action (fun x -> map2 f (next x) right)
+    | f, ChooseThenT options next, right -> ChooseThenT options (fun x -> map2 f (next x) right)
 
 instance Monad (ChoiceT f m) =
-  let rec flat_map k step =
-    match step with
-    | FixedT value -> k value
-    | LiftThenT action next -> LiftThenT action (fun x -> flat_map k (next x))
-    | ChooseThenT options next -> ChooseThenT options (fun x -> flat_map k (next x))
+  let rec flat_map = fun
+    | k, FixedT value -> k value
+    | k, LiftThenT action next -> LiftThenT action (fun x -> flat_map k (next x))
+    | k, ChooseThenT options next -> ChooseThenT options (fun x -> flat_map k (next x))
 
 instance MonadTrans (ChoiceT f) =
   let lift action = LiftThenT action pure
@@ -58,8 +55,7 @@ instance MonadChoice f (ChoiceT f m) =
 map_choice_t :
   forall c d f m n a.
   (forall v x. (m x)^v -> (n x)^(c + v))^c -> (ChoiceT f m a)^d -> (ChoiceT f n a)^(c + d)
-let rec map_choice_t transform step =
-  match step with
+let rec map_choice_t transform = fun
   | FixedT value -> FixedT value
   | LiftThenT action next -> LiftThenT (transform action) (fun x -> map_choice_t transform (next x))
   | ChooseThenT options next -> ChooseThenT options (fun x -> map_choice_t transform (next x))
@@ -68,8 +64,7 @@ let rec map_choice_t transform step =
 hoist_options :
   forall c d f g m a.
   (forall v x. (f x)^v -> (g x)^(c + v))^c -> (ChoiceT f m a)^d -> (ChoiceT g m a)^(c + d)
-let rec hoist_options nat step =
-  match step with
+let rec hoist_options nat = fun
   | FixedT value -> FixedT value
   | LiftThenT action next -> LiftThenT action (fun x -> hoist_options nat (next x))
   | ChooseThenT options next -> ChooseThenT (nat options) (fun x -> hoist_options nat (next x))
@@ -78,8 +73,7 @@ let rec hoist_options nat step =
 run_choice_t :
   forall c d f m a.
   Monad m => (forall v x. (f x)^v -> (m x)^(c + v))^c -> (ChoiceT f m a)^d -> (m a)^(c + d)
-let rec run_choice_t chooser step =
-  match step with
+let rec run_choice_t chooser = fun
   | FixedT value -> pure value
   | LiftThenT action next -> flat_map (fun x -> run_choice_t chooser (next x)) action
   | ChooseThenT options next -> flat_map (fun x -> run_choice_t chooser (next x)) (chooser options)
@@ -90,8 +84,7 @@ run_backtrackable_choice_t :
   forall c d f m a.
   Monad m =>
   (forall v x. (f x)^v -> (m (Option x))^(c + v))^c -> (ChoiceT f m a)^d -> (m (Option a))^(c + d)
-let rec run_backtrackable_choice_t chooser step =
-  match step with
+let rec run_backtrackable_choice_t chooser = fun
   | FixedT value -> pure (Some value)
   | LiftThenT action next -> flat_map (fun x -> run_backtrackable_choice_t chooser (next x)) action
   | ChooseThenT options next ->

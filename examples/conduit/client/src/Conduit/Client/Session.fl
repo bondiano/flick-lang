@@ -55,6 +55,5 @@ let signed_in () =
 
 /// The problems of an answer the server did not give as a declared error.
 unreachable : HttpApi.ClientError -> Problems
-let unreachable failure =
-  match failure with
+let unreachable = fun
   | HttpApi.ClientError e -> [("", ["the server answered \{e.status}: \{e.message}"])]

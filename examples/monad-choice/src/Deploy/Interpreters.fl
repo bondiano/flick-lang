@@ -74,10 +74,9 @@ let advance_cursor depth next_index cursors =
 cursor_chooser : (List a)^c -> (StateT CursorState Identity (Option a))^c
 let cursor_chooser options =
   nth_option : Int -> (List a)^c -> Option (a^c)
-  let rec nth_option idx items =
-    match items with
-    | [] -> None
-    | [head, ...rest] -> if idx <= 0 then Some head else nth_option (idx - 1) rest
+  let rec nth_option = fun
+    | _, [] -> None
+    | idx, [head, ...rest] -> if idx <= 0 then Some head else nth_option (idx - 1) rest
   do {
     state <- StateT.get
     let index = Option.with_default 0 (List.get state.depth state.cursors)

@@ -1,4 +1,4 @@
-// A match takes apart an error value; try catches the failure that produced it.
+// Function clauses take apart an error value. A try expression catches the failure that produced it.
 module Main exposing (main, mapped)
 
 type error NotFound = NotFound String
@@ -11,14 +11,12 @@ find : String ->{; NotFound, Unavailable} Float
 let find name = if name == "ada" then 36 else Fail.fail (NotFound name)
 
 problem : Errors {NotFound, Unavailable} -> String
-let problem err =
-  match err with
+let problem = fun
   | NotFound who -> "no \{who}"
   | Unavailable -> "try later"
 
 to_http : Errors {NotFound, Unavailable} -> Errors {Http404, Http503}
-let to_http err =
-  match err with
+let to_http = fun
   | NotFound who -> Http404 who
   | Unavailable -> Http503
 

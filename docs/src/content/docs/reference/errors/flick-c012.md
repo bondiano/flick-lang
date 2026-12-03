@@ -15,7 +15,6 @@ type User = User { name : String }
 
 instance Show User =
   show : User -> String
-  let show user =
-    match user with
+  let show = fun
     | User fields -> fields.name
 ```

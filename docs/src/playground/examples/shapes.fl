@@ -5,8 +5,7 @@ type Shape = Circle Float | Rect Float Float
   deriving Eq, Show
 
 area : Shape -> Float
-let area shape =
-  match shape with
+let area = fun
   | Circle r -> 3.14159 * r * r
   | Rect w h -> w * h
 

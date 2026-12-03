@@ -40,11 +40,10 @@ let toggle_task target =
     (List.map (fun t -> if t.id == target then ({ ...t; done = not t.done }) else t))
 
 matches : Filter -> Task -> Bool
-let matches active t =
-  match active with
-  | All -> true
-  | Active -> not t.done
-  | Done -> t.done
+let matches = fun
+  | All, _ -> true
+  | Active, t -> not t.done
+  | Done, t -> t.done
 
 filter_button : Filter -> Filter -> String -> Ui
 let filter_button current target label = ui {
