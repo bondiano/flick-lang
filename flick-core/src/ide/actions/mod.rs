@@ -5,8 +5,10 @@
 mod accessor;
 mod alternatives;
 mod catch_try;
+mod checked;
 mod defer;
 mod extract;
+mod function_clauses;
 mod import_class;
 mod let_else;
 mod lexical;
@@ -42,6 +44,7 @@ impl Ide<'_> {
         out.extend(self.import_class(file, start));
         out.extend(self.let_else_actions(file, start));
         out.extend(self.match_on(file, start));
+        out.extend(self.function_clauses(file, start, end));
         out.extend(self.expand_orelse(file, start));
         out.extend(self.fold_match_to_orelse(file, start));
         out.extend(self.qualify(file, start));
@@ -106,6 +109,8 @@ mod accessor_tests;
 mod alternatives_tests;
 #[cfg(test)]
 mod extract_tests;
+#[cfg(test)]
+mod function_clauses_tests;
 #[cfg(test)]
 mod lexical_tests;
 #[cfg(test)]
