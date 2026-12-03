@@ -405,3 +405,85 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
         "got {res:?}"
     );
 }
+
+#[test]
+fn specialization_preserves_storage_region_and_ordered_initializers() {
+    use flick_ir::{StorageExpr, StorageFieldMode, StorageOp, StorageOwner, TypeInterner};
+
+    use crate::specialize::SpecExprKind;
+
+    let int = bare("Prelude", "Int");
+    let owner = StorageOwner::Local("outer".into());
+    let fields = ["z", "a"].map(|field| (field.into(), StorageFieldMode::Mutable, int.clone()));
+    let handle = TypeInterner::new().storage_handle(owner.clone(), fields.into());
+    let op = |op, operands, ty| {
+        Expr::with_ty(
+            ExprKind::Storage(Box::new(StorageExpr { op, operands })),
+            span(),
+            Some(ty),
+        )
+    };
+    let allocation = op(
+        StorageOp::Alloc {
+            owner: owner.clone(),
+            labels: vec!["z".into(), "a".into()],
+        },
+        [1, 2]
+            .map(|n| Expr::with_ty(ExprKind::Lit(Lit::Int(n)), span(), Some(int.clone())))
+            .into(),
+        handle,
+    );
+    let read = op(
+        StorageOp::Load {
+            owner,
+            field: "a".into(),
+        },
+        vec![allocation],
+        int.clone(),
+    );
+    let region = op(
+        StorageOp::Region {
+            region: "outer".into(),
+        },
+        vec![read],
+        int.clone(),
+    );
+    let item = Item {
+        span: span(),
+        kind: ItemKind::Value {
+            name: "main".into(),
+            type_params: vec![],
+            dicts: vec![],
+            dict_constraints: vec![],
+            ty: Some(int),
+            body: region,
+        },
+    };
+    let program = base_program(vec![empty_mod("App", vec![item], vec![])]);
+    let specialized = specialize(
+        &program,
+        &[("App".into(), "main".into())],
+        &PrimitiveTable::target_64(),
+        &SpecializeConfig::default(),
+    )
+    .expect("storage specializes");
+    let main = specialized
+        .definitions
+        .values()
+        .find(|def| def.source.1 == "main")
+        .expect("main");
+    let SpecExprKind::Storage(StorageOp::Region { region }, reads) = &main.body.kind else {
+        panic!("expected region")
+    };
+    assert_eq!(region, "outer");
+    let SpecExprKind::Storage(StorageOp::Load { field, .. }, receivers) = &reads[0].kind else {
+        panic!("expected load")
+    };
+    assert_eq!(field, "a");
+    let SpecExprKind::Storage(StorageOp::Alloc { labels, .. }, values) = &receivers[0].kind else {
+        panic!("expected allocation")
+    };
+    assert_eq!(labels, &["z", "a"]);
+    assert_eq!(values[0].kind, SpecExprKind::Lit(Lit::Int(1)));
+    assert_eq!(values[1].kind, SpecExprKind::Lit(Lit::Int(2)));
+}

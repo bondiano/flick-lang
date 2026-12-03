@@ -1,7 +1,7 @@
 //! Lowered specialized IR with explicit `Box`/`Unbox` boundary coercions,
 //! direct vs. fallback call targets, and offset vs. label record accesses.
 
-use flick_ir::{BinOp, Constructor, Lift, Lit, Num, OpClass, Span, Stage, TypeRef};
+use flick_ir::{BinOp, Constructor, Lift, Lit, Num, OpClass, Span, Stage, StorageOp, TypeRef};
 
 use super::types::{SymbolId, ValueRep};
 
@@ -195,6 +195,7 @@ pub enum SpecExprKind {
     Await(Box<SpecExpr>),
     Task(Box<SpecExpr>),
     Within(String, Box<SpecExpr>),
+    Storage(StorageOp, Vec<SpecExpr>),
     ReadOwnerEvidence,
     WithOwnerEvidence(Box<SpecExpr>, Box<SpecExpr>),
     Handle(Box<SpecHandler>),
