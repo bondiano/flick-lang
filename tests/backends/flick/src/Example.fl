@@ -23,7 +23,7 @@ let describe () = {
     version = "0.1.0"
   }
   backend_api = range "0.1.0" "0.2.0"
-  ir = range "0.20.0" "0.21.0"
+  ir = range "0.21.0" "0.22.0"
   language = range "0.2.0" "0.3.0"
   runtime_abis = [
     {

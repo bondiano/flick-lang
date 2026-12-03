@@ -1,0 +1,26 @@
+module App.LocalEffects exposing (..)
+
+type alias Counter = { mut value : Int }
+
+service LocalProbe =
+  read_clock : Unit ->{} Int
+
+increment : Local s Counter ->{mut s} Unit
+let increment c =
+  c.value = c.value + 1
+
+outer_effect : Local s Counter -> Unit
+let outer_effect c = mut inner { increment c }
+//~ FLICK-E001 @13:34-13:45
+
+external_ref : Ref Int -> Unit
+let external_ref r = mut { Ref.set r 1 }
+//~ FLICK-E001 @17:28-17:39
+
+external_service : Unit -> Int
+let external_service () = mut { LocalProbe.read_clock () }
+//~ FLICK-E001 @21:33-21:57
+
+external_slot : Counter -> Unit
+let external_slot c = mut { c.value = 1 }
+//~ FLICK-E001 @25:29-25:40

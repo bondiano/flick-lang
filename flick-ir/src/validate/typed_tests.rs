@@ -500,6 +500,7 @@ fn curried_lambda_checks_types_and_stages_beyond_forall() {
 
 mod record_overlay;
 mod record_overlay_polymorphic;
+mod storage;
 
 #[test]
 fn nested_visitor_instantiation_shares_its_outer_result() {

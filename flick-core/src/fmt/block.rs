@@ -29,6 +29,7 @@ pub(super) fn hugs(n: &Node) -> bool {
             | K::ListExpr
             | K::TupleExpr
             | K::TaskExpr
+            | K::MutExpr
             | K::ScopeExpr
             | K::ProvideExpr
             | K::DeferStmt

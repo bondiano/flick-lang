@@ -1,0 +1,9 @@
+module App.BadModes exposing (..)
+
+type alias Bad = { mut atomic count : Int; valid : Bool }
+type alias AlsoBad = { atomic atomic count : Int }
+
+type alias Good = { atomic : Int; mut next : Int }
+
+//~ FLICK-S007 @3:24-3:30 a record field can have only one access mode
+//~ FLICK-S007 @4:31-4:37 a record field can have only one access mode

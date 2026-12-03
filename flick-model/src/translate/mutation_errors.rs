@@ -12,6 +12,7 @@ use crate::syntax::{Arm, Name, Pat, Term};
 use crate::types::{Scheme, Stage as ModelStage, Type};
 use flick_core::ir::{self, ExprKind, Stmt};
 use flick_core::types::lang::Lang;
+use flick_ir::StorageOp;
 use std::iter;
 use std::rc::Rc;
 
@@ -246,6 +247,12 @@ impl Tr<'_> {
             }
             ExprKind::Handle(h) if h.is_try() => self.try_state_as(&h.body, &h.errors, xs, true),
             ExprKind::Handle(h) => self.protected_handler(h, xs),
+            ExprKind::Storage(storage)
+                if let StorageOp::Region { region } = &storage.op
+                    && let [body] = storage.operands.as_slice() =>
+            {
+                super::expr::under_block(region, self.protected(body, xs))
+            }
             ExprKind::App { func, arg, .. } if is_lang(func, Lang::ScopeRun) => {
                 self.scope_with(arg, &|tr, body| tr.protected(body, xs))
             }

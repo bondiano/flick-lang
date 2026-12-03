@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 
 [package.metadata.flick]
 backend-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
-ir = { minimum = "0.20.0", maximum-exclusive = "0.21.0" }
+ir = { minimum = "0.21.0", maximum-exclusive = "0.22.0" }
 
 [features]
 guest = []

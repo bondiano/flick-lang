@@ -1,0 +1,8 @@
+type alias Counters = {
+  mut count : Int
+//^ keyword
+  atomic requests : Int
+//^ keyword
+  atomic : Bool
+//^ variable
+}

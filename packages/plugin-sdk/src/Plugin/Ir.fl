@@ -4,6 +4,7 @@ module Plugin.Ir exposing (..)
 
 import Bytes
 import Plugin.Ir.Cbor as C
+import UInt64
 
 type ExprId = ExprId Int
 type TypeId = TypeId Int
@@ -23,6 +24,34 @@ type alias Expression = {
 
 type alias Patch = { first : Int; last : Int; bytes : List Int }
 
+/// The Rust reader parses the first three dot-separated fields as unsigned
+/// 64-bit decimals. Before 1.0, major and minor must both match.
+compatible_version : String -> Bool
+let compatible_version version =
+  number : String -> Option UInt64
+  let number part =
+    let end_ = String.length part
+    let start = if String.starts_with "+" part then 1 else 0
+    digits : Int -> UInt64 -> Option UInt64
+    let rec digits i value =
+      if i == end_ then
+        Some value
+      else
+        let c = Option.with_default 0 (String.char_code_at i part)
+        if c < 48 || c > 57 then
+          None
+        else
+          let digit = UInt64.wrapping_from_int (c - 48)
+          if value > (UInt64.max_value - digit) / 10u64 then
+            None
+          else
+            digits (i + 1) (value * 10u64 + digit)
+    if start == end_ then None else digits start 0u64
+  match String.split "." version with
+  | [major, minor, patch, ..._] ->
+    number major == Some 0u64 && number minor == Some 21u64 && Option.is_some (number patch)
+  | _ -> false
+
 decode : Bytes.Bytes -> Result String Snapshot
 let decode bytes =
   match C.node bytes 0 with
@@ -34,7 +63,7 @@ let decode bytes =
         (Option.bind (C.text bytes) (C.field "ir_version" bytes root), C.field "modules" bytes root)
       with
       | (Some version, Some modules) ->
-        if not (String.starts_with "0.20." version) then
+        if not (compatible_version version) then
           Err "unsupported IR version"
         else if modules.major != 4 then
           Err "invalid IR module table"

@@ -1,3 +1,4 @@
+import Formal.LocalState
 import Formal.Soundness
 import Formal.Elab.T6a
 import Formal.Elab.Coherence
@@ -412,3 +413,15 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.RecordFields.visit_congr' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.RecordFields.visit_congr
+
+/-- info: 'Flick.LocalState.mem_discharge' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.LocalState.mem_discharge
+
+/-- info: 'Flick.LocalState.export_safe' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.LocalState.export_safe
+
+/-- info: 'Flick.LocalState.counter_fresh' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.LocalState.counter_fresh

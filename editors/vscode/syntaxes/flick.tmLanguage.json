@@ -136,6 +136,13 @@
       "contentName": "meta.effect-row.needs.flick",
       "patterns": [
         {
+          "begin": "(?<![.\\w])(mut)\\b",
+          "beginCaptures": { "1": { "name": "keyword.other.flick" } },
+          "end": "(?=\\})",
+          "contentName": "meta.effect-row.local.flick",
+          "patterns": [{ "include": "#comments" }, { "include": "#names" }]
+        },
+        {
           "begin": ";",
           "beginCaptures": { "0": { "name": "punctuation.separator.flick" } },
           "end": "(?=\\})",
@@ -156,6 +163,10 @@
     },
     "definitions": {
       "patterns": [
+        {
+          "match": "(?:^|(?<=[{;]))[ \\t]*(atomic)(?=[ \\t]+[a-z_][A-Za-z0-9_]*[ \\t]*:(?!:))",
+          "captures": { "1": { "name": "keyword.other.flick" } }
+        },
         {
           "name": "entity.name.function.flick",
           "match": "(?<![.\\w])await\\b(?=[ \\t]*:(?!:))"

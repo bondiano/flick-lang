@@ -176,7 +176,8 @@ See [modules.md](../modules/).
 | Keyword | Meaning | Example |
 | - | - | - |
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
-| `mut` | `let mut` declares a variable of a function, which `name = value` assigns | `let mut total = 0` |
+| `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region | `let mut total = 0` |
+| `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
 | `rec` | `let rec` lets a function call itself; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
 | `assert` | `let assert` binds a pattern that may not match, and fails when it does not | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
@@ -633,7 +634,7 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
+effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: row or capture union, or a sum
             // other operators of the operator table except `orelse`, on indices,
@@ -643,8 +644,9 @@ capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
-            | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
+            | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
+slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
 - `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
@@ -737,6 +739,19 @@ save_with :
 # let save_with _ = task { () }
 ```
 
+### Local state blocks
+
+`mut { … }` opens a fresh storage region. In `mut heap { … }`, the name
+`heap` refers to that region in type annotations inside the block. Each
+nested block introduces its own region. A helper can name its caller’s
+region in its signature.
+
+| Signature | What the call can do |
+| --- | --- |
+| `answer : Unit -> Int` | Return a pure result, including one computed inside a private `mut` block. |
+| `tick : Unit ->{} Unit` | Run an effectful operation with empty service and error rows. |
+| `increment : Local s Counter ->{mut s} Unit` | Update a counter in the region `s` supplied by its caller. |
+
 ## Expressions
 
 ```text
@@ -776,6 +791,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
             | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // a head an import exposes as `plugin head`, with an
                                             // argument or a body; `cli` with its body

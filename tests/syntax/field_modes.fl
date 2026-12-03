@@ -1,0 +1,5 @@
+module App.FieldModes exposing (..)
+
+type alias Counters = { title : String; mut count : Int; atomic requests : Int }
+
+type alias Flags = { atomic : Bool }

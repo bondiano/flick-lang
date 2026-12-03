@@ -1,0 +1,240 @@
+//! Private slots retain their mode on the record type. A block matches
+//! state obligations against its fresh region as the body is checked, so an
+//! ordinary runtime step with empty rows keeps its stage.
+
+use std::rc::Rc;
+
+use super::{
+    Caps, Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, free_vars, prelude,
+};
+use crate::check::Inst;
+use crate::syntax::Storage;
+use flick_ir::StorageFieldMode;
+
+fn state() -> Path {
+    Path::new("$storage", "State")
+}
+
+impl Checker<'_> {
+    pub(in crate::check) fn storage_steps(&self) -> u64 {
+        self.local_blocks.iter().map(|(_, steps)| steps).sum()
+    }
+
+    pub(in crate::check) fn captured_storage(&self, term: &Term) -> Caps {
+        let mut captured = Caps::default();
+        for name in free_vars(term) {
+            if let Some((_, scheme)) = self.locals.iter().rev().find(|(n, _)| *n == name) {
+                let regions = self.free_regions(&scheme.body);
+                for (region, _) in &self.local_blocks {
+                    if let Type::Var(v @ Var::Named(s)) = region
+                        && regions.contains(s)
+                    {
+                        captured.atoms.insert(v.clone());
+                    }
+                }
+            }
+        }
+        captured
+    }
+
+    pub(in crate::check) fn retain_storage(&self, result: Type, contents: &[Type]) -> Type {
+        if self.local_blocks.is_empty() || !self.can_hide_storage(&result) {
+            return result;
+        }
+        let visible = self.free_regions(&result);
+        let mut captured = Caps::default();
+        for t in contents {
+            let reaches = self.free_regions(t);
+            for (region, _) in &self.local_blocks {
+                if let Type::Var(v @ Var::Named(name)) = region
+                    && reaches.contains(name)
+                    && !visible.contains(name)
+                {
+                    captured.atoms.insert(v.clone());
+                }
+            }
+        }
+        Self::qualify_hidden(result, &[captured])
+    }
+
+    fn storage_region(&self, name: &Name) -> Check<Type> {
+        for (binding, inst) in self.tyvars.iter().rev() {
+            if binding == name
+                && let Inst::Type(t) = inst
+            {
+                return Ok(t.clone());
+            }
+        }
+        error("Storage", format!("unbound storage region `{name}`"))
+    }
+
+    fn storage_effect(&mut self, owner: Option<&Type>) -> Check<()> {
+        let mut row = Row::none();
+        if let Some(region) = owner {
+            row.elems.insert(state(), Rc::from([region.clone()]));
+        }
+        self.perform(&Stage::Runtime(row, Row::none()))
+    }
+
+    pub(in crate::check) fn discharge_storage(&mut self, stage: &Stage) -> Check<Option<Stage>> {
+        let Stage::Runtime(row, errors) = stage else {
+            return Ok(None);
+        };
+        if self.local_blocks.is_empty() || !row.elems.contains_key(&state()) {
+            return Ok(None);
+        }
+        let mut row = self.zonk_row(row);
+        let Some([region]) = row.elems.get(&state()).map(AsRef::as_ref) else {
+            return Ok(None);
+        };
+        let active = match self.resolve(region) {
+            Type::Var(Var::Meta(_)) => self.local_blocks.len().checked_sub(1),
+            r => self
+                .local_blocks
+                .iter()
+                .rposition(|(t, _)| self.resolve(t) == r),
+        };
+        let Some(index) = active else { return Ok(None) };
+        let active = self.local_blocks[index].0.clone();
+        self.unify(region, &active)?;
+        self.local_blocks[index].1 += 1;
+        row.elems.remove(&state());
+        if let Type::Var(Var::Named(s)) = active {
+            self.discharge_live(&mut row, &s);
+        }
+        let residual = if row.is_none() && errors.is_none() {
+            Stage::Pure
+        } else {
+            Stage::Runtime(row, errors.clone())
+        };
+        Ok(Some(residual))
+    }
+
+    pub(super) fn storage_application(&mut self, op: &Storage, args: &[&Term]) -> Check<Type> {
+        match (op, args) {
+            (Storage::Block(s), [Term::Lam(_, body)]) => self.mut_block(s, body, None),
+            (Storage::Parameter(s), [Term::Lam(_, body)]) => {
+                let Some(Stage::Runtime(row, _)) = &self.stage_bound else {
+                    return error("Storage", "a local-state parameter requires a local arrow");
+                };
+                let Some([region]) = row.elems.get(&state()).map(AsRef::as_ref) else {
+                    return error("Storage", "the declared arrow has no local region");
+                };
+                self.tyvars.push((s.clone(), Inst::Type(region.clone())));
+                let result = self.infer(body);
+                self.tyvars.pop();
+                result
+            }
+            (Storage::Alloc(owner, modes), [value]) => {
+                let owner = owner.as_ref().map(|s| self.storage_region(s)).transpose()?;
+                let initial = self.infer(value)?;
+                let Type::Record(mut record) = self.resolve(&initial) else {
+                    return error("Storage", "record initializer expected");
+                };
+                for (field, mode) in modes.iter() {
+                    let Some(slot) = record.fields.get_mut(field) else {
+                        return error("Storage", "missing field initializer");
+                    };
+                    let wrapper = match mode {
+                        StorageFieldMode::Plain => continue,
+                        StorageFieldMode::Mutable => "Mutable",
+                        StorageFieldMode::Atomic => "Atomic",
+                        StorageFieldMode::Publication => {
+                            return error("Storage", "publication slot requires shared storage");
+                        }
+                    };
+                    *slot = Type::app(Type::con("$storage", wrapper), slot.clone());
+                }
+                self.storage_effect(owner.as_ref())?;
+                let record = Type::Record(record);
+                Ok(match owner {
+                    Some(s) => Type::app(Type::app(prelude("Local"), s), record),
+                    None => record,
+                })
+            }
+            (Storage::Load(owner, field), [handle])
+            | (Storage::Store(owner, field), [handle, _]) => {
+                let owner = owner.as_ref().map(|s| self.storage_region(s)).transpose()?;
+                let receiver = self.infer(handle)?;
+                let row = if let Some(s) = &owner {
+                    let row = self.fresh();
+                    self.unify(
+                        &receiver,
+                        &Type::app(Type::app(prelude("Local"), s.clone()), row.clone()),
+                    )?;
+                    row
+                } else {
+                    receiver
+                };
+                let slot = self.field(&row, field)?;
+                let (mutable, ty) = match self.resolve(&slot) {
+                    Type::App(head, value) if *head == Type::con("$storage", "Mutable") => {
+                        (true, (*value).clone())
+                    }
+                    Type::App(head, _) if *head == Type::con("$storage", "Atomic") => {
+                        return error("Storage", "ordinary access to an atomic field");
+                    }
+                    _ => (false, slot),
+                };
+                if let [_, value] = args {
+                    if !mutable {
+                        return error("Storage", "assignment to an immutable field");
+                    }
+                    self.store_private_value(owner.as_ref(), value, &ty)?;
+                    self.storage_effect(owner.as_ref())?;
+                    Ok(prelude("Unit"))
+                } else {
+                    if mutable {
+                        self.storage_effect(owner.as_ref())?;
+                    }
+                    if let Some(region) = owner
+                        && self.can_hide_storage(&ty)
+                    {
+                        let held = self.reach(&region);
+                        Ok(Self::qualify_hidden(ty, &[held]))
+                    } else {
+                        Ok(ty)
+                    }
+                }
+            }
+            _ => error("Storage", "malformed storage operation"),
+        }
+    }
+
+    /// Exporting into a longer-lived cell is a second way out of a block.
+    /// Check the footprint before subsumption can drop a closure qualifier.
+    fn store_private_value(
+        &mut self,
+        owner: Option<&Type>,
+        value: &Term,
+        expected: &Type,
+    ) -> Check<()> {
+        if self.local_blocks.is_empty() {
+            return self.check(value, expected);
+        }
+        let polymorphic = matches!(self.resolve(expected), Type::Forall(_));
+        let actual = if polymorphic {
+            self.check(value, expected)?;
+            let captures = self.captured_storage(value);
+            Self::qualify_hidden(expected.clone(), &[captures])
+        } else {
+            self.infer(value)?
+        };
+        let footprint = self.free_regions(&actual);
+        for (active, _) in self.local_blocks.iter().rev() {
+            if owner.is_some_and(|o| self.resolve(o) == *active) {
+                break;
+            }
+            if let Type::Var(Var::Named(s)) = active
+                && footprint.contains(s)
+            {
+                return error("Storage", "a local value escapes into older storage");
+            }
+        }
+        if polymorphic {
+            Ok(())
+        } else {
+            self.fit(value, &actual, expected)
+        }
+    }
+}

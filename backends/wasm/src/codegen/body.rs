@@ -261,6 +261,7 @@ fn kind_name(kind: &E) -> &'static str {
     match kind {
         E::Await(_) => "await",
         E::Task(_) => "task",
+        E::Storage(_, _) => "storage",
         E::Handle(_) => "handler",
         E::Perform { .. } => "perform",
         E::Generate { .. } => "generator",

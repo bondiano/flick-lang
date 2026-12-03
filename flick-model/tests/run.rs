@@ -114,6 +114,9 @@ fn module_dictionaries_are_checked_and_run_in_the_model() {
     assert_eq!(ran.stdout, "ok\n", "{:?}", ran.outcome);
 }
 
+#[path = "run/local_storage.rs"]
+mod local_storage;
+
 #[test]
 fn higher_order_modules_erase_to_checked_core() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/modules/App/Hom/Main.fl");

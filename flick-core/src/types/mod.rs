@@ -74,6 +74,7 @@ mod let_lazy;
 #[cfg(test)]
 mod lint_tests;
 mod lints;
+mod local_storage;
 mod makers;
 mod module_contract;
 mod module_signature;

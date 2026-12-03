@@ -158,6 +158,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Generate { .. } | ExprKind::Each { .. } | ExprKind::Yield(_) => {
                 self.generated(e)
             }
+            ExprKind::Storage(storage) => self.storage(storage),
             ExprKind::ReadOwnerEvidence => self.read_owner_evidence(),
             ExprKind::WithOwnerEvidence(owner, call) => self.with_owner_evidence(owner, call),
             ExprKind::Within(owner, call) => {
@@ -189,7 +190,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     /// The field `label` of the record `r`.
-    fn field(&mut self, r: Js<'d>, label: &str) -> Js<'d> {
+    pub(super) fn field(&mut self, r: Js<'d>, label: &str) -> Js<'d> {
         let a = self.a;
         if let Some(text) = r.atom() {
             if names::is_property(label) {

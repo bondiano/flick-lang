@@ -54,6 +54,28 @@ fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
     }
 }
 
+#[test]
+fn wasm_refuses_local_storage_before_writing_an_artifact() {
+    let root = project(
+        "wasm_local_storage_capability",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[build]\nenvironment = \"wasm/node\"\n",
+            ),
+            (
+                "src/App/Main.fl",
+                include_str!("../../../tests/run/codegen/local_state_counter.fl"),
+            ),
+        ],
+    );
+    let build = flick_in(&root, &["--offline", "build"]);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(!build.status.success(), "{stderr}");
+    assert!(stderr.contains("storage.local"), "{stderr}");
+    assert!(!root.join("dist/program.wasm").exists());
+}
+
 type Nested = Result<Vec<String>, Option<String>>;
 
 #[test]

@@ -111,6 +111,8 @@ At component boundaries the Canonical ABI converts records, variants, options, r
 
 The generator supports signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and `Float64`, and checked and wrapping integer conversions. It compiles concrete records, tuples, algebraic data types and pattern matching, strings, lists, bytes, closures with captures, partial application and tail calls.
 
+A `mut` region requires the `storage.local` backend capability. The Wasm seed rejects that requirement before writing an artifact.
+
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
 ## JavaScript runtime modes
@@ -189,7 +191,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | Surface | Current version | Compatibility rule |
 | - | - | - |
 | Backend WIT ABI (`flick:backend`) | `0.1.0` | Checked against `descriptor.backend-api` range during handshake. |
-| Portable IR (`flick-ir`) | `0.20.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
+| Portable IR (`flick-ir`) | `0.21.0` | Checked against `descriptor.ir` range; memory and UI metadata evolve independently of the WIT package version. |
 | Contributed commands (`flick:command`) | `0.1.0` | Shared between backends and plugins; plan validation runs before any step executes. |
 | Primitive kernel (`flick.kernel`) | `0.1.0` | Checked via `TargetRequest.runtime-abis`; verified by `just kernel` across targets. |
 

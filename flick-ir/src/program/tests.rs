@@ -191,13 +191,17 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.17.0"));
     assert!(!compatible("0.18.0"));
     assert!(!compatible("0.19.0"));
-    let mut p = program(1.0);
-    p.ir_version = "0.21.0".to_owned();
-    let found = "0.21.0".to_owned();
-    assert_eq!(
-        Program::from_json(&p.to_json()),
-        Err(Error::Version { found })
-    );
+    assert!(!compatible("0.20.0"));
+    for incompatible in ["0.20.0", "0.22.0"] {
+        let mut p = program(1.0);
+        p.ir_version = incompatible.into();
+        let error = Error::Version {
+            found: incompatible.into(),
+        };
+        assert_eq!(Program::from_json(&p.to_json()), Err(error.clone()));
+        #[cfg(feature = "cbor")]
+        assert_eq!(Program::from_cbor(&p.to_cbor()), Err(error));
+    }
 }
 
 #[test]
@@ -527,4 +531,17 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
     assert_eq!(Program::from_json(&p.to_json()), Ok(p.clone()));
     #[cfg(feature = "cbor")]
     assert_eq!(Program::from_cbor(&p.to_cbor()), Ok(p));
+}
+
+#[test]
+fn storage_region_wire_entry_preserves_its_binder_and_body() {
+    let source = serde_json::json!({"Storage": {
+        "op": {"Region": {"region": "s"}},
+        "operands": [{"kind": {"Lit": "Unit"}, "span": {"file": 0, "start": 2, "end": 4}, "ty": null}]
+    }});
+    let decoded: ExprKind = serde_json::from_value(source.clone()).expect("storage region");
+    assert_eq!(
+        serde_json::to_value(decoded).expect("serialize storage region"),
+        source
+    );
 }

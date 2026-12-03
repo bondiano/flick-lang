@@ -17,7 +17,15 @@ pub(super) fn stmt(p: &mut Parser) {
         K::Ident if p.nth(1) == K::Colon => decl::signature(p),
         K::Ident if p.nth(1) == K::Eq => assign_stmt(p),
         _ => {
-            expr(p);
+            if let Some(target) = expr(p)
+                && p.at(K::Eq)
+                && p.kind_of(target) == Some(K::FieldExpr)
+            {
+                let assignment = p.precede(target);
+                p.bump();
+                p.body(K::Block, stmt);
+                p.complete(assignment, K::AssignStmt);
+            }
         }
     }
 }
@@ -281,6 +289,7 @@ pub(super) fn at_arg_start(p: &Parser) -> bool {
         | K::TaskKw
         | K::TodoKw
         | K::ScopeKw
+        | K::MutKw
         | K::ProvideKw
         | K::Underscore
         | K::Placeholder
@@ -414,11 +423,18 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
             K::LazyExpr
         }
-        K::ScopeKw => {
+        kw @ (K::ScopeKw | K::MutKw) => {
             p.bump();
-            p.eat(K::Ident);
+            if !p.eat(K::Ident) && kw == K::MutKw && !p.at(K::LBrace) && p.nth(1) == K::LBrace {
+                p.error_expected("a lowercase region name or `{`");
+                p.bump();
+            }
             sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
-            K::ScopeExpr
+            if kw == K::MutKw {
+                K::MutExpr
+            } else {
+                K::ScopeExpr
+            }
         }
         K::ProvideKw => {
             p.bump();

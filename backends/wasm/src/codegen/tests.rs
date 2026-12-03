@@ -313,21 +313,23 @@ fn one_million_saturated_tail_calls_preserve_the_stack_and_arena() {
 }
 
 #[test]
-fn target_check_and_emission_report_the_same_source_span_for_a_task() {
-    let source = program(vec![(
-        "later",
-        expr(
-            ExprKind::Task(Box::new(expr(ExprKind::Lit(Lit::Int(1)), int()))),
-            int(),
-        ),
-    )]);
-    let roots = [("Example".into(), "later".into())];
-    let expected = super::CodegenError {
-        span: Some(span()),
-        message: "unsupported Wasm seed expression: task".into(),
-    };
-    assert_eq!(super::check(&source, &roots), Err(expected.clone()));
-    assert_eq!(emit(&source, &roots), Err(expected));
+fn unsupported_task_and_storage_report_the_same_span_in_check_and_emission() {
+    let value = expr(ExprKind::Lit(Lit::Int(1)), int());
+    let task = ExprKind::Task(Box::new(value.clone()));
+    let region = ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+        op: flick_ir::StorageOp::Region { region: "s".into() },
+        operands: vec![value],
+    }));
+    let roots = [("Example".into(), "entry".into())];
+    for (kind, name) in [(task, "task"), (region, "storage")] {
+        let source = program(vec![("entry", expr(kind, int()))]);
+        let expected = super::CodegenError {
+            span: Some(span()),
+            message: format!("unsupported Wasm seed expression: {name}"),
+        };
+        assert_eq!(super::check(&source, &roots), Err(expected.clone()));
+        assert_eq!(emit(&source, &roots), Err(expected));
+    }
 }
 
 #[test]

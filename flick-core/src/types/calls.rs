@@ -330,7 +330,8 @@ impl Checker<'_> {
                     let is_layer_arg = self.layer_parts(&param).is_some();
                     params.push(*param);
                     let result = self.instantiate(&result, span);
-                    ty = self.application_result(result, &ty, &argument, parametric && i == 0);
+                    ty =
+                        self.application_result(result, &ty, &argument, parametric && i == 0, span);
                     self.refine_after_arg(i == 0, is_layer_arg, layer_run_ro.as_ref(), &mut ty);
                 }
                 Type::Error => {

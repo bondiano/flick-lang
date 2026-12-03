@@ -83,6 +83,7 @@ lang_items! {
     List = "list",
     Seq = "seq",
     Ref = "ref",
+    LocalStorage = "local_storage",
     Redacted = "redacted",
     Schema = "schema",
     Url = "url",

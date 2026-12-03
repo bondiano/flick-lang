@@ -155,6 +155,7 @@ impl<'a> Printer<'a> {
             K::LoopExpr
             | K::TaskExpr
             | K::LazyExpr
+            | K::MutExpr
             | K::ScopeExpr
             | K::ProvideExpr
             | K::DeferStmt

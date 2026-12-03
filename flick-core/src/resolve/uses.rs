@@ -208,10 +208,12 @@ impl Walker<'_> {
             K::TypeLetDecl | K::FunType | K::TypeArm | K::TypeLet => return self.type_level(node),
             K::AssignStmt => {
                 // the target is not a use: a variable only assigned is unused
-                if let Some(token) = (node.nodes().next())
-                    .and_then(|n| n.child_tokens().find(|t| t.kind == K::Ident))
-                {
-                    self.assigned(token);
+                if let Some(target) = node.nodes().next() {
+                    if target.kind == K::FieldExpr {
+                        self.walk(target);
+                    } else if let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) {
+                        self.assigned(token);
+                    }
                 }
                 for value in node.nodes().skip(1) {
                     self.walk(value);

@@ -35,6 +35,13 @@ impl Lower<'_> {
     /// the dictionaries its instance needs there, keyed by that node.
     fn read_field(&self, record: Expr, label: &Node, span: Span) -> Expr {
         let name = self.token_text(label, K::Ident).unwrap_or_default();
+        if let Some(owner) = self.typing.storage_accesses.get(&label.range()) {
+            let op = flick_ir::StorageOp::Load {
+                owner: owner.clone(),
+                field: name,
+            };
+            return self.storage_expr(op, vec![record], label);
+        }
         if let Some(dicts) = self.typing.dicts.get(&label.range())
             && !dicts.is_empty()
         {

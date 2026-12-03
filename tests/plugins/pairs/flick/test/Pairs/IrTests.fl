@@ -22,19 +22,21 @@ let expr kind_ =
   object [("kind", kind_), ("span", span), ("ty", [0])]
 
 /// Spell both input and expected wire images independently of the visitor.
-document : Bool -> List Int
-let document changed =
+document : String -> Bool -> List Int
+let document version changed =
   let first = expr (text_lit (if changed then "HELLO" else "hello"))
   let second =
     expr (if changed then C.tagged "Local" (C.string "dangling") else text_lit "break the IR")
-  let tuple = expr (C.tagged "Tuple" (array [first, second]))
+  let op = C.tagged "Region" (object [("region", C.string "hello")])
+  let storage = expr (C.tagged "Storage" (object [("op", op), ("operands", array [first])]))
+  let tuple = expr (C.tagged "Tuple" (array [storage, second]))
   let value = object [("name", C.string "hello"), ("dicts", array []), ("body", tuple)]
   let span = object [("file", [0]), ("start", [0]), ("end", [1])]
   let item = object [("kind", C.tagged "Value" value), ("span", span)]
   let module_ = object [("name", C.string "App"), ("items", array [item]), ("labels", object [])]
   let str = C.tagged "Named" (object [("module", C.string "Prelude"), ("name", C.string "String")])
   object [
-    ("ir_version", C.string "0.20.0"),
+    ("ir_version", C.string version),
     ("compiler", C.string "hello"),
     ("files", array [C.string "hello"]),
     ("types", array [str]),
@@ -42,22 +44,28 @@ let document changed =
     ("lang", array []),
   ]
 
+accepts : String -> Bool
+let accepts version =
+  match Bytes.from_list (document version false) with
+  | Ok bytes -> Result.is_ok (Ir.decode bytes)
+  | Err _ -> false
+
 tests : List Test.Test
 let tests = [
   Test.test
-    "nested expression edits preserve unrelated identical strings and the shared type table"
+    "editing a storage operand preserves its opcode, region and the shared type table"
     (fun () ->
-      match Bytes.from_list (document false) with
+      match Bytes.from_list (document "0.21.0" false) with
       | Err _ -> Test.is_true "valid CBOR bytes" false
       | Ok input ->
         match Pairs.transform input with
-        | Ok output -> Test.equal (document true) (Bytes.to_list output)
+        | Ok output -> Test.equal (document "0.21.0" true) (Bytes.to_list output)
         | Err _ -> Test.is_true "IR transform succeeds" false
     ),
   Test.test
     "typed expression IDs refer back to the same snapshot and type IDs index its table"
     (fun () ->
-      match Bytes.from_list (document false) with
+      match Bytes.from_list (document "0.21.0" false) with
       | Ok bytes ->
         match Ir.decode bytes with
         | Ok snapshot ->
@@ -72,10 +80,24 @@ let tests = [
             | _ -> count
           let count =
             Ir.fold_modules (fun acc _ m -> Ir.fold_bodies true inspect acc snapshot m) 0 snapshot
-          Test.equal 3 count
+          Test.equal 4 count
         | Err _ -> Test.is_true "snapshot is readable" false
       | Err _ -> Test.is_true "valid CBOR" false
     ),
+  Test.test "wire versions require a numeric patch and the current pre-1.0 minor" (fun () ->
+    Test.equal
+      [true, true, true, false, false, false, false, false]
+      (List.map accepts [
+        "0.21.37",
+        "0.21.18446744073709551615",
+        "+0.021.1.extra",
+        "0.20.0",
+        "0.22.0",
+        "1.21.0",
+        "0.21.bad",
+        "0.21.18446744073709551616",
+      ])
+  ),
   Test.test "truncated CBOR is rejected" (fun () ->
     match Bytes.from_list [165, 97] with
     | Ok short ->

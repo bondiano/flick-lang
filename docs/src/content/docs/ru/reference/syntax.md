@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 8e3c40098dd278e1
+source_hash: 82c86cf9156e298d
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -187,7 +187,8 @@ false in when for yield do break continue
 | Ключевое слово | Назначение | Пример |
 | - | - | - |
 | `let` | Связывает имя со значением или функцией на уровне модуля либо внутри блока | `let total = a + b` |
-| `mut` | `let mut` объявляет переменную функции, которой присваивает `name = value` | `let mut total = 0` |
+| `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения | `let mut total = 0` |
+| `atomic` | контекстное слово перед именем поля в типе записи. Объявляет атомарное поле | `{ atomic requests : Int }` |
 | `rec` | В `let rec` разрешает функции вызывать себя; блок `rec { … }` объединяет взаимно рекурсивные функции | `let rec go n = …` |
 | `assert` | `let assert` связывает образец, который может не подойти, и завершается с ошибкой, если он не подошёл | `let assert [x, ..._] = xs as "no items"` |
 | `type` | Объявляет алгебраический тип данных, а в сочетании `type alias` — прозрачный псевдоним типа | `type Shape = Circle Float \| Empty` |
@@ -660,7 +661,7 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
+effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: объединение строк или захватов, либо сумма
             // остальные операторы таблицы операторов, кроме `orelse`, — над
@@ -670,8 +671,9 @@ capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
-            | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
+            | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
+slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
 - `a -> b` — чистая функция. `a ->{r; e} b` — эффектная функция, которой
@@ -768,6 +770,19 @@ save_with :
 # let save_with _ = task { () }
 ```
 
+### Блоки локального состояния
+
+`mut { … }` открывает новую область хранения. В записи `mut heap { … }` имя
+`heap` обозначает эту область в аннотациях типов внутри блока. У каждого
+вложенного блока своя область. Функция может указать в сигнатуре область,
+которую передаёт вызывающий код.
+
+| Сигнатура | Что делает вызов |
+| --- | --- |
+| `answer : Unit -> Int` | Возвращает чистый результат, в том числе вычисленный внутри собственного блока `mut`. |
+| `tick : Unit ->{} Unit` | Выполняет эффектную операцию с пустыми строками сервисов и ошибок. |
+| `increment : Local s Counter ->{mut s} Unit` | Изменяет счётчик в области `s`, переданной вызывающим кодом. |
+
 ## Выражения
 
 ```text
@@ -807,6 +822,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
             | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // голова, которую импорт открывает как `plugin head`, с
                                             // аргументом или телом; `cli` с телом

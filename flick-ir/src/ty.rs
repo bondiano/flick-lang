@@ -17,6 +17,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Stage;
+use crate::storage::substitute_local_payload;
 
 /// A shared, interned handle to an [`IrType`].
 ///
@@ -266,7 +267,8 @@ impl IrType {
                 interner.var(name)
             }
             IrType::Named { module, name, args } => {
-                let args = args.iter().map(|a| a.substitute(subst, interner)).collect();
+                let mut args: Vec<_> = args.iter().map(|a| a.substitute(subst, interner)).collect();
+                substitute_local_payload(self, &mut args);
                 interner.intern(IrType::Named {
                     module: module.clone(),
                     name: name.clone(),

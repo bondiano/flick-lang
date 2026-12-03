@@ -52,6 +52,10 @@ type List a
 type Seq a
 @lang ref
 type Ref a
+
+@lang local_storage
+/// Private storage allocated in region `s` of a `mut` block.
+type Local (s : Region) a
 @lang redacted
 type Redacted a
 @lang schema

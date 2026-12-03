@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+func TestLocalStateContextRunsSyncHelpersFromPureCallers(t *testing.T) {
+	fb := LocalStateContext(nil)
+	var counter int
+	increment := Eff(func(active *Fiber) Value {
+		if active != fb {
+			t.Fatal("local helper lost the region's execution context")
+		}
+		counter++
+		return counter
+	})
+	Run(fb, increment)
+	if got := Run(LocalStateContext(fb), increment); got != 2 {
+		t.Fatalf("got %v, want 2", got)
+	}
+}
+
 func TestRefModifyIsAtomic(t *testing.T) {
 	cell := RefMake(float64(0))
 	inc := Fn(func(fb *Fiber, n Value) Value { return []Value{Unit, n.(float64) + 1} })

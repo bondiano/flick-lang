@@ -206,7 +206,7 @@ impl Checker<'_> {
                 let is_layer_arg = self.layer_parts(&param).is_some();
                 let span = Span::new(self.file, lhs.range().0, rhs.range().1);
                 let result = self.instantiate(&result, span);
-                let mut result = self.application_result(result, &function, &arg, false);
+                let mut result = self.application_result(result, &function, &arg, false, span);
                 if let Some(ro) = layer_run_ro.as_ref() {
                     self.refine_layer_run_after_layer(ro, &mut result);
                 } else {
@@ -412,7 +412,7 @@ impl Checker<'_> {
                     self.call_effects(&self.live_call(&function, &e), span);
                 }
                 let result = self.instantiate(&result, span);
-                self.application_result(result, &function, argument, false)
+                self.application_result(result, &function, argument, false, span)
             }
             Shape::Error => Type::Error,
             Shape::Unknown { param, result } => {
