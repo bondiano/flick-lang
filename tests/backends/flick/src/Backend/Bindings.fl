@@ -225,7 +225,12 @@ type alias EnvironmentServices = {
   services : List String
 }
 
-type AdapterArgKind = AdapterArgKindKeyword (List String) | AdapterArgKindParamIndex | AdapterArgKindUint | AdapterArgKindText | AdapterArgKindWord
+type AdapterArgKind =
+  | AdapterArgKindKeyword (List String)
+  | AdapterArgKindParamIndex
+  | AdapterArgKindUint
+  | AdapterArgKindText
+  | AdapterArgKindWord
 
 type alias AdapterArg = {
   name : String
@@ -332,7 +337,13 @@ type alias Diagnostic = {
   notes : List String
 }
 
-type InputKind = InputKindSource | InputKindForeign | InputKindInterface | InputKindTargetFacts | InputKindResource | InputKindLockfile
+type InputKind =
+  | InputKindSource
+  | InputKindForeign
+  | InputKindInterface
+  | InputKindTargetFacts
+  | InputKindResource
+  | InputKindLockfile
 
 type alias Input = {
   id : String
@@ -457,7 +468,14 @@ type alias RootHandler = {
   handler : Symbol
 }
 
-type ArtifactKind = ArtifactKindSource | ArtifactKindSourceMap | ArtifactKindDeclaration | ArtifactKindObject | ArtifactKindExecutable | ArtifactKindResource | ArtifactKindMetadata
+type ArtifactKind =
+  | ArtifactKindSource
+  | ArtifactKindSourceMap
+  | ArtifactKindDeclaration
+  | ArtifactKindObject
+  | ArtifactKindExecutable
+  | ArtifactKindResource
+  | ArtifactKindMetadata
 
 type alias Artifact = {
   id : String
@@ -587,9 +605,15 @@ type alias Exports (r : ServiceRow) = {
   packages : List ProjectFile -> List CommandDependency -> List OptionValue ->{r} Packages
   command_describe : Unit ->{r} List CommandDescriptor
   command_run : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan
-  command_resume : Bytes.Bytes -> List CommandFile -> List CommandAnswer ->{r} Result (List CommandDiagnostic) CommandPlan
+  command_resume : Bytes.Bytes ->
+    List CommandFile ->
+    List CommandAnswer ->{r}
+    Result (List CommandDiagnostic) CommandPlan
   command_open : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandOpened
-  command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer ->{r} Result String CommandHandled
+  command_handle : Bytes.Bytes ->
+    Bytes.Bytes ->
+    List CommandAnswer ->{r}
+    Result String CommandHandled
   command_close : Bytes.Bytes ->{r} CommandPlan
   command_templates : Unit ->{r} List CommandTemplateDescriptor
   command_scaffold : CommandTemplateRequest ->{r} Result (List CommandDiagnostic) CommandPlan

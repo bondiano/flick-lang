@@ -46,14 +46,26 @@ fn emits_typed_imports_and_export_contract_in_the_correct_direction() {
 
 #[test]
 fn generates_both_shipped_worlds() {
-    for name in ["plugin", "backend"] {
+    for (name, module, fixture) in [
+        (
+            "plugin",
+            "Plugin.Bindings",
+            include_str!("../../../packages/plugin-sdk/src/Plugin/Bindings.fl"),
+        ),
+        (
+            "backend",
+            "Backend.Bindings",
+            include_str!("../../../tests/backends/flick/src/Backend/Bindings.fl"),
+        ),
+    ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../flick-{name}/wit"));
         let mut resolve = Resolve::default();
         let (package, _) = resolve.push_dir(path).expect("resolve the checked-in WIT");
         let world = resolve
             .select_world(&[package], Some(name))
             .expect("select world");
-        let binding = generate(&resolve, world, "Test.Bindings").expect("generate real world");
+        let binding = generate(&resolve, world, module).expect("generate real world");
+        assert_eq!(binding.source, fixture, "{module} must match its generator");
         assert!(binding.functions.iter().any(|f| f.interface.as_deref()
             == Some("flick:command/command@0.1.0")
             && f.direction == Direction::Export));
@@ -132,11 +144,6 @@ fn plugin_entry_exports_overrides_and_sdk_defaults() {
     assert!(entry(&["derive=Unknown".to_owned()]).is_err());
     assert!(entry(&["derive".to_owned(), "derive=ReadFile".to_owned()]).is_err());
     assert!(entry(&["oops".to_owned()]).is_err());
-    let generated = generate(&resolve, world, "Plugin.Bindings").expect("SDK source");
-    assert_eq!(
-        generated.source,
-        include_str!("../../../packages/plugin-sdk/src/Plugin/Bindings.fl")
-    );
 }
 
 #[test]

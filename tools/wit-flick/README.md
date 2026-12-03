@@ -8,6 +8,13 @@ cargo run --locked -p flick-wit -- flick-plugin/wit plugin Plugin.Bindings
 cargo run --locked -p flick-wit -- flick-backend/wit backend Backend.Bindings
 ```
 
+To check both generated modules against their fixtures and verify Flick formatting, run
+
+```sh
+cargo test --locked -p flick-wit --test bindings
+flick fmt --check packages/plugin-sdk/src/Plugin/Bindings.fl tests/backends/flick/src/Backend/Bindings.fl
+```
+
 The generated module contains the data types, callable guest imports, and a typed
 `Exports` record. A guest implementation declares each export with the WIT name
 in `@export`. World functions use their own name and interface functions use

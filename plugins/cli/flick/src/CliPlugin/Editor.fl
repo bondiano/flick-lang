@@ -68,8 +68,7 @@ let at_clause block offset =
     let cut = max (last "\n") (max (last ";") (last "{"))
     let line = String.slice (cut + 1) (String.length before) before
     let word = String.trim_start line
-    let ascii c =
-      String.contains c "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    let ascii = String.contains _ "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
     if not (List.all ascii (String.chars word)) then
       false
     else if cut < 0 || cut == last ";" then
