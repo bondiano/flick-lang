@@ -1198,6 +1198,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-wasm-profile"
+version = "0.1.0"
+dependencies = [
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
 name = "fln"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
