@@ -345,12 +345,19 @@ jobs:
   # every pass fixture and docs example, the counted Host/FFI bridge suites,
   # and the model properties on generated programs
   model:
+    name: ${{ matrix.recipe }}
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [model-vm, model-reference]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.recipe }}
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
@@ -363,7 +370,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - run: just model
+      - run: just ${{ matrix.recipe }}
 
   # the Lean 4 mechanization of λFlick in formal/; elan installs the toolchain
   # pinned in formal/lean-toolchain; --wfail turns a `sorry` (a warning) into a failure

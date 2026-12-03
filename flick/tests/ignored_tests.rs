@@ -128,7 +128,13 @@ const ANCHORS: &[(&str, &str)] = &[
     ("wasm-backends", "--test component_host"),
     ("wasm-backends", "--include-ignored"),
     ("wasm-backends", "--bin flick --test backends"),
-    ("model", "--include-ignored"),
+    ("model", "model-vm"),
+    ("model", "model-reference"),
+    ("model-vm", "cargo test -p flick-vm -- --include-ignored"),
+    (
+        "model-reference",
+        "cargo test -p flick-model -- --include-ignored",
+    ),
 ];
 
 /// The packages `just e2e-tests` selects.
