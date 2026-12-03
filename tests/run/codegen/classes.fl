@@ -36,6 +36,13 @@ let same x y = eq x y
 both : (forall a. Show a => a -> String) -> String
 let both render = render 1 ++ " " ++ render "two"
 
+descriptions : Record.AllFields Describe r => r -> List String
+let descriptions record =
+  Record.map_fields
+    (Record.ForFields : Record.ForFields Describe)
+    (fun name value -> name ++ "=" ++ describe value)
+    record
+
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   let small = Node Leaf 1 Leaf
@@ -50,3 +57,5 @@ let main () =
   Platform.stdout_line (show (1, "x", [Some 2, None]))
   Platform.stdout_line (both (fun v -> "<" ++ show v ++ ">"))
   Platform.stdout_line (show (hash Red == hash Red))
+  Platform.stdout_line (show (descriptions { b = [Red, Green]; a = Red }))
+  Platform.stdout_line (show (descriptions { a = [Green, Red]; b = Green }))

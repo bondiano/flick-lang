@@ -7,3 +7,5 @@ warm, many, nothing
 (1, "x", [Some 2, None])
 <1> <"two">
 true
+["a=warm", "b=many"]
+["a=many", "b=cool"]

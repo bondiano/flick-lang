@@ -9,6 +9,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
+use crate::types::lang::{self, Lang};
 use crate::types::type_let::is_index_expression;
 
 /// Whether a syntax node is a type rather than a row or annotation part.
@@ -100,6 +101,18 @@ impl Checker<'_> {
         }
     }
 
+    /// Symbol lists can be represented as checked indices in ordinary types.
+    /// A nonempty string literal list also fixes a polymorphic element kind.
+    pub(super) fn symbol_list(&mut self, expected: &Kind, items: &[&Node]) -> bool {
+        let list = Kind::List(Box::new(Kind::Symbol));
+        self.kinds.resolve_deep(expected) == list
+            || (!items.is_empty()
+                && items
+                    .iter()
+                    .all(|n| n.kind == K::NameType && n.has_token(K::String))
+                && self.kinds.unify(expected, &list).is_ok())
+    }
+
     /// The kind a `kind` declaration names, applied to `args`, one for each
     /// of its parameters.
     fn declared_kind(&mut self, node: &Node, args: Vec<Kind>) -> Kind {
@@ -111,6 +124,25 @@ impl Checker<'_> {
         let Some((module, def)) = self.find_type(node, &qualifier.join("."), name) else {
             return Kind::Type;
         };
+        self.typing.type_names.insert(
+            (node.range().0, node.range().1),
+            (module.clone(), (*name).to_owned()),
+        );
+        if args.is_empty() && lang::is(Lang::RowKeys, &module, name) {
+            return Kind::List(Box::new(Kind::Symbol));
+        }
+        if let [element] = args.as_slice() {
+            if lang::is(Lang::List, &module, name) {
+                return Kind::List(Box::new(element.clone()));
+            }
+            if *element == Kind::Type && lang::is(Lang::Option, &module, name) {
+                let item = lang::item(Lang::RowFieldType);
+                return Kind::Named {
+                    module: item.module.clone(),
+                    name: item.name.clone(),
+                };
+            }
+        }
         let Form::Kind { params, .. } = def.form else {
             self.error(
                 codes::T002,
@@ -119,10 +151,6 @@ impl Checker<'_> {
             );
             return Kind::Type;
         };
-        self.typing.type_names.insert(
-            (node.range().0, node.range().1),
-            (module, (*name).to_owned()),
-        );
         if params.len() != args.len() {
             self.error(
                 codes::T002,

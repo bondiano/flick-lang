@@ -197,6 +197,20 @@ impl Checker<'_> {
                 self.unify(h, g)?;
                 self.unify(x, y)
             }
+            // Match a predicate application against a dictionary by peeling
+            // the last argument of its saturated class constructor.
+            (Type::App(h, x), Type::Dict(c, args)) | (Type::Dict(c, args), Type::App(h, x))
+                if let Some((last, prefix)) = args.split_last()
+                    && self
+                        .decls
+                        .classes
+                        .get(c)
+                        .is_some_and(|class| class.params.len() == args.len()) =>
+            {
+                let constructor = prefix.iter().cloned().fold(Type::Con(c.clone()), Type::app);
+                self.unify(h, &constructor)?;
+                self.unify(x, last)
+            }
             (Type::Fun(p, s, r), Type::Fun(q, t, u)) => {
                 self.unify(p, q)?;
                 self.unify_stages(s, t)?;

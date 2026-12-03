@@ -34,7 +34,7 @@ pub use solve::Outcome;
 
 /// The row primitives: the compiler solves them from the fields of known
 /// records.
-pub const RECORD_CLASSES: [Lang; 9] = [
+pub const RECORD_CLASSES: [Lang; 10] = [
     Lang::HasField,
     Lang::Lacks,
     Lang::Remove,
@@ -42,6 +42,7 @@ pub const RECORD_CLASSES: [Lang; 9] = [
     Lang::UnionDisjoint,
     Lang::Overlay,
     Lang::MapFields,
+    Lang::AllFields,
     Lang::Labels,
     Lang::PathParams,
 ];
@@ -96,6 +97,9 @@ fn assumes(d: &Dict) -> bool {
 #[derive(Debug, Clone)]
 pub struct Wanted {
     pub constraint: Type,
+    /// A predicate parameter takes a dictionary even when it is instantiated
+    /// with a compiler relation whose concrete uses are erased.
+    predicate_parameter: bool,
     pub span: Span,
     /// Operand to highlight when a deferred `await` cannot be resolved.
     pub await_operand: Option<Span>,
@@ -148,6 +152,14 @@ pub(super) fn super_slot(supers: &[Type], index: usize) -> String {
     } else {
         own.to_owned()
     }
+}
+
+/// Whether the predicate itself is a type parameter or still being inferred.
+fn predicate_parameter(constraint: &Type) -> bool {
+    matches!(
+        constraint.application_head(),
+        Type::Meta(_) | Type::Var(_) | Type::Skolem(_)
+    )
 }
 
 /// The class and the arguments of a constraint `C t1 … tn`.
@@ -214,6 +226,7 @@ impl Checker<'_> {
     ) {
         self.classes.required += 1;
         self.classes.wanted.push(Wanted {
+            predicate_parameter: predicate_parameter(&constraint),
             constraint,
             span,
             await_operand,

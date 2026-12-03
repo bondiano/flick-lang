@@ -79,3 +79,89 @@ fn record_tail_subtraction_retains_the_tail_and_removed_labels() {
     );
     assert_eq!(translated.fields["old"], Type::con("Prelude", "String"));
 }
+
+#[test]
+fn predicate_parameter_keeps_its_field_type() {
+    let params = HashMap::new();
+    let types = Types::new(&params);
+    let constraint = fc::Type::app(fc::Type::Var("p".into()), fc::Type::con("Prelude", "Int"));
+    assert_eq!(
+        types.constraint(&constraint),
+        Type::app(
+            Type::Var(Var::Named("p".into())),
+            Type::con("Prelude", "Int")
+        )
+    );
+}
+
+#[test]
+fn lookup_and_has_key_use_only_the_matching_unshadowed_lacks() {
+    use flick_core::types::lang::Lang;
+
+    let params = HashMap::new();
+    let outer = Types::new(&params);
+    let query = |item, label: &str, record: &fc::Type| {
+        fc::Type::apps(
+            fc::Type::lang(item),
+            [fc::Type::Symbol(label.into()), record.clone()],
+        )
+    };
+    let record = |name: &str, tail: &str| {
+        fc::Type::Record(fc::Row {
+            entries: vec![(fc::Elem::named(name), fc::Type::con("Prelude", "Int"))],
+            tail: Some(Box::new(fc::Type::Var(tail.into()))),
+            ..fc::Row::default()
+        })
+    };
+    let computed = |tail: &str| {
+        fc::Type::apps(
+            fc::Type::lang(Lang::RowMapTypes),
+            [
+                fc::Type::con("Prelude", "Option"),
+                fc::Type::Var(tail.into()),
+            ],
+        )
+    };
+    let computed_given = outer.under(&[], &[query(Lang::Lacks, "id", &computed("r"))]);
+    let r = record("name", "r");
+    let given = outer.under(&[], &[query(Lang::Lacks, "id", &r)]);
+    let shadowed = given.under(
+        &[fc::Binder {
+            name: "r".into(),
+            kind: fc::Kind::Row(Box::new(fc::Kind::Type)),
+        }],
+        &[],
+    );
+    for (op, missing, present) in [
+        (
+            Lang::RowLookup,
+            Lang::RowNone,
+            fc::Type::app(
+                fc::Type::lang(Lang::RowSome),
+                fc::Type::con("Prelude", "Int"),
+            ),
+        ),
+        (Lang::RowHasKey, Lang::RowNo, fc::Type::lang(Lang::RowYes)),
+    ] {
+        let none = outer.ty(&fc::Type::lang(missing));
+        let id = query(op, "id", &r);
+        assert_eq!(given.ty(&id), none);
+        assert_eq!(computed_given.ty(&query(op, "id", &computed("r"))), none);
+        assert_ne!(computed_given.ty(&query(op, "id", &computed("s"))), none);
+        assert_ne!(computed_given.ty(&id), none);
+        assert_eq!(given.ty(&query(op, "id", &record("value", "r"))), none);
+        assert_ne!(outer.ty(&id), none);
+        assert_eq!(shadowed.ty(&id), outer.ty(&id));
+        for unknown in [
+            query(op, "other", &r),
+            query(op, "id", &record("name", "s")),
+        ] {
+            assert_eq!(given.ty(&unknown), outer.ty(&unknown));
+            assert_ne!(given.ty(&unknown), none);
+        }
+        assert_eq!(
+            given.ty(&query(op, "id", &record("id", "r"))),
+            outer.ty(&present)
+        );
+    }
+}

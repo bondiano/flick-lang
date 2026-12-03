@@ -107,6 +107,7 @@ mod redundant;
 mod regions;
 mod report;
 mod route_template;
+mod row_functions;
 mod rows;
 mod schemas;
 mod sections;
@@ -387,6 +388,7 @@ fn checker_in<'a>(
         contract_types: Vec::new(),
         opened_modules: Vec::new(),
         witness_counter: 0,
+        indices: type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
         sites: Vec::new(),
@@ -463,6 +465,7 @@ fn run_in_mode(
     let static_parameters = checker.prepare_static_parameters(module);
     let static_results = checker.prepare_static_applications(module);
     checker.module(module.tree);
+    checker.check_pending_indices();
     if checker.mode == BuiltinCheckMode::InterfaceOnly {
         checker.populate_own_variances();
         checker.fill(interface);

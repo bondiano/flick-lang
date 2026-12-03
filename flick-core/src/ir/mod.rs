@@ -41,11 +41,10 @@ use flick_ir::Namespace as IrNamespace;
 use crate::iface::Namespace;
 use crate::types::lang::{self, Lang};
 
-/// The lang items of the built-in modules, as a program gives them to its
-/// backend: every item they declare.
+/// The built-in roles a backend can observe after type erasure and lowering.
 pub fn lang_items() -> Vec<LangItem> {
     let table = lang::table();
-    (Lang::ALL.iter())
+    (Lang::BACKEND.iter())
         .filter_map(|&item| {
             let found = table.find(item)?;
             Some(LangItem {

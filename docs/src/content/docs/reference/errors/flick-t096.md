@@ -2,23 +2,22 @@
 title: "FLICK-T096"
 ---
 
-A type here must be a type the checker can compare, but it is a type-level
-computation that does not reduce to one: an application of a `type let`, a
-literal index, a list, an operator, `fun`, `if` or `match`. This compiler
-parses and checks the declarations of type-level functions, but does not
-reduce their applications yet.
+The checker could not reduce a type-level expression. The diagnostic identifies the operation and its input. For example, `Row.RenameKeys` requires every resulting symbol to be a valid field name.
 
 ```flick fail T096
-type Id : Type -> Type
-type let Id t = t
+type Bad : Type -> Type
+type let Bad = Row.RenameKeys (fun key -> "not a key")
 
-f : Id Int -> Int
-let f x = x
+f : Bad { id : Int } -> Unit
+let f _ = ()
 ```
 
-Write the type the computation stands for:
+Use a renaming function that produces distinct field names.
 
 ```flick
-f : Int -> Int
-let f x = x
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+f : Prefixed { id : Int } -> Int
+let f r = r.api_id
 ```

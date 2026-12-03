@@ -1,0 +1,41 @@
+module Language.RecordVisitors exposing (tests)
+
+import Language.Invoice exposing (CsvCell(..), invoice_cells)
+
+instance CsvCell Bool =
+  let csv_cell paid = if paid then "yes" else "no"
+
+tests : List Test.Test
+let tests = [
+  Test.test "an imported open-record visitor uses the instances at each closing call" (fun () ->
+    let invoice = { total_cents = 1250; customer = "Acme, \"North\"" }
+    let paid_invoice = { paid = true; ...invoice }
+    let cells = invoice_cells paid_invoice
+    Test.all [
+      Test.equal
+        [("customer", "\"Acme, \"\"North\"\"\""), ("total_cents", "\"1250\"")]
+        (invoice_cells invoice),
+      Test.equal ["customer", "paid", "total_cents"] (List.map (fun (name, _) -> name) cells),
+      Test.equal (Record.labels paid_invoice) (List.map (fun (name, _) -> name) cells),
+      Test.equal
+        "\"Acme, \"\"North\"\"\",\"yes\",\"1250\""
+        (String.join "," (List.map (fun (_, value) -> value) cells)),
+    ]
+  ),
+  Test.test "visiting an empty record gives no results" (fun () ->
+    Test.equal
+      ([] : List String)
+      (Record.map_fields (Record.ForFields : Record.ForFields CsvCell) (fun _ x -> csv_cell x) {})
+  ),
+  Test.test "different label sets have distinct visitor instances" (fun () ->
+    let names = Record.map_fields (Record.ForFields : Record.ForFields CsvCell)
+    Test.all [
+      Test.equal ["a", "b"] (names (fun key _ -> key) { b = true; a = "x" }),
+      Test.equal
+        ["a_x2c_b"]
+        (Record.map_fields (Record.ForFields : Record.ForFields CsvCell) (fun key _ -> key) {
+          a_x2c_b = true
+        }),
+    ]
+  ),
+]

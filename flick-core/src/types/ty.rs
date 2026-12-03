@@ -261,6 +261,17 @@ pub struct Row {
 }
 
 impl Row {
+    /// Field names in the order used by `Record.labels` on every target.
+    pub(in crate::types) fn field_labels(&self) -> Vec<String> {
+        let mut labels: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect();
+        flick_ir::sort_strings_utf16(&mut labels);
+        labels
+    }
+
     /// Sorts the entries of a row by label. Every row is sorted here: a
     /// sort is compiled once for each comparison it is given, and one
     /// written in each place is some kilobytes of the same code each time.
@@ -422,6 +433,15 @@ impl Type {
             Type::Row(r) => r.written,
             _ => Written::default(),
         }
+    }
+
+    /// The function head without collecting the arguments.
+    pub(in crate::types) fn application_head(&self) -> &Type {
+        let mut ty = self;
+        while let Type::App { head, .. } = ty {
+            ty = head;
+        }
+        ty
     }
 
     /// The head constructor and arguments of an application.

@@ -124,6 +124,7 @@ impl Checker<'_> {
         {
             return self.as_type(node, expected, cx);
         }
+        cx.symbolic = true;
         match op {
             K::Plus | K::Minus | K::Star | K::Slash | K::Percent => {
                 self.index(left, expected, cx);

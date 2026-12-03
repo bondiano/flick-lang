@@ -42,6 +42,15 @@ class Map (f : Type -> Type) r out | f r -> out
 /// The labels of `r` are known: `labels` lists them in canonical order.
 class Labels r
 
+/// Selects the class whose instance the visitor receives for each field.
+type ForFields (p : Type -> Constraint) = ForFields
+
+@lang all_fields
+/// Every field of the structural record has an instance of `p`.
+class AllFields (p : Type -> Constraint) r =
+  /// Visits each label and its value in the same order as `labels`.
+  map_fields : ForFields p -> (forall a. p a => String -> a -> out) -> r -> List out
+
 @lang record_label
 /// A value for the field label selected by the surrounding type.
 label : Label l

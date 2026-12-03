@@ -201,7 +201,9 @@ impl Checker<'_> {
             let Some(def) = self.env.type_def(module, &name) else {
                 continue;
             };
-            if matches!(def.form, Form::Alias { opaque: false, .. }) {
+            if matches!(def.form, Form::Alias { opaque: false, .. })
+                || super::lang::table().row_operation(module, &name).is_some()
+            {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);

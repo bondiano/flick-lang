@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: 5cf1120709361365
+source_hash: 3bf30a17769dd0d8
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -303,6 +303,7 @@ instance Hash LocalExternalId =
 | `Overlay a b out` | `out` объединяет записи; правые поля заменяют левые, включая типы (`a b -> out`) |
 | `Map f r out` | метки `out` совпадают с метками `r`, а тип `t` каждого поля заменён на `f t` (`f r -> out`) |
 | `Labels r` | метки `r` известны |
+| `AllFields p r` | для типа каждого поля `r` есть экземпляр класса `p` |
 
 `Record.Field "x" T` обозначает `{ x : T }`. Модуль предоставляет функции
 `Record.label : Label l` (пример использования:
@@ -317,6 +318,74 @@ instance Hash LocalExternalId =
 tag : Record.Lacks "tag" { id : Float | r } => { id : Float | r } -> { id : Float; tag : String | r }
 let tag value = Record.extend (Record.label : Record.Label "tag") "t" value
 ```
+
+### Вычисление типа записи
+
+Операции `Row` работают с видимыми полями структурной записи кинда `Type`.
+Прозрачный псевдоним раскрывает свои поля. Непрозрачный псевдоним скрывает
+их за пределами модуля, где он объявлен.
+
+| Операция | Результат |
+| - | - |
+| `Row.Labels r` | Список меток на уровне типов в том же порядке, что у `Record.labels`. |
+| `Row.Lookup key r` | `Row.Some t` для поля типа `t` или `Row.None`, если доказано отсутствие поля. |
+| `Row.HasKey key r` | `Row.Yes` или `Row.No` по тем же правилам, что у `Lookup`. |
+| `Row.MapTypes f r` | Применяет `f` к типу каждого поля и сохраняет метки. |
+| `Row.FilterKeys keep r` | Оставляет поля, для меток которых `keep` возвращает `Row.Yes`. |
+| `Row.RenameKeys rename r` | Вычисляет новые имена полей. Каждое имя должно быть допустимым и уникальным. |
+| `Row.Overlay left right` | Объединяет две записи. Тип поля с общей меткой берётся справа. |
+
+Частичное применение позволяет составить схему и проверить по ней обычное значение.
+
+```flick
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+patch : Patch (Prefixed { id : Int; display : String })
+let patch = { api_id = Some 7; api_display = Some "Ada" }
+```
+
+Оба поля обязательны. Тип поля можно вычислять и замыканием, например
+`fun t -> Option (List t)`. Если строка открыта, поиск сразу находит
+явно указанное поле. Отсутствие поля доказывает закрытая строка или
+ограничение `Record.Lacks`. Операции, которым нужен полный список меток,
+вычисляются после подстановки хвоста.
+
+### Обход значений полей
+
+`Record.map_fields` вызывает переданную функцию для каждого поля. Метки
+упорядочены по кодовым единицам UTF-16, как в `Record.labels`.
+Свидетель задаёт класс. При каждом вызове
+функция получает экземпляр класса для конкретного типа поля, метку и
+значение. Обход пустой записи возвращает пустой список.
+
+```flick
+class CsvCell a =
+  csv_cell : a -> String
+
+instance CsvCell Int =
+  let csv_cell amount = show amount
+
+instance CsvCell Bool =
+  let csv_cell paid = if paid then "yes" else "no"
+
+cells : Record.AllFields CsvCell r => r -> List (String, String)
+let cells record =
+  Record.map_fields (Record.ForFields : Record.ForFields CsvCell)
+    (fun name value -> (name, csv_cell value)) record
+
+invoice : List (String, String)
+let invoice = cells { total_cents = 1250; paid = true }
+```
+
+Здесь `invoice` равен `[("paid", "yes"), ("total_cents", "1250")]`.
+Вызывающий модуль может добавить поле любого типа, для которого есть
+экземпляр `CsvCell`. Функция для открытой записи указывает `AllFields`
+в сигнатуре. При каждом вызове компилятор подставляет словари для
+конкретной записи.
 
 ## Место вызова
 

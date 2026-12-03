@@ -7,11 +7,16 @@
 //! stops the model, so a case is run here or says why it is not.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::{env, fs, panic, thread};
 
+use flick_core::ir::{Expr, ExprKind, ItemKind};
+use flick_core::types::Dict;
+use flick_core::types::lang::{self, Lang};
 use flick_model::eval::Outcome;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
+use flick_model::translate::instance;
 use flick_test_support::entries;
 
 /// Steps a case may take: enough for every case listed, few enough that a
@@ -25,6 +30,46 @@ fn root() -> PathBuf {
 fn cases(list: &str) -> Vec<String> {
     let text = fs::read_to_string(root().join(list)).expect("readable list of cases");
     entries(&text).into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_field_visitor_rejects_another_fields_dictionary() {
+    fn cross_field(expr: &mut Expr) {
+        if let ExprKind::Dicts(_, dicts) = &mut expr.kind
+            && let [Dict::Given(field)] = dicts.as_mut_slice()
+            && field == "a"
+        {
+            "b".clone_into(field);
+        }
+        expr.each_child_mut(&mut cross_field);
+    }
+
+    let mut modules = run::compile_source(
+        "module Main exposing (rendered)\n\
+         let rendered = Record.map_fields (Record.ForFields : Record.ForFields Show) \
+         (fun _ value -> show value) { a = 1; b = true }\n",
+    )
+    .expect("record visitor compiles");
+    let errors = run::check(&modules, &run::program(&modules));
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut visitor = None;
+    for module in &mut modules {
+        for item in &mut Arc::make_mut(&mut module.ir).items {
+            if let ItemKind::Instance { info, methods } = &mut item.kind
+                && lang::item(Lang::AllFields).is(&info.class.0, &info.class.1)
+            {
+                visitor = Some(instance(&info.module, &info.name));
+                for (_, method) in methods {
+                    cross_field(method);
+                }
+            }
+        }
+    }
+    let visitor = visitor
+        .expect("a two-field instance was emitted")
+        .to_string();
+    let errors = run::check(&modules, &run::program(&modules));
+    assert!(errors.iter().any(|e| e.starts_with(&visitor)), "{errors:?}");
 }
 
 #[test]

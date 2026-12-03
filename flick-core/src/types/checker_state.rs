@@ -103,6 +103,7 @@ struct Checker<'a> {
     /// Lexically opened `Module Sig` values, innermost first on lookup.
     opened_modules: Vec<module_contract::Opened>,
     witness_counter: u64,
+    indices: type_let::State,
     annotation_contexts: Vec<Vec<ty::LexicalScope>>,
     named_witnesses: module_contract::NamedWitnesses,
     sites: Vec<effects::Site>,

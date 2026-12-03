@@ -94,7 +94,10 @@ pub(in crate::types) fn map_definition_types(
 ) {
     definition.kind = map_kind_types(&definition.kind, f);
     match &mut definition.form {
-        Form::Alias { body, .. } => *body = f(body),
+        Form::Alias { body, .. }
+        | Form::TypeLet {
+            body: Some(body), ..
+        } => *body = f(body),
         Form::Class {
             supers,
             default_sigs,
@@ -210,7 +213,7 @@ pub(crate) fn normalize_module_interface(interface: &mut Interface, witness: &In
 
 fn inferred_type_parameters(definition: &TypeDef) -> Vec<super::ty::Binder> {
     let names = match &definition.form {
-        Form::Alias { params, .. } => params.as_slice(),
+        Form::Alias { params, .. } | Form::TypeLet { params, .. } => params.as_slice(),
         _ => &[],
     };
     let mut parameters = Vec::new();
