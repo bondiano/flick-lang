@@ -7,7 +7,7 @@ use std::process::{self, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs};
 
-use super::tests::{app, build};
+use super::tests::{app, build, run_fixture};
 use super::{Input, Output, RUNTIME, go, go_mod};
 use crate::build::builtin_modules;
 use crate::build::go::bindings;
@@ -217,14 +217,10 @@ let main () =
     let out = build(src);
     let dir = TempGoDir::new("aggregates");
     write_go_project(&dir, &out);
-    let run = Command::new("go")
-        .args(["run", "."])
-        .current_dir(&dir.0)
-        .output()
-        .expect("go run");
+    let run = run_fixture(&dir.0, &[]);
     assert!(
         run.status.success(),
-        "go run failed:\n{}",
+        "Go fixture failed:\n{}",
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(

@@ -71,8 +71,12 @@ unit-flick part="":
 # tests/run/model.txt checked and run against their `.stdout`, the other
 # cases against the reasons of tests/run/model_gaps*.txt, and the
 # model properties on generated programs (`PROPTEST_CASES` sets how many)
-model:
+model: model-vm model-reference
+
+model-vm:
     cargo test -p flick-vm -- --include-ignored
+
+model-reference:
     cargo test -p flick-model -- --include-ignored
 
 # Regenerate formal/Formal/Elab/PreludeSchemes.lean and formal/Formal/Live/ElideSchemes.lean from the checker's Prelude
@@ -165,11 +169,18 @@ e2e-prepare: e2e-compiler
 # The JS packages, with the playground's compiler: typecheck, lint, tests, the
 # site's translations, and the built site, its links and in a browser
 # (`CHROMIUM=$(which chromium)`, or `pnpm -C docs exec playwright install chromium` once)
-e2e-js: docs-wasm e2e-prepare
+e2e-js: e2e-js-packages e2e-docs
+
+# Test every workspace package outside docs, whose tests need the browser WASM builds.
+e2e-js-packages: e2e-prepare
+    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --workspace-concurrency=1 test
+
+# Check the full JS workspace, then test the docs package and built site.
+e2e-docs: docs-wasm e2e-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
-    FLICK_BIN={{flick}} pnpm -r --workspace-concurrency=1 test
+    FLICK_BIN={{flick}} pnpm -r --filter ./docs --workspace-concurrency=1 test
     FLICK_BIN={{flick}} pnpm -C docs build
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs
@@ -354,13 +365,12 @@ fuzz iterations="1000000":
 # the compiler with wasmtime, which release builds include, with the unit
 # tests that only a build with wasmtime has; the tests run in the `e2e`
 # profile, as an unoptimized wasmtime compiles a component slowly
-wasm-plugins: wasm-backends
+wasm-plugins: wasm-plugin-tests wasm-default-backend
+
+wasm-plugin-tests: wasm-backend-tests
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
-    pnpm install --frozen-lockfile
-    pnpm -C runtime build
-    pnpm -C packages/effect-ts build
     cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     FLICK_BIN="$PWD/target/e2e/flick" node examples/typed-dsl/check.mjs
 

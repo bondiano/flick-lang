@@ -462,11 +462,12 @@ mod tests {
                 local("x"),
             )],
         )]);
-        for optimize in [
+        let pipelines = [
             super::super::optimize_with_eval,
             #[cfg(feature = "native-project")]
             super::super::optimize_legacy_bare,
-        ] {
+        ];
+        for optimize in pipelines {
             let mut module = input.clone();
             let _ = optimize(
                 &mut module,
