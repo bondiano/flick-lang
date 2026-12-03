@@ -9,8 +9,8 @@
 //! tests are `#[cfg(feature = "wasm-plugins")]`, so `just wasm-plugins` is
 //! the recipe that builds and runs them; the reference model is `just model`
 //! (`--include-ignored`), and `flick-pretty`'s timing probe is manual.
-//! Backend component tests use `just wasm-backends`, also reached through
-//! `just wasm-plugins`, to build the guest and enable the native host.
+//! Both `just wasm-backends` and `just wasm-plugins` run the backend component
+//! tests with the guest built and the native host enabled.
 //!
 //! This test holds those recipes to that mapping: an ignore attribute is a
 //! test that runs somewhere, and a new one under `flick/tests/` is covered by
@@ -113,21 +113,29 @@ const ANCHORS: &[(&str, &str)] = &[
     ("e2e-cases", "test(=rt::rt_cases)"),
     ("e2e-postgres", "--test sql_postgres"),
     ("conduit-api", "--test conduit"),
-    ("wasm-plugins", "--test plugins"),
-    ("wasm-plugins", "wasm-backends"),
+    ("wasm-plugins", "wasm-plugin-tests"),
+    ("wasm-plugins", "wasm-default-backend"),
+    ("wasm-plugin-tests", "wasm-backend-tests"),
+    ("wasm-plugin-tests", "--test plugins"),
     ("e2e-tests", "backend-fixtures"),
-    ("wasm-backends", "backend-fixtures"),
+    ("wasm-backends", "wasm-backend-tests"),
+    ("wasm-backends", "wasm-default-backend"),
+    ("wasm-backend-tests", "backend-fixtures"),
     ("backend-fixtures", "js-component"),
     ("backend-fixtures", "-p flick-test-backend"),
     (
         "backend-fixtures",
         "--features guest --target wasm32-wasip2 --release",
     ),
-    ("wasm-backends", "-p flick-backend"),
-    ("wasm-backends", "--features host"),
-    ("wasm-backends", "--test component_host"),
-    ("wasm-backends", "--include-ignored"),
-    ("wasm-backends", "--bin flick --test backends"),
+    ("wasm-backend-tests", "-p flick-backend"),
+    ("wasm-backend-tests", "--features host"),
+    ("wasm-backend-tests", "--test component_host"),
+    ("wasm-backend-tests", "--include-ignored"),
+    ("wasm-backend-tests", "--bin flick --test backends"),
+    (
+        "wasm-default-backend",
+        "--release --features wasm-plugins --test default_backend -- --include-ignored",
+    ),
     ("model", "model-vm"),
     ("model", "model-reference"),
     ("model-vm", "cargo test -p flick-vm -- --include-ignored"),
