@@ -213,6 +213,7 @@ impl Lower<'_> {
                 }
             }
             K::FunExpr => return self.lambda(node, &children),
+            K::ClauseFunExpr => return self.clause_fun(node),
             K::Block => return self.block(node),
             // the names of the open module, and inside `Ui` the implicit component
             // applications, were resolved by the checker
