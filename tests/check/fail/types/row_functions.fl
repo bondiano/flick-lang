@@ -36,3 +36,11 @@ kind Negative = Bad (Negative -> Symbol)
 
 type alias BadPredicate = Row.FilterKeys (fun _ -> "yes") { id : Int }
 //~ FLICK-T002 @37:52-37:57 has kind Symbol
+
+type Truth (answer : Row.Truth) = Truth
+
+other_tail :
+  Record.Lacks "id" { name : String | left } =>
+  { name : String | left } -> Truth (Row.HasKey "id" { active : Bool | right }) -> Truth Row.No
+let other_tail _ answer = answer
+//~ FLICK-T003 @45:27-45:33 is not `No`

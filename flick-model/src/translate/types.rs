@@ -15,6 +15,7 @@ use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 mod contracts;
+mod record_queries;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +84,7 @@ fn add_caps(t: &fc::Type, out: &mut Caps) {
 pub(crate) struct Types<'a> {
     params: &'a HashMap<Path, Vec<Kind>>,
     vars: Vec<(Rc<str>, Kind)>,
+    lacks: Vec<record_queries::Absence>,
 }
 
 impl<'a> Types<'a> {
@@ -90,15 +92,27 @@ impl<'a> Types<'a> {
         Self {
             params,
             vars: Vec::new(),
+            lacks: Vec::new(),
         }
     }
 
-    fn under(&self, vars: &[Binder]) -> Self {
+    fn under(&self, vars: &[Binder], constraints: &[fc::Type]) -> Self {
         let mut inner = Self {
             params: self.params,
             vars: self.vars.clone(),
+            lacks: self
+                .lacks
+                .iter()
+                .filter(|a| !a.shadowed_by(vars))
+                .cloned()
+                .collect(),
         };
         inner.vars.extend(binders(vars));
+        inner.lacks.extend(
+            constraints
+                .iter()
+                .filter_map(record_queries::Absence::given),
+        );
         inner
     }
     /// Class constraints pass dictionaries; Outlives stays in Θ.
@@ -109,7 +123,7 @@ impl<'a> Types<'a> {
                 constraints,
                 body,
             } => {
-                let inner = self.under(vars);
+                let inner = self.under(vars, constraints);
                 let mut out = inner.ty(body);
                 for c in constraints.iter().rev().filter(|c| passes(c)) {
                     out = Type::fun(inner.constraint(c), Stage::Pure, out);
@@ -257,6 +271,12 @@ impl<'a> Types<'a> {
         // the forms of the core, by the lang item of their constructor: the
         // library may move or rename what it declares
         let form = |item| head.is_lang(item);
+        if let [fc::Type::Symbol(label), record] = args.as_slice()
+            && (form(Lang::RowLookup) || form(Lang::RowHasKey))
+            && let Some(result) = self.record_query(form(Lang::RowLookup), label, record)
+        {
+            return result;
+        }
         match &args[..] {
             [r, e, a] if form(Lang::Eff) => {
                 return Type::Eff(self.row(r), self.row(e), Rc::new(self.ty(a)));

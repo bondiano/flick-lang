@@ -47,3 +47,13 @@ let has x = x
 
 lacks : Truth (Row.HasKey "id" { user : String }) -> Truth Row.No
 let lacks x = x
+
+shared_tail :
+  Record.Lacks "id" { name : String | rest } =>
+  Truth (Row.HasKey "id" { active : Bool | rest }) -> Truth Row.No
+let shared_tail x = x
+
+computed_absence :
+  Record.Lacks "id" (Row.MapTypes Option r) =>
+  Witness (Row.Lookup "id" (Row.MapTypes Option r)) -> Witness None
+let computed_absence x = x

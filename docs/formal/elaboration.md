@@ -126,6 +126,12 @@ When `p` is instantiated with a partially applied class `C τ̄`, the saturated
 application is the ordinary dictionary type `D_C τ̄ t`. This lets the checker
 verify that each field visitor receives a dictionary for the type of that field.
 
+When translating a scheme with a given `Record.Lacks key r`, the reference
+checker reduces `Row.Lookup key r` to `Row.None` and `Row.HasKey key r` to
+`Row.No`. The same fact applies to a different visible prefix of the same
+open tail if both prefixes omit the key. The reduction takes place in the
+scope of the given and adds no term to λFlick⁺.
+
 For a constrained `let` scheme, the dictionary arrows carry the qualifier `q`, which is what the right-hand side holds: `⟦∀ᾱ. Q̄ ⇒ τ⟧_q = ∀ᾱ. D_{Q₁} →P^q … →P^q ⟦τ⟧` ([dictionary arrows carry the qualifier](#the-dictionary-function-of-let-sig-dict-holds-what-the-right-hand-side-holds)). For methods, constants of Γ₀ and instances, `q = ∅`.
 
 `$slotᵢ` is the name of the superclass `Sᵢ`. If a class has two superclasses with the same name, the position is appended to the name (`classes/mod.rs` `super_slot`, [slots distinguished by position](#superclass-slots-named-by-the-bare-class-name)). The constraint `Fiber.Outlives` passes no dictionary and vanishes under `⟦·⟧` (`typing.rs` `passes_dictionary`): the region checker solves it.
