@@ -1,4 +1,5 @@
 use super::tests::{errors, parse_str, sexp, sexp_of};
+use crate::diagnostics::codes;
 use crate::syntax::fields::{self, FieldMode};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -7,27 +8,28 @@ fn field_modes_retain_the_modifier_span_separately_from_the_label() {
     let src = "type alias T = { title : String; mut atomic : Int; atomic /* count */ catch : Int }";
     let parsed = parse_str(src);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let declaration = parsed.tree.nodes().next().unwrap();
+    let declaration = parsed.tree.nodes().next().expect("type declaration");
     let record = declaration
         .nodes()
         .find(|n| n.kind == K::RecordType)
-        .unwrap();
+        .expect("record type");
     let modes: Vec<_> = record
         .nodes()
         .map(|field| {
-            let label = field.child_tokens().find(|t| t.kind == K::Ident).unwrap();
+            let label = field
+                .child_tokens()
+                .find(|t| t.kind == K::Ident)
+                .expect("field label");
             let span = fields::mode_token(field).map(|t| t.start..t.end);
             (fields::mode(field), span, label.text(src))
         })
         .collect();
-    let mutable = src.find("mut").unwrap() as u32;
-    let atomic = src.rfind("atomic").unwrap() as u32;
     assert_eq!(
         modes,
         [
             (FieldMode::Plain, None, "title"),
-            (FieldMode::Mutable, Some(mutable..mutable + 3), "atomic"),
-            (FieldMode::Atomic, Some(atomic..atomic + 6), "catch"),
+            (FieldMode::Mutable, Some(33..36), "atomic"),
+            (FieldMode::Atomic, Some(51..57), "catch"),
         ]
     );
 }
@@ -65,9 +67,12 @@ fn repeated_field_modes_report_the_second_modifier_and_recover() {
         let parsed = parse_str(&src);
         assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
         let d = &parsed.diagnostics[0];
-        let start = src.find(first).unwrap() + first.len() + 1;
-        assert_eq!(d.span.unwrap().range(), start..start + duplicate.len());
-        assert_eq!(d.code, crate::diagnostics::codes::S007);
+        let start = src.find(first).expect("first modifier in the fixture") + first.len() + 1;
+        assert_eq!(
+            d.span.expect("duplicate modifier span").range(),
+            start..start + duplicate.len()
+        );
+        assert_eq!(d.code, codes::S007);
         assert_eq!(parsed.tree.text(&src), src);
         let shape = sexp_of(&parsed.tree, &src);
         assert!(

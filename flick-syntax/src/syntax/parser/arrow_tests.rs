@@ -88,7 +88,13 @@ fn malformed_local_state_syntax_preserves_the_next_declaration() {
         let source = format!("{bad}\nlet next = 7");
         let p = parse_str(&source);
         assert_eq!(p.diagnostics.len(), 1, "{source}: {:?}", p.diagnostics);
-        assert_eq!(&source[p.diagnostics[0].span.unwrap().range()], token);
+        assert_eq!(
+            &source[p.diagnostics[0]
+                .span
+                .expect("unexpected token span")
+                .range()],
+            token
+        );
         let ast = super::tests::sexp_of(&p.tree, &source);
         assert!(
             ast.ends_with("(LetDecl let (VarPat next) = (Block (Literal 7)))"),
