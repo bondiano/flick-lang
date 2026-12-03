@@ -11,6 +11,7 @@ mod frame;
 mod generate;
 mod ops;
 mod ret;
+mod structural;
 
 pub(super) use block::{bind_poly_fun, bind_rec_group};
 

@@ -144,6 +144,9 @@ impl<'a> Machine<'a, '_> {
         args: &[Value<'a>],
         arg: Value<'a>,
     ) -> Result<Control<'a>, StopReason> {
+        if let DictValue::Structural { fields, .. } = dict {
+            return self.show_structure(fields, arg);
+        }
         let DictValue::Instance {
             module,
             name: instance,
