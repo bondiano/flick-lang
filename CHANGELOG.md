@@ -6,6 +6,16 @@ break programs.
 
 ## Unreleased
 
+- **The VM serves HTTP.** `flick run --target vm` serves `Http.Server.serve`
+  from listener threads the VM owns: up to four workers per listener run
+  handlers the VM certifies on private VMs, others run on the VM that
+  called `serve`, with the same responses as on JS and Go. Listeners keep
+  connections alive, limit connections (128), request heads (2 s), bodies
+  (10 s) and body pauses (2 s), and drain within `gracefulShutdownTimeout`
+  when their scope closes. `SIGINT` and `SIGTERM` interrupt the program's
+  main fiber. A `flick` built without the `http` feature rejects HTTP
+  servers with `FLICK-P012` before the program runs.
+
 - **`flick upgrade`.** On macOS and Linux, installations made with `install.sh`
   can update the compiler and `flick-vm` together by running `flick upgrade`.
 
