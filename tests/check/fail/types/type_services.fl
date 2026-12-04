@@ -1,0 +1,75 @@
+module App.TypeServices exposing (
+  Needs(..),
+  wrong,
+  client,
+  ints,
+  hidden,
+  kinded,
+  Errs(..),
+  crossed,
+  pure_job,
+)
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+service Config =
+  get : String ->{} String
+
+service Store a =
+  get : Unit ->{} a
+
+type error Missing = Missing
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type LogNeeds : ServiceRow -> ServiceRow -> ServiceRow
+type let LogNeeds inputs body = JoinServices inputs (WithoutLog body)
+
+type ProductionNeeds : ServiceRow -> ServiceRow
+type let ProductionNeeds = LogNeeds {Config}
+
+type Job : ServiceRow -> Type
+type let Job r = Unit ->{r} Unit
+
+type Needs (r : ServiceRow) = Needs
+
+wrong : Needs (ProductionNeeds {Log, Clock, Config}) -> Needs {Log, Clock, Config}
+let wrong n = n
+
+// the type promises the layer took `Log` away, but nothing provides it
+client : Eff (LogNeeds none {Log}) none Unit
+let client = task { await (task { Log.line "built" }) }
+
+ints : Layer none none {Store Int}
+let ints = Layer.succeed Store { get = fun () -> 42 }
+
+// a computed row that may hold `Store` at other arguments
+hidden : Layer none none {Store Int} -> Eff (JoinServices s none) none a ->{s} a
+let hidden layer t = provide layer { await t }
+
+kinded : Needs (JoinServices {; Missing} none) -> Unit
+let kinded _ = ()
+
+type Errs (e : ErrorRow) = Errs
+
+// an error row is no service row, even through a variable
+crossed : Errs e -> Needs (JoinServices e none) -> Unit
+let crossed _ _ = ()
+
+// `Job none` runs, with no services: it is no pure function
+pure_job : Job none -> (Unit -> Unit)
+let pure_job j = j
+//~ FLICK-T003 @45:15-45:16 expected `Needs {Clock, Config, Log}`, found `Needs {Clock, Config}`: `Log` is missing from the row
+//~ FLICK-E002 @49:21-49:54 does not allow service `Log`, which this needs
+//~ FLICK-E019 @56:22-56:29 `s` may hold `Store` at other arguments
+//~ FLICK-T002 @58:10-58:47 gets a row with errors
+//~ FLICK-T002 @64:41-64:42 `e` has kind ErrorRow, but a ServiceRow is expected here
+//~ FLICK-T003 @69:18-69:19 a pure function `->` and a runtime function `->{…}` are different types

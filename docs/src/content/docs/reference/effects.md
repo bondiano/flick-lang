@@ -96,6 +96,45 @@ A runtime arrow and an `Eff` accept a value that needs fewer services and
 errors, and a pure function is accepted where a runtime one is expected (the
 compiler lifts it). A runtime function never passes for a pure one.
 
+### Rows computed by `type let`
+
+A [`type let`](../syntax/#types-rows-and-kinds) over `ServiceRow` names a
+row policy that signatures share: `left + right` joins two rows and
+`{-Log | r}` takes `Log` out of one. A call of it reduces where the type is
+written, and the checker of values then holds the body to the row it gives.
+A call stands for a whole row, also in an arrow: `->{ProductionNeeds r}`.
+
+```flick
+# service Log =
+#   info : String ->{} Unit
+# service Config =
+#   mode : Unit ->{} String
+#
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type LogNeeds : ServiceRow -> ServiceRow -> ServiceRow
+type let LogNeeds inputs body = JoinServices inputs (WithoutLog body)
+
+with_log : Layer ri el {Log} -> Eff rb eb a -> Eff (LogNeeds ri rb) (el + eb) a
+let with_log layer work = task {
+  provide layer { await work }
+}
+```
+
+`LogNeeds {Config} {Log, Config}` is `{Config}`: the inputs of the layer and
+what the body needs besides `Log`, each once, in any order. On a row
+variable the mask stays, `WithoutLog r` is `{-Log | r}`, until `r` is known;
+it never chooses `r = none`. The policy computes only the signature: without
+`provide` the body above still needs `Log` (`FLICK-E002`). A mask over a
+variable takes a service out by its name, so `{-Store | s}` is the safe
+input of a layer of `Store Int`, and a row that may hold `Store String` is
+still `FLICK-E019`. An `ErrorRow` where a `ServiceRow` is expected is a kind
+error (`FLICK-T002`).
+
 ## Empty rows: `none`
 
 `none` is the literal of the empty row: no services, or no expected errors

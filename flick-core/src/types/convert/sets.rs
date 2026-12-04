@@ -101,8 +101,13 @@ impl Checker<'_> {
         // an error row is an element, the error type it will stand for
         let element_variable =
             *kind == Kind::ErrorRow && (items.len() > 1 || tail.is_some() || !spreads.is_empty());
+        let computed: Vec<_> = (items.iter())
+            .filter(|i| self.computes_row(i, kind))
+            .map(|i| i.range())
+            .collect();
         let single_row = |item: &Node| {
             item.kind == K::UnionType
+                || computed.contains(&item.range())
                 || (item.kind == K::NameType && item.has_token(K::NoneKw))
                 || (item.kind == K::NameType
                     && *kind != Kind::CaptureRow

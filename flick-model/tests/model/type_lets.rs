@@ -52,7 +52,12 @@ fn types_decls() -> Decls {
 
 #[test]
 fn the_type_level_fixtures_check_in_the_model() {
-    for name in ["type_eval.fl", "type_conversion.fl", "type_literals.fl"] {
+    for name in [
+        "type_eval.fl",
+        "type_conversion.fl",
+        "type_literals.fl",
+        "type_services.fl",
+    ] {
         let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
         let errors = run::check(&modules, &run::program(&modules));
         assert!(errors.is_empty(), "{name}: {errors:#?}");
@@ -353,4 +358,72 @@ fn the_model_computes_numbers_and_symbols_as_flick_core_does() {
         let waits = call(module, fun, &args);
         assert_eq!(reduce(&decls, &waits), waits, "`{fun}` waits");
     }
+}
+
+/// Service rows computed by `type let`s: a union and a mask, reduced by
+/// the model from the closed row as flick-core reduced it where written.
+const SERVICES: &str = r"module App.Services exposing (Needs(..), given, production, absent, opened)
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+service Config =
+  get : String ->{} String
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type ProductionNeeds : ServiceRow -> ServiceRow
+type let ProductionNeeds body = JoinServices {Config} (WithoutLog body)
+
+type Needs (r : ServiceRow) = Needs
+
+given : Needs {Log, Clock, Config} -> Unit
+let given _ = ()
+
+production : Needs (ProductionNeeds {Log, Clock, Config}) -> Unit
+let production _ = ()
+
+absent : Needs (WithoutLog {Clock}) -> Unit
+let absent _ = ()
+
+opened : Needs (WithoutLog r) -> Unit
+let opened _ = ()
+";
+
+#[test]
+fn the_model_computes_service_rows_as_flick_core_does() {
+    let module = "App.Services";
+    let modules = run::compile_source(SERVICES).expect("flick-core accepts the source");
+    let decls = run::decls(&modules);
+    let arg = |name: &str| match &decls.values[&Path::new(module, name)].body {
+        Type::Fun(p, _, _) => match &**p {
+            Type::App(_, row) => (**row).clone(),
+            other => panic!("`{name}` takes no row: {other}"),
+        },
+        other => panic!("`{name}` is no function: {other}"),
+    };
+    let given = arg("given");
+    let production = reduce(
+        &decls,
+        &call(module, "ProductionNeeds", slice::from_ref(&given)),
+    );
+    assert_eq!(production, arg("production"), "{production}");
+    assert_ne!(production, given, "`Log` is taken away");
+    // a mask over an open row stays a mask, which substitution closes
+    let opened = arg("opened");
+    let clock = arg("absent");
+    let r = Name::from("r");
+    let closed = substitute(&opened, &[(r, clock.clone())]);
+    assert_eq!(
+        reduce(&decls, &closed),
+        clock,
+        "`{opened}` at `r := {clock}`"
+    );
 }
