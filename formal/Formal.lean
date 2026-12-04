@@ -161,6 +161,8 @@ import Formal.Elab.Run
 import Formal.Elab.Weaken
 import Formal.Elab.Sugar
 import Formal.Elab.SugarBase
+import Formal.Elab.Sections
+import Formal.Elab.Canonical
 import Formal.Elab.DoNotation
 import Formal.Elab.Comprehension
 import Formal.Elab.CoreTy

@@ -35,6 +35,7 @@ codegen/defaults
 codegen/derive_default
 codegen/default_signatures
 codegen/sections
+codegen/section_owners
 codegen/clause_functions
 codegen/value_defaults
 codegen/defect
