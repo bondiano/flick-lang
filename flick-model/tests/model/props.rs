@@ -453,3 +453,26 @@ proptest! {
         );
     }
 }
+
+/// A record of several lines has each entry on a line of its own: a line
+/// inside an entry goes deeper than the first entry, which one after other
+/// text on its line would not, or the program does not parse
+/// (`FLICK-S009`). A change of `mutate` put `{ ...(fun x -> 0); ... }` in an
+/// argument. A case the model properties found.
+///
+/// The choices are the picks of the case proptest printed, as for
+/// `a_function_keeps_its_signature`.
+#[test]
+fn a_record_of_several_lines_parses() {
+    let c = [
+        2, 0, 5, 0, 0, 0, 5, 0, 0, 0, 4, 2, 8, 7, 3, 3, 0, 2, 0, 4, 3, 2, 4, 5, 2, 2, 4, 1, 4, 0,
+        1, 0, 9, 3, 2, 0, 0, 3, 2, 0, 2, 1, 5, 3, 3, 2, 0, 1, 4, 1, 1, 0, 5, 1, 0, 1, 0, 1, 2, 2,
+        1, 2, 4, 2, 1, 6, 1, 0, 6, 1, 0, 0, 1, 0, 0, 1, 3, 0, 4, 4, 4, 4, 6, 2, 0, 2, 1, 0, 2, 7,
+        2, 4, 1, 1, 2, 1, 0, 2, 0, 1, 0, 1, 1, 0, 2, 0, 3, 0, 1, 1, 1,
+    ];
+    let m = [0, 78, 2];
+    let p = generate::mutate(&generate::program(&c), &m);
+    let source = generate::source(&p);
+    assert!(source.contains("...(fun "), "{source}");
+    core(&source);
+}
