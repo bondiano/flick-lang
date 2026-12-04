@@ -88,6 +88,8 @@ pub(super) struct Lowering<'a> {
     pub(super) dictionary_fields: Interner<String>,
     pub(super) loops: Interner<String>,
     pub(super) operations: Interner<(String, String)>,
+    /// Whether `prepare_function` runs the peephole fusion pass.
+    pub(super) fuse: bool,
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`.
@@ -100,7 +102,7 @@ pub(super) struct Lowering<'a> {
 /// [`PrepareError::UnknownEntry`] if `entry` is not a global in `program`, or
 /// [`PrepareError::Unsupported`] if a reachable operation is unsupported.
 pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, None)
+    prepare_inner(program, entry, None, true)
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`
@@ -115,13 +117,24 @@ pub fn prepare_rooted(
     entry: &Name,
     root: &Name,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, Some(root))
+    prepare_inner(program, entry, Some(root), true)
+}
+
+/// Prepares `program` like [`prepare_rooted`] (or [`prepare`] without a root)
+/// but without fusion: the base translation that the Lean model recomputes.
+pub(crate) fn prepare_base(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+) -> Result<Prepared, PrepareError> {
+    prepare_inner(program, entry, root, false)
 }
 
 fn prepare_inner(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
+    fuse: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers: BTreeMap<_, _> = program
@@ -147,6 +160,7 @@ fn prepare_inner(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        fuse,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
@@ -236,7 +250,11 @@ impl Lowering<'_> {
             &mut instructions,
             &mut spans,
         )?;
-        let (instructions, spans) = prepare_fuse::fuse(instructions, spans);
+        let (instructions, spans) = if self.fuse {
+            prepare_fuse::fuse(instructions, spans)
+        } else {
+            (instructions, spans)
+        };
         Ok(CompiledFunction {
             params,
             slots: slots.count,

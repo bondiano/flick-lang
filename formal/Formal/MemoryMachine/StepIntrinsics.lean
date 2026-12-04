@@ -211,8 +211,12 @@ def stepIntrinsic (prog : Program) (s : State) (f : Frame) (rest : List Frame)
             match sBase.heap.get cid with
             | some ⟨_, .task code _⟩ =>
                 match prog.getFunction code with
-                | some fn => [{ block := fn.body, atIdx := 0, locals := fn.params.zip [taskVal, .unit]
-                                vars := [], iters := [], dest := .top, evidence := sBase.currentEvidence }]
+                | some fn =>
+                    -- A task body takes itself and `()`, like every other task entry.
+                    if fn.params.length == 2 then
+                      [prog.enterFrame code fn (fn.params.zip [taskVal, .unit]) .top
+                        sBase.currentEvidence]
+                    else []
                 | none => []
             | _ => []
         | _ => []

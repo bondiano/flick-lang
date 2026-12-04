@@ -1,8 +1,8 @@
 //! Per-operation translators for tasks, generators, sequences, owners, arenas,
 //! refs, lazy cells, layers, and cooperative async intrinsics.
 //!
-//! Kept as dedicated `translate_*` functions so formal per-operation refinement
-//! proofs (`#980`) map 1-to-1 onto each memory-IR operation.
+//! Kept as dedicated `translate_*` functions so the Lean base translation
+//! (`Flick.Bytecode.transOp`) maps 1-to-1 onto each memory-IR operation.
 
 use flick_core::ir::memory::{AsyncIntrinsic, CodeId, LayerIntrinsic, Local};
 
