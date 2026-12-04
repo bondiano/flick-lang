@@ -88,6 +88,8 @@ pub(super) struct Lowering<'a> {
     pub(super) dictionary_fields: Interner<String>,
     pub(super) loops: Interner<String>,
     pub(super) operations: Interner<(String, String)>,
+    /// Whether `prepare_function` runs the peephole fusion pass.
+    pub(super) fuse: bool,
     /// Whether plugins are linked, so their calls become bytecode.
     #[cfg_attr(
         not(feature = "vm-plugins"),
@@ -106,7 +108,7 @@ pub(super) struct Lowering<'a> {
 /// [`PrepareError::UnknownEntry`] if `entry` is not a global in `program`, or
 /// [`PrepareError::Unsupported`] if a reachable operation is unsupported.
 pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, None, false)
+    prepare_inner(program, entry, None, true, false)
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`
@@ -121,15 +123,26 @@ pub fn prepare_rooted(
     entry: &Name,
     root: &Name,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, Some(root), false)
+    prepare_inner(program, entry, Some(root), true, false)
 }
 
-/// Prepares `entry`, with plugin calls when `plugins` are linked and as
-/// unsupported operations otherwise.
+/// Prepares `program` like [`prepare_rooted`] (or [`prepare`] without a root)
+/// but without fusion: the base translation that the Lean model recomputes.
+pub(crate) fn prepare_base(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+) -> Result<Prepared, PrepareError> {
+    prepare_inner(program, entry, root, false, false)
+}
+
+/// Prepares `entry`, fused when `fuse`, with plugin calls when `plugins`
+/// are linked and as unsupported operations otherwise.
 pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
+    fuse: bool,
     plugins: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
@@ -156,6 +169,7 @@ pub(super) fn prepare_inner(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        fuse,
         plugins,
     };
     let entry_id = lowering.intern_global(entry);
@@ -246,7 +260,11 @@ impl Lowering<'_> {
             &mut instructions,
             &mut spans,
         )?;
-        let (instructions, spans) = prepare_fuse::fuse(instructions, spans);
+        let (instructions, spans) = if self.fuse {
+            prepare_fuse::fuse(instructions, spans)
+        } else {
+            (instructions, spans)
+        };
         Ok(CompiledFunction {
             params,
             slots: slots.count,

@@ -50,7 +50,7 @@ pub fn prepare_with_plugins(
     root: Option<&Name>,
     plugins: &Linked,
 ) -> Result<Prepared, PrepareError> {
-    let prepared = prepare_inner(program, entry, root, true)?;
+    let prepared = prepare_inner(program, entry, root, true, true)?;
     apply_passes(prepared, plugins).map_err(PrepareError::Plugin)
 }
 

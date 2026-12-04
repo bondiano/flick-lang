@@ -283,8 +283,9 @@ peephole fusion (`Compute`, `CompareBranch`, `ProjectOwned`, `MatchFlag`/
 `MatchBranch`, `ReadCell`/`WriteCell`/`UpdateCell`, `ReturnUnit`, and small
 static `TailCall`/`TailApply` frame reuse), compact captureless closures, and
 one dedicated `translate_*` function per IR operation (`prepare_ops.rs`,
-`prepare_ops_data.rs`, `prepare_ops_handlers.rs`, and `prepare_ops_async.rs`)
-to support direct per-operation refinement proofs (`#980`).
+`prepare_ops_data.rs`, `prepare_ops_handlers.rs`, and `prepare_ops_async.rs`),
+which the Lean base translation `Flick.Bytecode.translate`
+(`formal/Formal/Bytecode/Translate.lean`) mirrors case by case.
 
 - **Shared primitive & heap boundary**: tier 1 executes directly over
   `tier0::Heap` and delegates all binary operations, unary operations,
@@ -315,9 +316,36 @@ to support direct per-operation refinement proofs (`#980`).
 - **Lean impact**: extending `flick-vm/src/tier1/` to execute sequences,
   tasks, cooperative fibers, layers, arenas, and C0–C6 scope closing adds no
   new `Operation` or `Exit` form and does not change typing, effects, regions,
-  or the reference memory-IR ownership semantics; existing Lean proofs in
-  `formal/` remain unaffected (bytecode translation refinement is tracked in
-  `#980`).
+  or the reference memory-IR ownership semantics.
+- **Lean bytecode model and recomputation**: `formal/Formal/Bytecode.lean`
+  (`Bytecode/{Syntax,Step,Translate,Run}.lean`) models the tier 1 instruction
+  set, including the eleven fused instructions, at the abstraction of
+  `Formal/MemoryMachine.lean`. A bytecode frame is a memory machine frame with
+  a function and program counter (`Frame.pc`) whose locals are keyed by slot;
+  only a running frame steps differently (`stepCode`), so unwinding, discard,
+  owner close, scheduling and every operation's effect on values and the heap
+  are the memory machine's own rules. `Bytecode.translate` is the base,
+  unfused translation: one instruction per memory IR instruction and exit in
+  preorder, a fresh slot per `Let` and `Dup`, and Rust's token stacks for
+  locals. `tier1::translation_certificate` prepares a program without fusion
+  (`prepare_base`) and renders the program with its bytecode; `just
+  model-certs` checks by `decide` that Lean recomputes the same bytecode for
+  every corpus case above and for generated programs, and that a certificate
+  whose first `Return` reads the next slot is rejected. At this abstraction
+  every instruction that runs an intrinsic into a slot is one `intrinsic`
+  instruction carrying its `IntrinsicKind`: `Show`, which tier 1 dispatches as
+  a host intrinsic, is the pure intrinsic it is in the memory machine.
+- **Memory machine corrections**: building the bytecode model brought
+  `Formal/MemoryMachine.lean` in line with both VM tiers where it differed. A
+  resumed continuation delivers the handled computation's result to the
+  resumer's binding (and resuming from anything but a call is a fault);
+  `LoopExit` leaves every frame up to the nearest frame of its loop, delivering
+  its value to that loop's binding or, without a value, starting the next
+  iteration; `?` on `None` returns `None` from the nearest function boundary;
+  a scope closed while discarding frames resumes that discard with its
+  original continuation; discarding a loop frame releases its saved
+  arguments; and a spawned fiber or continued loop enters its function only at
+  the function's exact arity.
 
 ### Per-module VM images and live module unloading (`flick-vm/src/image/`)
 
@@ -1390,7 +1418,7 @@ that guard it in Rust (`flick-ir/src/memory/aggregate_tests.rs`,
 | Assumption / unproved gap | Why outside the Lean theorem | Executable regression / counterexample anchor |
 | - | - | - |
 | **Rust compiler & VM correspondence** (`flick-core::opt::perceus`, `flick-ir::memory::validate`, `flick-vm::tier0`) | No verified extraction from Lean to Rust; Lean models the abstract IR passes and full `flick_ir::memory` machine (`Formal/MemoryMachine.lean`), and `just model-certs` checks per-execution Tier 0 step traces in Lean (validating transition continuity, rule names, LIFO finalizer order, arena retirement, and final teardown), not universal equivalence of all Rust executions. | `flick-vm/tests/lean_rules_coverage.rs`, `flick-model/tests/memory_certs.rs` (`just model-certs`), `flick-ir/src/memory/aggregate_tests.rs`, `memory_aggregates.rs`, `memory_specialize.rs`, `memory_m3_reuse.rs`, `memory_inventory.rs` (1,064/1,064 profiles). |
-| **Tier-1 register bytecode refinement (`#980`), Cranelift JIT/AOT tiers, and live hot-swap (`#989`)** | `Formal/MemoryMachine.lean` mechanizes the Tier-0 memory-IR operational semantics (`flick_ir::memory`); proving that `flick-vm::tier1` bytecode translation, Cranelift lowering, or live module hot-swap refine this machine is tracked separately (`#980`, `#989`). | `just language-vm`, `just vm-cases`, `flick-vm` Tier-1 parity and image/session suites. |
+| **Tier-1 bytecode simulation (`#980`), fusion, Cranelift JIT/AOT tiers, and live hot-swap (`#989`)** | `Formal/Bytecode.lean` models tier 1 and its base translation, and `just model-certs` recomputes `prepare`'s unfused output in Lean; the theorem that bytecode execution simulates the memory machine is not yet proved, and fusion, Cranelift lowering and live module hot-swap are outside these models. | `just model-certs` (`flick-model/tests/bytecode_certs.rs`), `flick-vm/src/tier1/lean_cert_tests.rs`, `just language-vm`, `just vm-cases`, `flick-vm` Tier-1 parity and image/session suites. |
 | **Premise violations (`parameters.Nodup`, token balance, reuse-token isolation, aggregate reuse rejection, `CellLayout` mismatch)** | Theorems quantify over `checkRepTokens`-accepted inputs with distinct parameters and valid operations; broken premises must fail loudly. | `memory_m4_counterexamples::m4_counterexample_{duplicate_param_unbalanced_dup_and_stale_read_rejected,reuse_token_escape_rejected,runtime_aggregate_rejected_in_reuse_ops,equal_capacity_incompatible_cell_layout_forces_fallback}`; `flick-ir` `rejects_duplicate_parameters_even_with_balanced_body` & `rejects_aggregate_reuse_in_nested_unselected_branch`. |
 | **Dynamic runtime type soundness inside `evalMemPrefix`** | `evalMemPrefix_sound` is a partial-correctness/preservation theorem (`evalMemPrefix = some out → ...`); dynamic type-tag errors (`project` on `.imm`, `unbox*` on non-`boxedAgg`) return `none` rather than being ruled out by a full λFlick-to-`MemBlock` type-preserving compiler proof. | `memory_aggregates.rs`, `memory_m4_counterexamples::m4_aggregate_*`, `memory_m3_reuse.rs`. |
 | **Counted heap acyclicity outside `Ref` / `Arena` handles** | `HeapBalanced` assumes an acyclicity `rank` over counted heap edges; Rust lowering must never construct strong self-owning closure/dictionary cycles, and `Ref` cycles rely on root-arena detach-all teardown. | `memory_m3_cycles.rs`, `memory_m4_counterexamples::m4_boundary_ref_cycle_root_arena_retention_vs_prompt_acyclic_release`. |

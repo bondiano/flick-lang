@@ -360,7 +360,7 @@ theorem progress_validated {prog : Program} {oracle : HostOracle} {s : State}
     (htot : oracle.Total) (hnt : ¬ s.isTerminal) :
     ∃ r s', Step prog oracle s r s' := by
   have hnotStuck : stepPure prog s ≠ .stuck := by
-    unfold stepPure
+    unfold stepPure stepWith
     cases hm : s.mode with
     | halted out => exact (hnt ⟨out, hm⟩).elim
     | running =>

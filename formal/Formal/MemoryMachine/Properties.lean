@@ -142,7 +142,7 @@ theorem runFullClose_multiStep (prog : Program) (oracle : HostOracle) :
               have hsp : stepPure prog s =
                   .pure (stepClosing { s with fuel := f } oid exit pending resume).1
                         (stepClosing { s with fuel := f } oid exit pending resume).2 := by
-                simp [stepPure, hm, hf]
+                simp [stepPure, stepWith, hm, hf]
               have hstep : Step prog oracle s _ _ := .pure hnt hsp
               have hNextFuel : (stepClosing { s with fuel := f } oid exit pending resume).2.fuel = f := by
                 rw [stepClosing_fuel_indep]

@@ -57,13 +57,20 @@ def finishCloseResume (s : State) : CloseResume → State
       deliverToFrame { s with currentOwner := prevOwner } binding val
   | .continueUnwind prevOwner cause =>
       { s with currentOwner := prevOwner, mode := .unwinding cause }
-  | .continueDiscard prevOwner frames exit =>
-      match frames with
-      | [] => { s with currentOwner := prevOwner, mode := .running }
-      | _ =>
-          { s with
-            currentOwner := prevOwner
-            mode := .discarding frames exit (.resumeUnwind (.die (.custom 0))) }
+  | .continueDiscard prevOwner frames exit resume =>
+      { s with currentOwner := prevOwner, mode := .discarding frames exit resume }
+
+/-- Push a new call frame for `code` with `args`; returns `none` only when
+`code` is missing or arity mismatches (impossible for validated programs). -/
+def pushCallFrame (prog : Program) (s : State) (code : CodeId) (args : List Val)
+    (dest : Dest) : Option State :=
+  match prog.getFunction code with
+  | none => none
+  | some fn =>
+      if fn.params.length != args.length then none
+      else
+        let frame := prog.enterFrame code fn (fn.params.zip args) dest s.currentEvidence
+        some { s with mode := .running, frames := frame :: s.frames }
 
 /-- Retire every arena owned by `o`, dropping all stored slot values and
 marking every arena `retired := true`. -/
@@ -154,11 +161,9 @@ def stepUnwinding (prog : Program) (s : State) (cause : Cause) : RuleName × Sta
                       | some fn =>
                           match fn.params with
                           | [pSelf, pArg] =>
-                              let fNew : Frame :=
-                                { block := fn.body, atIdx := 0
-                                  locals := [(pSelf, handler), (pArg, payload)]
-                                  vars := [], iters := [], dest := .bind binding
-                                  evidence := s1.currentEvidence }
+                              let fNew := prog.enterFrame code fn
+                                [(pSelf, handler), (pArg, payload)] (.bind binding)
+                                s1.currentEvidence
                               (.unwind_catch, { s1 with mode := .running, frames := fNew :: s1.frames })
                           | _ => (.unwind_frame, s1.enterUnwind cause)
                       | none => (.unwind_frame, s1.enterUnwind cause)
@@ -257,31 +262,29 @@ def stepDiscarding (prog : Program) (s : State) (frames : List Frame) (exit : Ex
           | _ =>
               (.discard_done, deliverToFrame s1 (some binding) .unit)
       | .loopContinue id code args binding =>
-          match prog.getFunction code with
-          | some fn =>
-              let fNew : Frame :=
-                { block := fn.body, atIdx := 0
-                  locals := fn.params.zip args
-                  vars := [], iters := []
-                  dest := .loop_ id code args binding
-                  evidence := s.currentEvidence }
-              (.discard_done, { s with mode := .running, frames := fNew :: s.frames })
-          | none =>
-              (.discard_done, s.halt (.fault .invalidCode))
+          -- The next iteration's frame and its loop destination each own the arguments.
+          let h' := args.foldl (fun acc v => acc.dupVal dropFuelConst v) s.heap
+          match pushCallFrame prog { s with heap := h' } code args
+              (.loop_ id code args binding) with
+          | some sNext => (.discard_done, sNext)
+          | none => (.discard_done, { s with heap := h' }.halt (.fault .invalidCode))
   | frame :: rest =>
       let s0 := releaseFrameResources s frame
       match frame.dest with
       | .closeScope oid prev _ =>
           (.discard_scope,
-            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit))
+            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
       | .layerRun oid prev _ =>
           (.discard_scope,
-            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit))
+            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
       | .handle actId _ =>
           let s1 := match s0.getAct actId with
             | some act => { s0.removeAct actId with currentOwner := act.owner }
             | none => s0
           (.discard_frame, { s1 with mode := .discarding rest exit resume })
+      | .loop_ _ _ savedArgs _ =>
+          let h' := s0.heap.dropVals dropFuelConst savedArgs
+          (.discard_frame, { s0 with heap := h', mode := .discarding rest exit resume })
       | .discontinue contId _ =>
           let extra := match s0.getCont contId with
             | some (.live capFrames _ _) => capFrames

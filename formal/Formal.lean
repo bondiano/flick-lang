@@ -217,6 +217,7 @@ import Formal.MemorySoundness
 import Formal.MemoryArena
 import Formal.MemoryScopes
 import Formal.MemoryMachine
+import Formal.Bytecode
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.HotSwap

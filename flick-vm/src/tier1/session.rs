@@ -91,6 +91,7 @@ pub(crate) fn prepare_session(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        fuse: true,
         plugins: false,
     };
     let entry_id = lowering.intern_global(entry);
@@ -173,6 +174,7 @@ pub(crate) fn extend_prepared(
         dictionary_fields: interner_from_vec(prepared.dictionary_fields.clone()),
         loops: interner_from_vec(prepared.loops.clone()),
         operations: interner_from_vec(op_pairs),
+        fuse: true,
         plugins: false,
     };
 

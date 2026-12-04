@@ -484,3 +484,35 @@ fn tier0_emits_continuous_step_trace_with_lean_rules() {
     assert!(lean.contains(".exit_branch_true"));
     assert!(lean.contains(".halt_ok"));
 }
+
+/// The Lean base translation `Flick.Bytecode.transOp` has its own case for
+/// every `MemOp` constructor and no catch-all, so a new memory IR operation
+/// fails the Lean build until it has a translation case.
+#[test]
+fn every_memory_ir_operation_has_a_lean_translation_case() {
+    let formal = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formal/Formal");
+    let syntax = fs::read_to_string(formal.join("MemoryMachine/Syntax.lean"))
+        .expect("read MemoryMachine/Syntax.lean");
+    let translate = fs::read_to_string(formal.join("Bytecode/Translate.lean"))
+        .expect("read Bytecode/Translate.lean");
+    let body: Vec<&str> = translate
+        .lines()
+        .skip_while(|line| !line.starts_with("def transOp "))
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let arms: Vec<&str> = body
+        .iter()
+        .filter_map(|line| line.strip_prefix("  | "))
+        .collect();
+    assert!(
+        arms.iter().all(|arm| arm.starts_with('.')),
+        "transOp must not have a catch-all case: {arms:?}"
+    );
+    let cases: BTreeSet<String> = arms
+        .iter()
+        .filter_map(|arm| arm[1..].split_whitespace().next())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(cases, parse_lean_inductive_ctors(&syntax, "MemOp"));
+}
