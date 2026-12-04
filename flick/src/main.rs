@@ -105,6 +105,9 @@ fn main() -> ExitCode {
 
 /// Runs the command of `args` on its project, or on each member of its workspace.
 fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
+    if matches!(args.cmd, Commands::Upgrade) {
+        return dispatch(args);
+    }
     package_cache::configure_replica(args.global.offline);
     plugins::set_offline(args.global.offline || env::var_os("CI").is_some());
     backends::allow_tools(args.global.allow_tool.clone());
@@ -283,6 +286,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             commands::deps(&dependency_command(args.cmd, global.offline), global),
             global,
         ),
+        Commands::Upgrade => commands::upgrade(global),
         Commands::Pack(o) => report(commands::pack(&o, global), global),
         Commands::Plugins => report(commands::plugins(global), global),
         Commands::Diff(o) => report(commands::diff(&o, global), global),

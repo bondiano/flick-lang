@@ -1,166 +1,95 @@
-//! Boundary frames own allocations until their post-return. The canonical
-//! realloc entry point preserves the shorter old/new prefix on resize.
+//! Managed blocks and WIT frames share physical pages. A frame's allocation
+//! stack contains only canonical buffers. Managed values live until their
+//! final owning edge disappears, even through nested component calls.
+//!
+//! Live and peak bytes count managed payloads (one byte for an addressable
+//! empty value). Linear-memory size also includes slot headers, edge nodes,
+//! directory tables and reusable pages. Pool hits and Perceus rewrites are
+//! distinct events: a rewrite preserves the allocation and its reference count.
 
-use wasm_encoder::{BlockType, Instruction as I, ValType};
+mod boundary;
+mod edges;
+mod pool;
 
-use super::{body::Body, module::Generator};
+use wasm_encoder::{BlockType, ConstExpr, GlobalSection, GlobalType, Instruction as I, ValType};
+
+use super::{
+    body::{Body, mem},
+    module::Generator,
+};
+
+// The sparse page map locates the base for an interior pointer. The first
+// 16 MiB uses the initial table. Further leaves are allocated on demand.
+const DIRECTORY_BYTES: u32 = 256 * 4;
+const FREE_LISTS: u32 = DIRECTORY_BYTES;
+const FIRST_LEAF: u32 = FREE_LISTS + 33 * 4;
+pub(super) const TABLE_BYTES: u32 = FIRST_LEAF + DIRECTORY_BYTES;
+
+const ARENA_HEAD: u32 = 0;
+const STATIC_END: u32 = 1;
+const META_CURSOR: u32 = 2;
+const LIVE: u32 = 3;
+const LIVE_BYTES: u32 = 4;
+const ALLOCATIONS: u32 = 5;
+const REUSES: u32 = 6;
+const PEAK_BYTES: u32 = 7;
+const IN_PLACE_REUSES: u32 = 8;
+
+const EMPTY_MARK: i32 = 1;
+// A zero count distinguishes unowned pool slots (free, canonical or edge)
+// from live language objects. EDGES is also the next link in an edge node;
+// NEXT_DEAD holds that node's child or a queued object's successor.
+const REFS: u64 = 0;
+const PAYLOAD: u64 = 4; // next free header while this slot is on a free list
+const SIZE: u64 = 8;
+const EDGES: u64 = 12; // alternatively, previous header on a WIT frame
+const CLASS: u64 = 16;
+const NEXT_DEAD: u64 = 20;
+const LARGE_PAGES: u64 = 24;
+// The last four bytes before each payload hold its private layout tag.
+const HEADER_BYTES: i32 = 32;
+
+pub(super) fn globals(globals: &mut GlobalSection, end: u32) {
+    for index in 0..=IN_PLACE_REUSES {
+        let initial = match index {
+            ARENA_HEAD => EMPTY_MARK,
+            STATIC_END => end.cast_signed(),
+            _ => 0,
+        };
+        globals.global(
+            GlobalType {
+                val_type: ValType::I32,
+                mutable: index != STATIC_END,
+                shared: false,
+            },
+            &ConstExpr::i32_const(initial),
+        );
+    }
+}
 
 impl Generator<'_> {
     pub fn runtime(&mut self) {
-        self.allocator();
-        self.frames();
-        self.reallocator();
+        let pool = self.block_pool();
+        self.managed_blocks(&pool);
+        self.boundary_frames(&pool);
+        for (name, global) in [
+            ("flick_heap_live_objects", LIVE),
+            ("flick_heap_live_bytes", LIVE_BYTES),
+            ("flick_heap_peak_live_bytes", PEAK_BYTES),
+            ("flick_heap_allocations", ALLOCATIONS),
+            ("flick_heap_reuses", REUSES),
+            ("flick_heap_in_place_reuses", IN_PLACE_REUSES),
+        ] {
+            let mut b = Body::default();
+            b.op(I::GlobalGet(global));
+            self.helper(name, vec![], Some(ValType::I32), b);
+        }
     }
 
-    fn allocator(&mut self) {
-        let mut b = Body::new(2);
-        // allocate(bytes, alignment); perform address arithmetic in i64.
-        let ptr = b.temp(ValType::I64);
-        let end = b.temp(ValType::I64);
-        let pages = b.temp(ValType::I32);
-        b.ops([
-            I::LocalGet(1),
-            I::I32Eqz,
-            I::LocalGet(1),
-            I::LocalGet(1),
-            I::I32Const(1),
-            I::I32Sub,
-            I::I32And,
-            I::I32Or,
-        ]);
-        b.trap_if();
-        b.ops([
-            I::GlobalGet(0),
-            I::I64ExtendI32U,
-            I::LocalGet(1),
-            I::I64ExtendI32U,
-            I::I64Add,
-            I::I64Const(1),
-            I::I64Sub,
-            I::I64Const(0),
-            I::LocalGet(1),
-            I::I64ExtendI32U,
-            I::I64Sub,
-            I::I64And,
-            I::LocalTee(ptr),
-        ]);
-        b.ops([
-            I::LocalGet(0),
-            I::I64ExtendI32U,
-            I::I64Add,
-            I::LocalTee(end),
-            I::I64Const(i64::from(u32::MAX)),
-            I::I64GtU,
-        ]);
-        b.trap_if();
-        b.ops([
-            I::LocalGet(end),
-            I::I64Const(65535),
-            I::I64Add,
-            I::I64Const(16),
-            I::I64ShrU,
-            I::I32WrapI64,
-            I::LocalTee(pages),
-            I::MemorySize(0),
-            I::I32GtU,
-            I::If(BlockType::Empty),
-        ]);
-        b.ops([
-            I::LocalGet(pages),
-            I::MemorySize(0),
-            I::I32Sub,
-            I::MemoryGrow(0),
-            I::I32Const(-1),
-            I::I32Eq,
-        ]);
-        b.trap_if();
-        b.ops([
-            I::End,
-            I::LocalGet(end),
-            I::I32WrapI64,
-            I::GlobalSet(0),
-            I::LocalGet(ptr),
-            I::I32WrapI64,
-        ]);
-        self.alloc = self.reserve(vec![ValType::I32; 2], Some(ValType::I32));
-        self.set(self.alloc, b);
-    }
-
-    fn frames(&mut self) {
-        let mut mark = Body::new(0);
-        mark.op(I::GlobalGet(0));
-        self.helper("flick_arena_mark", vec![], Some(ValType::I32), mark);
-
-        let mut reset = Body::new(1);
-        reset.ops([
-            I::LocalGet(0),
-            I::GlobalGet(1),
-            I::I32LtU,
-            I::LocalGet(0),
-            I::GlobalGet(0),
-            I::I32GtU,
-            I::I32Or,
-        ]);
-        reset.trap_if();
-        reset.ops([I::LocalGet(0), I::GlobalSet(0)]);
-        self.helper("flick_arena_reset", vec![ValType::I32], None, reset);
-    }
-
-    fn reallocator(&mut self) {
-        let mut realloc = Body::new(4);
-        let result = realloc.temp(ValType::I32);
-        realloc.ops([I::LocalGet(3), I::I32Eqz, I::If(BlockType::Empty)]);
-        realloc.ops([
-            I::LocalGet(0),
-            I::GlobalGet(1),
-            I::I32GeU,
-            I::LocalGet(0),
-            I::I64ExtendI32U,
-            I::LocalGet(1),
-            I::I64ExtendI32U,
-            I::I64Add,
-            I::GlobalGet(0),
-            I::I64ExtendI32U,
-            I::I64Eq,
-            I::I32And,
-            I::If(BlockType::Empty),
-            I::LocalGet(0),
-            I::GlobalSet(0),
-            I::End,
-            I::I32Const(0),
-            I::Return,
-            I::End,
-        ]);
-        realloc.ops([
-            I::LocalGet(3),
-            I::LocalGet(2),
-            I::Call(self.alloc),
-            I::LocalSet(result),
-        ]);
-        realloc.ops([
-            I::LocalGet(1),
-            I::If(BlockType::Empty),
-            I::LocalGet(result),
-            I::LocalGet(0),
-            I::LocalGet(1),
-            I::LocalGet(3),
-            I::LocalGet(1),
-            I::LocalGet(3),
-            I::I32LtU,
-            I::Select,
-            I::MemoryCopy {
-                src_mem: 0,
-                dst_mem: 0,
-            },
-            I::End,
-            I::LocalGet(result),
-        ]);
-        self.helper(
-            "cabi_realloc",
-            vec![ValType::I32; 4],
-            Some(ValType::I32),
-            realloc,
-        );
+    fn internal(&mut self, arity: usize, result: bool, b: Body) -> u32 {
+        let index = self.reserve(vec![ValType::I32; arity], result.then_some(ValType::I32));
+        self.set(index, b);
+        index
     }
 }
 
@@ -175,6 +104,18 @@ impl Body {
             I::I32Const(align.cast_signed()),
             I::Call(genr.alloc),
         ]);
-        self.save(ValType::I32)
+        self.save_allocation()
+    }
+
+    fn word(&mut self, base: u32, offset: u64) {
+        self.ops([I::LocalGet(base), I::I32Load(mem(offset, 2))]);
+    }
+
+    fn set_word(&mut self, base: u32, offset: u64, value: I<'static>) {
+        self.ops([I::LocalGet(base), value, I::I32Store(mem(offset, 2))]);
+    }
+
+    fn add_global(&mut self, index: u32, delta: I<'static>) {
+        self.ops([I::GlobalGet(index), delta, I::I32Add, I::GlobalSet(index)]);
     }
 }

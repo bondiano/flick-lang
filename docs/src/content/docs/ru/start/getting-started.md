@@ -1,7 +1,7 @@
 ---
 title: Начало работы
 description: Установите инструменты, создайте приложение и запустите его.
-source_hash: 409a8155050af231
+source_hash: 35d94adbee7e9205
 ---
 
 ## Установка
@@ -15,7 +15,12 @@ curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 
-или через Homebrew: `brew install bondiano/tap/flick`. Можно также скачать
+Чтобы обновить `flick` и `flick-vm` вместе, запустите `flick upgrade` из любого
+каталога. Если у вашего компилятора ещё нет этой команды, запустите установщик
+ещё раз, чтобы получить версию с её поддержкой.
+
+Для установки через Homebrew выполните `brew install bondiano/tap/flick`, для
+обновления — `brew upgrade bondiano/tap/flick`. Можно также скачать
 архив `flick` для своей платформы со страницы
 [релизов](https://github.com/bondiano/flick-lang/releases) или
 [собрать его из исходников](#из-исходников).

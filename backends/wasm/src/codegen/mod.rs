@@ -8,9 +8,14 @@ mod equality;
 mod intrinsic;
 mod module;
 mod numeric;
+mod owned_fields;
+mod ownership;
+mod ownership_plan;
 mod pattern;
+mod records;
 mod runtime;
 mod show;
+mod variants;
 
 #[cfg(test)]
 mod tests;

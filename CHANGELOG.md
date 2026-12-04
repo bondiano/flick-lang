@@ -6,6 +6,9 @@ break programs.
 
 ## Unreleased
 
+- **`flick upgrade`.** On macOS and Linux, installations made with `install.sh`
+  can update the compiler and `flick-vm` together by running `flick upgrade`.
+
 - **Multi-clause functions.** A `fun` can open directly with pattern-matching
   clauses. In `| Some x, Some y -> …` the comma separates two curried
   arguments. Supplying the last argument selects the first matching row

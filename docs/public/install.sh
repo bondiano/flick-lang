@@ -7,7 +7,7 @@ set -eu
 
 repo=bondiano/flick-lang
 bin_dir=${FLICK_BIN_DIR:-$HOME/.local/bin}
-api=https://api.github.com/repos/$repo/releases?per_page=30
+api="https://api.github.com/repos/$repo/releases?per_page=30"
 
 fail() {
   echo "flick: $*" >&2
@@ -24,11 +24,26 @@ compiler_tag() {
   printf '%s' "$normalized"
 }
 
-# The newest compiler release, from the release list, which is newest first.
+# The newest compiler tag on the bootstrap installer's release list.
 latest_tag() {
-  curl -fsSL -H 'accept: application/vnd.github+json' "$api" 2>/dev/null |
-    sed -n 's/.*"tag_name": *"\(v[0-9][0-9.]*\)".*/\1/p' |
+  curl -fsSL --proto '=https' -H 'accept: application/vnd.github+json' "$api" 2>/dev/null |
+    tr ',' '\n' |
+    sed -nE 's/.*"tag_name":[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' |
     head -n 1
+}
+
+# Both versions have already passed compiler_tag.
+skip_if_current() {
+  if LC_ALL=C awk -v installed="${1#v}" -v release="${2#v}" 'BEGIN {
+    split(installed, a, "[.]"); split(release, b, "[.]")
+    for (i = 1; i <= 3; i++) {
+      if (length(a[i]) != length(b[i])) exit (length(a[i]) < length(b[i]))
+      if ("v" a[i] != "v" b[i]) exit ("v" a[i] < "v" b[i])
+    }
+  }'; then
+    echo "flick ${1#v} is up to date"
+    exit 0
+  fi
 }
 
 case $(uname -s) in
@@ -48,12 +63,17 @@ fi
 
 archive=flick-$arch-$os.tar.gz
 tag=
-if [ -n "${FLICK_VERSION:-}" ]; then
+current=
+if [ "${1:-}" = --upgrade ]; then
+  current=$(compiler_tag "${2:?missing current version}")
+  if [ "${3:?missing release}" != latest ]; then tag=$(compiler_tag "$3"); fi
+elif [ -n "${FLICK_VERSION:-}" ]; then
   tag=$(compiler_tag "$FLICK_VERSION")
 else
   tag=$(latest_tag)
 fi
 if [ -n "$tag" ]; then
+  if [ -n "$current" ]; then skip_if_current "$current" "$tag"; fi
   url=https://github.com/$repo/releases/download/$tag/$archive
 else
   # the release list is unreachable, perhaps over its rate limit: the download
@@ -61,28 +81,97 @@ else
   url=https://github.com/$repo/releases/latest/download/$archive
 fi
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+mkdir -p "$bin_dir"
+tmp=$(mktemp -d "$bin_dir/.flick-install.XXXXXXXX")
+lock=$bin_dir/.flick-install.lock
+locked=
+new_receipt=
+cleanup() {
+  if [ -n "$new_receipt" ]; then rm -f "$bin_dir/.flick-install"; fi
+  if [ -n "$locked" ]; then rmdir "$lock"; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 echo "Downloading $url"
-curl -fsSL "$url" -o "$tmp/$archive" || fail "download failed: $url"
-curl -fsSL "$url.sha256" -o "$tmp/$archive.sha256" || fail "download failed: $url.sha256"
-if command -v sha256sum >/dev/null; then
-  (cd "$tmp" && sha256sum -c --quiet "$archive.sha256") || fail "checksum mismatch for $archive"
+curl -fsSL --proto '=https' "$url" -o "$tmp/$archive" || fail "download failed: $url"
+curl -fsSL --proto '=https' "$url.sha256" -o "$tmp/$archive.sha256" || fail "download failed: $url.sha256"
+digest_line=$(cd "$tmp" && if command -v sha256sum >/dev/null; then
+  sha256sum "$archive"
 else
-  (cd "$tmp" && shasum -a 256 -c --quiet "$archive.sha256") || fail "checksum mismatch for $archive"
+  shasum -a 256 "$archive"
+fi)
+[ "$digest_line" = "$(cat "$tmp/$archive.sha256")" ] || fail "checksum mismatch for $archive"
+
+# Extract each executable to a file we own, regardless of archive metadata.
+tar -xzOf "$tmp/$archive" flick > "$tmp/flick" || fail "$archive holds no flick"
+chmod 755 "$tmp/flick"
+version=$("$tmp/flick" --version) || fail "cannot run the downloaded flick"
+case $version in
+  'flick '*) release=$(compiler_tag "${version#flick }") ;;
+  *) fail "unexpected version from the downloaded flick: $version" ;;
+esac
+[ -z "$tag" ] || [ "$tag" = "$release" ] || fail "$archive contains $version instead of $tag"
+if [ -n "$current" ]; then skip_if_current "$current" "$release"; fi
+
+vm_version=
+if tar -xzOf "$tmp/$archive" flick-vm > "$tmp/flick-vm" 2>/dev/null; then
+  chmod 755 "$tmp/flick-vm"
+  vm_version=$("$tmp/flick-vm" --version) || fail "cannot run the downloaded flick-vm"
+  [ "$vm_version" = "flick-vm ${release#v}" ] || fail "flick-vm version mismatch: $vm_version"
+else
+  [ -z "$current" ] || fail "$archive holds no flick-vm"
+  rm "$tmp/flick-vm"
 fi
 
-# only the toolchain binaries are unpacked: nothing else the archive names is written
-tar -xzf "$tmp/$archive" -C "$tmp" flick || fail "$archive holds no flick"
-tar -xzf "$tmp/$archive" -C "$tmp" flick-vm 2>/dev/null || true
-[ -f "$tmp/flick" ] || fail "$archive holds no flick"
-mkdir -p "$bin_dir"
-install -m 755 "$tmp/flick" "$bin_dir/flick"
-if [ -f "$tmp/flick-vm" ]; then
-  install -m 755 "$tmp/flick-vm" "$bin_dir/flick-vm"
+# Publish by rename on the destination filesystem, including when flick is
+# still running. Recheck under the lock in case another upgrade finished first.
+trap '' HUP INT TERM
+if ! mkdir "$lock"; then
+  [ -d "$lock" ] || fail "cannot lock $bin_dir for installation"
+  fail "installation is locked: retry when it finishes. If it was killed, remove the empty lock directory $lock"
 fi
-echo "Installed $("$bin_dir/flick" --version) to $bin_dir/flick"
+locked=yes
+for target in flick flick-vm .flick-install; do
+  path=$bin_dir/$target
+  if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
+    fail "cannot replace $path: expected a regular file"
+  fi
+done
+if [ -n "$current" ]; then
+  installed=$("$bin_dir/flick" --version) || fail "cannot read the installed flick version"
+  installed=$(compiler_tag "${installed#flick }")
+  skip_if_current "$installed" "$release"
+fi
+
+receipt=$bin_dir/.flick-install
+echo 'flick-lang/install.sh' > "$tmp/receipt"
+if [ -f "$receipt" ]; then
+  cmp -s "$tmp/receipt" "$receipt" || fail "unrecognized installer receipt: $receipt"
+elif [ -n "$current" ]; then
+  fail "missing installer receipt: $receipt"
+else
+  mv "$tmp/receipt" "$receipt"
+  new_receipt=yes
+fi
+if [ -f "$tmp/flick-vm" ]; then
+  if [ -f "$bin_dir/flick-vm" ]; then
+    ln "$bin_dir/flick-vm" "$tmp/previous-vm" 2>/dev/null || cp -p "$bin_dir/flick-vm" "$tmp/previous-vm"
+  fi
+  mv -f "$tmp/flick-vm" "$bin_dir/flick-vm"
+fi
+if ! mv -f "$tmp/flick" "$bin_dir/flick"; then
+  if [ -f "$tmp/previous-vm" ]; then
+    mv -f "$tmp/previous-vm" "$bin_dir/flick-vm"
+  elif [ -n "$vm_version" ]; then
+    rm -f "$bin_dir/flick-vm"
+  fi
+  fail "could not replace $bin_dir/flick"
+fi
+new_receipt=
+echo "Installed $version to $bin_dir/flick"
+[ -z "$current" ] || exit 0
 
 case :$PATH: in
   *:"$bin_dir":*) ;;

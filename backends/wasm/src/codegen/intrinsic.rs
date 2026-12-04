@@ -105,12 +105,10 @@ impl Body {
         span: Span,
     ) -> Result<()> {
         let index = genr.kernel_function(intrinsic, ty, span)?;
-        self.curry(genr, intrinsic.arity(), &mut |b, _g, args| {
-            for &arg in args {
-                b.op(I::LocalGet(arg));
-            }
-            b.op(I::ReturnCall(index));
-            Ok(())
+        let (params, result) = genr.signature_kinds(ty, intrinsic.arity(), span)?;
+        self.curry(genr, &params, result, &mut |b, g, args| {
+            b.forward(g, index, args, &params);
+            Ok(true)
         })
     }
 
@@ -307,11 +305,15 @@ impl Body {
             as_u32(element.align, span)?,
         );
         self.for_index(len, |b, i| {
+            b.retain_value(g, callback, super::ownership::Kind::Closure);
             b.apply(callback, i, false);
             let value = b.save(ValType::I64);
             b.address(data, i, as_u32(element.size, span)?);
             let address = b.save(ValType::I32);
-            b.store_value(&element, false, 0, address, value, span)
+            b.link_stored(g, data, &element, false, value, span)?;
+            b.store_value(&element, false, 0, address, value, span)?;
+            b.release_value(g, value, super::ownership::Kind::of(&element));
+            Ok(())
         })?;
         self.descriptor(g, data, len);
         Ok(())
@@ -447,11 +449,21 @@ impl Body {
             I::I32Const(align.cast_signed()),
             I::Call(g.alloc),
         ]);
-        self.save(ValType::I32)
+        self.save_allocation()
     }
 
     pub fn descriptor(&mut self, g: &Generator<'_>, data: u32, len: u32) {
         let s = self.allocate(g, 8, 4);
+        self.ops([
+            I::LocalGet(len),
+            I::I64Eqz,
+            I::If(BlockType::Empty),
+            I::Else,
+            I::LocalGet(s),
+            I::LocalGet(data),
+            I::Call(g.link),
+            I::End,
+        ]);
         self.ops([
             I::LocalGet(s),
             I::LocalGet(data),
@@ -551,6 +563,12 @@ impl Generator<'_> {
         let n = u32::try_from(params.len()).expect("fixed kernel arity");
         let index = self.reserve(vec![ValType::I64; params.len()], Some(ValType::I64));
         let mut b = Body::new(n);
+        for (i, ty) in params.iter().enumerate() {
+            b.own(
+                u32::try_from(i).expect("fixed kernel arity"),
+                self.kind(ty)?,
+            );
+        }
         b.kernel(
             self,
             intrinsic,
@@ -559,6 +577,9 @@ impl Generator<'_> {
             result,
             span,
         )?;
+        let kind = self.kind(result)?;
+        b.retain_top(self, kind);
+        b.clean(self, 0);
         self.set(index, b);
         self.kernels.insert((intrinsic, ty.clone()), index);
         Ok(index)

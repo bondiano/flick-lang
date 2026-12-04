@@ -364,7 +364,9 @@ fn independently_allocated_records_compare_by_contents() {
     assert_eq!(f.call(&mut store, (-17, 5)).expect("unequal"), 0);
 }
 
+mod heap;
 mod kernels;
+mod managed_values;
 
 #[test]
 fn empty_list_in_a_generalized_record_survives_a_concrete_use() {
@@ -414,3 +416,6 @@ fn empty_list_in_a_generalized_record_survives_a_concrete_use() {
         0
     );
 }
+
+mod operator_section;
+mod variants;

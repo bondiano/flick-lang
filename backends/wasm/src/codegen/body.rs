@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E, SpecStmt};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E, SpecPat, SpecStmt};
 use flick_ir::{Lit, Span, Stage};
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 
 use super::module::Generator;
+use super::ownership::{Kind, Ownership};
 use super::{CodegenError, Result};
 
 #[derive(Default)]
@@ -16,6 +17,7 @@ pub(super) struct Body {
     locals: Vec<ValType>,
     instructions: Vec<I<'static>>,
     pub names: BTreeMap<String, u32>,
+    pub ownership: Ownership,
 }
 
 pub(super) fn mem(offset: u64, align: u32) -> MemArg {
@@ -72,60 +74,58 @@ impl Body {
     }
 
     pub fn lower(&mut self, genr: &mut Generator<'_>, e: &SpecExpr) -> Result<()> {
-        self.expr(genr, e, false)
+        self.expr(genr, e, false)?;
+        let kind = self.value_kind(genr, e)?;
+        self.track_top(kind);
+        Ok(())
     }
 
     pub fn expr(&mut self, genr: &mut Generator<'_>, e: &SpecExpr, tail: bool) -> Result<()> {
-        self.expression(genr, e, tail).map_err(|mut error| {
+        self.enter_expression(genr, e);
+        let mark = self.checkpoint();
+        let owned = self.expression(genr, e, tail).map_err(|mut error| {
             error.span.get_or_insert(e.span);
             error
-        })
+        })?;
+        if !owned {
+            let kind = self.value_kind(genr, e)?;
+            self.retain_top(genr, kind);
+        }
+        self.clean(genr, mark);
+        Ok(())
     }
 
-    fn expression(&mut self, genr: &mut Generator<'_>, e: &SpecExpr, tail: bool) -> Result<()> {
+    fn expression(&mut self, genr: &mut Generator<'_>, e: &SpecExpr, tail: bool) -> Result<bool> {
         match &e.kind {
             E::Lit(lit) => self.literal(genr, lit, e.span)?,
-            E::Local(name) | E::Var(name) => self.op(I::LocalGet(self.binding(name, e.span)?)),
+            E::Local(name) | E::Var(name) => {
+                let local = self.binding(name, e.span)?;
+                self.op(I::LocalGet(local));
+                if self.ownership.plan.takes(e) && self.owns(local) {
+                    self.ops([I::I64Const(0), I::LocalSet(local)]);
+                    return Ok(true);
+                }
+            }
             E::CallDirect { target, dicts } | E::CallFallback { target, dicts }
                 if dicts.is_empty() =>
             {
                 let index = genr.defined(target, e.span)?;
                 self.op(I::Call(index));
+                return Ok(true);
             }
-            E::Lambda { params, body } => self.lambda(genr, params, body, None)?,
-            E::App {
-                func,
-                arg,
-                stage,
-                arg_first,
-            } => {
-                if self.saturated(genr, e, tail)? {
-                    return Ok(());
-                }
-                if *stage == Stage::Runtime && !genr.synchronous_call(func) {
-                    return Err(CodegenError::at(
-                        e.span,
-                        "unsupported effectful application in Wasm seed",
-                    ));
-                }
-                let (closure, arg) = if *arg_first {
-                    self.lower(genr, arg)?;
-                    let value = self.save(ValType::I64);
-                    self.lower(genr, func)?;
-                    (self.save(ValType::I64), value)
-                } else {
-                    self.lower(genr, func)?;
-                    let closure = self.save(ValType::I64);
-                    self.lower(genr, arg)?;
-                    (closure, self.save(ValType::I64))
-                };
-                self.apply(closure, arg, tail);
+            E::Lambda { params, body } => self.lambda(genr, params, body, e.ty.as_ref(), None)?,
+            E::App { .. } => {
+                self.application(genr, e, tail)?;
+                return Ok(true);
             }
             E::Block(statements, result) => {
+                let outer = self.names.clone();
                 for statement in statements {
                     self.statement(genr, statement, e.span)?;
                 }
                 self.expr(genr, result, tail)?;
+                self.names = outer;
+                return Ok(true);
             }
             E::If(cond, yes, no) => {
                 self.lower(genr, cond)?;
@@ -134,8 +134,12 @@ impl Body {
                 self.op(I::Else);
                 self.expr(genr, no, tail)?;
                 self.op(I::End);
+                return Ok(true);
             }
-            E::Match(value, arms) => self.match_expr(genr, value, arms, e.span, tail)?,
+            E::Match(value, arms) => {
+                self.match_expr(genr, value, arms, e.span, tail)?;
+                return Ok(true);
+            }
             E::Binary(op, left, right) => self.binary(genr, *op, left, right, e.span)?,
             E::Neg(num, value) => self.neg(genr, *num, value)?,
             E::Not(value) => {
@@ -154,22 +158,34 @@ impl Body {
             | E::UpdateByLabel { .. }
             | E::FieldOffset { .. }
             | E::UpdateOffset { .. }
-            | E::Construct { .. } => self.aggregate(genr, e)?,
+            | E::Construct { .. } => {
+                self.aggregate(genr, e)?;
+                // A rebuild transfers the old unique token or returns the fresh allocation.
+                return Ok(matches!(
+                    e.kind,
+                    E::RecordOverlay(..) | E::UpdateByLabel { .. } | E::UpdateOffset { .. }
+                ));
+            }
             E::CallForeign { target, dicts, .. } if dicts.is_empty() => {
                 if let Some(intrinsic) = genr.intrinsics.get(target).copied() {
                     self.intrinsic(genr, intrinsic, super::aggregate::typed(e)?, e.span)?;
                 } else {
-                    self.foreign(genr, target, e.span)?;
+                    self.foreign(genr, target, super::aggregate::typed(e)?, e.span)?;
                 }
             }
             E::Loop { condition, body } => {
                 self.ops([I::Block(BlockType::Empty), I::Loop(BlockType::Empty)]);
                 self.lower(genr, condition)?;
                 self.ops([I::I64Eqz, I::BrIf(1)]);
+                let iteration = self.checkpoint();
                 self.lower(genr, body)?;
+                self.clean(genr, iteration);
                 self.ops([I::Drop, I::Br(0), I::End, I::End, I::I64Const(0)]);
             }
-            E::Box { expr, .. } | E::Unbox { expr, .. } => self.expr(genr, expr, tail)?,
+            E::Box { expr, .. } | E::Unbox { expr, .. } => {
+                self.expr(genr, expr, tail)?;
+                return Ok(true);
+            }
             _ => {
                 return Err(CodegenError::at(
                     e.span,
@@ -177,6 +193,52 @@ impl Body {
                 ));
             }
         }
+        Ok(false)
+    }
+
+    fn application(
+        &mut self,
+        genr: &mut Generator<'_>,
+        expression: &SpecExpr,
+        tail: bool,
+    ) -> Result<()> {
+        let E::App {
+            func: function,
+            arg: argument,
+            stage,
+            arg_first,
+            ..
+        } = &expression.kind
+        else {
+            unreachable!("application expression")
+        };
+        if self.saturated(genr, expression, tail)? {
+            return Ok(());
+        }
+        if *stage == Stage::Runtime && !genr.synchronous_call(function) {
+            return Err(CodegenError::at(
+                expression.span,
+                "unsupported effectful application in Wasm seed",
+            ));
+        }
+        let (first, second) = if *arg_first {
+            (argument, function)
+        } else {
+            (function, argument)
+        };
+        self.expr(genr, first, false)?;
+        let first = self.save(ValType::I64);
+        self.expr(genr, second, false)?;
+        let second = self.save(ValType::I64);
+        let (closure, arg) = if *arg_first {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        if tail {
+            self.clean_tail(genr);
+        }
+        self.apply(closure, arg, tail);
         Ok(())
     }
 
@@ -212,20 +274,34 @@ impl Body {
     }
 
     fn statement(&mut self, genr: &mut Generator<'_>, stmt: &SpecStmt, span: Span) -> Result<()> {
-        match stmt {
+        let inserted = match stmt {
             SpecStmt::Let { pat, value, .. } => {
-                self.lower(genr, value)?;
+                self.expr(genr, value, false)?;
                 let saved = self.save(ValType::I64);
-                self.bind(genr, pat, saved, value.ty.as_ref(), span)?;
+                let kind = self.value_kind(genr, value)?;
+                self.own(saved, kind);
+                if let SpecPat::Bind(name) = pat {
+                    self.names.insert(name.clone(), saved);
+                    Some((name, saved))
+                } else {
+                    self.bind(genr, pat, saved, value.ty.as_ref(), span)?;
+                    None
+                }
             }
             SpecStmt::Var { name, value, .. } => {
-                self.lower(genr, value)?;
+                self.expr(genr, value, false)?;
                 let saved = self.save(ValType::I64);
+                let kind = self.value_kind(genr, value)?;
+                self.own(saved, kind);
                 self.names.insert(name.clone(), saved);
+                Some((name, saved))
             }
             SpecStmt::Assign(name, value) => {
-                self.lower(genr, value)?;
-                self.op(I::LocalSet(self.binding(name, span)?));
+                self.expr(genr, value, false)?;
+                let local = self.binding(name, span)?;
+                self.release_value(genr, local, self.local_kind(local));
+                self.op(I::LocalSet(local));
+                None
             }
             SpecStmt::Fun {
                 name,
@@ -235,16 +311,24 @@ impl Body {
                 ..
             } if dicts.is_empty() => {
                 if *rec && let E::Lambda { params, body } = &value.kind {
-                    self.lambda(genr, params, body, Some(name))?;
+                    let mark = self.checkpoint();
+                    self.lambda(genr, params, body, value.ty.as_ref(), Some(name))?;
+                    self.retain_top(genr, Kind::Closure);
+                    self.clean(genr, mark);
                 } else {
-                    self.lower(genr, value)?;
+                    self.expr(genr, value, false)?;
                 }
                 let saved = self.save(ValType::I64);
+                self.own(saved, Kind::Closure);
                 self.names.insert(name.clone(), saved);
+                Some((name, saved))
             }
             SpecStmt::Expr(e) => {
+                let mark = self.checkpoint();
                 self.lower(genr, e)?;
                 self.op(I::Drop);
+                self.clean(genr, mark);
+                None
             }
             SpecStmt::Fun { .. } => {
                 return Err(CodegenError::at(
@@ -252,6 +336,11 @@ impl Body {
                     "local function requires runtime dictionaries",
                 ));
             }
+        };
+        if let Some((name, local)) = inserted
+            && self.ownership.plan.unused_binding(stmt, name)
+        {
+            self.drop_slot(genr, local);
         }
         Ok(())
     }

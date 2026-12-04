@@ -112,21 +112,21 @@ impl Helpers {
         &mut self,
         adapters: &mut Adapters<'_>,
         shape: &Rc<Shape>,
-        realloc: u32,
+        runtime: Runtime,
     ) -> Checked<()> {
         if self.by_shape.contains_key(&Rc::as_ptr(shape)) {
             return Ok(());
         }
         match &shape.kind {
-            Kind::List(inner) | Kind::Identity(inner) => self.register(adapters, inner, realloc)?,
+            Kind::List(inner) | Kind::Identity(inner) => self.register(adapters, inner, runtime)?,
             Kind::Product(members) => {
                 for member in members {
-                    self.register(adapters, &member.shape, realloc)?;
+                    self.register(adapters, &member.shape, runtime)?;
                 }
             }
             Kind::Variant { cases, .. } => {
                 for member in cases.iter().filter_map(|c| c.field.as_ref()) {
-                    self.register(adapters, &member.shape, realloc)?;
+                    self.register(adapters, &member.shape, runtime)?;
                 }
             }
             _ => {}
@@ -135,21 +135,21 @@ impl Helpers {
         let lift = adapters.define(
             vec![ValType::I32],
             vec![ty],
-            convert::lift(shape, &|s| self.ids(s), realloc)?,
+            convert::lift(shape, &|s| self.ids(s), runtime.heap)?,
         );
         let lower = adapters.define(
             vec![ty, ValType::I32],
             vec![],
-            convert::lower(shape, &|s| self.ids(s), realloc)?,
+            convert::lower(shape, &|s| self.ids(s), runtime.realloc)?,
         );
         self.by_shape.insert(Rc::as_ptr(shape), (lift, lower));
         self.shapes.push(Rc::clone(shape));
         Ok(())
     }
 
-    fn call(&mut self, adapters: &mut Adapters<'_>, call: &Call, realloc: u32) -> Checked<()> {
+    fn call(&mut self, adapters: &mut Adapters<'_>, call: &Call, runtime: Runtime) -> Checked<()> {
         for shape in call.params.iter().chain(call.result.iter()) {
-            self.register(adapters, shape, realloc)?;
+            self.register(adapters, shape, runtime)?;
         }
         Ok(())
     }
@@ -229,6 +229,14 @@ fn frames(adapters: &mut Adapters<'_>) -> Checked<(Runtime, u32)> {
     Ok((
         Runtime {
             realloc,
+            mark,
+            reset,
+            heap: convert::Heap {
+                alloc: core.function("flick_rc_alloc")?,
+                link: core.function("flick_rc_link")?,
+                copy_edges: core.function("flick_rc_copy_edges")?,
+                release: core.function("flick_release")?,
+            },
             begin: enter,
             pending,
         },
@@ -357,7 +365,7 @@ pub(super) fn package(
         let call = Call::pair(&mut builder, func, ty).map_err(|e| at(e, span))?;
         let sig = world.resolve.wasm_signature(AbiVariant::GuestImport, func);
         helpers
-            .call(&mut adapters, &call, runtime.realloc)
+            .call(&mut adapters, &call, runtime)
             .map_err(failure)?;
         let implementation = call
             .import(
@@ -408,7 +416,7 @@ pub(super) fn package(
             let ty = find(program, &export.symbol).map_err(|e| at(e, export.span))?;
             let call = Call::pair(&mut builder, func, ty).map_err(|e| at(e, export.span))?;
             helpers
-                .call(&mut adapters, &call, runtime.realloc)
+                .call(&mut adapters, &call, runtime)
                 .map_err(failure)?;
             let target = core
                 .function(&format!("{}.{}", export.symbol.module, export.symbol.name))

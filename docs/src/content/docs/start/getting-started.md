@@ -13,7 +13,12 @@ curl -fsSL https://flick-lang.dev/install.sh | sh
 flick --version
 ```
 
-or with Homebrew: `brew install bondiano/tap/flick`. You can also download a
+Run `flick upgrade` from any directory to update `flick` and `flick-vm` together.
+If your compiler predates this command, rerun the installer once to get a
+release that includes it.
+
+With Homebrew, install with `brew install bondiano/tap/flick` and update with
+`brew upgrade bondiano/tap/flick`. You can also download a
 `flick` archive for your platform from the
 [releases](https://github.com/bondiano/flick-lang/releases), or
 [build it from source](#from-source).

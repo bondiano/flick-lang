@@ -27,3 +27,6 @@ pub mod numeric;
 pub mod opt;
 #[cfg(any(feature = "specialize", test))]
 pub mod specialize;
+
+#[cfg(feature = "perceus")]
+pub mod perceus;

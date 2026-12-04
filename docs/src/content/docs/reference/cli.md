@@ -38,6 +38,7 @@ and [Contributed commands](../commands/)).
 | `migrate numbered-placeholders [paths] [--write] [--json]` | renames names spelled `_1`, `_2`, … from before they became numbered placeholders, with their uses, to fresh names such as `legacy_1`; a free `_1` in an expression is a placeholder and stays, an exposed name is reported for coordination with its dependents, and parentheses mixing both are reported as ambiguous; prints the edits, writes them with `--write` and then reports what still spells a name `_1`; without paths the source and test roots |
 | `clean [--cache]` | removes the build artifacts; `--cache` also the build cache |
 | `install [--locked]` | installs Flick `[dependencies]` from `flick.lock` and delegates target package installation to the selected backend; at a workspace root, each member's |
+| `upgrade` | updates `flick` and `flick-vm` to the latest compiler release for an `install.sh` installation on macOS or Linux. Runs outside a project too |
 | `add <pkg>… [--dev]`, `remove <pkg>…`, `update [pkg]…` | manages Flick `[dependencies]` (`--path`, `--git`, `--url`) and delegates target-ecosystem package operations to the selected backend (`FLICK-P063` if the backend manages no packages of its own) |
 | `deps [--why <pkg>]` | shows the Flick dependency graph and delegates target package inspection to the selected backend |
 | `plugins` | the plugins of the project's path, git and url dependencies, the compiler's own first: where each comes from, the hash of its component and whether `flick.lock` pins that build |

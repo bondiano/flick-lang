@@ -52,7 +52,7 @@ blake3 = { version = "1.8.9", optional = true }
 ciborium = { version = "0.2.2", optional = true }
 flick-backend-go = { path = "../backends/go", optional = true }
 flick-backend-js = { path = "../backends/js", optional = true }
-flick-backend-support = { path = "../flick-backend-support", default-features = false }
+flick-backend-support = { path = "../flick-backend-support", default-features = false, features = ["perceus"] }
 flick-diagnostics = { path = "../flick-diagnostics" }
 flick-ffi = { path = "../flick-ffi", default-features = false }
 flick-ir = { path = "../flick-ir" }

@@ -2,7 +2,7 @@ use flick_backend_support::layout::{DataLayout, Discriminant, TypeRepr, VariantL
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::shape::Case;
-use super::{Body, Ids, Result, Shape, mem};
+use super::{Body, Heap, Ids, Result, Shape, mem};
 
 impl Body {
     pub(super) fn lift_variant(
@@ -11,12 +11,12 @@ impl Body {
         width: u32,
         cases: &[Case],
         ids: Ids<'_>,
-        realloc: u32,
+        heap: Heap,
     ) -> Result<()> {
         let data = data_layout(shape)?;
         self.extend([I::LocalGet(0), load_canonical_tag(width)?]);
         let tag = self.save(ValType::I32);
-        let output = self.alloc_layout(&shape.flick, realloc)?;
+        let output = self.alloc_layout(&shape.flick, heap)?;
         for (index, case) in cases.iter().enumerate() {
             let variant = data
                 .variants
@@ -42,7 +42,7 @@ impl Body {
                 ]);
             }
             if let Some(field) = &case.field {
-                self.lift_member(field, 0, output, ids)?;
+                self.lift_member(field, 0, output, ids, heap)?;
             }
             self.extend([I::LocalGet(output), I::Return, I::End]);
         }

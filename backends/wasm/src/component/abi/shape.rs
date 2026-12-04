@@ -24,6 +24,21 @@ pub(super) struct Shape {
     pub kind: Kind,
 }
 
+impl Shape {
+    pub fn owns_storage(&self) -> bool {
+        match &self.kind {
+            Kind::Scalar(_) | Kind::Unit => false,
+            Kind::Identity(inner) => inner.owns_storage(),
+            Kind::String
+            | Kind::Bytes
+            | Kind::List(_)
+            | Kind::Product(_)
+            | Kind::Flags(_)
+            | Kind::Variant { .. } => true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Kind {
     Scalar(Type),
