@@ -12,21 +12,11 @@ use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
 use super::stepper::StepLoopExit;
 
 impl Machine<'_, '_> {
-    /// Runs up to `max_steps` steps, checking the attached debugger before
-    /// each instruction only when there is one.
-    pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
-        if self.debug.is_some() {
-            self.run_steps_with::<true>(max_steps)
-        } else {
-            self.run_steps_with::<false>(max_steps)
-        }
-    }
-
+    /// Runs up to `max_steps` steps. Whether a debugger is attached is read
+    /// once per batch; without one, no instruction is checked.
     #[allow(clippy::too_many_lines)]
-    fn run_steps_with<const DEBUG: bool>(
-        &mut self,
-        max_steps: usize,
-    ) -> Result<StepLoopExit, Error> {
+    pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
+        let debugging = self.debug.is_some();
         let image = self.image;
         let mut steps_taken = 0usize;
         if let Some(active_finished) = self.idle_yield.take() {
@@ -66,10 +56,13 @@ impl Machine<'_, '_> {
                 continue;
             }
             if self.failure.is_some() && !self.failure_elected {
-                if DEBUG && self.debug_stops_on_failure()? {
+                if debugging && self.debug_stops_on_failure()? {
                     return Ok(StepLoopExit::Paused(steps_taken));
                 }
                 self.prepare_failure()?;
+                if debugging {
+                    self.debug_saw_failure();
+                }
             }
             self.drain_dropped_continuations();
             if self.discard.is_none()
@@ -125,12 +118,14 @@ impl Machine<'_, '_> {
             if steps_taken >= max_steps {
                 return Ok(StepLoopExit::Paused(steps_taken));
             }
-            if self.fuel == 0 {
+            // The instruction a debugger stopped before has paid its step.
+            let resuming = debugging && self.debug.as_deref().is_some_and(DebugRun::resuming);
+            if self.fuel == 0 && !resuming {
                 return Err(Error::OutOfFuel);
             }
-            // The instruction a debugger stopped before has paid its step.
-            let resuming = DEBUG && self.debug.as_deref_mut().is_some_and(DebugRun::take_resume);
-            if !resuming {
+            if resuming {
+                self.debug.as_deref_mut().map(DebugRun::take_resume);
+            } else {
                 self.fuel -= 1;
                 steps_taken += 1;
                 self.maybe_quantum_preempt()?;
@@ -154,7 +149,7 @@ impl Machine<'_, '_> {
                     .expect("top application has an argument");
                 self.apply_reg(callee, RegVal::Value(arg), End::Top, false)?;
             } else if !self.frames.is_empty() {
-                if DEBUG && !resuming && self.debug_stops_before() {
+                if debugging && !resuming && self.debug_stops_before() {
                     return Ok(StepLoopExit::Paused(steps_taken));
                 }
                 let (code, pc) = {

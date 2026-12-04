@@ -207,11 +207,13 @@ impl VmSession {
     /// running LIFO finalizers cleanly without corrupting the session or
     /// leaking heap slots.
     pub fn abandon(&mut self) -> EvalOutcome {
-        let Some(state) = self.active_eval.take() else {
+        let Some(mut state) = self.active_eval.take() else {
             return EvalOutcome::Interrupted {
                 stdout: String::new(),
             };
         };
+        // Finalizers run to the end: no debugger stops them.
+        state.debug = None;
         let rollback_module = state.rollback_module.clone();
         let report = abandon_session_eval(
             &mut self.heap,

@@ -71,12 +71,13 @@ impl DebugInfo {
         self.locals.is_empty() && self.functions.is_empty()
     }
 
-    /// Whether a debugger counts `code` as part of its caller.
+    /// Whether a debugger counts `code` as part of its caller; code without
+    /// names, such as an image's, counts as a function of its own.
     #[must_use]
     pub fn is_helper(&self, code: CodeId) -> bool {
         self.functions
             .get(&code)
-            .is_none_or(|function| function.kind == DebugFunctionKind::Helper)
+            .is_some_and(|function| function.kind == DebugFunctionKind::Helper)
     }
 
     /// Copies the entries of `codes` renamed by `remap`, dropping the others.

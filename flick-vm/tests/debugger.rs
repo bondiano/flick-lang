@@ -338,3 +338,34 @@ fn the_active_cooperative_evaluation_stops_and_continues() {
     assert_eq!(stops, ["n = 3 : Int", "n = 2 : Int"]);
     assert_eq!(value, "6");
 }
+
+const LOOP: &str = "module Main exposing (run)
+
+count : Int -> Int
+let count n =
+  let mut i = 0
+  while i < n do
+    i = i + 1
+  i
+
+run : Unit -> Int
+let run () = count 3
+";
+
+#[test]
+fn a_line_breakpoint_in_a_loop_body_stops_on_every_turn() {
+    let compiled = compile(LOOP);
+    for tier in TIERS {
+        let mut session = session(&compiled, tier);
+        line_breakpoint(&mut session, &compiled, 7);
+        let task = start(&mut session, "run", tier);
+        let mut turns = 0;
+        let value = loop {
+            match advance(&mut session, task, StepMode::Continue) {
+                DebugOutcome::Stopped(_) => turns += 1,
+                outcome => break finished(outcome),
+            }
+        };
+        assert_eq!((turns, value.as_str()), (3, "3"), "{tier:?}");
+    }
+}

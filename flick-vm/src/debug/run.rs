@@ -7,6 +7,7 @@ use std::sync::Arc;
 use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::{BreakpointId, StepMode, StopReason};
+use crate::tier0::ObjectId;
 
 /// Line starts (byte offsets, ascending, the first `0`) of each source file.
 pub(crate) type SourceLines = BTreeMap<u32, Arc<[u32]>>;
@@ -63,6 +64,8 @@ struct FrameMark {
     counted: bool,
     /// The prologue span of the function it runs, a helper's included.
     prologue: Option<MemorySpan>,
+    /// The code it runs.
+    code: CodeId,
 }
 
 /// The debugger state of one paused or running evaluation.
@@ -77,8 +80,9 @@ pub(crate) struct DebugRun {
     frames: Vec<FrameMark>,
     /// The run continues before the instruction it stopped before.
     resume: bool,
-    /// The failure it stopped on is reported.
-    failure_reported: bool,
+    /// The cause of the failure it last stopped on, or saw elected: unwinding
+    /// can put a failure back unelected, and it stops once.
+    failure_seen: Option<ObjectId>,
     stop: Option<StopReason>,
     stop_depth: Option<usize>,
 }
@@ -108,6 +112,10 @@ impl DebugRun {
 
     /// Whether the run resumes before the instruction it stopped before,
     /// which runs next without a check and without paying its step again.
+    pub(crate) fn resuming(&self) -> bool {
+        self.resume
+    }
+
     pub(crate) fn take_resume(&mut self) -> bool {
         mem::take(&mut self.resume)
     }
@@ -159,12 +167,14 @@ impl DebugRun {
                 line: None,
                 counted,
                 prologue: None,
+                code: site.code,
             });
         }
         let own = FrameMark {
             line: None,
             counted: !site.helper,
             prologue: site.prologue,
+            code: site.code,
         };
         if site.entry {
             // A frame seen at this depth before was replaced by a tail call;
@@ -173,9 +183,18 @@ impl DebugRun {
             let caller = self.frames.last().copied();
             let mark = match (site.helper, replaced, caller) {
                 (false, _, _) | (true, None, None) => own,
-                (true, Some(replaced), _) => replaced,
+                // Another turn of a loop enters its lines again.
+                (true, Some(replaced), _) if replaced.code == site.code => FrameMark {
+                    line: None,
+                    ..replaced
+                },
+                (true, Some(replaced), _) => FrameMark {
+                    code: site.code,
+                    ..replaced
+                },
                 (true, None, Some(caller)) => FrameMark {
                     counted: false,
+                    code: site.code,
                     ..caller
                 },
             };
@@ -248,16 +267,17 @@ impl DebugRun {
 
     /// Decides whether to stop on a failure raised since the last check,
     /// before any frame unwinds for it.
-    pub(crate) fn on_failure(&mut self, defect: bool) -> bool {
-        if !self.break_on_failure {
+    pub(crate) fn on_failure(&mut self, cause: ObjectId, defect: bool) -> bool {
+        if !self.break_on_failure || self.failure_seen == Some(cause) {
             return false;
         }
-        if self.failure_reported {
-            self.failure_reported = false;
-            return false;
-        }
-        self.failure_reported = true;
+        self.failure_seen = Some(cause);
         self.halt(StopReason::Failure { defect })
+    }
+
+    /// Records the cause a failure was elected to, which it already saw.
+    pub(crate) fn saw_failure(&mut self, cause: ObjectId) {
+        self.failure_seen = Some(cause);
     }
 }
 
@@ -349,10 +369,16 @@ mod tests {
     fn a_failure_stops_once() {
         let mut run = DebugRun::default();
         run.arm(vec![], true, lines());
-        assert!(run.on_failure(false));
+        let (first, second) = (ObjectId::for_tests(1), ObjectId::for_tests(2));
+        assert!(run.on_failure(first, false));
         assert_eq!(run.stop(), Some(&StopReason::Failure { defect: false }));
         run.resume(StepMode::Continue);
-        assert!(!run.on_failure(false));
-        assert!(run.on_failure(true), "a later failure stops again");
+        assert!(!run.on_failure(first, false), "the same failure stops once");
+        run.saw_failure(second);
+        assert!(!run.on_failure(second, false), "nor once elected");
+        assert!(
+            run.on_failure(ObjectId::for_tests(3), true),
+            "a later failure stops"
+        );
     }
 }

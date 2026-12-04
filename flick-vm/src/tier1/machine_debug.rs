@@ -11,6 +11,7 @@ use super::opcode::Instr;
 impl Machine<'_, '_> {
     /// Whether the attached debugger stops before the top frame's next
     /// instruction, which has not run then.
+    #[inline(never)]
     pub(super) fn debug_stops_before(&mut self) -> bool {
         let Some(mut run) = self.debug.take() else {
             return false;
@@ -44,15 +45,23 @@ impl Machine<'_, '_> {
         stop
     }
 
+    /// Tells the attached debugger the cause a failure was elected to.
+    pub(super) fn debug_saw_failure(&mut self) {
+        if let (Some(run), Some(cause)) = (self.debug.as_deref_mut(), self.failure.as_ref()) {
+            run.saw_failure(cause.object_id());
+        }
+    }
+
     /// Whether the attached debugger stops on the failure raised since the
     /// last step, before it is elected and frames unwind for it.
+    #[inline(never)]
     pub(super) fn debug_stops_on_failure(&mut self) -> Result<bool, Error> {
         let Some(mut run) = self.debug.take() else {
             return Ok(false);
         };
         let cause = self.failure.as_ref().expect("raised failure");
         let stop = match raised_defect(self.heap, cause)? {
-            Some(defect) => run.on_failure(defect),
+            Some(defect) => run.on_failure(cause.object_id(), defect),
             None => false,
         };
         self.debug = Some(run);

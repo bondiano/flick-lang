@@ -2,9 +2,8 @@
 //! both bytecode tiers report through [`crate::session::VmSession`].
 //!
 //! A tier consults a [`DebugRun`] before each instruction only while one is
-//! attached to the task it runs, choosing that once per batch of steps: a
-//! run without breakpoints, stepping or break-on-failure takes the loop it
-//! took before, with no check per instruction.
+//! attached to the task it runs, which it reads once per batch of steps: a
+//! run without breakpoints, stepping or break-on-failure attaches none.
 
 mod frames;
 mod run;

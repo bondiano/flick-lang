@@ -394,6 +394,14 @@ impl VmSession {
 
     /// Runs stepped task `id` to completion (within its remaining fuel budget).
     pub fn finish_step_eval(&mut self, id: StepTaskId) -> Result<EvalOutcome, HotSwapError> {
+        // It runs to the end: no debugger stops it.
+        if let Some(slot) = self
+            .step_tasks
+            .get_mut(&id)
+            .and_then(SuspendedTask::debug_slot)
+        {
+            *slot = None;
+        }
         loop {
             match self.step_eval(id, 100_000)? {
                 StepEvalOutcome::Running { .. } => {}
