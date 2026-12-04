@@ -238,6 +238,18 @@ impl flick::plugin::compiler::Host for State {
     }
 }
 
+fn plugin_store(engine: &wasmtime::Engine, state: State) -> Store<State> {
+    let mut store = Store::new(engine, state);
+    store.limiter(|s| &mut s.limits);
+    store
+}
+
+/// The transfer budget is separate from Wasm instruction fuel.
+fn prepare_plugin(store: &mut Store<State>) -> wasmtime::Result<()> {
+    let output_budget = store.hostcall_fuel();
+    prepare(store, FUEL, output_budget)
+}
+
 impl Wasm {
     fn compiled(&self) -> Result<&(Component, Linker<State>), String> {
         self.compiled
@@ -273,12 +285,9 @@ impl Wasm {
         let Ok(engine) = engine() else {
             return (Err("no engine".into()), state.source);
         };
-        let mut store = Store::new(engine, state);
-        store.limiter(|s| &mut s.limits);
+        let mut store = plugin_store(engine, state);
         let result = self.compiled().and_then(|(component, linker)| {
-            // Preserve the plugin host's existing transfer budget.
-            let output_budget = store.hostcall_fuel();
-            let plugin = prepare(&mut store, FUEL, output_budget)
+            let plugin = prepare_plugin(&mut store)
                 .and_then(|()| Plugin::instantiate(&mut store, component, linker))
                 .map_err(|e| {
                     format!(
@@ -524,3 +533,6 @@ impl Expander for Wasm {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod benchmark;
