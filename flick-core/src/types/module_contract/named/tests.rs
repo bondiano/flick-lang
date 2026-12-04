@@ -25,6 +25,7 @@ fn define(checker: &mut Checker<'_>, requirements: Vec<R>) {
             form: Form::ModuleContract { requirements },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         },
     );
 }
@@ -43,6 +44,7 @@ fn service(operations: Vec<Operation>) -> R {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         })),
         methods: Vec::new(),
     }

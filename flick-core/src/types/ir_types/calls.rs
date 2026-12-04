@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use flick_ir::TypeRef;
+use flick_ir::{IrType, TypeRef};
 
 use super::IrTypeLower;
 use crate::types::ty::{Fun, Index, Type};
@@ -21,8 +21,8 @@ impl IrTypeLower<'_, '_> {
         if !waits(&reduced) {
             return None;
         }
-        self.waiting = true;
         let name = self.call_name(&reduced, depth);
+        self.waiting.insert(name.clone());
         Some(self.interner.var(name))
     }
 
@@ -53,5 +53,17 @@ impl IrTypeLower<'_, '_> {
             }
         }
         out
+    }
+
+    /// The names of the hidden parameters of the declared type `ty`, applied
+    /// to variables: the calls its fields wait on, lowered.
+    pub(in crate::types) fn hidden_names(&mut self, ty: &Type) -> Vec<String> {
+        let calls = self.checker.waits_of(ty).unwrap_or_default();
+        (calls.iter())
+            .filter_map(|call| match &*self.convert(call, 0)? {
+                IrType::Var(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
     }
 }

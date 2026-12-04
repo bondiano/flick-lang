@@ -21,6 +21,7 @@ mod read_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             let issued = checker
@@ -60,6 +61,7 @@ mod read_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             checker.env.define_type(
@@ -69,6 +71,7 @@ mod read_tests {
                     form: Form::NOMINAL,
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             let signature = ModuleSignature::Structure { requirements };
@@ -241,6 +244,7 @@ mod read_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             let ty = Type::Exists {
@@ -430,6 +434,7 @@ mod read_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             checker.env.define_type(
@@ -447,6 +452,7 @@ mod read_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             let read = checker.read_types();

@@ -52,6 +52,7 @@ pub fn impl_def(def: &TypeDef) -> Option<TypeDef> {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     })
 }
 

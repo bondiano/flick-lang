@@ -309,6 +309,7 @@ fn support_projection_closure_handles_cycles_and_drops_unused_records() {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         },
         owner_path: vec![],
     };
@@ -388,6 +389,7 @@ fn parameterized_projection_keeps_only_required_type_support() {
             form: Form::NOMINAL,
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         },
         owner_path: vec![],
     };

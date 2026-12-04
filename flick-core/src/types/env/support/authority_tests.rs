@@ -12,6 +12,7 @@ fn class_definition() -> TypeDef {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     }
 }
 
@@ -40,6 +41,7 @@ fn class_support_interface(class_support: bool, dictionary_support: bool) -> Int
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
             dictionary_support,
         ),
@@ -154,6 +156,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     });
     assert!(read(write(&interface).expect("publishable interface").as_bytes(), "Provider").is_err());
     let mut abstract_view = interface.clone();
@@ -219,6 +222,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             }),
             blocked: None,
             at: None,
@@ -286,6 +290,7 @@ fn nested_nominal_views_establish_companions_not_global_definition_equality() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
             owner_path: vec![],
         }],

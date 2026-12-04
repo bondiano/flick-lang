@@ -88,6 +88,7 @@ impl Checker<'_> {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             self.env.declare(Namespace::Type, &name);

@@ -340,6 +340,7 @@ impl ModuleSignature {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         }
     }
     pub fn from_interface(interface: &Interface) -> Self {

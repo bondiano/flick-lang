@@ -112,9 +112,25 @@ scheme and in the body, and `pick 5 [1, 2]` passes `t := List Int` and
 waits, inside another function over `t`, passes that function's own hidden
 parameter. Since a call is never taken apart, a hidden parameter is fixed
 by the written ones, and the backends treat it as any other type
-parameter. A declared type takes no hidden parameter, so a field that waits
-on a call over the type's parameters is not compiled yet (`FLICK-P012`);
-erasing calls before the IR is #1368.
+parameter.
+
+A declared type does the same. The calls over its parameters that its
+fields, or the body of an opaque alias, wait on are its `waits`, published
+in its interface over the positions `$0`, `$1`, …: each is one more type
+parameter of the type in the IR, after the written ones. `type Holder t =
+Holder (ElemOrSelf t)` is compiled as a type of `t` and `ElemOrSelf t`,
+every use of `Holder (List Int)` passes `Int`, and a type holding a
+`Holder t` waits on `ElemOrSelf t` too. A call over the index of a GADT
+constructor or an existential, and a type with such parameters used
+without all its arguments, have no parameter to stand for them
+(`FLICK-P012`).
+
+No type-level function, closure, `match` or schema traversal reaches the
+IR: a record computed by `Patch` lowers as the record written by hand, to
+the same typed IR, the same JS, Go and VM artifacts and the same known
+field slot (`a_computed_record_lowers_as_the_written_one`,
+`flick/tests/cli/computed_types.rs`), and FFI metadata checks the type a
+call reduces to (`tests/check/{pass,fail}/ffi/computed.fl`).
 
 ## Applicable and matchable arrows
 
@@ -236,6 +252,8 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
 | Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |
+| Hidden type parameters of a declared type: its `waits`, nested types, opaque bodies, an abstract import; the run on JS, Go, the VM and the model | `flick-core/src/types/type_let/hidden_tests.rs`, `tests/check/pass/types/type_conversion.fl`, `tests/run/codegen/waiting_fields.fl` |
+| A computed record against the written one: typed IR, artifacts, VM slot, FFI | `a_computed_record_lowers_as_the_written_one`, `flick/tests/cli/computed_types.rs`, `tests/run/codegen/computed_patch.fl`, `tests/check/{pass,fail}/ffi/computed.fl` |
 | Hidden type parameters: the scheme, the answer each use passes, IR validation | `a_call_that_waits_is_a_hidden_type_parameter_of_its_function` (`flick-core/src/types/type_let_tests.rs`), `every_passing_fixture_lowers` on `type_conversion.fl` |
 | Bodies through interfaces; row operations on the same evaluator, equal at once | `tests/check/projects/{type_lets,row_functions}`, `a_checked_type_function_reduces_across_an_interface`, `equality_of_unknown_label_lists_does_not_bind_the_records` (`flick-core/src/types/type_let_tests.rs`), `tests/check/pass/types/row_functions.fl` |
 | An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl` |
