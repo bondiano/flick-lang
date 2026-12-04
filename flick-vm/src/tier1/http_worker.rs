@@ -35,6 +35,10 @@ impl Machine<'_, '_> {
     /// and callback: certifies the callback and the handler for the
     /// workers and offers the host their snapshot.
     pub(super) fn offer_http_callbacks(&mut self) {
+        // A sandboxed run keeps every request within its own limits.
+        if self.sandbox.bounds_work() {
+            return;
+        }
         let (Some(handler), Some(respond)) = (self.scratch.get(1), self.scratch.get(2)) else {
             return;
         };
