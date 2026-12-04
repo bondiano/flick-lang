@@ -245,6 +245,7 @@ impl Loader<'_> {
                 Some(builtin) => {
                     self.from_packages.insert(name.to_owned(), builtin.clone());
                 }
+                None if self.expressions_failed.contains(name) => {}
                 None => self.diagnostics.push(self.unknown_module(name, span)),
             }
         }

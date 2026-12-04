@@ -212,7 +212,7 @@ fn emit_reachable_builtins(
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let builtin_map: BTreeMap<&str, &Module> = modules
         .iter()
-        .filter(|m| m.name != phrase_module && !m.name.starts_with("Repl.P"))
+        .filter(|m| m.name != phrase_module && !is_phrase(&m.name))
         .map(|m| (m.name.as_str(), m))
         .collect();
     let mut written: BTreeSet<String> = already_emitted.clone();
@@ -237,6 +237,12 @@ fn emit_reachable_builtins(
         emitted_names.push(module.name.clone());
     }
     (files, emitted_names)
+}
+
+/// A phrase's own module, `Repl.P<n>`, which the engine already holds; the
+/// modules a phrase declares, such as a functor application, ship on first use.
+fn is_phrase(module: &str) -> bool {
+    (module.strip_prefix("Repl.P")).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn flat_module_path(module: &str) -> String {
