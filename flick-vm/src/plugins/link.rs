@@ -40,6 +40,15 @@ impl Linked {
             .0
             .find(plugin)
             .ok_or_else(|| Error::Plugin(format!("`{plugin}` is not loaded")))?;
+        // a pass may write calls the link never saw: only declared ones cross
+        let declared = if intrinsic {
+            &loaded.descriptor.intrinsics
+        } else {
+            &loaded.descriptor.host_functions
+        };
+        if !declared.iter().any(|f| f.name == name) {
+            return Err(Error::Plugin(format!("`{plugin}` declares no `{name}`")));
+        }
         let args = args
             .iter()
             .map(|arg| to_plugin(heap, arg))
@@ -63,6 +72,10 @@ impl Plugins {
     /// # Errors
     /// The first binding that names an unknown plugin or function, or whose
     /// type differs from the plugin's signature, named.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(clippy::arc_with_non_send_sync, reason = "wasm32 runs one thread")
+    )]
     pub fn link(self, program: &Program, interfaces: &[Interface]) -> Result<Linked, PluginError> {
         let mut specs = Vec::new();
         for function in program.functions.values() {

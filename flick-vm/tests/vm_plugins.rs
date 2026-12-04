@@ -12,7 +12,7 @@ use flick_backend::{
 };
 use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
-use flick_vm::tier2;
+use flick_vm::{tier1, tier2};
 use vm_plugins_support::{
     EXPECTED_PREPARED, EXPECTED_TIER0, Native, Tier, component, fixture_pass, link, lower_fixture,
     run, run_in, wasmtime_fixture,
@@ -90,6 +90,15 @@ fn a_host_function_of_another_type_fails_to_link_naming_the_binding() {
         error.to_string().contains("`VmFixture.host_greet`"),
         "{error}"
     );
+}
+
+#[test]
+fn without_linked_plugins_tier1_refuses_a_plugin_call() {
+    let lowered = lower_fixture();
+    let root = lowered.root.as_ref().expect("Host.live");
+    let refused = tier1::prepare_rooted(&lowered.program, &lowered.entry, root)
+        .expect_err("no plugins are linked");
+    assert!(refused.to_string().contains("ForeignCall("), "{refused}");
 }
 
 #[test]

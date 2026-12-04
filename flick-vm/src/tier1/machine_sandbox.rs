@@ -312,7 +312,12 @@ pub(super) fn execute_prepared_sandboxed<'p>(
     );
     machine.console_sink = console_sink;
     machine.tier2 = tier2;
-    machine.plugins = plugins.cloned();
+    #[cfg(feature = "vm-plugins")]
+    {
+        machine.plugins = plugins.cloned();
+    }
+    #[cfg(not(feature = "vm-plugins"))]
+    let _ = plugins;
     machine.configure_sandbox(sandbox);
     let start_res = machine.start_entry();
     let result = machine

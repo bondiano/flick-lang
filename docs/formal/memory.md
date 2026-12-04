@@ -211,6 +211,21 @@ lean`, 363 jobs) remain valid for their token projection; the Rust VM, Node
 worker, wire marshalling, host libraries, and cross-heap refcount symmetry are
 validated by tests rather than proved in Lean.
 
+VM plugins (`flick-vm/src/plugins/`, `flick:vm-plugin@0.1.0`) are the one
+exception to closed-world rejection: every VM lowering, closed-world
+included, lowers a binding `from "plugin:<id>"` to the same
+`Operation::ForeignCall`, so the token contract above and the Lean theorems
+cover it unchanged. Tier 1 translates such a call to `Instr::Plugin` only
+when plugins are linked (`tier1::prepare_with_plugins`); plain
+`tier1::prepare` still refuses it as an unsupported `ForeignCall`. Values
+cross by copy in the value ABI `flick.vm-plugin`, so a call stages and
+releases its operands as any primitive does. A plugin's preparation pass
+rewrites bytecode after the translators the Lean proofs map onto, so its
+output is checked only structurally (`verify_bytecode`, after the pass runs
+twice with equal output); its semantics are the plugin's responsibility, as
+a host function's are. A hot intrinsic spliced into a tier-2 region has no
+memory, table, global or import and runs under a per-call budget.
+
 Audited `flick:cli` bindings (`CliIntrinsic` — 11 variants: `Command`,
 `Description`, `Flag`, `Arg`, `Subcommand`, `Handle`, `Group`, `Required`,
 `Optional`, `Many`, `RunVersion`) lower directly to `Intrinsic::Cli` in

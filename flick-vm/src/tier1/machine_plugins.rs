@@ -12,7 +12,7 @@ use crate::tier0::{Error, ExecutionReport, Heap, HostMode, ProgramOutcome};
 use super::machine::Machine;
 use super::machine_sandbox::execute_prepared_sandboxed;
 use super::opcode::{PrepareError, Prepared};
-use super::prepare::{prepare, prepare_rooted};
+use super::prepare::prepare_inner;
 
 impl Machine<'_, '_> {
     pub(super) fn exec_plugin(
@@ -50,10 +50,7 @@ pub fn prepare_with_plugins(
     root: Option<&Name>,
     plugins: &Linked,
 ) -> Result<Prepared, PrepareError> {
-    let prepared = match root {
-        Some(root) => prepare_rooted(program, entry, root)?,
-        None => prepare(program, entry)?,
-    };
+    let prepared = prepare_inner(program, entry, root, true)?;
     apply_passes(prepared, plugins).map_err(PrepareError::Plugin)
 }
 

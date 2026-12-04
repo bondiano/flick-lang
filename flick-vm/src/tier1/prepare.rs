@@ -88,6 +88,12 @@ pub(super) struct Lowering<'a> {
     pub(super) dictionary_fields: Interner<String>,
     pub(super) loops: Interner<String>,
     pub(super) operations: Interner<(String, String)>,
+    /// Whether plugins are linked, so their calls become bytecode.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(super) plugins: bool,
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`.
@@ -100,7 +106,7 @@ pub(super) struct Lowering<'a> {
 /// [`PrepareError::UnknownEntry`] if `entry` is not a global in `program`, or
 /// [`PrepareError::Unsupported`] if a reachable operation is unsupported.
 pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, None)
+    prepare_inner(program, entry, None, false)
 }
 
 /// Validates `program` and prepares a tier-1 register bytecode image for `entry`
@@ -115,13 +121,16 @@ pub fn prepare_rooted(
     entry: &Name,
     root: &Name,
 ) -> Result<Prepared, PrepareError> {
-    prepare_inner(program, entry, Some(root))
+    prepare_inner(program, entry, Some(root), false)
 }
 
-fn prepare_inner(
+/// Prepares `entry`, with plugin calls when `plugins` are linked and as
+/// unsupported operations otherwise.
+pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
     root: Option<&Name>,
+    plugins: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers: BTreeMap<_, _> = program
@@ -147,6 +156,7 @@ fn prepare_inner(
         dictionary_fields: Interner::default(),
         loops: Interner::default(),
         operations: Interner::default(),
+        plugins,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));

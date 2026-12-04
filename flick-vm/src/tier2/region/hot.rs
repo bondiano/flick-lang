@@ -27,6 +27,7 @@ pub(crate) type HotSet = [(String, String, Arc<HotFunction>)];
 
 /// What one call of a hot intrinsic may spend, as many function entries
 /// and loop iterations as a component call has fuel.
+#[cfg(feature = "vm-plugins")]
 const BUDGET: i64 = 1_000_000_000;
 
 /// A validated module and the function computing the intrinsic.
@@ -37,12 +38,20 @@ pub(crate) struct HotFunction {
     types: u32,
     functions: Vec<u32>,
     export: u32,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     pub(crate) arity: usize,
 }
 
 impl HotFunction {
     /// Validates `module`, whose export `name` takes `arity` `i32` values
     /// and returns one.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "only VM plugins ship hot intrinsics")
+    )]
     pub(crate) fn validate(module: Vec<u8>, name: &str, arity: usize) -> Result<Self, String> {
         Validator::new()
             .validate_all(&module)
@@ -257,9 +266,9 @@ mod tests {
         exports.export("f", ExportKind::Func, 0);
         let mut code = CodeSection::new();
         let mut f = Function::new([]);
-        body.iter().for_each(|i| {
-            f.instruction(i);
-        });
+        for instruction in body {
+            f.instruction(instruction);
+        }
         code.function(&f);
         let mut module = Module::new();
         module.section(&types).section(&functions);

@@ -36,8 +36,16 @@ pub(crate) struct EmitContext<'a> {
     pub(crate) global_slot_by_idx: &'a BTreeMap<usize, u32>,
     pub(crate) apply_type_idx: u32,
     /// The function of each hot intrinsic: `(plugin, intrinsic, index)`.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     pub(crate) hot: Vec<(String, String, u32)>,
     /// The global holding the budget of the hot intrinsic called last.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     pub(crate) hot_budget: u32,
 }
 

@@ -130,6 +130,10 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) record_reads: ReadCaches,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     pub(super) plugins: Option<LinkedPlugins>,
 }
 

@@ -7,4 +7,6 @@ source-dir = "src"
 
 [build]
 out-dir = "dist"
+# the pass rewrites a literal a release build may fold into another
+profile = "debug"
 target = "vm"

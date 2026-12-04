@@ -216,7 +216,9 @@ impl Lowering<'_> {
             Operation::SeqOpen(source) => Ok(Self::translate_seq_open(*source, dst, tokens)),
             Operation::SeqNext(iterator) => Ok(Self::translate_seq_next(*iterator, dst, tokens)),
             #[cfg(feature = "vm-plugins")]
-            Operation::ForeignCall { spec, args } if plugin_of(spec.from.as_deref()).is_some() => {
+            Operation::ForeignCall { spec, args }
+                if self.plugins && plugin_of(spec.from.as_deref()).is_some() =>
+            {
                 Ok(Self::translate_plugin_call(spec, args, dst, tokens))
             }
             Operation::ForeignCall { spec, .. } => Err(unsupported(

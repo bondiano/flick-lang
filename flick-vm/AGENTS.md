@@ -41,6 +41,13 @@ reference-counted tier-0 executor (`tier0`) specified in
   1-word nominal wrappers, a 64 MiB linear-memory arena with loop watermark
   compaction, serialized concurrent region entry execution, live
   `NativeRegionCache` (`RegionInvalidator`), and clean tier-1 bailout replay.
+- `src/plugins/` (`vm-plugins` feature) — VM plugins, components of
+  `flick:vm-plugin` (`flick-plugin/wit/vm/`): loading under the sandbox's
+  `plugins` capability, linking against the program's interfaces, the value
+  ABI `flick.vm-plugin`, passes (CBOR of `tier1::Prepared`, run twice and
+  verified) and the pinned wasmtime host; hot intrinsics splice into native
+  regions in `src/tier2/region/hot.rs`. `tests/vm_plugins.rs` runs the
+  pinned fixture of `tests/plugins/vm_fixture` on every tier.
 - `tests/kernel_primitives.rs` — direct primitive-kernel boundary tests against
   `flick_vm::stdlib` and its accounting/host hooks.
 - `tests/tier1_numeric.rs` — numeric-policy boundary tests, unsupported-operation
@@ -73,6 +80,8 @@ reference-counted tier-0 executor (`tier0`) specified in
 ## Checks
 
 - `cargo test -p flick-vm -- --include-ignored`
+- `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins`,
+  and `just check-component vm-fixture` after changing the fixture plugin
 - `just model` (runs both `flick-vm` and `flick-model`, including corpus,
   kernel conformance, and counted-memory integration suites).
 - `just kernel` (verifies JS, Go, and `flick-vm`'s shared primitive library

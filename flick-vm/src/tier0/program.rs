@@ -529,6 +529,10 @@ struct Machine<'p, 'h> {
     idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
     trace: Option<TraceRecorder>,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     plugins: Option<LinkedPlugins>,
 }
 

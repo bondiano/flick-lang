@@ -17,10 +17,10 @@ native-host = ["dep:rustix"]
 record-shapes = []
 http = ["native-host"]
 ffi = ["native-host"]
-native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime"]
+native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime", "wasm-encoder/wasmparser"]
 # VM plugins: components of `flick:vm-plugin` (flick-plugin/wit/vm) that add
 # intrinsics, host functions and preparation passes; wasmtime runs them natively
-vm-plugins = ["dep:flick-backend", "dep:wasmtime", "wasmtime?/component-model", "wasm-encoder?/wasmparser"]
+vm-plugins = ["dep:flick-backend", "dep:wasmtime", "wasmtime?/component-model"]
 
 [[example]]
 name = "record_shapes_bench"
