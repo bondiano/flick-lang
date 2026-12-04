@@ -217,7 +217,9 @@ included, lowers a binding `from "plugin:<id>"` to the same
 `Operation::ForeignCall`, so the token contract above and the Lean theorems
 cover it unchanged. Tier 1 translates such a call to `Instr::Plugin` only
 when plugins are linked (`tier1::prepare_with_plugins`); plain
-`tier1::prepare` still refuses it as an unsupported `ForeignCall`. Values
+`tier1::prepare` still refuses it as an unsupported `ForeignCall`, and so
+does `prepare_base`, so no translation certificate holds a plugin call and
+the Lean bytecode model has no instruction for one. Values
 cross by copy in the value ABI `flick.vm-plugin`, so a call stages and
 releases its operands as any primitive does. A plugin's preparation pass
 rewrites bytecode after the translators the Lean proofs map onto, so its
