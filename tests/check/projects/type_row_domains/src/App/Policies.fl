@@ -1,0 +1,42 @@
+// Row policies another module reduces from the bodies its interface carries.
+module App.Policies exposing (
+  Timeout(..),
+  Missing(..),
+  Log,
+  NeedsAudit,
+  WithoutMissing,
+  OnTaskErrors,
+  PublicJobs,
+  If,
+  Patch,
+)
+
+import Row exposing (Truth(..))
+
+service Log =
+  line : String ->{} Unit
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors = if Errors.HasName {; Timeout} errors then {Log} else none
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+
+type If : forall k. Truth -> k -> k -> k
+type let If b yes no = if b then yes else no
+
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option

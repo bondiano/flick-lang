@@ -1,0 +1,11 @@
+/// Type-level queries of service rows.
+module Services exposing (HasName)
+
+import Row exposing (Truth)
+
+type HasName : ServiceRow -> ServiceRow -> Truth
+@lang services_has_name
+/// Whether a row names the one service of the first row, by its declaration
+/// and not its arguments: `Yes` when the row holds it, `No` when it is closed
+/// without it or masks it, and waiting while an unknown part may hold it.
+type HasName

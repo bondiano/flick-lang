@@ -2,7 +2,7 @@
 
 use crate::source::Span;
 use crate::types::kinds::Kind;
-use crate::types::{Checker, Elem, ty::Type, type_let::is_call, typing::passes_dictionary};
+use crate::types::{Checker, Elem, ty::Type, type_let::outer_calls, typing::passes_dictionary};
 use std::collections::HashSet;
 
 impl Checker<'_> {
@@ -10,10 +10,10 @@ impl Checker<'_> {
     /// signature wrote them (`~t`), to check that each is an error type.
     fn error_elements(&mut self, t: &Type, span: Span) {
         let mut found = Vec::new();
+        outer_calls(t, &mut |call| {
+            self.indices.pending.push((call.clone(), span));
+        });
         t.visit(&mut |t| {
-            if is_call(t) {
-                self.indices.pending.push((t.clone(), span));
-            }
             if let Type::Row(row) = t {
                 let elements = row
                     .entries

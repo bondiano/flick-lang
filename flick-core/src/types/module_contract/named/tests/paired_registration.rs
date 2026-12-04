@@ -80,7 +80,8 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
             effects: Some(Box::new(Effects::new(Type::empty_row(), raw))),
             result: Box::new(Type::Tuple(Vec::new())),
         };
-        for (name, ty, requires_outer) in [("Fields", fields, false), ("Errors", errors, true)] {
+        // `Errors` names a core module: a witness takes a fresh name
+        for (name, ty, requires_outer) in [("Fields", fields, false), ("Raised", errors, true)] {
             let contract_name = format!("{name}Contract");
             checker.env.define_type(
                 &contract_name,

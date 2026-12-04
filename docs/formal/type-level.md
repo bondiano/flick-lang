@@ -189,6 +189,19 @@ of a row the model cannot read is a variable of its own, never one a
 program names, so a comparison with a known row fails instead of holding
 without it.
 
+`Services.HasName q r` and `Errors.HasName q r` read the one name `q`
+holds and answer for `r`: `Yes` when `r` holds the name, by its
+declaration and not its arguments; `No` when every unknown part of `r`
+masks it, or `r` has none; otherwise the call waits. A `q` of no name or of
+several is outside the domain. A `match` arm `Eff r e a` takes apart a
+task, never an arrow, and waits on a type that may still be one.
+
+A call that waits keeps its arguments as they are, and they are its
+obligations: the checker records only the outermost waiting calls of a
+written or instantiated type, and reduces them again once their unknowns
+are known. An argument a call never selects is never computed, so an
+error in it is never reported; one it selects is reported at the call.
+
 ## Numbers and symbols
 
 A number of `Nat` or `Int` is an exact integer of at most 128 bits. `+`,
@@ -231,4 +244,5 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Exact numbers, the 128-bit limit, Euclidean `/` and `%`, `Nat` subtraction, Unicode scalars of symbols | `tests/check/{pass,fail}/types/type_literals.fl`, `the_model_computes_numbers_and_symbols_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Formal/TypeLiterals.lean`, `tests/run/codegen/type_literals.fl` on JS, Go and the model, `docs/e2e/type-literals.spec.ts` in the browser compiler |
 | Service rows computed by `type let`: union, mask on an open row, a call as a whole arrow row, `FLICK-E002`/`E019`/`T002` after reduction | `tests/check/{pass,fail}/types/type_services.fl`, `the_model_computes_service_rows_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeServices` (layer build before body, on JS and Go) |
 | Expected-error rows: mask, then the handler's errors; guards and payload patterns keep the tag; nominal tags across modules; a partially applied policy | `tests/check/{pass,fail}/types/type_errors.fl`, `tests/check/projects/type_error_rows`, `the_model_applies_a_partially_applied_policy_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeErrorRows` (fallback calls on JS and Go) |
+| Name queries of rows, `Eff` taken apart and rebuilt, obligations of an unselected branch, the same answers through an interface | `tests/check/{pass,fail}/types/type_row_domains.fl`, `tests/check/projects/type_row_domains` (source and import), `the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `examples/row-policies` |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

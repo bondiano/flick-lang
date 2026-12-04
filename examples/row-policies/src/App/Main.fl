@@ -1,0 +1,90 @@
+/// Policies over effect rows, computed by `type let`: which services an
+/// action needs for the errors it may raise, and the errors left to the
+/// tasks of a record once `Missing` is recovered. Each computed type is
+/// checked against the one written by hand next to it.
+module App.Main exposing (main)
+
+import Row exposing (Truth(..))
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+/// An action that may time out writes an audit log.
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors = if Errors.HasName {; Timeout} errors then {Log} else none
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+/// The errors of a task changed by `change`; any other type as it is.
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+/// A record whose tasks recover `Missing`.
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+
+type alias Jobs = { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }
+
+/// `PublicJobs Jobs`, written by hand.
+type alias Handwritten = { fetch : Eff {Clock} {; Timeout} Int; version : Int }
+
+/// The computed type is the handwritten one.
+same : PublicJobs Jobs -> Handwritten
+let same jobs = jobs
+
+/// A value of the computed type: `Missing` gives `0`, `Timeout` goes out.
+public_jobs : Jobs -> PublicJobs Jobs
+let public_jobs jobs =
+  let safe = task {
+    try await jobs.fetch with
+    | Missing _ -> 0
+  }
+  { fetch = safe; version = jobs.version }
+
+/// `NeedsAudit {; Missing, Timeout}` is `{Log}`: an action that may time out
+/// is given a log.
+audited : (Unit ->{NeedsAudit {; Missing, Timeout}} Unit) -> Unit ->{Log} Unit
+let audited action = action
+
+/// `NeedsAudit {; Missing}` is `none`: one that may not, nothing.
+quiet : (Unit ->{NeedsAudit {; Missing}} Unit) -> Unit ->{} Unit
+let quiet action = action
+
+/// Lines in the order they were noted.
+type alias Notes = Ref (List String)
+
+note : Notes -> String ->{} Unit
+let note notes text = Ref.set notes (Ref.get notes ++ [text])
+
+/// The fetch of public jobs, a timeout as `-1`.
+fetched : Jobs ->{Clock} Int
+let fetched jobs =
+  let public = same (public_jobs jobs)
+  try await public.fetch with
+  | Timeout -> -1
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let clock = Layer.succeed Clock { now = fun () -> 42 }
+  let present : Jobs = { fetch = task { Clock.now () }; version = 1 }
+  let missing : Jobs = { fetch = task { Fail.fail (Missing "cache") }; version = 2 }
+  let late : Jobs = { fetch = task { Fail.fail Timeout }; version = 3 }
+  for jobs <- [present, missing, late] do
+    Platform.stdout_line
+      ("version " ++ show jobs.version ++ ": " ++ show (provide clock { fetched jobs }))
+  let notes = Ref.make []
+  let log = Layer.succeed Log { line = note notes }
+  provide log { audited (fun () -> Log.line "fetched under audit") () }
+  quiet (fun () -> ()) ()
+  for line <- Ref.get notes do Platform.stdout_line ("audit: " ++ line)

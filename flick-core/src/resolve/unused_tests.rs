@@ -181,3 +181,13 @@ fn a_head_of_std_inside_another_block_keeps_its_import() {
         .collect();
     assert!(warned.is_empty(), "{warned:?}");
 }
+
+#[test]
+fn a_type_level_condition_uses_an_imported_truth() {
+    let text = "module Probe exposing (Pick)\nimport Row exposing (Truth(..))\n\
+        type Pick : Truth -> Type\ntype let Pick b = if b then Int else String\n";
+    let mut sources = SourceMap::default();
+    let file = sources.add("Probe.fl", text);
+    let diagnostics = crate::check(&sources, file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

@@ -492,3 +492,120 @@ fn the_model_applies_a_partially_applied_policy_as_flick_core_does() {
         );
     }
 }
+
+/// A policy that asks for an error by name, and one that changes the errors
+/// of a task: the model computes both on its own.
+const DOMAINS: &str = r"module App.Domains exposing (Needs(..), Task(..), Fails(..), errors, masked, opened, audited, quiet, eff, arrow, changed)
+
+import Row exposing (Truth(..))
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors =
+  if Errors.HasName {; Timeout} errors then {Log} else none
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type Needs (r : ServiceRow) = Needs
+
+type Task a = Task
+
+type Fails (e : ErrorRow) = Fails
+
+errors : Needs none -> Fails {; Missing, Timeout} -> Fails {; Missing} -> Unit
+let errors _ _ _ = ()
+
+masked : Fails {; -Timeout | e} -> Fails {; Missing | e} -> Unit
+let masked _ _ = ()
+
+audited : Needs (NeedsAudit {; Missing, Timeout}) -> Unit
+let audited _ = ()
+
+quiet : Needs (NeedsAudit {; Missing}) -> Unit
+let quiet _ = ()
+
+opened : Needs (NeedsAudit {; -Timeout | e}) -> Unit
+let opened _ = ()
+
+eff : Task (Eff {Clock} {; Missing, Timeout} Int) -> Task (Unit ->{Clock; Missing} Int) -> Unit
+let eff _ _ = ()
+
+changed : Task (OnTaskErrors WithoutMissing (Eff {Clock} {; Missing, Timeout} Int)) -> Unit
+let changed _ = ()
+
+arrow : Task (OnTaskErrors WithoutMissing (Unit ->{Clock; Missing} Int)) -> Unit
+let arrow _ = ()
+";
+
+#[test]
+fn the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does() {
+    let module = "App.Domains";
+    let modules = run::compile_source(DOMAINS).expect("flick-core accepts the source");
+    let decls = run::decls(&modules);
+    let params = |name: &str| {
+        let mut params = Vec::new();
+        let mut t = decls.values[&Path::new(module, name)].body.clone();
+        while let Type::Fun(p, _, r) = t {
+            let Type::App(_, arg) = &*p else {
+                panic!("`{name}` takes no argument of a carrier: {p}")
+            };
+            params.push((**arg).clone());
+            t = (*r).clone();
+        }
+        params
+    };
+    let audit = |row: &Type| reduce(&decls, &call(module, "NeedsAudit", slice::from_ref(row)));
+    let [none, both, missing] = &params("errors")[..] else {
+        panic!("three rows")
+    };
+    let [masked, open] = &params("masked")[..] else {
+        panic!("two rows")
+    };
+    assert_eq!(audit(both), params("audited")[0], "`NeedsAudit {both}`");
+    assert_eq!(audit(missing), params("quiet")[0], "`NeedsAudit {missing}`");
+    assert_eq!(audit(masked), params("opened")[0], "`NeedsAudit {masked}`");
+    assert_eq!(audit(missing), *none);
+    // the unknown rest may hold `Timeout`: the call waits
+    let waits = call(module, "NeedsAudit", slice::from_ref(open));
+    assert_eq!(reduce(&decls, &waits), waits, "`NeedsAudit {open}` waits");
+    let without = call(module, "WithoutMissing", &[]);
+    let on = |t: &Type| {
+        reduce(
+            &decls,
+            &call(module, "OnTaskErrors", &[without.clone(), t.clone()]),
+        )
+    };
+    let [task, arrow] = &params("eff")[..] else {
+        panic!("two types")
+    };
+    assert_eq!(
+        on(task),
+        params("changed")[0],
+        "`OnTaskErrors WithoutMissing {task}`"
+    );
+    assert_eq!(on(arrow), params("arrow")[0], "an arrow is no `Eff`");
+    assert_eq!(on(arrow), *arrow);
+    let t = var("t");
+    let waits = call(module, "OnTaskErrors", &[without.clone(), t]);
+    assert_eq!(
+        reduce(&decls, &waits),
+        waits,
+        "an unknown type may be an `Eff`"
+    );
+}

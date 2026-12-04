@@ -11,7 +11,7 @@ use num_bigint::BigInt;
 use crate::syntax::Path;
 use crate::translate::types::Types;
 use crate::translate::types::index::INDEX;
-use crate::types::Type;
+use crate::types::{Type, Var};
 
 /// The size flick-core gives a computed symbol.
 const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
@@ -90,6 +90,40 @@ pub(super) fn symbol_call(fun: &Path, args: &[Type]) -> Option<Type> {
         (Lang::SymbolCons, [c, s]) => joined(text(c, '\'')?, text(s, '"')?),
         (Lang::SymbolAppend, [a, b]) => joined(text(a, '"')?, text(b, '"')?),
         _ => None,
+    }
+}
+
+/// `Services.HasName` or `Errors.HasName` applied to rows, if `fun` is one
+/// and the answer is known: `Yes` when the row holds the one name of the
+/// query, `No` when each unknown part of it lacks the name. A query of no
+/// name or several is outside the domain, and gives nothing either.
+pub(super) fn has_name(fun: &Path, args: &[Type]) -> Option<Type> {
+    let is = |op| {
+        let item = fc::lang::item(op);
+        *fun.module == *item.module && *fun.name == *item.name
+    };
+    if !is(Lang::ServicesHasName) && !is(Lang::ErrorsHasName) {
+        return None;
+    }
+    let [Type::Errors(query), Type::Errors(row)] = args else {
+        return None;
+    };
+    let mut names = query.elems.keys();
+    let (Some(name), None, true) = (names.next(), names.next(), query.vars.is_empty()) else {
+        return None;
+    };
+    let answer = |l| {
+        let item = fc::lang::item(l);
+        Some(Type::con(&item.module, &item.name))
+    };
+    if row.elems.contains_key(name) {
+        return answer(Lang::RowYes);
+    }
+    let lacks = |v| row.less.contains(&(Var::clone(v), name.clone()));
+    if row.vars.iter().all(lacks) {
+        answer(Lang::RowNo)
+    } else {
+        None
     }
 }
 

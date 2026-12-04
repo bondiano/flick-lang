@@ -45,6 +45,17 @@ pub(super) fn is_call(ty: &Type) -> bool {
     matches!(ty, Type::Index(index) if matches!(**index, Index::Apply { .. }))
 }
 
+/// Calls `f` on each call of `ty` that is no argument of another: the
+/// arguments of a call are obligations of the branch that selects them,
+/// checked when it does.
+pub(super) fn outer_calls(ty: &Type, f: &mut dyn FnMut(&Type)) {
+    if is_call(ty) {
+        f(ty);
+    } else {
+        ty.for_each_child(&mut |child| outer_calls(child, f));
+    }
+}
+
 /// A call is equal to another type only when it is the same call: what it
 /// returns says nothing of its arguments.
 pub(super) fn neutral_call_equality(a: &Type, b: &Type) -> Option<bool> {

@@ -135,6 +135,59 @@ input of a layer of `Store Int`, and a row that may hold `Store String` is
 still `FLICK-E019`. An `ErrorRow` where a `ServiceRow` is expected is a kind
 error (`FLICK-T002`).
 
+A policy can ask a row for a name: `Services.HasName {Log} r` and
+`Errors.HasName {; Timeout} e` are `Yes` when the row holds the one name
+of the first row, by its declaration and not its arguments, and `No` when
+the row is closed without it or masks it. While an unknown part of the
+row may hold the name, the answer waits. A first row of no name or of
+several is `FLICK-T096` where the answer is needed. The answer says nothing
+of a handler: `Services.HasName {Store Int} r` is `Yes` for
+`{Store String}` too, and `FLICK-E019` still applies to a provider.
+
+```flick
+# import Row exposing (Truth(..))
+# service Log =
+#   info : String ->{} Unit
+# type error Timeout = Timeout
+#
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors =
+  if Errors.HasName {; Timeout} errors then {Log} else none
+```
+
+`NeedsAudit {; Missing, Timeout}` is `{Log}` and `NeedsAudit {; Missing}`
+is `none`. `NeedsAudit {; Missing | e}` waits until `e` is known, and
+`NeedsAudit {; -Timeout | e}` is `none`. `if` takes the `Truth` of `Row`,
+so the module imports it: `import Row exposing (Truth(..))`.
+
+A `match` takes apart `Eff r e a` as it does any type constructor, so a
+policy can change the errors of a task and keep its services and result.
+With [`Row.MapTypes`](../classes/#row-primitives) it goes through the
+fields of a record:
+
+```flick
+# type error Missing = Missing String
+# type WithoutMissing : ErrorRow -> ErrorRow
+# type let WithoutMissing e = {; -Missing | e}
+#
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+```
+
+`PublicJobs { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }`
+is `{ fetch : Eff {Clock} {; Timeout} Int; version : Int }`. An effectful
+arrow is no `Eff` and takes the second arm, and an unknown `t`, which may
+still be an `Eff`, waits. An `if` or a `match` checks only the branch it
+selects: `If Yes Int (Patch Int)` is `Int`, while `Patch Int`, which is no
+record, is `FLICK-T096` where a branch selects it, at the call that knows
+the condition. Each branch is still kind-checked where it is written.
+
 ## Empty rows: `none`
 
 `none` is the literal of the empty row: no services, or no expected errors
