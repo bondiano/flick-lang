@@ -10,10 +10,12 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use super::{Body, Expr, Pat, apply, substitute};
+use flick_core::types as fc;
+
+use super::{Body, Expr, Pat, apply, prims, substitute};
 use crate::check::map_type_children;
 use crate::syntax::Path;
-use crate::translate::types::index::GAP;
+use crate::translate::types::index::{GAP, INDEX};
 use crate::types::Type;
 
 /// The calls one reduction may run, as flick-core allows.
@@ -57,6 +59,10 @@ impl<'a> Reducer<'a> {
             let Type::Stuck(fun, args) = &t else {
                 return t;
             };
+            if let Some(value) = self.symbol_call(fun, args) {
+                t = value;
+                continue;
+            }
             let Some(body) = self.bodies.get(fun) else {
                 return t;
             };
@@ -84,6 +90,15 @@ impl<'a> Reducer<'a> {
             return t.clone();
         }
         map_type_children(&head, &|x| self.normal(x), &Path::clone)
+    }
+
+    /// A primitive on symbols whose arguments are known, run.
+    fn symbol_call(&self, fun: &Path, args: &[Type]) -> Option<Type> {
+        let args: Vec<Type> = args.iter().map(|a| self.head(a)).collect();
+        let value = prims::symbol_call(fun, &args)?;
+        let left = self.steps.get().checked_sub(1)?;
+        self.steps.set(left);
+        Some(value)
     }
 
     fn call(&self, body: &Body, args: &[Type]) -> Result<Type, Wait> {
@@ -133,6 +148,64 @@ impl<'a> Reducer<'a> {
                 let head = self.eval(head, env)?;
                 (args.iter()).try_fold(head, |f, a| Ok(apply(f, self.eval(a, env)?)))?
             }
+            Expr::Tuple(items) => Type::Tuple(
+                (items.iter())
+                    .map(|i| self.eval(i, env))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Expr::List(items) => {
+                let cons = |head, tail| Type::app(Type::app(Type::con(INDEX, "Cons"), head), tail);
+                (items.iter().rev()).try_fold(Type::con(INDEX, "Nil"), |tail, head| {
+                    Ok(cons(self.eval(head, env)?, tail))
+                })?
+            }
+            Expr::Succ(n) => {
+                let n = self.force(&self.eval(n, env)?)?;
+                match prims::number(&n) {
+                    Some(n) => {
+                        let next = prims::arithmetic(fc::Op::Add, &n, &1.into(), true);
+                        prims::constant(&next.ok_or(Wait)?)
+                    }
+                    None => Type::app(Type::con(INDEX, "Succ"), n),
+                }
+            }
+            Expr::Op(op, a, b, kind) => self.op(*op, a, b, kind, env)?,
+        })
+    }
+
+    /// `a op b`: `&&` and `||` read `b` only when `a` does not decide.
+    fn op(&self, op: fc::Op, a: &Expr, b: &Expr, kind: &str, env: &[Type]) -> Result<Type, Wait> {
+        let truth = |yes: bool| Type::con(kind, if yes { "Yes" } else { "No" });
+        let is = |t: &Type| match t {
+            Type::Con(p) if &*p.name == "Yes" => Ok(true),
+            Type::Con(p) if &*p.name == "No" => Ok(false),
+            _ => Err(Wait),
+        };
+        let a = self.force(&self.eval(a, env)?)?;
+        if matches!(op, fc::Op::And | fc::Op::Or) {
+            return if is(&a)? == (op == fc::Op::Or) {
+                Ok(a)
+            } else {
+                self.eval(b, env)
+            };
+        }
+        let b = self.force(&self.eval(b, env)?)?;
+        if matches!(op, fc::Op::Eq | fc::Op::Ne) {
+            let (a, b) = (self.normal(&a), self.normal(&b));
+            if waits(&a) || waits(&b) {
+                return Err(Wait);
+            }
+            return Ok(truth((a == b) == (op == fc::Op::Eq)));
+        }
+        let (Some(x), Some(y)) = (prims::number(&a), prims::number(&b)) else {
+            return Err(Wait);
+        };
+        Ok(match op {
+            fc::Op::Lt => truth(x < y),
+            fc::Op::Le => truth(x <= y),
+            fc::Op::Gt => truth(x > y),
+            fc::Op::Ge => truth(x >= y),
+            _ => prims::constant(&prims::arithmetic(op, &x, &y, kind == "Nat").ok_or(Wait)?),
         })
     }
 
@@ -156,6 +229,9 @@ impl<'a> Reducer<'a> {
                 return Ok(Matched::Yes);
             }
             Pat::Con(ctor, fields) => (ctor, fields),
+            Pat::Zero | Pat::Succ(_) | Pat::Lit(_) | Pat::Tuple(_) => {
+                return self.matches_data(pat, value, env);
+            }
         };
         let mut head = self.force(value)?;
         let mut args = Vec::new();
@@ -179,5 +255,54 @@ impl<'a> Reducer<'a> {
             }
         }
         Ok(result)
+    }
+
+    /// Whether a pattern of numbers, literals or tuples matches `value`.
+    fn matches_data(&self, pat: &Pat, value: &Type, env: &mut Vec<Type>) -> Result<Matched, Wait> {
+        let value = self.force(value)?;
+        if matches!(value, Type::Var(_) | Type::Stuck(..)) {
+            return Ok(Matched::Unknown);
+        }
+        let succ = match &value {
+            Type::App(h, n) if **h == Type::con(INDEX, "Succ") => Some((**n).clone()),
+            _ => None,
+        };
+        let number = prims::number(&value);
+        Ok(match (pat, &value) {
+            (Pat::Zero, _) if number == Some(0.into()) => Matched::Yes,
+            (Pat::Succ(inner), _) => match (number, succ) {
+                (Some(n), _) if n > 0.into() => {
+                    return self.matches(inner, &prims::constant(&(n - 1)), env);
+                }
+                (_, Some(n)) => return self.matches(inner, &n, env),
+                _ => Matched::Apart,
+            },
+            // `Succ n` may be the literal, once `n` is known
+            (Pat::Lit(_), _) if succ.is_some() => Matched::Unknown,
+            (Pat::Lit(lit), _) if *lit == value => Matched::Yes,
+            (Pat::Tuple(fields), Type::Tuple(items)) if fields.len() == items.len() => {
+                let mut result = Matched::Yes;
+                for (field, item) in fields.iter().zip(items.iter()) {
+                    match self.matches(field, item, env)? {
+                        Matched::Apart => return Ok(Matched::Apart),
+                        Matched::Unknown => result = Matched::Unknown,
+                        Matched::Yes => {}
+                    }
+                }
+                result
+            }
+            _ => Matched::Apart,
+        })
+    }
+}
+
+/// Whether a normal form holds what is not known yet, so `==` cannot tell.
+fn waits(t: &Type) -> bool {
+    match t {
+        Type::Var(_) | Type::Stuck(..) => true,
+        Type::Con(p) => &*p.module == GAP,
+        Type::App(h, a) => waits(h) || waits(a),
+        Type::Tuple(items) => items.iter().any(waits),
+        _ => false,
     }
 }

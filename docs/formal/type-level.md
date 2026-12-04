@@ -5,7 +5,7 @@ epic #1350): how an application of a type-level function reduces, when two
 types that contain one are equal, and what unification, GADT refinement and
 class search may conclude from such an equality. The checker
 (`flick-core/src/types/type_let/`) and the reference model (`flick-model`)
-implement these rules independently. No Lean theorem covers them yet:
+implement these rules independently. No Lean theorem covers reduction yet:
 higher-order index reduction and the checked conversion boundary are #1374,
 and the Lean fragment of [core.md](core.md) has neither kinds nor type-level
 lambdas, so its existing theorems are unaffected.
@@ -174,6 +174,32 @@ else waits. This is less complete than compatibility, never unsound, and
 needs no infinitary unification, since an arm never matches against an
 unsolved variable.
 
+## Numbers and symbols
+
+A number of `Nat` or `Int` is an exact integer of at most 128 bits. `+`,
+`-` and `*` give the exact result, and one past 128 bits stops the
+reduction at the resource limit (`FLICK-T100`) instead of wrapping. `/` and
+`%` are Euclidean: `b * (a / b) + a % b = a` with `0 ≤ a % b < |b|`, and a
+zero divisor is outside their domain (`FLICK-T096`). A subtraction whose
+result has the kind `Nat` is defined only when it stays at least `0`; the
+checker records that kind on the subtraction when the declaration ends, as
+a number's kind is only decided there. `Succ` of a number is the next
+number, under the same limit.
+
+A `Char` is one Unicode scalar and a `Symbol` a sequence of them, kept as
+written: no normalization joins `e` and a combining accent. `Symbol.Uncons`
+gives `None` for `""` and `Some (c, rest)` otherwise; `Symbol.Cons c rest`
+undoes it. `Symbol.Cons` and `Symbol.Append` stop at the resource limit
+past 1 MiB of UTF-8. Each primitive of the core library is named by its lang
+item in an interface body, and the declaration of that lang item gives its
+kind; an interface naming any other lang item as a primitive is malformed.
+
+The reference model computes the same operations on its own, with exact
+`BigInt` arithmetic and its own Euclidean division, and waits where the
+checker stops. `Formal/TypeLiterals.lean` proves the laws of the
+specification: `Uncons` and `Cons` undo each other, `/` and `%` are
+Euclidean, and `Nat` subtraction and a zero divisor are undefined.
+
 ## What checks what
 
 | Property | Checked by |
@@ -187,3 +213,5 @@ unsolved variable.
 | An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl` |
 | Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
 | Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl` (implementation only) |
+| Exact numbers, the 128-bit limit, Euclidean `/` and `%`, `Nat` subtraction, Unicode scalars of symbols | `tests/check/{pass,fail}/types/type_literals.fl`, `the_model_computes_numbers_and_symbols_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Formal/TypeLiterals.lean`, `tests/run/codegen/type_literals.fl` on JS, Go and the model, `docs/e2e/type-literals.spec.ts` in the browser compiler |
+| A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

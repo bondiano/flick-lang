@@ -6,6 +6,7 @@
 use std::mem;
 use std::sync::Arc;
 
+use super::eval::NAT;
 use super::index::{Elab, reported};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
@@ -33,19 +34,18 @@ impl Checker<'_> {
 
     /// The value of a number literal, `-` included, after reporting one an
     /// index cannot be.
-    pub(super) fn literal_number(&mut self, node: &Node) -> Option<i64> {
+    pub(super) fn literal_number(&mut self, node: &Node) -> Option<i128> {
         let token = node.child_tokens().find(|t| t.kind == K::Number)?;
         let text = token.text(self.text);
         let sign = if node.has_token(K::Minus) { -1 } else { 1 };
-        // shortcut: indices are 64-bit; exact numbers of any size are #1360
         let value = literal::integer_value(text)
             .filter(|_| literal::split_number_suffix(text).1.is_none())
-            .and_then(|v| i64::try_from(v * sign).ok());
+            .and_then(|v| v.checked_mul(sign));
         let Some(value) = value else {
             self.error(
                 codes::T002,
                 self.span(node),
-                format!("`{text}` is not an index: a type-level number is a whole 64-bit number without a suffix"),
+                format!("`{text}` is not an index: a type-level number is a whole number without a suffix, of at most 128 bits"),
             );
             return None;
         };
@@ -146,7 +146,17 @@ impl Checker<'_> {
                     K::Slash => Op::Div,
                     _ => Op::Rem,
                 };
-                binary(op, a, b, &Kind::Type)
+                // a subtraction of `Nat`s has a domain: the end of the
+                // declaration decides an open kind, `?i` until then
+                let kind = match self.kinds.resolve(expected) {
+                    Kind::Nat if op == Op::Sub => NAT.to_owned(),
+                    Kind::Meta(_) if op == Op::Sub => {
+                        cx.subtractions.push(expected.clone());
+                        format!("?{}", cx.subtractions.len() - 1)
+                    }
+                    _ => String::new(),
+                };
+                Term::Op(op, Arc::new(a), Arc::new(b), kind)
             }
             K::Lt | K::Le | K::Gt | K::Ge | K::EqEq | K::NotEq => {
                 let operand = self.kinds.fresh();
@@ -218,7 +228,7 @@ impl Checker<'_> {
     /// The end of a declaration: numbers whose kind is still open take
     /// `Nat`, or `Int` when one of them is negative; an empty list needs
     /// its element's kind.
-    pub(super) fn settle_indices(&mut self, cx: &mut Elab) {
+    pub(super) fn settle_indices(&mut self, cx: &mut Elab, term: &mut Term) {
         let numbers = mem::take(&mut cx.numbers);
         for (_, _, kind, _) in &numbers {
             if matches!(self.kinds.resolve(kind), Kind::Meta(_)) {
@@ -243,6 +253,14 @@ impl Checker<'_> {
                 ),
             }
         }
+        let subtractions = mem::take(&mut cx.subtractions);
+        if !subtractions.is_empty() {
+            let nat: Vec<bool> = subtractions
+                .iter()
+                .map(|k| self.kinds.resolve(k) == Kind::Nat)
+                .collect();
+            settle_subtractions(term, &nat);
+        }
         for (span, element) in mem::take(&mut cx.empties) {
             if matches!(self.kinds.resolve(&element), Kind::Meta(_)) {
                 self.error(
@@ -252,6 +270,51 @@ impl Checker<'_> {
                 );
             }
         }
+    }
+}
+
+/// Gives the `i`th subtraction whose kind was open, written `?i`, the kind
+/// the end of its declaration decided.
+fn settle_subtractions(term: &mut Term, nat: &[bool]) {
+    let each = |t: &mut Arc<Term>| settle_subtractions(Arc::make_mut(t), nat);
+    match term {
+        Term::Op(_, a, b, kind) => {
+            if let Some(i) = kind.strip_prefix('?').and_then(|i| i.parse::<usize>().ok()) {
+                *kind = if nat[i] {
+                    NAT.to_owned()
+                } else {
+                    String::new()
+                };
+            }
+            each(a);
+            each(b);
+        }
+        Term::App(f, a) => {
+            each(f);
+            each(a);
+        }
+        Term::List(items) | Term::Tuple(items) => {
+            for t in items {
+                settle_subtractions(t, nat);
+            }
+        }
+        Term::Lam(lam) => settle_subtractions(&mut Arc::make_mut(lam).body, nat),
+        Term::If(c, t, e) => {
+            each(c);
+            each(t);
+            each(e);
+        }
+        Term::Match(subject, arms) => {
+            each(subject);
+            for (_, t) in arms {
+                settle_subtractions(t, nat);
+            }
+        }
+        Term::Local(_, value, rest) => {
+            each(value);
+            each(rest);
+        }
+        Term::Var(_) | Term::Let { .. } | Term::Builtin(_) | Term::Ty(..) | Term::Lit(_) => {}
     }
 }
 
@@ -265,6 +328,11 @@ fn article(kind: &Kind) -> String {
 /// The scalar of a char literal: `'a'`, `'\n'`, `'\u{1F98C}'`.
 pub(super) fn char_value(text: &str) -> char {
     let inner = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\''));
-    let decoded = literal::string_value(&format!("\"{}\"", inner.unwrap_or(text)));
+    let inner = inner.unwrap_or(text);
+    if inner == "\\'" {
+        return '\'';
+    }
+    // an invalid escape was reported by the lexer
+    let decoded = literal::string_value(&format!("\"{inner}\""));
     decoded.chars().next().unwrap_or('\0')
 }

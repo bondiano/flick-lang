@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 91aba30948361e47
+source_hash: c4d53caa405418e7
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -712,6 +712,18 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   параметр `fun` имеет один кинд. Ветви `match` покрывают кинд
   (`FLICK-T099`): `0` и `Succ n` покрывают `Nat`, `[]` и `[x, ...rest]` —
   список.
+- Числа уровня типов точны, в отличие от чисел работающей программы
+  ([Числа](../numbers/)): `18446744073709551615 + 1` даёт
+  `18446744073709551616`, а число занимает не более 128 бит. Результат за
+  этой границей — предел ресурсов `FLICK-T100`, а не переполненное значение.
+  `/` и `%` евклидовы, поэтому `(-7) % 4` равно `1`, а нулевой делитель
+  лежит вне их области (`FLICK-T096`). Вычитание `Nat` ниже `0` тоже вне
+  области: знаковый индекс имеет кинд `Int`. `Char` — один скаляр Unicode,
+  экранирование, которое им не является, даёт `FLICK-S005`. `Symbol` —
+  последовательность скаляров, сохранённая как записана, без нормализации:
+  `Symbol.Uncons "🙂ё"` даёт `Some ('🙂', "ё")`, `Symbol.Uncons ""` — `None`,
+  а `Symbol.Cons` ставит скаляр в начало. `Option k` — кинд `Some x` и
+  `None`; на уровне типов их называет `import Row exposing (Some, None)`.
 - Там, где записан тип, применение `type let` вычисляется до значения:
   `Compose Not Not Yes` — это `Yes`, а `Twice = Compose Not Not` — функция,
   которая хранит обе. Аргумент вычисляется, только когда тело его
@@ -744,6 +756,19 @@ type let Not x =
 
 type Xor : Truth -> Truth -> Truth
 type let Xor x y = if x then Not y else y
+```
+
+```flick
+import Row exposing (Some, None)
+
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+type NextSeat : Int -> Int
+type let NextSeat n = (n + 1) % 4
 ```
 
 ```flick

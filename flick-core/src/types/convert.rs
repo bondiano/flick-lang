@@ -180,15 +180,31 @@ impl Checker<'_> {
             K::UnitType => (Type::lang(Lang::Unit), Kind::Type),
             K::HoleType => self.hole(span, expected),
             K::TodoType => self.todo_type(span, expected),
-            K::TupleType => (
-                Type::Tuple(
-                    children
-                        .iter()
-                        .map(|c| self.ty(c, &Kind::Type, free))
-                        .collect(),
-                ),
-                Kind::Type,
-            ),
+            K::TupleType => {
+                // a tuple of indices where one is expected or an item is one,
+                // of types otherwise
+                let wanted = self.kinds.resolve(expected);
+                let kinds = match &wanted {
+                    Kind::Tuple(kinds) if kinds.len() == children.len() => kinds.clone(),
+                    Kind::Meta(_) => children.iter().map(|_| self.kinds.fresh()).collect(),
+                    _ => vec![Kind::Type; children.len()],
+                };
+                let items = children.iter().zip(&kinds);
+                let items = items.map(|(c, k)| self.ty(c, k, free)).collect();
+                let kinds: Vec<Kind> = kinds.iter().map(|k| self.kinds.resolve(k)).collect();
+                let types = kinds
+                    .iter()
+                    .all(|k| matches!(k, Kind::Type | Kind::Meta(_)));
+                let kind = if types && !matches!(wanted, Kind::Tuple(_)) {
+                    for k in &kinds {
+                        let _ = self.kinds.unify(k, &Kind::Type);
+                    }
+                    Kind::Type
+                } else {
+                    Kind::Tuple(kinds)
+                };
+                (Type::Tuple(items), kind)
+            }
             K::ArrowType => (self.arrow(node, &children, free), Kind::Type),
             K::SuspendedType => self.misplaced_suspension(node, expected, free),
             K::RecordType => (Type::Record(self.record_type(node, free)), Kind::Type),

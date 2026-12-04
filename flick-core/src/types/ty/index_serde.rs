@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use super::Type;
 use super::index::{Body, Builtin, Ctor, Fun, Index, Lam, Lit, Op, Pat, Term};
+use crate::types::lang::primitive_arity;
 
 const MODULE: &str = "$term";
 
@@ -280,7 +281,9 @@ fn read_builtin(s: &str) -> Option<Builtin> {
     match s {
         "Succ" => Some(Builtin::Succ),
         "Cons" => Some(Builtin::Cons),
-        _ => Some(Builtin::Row(Lang::from_name(s.strip_prefix("row:")?)?)),
+        _ => Lang::from_name(s.strip_prefix("row:")?)
+            .filter(|op| primitive_arity(*op).is_some())
+            .map(Builtin::Row),
     }
 }
 
@@ -400,7 +403,10 @@ mod tests {
         };
         let var = |i| Arc::new(Term::Var(i));
         let arms = vec![
-            (Pat::Con(member("Yes"), Vec::new()), Term::Lit(Lit::Int(-3))),
+            (
+                Pat::Con(member("Yes"), Vec::new()),
+                Term::Lit(Lit::Int(i128::MIN)),
+            ),
             (
                 Pat::Or(vec![
                     Pat::Con(Ctor::Tuple(2), vec![Pat::Var, Pat::Any]),
@@ -427,6 +433,7 @@ mod tests {
             Arc::new(Term::Tuple(vec![
                 Term::Builtin(Builtin::Row(Lang::RowMapTypes)),
                 Term::Builtin(Builtin::Cons),
+                Term::Op(Op::Sub, var(0), var(1), "Nat".into()),
                 Term::Ty(template, vec![("a".into(), 0)]),
                 Term::Lam(Arc::new(lam)),
             ])),
@@ -474,7 +481,7 @@ mod tests {
                 term: Arc::new(Term::Var(0)),
                 env: vec![Type::Symbol("k".into())],
             },
-            args: vec![Type::Index(Box::new(Index::Int(-7)))],
+            args: vec![Type::Index(Box::new(Index::Int(i128::MAX)))],
         };
         let calls = [
             Fun::Let {
@@ -482,6 +489,7 @@ mod tests {
                 name: "Not".into(),
             },
             Fun::Builtin(Builtin::Row(Lang::SymbolAppend)),
+            Fun::Builtin(Builtin::Row(Lang::SymbolUncons)),
         ]
         .map(|fun| Type::Index(Box::new(Index::Apply { fun, args: vec![] })));
         let ty = Type::Tuple(vec![
@@ -496,5 +504,14 @@ mod tests {
         ]);
         let json = serde_json::to_string(&ty).expect("a type");
         assert_eq!(serde_json::from_str::<Type>(&json).expect("a type"), ty);
+    }
+
+    #[test]
+    fn only_a_primitive_reads_back_as_a_builtin() {
+        let cons = Builtin::Row(Lang::SymbolCons);
+        assert_eq!(read_builtin("row:symbol_cons"), Some(cons));
+        // a lang item that is no type-level primitive is a malformed body
+        assert_eq!(read_builtin("row:option"), None);
+        assert_eq!(read_builtin("row:no_such_item"), None);
     }
 }

@@ -179,6 +179,7 @@ impl Lexer<'_> {
             b'/' if bytes.get(start + 1) == Some(&b'*') => self.block_comment(),
             b'\'' if let Some(end) = char_literal_end(self.text, start) => {
                 self.pos = end;
+                self.check_char_escape(start, end);
                 K::Char
             }
             b'\'' if matches!(bytes.get(start + 1), Some(b'a'..=b'z' | b'_')) => self.label(start),

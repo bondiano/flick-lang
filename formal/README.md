@@ -55,6 +55,16 @@ signature and golden certificates.
   field-equivalent storage orders. Compiler tests cover evidence synthesis,
   open tails and the choice of canonical UTF-16 label order.
 
+- **Type-level numbers and symbols** (`Formal/TypeLiterals.lean`).
+  `uncons_cons` and `cons_of_uncons` make `Symbol.Uncons` and `Symbol.Cons`
+  undo each other, and `rebuild_id` takes a symbol apart and back whole.
+  `exact` keeps a number within 128 bits and gives nothing past them, the
+  resource limit. `natSub_below` leaves `Nat` subtraction below `0`
+  undefined. `divRem_law` makes `/` and `%` Euclidean, with a remainder
+  from `0` up to the divisor's magnitude, and `divRem_zero` leaves a zero
+  divisor undefined. The checker and the reference model test the same
+  laws on their own; these theorems do not prove either of them.
+
 - **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
   selects the right input at every overlapping label, preserves field-map
   equivalence and unique labels, and associates by lookup. Its pointwise

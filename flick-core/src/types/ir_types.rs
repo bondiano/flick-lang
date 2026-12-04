@@ -23,7 +23,8 @@ mod storage;
 /// carry no layout information. A `Local` owner has separate region evidence.
 pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
     match kind {
-        Kind::Type | Kind::Module | Kind::App(..) | Kind::Var(_) | Kind::Meta(_) => true,
+        Kind::Type | Kind::Module | Kind::Var(_) | Kind::Meta(_) => true,
+        Kind::App(head, _) => is_layout_kind(head),
         Kind::Named { module, name } => ![Lang::RowKeys, Lang::RowFieldType, Lang::RowTruth]
             .iter()
             .any(|role| lang::is(*role, module, name)),

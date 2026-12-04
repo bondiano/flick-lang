@@ -490,7 +490,7 @@ pub(crate) use index_serde::body_option;
 
 /// What the type level is built of, for the crates that read it.
 pub mod level {
-    pub use super::index::{Body, Builtin, Ctor, Fun, Index, Pat, Term};
+    pub use super::index::{Body, Builtin, Ctor, Fun, Index, Lit, Op, Pat, Term};
     pub use super::index_walk::{Rename, Visit};
 }
 

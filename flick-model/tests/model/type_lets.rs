@@ -52,7 +52,7 @@ fn types_decls() -> Decls {
 
 #[test]
 fn the_type_level_fixtures_check_in_the_model() {
-    for name in ["type_eval.fl", "type_conversion.fl"] {
+    for name in ["type_eval.fl", "type_conversion.fl", "type_literals.fl"] {
         let modules = run::compile(&fixture(name)).expect("flick-core accepts the fixture");
         let errors = run::check(&modules, &run::program(&modules));
         assert!(errors.is_empty(), "{name}: {errors:#?}");
@@ -245,4 +245,112 @@ fn a_type_level_form_the_model_lacks_is_a_translation_gap() {
         .check_top(&identity, &scheme)
         .expect_err("a thunk has no form in the model");
     assert_eq!(error.rule, "Translation", "{error}");
+}
+
+/// Calls of numbers and symbols, which flick-core reduces where they are
+/// written and the model reduces on its own.
+const LITERALS: &str = r#"module App.Literals exposing (Nats(..), Ints(..), Text(..), Split(..), Verdict(..), Truth(..), digit, split, rebuilt, turned, wide, previous)
+
+import Row exposing (Some, None)
+
+kind Truth = Yes | No
+
+type Nats (n : Nat) = Nats
+
+type Ints (n : Int) = Ints
+
+type Text (s : Symbol) = Text
+
+type Split (o : Option (Char, Symbol)) = Split
+
+type Verdict (v : Truth) = Verdict
+
+type Digit : Nat -> Nat -> Nat
+type let Digit acc d = 10 * acc + d
+
+type Head : Symbol -> Option (Char, Symbol)
+type let Head s = Symbol.Uncons s
+
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+type Turn : Int -> Int
+type let Turn n = (n + 1) % 4
+
+type Same : Char -> Char -> Truth
+type let Same a b = a == b
+
+type Pred : Nat -> Nat
+type let Pred n =
+  match n with
+  | 0 -> 0
+  | Succ m -> m
+
+type Down : Nat -> Nat
+type let Down n = n - 1
+
+digit : Nats (Digit 1844674407370955161 6) -> Unit
+let digit _ = ()
+
+split : Split (Head "🙂ё") -> Unit
+let split _ = ()
+
+rebuilt : Text (Rebuild "e\u{301}\n") -> Unit
+let rebuilt _ = ()
+
+turned : Ints (Turn (-6)) -> Unit
+let turned _ = ()
+
+wide : Verdict (Same '１' '1') -> Unit
+let wide _ = ()
+
+previous : Nats (Pred 18446744073709551616) -> Unit
+let previous _ = ()
+"#;
+
+#[test]
+fn the_model_computes_numbers_and_symbols_as_flick_core_does() {
+    let number = |n: i128| Type::con("$index", &n.to_string());
+    let module = "App.Literals";
+    let modules = run::compile_source(LITERALS).expect("flick-core accepts the source");
+    let decls = run::decls(&modules);
+    let arg = |name: &str| match &decls.values[&Path::new(module, name)].body {
+        Type::Fun(p, _, _) => match &**p {
+            Type::App(_, index) => (**index).clone(),
+            other => panic!("`{name}` takes no index: {other}"),
+        },
+        other => panic!("`{name}` is no function: {other}"),
+    };
+    let symbol = |s: &str| Type::con("$index", &format!("{s:?}"));
+    let char = |c: char| Type::con("$index", &format!("{c:?}"));
+    let cases = [
+        (
+            "digit",
+            "Digit",
+            vec![number(1_844_674_407_370_955_161), number(6)],
+        ),
+        ("split", "Head", vec![symbol("🙂ё")]),
+        ("rebuilt", "Rebuild", vec![symbol("e\u{301}\n")]),
+        ("turned", "Turn", vec![number(-6)]),
+        ("wide", "Same", vec![char('１'), char('1')]),
+        ("previous", "Pred", vec![number(18_446_744_073_709_551_616)]),
+    ];
+    for (computed, fun, args) in cases {
+        let reduced = reduce(&decls, &call(module, fun, &args));
+        assert_eq!(reduced, arg(computed), "`{fun}` in the model");
+    }
+    assert_eq!(arg("digit"), number(18_446_744_073_709_551_616));
+    assert_eq!(arg("turned"), number(3));
+    // outside the domain, or past 128 bits, the call gives nothing and waits
+    let max = number(i128::MAX);
+    for (fun, args) in [
+        ("Down", vec![number(0)]),
+        ("Digit", vec![max.clone(), number(0)]),
+    ] {
+        let waits = call(module, fun, &args);
+        assert_eq!(reduce(&decls, &waits), waits, "`{fun}` waits");
+    }
 }

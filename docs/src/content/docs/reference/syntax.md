@@ -681,6 +681,18 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   `Truth`; a `fun` parameter has one kind. The arms of a `match` cover the
   kind (`FLICK-T099`): `0` and `Succ n` cover `Nat`, `[]` and `[x, ...rest]` a
   list.
+- Type-level numbers are exact, unlike the numbers of a running program
+  ([Numbers](../numbers/)): `18446744073709551615 + 1` is
+  `18446744073709551616`, and a number has at most 128 bits. A result past
+  them is the resource limit `FLICK-T100`, never a wrapped value. `/` and
+  `%` are Euclidean, so `(-7) % 4` is `1`, and a zero divisor is outside
+  their domain (`FLICK-T096`). A `Nat` subtraction below `0` is outside its
+  domain too: an `Int` index is signed. A `Char` is one Unicode scalar,
+  and an escape that is not one is `FLICK-S005`. A `Symbol` is a sequence
+  of scalars, kept as written without normalization: `Symbol.Uncons "🙂ё"`
+  is `Some ('🙂', "ё")`, `Symbol.Uncons ""` is `None`, and `Symbol.Cons`
+  puts a scalar in front. `Option k` is the kind of `Some x` and `None`,
+  which `import Row exposing (Some, None)` names at the type level.
 - Where a type is written, an application of a `type let` reduces to its
   value: `Compose Not Not Yes` is `Yes`, and `Twice = Compose Not Not` is a
   function that keeps both. An argument is computed only when the body uses
@@ -711,6 +723,19 @@ type let Not x =
 
 type Xor : Truth -> Truth -> Truth
 type let Xor x y = if x then Not y else y
+```
+
+```flick
+import Row exposing (Some, None)
+
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+type NextSeat : Int -> Int
+type let NextSeat n = (n + 1) % 4
 ```
 
 ```flick

@@ -17,7 +17,7 @@ use super::Type;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Index {
     /// A number of kind `Nat` or `Int`.
-    Int(i64),
+    Int(i128),
     Char(char),
     List(Vec<Type>),
     /// `Cons head tail` whose tail is not a list yet.
@@ -96,13 +96,14 @@ pub enum Term {
     /// `let pat = value`, then the rest of the block.
     Local(Pat, Arc<Term>, Arc<Term>),
     /// An operator; a comparison gives a member of `Truth` of the module
-    /// named last.
+    /// named last, and arithmetic names `Nat` there when its result is
+    /// one, whose subtraction stops at 0.
     Op(Op, Arc<Term>, Arc<Term>, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Lit {
-    Int(i64),
+    Int(i128),
     Char(char),
     Symbol(String),
 }

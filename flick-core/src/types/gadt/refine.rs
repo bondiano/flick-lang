@@ -356,7 +356,7 @@ impl Refiner<'_, '_> {
 
     /// Index data unify by their constructors, which are injective.
     fn unify_index_data(&mut self, left: &Index, right: &Index) -> Result<(), Stop> {
-        let number = |n: i64| Type::Index(Box::new(Index::Int(n)));
+        let number = |n: i128| Type::Index(Box::new(Index::Int(n)));
         let list = |items: &[Type]| Type::Index(Box::new(Index::List(items.to_vec())));
         match (left, right) {
             _ if left == right => Ok(()),
