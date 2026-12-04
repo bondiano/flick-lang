@@ -24,7 +24,7 @@ guest = []
 [dependencies]
 flick-wit = { path = "../../tools/wit-flick" }
 flick-backend = { path = "../../flick-backend" }
-flick-backend-support = { path = "../../flick-backend-support", features = ["specialize"] }
+flick-backend-support = { path = "../../flick-backend-support", features = ["perceus", "specialize"] }
 flick-ir = { path = "../../flick-ir", features = ["cbor"] }
 serde_json.workspace = true
 wasm-encoder = { version = "=0.262.0", features = ["wasmparser"] }

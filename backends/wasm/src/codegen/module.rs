@@ -10,9 +10,8 @@ use flick_backend_support::specialize::{
 use flick_ir::{IrType, ItemKind, Program, Span, TypeRef};
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType, ExportKind,
-    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction as I, MemorySection, MemoryType, Module, RefType, TableSection, TableType,
-    TypeSection, ValType,
+    ExportSection, Function, FunctionSection, GlobalSection, ImportSection, Instruction as I,
+    MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
 };
 
 use super::body::Body;
@@ -46,7 +45,14 @@ pub(super) struct Generator<'p> {
     import_names: Vec<(String, String)>,
     exports: BTreeMap<String, u32>,
     slots: Vec<Slot>,
+    pub layout_tags: BTreeMap<TypeRef, i32>,
     pub alloc: u32,
+    pub retain: u32,
+    pub release: u32,
+    pub link: u32,
+    pub try_reuse: u32,
+    pub drop_edges: u32,
+    pub set_layout: u32,
     data: Vec<u8>,
     strings: BTreeMap<String, u32>,
 }
@@ -67,7 +73,14 @@ impl<'p> Generator<'p> {
             imports: BTreeMap::new(),
             import_names: vec![],
             slots: vec![],
+            layout_tags: BTreeMap::new(),
             alloc: 0,
+            retain: 0,
+            release: 0,
+            link: 0,
+            try_reuse: 0,
+            drop_edges: 0,
+            set_layout: 0,
             exports: BTreeMap::new(),
             data: vec![0; 8],
             strings: BTreeMap::new(),
@@ -98,29 +111,30 @@ impl<'p> Generator<'p> {
             {
                 let (direct, arity) = genr.direct[symbol];
                 let mut function = Body::new(u32::try_from(arity).expect("wasm32 function arity"));
+                let ty = def
+                    .ty
+                    .as_ref()
+                    .ok_or_else(|| CodegenError::at(def.span, "missing Wasm function type"))?;
+                let (kinds, result_kind) = genr.signature_kinds(ty, arity, def.span)?;
                 for (i, p) in params.iter().enumerate() {
                     let ty = match &p.rep {
                         ValueRep::Unboxed(ty) => Some(ty),
                         ValueRep::Boxed => None,
                     };
-                    function.bind(
-                        &mut genr,
-                        &p.pat,
-                        u32::try_from(i).expect("wasm32 function arity"),
-                        ty,
-                        result.span,
-                    )?;
+                    let local = u32::try_from(i).expect("wasm32 function arity");
+                    function.own(local, kinds[i]);
+                    function.bind(&mut genr, &p.pat, local, ty, result.span)?;
                 }
+                function.prepare_plan(&genr, result)?;
                 function.expr(&mut genr, result, true)?;
+                function.clean(&genr, 0);
                 genr.set(direct, function);
-                body.curry(&mut genr, arity, &mut |b, _g, args| {
-                    for &arg in args {
-                        b.op(I::LocalGet(arg));
-                    }
-                    b.op(I::ReturnCall(direct));
-                    Ok(())
+                body.curry(&mut genr, &kinds, result_kind, &mut |b, g, args| {
+                    b.forward(g, direct, args, &kinds);
+                    Ok(true)
                 })?;
             } else {
+                body.prepare_plan(&genr, &def.body)?;
                 body.expr(&mut genr, &def.body, true)?;
             }
             genr.set(index, body);
@@ -133,11 +147,7 @@ impl<'p> Generator<'p> {
                 .ty
                 .as_ref()
                 .ok_or_else(|| CodegenError::at(def.span, "missing type of Wasm export"))?;
-            genr.export_root(
-                format!("{module}.{name}"),
-                genr.defined(symbol, def.span)?,
-                ty,
-            )?;
+            genr.export_root(format!("{module}.{name}"), symbol, ty, def.span)?;
         }
         Ok(genr)
     }
@@ -219,7 +229,13 @@ impl<'p> Generator<'p> {
         Ok(())
     }
 
-    fn export_root(&mut self, name: String, target: u32, ty: &TypeRef) -> Result<()> {
+    fn export_root(
+        &mut self,
+        name: String,
+        symbol: &SymbolId,
+        ty: &TypeRef,
+        span: Span,
+    ) -> Result<()> {
         let mut args = vec![];
         let mut result = ty;
         while let IrType::Fun {
@@ -228,33 +244,37 @@ impl<'p> Generator<'p> {
             ..
         } = &**result
         {
-            args.push((self.native(param)?, self.signed(param)?));
+            args.push((self.native(param)?, self.signed(param)?, self.kind(param)?));
             result = next;
         }
         let native_result = self.native(result)?;
         let mut body = Body::new(u32::try_from(args.len()).expect("wasm32 function arity"));
-        let mark = if self.escapes(result)? {
-            None
-        } else {
-            body.op(I::GlobalGet(0));
-            Some(body.save(ValType::I32))
-        };
-        body.op(I::Call(target));
-        for (index, (ty, signed)) in args.iter().enumerate() {
-            let closure = body.save(ValType::I64);
+        let direct = self
+            .direct
+            .get(symbol)
+            .copied()
+            .filter(|(_, arity)| *arity == args.len());
+        if direct.is_none() {
+            body.op(I::Call(self.defined(symbol, span)?));
+        }
+        for (index, &(ty, signed, kind)) in args.iter().enumerate() {
+            let closure = direct.is_none().then(|| body.save(ValType::I64));
             body.op(I::LocalGet(
                 u32::try_from(index).expect("wasm32 function arity"),
             ));
-            body.carrier(*ty, *signed);
-            let arg = body.save(ValType::I64);
-            body.apply(closure, arg, false);
+            body.carrier(ty, signed);
+            body.retain_top(self, kind);
+            if let Some(closure) = closure {
+                let arg = body.save(ValType::I64);
+                body.apply(closure, arg, false);
+            }
+        }
+        if let Some((function, _)) = direct {
+            body.op(I::Call(function));
         }
         body.native(native_result);
-        if let Some(mark) = mark {
-            body.ops([I::LocalGet(mark), I::GlobalSet(0)]);
-        }
         let index = self.reserve(
-            args.into_iter().map(|(ty, _)| ty).collect(),
+            args.into_iter().map(|(ty, _, _)| ty).collect(),
             Some(native_result),
         );
         self.set(index, body);
@@ -346,27 +366,6 @@ impl<'p> Generator<'p> {
         ))
     }
 
-    pub fn escapes(&mut self, ty: &TypeRef) -> Result<bool> {
-        Ok(!matches!(
-            self.layout(ty)?.repr,
-            TypeRepr::Primitive(
-                Primitive::Unit
-                    | Primitive::Never
-                    | Primitive::Bool
-                    | Primitive::Int
-                    | Primitive::Int8
-                    | Primitive::Int16
-                    | Primitive::Int64
-                    | Primitive::UInt8
-                    | Primitive::UInt16
-                    | Primitive::UInt32
-                    | Primitive::UInt64
-                    | Primitive::Float
-                    | Primitive::Float32
-            )
-        ))
-    }
-
     pub fn string(&mut self, text: &str) -> Result<u32> {
         if let Some(&offset) = self.strings.get(text) {
             return Ok(offset);
@@ -441,9 +440,12 @@ impl<'p> Generator<'p> {
         module.section(&table);
         let end = u32::try_from(self.data.len().next_multiple_of(8))
             .map_err(|_| CodegenError::program("literal data exceeds wasm32"))?;
+        let initial_bytes = end
+            .checked_add(super::runtime::TABLE_BYTES)
+            .ok_or_else(|| CodegenError::program("literal data and heap tables exceed wasm32"))?;
         let mut memory = MemorySection::new();
         memory.memory(MemoryType {
-            minimum: u64::from(end).div_ceil(65536),
+            minimum: u64::from(initial_bytes).div_ceil(65536),
             maximum: None,
             memory64: false,
             shared: false,
@@ -451,16 +453,7 @@ impl<'p> Generator<'p> {
         });
         module.section(&memory);
         let mut globals = GlobalSection::new();
-        for mutable in [true, false] {
-            globals.global(
-                GlobalType {
-                    val_type: ValType::I32,
-                    mutable,
-                    shared: false,
-                },
-                &ConstExpr::i32_const(end.cast_signed()),
-            );
-        }
+        super::runtime::globals(&mut globals, end);
         module.section(&globals);
         let mut exports = ExportSection::new();
         exports.export("memory", ExportKind::Memory, 0);

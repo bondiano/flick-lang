@@ -11,6 +11,7 @@ use wit_parser::{
 };
 
 use super::{
+    convert::Heap,
     flat::{Body, Flat},
     shape::{Shape, ShapeBuilder},
 };
@@ -130,6 +131,7 @@ impl Call {
         body.emit(I::Call(runtime.begin));
         let (offsets, _, _) = self.record()?;
         let mut first = 0;
+        let mut owned_args = Vec::new();
         if self.params.is_empty() {
             body.emit(I::I32Const(0));
         }
@@ -153,8 +155,18 @@ impl Call {
                 body.get(ptr);
             }
             body.emit(I::Call(ids(param).0));
+            if param.owns_storage() {
+                let arg = body.local(ValType::I32);
+                body.emit(I::LocalTee(arg));
+                owned_args.push(arg);
+            }
         }
+        // The raw export borrows the arguments and returns a distinct ownership
+        // token, even when its result aliases an input or one of its fields.
         body.emit(I::Call(target));
+        for arg in owned_args {
+            body.extend([I::LocalGet(arg), I::Call(runtime.heap.release)]);
+        }
         if let Some(result) = &self.result {
             let natural = body.save(native(result));
             let ptr = body.allocate(runtime.realloc, result.size, result.align);
@@ -163,6 +175,9 @@ impl Call {
                 I::LocalGet(ptr),
                 I::Call(ids(result).1),
             ]);
+            if result.owns_storage() {
+                body.extend([I::LocalGet(natural), I::Call(runtime.heap.release)]);
+            }
             if sig.retptr {
                 body.get(ptr);
             } else {
@@ -185,6 +200,8 @@ impl Call {
         ids: &dyn Fn(&Shape) -> (u32, u32),
     ) -> Result<Function, String> {
         let mut body = Body::new(self.natural_params().len());
+        body.emit(I::Call(runtime.mark));
+        let mark = body.save(ValType::I32);
         let (offsets, size, align) = self.record()?;
         let record = body.allocate(runtime.realloc, size, align);
         let mut operands = Vec::new();
@@ -233,6 +250,9 @@ impl Call {
         } else {
             body.emit(I::I32Const(0));
         }
+        // A lifted import result owns its storage independently of these
+        // temporary canonical arguments, result slots and host allocations.
+        body.extend([I::LocalGet(mark), I::Call(runtime.reset)]);
         Ok(body.finish())
     }
 }
@@ -251,6 +271,9 @@ fn reload_flat(body: &mut Body, shape: &Shape, ptr: u32) -> Vec<(u32, ValType)> 
 #[derive(Copy, Clone)]
 pub(super) struct Runtime {
     pub realloc: u32,
+    pub mark: u32,
+    pub reset: u32,
+    pub heap: Heap,
     pub begin: u32,
     pub pending: u32,
 }

@@ -1,0 +1,11 @@
+package bench:memory;
+
+interface input {
+    text: func(index: s32) -> string;
+}
+
+world boundary {
+    import input;
+    export tag: func(value: string) -> string;
+    export measure: func(count: s32) -> s32;
+}

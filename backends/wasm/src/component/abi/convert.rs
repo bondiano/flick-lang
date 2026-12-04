@@ -1,5 +1,6 @@
 //! Translate one value between Canonical ABI memory and the seed's native
-//! register/linear-memory representation. Nested functions share a call arena.
+//! register/linear-memory representation. Lift creates an owned Flick value;
+//! lower borrows one and writes independent canonical storage into the call arena.
 mod sequence;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
@@ -17,22 +18,30 @@ use super::shape::{Kind, Member, Shape};
 type Ids<'a> = &'a dyn Fn(&Shape) -> (u32, u32);
 type Result<T> = result::Result<T, String>;
 
-pub(super) fn lift(shape: &Shape, ids: Ids<'_>, realloc: u32) -> Result<Function> {
+#[derive(Clone, Copy)]
+pub(super) struct Heap {
+    pub alloc: u32,
+    pub link: u32,
+    pub copy_edges: u32,
+    pub release: u32,
+}
+
+pub(super) fn lift(shape: &Shape, ids: Ids<'_>, heap: Heap) -> Result<Function> {
     let mut body = Body::new(1);
     body.check_at(0, shape.size, shape.align);
     match &shape.kind {
         Kind::Scalar(ty) => body.read_scalar(*ty)?,
-        Kind::String | Kind::Bytes | Kind::List(_) => body.lift_sequence(shape, ids, realloc)?,
+        Kind::String | Kind::Bytes | Kind::List(_) => body.lift_sequence(shape, ids, heap)?,
         Kind::Product(fields) => {
-            let output = body.alloc_layout(&shape.flick, realloc)?;
+            let output = body.alloc_layout(&shape.flick, heap)?;
             for field in fields {
-                body.lift_member(field, 0, output, ids)?;
+                body.lift_member(field, 0, output, ids, heap)?;
             }
             body.emit(I::LocalGet(output));
         }
-        Kind::Flags(fields) => body.lift_flags(shape, fields, realloc)?,
+        Kind::Flags(fields) => body.lift_flags(shape, fields, heap)?,
         Kind::Variant { width, cases, .. } => {
-            body.lift_variant(shape, *width, cases, ids, realloc)?;
+            body.lift_variant(shape, *width, cases, ids, heap)?;
         }
         Kind::Unit => body.emit(I::I32Const(0)),
         Kind::Identity(child) => body.extend([I::LocalGet(0), I::Call(ids(child).0)]),
@@ -79,8 +88,51 @@ impl Body {
         self.extend([I::If(BlockType::Empty), I::Unreachable, I::End]);
     }
 
-    fn alloc_layout(&mut self, layout: &TypeLayout, realloc: u32) -> Result<u32> {
-        Ok(self.allocate(realloc, word(layout.size)?, word(layout.align)?))
+    fn alloc_layout(&mut self, layout: &TypeLayout, heap: Heap) -> Result<u32> {
+        Ok(self.heap_alloc(word(layout.size)?, word(layout.align)?, heap))
+    }
+
+    fn heap_alloc(&mut self, size: u32, align: u32, heap: Heap) -> u32 {
+        self.extend([
+            I::I32Const(size.cast_signed()),
+            I::I32Const(align.cast_signed()),
+            I::Call(heap.alloc),
+        ]);
+        self.save(ValType::I32)
+    }
+
+    fn transfer_edge(&mut self, parent: u32, child: u32, edge: u32, heap: Heap) {
+        self.extend([
+            I::LocalGet(parent),
+            I::LocalGet(child),
+            I::Call(edge),
+            I::LocalGet(child),
+            I::Call(heap.release),
+        ]);
+    }
+
+    // A by-value field owns the copied child's references; a pointer field
+    // owns the child itself. Transfer either after storing its bytes.
+    fn store_lifted(
+        &mut self,
+        parent: u32,
+        shape: &Shape,
+        indirect: bool,
+        heap: Heap,
+    ) -> Result<()> {
+        if !shape.owns_storage() {
+            return self.store_internal(&shape.flick, indirect);
+        }
+        let child = self.local(ValType::I32);
+        self.emit(I::LocalTee(child));
+        self.store_internal(&shape.flick, indirect)?;
+        let edge = if indirect || matches!(shape.flick.repr, TypeRepr::Primitive(_)) {
+            heap.link
+        } else {
+            heap.copy_edges
+        };
+        self.transfer_edge(parent, child, edge, heap);
+        Ok(())
     }
 
     fn align_at(&mut self, base: u32, align: u32) {
@@ -166,11 +218,12 @@ impl Body {
         source: u32,
         output: u32,
         ids: Ids<'_>,
+        heap: Heap,
     ) -> Result<()> {
         self.addr(output, word(member.flick.offset)?);
         self.addr(source, member.canonical);
         self.emit(I::Call(ids(&member.shape).0));
-        self.store_internal(&member.shape.flick, member.flick.is_pointer())
+        self.store_lifted(output, &member.shape, member.flick.is_pointer(), heap)
     }
 
     fn lower_member(
@@ -245,8 +298,8 @@ impl Body {
         Ok(())
     }
 
-    fn lift_flags(&mut self, shape: &Shape, fields: &[FieldLayout], realloc: u32) -> Result<()> {
-        let output = self.alloc_layout(&shape.flick, realloc)?;
+    fn lift_flags(&mut self, shape: &Shape, fields: &[FieldLayout], heap: Heap) -> Result<()> {
+        let output = self.alloc_layout(&shape.flick, heap)?;
         for (index, field) in fields.iter().enumerate() {
             self.emit(I::LocalGet(output));
             self.extend([

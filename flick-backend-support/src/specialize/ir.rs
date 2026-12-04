@@ -241,6 +241,9 @@ pub enum SpecDict {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecParam {
+    /// Concrete type retained across a boxed callback ABI for ownership lowering.
+    #[cfg(feature = "perceus")]
+    pub boxed_ty: Option<TypeRef>,
     pub pat: SpecPat,
     pub stage: Stage,
     pub rep: ValueRep,
