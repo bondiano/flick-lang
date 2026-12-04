@@ -10,7 +10,7 @@
 //! the model: it is a constant of [`GAP`], which the checker reports as a
 //! translation gap wherever it compares one.
 
-use flick_core::types::{self as fc, lang::Lang};
+use flick_core::types as fc;
 
 use super::Types;
 use crate::syntax::Path;
@@ -22,12 +22,12 @@ pub const INDEX: &str = "$index";
 pub const GAP: &str = "$gap";
 
 /// The index `n`.
-pub fn number(n: i64) -> Type {
+pub fn number(n: i128) -> Type {
     Type::con(INDEX, &n.to_string())
 }
 
 /// The number an index constant stands for.
-pub fn number_of(t: &Type) -> Option<i64> {
+pub fn number_of(t: &Type) -> Option<i128> {
     match t {
         Type::Con(p) if &*p.module == INDEX => p.name.parse().ok(),
         _ => None,
@@ -44,7 +44,7 @@ impl Types<'_> {
         let cons = |head, tail| Type::app(Type::app(rigid("Cons"), head), tail);
         match i {
             fc::Index::Int(n) => number(*n),
-            fc::Index::Char(c) => Type::con(INDEX, &format!("{c:?}")),
+            fc::Index::Char(c) => Self::char(*c),
             fc::Index::List(items) => {
                 (items.iter().rev()).fold(rigid("Nil"), |tail, head| cons(self.ty(head), tail))
             }
@@ -68,7 +68,7 @@ impl Types<'_> {
             fc::Index::Apply {
                 fun: fc::Fun::Builtin(fc::Builtin::Row(op)),
                 args,
-            } if args.len() == if *op == Lang::RowLabels { 1 } else { 2 } => {
+            } if Some(args.len()) == fc::lang::primitive_arity(*op) => {
                 let item = fc::lang::item(*op);
                 let path = Path::new(&item.module, &item.name);
                 Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect())
@@ -83,7 +83,12 @@ impl Types<'_> {
     }
 
     /// A type-level symbol, a constant like a number.
-    pub(super) fn symbol(s: &str) -> Type {
+    pub(crate) fn symbol(s: &str) -> Type {
         Type::con(INDEX, &format!("{s:?}"))
+    }
+
+    /// A type-level character, a constant like a number.
+    pub(crate) fn char(c: char) -> Type {
+        Type::con(INDEX, &format!("{c:?}"))
     }
 }

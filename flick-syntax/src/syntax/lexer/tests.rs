@@ -119,6 +119,15 @@ fn strings_escapes_raw_and_multiline() {
             "FLICK-S005 \\0"
         ]
     );
+    assert_eq!(
+        kinds(r"'\u{D800}' '\u{110000}' '\q' '\u{}' '\'' '\n' '\u{1F642}' '🙂'").1,
+        [
+            "FLICK-S005 \\u{D800}",
+            "FLICK-S005 \\u{110000}",
+            "FLICK-S005 \\q",
+            "FLICK-S005 \\u{}"
+        ]
+    );
     assert_eq!(kinds("\"abc\nx").1, ["FLICK-S004 \""]);
     assert_eq!(kinds("r#\"abc\"").1, ["FLICK-S004 r#\""]);
     assert_eq!(kinds("\"\"\"x\"\"\"").1, ["FLICK-S005 \"\"\""]);

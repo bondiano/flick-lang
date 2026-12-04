@@ -1,0 +1,112 @@
+module App.TypeLiterals exposing (
+  Truth(..),
+  Nats(..),
+  Ints(..),
+  Pair(..),
+  Glyph(..),
+  Text(..),
+  Split(..),
+  Verdict(..),
+  empty,
+  astral,
+  combining,
+  newline,
+  built,
+  rebuilt,
+  digits,
+  wide,
+  large,
+  pair,
+  negative,
+  euclid,
+  cycle,
+  predecessor,
+  counted,
+)
+
+import Row exposing (Some, None)
+
+kind Truth = Yes | No
+
+// types that only carry an index, to compare computed indices
+type Nats (n : Nat) = Nats
+
+type Ints (n : Int) = Ints
+
+type Pair (p : (Int, Int)) = Pair
+
+type Glyph (c : Char) = Glyph
+
+type Text (s : Symbol) = Text
+
+type Split (o : Option (Char, Symbol)) = Split
+
+type Verdict (v : Truth) = Verdict
+
+// one step apart and back together, so every symbol is its own rebuild
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+// the four toys take turns, a step at a time, from any start
+type Turn : Int -> Int
+type let Turn n = (n + 1) % 4
+
+type Pred : Nat -> Nat
+type let Pred n =
+  match n with
+  | 0 -> 0
+  | Succ m -> m
+
+type Down : Nat -> Nat
+type let Down n = n - 1
+
+empty : Split (Symbol.Uncons "") -> Split None
+let empty s = s
+
+astral : Split (Symbol.Uncons "🙂ё") -> Split (Some ('🙂', "ё"))
+let astral s = s
+
+// a combining scalar is a scalar of its own, kept as written
+combining : Split (Symbol.Uncons "e\u{301}") -> Split (Some ('e', "\u{301}"))
+let combining s = s
+
+newline : Split (Symbol.Uncons "\n") -> Split (Some ('\n', ""))
+let newline s = s
+
+built : Text (Symbol.Cons '🙂' "ё") -> Text "🙂ё"
+let built t = t
+
+rebuilt : Text (Rebuild "a🙂\u{301}\n") -> Text "a🙂\u{301}\n"
+let rebuilt t = t
+
+digits : Nats (10 * 123 + 4) -> Nats (10 * 0 + 7 + 1227)
+let digits n = n
+
+// a full-width digit is another scalar than the ASCII one
+wide : Verdict ('１' == '1') -> Verdict No
+let wide v = v
+
+large : Nats (18446744073709551615 + 1) -> Nats 18446744073709551616
+let large n = n
+
+pair : Pair (2 + 1, 0 + (-1)) -> Pair (3, -1)
+let pair p = p
+
+negative : Ints (0 - 5) -> Ints (-5)
+let negative n = n
+
+// `/` and `%` are Euclidean: a remainder is never negative
+euclid : Pair ((-7) / 4, (-7) % 4) -> Pair (-2, 1)
+let euclid p = p
+
+cycle : Pair (Turn 3, Turn (-1)) -> Pair (0, 0)
+let cycle p = p
+
+predecessor : Nats (Pred 18446744073709551616) -> Nats (Down 18446744073709551616)
+let predecessor n = n
+
+counted : Nats (Down 1) -> Nats 0
+let counted n = n

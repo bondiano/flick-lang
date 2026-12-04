@@ -9,6 +9,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::lang::{self, Lang};
 use super::ty::MetaOccurrence;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,6 +136,10 @@ impl fmt::Display for Kind {
             Kind::Service => f.write_str("Service"),
             Kind::Row(k) if matches!(**k, Kind::Arrow(..)) => write!(f, "Row ({k})"),
             Kind::Row(k) => write!(f, "Row {k}"),
+            // the kind an option of indices is, written as it is written
+            Kind::Named { module, name } if lang::is(Lang::RowFieldType, module, name) => {
+                f.write_str("Option")
+            }
             Kind::Named { name, .. } | Kind::Var(name) => f.write_str(name),
             Kind::Arrow(a, b) | Kind::Fun(a, b)
                 if matches!(**a, Kind::Arrow(..) | Kind::Fun(..)) =>

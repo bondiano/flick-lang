@@ -1,0 +1,59 @@
+module App.TypeLiterals exposing (
+  Nats(..),
+  Glyph(..),
+  Text(..),
+  spun,
+  below,
+  beyond,
+  huge,
+  surrogate,
+  scalar,
+  wide,
+  kinded,
+)
+
+type Nats (n : Nat) = Nats
+
+type Glyph (c : Char) = Glyph
+
+type Text (s : Symbol) = Text
+
+type Spin : Int -> Int
+type let Spin n = (n + 1) % 0
+
+type Down : Nat -> Nat
+type let Down n = n - 1
+
+spun : Nats (Spin 3) -> Unit
+let spun _ = ()
+
+below : Nats (Down 0) -> Unit
+let below _ = ()
+
+beyond : Nats (170141183460469231731687303715884105727 + 1) -> Unit
+let beyond _ = ()
+
+huge : Nats 340282366920938463463374607431768211456 -> Unit
+let huge _ = ()
+
+surrogate : Glyph '\u{D800}' -> Unit
+let surrogate _ = ()
+
+scalar : Glyph '\u{110000}' -> Unit
+let scalar _ = ()
+
+// a full-width digit is not the ASCII one
+wide : Text (Symbol.Cons '1' "") -> Text "１"
+let wide t = t
+
+kinded : Text (Symbol.Uncons 3) -> Unit
+let kinded _ = ()
+//~ FLICK-T096 @27:14-27:20 `Spin 3` does not reduce: `4` is divided by zero
+//~ FLICK-T096 @30:15-30:21 `Down 0` does not reduce: `0 - 1` is below 0, and a `Nat` subtraction stays a natural number
+//~ FLICK-T100 @33:16-33:59 leaves the range of a type-level number, from -2^127 to 2^127 - 1
+//~ FLICK-T002 @36:13-36:52 is not an index: a type-level number is a whole number without a suffix, of at most 128 bits
+//~ FLICK-S005 @39:20-39:28 must be a Unicode scalar value
+//~ FLICK-S005 @42:17-42:27 must be a Unicode scalar value
+//~ FLICK-T003 @47:14-47:15 expected `Text "１"`, found `Text "1"`
+//~ FLICK-T002 @49:16-49:31 `Symbol.Uncons 3` has kind Option (Char, Symbol), but a Symbol is expected here
+//~ FLICK-T002 @49:30-49:31 `3` is a number, but a Symbol is expected here

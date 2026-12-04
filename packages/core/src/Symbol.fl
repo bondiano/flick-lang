@@ -1,7 +1,18 @@
-/// Type-level operations on field names and other symbols.
-module Symbol exposing (Append)
+/// Type-level operations on field names and other symbols. A symbol is a
+/// sequence of Unicode scalars, kept as written, without normalization.
+module Symbol exposing (Append, Uncons, Cons)
 
 type Append : Symbol -> Symbol -> Symbol
 @lang symbol_append
 /// Concatenate the two symbols in order, preserving their Unicode scalars.
 type Append
+
+type Uncons : Symbol -> Option (Char, Symbol)
+@lang symbol_uncons
+/// The first Unicode scalar of a symbol and the rest of it; `None` for `""`.
+type Uncons
+
+type Cons : Char -> Symbol -> Symbol
+@lang symbol_cons
+/// The symbol of one Unicode scalar followed by the symbol given.
+type Cons

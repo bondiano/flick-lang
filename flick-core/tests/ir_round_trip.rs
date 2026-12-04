@@ -111,6 +111,7 @@ fn every_example_project_round_trips() {
         "monad-choice",
         "mtl",
         "observability",
+        "type-literals",
         "typed-interpreter",
     ];
     let _ = types::builtins();

@@ -27,6 +27,7 @@ import Formal.Equiv.All
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.RecordFields
+import Formal.TypeLiterals
 import Formal.Axioms.Memory
 import Formal.HotSwap
 
@@ -425,3 +426,19 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.LocalState.counter_fresh' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.LocalState.counter_fresh
+
+/-- info: 'Flick.TypeLiterals.cons_of_uncons' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.TypeLiterals.cons_of_uncons
+
+/-- info: 'Flick.TypeLiterals.rebuild_id' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.TypeLiterals.rebuild_id
+
+/-- info: 'Flick.TypeLiterals.natSub_below' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeLiterals.natSub_below
+
+/-- info: 'Flick.TypeLiterals.divRem_law' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeLiterals.divRem_law

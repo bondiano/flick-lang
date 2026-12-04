@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use crate::types::Checker;
 use crate::types::env::Form;
-use crate::types::lang::Lang;
+use crate::types::lang;
 use crate::types::ty::{Body, Builtin, Ctor, Fun, Index, Lit, Pat, Term, Type};
+pub(in crate::types) use ops::NAT;
 use ops::truth;
 
 /// The steps one reduction may take before it reports its budget.
@@ -25,6 +26,8 @@ const DEPTH: u32 = 500;
 pub(in crate::types) enum Stop {
     /// It ran out of steps or depth.
     Budget,
+    /// A value grew past what an index may hold, said how.
+    Limit(String),
     /// A primitive was applied outside its domain.
     Domain(String),
     /// It needs a value that is not known yet; a call catches this and
@@ -124,7 +127,13 @@ impl Checker<'_> {
         let normal = match head {
             Type::Index(index) => match *index {
                 Index::Cons(head, tail) => cons(part(&head), part(&tail)),
-                Index::Succ(inner) => succ(part(&inner)),
+                Index::Succ(inner) => {
+                    let inner = part(&inner);
+                    succ(inner).unwrap_or_else(|e| {
+                        stop.get_or_insert(e);
+                        Type::Error
+                    })
+                }
                 // a function or a call that waits keeps its arguments as
                 // they are: one it never uses is never computed
                 apply @ Index::Apply { .. } => Type::Index(Box::new(apply)),
@@ -174,7 +183,10 @@ impl Checker<'_> {
                 Fun::Closure { .. } | Fun::Builtin(Builtin::Succ) => 1,
                 Fun::Thunk { .. } => 0,
                 Fun::Builtin(Builtin::Cons) => 2,
-                Fun::Builtin(Builtin::Row(op)) => row_arity(*op),
+                // only a primitive is read into a body
+                Fun::Builtin(Builtin::Row(op)) => {
+                    lang::primitive_arity(*op).expect("a type-level primitive")
+                }
             };
             if args.len() < arity {
                 return Ok(ty);
@@ -208,7 +220,7 @@ impl Checker<'_> {
                 self.index_eval(&lam.body, &env, fuel)
             }
             Fun::Thunk { term, env } => self.index_eval(term, env, fuel),
-            Fun::Builtin(Builtin::Succ) => Ok(succ(self.index_forced(args[0].clone(), fuel)?)),
+            Fun::Builtin(Builtin::Succ) => succ(self.index_forced(args[0].clone(), fuel)?),
             Fun::Builtin(Builtin::Cons) => {
                 let tail = self.index_forced(args[1].clone(), fuel)?;
                 Ok(cons(args[0].clone(), tail))
@@ -276,9 +288,7 @@ impl Checker<'_> {
                 self.index_bind(pat, suspend(value, env), &mut bound, fuel)?;
                 self.index_eval(rest, &bound, fuel)?
             }
-            Term::Op(op, a, b, truth_module) => {
-                self.index_op(*op, a, b, truth_module, env, fuel)?
-            }
+            Term::Op(op, a, b, kind) => self.index_op(*op, a, b, kind, env, fuel)?,
             // the forms `at_hand` takes
             _ => unreachable!("a value at hand"),
         })
@@ -443,16 +453,19 @@ fn suspend(term: &Term, env: &[Type]) -> Type {
     })
 }
 
-fn succ(n: Type) -> Type {
-    match n {
+fn succ(n: Type) -> Result<Type, Stop> {
+    Ok(match n {
         Type::Index(i) if matches!(*i, Index::Int(_)) => {
             let Index::Int(n) = *i else {
                 unreachable!("a number")
             };
-            index(Index::Int(n.saturating_add(1)))
+            index(Index::Int(
+                n.checked_add(1)
+                    .ok_or_else(|| ops::too_large(&format!("Succ {n}")))?,
+            ))
         }
         other => index(Index::Succ(Box::new(other))),
-    }
+    })
 }
 
 fn cons(head: Type, tail: Type) -> Type {
@@ -490,11 +503,6 @@ fn is_data(value: &Type) -> bool {
     !value.contains(&mut |t| {
         is_neutral(t) || matches!(t, Type::Index(i) if matches!(**i, Index::Apply { .. }))
     })
-}
-
-/// How many arguments an operation of the core library on records takes.
-fn row_arity(op: Lang) -> usize {
-    if op == Lang::RowLabels { 1 } else { 2 }
 }
 
 mod ops;

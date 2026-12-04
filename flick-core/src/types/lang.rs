@@ -53,16 +53,28 @@ pub struct Sync {
     pub reader: bool,
 }
 
-const ROW_OPERATIONS: [Lang; 8] = [
-    Lang::RowLabels,
-    Lang::RowLookup,
-    Lang::RowHasKey,
-    Lang::RowMapTypes,
-    Lang::RowFilterKeys,
-    Lang::RowRenameKeys,
-    Lang::RowOverlay,
-    Lang::SymbolAppend,
+/// The type-level primitives of the core library, by lang item, each with
+/// the number of arguments it takes. A lang item is their identity in a
+/// body an interface stores; its declaration gives their kinds.
+pub(super) const PRIMITIVES: [(Lang, usize); 10] = [
+    (Lang::RowLabels, 1),
+    (Lang::RowLookup, 2),
+    (Lang::RowHasKey, 2),
+    (Lang::RowMapTypes, 2),
+    (Lang::RowFilterKeys, 2),
+    (Lang::RowRenameKeys, 2),
+    (Lang::RowOverlay, 2),
+    (Lang::SymbolAppend, 2),
+    (Lang::SymbolUncons, 1),
+    (Lang::SymbolCons, 2),
 ];
+
+/// How many arguments the primitive `op` takes, if it is one.
+pub fn primitive_arity(op: Lang) -> Option<usize> {
+    PRIMITIVES
+        .iter()
+        .find_map(|&(lang, arity)| (lang == op).then_some(arity))
+}
 
 /// The lang items of a set of modules, indexed by [`Lang`], and the
 /// services they mark `@sync`.
@@ -108,7 +120,7 @@ impl Table {
                 }
             }
         }
-        for role in ROW_OPERATIONS {
+        for (role, _) in PRIMITIVES {
             if let Some(item) = &table.items[role as usize] {
                 if let Some((_, ops)) = table
                     .row_operations

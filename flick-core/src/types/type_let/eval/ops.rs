@@ -1,6 +1,8 @@
-//! Arithmetic and comparison on indices: a sum or a comparison of
-//! numbers, the equality of data, and `&&` and `||` that read their right
-//! side only when the left does not decide.
+//! Arithmetic and comparison on indices: exact arithmetic and comparison
+//! of numbers, the equality of data, and `&&` and `||` that read their
+//! right side only when the left does not decide. A number past 128 bits is
+//! a resource limit, a `Nat` below 0 and a zero divisor are outside the
+//! domain; `/` and `%` are Euclidean, so a remainder is never negative.
 
 use super::{Fuel, Stop, index, is_data};
 use crate::types::Checker;
@@ -12,7 +14,7 @@ impl Checker<'_> {
         op: Op,
         a: &Term,
         b: &Term,
-        truth_module: &str,
+        kind: &str,
         env: &[Type],
         fuel: &mut Fuel,
     ) -> Result<Type, Stop> {
@@ -28,7 +30,7 @@ impl Checker<'_> {
         }
         let b = self.index_eval(b, env, fuel)?;
         let b = self.index_forced(b, fuel)?;
-        let answer = |yes: bool| Type::con(truth_module, if yes { "Yes" } else { "No" });
+        let answer = |yes: bool| Type::con(kind, if yes { "Yes" } else { "No" });
         if matches!(op, Op::Eq | Op::Ne) {
             let a = self.normalize_index(&a, fuel)?;
             let b = self.normalize_index(&b, fuel)?;
@@ -40,25 +42,53 @@ impl Checker<'_> {
         let (Some(x), Some(y)) = (number(&a), number(&b)) else {
             return Err(Stop::Stuck);
         };
-        let overflow = || {
-            Stop::Domain(format!(
-                "`{x} {op:?} {y}` leaves the range of a 64-bit index"
-            ))
+        let shown = || format!("{x} {} {y}", symbol(op));
+        let exact = |n: Option<i128>| {
+            n.map(|n| index(Index::Int(n)))
+                .ok_or_else(|| too_large(&shown()))
         };
         Ok(match op {
-            Op::Add => index(Index::Int(x.checked_add(y).ok_or_else(overflow)?)),
-            Op::Sub => index(Index::Int(x.checked_sub(y).ok_or_else(overflow)?)),
-            Op::Mul => index(Index::Int(x.checked_mul(y).ok_or_else(overflow)?)),
+            Op::Add => exact(x.checked_add(y))?,
+            Op::Sub if kind == NAT && y > x => {
+                return Err(Stop::Domain(format!(
+                    "`{}` is below 0, and a `Nat` subtraction stays a natural number",
+                    shown()
+                )));
+            }
+            Op::Sub => exact(x.checked_sub(y))?,
+            Op::Mul => exact(x.checked_mul(y))?,
             Op::Div | Op::Rem if y == 0 => {
                 return Err(Stop::Domain(format!("`{x}` is divided by zero")));
             }
-            Op::Div => index(Index::Int(x.div_euclid(y))),
-            Op::Rem => index(Index::Int(x.rem_euclid(y))),
+            Op::Div => exact(x.checked_div_euclid(y))?,
+            // only `MIN % -1` overflows the computation, and it is 0
+            Op::Rem => exact(x.checked_rem_euclid(y).or(Some(0)))?,
             Op::Lt => answer(x < y),
             Op::Le => answer(x <= y),
             Op::Gt => answer(x > y),
             _ => answer(x >= y),
         })
+    }
+}
+
+/// What the last field of an arithmetic `Term::Op` holds when its result
+/// is a `Nat`, whose subtraction has a domain.
+pub(in crate::types) const NAT: &str = "Nat";
+
+/// The stop of a number past the 128 bits an index holds.
+pub(super) fn too_large(computed: &str) -> Stop {
+    Stop::Limit(format!(
+        "`{computed}` leaves the range of a type-level number, from -2^127 to 2^127 - 1"
+    ))
+}
+
+fn symbol(op: Op) -> &'static str {
+    match op {
+        Op::Add => "+",
+        Op::Sub => "-",
+        Op::Mul => "*",
+        Op::Div => "/",
+        _ => "%",
     }
 }
 
@@ -71,7 +101,7 @@ pub(super) fn truth(value: &Type) -> Option<bool> {
     }
 }
 
-fn number(value: &Type) -> Option<i64> {
+fn number(value: &Type) -> Option<i128> {
     match value {
         Type::Index(i) => match **i {
             Index::Int(n) => Some(n),

@@ -1,0 +1,83 @@
+/// Type-level numbers and symbols, checked by the compiler: each signature
+/// below holds only because the index the compiler computes is the one it
+/// names. The program then prints values labelled with those indices.
+module App.Main exposing (main)
+
+import Platform
+import Row exposing (Some, None)
+
+/// The first scalar of a symbol, or `"?"` for an empty one.
+type First : Symbol -> Symbol
+type let First s =
+  match Symbol.Uncons s with
+  | None -> "?"
+  | Some (c, _) -> Symbol.Cons c ""
+
+/// One step apart and back together: every symbol is its own rebuild.
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+/// The next of four seats around a table, from any seat, even a negative one.
+type NextSeat : Int -> Int
+type let NextSeat n = (n + 1) % 4
+
+/// A decimal digit appended to a number, exactly, past 64 bits too.
+type Digit : Nat -> Nat -> Nat
+type let Digit acc d = 10 * acc + d
+
+/// A value labelled with a symbol.
+type Named (s : Symbol) = Named String
+
+/// A value labelled with a seat.
+type Seat (n : Int) = Seat String
+
+/// A value labelled with a natural number.
+type Counted (n : Nat) = Counted String
+
+name : Named s -> String
+let name named =
+  match named with
+  | Named text -> text
+
+seat : Seat n -> String
+let seat s =
+  match s with
+  | Seat text -> text
+
+count : Counted n -> String
+let count c =
+  match c with
+  | Counted text -> text
+
+// a symbol taken apart by Unicode scalars, as written: the first of
+// "🙂ё" is the emoji, and "é" written with a combining accent starts with "e"
+first : Named (First "🙂ё") -> Named "🙂"
+let first n = n
+
+combining : Named (First "e\u{301}") -> Named "e"
+let combining n = n
+
+rebuilt : Named (Rebuild "🙂ё") -> Named "🙂ё"
+let rebuilt n = n
+
+after_last : Seat (NextSeat 3) -> Seat 0
+let after_last s = s
+
+after_minus_one : Seat (NextSeat (-1)) -> Seat 0
+let after_minus_one s = s
+
+past_64_bits : Counted (Digit 1844674407370955161 6) -> Counted 18446744073709551616
+let past_64_bits c = c
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (name (first (Named "first scalar: 🙂")))
+  Platform.stdout_line (name (combining (Named "first scalar: e")))
+  Platform.stdout_line (name (rebuilt (Named "rebuilt: 🙂ё")))
+  Platform.stdout_line (seat (after_last (Seat "after seat 3: seat 0")))
+  Platform.stdout_line (seat (after_minus_one (Seat "after seat -1: seat 0")))
+  Platform.stdout_line
+    (count (past_64_bits (Counted "1844674407370955161 then 6: 18446744073709551616")))

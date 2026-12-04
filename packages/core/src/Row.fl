@@ -6,8 +6,9 @@ module Row exposing (..)
 kind Truth = @lang row_yes Yes | @lang row_no No
 
 @lang row_field_type
-/// The optional field type returned by `Lookup`.
-kind FieldType = @lang row_none None | @lang row_some Some Type
+/// An optional index, written `Option k`: the type `Lookup` finds, or what
+/// `Symbol.Uncons` takes apart.
+kind FieldType k = @lang row_none None | @lang row_some Some k
 
 @lang row_keys
 /// A list of field labels in canonical order.

@@ -49,6 +49,26 @@ impl Lexer<'_> {
         }
     }
 
+    /// Reports an escape of the char literal at `start..end` that is not
+    /// one Unicode scalar, as a string reports it; `\'` is a char's own.
+    pub(super) fn check_char_escape(&mut self, start: usize, end: usize) {
+        let body = &self.text[start + 1..end - 1];
+        if !body.starts_with('\\') || body == "\\'" {
+            return;
+        }
+        // as the body of a string, whose `"` stands where the `'` does
+        let string = format!("\"{body}\"");
+        let (file, errors) = (self.file, &mut self.errors);
+        scan_string_recover(&string, 0, InterpolationMode::Reject, |err| {
+            let at = StringError {
+                start: err.start + start,
+                end: err.end + start,
+                kind: err.kind,
+            };
+            report_string_error(errors, file, at);
+        });
+    }
+
     /// The part of a string after the `}` of a hole: up to the next hole,
     /// or to the end of the string.
     pub(super) fn string_rest(&mut self) -> SyntaxKind {

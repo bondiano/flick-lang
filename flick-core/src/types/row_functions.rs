@@ -24,22 +24,11 @@ impl Checker<'_> {
         normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
     ) -> Result<Option<Type>, Stop> {
         let args: Vec<&Type> = args.iter().collect();
-        if op == Lang::SymbolAppend {
-            let [prefix, suffix] = args[..] else {
-                return Ok(None);
-            };
-            return Ok(match (normalize(prefix)?, normalize(suffix)?) {
-                (Type::Symbol(mut prefix), Type::Symbol(suffix)) => {
-                    if prefix.len().saturating_add(suffix.len()) > MAX_SYMBOL_BYTES {
-                        return Err(Stop::Domain(format!(
-                            "Symbol.Append exceeds {MAX_SYMBOL_BYTES} UTF-8 bytes"
-                        )));
-                    }
-                    prefix.push_str(&suffix);
-                    Some(Type::Symbol(prefix))
-                }
-                _ => None,
-            });
+        if matches!(
+            op,
+            Lang::SymbolAppend | Lang::SymbolUncons | Lang::SymbolCons
+        ) {
+            return symbol_function(op, &args, normalize);
         }
         let (param, record) = match (op, &args[..]) {
             (Lang::RowLabels, [record]) => (None, *record),
@@ -236,3 +225,59 @@ impl Checker<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// `Symbol.Append`, `Symbol.Uncons` and `Symbol.Cons`: they take symbols
+/// apart and join them by Unicode scalars, which they keep as written,
+/// without normalization. `None` while an argument is unknown.
+fn symbol_function(
+    op: Lang,
+    args: &[&Type],
+    normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+) -> Result<Option<Type>, Stop> {
+    let symbol = |t: Type| match t {
+        Type::Symbol(s) => Some(s),
+        _ => None,
+    };
+    match (op, args) {
+        (Lang::SymbolUncons, [s]) => {
+            let Some(s) = symbol(normalize(s)?) else {
+                return Ok(None);
+            };
+            let mut chars = s.chars();
+            Ok(Some(match chars.next() {
+                None => Type::lang(Lang::RowNone),
+                Some(c) => Type::app(
+                    Type::lang(Lang::RowSome),
+                    Type::Tuple(vec![
+                        Type::Index(Box::new(Index::Char(c))),
+                        Type::Symbol(chars.as_str().to_owned()),
+                    ]),
+                ),
+            }))
+        }
+        (Lang::SymbolCons, [c, s]) => {
+            let Type::Index(c) = normalize(c)? else {
+                return Ok(None);
+            };
+            let (Index::Char(c), Some(s)) = (*c, symbol(normalize(s)?)) else {
+                return Ok(None);
+            };
+            joined(c.encode_utf8(&mut [0; 4]), &s, "Symbol.Cons").map(Some)
+        }
+        (Lang::SymbolAppend, [a, b]) => match (symbol(normalize(a)?), symbol(normalize(b)?)) {
+            (Some(a), Some(b)) => joined(&a, &b, "Symbol.Append").map(Some),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// `a` then `b`, within the size a computed symbol may reach.
+fn joined(a: &str, b: &str, op: &str) -> Result<Type, Stop> {
+    if a.len().saturating_add(b.len()) > MAX_SYMBOL_BYTES {
+        return Err(Stop::Limit(format!(
+            "{op} makes a symbol of more than {MAX_SYMBOL_BYTES} UTF-8 bytes"
+        )));
+    }
+    Ok(Type::Symbol(format!("{a}{b}")))
+}

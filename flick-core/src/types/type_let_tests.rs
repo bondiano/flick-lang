@@ -3,7 +3,8 @@
 use crate::diagnostics::codes;
 use crate::iface::{self, Decl, Namespace};
 use crate::ir::tests::{check_text, check_text_with, lower_text};
-use crate::types::{builtins, classes, gadt::refine::Refined};
+use crate::types::kinds::Kind;
+use crate::types::{builtins, classes, gadt::refine::Refined, lang};
 use flick_ir::{Expr, ExprKind, ItemKind};
 
 /// A `type let` is published with the kind of its signature, and one left
@@ -356,4 +357,28 @@ fn a_field_that_waits_on_a_call_is_refused() {
     };
     assert!(refused.starts_with("FLICK-P012"), "{refused}");
     assert!(refused.contains("`Holder`"), "{refused}");
+}
+
+/// Each type-level primitive of the core library is declared with a kind
+/// of as many arrows as the evaluator gives it arguments: its lang item is
+/// its identity, its declaration its kind.
+#[test]
+fn each_primitive_is_declared_with_its_arity() {
+    fn arrows(kind: &Kind) -> usize {
+        match kind {
+            Kind::Arrow(_, result) | Kind::Fun(_, result) => 1 + arrows(result),
+            _ => 0,
+        }
+    }
+    for (op, arity) in lang::PRIMITIVES {
+        let item = lang::table().find(op).expect("declared");
+        let interface = (builtins::builtins().iter())
+            .find(|i| i.module == item.module)
+            .expect("a core module");
+        let export = (interface.exports.iter())
+            .find(|e| e.entity.namespace == Namespace::Type && e.entity.name == item.name)
+            .expect("exported");
+        let kind = &export.definition.as_ref().expect("defined").kind;
+        assert_eq!(arrows(kind), arity, "{} : {kind}", item.label);
+    }
 }

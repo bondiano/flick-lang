@@ -327,11 +327,11 @@ impl Checker<'_> {
                 };
                 params.push(self.index_irrefutable(param, &from, &mut cx));
             }
-            let term = match decl.nodes().find(|n| n.kind == K::TypeBlock) {
+            let mut term = match decl.nodes().find(|n| n.kind == K::TypeBlock) {
                 Some(body) => self.index(body, &kind, &mut cx),
                 None => index::reported(),
             };
-            self.settle_indices(&mut cx);
+            self.settle_indices(&mut cx, &mut term);
             // a cycle keeps its calls, which never finish unfolding
             if !cyclic.contains(&decl.range())
                 && let Some(TypeDef {
@@ -394,8 +394,8 @@ impl Checker<'_> {
             cx.locals.push((var.name.clone(), var.kind.clone()));
             cx.outer.push(var.ty.clone());
         }
-        let term = self.index(node, expected, &mut cx);
-        self.settle_indices(&mut cx);
+        let mut term = self.index(node, expected, &mut cx);
+        self.settle_indices(&mut cx, &mut term);
         let thunk = Type::Index(Box::new(Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(term),
@@ -453,6 +453,9 @@ impl Checker<'_> {
         match stop {
             Stop::Domain(why) => {
                 self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
+            }
+            Stop::Limit(why) => {
+                self.error(codes::T100, self.span(node), format!("reducing `{text}` stops: {why}"));
             }
             _ => self.error(
                 codes::T100,

@@ -123,12 +123,13 @@ impl Checker<'_> {
             if lang::is(Lang::List, &module, name) {
                 return Kind::List(Box::new(element.clone()));
             }
-            if *element == Kind::Type && lang::is(Lang::Option, &module, name) {
+            if lang::is(Lang::Option, &module, name) {
                 let item = lang::item(Lang::RowFieldType);
-                return Kind::Named {
+                let option = Kind::Named {
                     module: item.module.clone(),
                     name: item.name.clone(),
                 };
+                return Kind::App(Box::new(option), Box::new(element.clone()));
             }
         }
         let Form::Kind { params, .. } = def.form else {

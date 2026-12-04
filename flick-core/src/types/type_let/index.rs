@@ -32,6 +32,8 @@ pub(super) struct Elab {
     pub(super) numbers: Vec<(Span, String, Kind, bool)>,
     /// Empty lists, with the kind of their elements.
     pub(super) empties: Vec<(Span, Kind)>,
+    /// The kinds of the subtractions whose kind is open, `?i` in the term.
+    pub(super) subtractions: Vec<Kind>,
     /// Whether the parser reported part of the expression.
     pub(super) broken: bool,
     /// Where the expression stands in a type, what a new type variable

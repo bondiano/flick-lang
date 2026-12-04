@@ -18,7 +18,7 @@ use crate::types::ty::{Ctor, Lit, Pat};
 /// The largest `Nat` literal a pattern spells as `Succ`s; a larger one is
 /// one value among infinitely many.
 // shortcut: a literal above this needs a `_` arm to cover Nat; lift it with a count of Succs
-const SPELLED_NAT: i64 = 64;
+const SPELLED_NAT: i128 = 64;
 
 impl Checker<'_> {
     /// A pattern of kind `expected`, its names bound in `cx` once each.

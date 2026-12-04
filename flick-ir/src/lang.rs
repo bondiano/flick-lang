@@ -266,4 +266,6 @@ lang_items! {
     RowRenameKeys = "row_rename_keys",
     RowOverlay = "row_overlay",
     SymbolAppend = "symbol_append",
+    SymbolUncons = "symbol_uncons",
+    SymbolCons = "symbol_cons",
 }

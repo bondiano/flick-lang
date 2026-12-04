@@ -24,6 +24,7 @@ impl Checker<'_> {
         for (ty, span) in mem::take(&mut self.indices.pending) {
             let found = match self.index_normal(&self.zonk(&ty)) {
                 Err(Stop::Domain(why)) => (codes::T096, why),
+                Err(Stop::Limit(why)) => (codes::T100, why),
                 Err(Stop::Budget) => (
                     codes::T100,
                     format!(

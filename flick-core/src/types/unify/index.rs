@@ -97,7 +97,7 @@ impl Checker<'_> {
             .borrowed_head_observing(t, false, &mut |_, _| true)
             .into_owned();
         self.index_normal(&head).map_err(|stop| match stop {
-            Stop::Domain(why) => why,
+            Stop::Domain(why) | Stop::Limit(why) => why,
             _ => "type-level computation exceeds the reduction budget".to_owned(),
         })
     }

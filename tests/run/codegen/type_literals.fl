@@ -1,0 +1,65 @@
+module Main exposing (main)
+
+import Platform
+import Row exposing (Some, None)
+
+// one step apart and back together, so every symbol is its own rebuild
+type Rebuild : Symbol -> Symbol
+type let Rebuild s =
+  match Symbol.Uncons s with
+  | None -> ""
+  | Some (c, rest) -> Symbol.Cons c rest
+
+// the four toys take turns, from any start
+type Turn : Int -> Int
+type let Turn n = (n + 1) % 4
+
+// values labelled with a type-level index
+type Label (s : Symbol) = Label String
+
+type Toy (n : Int) = Toy String
+
+type Size (n : Nat) = Size String
+
+text : Label s -> String
+let text label =
+  match label with
+  | Label s -> s
+
+toy : Toy n -> String
+let toy t =
+  match t with
+  | Toy s -> s
+
+size : Size n -> String
+let size s =
+  match s with
+  | Size s -> s
+
+// each signature holds because the computed index is the one written
+rebuilt : Label (Rebuild "🙂ё\n") -> Label "🙂ё\n"
+let rebuilt l = l
+
+built : Label (Symbol.Cons '🙂' "ё") -> Label "🙂ё"
+let built l = l
+
+next : Toy (Turn 3) -> Toy 0
+let next t = t
+
+before : Toy (Turn (-2)) -> Toy 3
+let before t = t
+
+large : Size (18446744073709551615 + 1) -> Size 18446744073709551616
+let large s = s
+
+digits : Size (10 * 123 + 4) -> Size 1234
+let digits s = s
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (text (rebuilt (Label "rebuilt")))
+  Platform.stdout_line (text (built (Label "🙂ё")))
+  Platform.stdout_line (toy (next (Toy "first toy")))
+  Platform.stdout_line (toy (before (Toy "last toy")))
+  Platform.stdout_line (size (large (Size "past 64 bits")))
+  Platform.stdout_line (size (digits (Size "1234")))

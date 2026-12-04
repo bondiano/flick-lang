@@ -67,7 +67,10 @@ impl Checker<'_> {
             let span = at.unwrap_or_else(|| self.item_span());
             let budget = [&a, &b].iter().any(|t| {
                 let mut fuel = Fuel::new(eval::STEPS);
-                self.normalize_index(t, &mut fuel) == Err(Stop::Budget)
+                matches!(
+                    self.normalize_index(t, &mut fuel),
+                    Err(Stop::Budget | Stop::Limit(_))
+                )
             });
             let (shown_a, shown_b) = (self.show(&a), self.show(&b));
             if budget {

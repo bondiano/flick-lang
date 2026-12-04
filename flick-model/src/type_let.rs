@@ -1,9 +1,13 @@
 //! The bodies of `type let`s in the model: a first-order language of names,
-//! types with holes, `if` on `Yes` and `No`, `match` on type constructors
-//! and members of kinds, and calls of `type let`s, translated from the body
-//! flick-core checked. A body with any other form is not kept: the calls of
-//! its `type let` wait for good. [`reduce`] runs the calls of a type.
+//! types with holes, literals, tuples and lists, arithmetic and comparison,
+//! `if` on `Yes` and `No`, `match` on type constructors, members of kinds,
+//! numbers, literals and tuples, and calls of `type let`s and of the
+//! primitives of the core library, translated from the body flick-core
+//! checked. A body with any other form, or with an argument that computes,
+//! is not kept: the calls of its `type let` wait for good. [`reduce`] runs
+//! the calls of a type.
 
+mod prims;
 mod reduce;
 
 use std::collections::HashMap;
@@ -15,6 +19,7 @@ use crate::check::{Inst, substitute as substitute_all};
 use crate::decls::Decls;
 use crate::syntax::{Name, Path};
 use crate::translate::types::Types;
+use crate::translate::types::index::{INDEX, number};
 use crate::types::{Type, Var};
 pub(crate) use reduce::Reducer;
 
@@ -41,6 +46,14 @@ pub enum Expr {
     Call(Path, Vec<Expr>),
     /// A type applied to arguments, as `List Int`.
     Apply(Box<Expr>, Vec<Expr>),
+    Tuple(Vec<Expr>),
+    /// A list, built by the rigid `Cons` and `Nil` of index data.
+    List(Vec<Expr>),
+    /// `Succ n`: the number after `n`, or the rigid `Succ` of a variable.
+    Succ(Box<Expr>),
+    /// An operator, with what flick-core keeps beside it: the module of the
+    /// `Truth` of a comparison, or `Nat` for arithmetic on naturals.
+    Op(fc::Op, Box<Expr>, Box<Expr>, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,8 +61,15 @@ pub enum Pat {
     Any,
     /// A name, bound to what it matches.
     Var,
-    /// A type constructor or a member of a kind, applied to its fields.
+    /// A type constructor or a member of a kind, applied to its fields;
+    /// `Nil` and `Cons` of index data too.
     Con(Path, Vec<Pat>),
+    Zero,
+    /// `Succ n` of a natural number.
+    Succ(Box<Pat>),
+    /// A number, a character or a symbol, as the constant it is.
+    Lit(Type),
+    Tuple(Vec<Pat>),
 }
 
 /// The model's body of a `type let`, if each of its forms has one; `lets`
@@ -80,6 +100,10 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
                 .collect(),
         ),
         fc::Term::If(c, yes, no) => Expr::If(go(c)?, go(yes)?, go(no)?),
+        fc::Term::Lit(lit) => Expr::Ty(literal(lit), Vec::new()),
+        fc::Term::Tuple(items) => Expr::Tuple(exprs(tr, lets, items)?),
+        fc::Term::List(items) => Expr::List(exprs(tr, lets, items)?),
+        fc::Term::Op(op, a, b, kind) => Expr::Op(*op, go(a)?, go(b)?, kind.clone()),
         fc::Term::Match(subject, arms) => Expr::Match(
             go(subject)?,
             (arms.iter())
@@ -98,7 +122,11 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
             let lazy = |a: &&fc::Term| {
                 matches!(
                     a,
-                    fc::Term::Var(_) | fc::Term::Ty(..) | fc::Term::Let { .. } | fc::Term::App(..)
+                    fc::Term::Var(_)
+                        | fc::Term::Ty(..)
+                        | fc::Term::Lit(_)
+                        | fc::Term::Let { .. }
+                        | fc::Term::App(..)
                 )
             };
             let n = args.len();
@@ -110,6 +138,20 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
                     let path = Path::new(module, name);
                     (n >= *lets.get(&path)?).then_some(Expr::Call(path, args))?
                 }
+                // a primitive with all its arguments is a call the reducer runs
+                fc::Term::Builtin(fc::Builtin::Row(op))
+                    if Some(n) == fc::lang::primitive_arity(*op) =>
+                {
+                    let item = fc::lang::item(*op);
+                    Expr::Call(Path::new(&item.module, &item.name), args)
+                }
+                fc::Term::Builtin(fc::Builtin::Succ) if n == 1 => {
+                    Expr::Succ(Box::new(args.into_iter().next()?))
+                }
+                fc::Term::Builtin(fc::Builtin::Cons) if n == 2 => {
+                    Expr::Apply(Box::new(Expr::Ty(rigid("Cons"), Vec::new())), args)
+                }
+                fc::Term::Builtin(_) => return None,
                 head => Expr::Apply(go(head)?, args),
             }
         }
@@ -117,14 +159,42 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
     })
 }
 
+fn exprs(tr: &Types, lets: &HashMap<Path, usize>, items: &[fc::Term]) -> Option<Vec<Expr>> {
+    items.iter().map(|t| expr(tr, lets, t)).collect()
+}
+
+/// The constant a literal is in the model.
+fn literal(lit: &fc::Lit) -> Type {
+    match lit {
+        fc::Lit::Int(n) => number(*n),
+        fc::Lit::Char(c) => Types::char(*c),
+        fc::Lit::Symbol(s) => Types::symbol(s),
+    }
+}
+
+fn rigid(name: &str) -> Type {
+    Type::con(INDEX, name)
+}
+
 fn pat(tr: &Types, p: &fc::Pat) -> Option<Pat> {
-    let fc::Pat::Con(Ctor::Member { module, name } | Ctor::Type { module, name }, fields) = p
-    else {
-        return match p {
-            fc::Pat::Any => Some(Pat::Any),
-            fc::Pat::Var => Some(Pat::Var),
-            _ => None,
-        };
+    let fields_of = |fields: &[fc::Pat]| fields.iter().map(|f| pat(tr, f)).collect::<Option<_>>();
+    let (module, name, fields) = match p {
+        fc::Pat::Any => return Some(Pat::Any),
+        fc::Pat::Var => return Some(Pat::Var),
+        fc::Pat::Con(Ctor::Member { module, name } | Ctor::Type { module, name }, fields) => {
+            (module, name, fields)
+        }
+        fc::Pat::Con(Ctor::Zero, _) => return Some(Pat::Zero),
+        fc::Pat::Con(Ctor::Succ, fields) => {
+            return Some(Pat::Succ(Box::new(pat(tr, fields.first()?)?)));
+        }
+        fc::Pat::Con(Ctor::Lit(lit), _) => return Some(Pat::Lit(literal(lit))),
+        fc::Pat::Con(Ctor::Tuple(_), fields) => return Some(Pat::Tuple(fields_of(fields)?)),
+        fc::Pat::Con(Ctor::Nil, _) => return Some(Pat::Con(Path::new(INDEX, "Nil"), Vec::new())),
+        fc::Pat::Con(Ctor::Cons, fields) => {
+            return Some(Pat::Con(Path::new(INDEX, "Cons"), fields_of(fields)?));
+        }
+        _ => return None,
     };
     // the constructor as the model has it: a form of the core, as `Ref a`
     // or `Eff r e a`, is no nominal type applied to its fields
