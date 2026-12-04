@@ -276,7 +276,7 @@ const SEMANTICS_APP_FL: &str = r#"module App exposing (main)
 import Types exposing (Color(..), Shape(..), Note, Envelope(..), Custom(..))
 
 id_poly : a -> a
-let id_poly x = x
+let id_poly x = /* a generic function of this module */ x
 
 go_roundtrip : a -> a
 foreign pure go_roundtrip from "./adt_ffi.mjs" "goRoundtrip"

@@ -115,7 +115,7 @@ main : Unit ->{Host.Console} Unit
 let main () =
   let pr_i = poly_bounce 2 7
   let pr_s = poly_bounce 2 "ok"
-  let (hr_i, hr_s) = apply_hr (fun x -> x) (pr_i, pr_s)
+  let (hr_i, hr_s) = apply_hr identity (pr_i, pr_s)
   let local_hash =
     unpack packed_hashed as K in show 5 ++ " " ++ shown 6 ++ " " ++ show (Some 5)
   let local_brack =
