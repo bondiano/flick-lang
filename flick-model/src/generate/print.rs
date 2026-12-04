@@ -107,19 +107,21 @@ fn expr(e: &Term, col: usize) -> String {
         Term::Let(x, Some(s), e, rest) if matches!(&**rest, Term::Var(y) if y == x) => {
             format!("({} : {})", expr(e, col), scheme(s))
         }
-        // the record is a leaf (`holes.rs` `update`), the field on a line of
-        // its own when it is long, deeper than the arms of what is around
-        Term::Update(r, l, v) => {
-            let v = expr(v, col + 4);
-            let pad = " ".repeat(col + 4);
-            let sep = if v.contains('\n') {
-                format!("\n{pad}")
-            } else {
-                " ".into()
-            };
-            format!("{{ ...({});{sep}{l} = {v} }}", expr(r, col))
-        }
-        Term::Overlay(a, b) => format!("{{ ...{}; ...{} }}", expr(a, col), expr(b, col)),
+        // the record is a leaf (`holes.rs` `update`)
+        Term::Update(r, l, v) => entries(
+            &[
+                format!("...({})", expr(r, inner)),
+                format!("{l} = {}", expr(v, inner)),
+            ],
+            inner,
+        ),
+        Term::Overlay(a, b) => entries(
+            &[
+                format!("...{}", expr(a, inner)),
+                format!("...{}", expr(b, inner)),
+            ],
+            inner,
+        ),
         Term::List(xs) => format!("[{}]", list(xs.iter().map(|x| expr(x, col)), ", ")),
         Term::Global(p) if &*p.module == MODULE => p.name.to_string(),
         // by the module that exposes it: `List.get` of `List.Core`
@@ -131,16 +133,10 @@ fn expr(e: &Term, col: usize) -> String {
         Term::Lam(x, body) => format!("(fun {x} ->\n{})", block(body, inner)),
         Term::Tuple(xs) => format!("({})", list(xs.iter().map(|x| expr(x, col)), ", ")),
         Term::Record(fs) => {
-            let fields: Vec<String> = fs
-                .iter()
+            let fields: Vec<String> = (fs.iter())
                 .map(|(l, x)| format!("{l} = {}", expr(x, inner)))
                 .collect();
-            if fields.iter().any(|f| f.contains('\n')) {
-                let pad = " ".repeat(inner);
-                format!("{{\n{pad}{} }}", fields.join(&format!("\n{pad}")))
-            } else {
-                format!("{{ {} }}", fields.join("; "))
-            }
+            entries(&fields, inner)
         }
         // a method: flick-core resolves its dictionary
         Term::Field(r, l) if is_dict(r) => l.to_string(),
@@ -171,6 +167,19 @@ fn expr(e: &Term, col: usize) -> String {
         }
         Term::App(..) | Term::Apply(..) => app(e, col),
         other => panic!("the generator makes no {other:?} outside a block"),
+    }
+}
+
+/// The entries of a record printed at column `inner`: on one line when
+/// each fits on one, else each on a line of its own at `inner`. A line inside
+/// an entry has to go deeper than the first entry, which an entry after
+/// something else on the line would not (`FLICK-S009`).
+fn entries(entries: &[String], inner: usize) -> String {
+    if entries.iter().any(|e| e.contains('\n')) {
+        let pad = " ".repeat(inner);
+        format!("{{\n{pad}{} }}", entries.join(&format!("\n{pad}")))
+    } else {
+        format!("{{ {} }}", entries.join("; "))
     }
 }
 

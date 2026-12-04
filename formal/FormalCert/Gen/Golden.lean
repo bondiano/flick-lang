@@ -1523,11 +1523,13 @@ theorem program25 (S : Sig) (_ : GenSig S) :
 --             (from_result (Err (Bad ""))) })
 --         with
 --         | Oops x11 ->
---           { ...{ a = (shape_of (js_of "a")); b = () }; ...{
---             a = (scope s12 {
---               let h13 =
---                 (open_scoped "x")
---               (shape_of (js_of "a")) }) } }
+--           {
+--             ...{ a = (shape_of (js_of "a")); b = () }
+--             ...{
+--               a = (scope s12 {
+--                 let h13 =
+--                   (open_scoped "x")
+--                 (shape_of (js_of "a")) }) } }
 --         | Bad x14 when (try
 --             (try
 --                 (match false with
