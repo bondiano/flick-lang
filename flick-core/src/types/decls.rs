@@ -40,7 +40,6 @@ impl Checker<'_> {
         }
         self.declare_type_lets(decls);
         self.kind_signatures(decls);
-        let type_lets = self.check_type_lets(decls);
         // `@stores`: foreign code puts functions in its values (hidden storage)
         for name in makers::marked(decls, self.text, "stores", K::Con) {
             if let Some(TypeDef {
@@ -120,6 +119,10 @@ impl Checker<'_> {
         for p in &pending {
             self.check_abi(p.node, &p.name);
         }
+        // after the types: a constructor's parameter takes its kind from the
+        // type's body, and a type that applies a `type let` reduces when compared
+        let type_lets = self.check_type_lets(decls);
+        self.reduce_declared_types();
         self.close_type_lets(type_lets);
     }
 

@@ -138,7 +138,10 @@ fn substituted_row_functions_lower_to_their_records_and_open_shapes_wait() {
             .lower(&record(Type::app(Type::lang(Lang::Option), int.clone())))
             .expect("a closed record has a layout");
         assert_eq!(lower.lower(&applied(record(int))), Some(expected));
-        assert_eq!(lower.lower(&applied(input)), None);
+        // an open shape waits: a value of it takes the call's answer as a
+        // hidden type parameter, which the call names
+        let open = lower.lower(&applied(input)).map(|t| t.to_string());
+        assert_eq!(open.as_deref(), Some("Row.MapTypes Option r"));
         assert_eq!(lower.lower(&Type::lang(Lang::RowMapTypes)), None);
     });
 }

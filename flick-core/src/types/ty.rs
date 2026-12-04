@@ -487,7 +487,12 @@ mod index_serde;
 mod index_walk;
 pub use index::{Body, Builtin, Ctor, Fun, Index, Lam, Lit, Op, Pat, Term};
 pub(crate) use index_serde::body_option;
-pub use index_walk::{Rename, Visit};
+
+/// What the type level is built of, for the crates that read it.
+pub mod level {
+    pub use super::index::{Body, Builtin, Ctor, Fun, Index, Pat, Term};
+    pub use super::index_walk::{Rename, Visit};
+}
 
 #[cfg(test)]
 mod tests;

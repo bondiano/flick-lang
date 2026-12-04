@@ -1,0 +1,70 @@
+module App.TypeConversion exposing (
+  Truth(..),
+  Verdict(..),
+  Box(..),
+  Describe,
+  first,
+  wanted,
+  wrapped,
+  twice,
+  Shape(..),
+  shaped,
+)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+type Always : Truth -> Truth
+type let Always x = Yes
+
+// `t` stays unknown: the equality is never decided
+first : ElemOrSelf t -> Int
+let first x = x
+
+class Describe a =
+  describe : a -> String
+
+instance Describe (Verdict No) =
+  let describe _ = "no"
+
+// `Always b` is `Yes` whatever `b` is: no instance argument is invented
+wanted : Verdict (Always b) -> String
+let wanted v = describe v
+
+type Box f = Box (f Int)
+
+// a function promises only to be applied: a constructor's parameter matches it
+type Wrap : (Type -> Type) -> Type
+type let Wrap f = Box f
+
+type Twice : Type -> Type
+type let Twice t = List (List t)
+
+twice : Box Twice -> Unit
+let twice _ = ()
+
+wrapped : Wrap Option -> Unit
+let wrapped _ = ()
+
+// a branch cannot learn anything from a call that waits for the
+// constructor's own type
+type Shape (t : Type) =
+  | Elem : Shape (ElemOrSelf a)
+
+shaped : Shape Int -> Unit
+let shaped s =
+  match s with
+  | Elem -> ()
+
+//~ FLICK-T101 @29:15-29:16 whether `ElemOrSelf t` is `Int` waits for a type that stays unknown: a type-level call is equal to a type only once it reduces
+//~ FLICK-C001 @39:16-39:24 no instance for `Describe (Verdict Yes)`; instances of `Describe`: `Describe (Verdict No)`
+//~ FLICK-T102 @45:23-45:24 `f` is a type-level function, which this position cannot take: it takes a type constructor it may match, such as `Option`
+//~ FLICK-T102 @50:13-50:18 `Twice` is a type-level function, which this position cannot take: it takes a type constructor it may match, such as `Option`
+//~ FLICK-T057 @64:5-64:9 the type of the matched value is not known here, and this constructor refines it: annotate the value or the function

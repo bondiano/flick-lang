@@ -2,8 +2,9 @@
 
 use crate::diagnostics::codes;
 use crate::iface::{self, Decl, Namespace};
-use crate::ir::tests::{check_text, check_text_with};
+use crate::ir::tests::{check_text, check_text_with, lower_text};
 use crate::types::{builtins, classes, gadt::refine::Refined};
+use flick_ir::{Expr, ExprKind, ItemKind};
 
 /// A `type let` is published with the kind of its signature, and one left
 /// to inference with its open kind closed: an interface holds no open kind.
@@ -290,4 +291,69 @@ fn a_recursive_kind_occurs_only_in_strictly_positive_positions() {
     );
     // a kind that is not recursive may take functions
     assert!(diagnostics("module App.Kinds exposing (Pred)\nkind Truth = Yes | No\nkind Pred k = Pred (k -> Truth)\n").is_empty());
+}
+
+const ELEM_OR_SELF: &str = "type ElemOrSelf : Type -> Type\n\
+                            type let ElemOrSelf t =\n  match t with\n  | List a -> a\n  | other -> other\n";
+
+/// The type arguments every use of `pick` in `e` passes.
+fn uses(e: &Expr, out: &mut Vec<String>) {
+    if let ExprKind::Global {
+        name, type_args, ..
+    } = &e.kind
+        && name == "pick"
+    {
+        out.extend(type_args.iter().map(ToString::to_string));
+    }
+    e.each_child(&mut |child| uses(child, out));
+}
+
+/// A function whose own type waits on a type-level call takes the call's
+/// answer as a hidden type parameter, which each use passes reduced.
+#[test]
+fn a_call_that_waits_is_a_hidden_type_parameter_of_its_function() {
+    let src = format!(
+        "module App.Kinds exposing (picked)\n{ELEM_OR_SELF}\
+         pick : ElemOrSelf t -> t -> ElemOrSelf t\n\
+         let pick x _ = x\n\
+         picked : Int\n\
+         let picked = pick 5 [1, 2]\n"
+    );
+    let module = lower_text("App.Kinds", &src).expect("compiles");
+    let pick = module.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Value {
+            name, type_params, ..
+        } if name == "pick" => Some(type_params.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        pick.expect("lowered"),
+        ["t", "App.Kinds.ElemOrSelf t"],
+        "the call is a parameter after the written ones"
+    );
+    let mut passed = Vec::new();
+    for item in &module.items {
+        item.each_body(&mut |body| uses(body, &mut passed));
+    }
+    assert_eq!(
+        passed,
+        ["Prelude.List Prelude.Int", "Prelude.Int"],
+        "the use passes the answer"
+    );
+}
+
+/// A declared type takes no hidden parameter, so a field that waits on a
+/// call over the type's parameters is refused.
+#[test]
+fn a_field_that_waits_on_a_call_is_refused() {
+    let src = format!(
+        "module App.Kinds exposing (Holder(..))\n{ELEM_OR_SELF}\
+         type Holder t = Holder (ElemOrSelf t)\n"
+    );
+    let found = diagnostics(&src);
+    let [refused] = found.as_slice() else {
+        panic!("one refusal: {found:?}")
+    };
+    assert!(refused.starts_with("FLICK-P012"), "{refused}");
+    assert!(refused.contains("`Holder`"), "{refused}");
 }

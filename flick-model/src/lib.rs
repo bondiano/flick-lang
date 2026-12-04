@@ -29,5 +29,6 @@ pub mod run;
 pub mod subst;
 pub mod syntax;
 pub mod translate;
+pub mod type_let;
 pub mod types;
 pub mod variance;

@@ -238,7 +238,7 @@ impl Relocation<'_> {
                 self.name(module, name);
             }
             K::Row(inner) | K::List(inner) => self.kind(inner),
-            K::Arrow(param, result) | K::App(param, result) => {
+            K::Arrow(param, result) | K::Fun(param, result) | K::App(param, result) => {
                 self.kind(param);
                 self.kind(result);
             }

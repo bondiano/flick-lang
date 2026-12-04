@@ -1,0 +1,108 @@
+module App.TypeConversion exposing (
+  Truth(..),
+  Verdict(..),
+  Proof(..),
+  Box(..),
+  Describe,
+  picked,
+  answered,
+  otherwise,
+  twice,
+  kept,
+  same,
+  proved,
+  described,
+  boxed,
+  listed,
+)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+type F : Truth -> Type
+type let F b = if b then List Int else String
+
+type Always : Truth -> Truth
+type let Always x = Yes
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes
+
+// `ElemOrSelf t ~ Int` waits until the second argument gives `t`
+pick : ElemOrSelf t -> t -> ElemOrSelf t
+let pick x _ = x
+
+picked : Int
+let picked = pick 5 [1, 2]
+
+// `ElemOrSelf (F b)` waits for `b`; each substitution gives its answer
+via : Verdict b -> ElemOrSelf (F b) -> ElemOrSelf (F b)
+let via _ x = x
+
+yes : Verdict Yes
+let yes = Verdict
+
+no : Verdict No
+let no = Verdict
+
+answered : Int
+let answered = via yes 3
+
+otherwise : String
+let otherwise = via no "x"
+
+// a polymorphic caller passes its own hidden parameter on
+twice : ElemOrSelf t -> t -> (ElemOrSelf t, ElemOrSelf t)
+let twice x t =
+  let y = pick x t
+  (y, pick y t)
+
+// a local value whose type waits on its own parameter
+kept : Int
+let kept =
+  keep : ElemOrSelf a -> a -> ElemOrSelf a
+  let keep x _ = x
+  keep 40 [2] + String.length (keep "s" "t")
+
+// `Always Yes` and `Always No` are both `Yes`
+same : Verdict (Always Yes) -> Verdict (Always No)
+let same v = v
+
+type Proof (v : Truth) =
+  | Proved : Proof Yes
+  | Always : Proof (Always No)
+
+// both constructors index `Yes`: neither tells a branch that `Yes ~ No`
+proved : Proof Yes -> Int
+let proved p =
+  match p with
+  | Proved -> 1
+  | Always -> 2
+
+class Describe a =
+  describe : a -> String
+
+instance Describe (Verdict Yes) =
+  let describe _ = "yes"
+
+// the constraint reduces to the instance's head
+described : String
+let described = describe (Verdict : Verdict (Not No))
+
+type Box f = Box (f Int)
+
+type alias Opt = Option
+
+// an alias of a constructor takes a constructor's place
+boxed : Box Opt -> Unit
+let boxed _ = ()
+
+listed : List a -> List a
+let listed xs = xs

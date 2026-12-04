@@ -59,6 +59,9 @@ pub(super) fn kind_description(kind: &Kind) -> &'static str {
             "A kind variable of a kind signature: each use of the declaration chooses its kind."
         }
         Kind::Arrow(_, _) => ARROW_KIND_DESCRIPTION,
+        Kind::Fun(_, _) => {
+            "The kind of a type-level function: it can be applied, but not matched or taken apart as a type constructor can."
+        }
         Kind::Meta(_) => {
             "A kind still being inferred from how its type variable is used. If nothing determines it, the kind becomes `Type`."
         }

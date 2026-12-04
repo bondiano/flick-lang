@@ -15,6 +15,7 @@ use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 mod contracts;
+pub(crate) mod index;
 mod record_queries;
 #[cfg(test)]
 mod tests;
@@ -84,6 +85,8 @@ fn add_caps(t: &fc::Type, out: &mut Caps) {
 pub(crate) struct Types<'a> {
     params: &'a HashMap<Path, Vec<Kind>>,
     vars: Vec<(Rc<str>, Kind)>,
+    /// How many parameters each `type let` takes, when known.
+    lets: Option<&'a HashMap<Path, usize>>,
     lacks: Vec<record_queries::Absence>,
 }
 
@@ -92,14 +95,22 @@ impl<'a> Types<'a> {
         Self {
             params,
             vars: Vec::new(),
+            lets: None,
             lacks: Vec::new(),
         }
+    }
+
+    /// Translation that knows the `type let`s, so that it keeps their calls.
+    pub fn with_lets(mut self, lets: &'a HashMap<Path, usize>) -> Self {
+        self.lets = Some(lets);
+        self
     }
 
     fn under(&self, vars: &[Binder], constraints: &[fc::Type]) -> Self {
         let mut inner = Self {
             params: self.params,
             vars: self.vars.clone(),
+            lets: self.lets,
             lacks: self
                 .lacks
                 .iter()
@@ -257,6 +268,8 @@ impl<'a> Types<'a> {
             {
                 result
             }
+            fc::Type::Index(i) => self.index(i),
+            fc::Type::Symbol(s) => Self::symbol(s),
             other => Type::Con(Path::new("?", &format!("{other:?}"))),
         }
     }

@@ -1,0 +1,168 @@
+# Type-level computation and conversion
+
+This page states the rules the checker uses for `type let` (RFC #1348,
+epic #1350): how an application of a type-level function reduces, when two
+types that contain one are equal, and what unification, GADT refinement and
+class search may conclude from such an equality. The checker
+(`flick-core/src/types/type_let/`) and the reference model (`flick-model`)
+implement these rules independently. No Lean theorem covers them yet:
+higher-order index reduction and the checked conversion boundary are #1374,
+and the Lean fragment of [core.md](core.md) has neither kinds nor type-level
+lambdas, so its existing theorems are unaffected.
+
+## Values and calls
+
+An index is data of a kind: a number of `Nat` or `Int`, a `Char`, a
+`Symbol`, a list, a tuple, a member of a `kind` declaration applied to its
+fields, or a type of kind `Type`. A type-level function is a `type let`, a
+`fun`, a constructor used as a function, or an operation of the core library
+on records and symbols (`Row.Labels`, `Row.MapTypes`, `Symbol.Append` and the
+others). `F a₁ … aₙ` with fewer arguments than `F` takes is a value. With as
+many it is a call, which either reduces or waits.
+
+The interface of a module carries the checked body of each of its `type
+let`s, so a call of one from another module reduces as it does at home. A
+cycle of `type let`s without `rec` is reported (`FLICK-T096`) and keeps its
+calls.
+
+Arguments are passed unevaluated: a call's argument is computed only when
+the body uses it, so `If Yes 3 (Count 1000000)` is `3` without counting.
+Binders are de Bruijn indices, so substitution never captures and terms equal
+up to the names of their binders are equal.
+
+## Reduction
+
+A `match` tries its arms in source order. For each arm the scrutinee is
+reduced only as far as the pattern needs, with three outcomes:
+
+- **match**: the arm is taken;
+- **apart**: the scrutinee can never match the pattern, because a
+  constructor, number or character differs; the next arm is tried;
+- **unknown**: the scrutinee is a variable, an unsolved unknown or a call that
+  waits; the whole call waits.
+
+An earlier arm is therefore skipped only when it is provably apart from the
+scrutinee. `ElemOrSelf t` with `t` unknown waits, and after `t := List Int`
+it reduces to `Int`; it never takes the `other` arm early. `if` selects on
+`Yes` and `No` the same way.
+
+Reduction has a budget of steps and of nesting outside tail position. A call
+in tail position runs in place. Four outcomes are kept apart: a value, a
+call that waits, a primitive applied outside its domain (`FLICK-T096`), and
+an exhausted budget (`FLICK-T100`). None of them is a proof of inequality.
+
+## Conversion
+
+Two types are equal when, after both sides reduce as far as they can:
+
+1. index data built by constructors are equal component by component;
+   constructors are injective, so `3 ~ Succ n` gives `n = 2` and
+   `[a, b] ~ [Yes, No]` gives `a = Yes` and `b = No`;
+2. ordinary types compare as before; `List a ~ List b` still gives `a ~ b`;
+3. a call that waits is equal to a type only if the two are the same call
+   with the same arguments. Otherwise the equality is an **obligation**: it
+   is kept and decided again once its unknowns are solved, and one still
+   undecided at the end of the definition is `FLICK-T101`. A call of an
+   operation of the core library on records is the exception: one that
+   waits is equal only to itself, and any other equality with it fails at
+   once, as `Row.Labels a ~ Row.Labels b` does.
+
+A call is never taken apart. From `F a ~ F b` nothing follows of `a` and
+`b`, since a function may return one answer for many arguments: with
+`type let Always x = Yes`, `Always Yes ~ Always No` holds by reduction and
+says nothing of `Yes ~ No`.
+
+## Consumers
+
+- **Unification** reduces each side at its head before comparing, defers an
+  equality with a waiting call as an obligation (including one that would
+  bind a numeric unknown or fail the occurs check), and decides obligations
+  when classes are solved.
+- **GADT refinement** reduces the constructor's index. Index data refines
+  by constructors; a waiting call yields *unknown*, never *impossible*, so a
+  branch neither learns nor prunes from it.
+- **Class search** matches against reduced constraints. A waiting call in a
+  constraint makes the match wait, and a call in an instance head is never
+  inverted to choose an instance argument.
+
+## The reference model
+
+`flick-model` translates a call of a `type let` into `Stuck(F, args)`, equal
+only to the same call, and index data into rigid constructors. It reduces a
+call with its own reducer over the checked bodies, with the same ordered,
+three-valued matching and the same budget. Unification in the model never
+takes a call apart; an equality that still waits when a top-level check
+ends is the model error `≡-Call`. The reducer is first-order: it reads
+variables, type templates, `if`, `match` on variables, `_` and constructors,
+and calls of other `type let`s. A body with any other form has no model
+body, so its calls stay stuck in the model, and a closure or thunk that
+reaches the model is a translation gap. A waiting call of an operation of
+the core library on records is `Stuck` too, with no body: equal only to
+itself, as in the checker. A query of a field of an open record answers in
+the model from the `Record.Lacks` constraints around it.
+
+## Compiling
+
+Types reach the IR reduced. A value whose own type still waits on a call
+takes the call's answer as a hidden type parameter, after the written
+ones: `pick : ElemOrSelf t -> t -> ElemOrSelf t` is compiled as
+`forall t e. e -> t -> e`, where `e` stands for `ElemOrSelf t` in the
+scheme and in the body, and `pick 5 [1, 2]` passes `t := List Int` and
+`e := Int`, what the call reduces to at the use. A use where the call still
+waits, inside another function over `t`, passes that function's own hidden
+parameter. Since a call is never taken apart, a hidden parameter is fixed
+by the written ones, and the backends treat it as any other type
+parameter. A declared type takes no hidden parameter, so a field that waits
+on a call over the type's parameters is not compiled yet (`FLICK-P012`);
+erasing calls before the IR is #1368.
+
+## Applicable and matchable arrows
+
+A type constructor's kind `k → l` (`Kind::Arrow`) is matchable: `Option a`
+can be taken apart into `Option` and `a`. A type-level function has an
+applicable arrow (`Kind::Fun`): it can be applied, not taken apart. Every
+arrow of a `type let` signature, parameter and `fun` is applicable. A
+matchable arrow may stand where an applicable one is expected, never the
+other way, and an arrow's parameter is compared the other way round. So
+`Map Option xs` is accepted, while `type let Wrap f = Box f`, where `Box`
+matches its parameter in `f Int`, is `FLICK-T102`. A transparent alias of a
+constructor keeps the constructor's kind. An operation of the core library is a function: its
+arrows are applicable, so `Row.MapTypes` takes `Option` and a `type let`
+alike. An arrow into `Constraint` takes a function too, wherever it is
+written: a constraint is not the type of a value, and nothing takes a
+class's application apart to find the class, so `ForFields Printable`
+passes `type let Printable t = Show t`.
+
+## Comparison with the literature
+
+Kiss, Eisenbach, Field and Peyton Jones, [Higher-order type-level
+programming in Haskell](https://simon.peytonjones.org/higher-order-type/)
+(ICFP 2019), separate matchable arrows from unmatchable ones so that type
+families can be passed unsaturated without unsoundly decomposing
+applications. `Kind::Fun` is their unmatchable arrow. Flick orders the two by
+subkinding and does not infer matchability polymorphism: an unannotated
+parameter of a declared type that is applied in its body is matchable, and
+every arrow a `type let` signature writes is applicable.
+
+Eisenberg, Vytiniotis, Peyton Jones and Weirich, [Closed type families with
+overlapping equations](https://simon.peytonjones.org/assets/pdfs/closed-type-families.pdf)
+(POPL 2014), let a target skip an earlier equation when the two are apart,
+or when the equations are compatible. Flick keeps the first condition only,
+on finite data: an arm is skipped when its pattern is apart from the
+scrutinee by a differing constructor, number or character, and anything
+else waits. This is less complete than compatibility, never unsound, and
+needs no infinitary unification, since an arm never matches against an
+unsolved variable.
+
+## What checks what
+
+| Property | Checked by |
+| --- | --- |
+| Ordered arms, apartness and waiting | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`; the model checks `type_eval.fl` (`flick-model/tests/model/type_lets.rs`) |
+| Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
+| No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl` |
+| Capture-free substitution, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl` (implementation only) |
+| Hidden type parameters: the scheme, the answer each use passes, IR validation | `a_call_that_waits_is_a_hidden_type_parameter_of_its_function` (`flick-core/src/types/type_let_tests.rs`), `every_passing_fixture_lowers` on `type_conversion.fl` |
+| Bodies through interfaces; row operations on the same evaluator, equal at once | `tests/check/projects/{type_lets,row_functions}`, `a_checked_type_function_reduces_across_an_interface`, `equality_of_unknown_label_lists_does_not_bind_the_records` (`flick-core/src/types/type_let_tests.rs`), `tests/check/pass/types/row_functions.fl` |
+| An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl` |
+| Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |

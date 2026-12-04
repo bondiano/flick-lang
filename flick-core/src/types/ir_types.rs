@@ -14,6 +14,7 @@ use super::typing::passes_dictionary;
 use crate::iface::Namespace;
 use crate::resolve::Interface;
 
+mod calls;
 mod storage;
 
 /// Whether a type parameter or argument of kind `kind` affects value layout.
@@ -27,7 +28,7 @@ pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
             .iter()
             .any(|role| lang::is(*role, module, name)),
         Kind::Row(inner) => is_layout_kind(inner),
-        Kind::Arrow(_, result) => is_layout_kind(result),
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => is_layout_kind(result),
         Kind::ServiceRow
         | Kind::ErrorRow
         | Kind::CaptureRow
@@ -97,6 +98,9 @@ pub(super) struct IrTypeLower<'a, 'c> {
     pub(super) storage_regions: HashMap<u32, String>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
+    /// Whether a type lowered since this was cleared holds a type-level
+    /// call that waits, which only a hidden type parameter stands for.
+    pub(super) waiting: bool,
 }
 
 impl<'a, 'c> IrTypeLower<'a, 'c> {
@@ -115,6 +119,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             storage_regions: HashMap::new(),
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
+            waiting: false,
         }
     }
 
@@ -136,7 +141,13 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         let (vars, constraints, body) = peel_scheme(&zonked);
         let dict_constraints = self.lower_constraints(&constraints);
         let body_ty = self.convert(body, 0)?;
-        let type_params = Self::ir_params(&vars, body, Some(&body_ty));
+        let mut type_params = Self::ir_params(&vars, body, Some(&body_ty));
+        for call in self.checker.hidden_calls(&zonked) {
+            let name = self.call_name(&call, 0);
+            if !type_params.contains(&name) {
+                type_params.push(name);
+            }
+        }
         Some((type_params, dict_constraints, body_ty))
     }
 
@@ -186,17 +197,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         Some(out)
     }
 
-    /// A call has the layout of what it reduces to; an index carries none,
-    /// as a symbol does not, and a call that waits is erased before IR
-    /// (#1368).
-    fn convert_call(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
-        match self.checker.checked_index_head(ty) {
-            Ok(reduced) if !matches!(reduced, Type::Index(_)) => self.convert(&reduced, depth + 1),
-            _ => None,
-        }
-    }
-
-    fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
+    pub(super) fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
         if depth > 64 {
             return None;
         }

@@ -305,7 +305,9 @@ impl Checker<'_> {
                 self.mentions(v, &t)
             }
             Type::Record(f) => f.fields.values().any(|t| self.mentions(v, t)),
-            Type::Tuple(ts) | Type::Dict(_, ts) => ts.iter().any(|t| self.mentions(v, t)),
+            Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
+                ts.iter().any(|t| self.mentions(v, t))
+            }
             Type::Forall(s) => {
                 self.mentions(v, &s.body)
                     || s.overlays.iter().flatten().any(|t| self.mentions(v, t))
@@ -326,7 +328,7 @@ fn in_errors(v: &Var, t: &Type) -> bool {
             in_errors(v, t)
         }
         Type::Record(f) => f.fields.values().any(|t| in_errors(v, t)),
-        Type::Tuple(ts) | Type::Dict(_, ts) => any(ts),
+        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => any(ts),
         Type::Forall(s) => {
             in_errors(v, &s.body) || s.overlays.iter().flatten().any(|t| in_errors(v, t))
         }
@@ -348,7 +350,7 @@ fn in_tail(v: &Var, t: &Type) -> bool {
         Type::Eff(r, e, t) => row(r) || row(e) || in_tail(v, t),
         Type::Ref(t) | Type::Captured(t, _) | Type::Bounded(t, _) => in_tail(v, t),
         Type::Errors(r) => row(r),
-        Type::Tuple(ts) | Type::Dict(_, ts) => any(ts),
+        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => any(ts),
         Type::Forall(s) => {
             in_tail(v, &s.body) || s.overlays.iter().flatten().any(|t| in_tail(v, t))
         }

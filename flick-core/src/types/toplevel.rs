@@ -19,6 +19,8 @@ use crate::syntax::kind::SyntaxKind as K;
 mod cycles;
 mod lookup;
 
+mod current;
+
 #[derive(Default)]
 pub struct TopLevel<'a> {
     by_name: HashMap<String, usize>,

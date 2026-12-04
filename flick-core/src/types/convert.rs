@@ -337,10 +337,20 @@ impl Checker<'_> {
 
     /// Reports a kind mismatch; false when the kinds differ.
     pub fn expect_kind(&mut self, found: &Kind, expected: &Kind, node: &Node) -> bool {
-        let Err((found, expected)) = self.kinds.unify(found, expected) else {
+        let Err((found, expected)) = self.kinds.subkind(found, expected) else {
             return true;
         };
         let text = self.text_of(node);
+        if function_for_constructor(&found, &expected) {
+            self.error(
+                codes::T102,
+                self.span(node),
+                format!(
+                    "`{text}` is a type-level function, which this position cannot take: it takes a type constructor it may match, such as `Option`"
+                ),
+            );
+            return false;
+        }
         self.error(
             codes::T002,
             self.span(node),
@@ -409,3 +419,14 @@ impl Checker<'_> {
 }
 
 include!("convert_names.rs");
+
+/// Whether a kind mismatch is a function where a constructor is needed.
+fn function_for_constructor(found: &Kind, expected: &Kind) -> bool {
+    match (found, expected) {
+        (Kind::Fun(..), Kind::Arrow(..)) => true,
+        (Kind::Arrow(a, b) | Kind::Fun(a, b), Kind::Arrow(c, d) | Kind::Fun(c, d)) => {
+            function_for_constructor(c, a) || function_for_constructor(b, d)
+        }
+        _ => false,
+    }
+}

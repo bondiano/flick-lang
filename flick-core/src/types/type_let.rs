@@ -22,6 +22,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use eval::Fuel;
 pub(super) use eval::Stop;
 use index::Elab;
+pub(super) use obligations::{Obligations, row_call, waits};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -110,7 +111,10 @@ impl Checker<'_> {
             let Some(kind_node) = sig.nodes().last() else {
                 continue;
             };
-            let signed = self.kind_scheme(kind_node);
+            let mut signed = self.kind_scheme(kind_node);
+            if owner_is_type_let(decls, self, &name) {
+                signed = signed.as_functions();
+            }
             self.apply_kind_signature(owner, &name, &signed, kind_node);
         }
         for decl in decls.iter().filter(|d| d.kind == K::TypeLetDecl) {
@@ -306,7 +310,7 @@ impl Checker<'_> {
                 .flat_map(Node::nodes);
             for param in written {
                 let from = match self.kinds.resolve(&kind) {
-                    Kind::Arrow(from, to) => {
+                    Kind::Arrow(from, to) | Kind::Fun(from, to) => {
                         kind = *to;
                         *from
                     }
@@ -435,44 +439,6 @@ impl Checker<'_> {
 
     /// The error for an application of a `type let` of another module,
     /// whose body this module does not have.
-    /// Prefer the underlying reduction error when comparing computed types.
-    pub(super) fn index_mismatch(&self, left: &Type, right: &Type) -> Option<String> {
-        [left, right]
-            .into_iter()
-            .filter(|ty| self.is_type_computation(ty))
-            .find_map(|ty| self.checked_index_head(ty).err())
-    }
-
-    /// Reduces once more each call that waited where it was written or
-    /// instantiated: one that rejects its input now is reported there.
-    pub(super) fn check_pending_indices(&mut self) {
-        let mut errors = Vec::new();
-        for (ty, span) in mem::take(&mut self.indices.pending) {
-            let found = match self.index_normal(&self.zonk(&ty)) {
-                Err(Stop::Domain(why)) => (codes::T096, why),
-                Err(Stop::Budget) => (
-                    codes::T100,
-                    format!(
-                        "reducing `{}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
-                        self.show(&ty),
-                        eval::STEPS
-                    ),
-                ),
-                _ => continue,
-            };
-            if !errors.contains(&(span, found.clone())) {
-                errors.push((span, found));
-            }
-        }
-        for (span, (code, message)) in errors {
-            let known =
-                |d: &Diagnostic| d.code == code && d.span == Some(span) && d.message == message;
-            if !self.diagnostics.iter().any(known) {
-                self.error(code, span, message);
-            }
-        }
-    }
-
     /// The normal form of a type-level computation where a type is needed;
     /// a computation over its budget or outside a primitive's domain is
     /// reported.
@@ -501,10 +467,18 @@ impl Checker<'_> {
     }
 }
 
+/// Whether the declaration a kind signature of `name` describes is a
+/// `type let`, whose arrows are those of functions.
+fn owner_is_type_let(decls: &[&Node], checker: &Checker<'_>, name: &str) -> bool {
+    decls
+        .iter()
+        .any(|d| d.kind == K::TypeLetDecl && checker.con_token(d).as_deref() == Some(name))
+}
+
 /// The arrows of a kind: how many parameters it takes.
 fn arity(kind: &Kind) -> usize {
     match kind {
-        Kind::Arrow(_, result) => 1 + arity(result),
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => 1 + arity(result),
         _ => 0,
     }
 }
@@ -512,11 +486,16 @@ fn arity(kind: &Kind) -> usize {
 mod compare;
 mod coverage;
 mod cycles;
+mod declared;
 mod eval;
+#[cfg(not(target_arch = "wasm32"))]
+mod hidden;
 mod index;
 mod kind_decl;
+mod obligations;
 mod operators;
 mod patterns;
+mod pending;
 mod positivity;
 
 #[cfg(test)]

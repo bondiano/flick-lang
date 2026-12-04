@@ -141,7 +141,9 @@ impl Checker<'_> {
             return Ok(());
         }
         match kind {
-            Kind::Arrow(param, _) if mentions(param, target) => Err(Bad::Arrow),
+            Kind::Arrow(param, _) | Kind::Fun(param, _) if mentions(param, target) => {
+                Err(Bad::Arrow)
+            }
             Kind::App(..) => {
                 let (head, args) = kind.spine();
                 if target(head) {

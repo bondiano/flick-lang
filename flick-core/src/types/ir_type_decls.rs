@@ -15,7 +15,9 @@ use super::options::ModuleLookup;
 use super::ty::Type;
 use super::typing::{Ref, Typing};
 use super::variance::decl_param_names;
+use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
+use crate::source::Span;
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -35,6 +37,7 @@ impl Checker<'_> {
         let pending_coercions = mem::take(&mut typing.pending_coercion_targets);
 
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
+        let mut waiting = Vec::new();
         lower.storage_regions = typing
             .scope_skolems
             .iter()
@@ -117,7 +120,24 @@ impl Checker<'_> {
         }
 
         // Module type declarations and constructor field types.
-        self.collect_ir_type_decls(&mut lower, typing);
+        self.collect_ir_type_decls(&mut lower, typing, &mut waiting);
+        drop(lower);
+        self.refuse_waiting(waiting);
+    }
+
+    /// P012 for each type declaration whose fields wait on a type-level call
+    /// over its parameters: a declared type takes no hidden parameter.
+    // shortcut: a field type that waits is refused, until #1368 erases calls before the IR
+    fn refuse_waiting(&mut self, waiting: Vec<((u32, u32), String)>) {
+        for ((start, end), shown) in waiting {
+            self.error(
+                codes::P012,
+                Span::new(self.file, start, end),
+                format!(
+                    "a field of `{shown}` waits on a type-level call over the type's parameters, which this compiler cannot compile yet: write a type that reduces"
+                ),
+            );
+        }
     }
 
     /// Lowers only the top-level schemes of `foreign` declarations when full
@@ -179,7 +199,12 @@ impl Checker<'_> {
         }
     }
 
-    fn collect_ir_type_decls(&self, lower: &mut IrTypeLower<'_, '_>, typing: &mut Typing) {
+    fn collect_ir_type_decls(
+        &self,
+        lower: &mut IrTypeLower<'_, '_>,
+        typing: &mut Typing,
+        waiting: &mut Vec<((u32, u32), String)>,
+    ) {
         let Some(root) = self.root else { return };
         let module = &self.env.module;
         let mut seen = BTreeSet::new();
@@ -209,6 +234,7 @@ impl Checker<'_> {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);
+            lower.waiting = false;
             let kinds = kind_params(&def.kind);
             let written_names = decl_param_names(root, self.text, &name);
             let params: Vec<String> = kinds
@@ -256,6 +282,9 @@ impl Checker<'_> {
                     .ir_ctor_fields
                     .insert(name.clone(), cdecl.fields.clone());
                 constructors.push(cdecl);
+            }
+            if lower.waiting {
+                waiting.push((decl.range(), name.clone()));
             }
             typing.ir_type_decls.push(TypeDecl {
                 name,

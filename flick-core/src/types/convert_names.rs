@@ -178,7 +178,14 @@ impl Checker<'_> {
             }
             _ => def.kind,
         };
-        // the operations of the core library on records, and its lists of labels
+        // the operations of the core library on records, functions whose
+        // arrows are applicable, and its lists of labels
+        let kind = match &ty {
+            Type::Con { module, name } if lang::table().row_operation(module, name).is_some() => {
+                kind.as_functions()
+            }
+            _ => kind,
+        };
         let ty = match &ty {
             Type::Con { module, name } => match lang::table().row_operation(module, name) {
                 Some(op) => function(Fun::Builtin(Builtin::Row(op))),

@@ -1,0 +1,133 @@
+//! Type-level equalities that wait. Unification never takes a call apart:
+//! from `F a ~ F b` nothing follows of `a` and `b`, since a function may
+//! give one answer for many arguments. When one side is a call that waits
+//! for an unknown, the equality is kept and decided once the unknown is
+//! solved: when classes are solved, and finally at the end of the item,
+//! where one still undecided is an error (T101), and one over its budget
+//! another (T100).
+
+use std::mem;
+
+use super::eval::{self, Fuel, Stop, is_neutral};
+use crate::diagnostics::codes;
+use crate::source::Span;
+use crate::types::Checker;
+use crate::types::ty::{Builtin, Fun, Index, Type};
+use crate::types::unify::{Mismatch, Unified};
+
+/// The equalities of one item that wait, and where the expression being
+/// checked is: where one that fails is reported.
+#[derive(Default)]
+pub(in crate::types) struct Obligations {
+    pub(in crate::types) at: Option<Span>,
+    pub(in crate::types) pending: Vec<(Type, Type, Option<Span>)>,
+}
+
+/// Whether the type is a call that waits, at its head.
+pub(in crate::types) fn waits(ty: &Type) -> bool {
+    matches!(ty, Type::Index(i) if matches!(**i, Index::Apply { .. })) && is_neutral(ty)
+}
+
+impl Checker<'_> {
+    /// Keeps `a ~ b` to decide once what it waits for is known.
+    pub(in crate::types) fn defer_index(&mut self, a: &Type, b: &Type) {
+        let at = self.cx.index.at;
+        self.cx.index.pending.push((a.clone(), b.clone(), at));
+    }
+
+    /// Decides the equalities that wait as far as their unknowns allow;
+    /// with `report`, one still open is an error.
+    pub(in crate::types) fn settle_indices_now(&mut self, report: bool) {
+        // each pass decides some or stops: unification may defer a part again
+        for _ in 0..8 {
+            let pending = mem::take(&mut self.cx.index.pending);
+            if pending.is_empty() {
+                return;
+            }
+            let before = pending.len();
+            for (a, b, at) in pending {
+                let (a, b) = (self.zonk(&a), self.zonk(&b));
+                // what defers again keeps where it was written
+                let outer = mem::replace(&mut self.cx.index.at, at);
+                let unified = self.unify(&a, &b);
+                self.cx.index.at = outer;
+                if let Err(mismatch) = unified {
+                    let span = at.unwrap_or_else(|| self.item_span());
+                    self.mismatch(&mismatch, &a, &b, span);
+                }
+            }
+            if self.cx.index.pending.len() >= before {
+                break;
+            }
+        }
+        if !report {
+            return;
+        }
+        for (a, b, at) in mem::take(&mut self.cx.index.pending) {
+            let span = at.unwrap_or_else(|| self.item_span());
+            let budget = [&a, &b].iter().any(|t| {
+                let mut fuel = Fuel::new(eval::STEPS);
+                self.normalize_index(t, &mut fuel) == Err(Stop::Budget)
+            });
+            let (shown_a, shown_b) = (self.show(&a), self.show(&b));
+            if budget {
+                self.error(
+                    codes::T100,
+                    span,
+                    format!(
+                        "comparing `{shown_a}` with `{shown_b}` reduces past the budget of {} steps",
+                        eval::STEPS
+                    ),
+                );
+            } else {
+                self.error(
+                    codes::T101,
+                    span,
+                    format!(
+                        "whether `{shown_a}` is `{shown_b}` waits for a type that stays unknown: a type-level call is equal to a type only once it reduces"
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Unifies an index with another type: data by its constructors, and a
+    /// call that waits by deferring the equality.
+    pub(in crate::types) fn unify_index_with(&mut self, a: &Type, b: &Type) -> Unified {
+        // an operation of the core library on records that waits is equal
+        // only to itself, at once: what it returns says nothing of its inputs
+        if (row_call(a) || row_call(b)) && (waits(a) || waits(b)) {
+            return if a == b {
+                Ok(())
+            } else {
+                Err(Mismatch::Types(a.clone(), b.clone()))
+            };
+        }
+        if waits(a) || waits(b) {
+            if a != b {
+                self.defer_index(a, b);
+            }
+            return Ok(());
+        }
+        match (a, b) {
+            (Type::Index(x), Type::Index(y)) => self.unify_indices(x, y, (a, b)),
+            _ => Err(Mismatch::Types(a.clone(), b.clone())),
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// Where the top-level item being checked is declared.
+    fn item_span(&self) -> Span {
+        let decl = self.top.current_decl();
+        decl.map_or(Span::new(self.file, 0, 0), |d| self.span(d))
+    }
+}
+
+/// A call of an operation of the core library on records or symbols.
+pub(in crate::types) fn row_call(ty: &Type) -> bool {
+    matches!(ty, Type::Index(index) if matches!(
+        &**index,
+        Index::Apply { fun: Fun::Builtin(Builtin::Row(_)), .. }
+    ))
+}

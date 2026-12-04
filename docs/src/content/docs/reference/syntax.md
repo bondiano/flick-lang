@@ -686,11 +686,19 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   function that keeps both. An argument is computed only when the body uses
   it, so `If Yes 3 (Count 1000000)` is `3`. A `match` tries its arms in
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
-  is until `t` is. The same reduction computes the record types in
-  [Row primitives](../classes/#row-primitives), and a `type let` of another
-  module reduces from the body its interface carries. A reduction has a
-  budget of steps (`FLICK-T100`); a primitive outside its domain, such as a
-  division by zero, or an operation that rejects its input is `FLICK-T096`.
+  is until `t` is, and equals another type only once it reduces
+  (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
+  of `a` and `b`. A function whose own type waits on a call, such as
+  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, compiles: each use passes
+  what the call reduces to there. A field of a declared type that waits on
+  a call over the type's parameters is not compiled yet (`FLICK-P012`).
+  A type-level function goes where a function is expected, not where a
+  declared type matches its parameter (`FLICK-T102`). The same reduction
+  computes the record types in [Row primitives](../classes/#row-primitives),
+  and a `type let` of another module reduces from the body its interface
+  carries. A reduction has a budget of steps (`FLICK-T100`); a primitive
+  outside its domain, such as a division by zero, or an operation that
+  rejects its input is `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No

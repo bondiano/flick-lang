@@ -27,12 +27,18 @@ impl Checker<'_> {
     }
 
     /// `t` with the metas at its head followed, and `EffOf ρ ρ' τ` as
-    /// `Eff ρ ρ' τ`; a qualifier is kept, and an opaque alias of the module
-    /// is its representation.
+    /// `Eff ρ ρ' τ`; a qualifier is kept, an opaque alias of the module
+    /// is its representation, and a call of a `type let` is reduced.
     pub(super) fn follow(&self, t: &Type) -> Type {
+        let t = self.unfolded(t);
+        self.reduce_call(&t).map_or(t, |u| self.follow(&u))
+    }
+
+    /// [`Checker::follow`] but for calls, which a reduction follows itself.
+    pub(super) fn unfolded(&self, t: &Type) -> Type {
         let t = self.heads(t);
         match self.unfold(&t).or_else(|| self.unfold_manifest(&t)) {
-            Some(u) => self.follow(&u),
+            Some(u) => self.unfolded(&u),
             None => t,
         }
     }
@@ -127,6 +133,7 @@ impl Checker<'_> {
             Type::Impl(r) => Type::Impl(self.zonk_row(&r)),
             Type::Tag(r) => Type::Tag(self.zonk_row(&r)),
             Type::Dict(c, ts) => Type::Dict(c, ts.iter().map(|t| self.zonk(t)).collect()),
+            Type::Stuck(f, ts) => Type::Stuck(f, ts.iter().map(|t| self.zonk(t)).collect()),
             Type::Env(r) => Type::Env(self.zonk_row(&r)),
             Type::Forall(s) => Type::Forall(Rc::new(Scheme {
                 overlays: s.map_overlays(|t| self.zonk(t)),

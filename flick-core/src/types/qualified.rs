@@ -75,6 +75,11 @@ impl Checker<'_> {
                 }
             }
             _ => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let type_args = match self.env.value(entity) {
+                    Some(scheme) if !self.skip_ir_types => self.with_hidden_args(scheme, type_args),
+                    _ => type_args,
+                };
                 self.record_type_args(at, type_args);
                 Ref::Value {
                     module: entity.module.clone(),

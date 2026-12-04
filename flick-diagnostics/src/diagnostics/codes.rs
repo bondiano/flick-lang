@@ -155,6 +155,8 @@ codes! {
     T098 = Types 98, "a recursive kind that occurs where it is not strictly positive";
     T099 = Types 99, "a type-level match that does not cover every index";
     T100 = Types 100, "a type-level computation over its budget";
+    T101 = Types 101, "a type-level equality the checker cannot decide";
+    T102 = Types 102, "a type-level function where a type constructor is needed";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";
