@@ -11,7 +11,7 @@ use flick_core::numeric::{
 };
 
 use crate::subst::lit_eq;
-use crate::syntax::{Head, Lit, Prim, Term};
+use crate::syntax::{Head, Lit, Name, Prim, Term};
 
 pub fn run(p: Prim, args: &[Term]) -> Result<Term, String> {
     let lit = |t: Lit| Ok(Term::Lit(t));
@@ -76,8 +76,13 @@ pub fn run(p: Prim, args: &[Term]) -> Result<Term, String> {
         ) if x.is_empty() && y.is_empty() && a.ty == b.ty => {
             lit(Lit::Bool((a.name == b.name) == (p == Prim::Same)))
         }
-        (Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [Term::Lit(a), Term::Lit(b)]) => {
-            let order = order(a, b).ok_or_else(|| format!("`<` of {a:?} and {b:?}"))?;
+        (Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [a, b]) => {
+            // two primitives compare as `<` does; anything else by its `Ord`
+            let order = match (a, b) {
+                (Term::Lit(x), Term::Lit(y)) => order(x, y),
+                _ => compare(a, b).map(Some),
+            };
+            let order = order.ok_or_else(|| format!("`<` of {a:?} and {b:?}"))?;
             lit(Lit::Bool(match (p, order) {
                 (_, None) => false,
                 (Prim::Lt, Some(o)) => o == Ordering::Less,
@@ -183,8 +188,71 @@ fn order(a: &Lit, b: &Lit) -> Option<Option<Ordering>> {
         (Lit::Float32(x), Lit::Float32(y)) => x.partial_cmp(y),
         (Lit::String(x), Lit::String(y)) => Some(x.encode_utf16().cmp(y.encode_utf16())),
         (Lit::Bool(x), Lit::Bool(y)) => Some(x.cmp(y)),
+        (Lit::Unit, Lit::Unit) => Some(Ordering::Equal),
         _ => return None,
     })
+}
+
+/// `compare` of the instances of `Ord` the language owns: on numbers
+/// −∞ < finite < +∞ < NaN, signed zeros and all NaNs equal; strings by
+/// UTF-16 code units; records by sorted label, tuples, lists and `Option`
+/// (`None` first) item by item. `None` for values it does not order.
+pub fn compare(a: &Term, b: &Term) -> Option<Ordering> {
+    match (a, b) {
+        (Term::Lit(x), Term::Lit(y)) => compare_lits(x, y),
+        (Term::Tuple(xs), Term::Tuple(ys)) => compare_all(xs, ys),
+        (Term::List(xs), Term::List(ys)) => {
+            Some(compare_all(xs, ys)?.then(xs.len().cmp(&ys.len())))
+        }
+        (Term::Record(xs), Term::Record(ys)) => {
+            let sorted = |fs: &[(Name, Term)]| {
+                let mut fs = fs.to_vec();
+                fs.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+                fs.into_iter().map(|(_, x)| x).collect::<Vec<_>>()
+            };
+            compare_all(&sorted(xs), &sorted(ys))
+        }
+        (Term::Apply(Head::Con(c), xs), Term::Apply(Head::Con(d), ys)) if c.ty == d.ty => {
+            // shortcut: only the instances of `packages/core` are known here; a user type orders by its own instance, which a call of `ord_lt` reaches
+            let rank = |name: &str| match (&*c.ty.module, &*c.ty.name) {
+                ("Prelude", "Option") => ["None", "Some"].iter().position(|n| *n == name),
+                ("Prelude", "Ordering") => ["LT", "EQ", "GT"].iter().position(|n| *n == name),
+                _ => None,
+            };
+            Some(
+                rank(&c.name)?
+                    .cmp(&rank(&d.name)?)
+                    .then(compare_all(xs, ys)?),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// The first pair that is not equal decides.
+fn compare_all(xs: &[Term], ys: &[Term]) -> Option<Ordering> {
+    for (x, y) in xs.iter().zip(ys) {
+        match compare(x, y)? {
+            Ordering::Equal => {}
+            o => return Some(o),
+        }
+    }
+    Some(Ordering::Equal)
+}
+
+/// `compare_prim`: the total order of the primitives.
+pub fn compare_lits(a: &Lit, b: &Lit) -> Option<Ordering> {
+    let total = |x: f64, y: f64| match (x.is_nan(), y.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+    };
+    match (a, b) {
+        (Lit::Float(x), Lit::Float(y)) => Some(total(*x, *y)),
+        (Lit::Float32(x), Lit::Float32(y)) => Some(total(f64::from(*x), f64::from(*y))),
+        _ => order(a, b).flatten(),
+    }
 }
 
 /// Structural equality of two values; `None` for values without it.
