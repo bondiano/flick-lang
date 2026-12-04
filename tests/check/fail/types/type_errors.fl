@@ -1,0 +1,74 @@
+module App.TypeErrors exposing (
+  Fails(..),
+  Needs(..),
+  wrong,
+  guarded,
+  partial,
+  conflict,
+  written,
+  kinded,
+)
+
+service Log =
+  line : String ->{} Unit
+
+type error Missing = Missing String
+
+type error Offline = Offline
+
+type error Failed a = Failed a
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type JoinErrors : ErrorRow -> ErrorRow -> ErrorRow
+type let JoinErrors left right = left + right
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+type Fails (e : ErrorRow) = Fails
+
+type Needs (r : ServiceRow) = Needs
+
+// the fallback's own `Missing` goes out again
+wrong : Fails (AfterMissing {; Missing} {; Missing, Offline}) -> Fails {; Offline}
+let wrong f = f
+
+// a guard, even `when true`, leaves `Missing` in the row the policy removed
+guarded :
+  (String -> Eff rh eh Int) -> Eff rb eb Int -> Eff (JoinServices rb rh) (AfterMissing eh eb) Int
+let guarded fallback work = task {
+  try await work with
+  | Missing path when true -> await (fallback path)
+}
+
+// so does an arm of one payload
+partial : Eff r e Int -> Eff r (WithoutMissing e) Int
+let partial work = task {
+  try await work with
+  | Missing "cache" -> 0
+}
+
+// one declaration, one type of data
+conflict : Eff none (JoinErrors {; Failed Int} {; Failed String}) Unit
+let conflict = task { Fail.fail (Failed 1) }
+
+written : Eff none ({; Failed Int} + {; Failed String}) Unit
+let written = task { Fail.fail (Failed 1) }
+
+// a service row is no error row
+kinded : Needs r -> Fails (WithoutMissing r) -> Unit
+let kinded _ _ = ()
+//~ FLICK-T003 @42:15-42:16 expected `Fails {Offline}`, found `Fails {Missing, Offline}`
+//~ FLICK-E002 @48:3-48:6 does not allow error `Missing`, which this needs
+//~ FLICK-E002 @55:3-55:6 does not allow error `Missing`, which this needs
+//~ FLICK-T003 @61:23-61:43 expected `Failed String`, found `Failed Int`
+//~ FLICK-T003 @64:22-64:42 expected `Failed String`, found `Failed Int`
+//~ FLICK-T002 @67:43-67:44 `r` has kind ServiceRow, but an ErrorRow is expected here

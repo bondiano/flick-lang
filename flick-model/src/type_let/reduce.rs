@@ -56,6 +56,15 @@ impl<'a> Reducer<'a> {
     pub(crate) fn head(&self, t: &Type) -> Type {
         let mut t = (self.resolve)(t);
         loop {
+            // a function a substitution put at the head of an application
+            // takes the argument, as `transform body` does
+            if let Type::App(h, a) = &t {
+                let h = self.head(h);
+                if matches!(h, Type::Stuck(..)) {
+                    t = apply(h, (**a).clone());
+                    continue;
+                }
+            }
             let Type::Stuck(fun, args) = &t else {
                 return t;
             };
@@ -173,6 +182,12 @@ impl<'a> Reducer<'a> {
                 }
             }
             Expr::Op(op, a, b, kind) => self.op(*op, a, b, kind, env)?,
+            Expr::Union(a, b) => {
+                let a = self.row(&self.eval(a, env)?)?;
+                let b = self.row(&self.eval(b, env)?)?;
+                // one name with two lists of arguments is no row
+                Type::Errors(a.sum(&b).ok_or(Wait)?)
+            }
         })
     }
 
@@ -210,6 +225,20 @@ impl<'a> Reducer<'a> {
             fc::Op::Ge => truth(x >= y),
             _ => prims::constant(&prims::arithmetic(op, &x, &y, kind == "Nat").ok_or(Wait)?),
         })
+    }
+
+    /// `value` as a row: a row variable is the row of it, and a value that
+    /// is no row yet makes the union wait.
+    fn row(&self, value: &Type) -> Result<Row, Wait> {
+        match self.force(value)? {
+            Type::Errors(row) => Ok(row),
+            Type::Var(v) => {
+                let mut row = Row::default();
+                row.add_var(&v, &BTreeSet::new());
+                Ok(row)
+            }
+            _ => Err(Wait),
+        }
     }
 
     /// What the name `n` of the template `t` stands for: a row where `t`

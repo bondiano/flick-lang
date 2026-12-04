@@ -376,6 +376,45 @@ to an outer handler rather than re-entering later arms), pure `Err` values and
 cold `task { … }` values are untouched, and Option `?` cannot cross the `catch`
 return boundary.
 
+### Error rows computed by `type let`
+
+A recovery policy over `ErrorRow` names what a `try` leaves: it masks the
+errors an arm removes from the body first, then adds the handler's own,
+which run outside the body. A policy can take another as an argument and
+be partially applied:
+
+```flick
+# type error Missing = Missing String
+# type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+# type let JoinServices left right = left + right
+#
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+recover_with :
+  (String -> Eff rh eh a) -> Eff rb eb a -> Eff (JoinServices rb rh) (AfterMissing eh eb) a
+let recover_with fallback work = task {
+  try await work with
+  | Missing path -> await (fallback path)
+}
+```
+
+`AfterMissing {; BadBackup} {; Missing, Offline}` is `{; BadBackup, Offline}`;
+a fallback that may fail with `Missing` itself gives back
+`{; Missing, Offline}`. Only an arm that covers the error removes it: with a
+guard, even `when true`, or a pattern of one payload, `Missing "cache"`, the
+body still fails with `Missing` and a signature of `AfterMissing` is
+`FLICK-E002`; such a body takes `AfterCatch (fun e -> e)`. An error is the
+tag of its declaration: a mask of `A.Missing` keeps `B.Missing`, and one
+declaration at two types of data, `Failed Int` and `Failed String`, is
+`FLICK-T003` where the row is used.
+
 ### `result { … }`
 
 `result { body }` is an eager typed-error boundary: it runs `body` once in the

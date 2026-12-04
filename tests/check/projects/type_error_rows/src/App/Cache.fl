@@ -1,0 +1,3 @@
+module App.Cache exposing (Missing(..))
+
+type error Missing = Missing String

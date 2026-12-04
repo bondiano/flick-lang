@@ -3,10 +3,10 @@
 //! the rigid `Cons` and `Nil`, and `Succ n` of an `n` that is not a number
 //! yet is an application of the rigid `Succ`: flick-core folds `Cons` onto
 //! a list into the list and `Succ` of a number into the number, so each
-//! value has one form here too. A call of a `type let` with all its
-//! arguments is `Type::Stuck`, which the checker reduces with the model's
-//! body of it; one of a built-in operation on records stays `Stuck`, equal
-//! only to itself. A closure, a thunk or a partial application has no form in
+//! value has one form here too. An application of a `type let` is
+//! `Type::Stuck`, which the checker reduces with the model's body of it
+//! once it has all its arguments; one of a built-in operation on records
+//! stays `Stuck`, equal only to itself. A closure or a thunk has no form in
 //! the model: it is a constant of [`GAP`], which the checker reports as a
 //! translation gap wherever it compares one.
 
@@ -55,11 +55,9 @@ impl Types<'_> {
                 args,
             } => {
                 let path = Path::new(module, name);
+                // a partial application waits for its other arguments
                 match self.lets.and_then(|lets| lets.get(&path)) {
-                    Some(&arity) if args.len() >= arity => {
-                        Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect())
-                    }
-                    Some(_) => gap(&format!("the partial application of `{name}`")),
+                    Some(_) => Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect()),
                     None => gap(&format!("a call of `{name}`, whose parameters are unknown")),
                 }
             }

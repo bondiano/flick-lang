@@ -1,0 +1,19 @@
+// Errors are nominal: `App.Cache.Missing` and `App.Disk.Missing` are two
+// tags, and a mask of one keeps the other.
+module App.Main exposing (Fails(..), kept, wrong)
+
+import App.Cache
+import App.Disk
+
+type WithoutCacheMissing : ErrorRow -> ErrorRow
+type let WithoutCacheMissing e = {; -App.Cache.Missing | e}
+
+type Fails (e : ErrorRow) = Fails
+
+kept :
+  Fails (WithoutCacheMissing {; App.Cache.Missing, App.Disk.Missing}) -> Fails {; App.Disk.Missing}
+let kept f = f
+
+wrong : Fails (WithoutCacheMissing {; App.Disk.Missing}) -> Fails none
+let wrong f = f
+//~ FLICK-T003 @18:15-18:16 expected `Fails none`, found `Fails {App.Disk.Missing}`

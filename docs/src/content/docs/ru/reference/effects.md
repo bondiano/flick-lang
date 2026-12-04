@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 8d52e87fbb37ffc8
+source_hash: 7050fe30d2ff0406
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -400,6 +400,46 @@ let read_config path =
 в следующие ветви), чистые значения `Err` и холодные `task { … }` не
 затрагиваются, а оператор `?` для `Option` не может пересекать границу
 возврата `catch`.
+
+### Строки ошибок, вычисленные `type let`
+
+Политика восстановления над `ErrorRow` называет то, что оставляет `try`:
+сначала из тела убираются ошибки, которые снимает ветвь, затем
+добавляются ошибки самого обработчика, который выполняется вне тела.
+Политика может принимать другую как аргумент и применяться частично:
+
+```flick
+# type error Missing = Missing String
+# type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+# type let JoinServices left right = left + right
+#
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+recover_with :
+  (String -> Eff rh eh a) -> Eff rb eb a -> Eff (JoinServices rb rh) (AfterMissing eh eb) a
+let recover_with fallback work = task {
+  try await work with
+  | Missing path -> await (fallback path)
+}
+```
+
+`AfterMissing {; BadBackup} {; Missing, Offline}` равно
+`{; BadBackup, Offline}`; резервный путь, который сам может завершиться
+`Missing`, возвращает `{; Missing, Offline}`. Ошибку снимает только ветвь,
+которая её покрывает: с условием, даже `when true`, или с образцом одного
+значения, `Missing "cache"`, тело по-прежнему завершается `Missing`, и
+сигнатура с `AfterMissing` даёт `FLICK-E002`; для такого тела подходит
+`AfterCatch (fun e -> e)`. Ошибка — тег своего объявления: маска
+`A.Missing` сохраняет `B.Missing`, а одно объявление с двумя типами данных,
+`Failed Int` и `Failed String`, даёт `FLICK-T003` там, где строка
+используется.
 
 ### `result { … }`
 

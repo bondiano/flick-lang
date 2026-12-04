@@ -427,3 +427,68 @@ fn the_model_computes_service_rows_as_flick_core_does() {
         "`{opened}` at `r := {clock}`"
     );
 }
+
+/// A recovery policy built by partial application: `AfterMissing` is
+/// `AfterCatch WithoutMissing`, which the model applies to the rows.
+const ERRORS: &str = r"module App.Errors exposing (Fails(..), handler, body, recovered, restored)
+
+type error Missing = Missing String
+
+type error Offline = Offline
+
+type error BadBackup = BadBackup
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+type Fails (e : ErrorRow) = Fails
+
+handler : Fails {; BadBackup} -> Fails {; Missing} -> Unit
+let handler _ _ = ()
+
+body : Fails {; Missing, Offline} -> Unit
+let body _ = ()
+
+recovered : Fails (AfterMissing {; BadBackup} {; Missing, Offline}) -> Unit
+let recovered _ = ()
+
+restored : Fails (AfterMissing {; Missing} {; Missing, Offline}) -> Unit
+let restored _ = ()
+";
+
+#[test]
+fn the_model_applies_a_partially_applied_policy_as_flick_core_does() {
+    let module = "App.Errors";
+    let modules = run::compile_source(ERRORS).expect("flick-core accepts the source");
+    let decls = run::decls(&modules);
+    let rows = |name: &str| {
+        let mut rows = Vec::new();
+        let mut t = decls.values[&Path::new(module, name)].body.clone();
+        while let Type::Fun(p, _, r) = t {
+            let Type::App(_, row) = &*p else {
+                panic!("`{name}` takes no row: {p}")
+            };
+            rows.push((**row).clone());
+            t = (*r).clone();
+        }
+        rows
+    };
+    let (handlers, body) = (rows("handler"), rows("body")[0].clone());
+    for (handler, computed) in [(&handlers[0], "recovered"), (&handlers[1], "restored")] {
+        let reduced = reduce(
+            &decls,
+            &call(module, "AfterMissing", &[handler.clone(), body.clone()]),
+        );
+        assert_eq!(
+            reduced,
+            rows(computed)[0],
+            "`AfterMissing {handler} {body}`"
+        );
+    }
+}
