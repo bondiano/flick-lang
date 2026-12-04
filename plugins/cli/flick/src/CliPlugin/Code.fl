@@ -1,0 +1,98 @@
+module CliPlugin.Code exposing (arena, call, apply_ty, build_many)
+
+import CliPlugin.Read as R exposing (Clause(..))
+import Plugin.Bindings as B
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+build_many :
+  (a -> Q.Builder -> (B.NodeId, Q.Builder)) -> List a -> Q.Builder -> (List B.NodeId, Q.Builder)
+let build_many make values builder =
+  let step (rev, before) x =
+    let (id, after) = make x before
+    ([id] ++ rev, after)
+  let (rev, after) = List.fold_left step ([], builder) values
+  (List.reverse rev, after)
+
+call : B.Span -> String -> List B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
+let call at name args b =
+  let (head, after) = Q.name at name b
+  Q.apply at head args after
+
+apply_ty : B.Span -> String -> List B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
+let apply_ty at name args b =
+  let (head, after) = Q.ty at (B.TyName name) b
+  Q.ty at (B.TyApply { function = head; arguments = args }) after
+
+annot : B.Span -> B.NodeId -> B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
+let annot at expr ty b = Q.expr at (B.ExprAnnot { expr = expr; ty = ty }) b
+
+hole : B.Span -> B.Span -> Q.Builder -> (B.NodeId, Q.Builder)
+let hole at span b = Q.expr at (B.ExprHole span) b
+
+param : B.Block -> R.Param -> B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
+let param block p spec b =
+  let at = p.word
+  let (ty, b1) = Q.ty at (B.TyHole p.ty) b
+  let (multi, b2) =
+    match (p.multi, p.default) with
+    | ("default", Some value) ->
+      let (d, a) = hole at value b1
+      let (typed, after) = annot at d ty a
+      call at "Cli.default" [typed] after
+    | _ ->
+      let (constructor, a) = Q.name at ("Cli." ++ p.multi) b1
+      let (wildcard, b_) = Q.ty at B.TyWildcard a
+      let (t, after) = apply_ty at "Cli.Multi" [wildcard, ty] b_
+      annot at constructor t after
+  let (name, b3) = Q.ty at (B.TyText (Source.text_of block p.name)) b2
+  let (label_ty, b4) = apply_ty at "Record.Label" [name] b3
+  let (label_fn, b5) = Q.name at "Record.label" b4
+  let (label, b6) = annot at label_fn label_ty b5
+  let (help, b7) = Q.text at p.help b6
+  if p.flag then
+    let (aliases, a) = build_many (hole at) p.aliases b7
+    let (xs, after) = Q.expr at (B.ExprItems aliases) a
+    call at "Cli.flag" [label, xs, help, multi, spec] after
+  else
+    call at "Cli.arg" [label, help, multi, spec] b7
+
+arena : B.Block -> R.Command -> B.Arena
+let arena block cmd =
+  let at = Source.whole block
+  let step (spec, handler, b) clause =
+    match clause with
+    | Description w value ->
+      let (x, a) = hole w value b
+      let (next, after) = call w "Cli.description" [x, spec] a
+      (next, handler, after)
+    | Subcommand w value help ->
+      let (x, a) = hole w value b
+      let (h, b_) = Q.text w help a
+      let (next, after) = call w "Cli.subcommand" [x, h, spec] b_
+      (next, handler, after)
+    | Handle _ value -> (spec, Some value, b)
+    | Parameter p ->
+      let (next, after) = param block p spec b
+      (next, handler, after)
+  let (name, b1) = hole cmd.name cmd.name Q.empty
+  let (start, b2) = call cmd.name "Cli.command" [name] b1
+  let (spec, handler, b3) = List.fold_left step (start, None, b2) cmd.clauses
+  match handler with
+  | None -> Q.finish (call at "Cli.group" [spec] b3)
+  | Some value ->
+    let fields = List.filter_map R.parameter cmd.clauses |> List.map (Source.text_of block _.name)
+    let (options, b4) =
+      if List.is_empty fields then
+        (spec, b3)
+      else
+        let (values, a) = build_many (fun _ -> Q.ty at B.TyWildcard) fields b3
+        let members =
+          List.map (fun (label, id) -> { label = label; value = id }) (List.zip fields values)
+        let (record, b_) = Q.ty at (B.TyRecord members) a
+        let (first, c) = Q.ty at B.TyWildcard b_
+        let (second, d) = Q.ty at B.TyWildcard c
+        let (t, e) = apply_ty at "Cli.Spec" [first, second, record] d
+        annot at spec t e
+    let (f, b5) = hole at value b4
+    Q.finish (call at "Cli.handled" [options, f] b5)

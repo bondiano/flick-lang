@@ -12,7 +12,6 @@ use std::{env, fs};
 
 use flick_core::implicit_packages::{IMPLICIT_PACKAGES, is_implicit_package};
 use flick_core::project::config::{Dependency, Source};
-use flick_core::project::lock::{LOCK_FILE, Lock};
 use flick_core::project::{self, Project, store};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types;
@@ -193,10 +192,7 @@ fn in_project(project: &Project, name: &str) -> Result<PathBuf, String> {
 /// The directory of `dependency` the lock at `root` pins, when the store
 /// has it.
 fn stored(root: &Path, dependency: &Dependency) -> Option<PathBuf> {
-    let text = fs::read_to_string(root.join(LOCK_FILE)).ok()?;
-    let mut sources = SourceMap::default();
-    let file = sources.add(LOCK_FILE.to_owned(), &text);
-    let locked = Lock::parse(&text, file)
+    let locked = fetch::lock_of(root)
         .ok()?
         .find(&dependency.name, &dependency.source)?
         .dir(&store::store_dir()?);

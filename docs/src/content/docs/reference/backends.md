@@ -14,6 +14,7 @@ Without an explicit component pin, Flick selects an official backend from `[buil
 | - | - | - | - |
 | `flick/js` | `js` (default) | `js/node` | Official JavaScript and TypeScript backend; also supports `js/browser`, `js/bun` and `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Official Go backend; emits a Go module per entry/test suite and runs `go build` under `[tools] "flick/go" = ["go"]`. |
+| `flick/wasm` | `wasm` | `wasm/wasi` | WASI commands, WIT components, and core modules with a JavaScript loader for Node.js and browsers. |
 | `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust VM (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
 | `flick/lua` | `lua` | — | Dedicated repository [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); select with `[build.backend]` (or `FLICK_BACKENDS_PATH`) and an explicit environment (`lua/love`, `lua/wow-retail`, `lua/wow-forever`, or a custom `[host]` package). |
 
@@ -59,7 +60,7 @@ Missing fields, unknown fields, malformed digests or mismatched component identi
 
 ## Registry, lockfile and offline operation
 
-Official backends (`flick/js` and `flick/go`) are distributed as release assets rather than embedded inside the compiler binary.
+Official backends (`flick/js`, `flick/go` and `flick/wasm`) run as separately pinned components. A source checkout supplies component packages under `backends/<name>/package/`.
 
 1. On `flick new`, `flick install`, or the first unpinned build, the compiler reads the backends index and picks the newest release of the selected backend whose `backend_api` and `ir` ranges accept the running compiler.
 2. It downloads `component.wasm`, verifies its SHA-256 digest, stores it at `<store>/backends/<sha256>.wasm` (where `<store>` is `FLICK_STORE`, or `flick/pkg` inside the user's cache directory), and pins it in `flick.lock`:
@@ -83,6 +84,36 @@ url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.2.
 | `FLICK_BACKENDS_INDEX` | Overrides the backends index with another URL or local JSON file path (takes precedence over checkout/`FLICK_BACKENDS_PATH` lookup). |
 
 Any missing backend, incompatible API/IR range, or SHA-256 mismatch stops with `FLICK-P056` before code generation. The compiler never substitutes a different backend.
+
+## WebAssembly build outputs
+
+| Environment | Build output | How to use it |
+| - | - | - |
+| `wasm/wasi` | A component named `<entry>.wasm` exporting `wasi:cli/run@0.2.0` | Run the command with Wasmtime. |
+| `wasm/component` | `component.wasm` with a typed WIT interface | Supply the component to a host that implements the selected world's imports. |
+| `wasm/node` | `program.wasm`, `program.mjs`, and a launcher for each entry | Run the launcher with Node.js. |
+| `wasm/browser` | `program.wasm` and `program.mjs` | Call the loader's `instantiate` export in the browser with a URL or module bytes and an imports object. |
+
+For a library called by another application, select a WIT world in the manifest. The WIT file or package directory is relative to the project root.
+
+```toml
+[build]
+environment = "wasm/component"
+
+[target.wasm]
+wit = "counter.wit"
+world = "counter"
+```
+
+For a world declaring `export increment: func(value: s32) -> s32`, give a Flick function of type `Int -> Int` the attribute `@export "increment"`. Run `flick check` to validate the types of exports and reachable imports. Run `flick build` to write `dist/component.wasm`. The built-in worlds `plugin` and `backend` need only the `world` setting. Declare WIT interface imports with `foreign` and a module name of the form `wit:<interface>`.
+
+At component boundaries the Canonical ABI converts records, variants, options, results, lists and strings in both directions. Strings cross as UTF-16. An unpaired surrogate fails validation. Empty strings and lists are valid. The host lifts a synchronous result before invoking `post-return`, which releases the call's temporary storage. Recursive structures can use tables and IDs, as in the compiler's IR snapshot.
+
+The generator supports signed and unsigned 8-, 16-, 32- and 64-bit integers, `Float32` and `Float64`, and checked and wrapping integer conversions. It compiles concrete records, tuples, algebraic data types and pattern matching, strings, lists, bytes, closures with captures, partial application and tail calls.
+
+A `mut` region requires the `storage.local` backend capability. The Wasm seed rejects that requirement before writing an artifact.
+
+Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
 ## JavaScript runtime modes
 
@@ -168,6 +199,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | - | - | - | - | - |
 | `flick/js@0.2.0` | Official JS/TS component | CLI Wasmtime host (default) & isolated browser worker (`backend.worker.ts`) | `whole-program` (`per-module` for `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
 | `flick/go@0.2.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
+| `flick/wasm@0.1.0` | WebAssembly generator | Component in the CLI Wasmtime host | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
 | Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |

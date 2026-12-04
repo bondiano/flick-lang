@@ -206,6 +206,7 @@ fn lang_role_primitive(role: &str) -> Option<Primitive> {
             Lang::Float32 => Some(Primitive::Float32),
             Lang::BigInt => Some(Primitive::BigInt),
             Lang::String => Some(Primitive::String),
+            Lang::Bytes => Some(Primitive::Bytes),
             Lang::List
             | Lang::Seq
             | Lang::Ref
@@ -231,9 +232,8 @@ fn lang_role_primitive(role: &str) -> Option<Primitive> {
             _ => None,
         };
     }
-    // Forward-compatible roles for fixed-width numeric types (#678) and Bytes.
+    // Forward-compatible roles for fixed-width numeric types (#678).
     match role {
-        "bytes" => Some(Primitive::Bytes),
         "int8" => Some(Primitive::Int8),
         "int16" => Some(Primitive::Int16),
         "int64" => Some(Primitive::Int64),

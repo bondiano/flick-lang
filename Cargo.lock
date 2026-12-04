@@ -835,6 +835,7 @@ dependencies = [
  "flick-test-support",
  "flick-vm",
  "flick-wasm",
+ "flick-wit",
  "fln",
  "insta",
  "ratatui",
@@ -917,6 +918,22 @@ dependencies = [
  "proptest",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "flick-backend-wasm"
+version = "0.1.0"
+dependencies = [
+ "flick-backend",
+ "flick-backend-support",
+ "flick-ir",
+ "flick-wit",
+ "serde_json",
+ "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
+ "wasmtime",
+ "wit-component 0.262.0",
+ "wit-parser 0.262.0",
 ]
 
 [[package]]
@@ -1150,6 +1167,13 @@ name = "flick-test-support"
 version = "0.1.0"
 
 [[package]]
+name = "flick-test-wasm-peer"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "flick-vm"
 version = "0.2.0"
 dependencies = [
@@ -1203,6 +1227,16 @@ version = "0.1.0"
 dependencies = [
  "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "flick-wit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flick-syntax",
+ "wit-component 0.262.0",
+ "wit-parser 0.262.0",
 ]
 
 [[package]]
@@ -2995,6 +3029,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]

@@ -67,6 +67,9 @@ mod typed_ir;
 #[cfg(feature = "wasm-backends")]
 #[path = "backends/value_abi.rs"]
 mod value_abi;
+#[cfg(feature = "wasm-backends")]
+#[path = "backends/wasm.rs"]
+mod wasm;
 
 use std::fs;
 #[cfg(feature = "wasm-backends")]

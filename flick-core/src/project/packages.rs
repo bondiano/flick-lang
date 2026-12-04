@@ -15,6 +15,9 @@ use super::{Host, Project};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::is_implicit_package;
 use crate::source::{SourceMap, Span};
+mod plugin;
+
+pub use plugin::library_plugin;
 
 #[derive(Debug, Default)]
 pub(super) struct Packages {
@@ -245,8 +248,9 @@ impl Fetched {
     ) -> Fetched {
         let mut lock = Lock::default();
         let path = root.join(LOCK_FILE);
-        let fetches = dependencies.iter().any(|d| d.path().is_none());
-        if let Some(bytes) = fetches.then(|| host.read(&path).ok()).flatten() {
+        if !dependencies.is_empty()
+            && let Ok(bytes) = host.read(&path)
+        {
             let (id, utf8) = sources.add_bytes(host.display(&path), bytes);
             match utf8.map_or_else(|| Lock::parse(&sources.get(id).text, id), Err) {
                 Ok(read) => lock = read,
@@ -259,8 +263,6 @@ impl Fetched {
         }
     }
 
-    /// The directory of the library `dependency` names, from the manifest in
-    /// `dir`.
     fn dir(&self, dir: &Path, dependency: &Dependency) -> Result<PathBuf, Diagnostic> {
         library_dir(dir, dependency, &self.lock, self.store.as_deref())
             .map_err(|diagnostic| diagnostic.with_span(dependency.span))
@@ -413,6 +415,11 @@ impl Libraries<'_> {
             .filter(|d| !is_implicit_package(&d.name))
             .map(|d| d.name.clone())
             .collect();
+        let plugin = self
+            .fetched
+            .plugin(host, &at, dependency, library.package.as_ref())
+            .map_err(|message| diagnostics.push(error(message)))
+            .ok()?;
         out.push(Package {
             name: dependency.name.clone(),
             installed: true,
@@ -423,9 +430,7 @@ impl Libraries<'_> {
                 dependencies,
                 target_dependencies: library.target_dependencies,
             }),
-            plugin: (library.package.as_ref())
-                .and_then(|p| p.plugin.as_ref())
-                .map(|plugin| at.join(plugin)),
+            plugin,
             load: (library.package.as_ref()).map_or_else(Vec::new, |p| p.load.clone()),
             hooks: (library.package.as_ref()).map_or_else(Vec::new, |p| p.hooks.clone()),
             watch: (library.package.as_ref()).map_or_else(Vec::new, |p| p.watch.clone()),

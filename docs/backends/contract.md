@@ -650,3 +650,11 @@ These checks establish the boundary's shape and validation behavior. They do
 not replace official-backend native/component parity, production selection tests,
 debug/release conformance, locked/offline checks or before/after measurements
 on a real project, which remain required for R3/R4.
+
+An environment that only produces artifacts can advertise the capability
+`flick.build-only.<platform>` at version `0.1.0`. The host accepts a build
+without entry launchers on that platform. A run still requires its requested
+launcher. For example, a browser build can emit a module and loader that a
+web page imports.
+
+A multi-platform backend can declare `flick.launch-runtime.<platform>.<tool>` at version `0.1.0` for each tool a platform needs. Each tool must also appear in `launch-runtimes`. Platforms without these capabilities use the descriptor's full runtime list.

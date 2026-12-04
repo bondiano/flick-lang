@@ -1,0 +1,186 @@
+module CliPlugin.Editor exposing (complete, hover, highlight)
+
+import Bytes
+import CliPlugin.Read as R
+import Plugin.Source as Source
+import Plugin.Bindings as B
+
+type alias ClauseInfo = { name : String; syntax : String; snippet : String; help : String }
+
+clauses : List ClauseInfo
+let clauses = [
+  {
+    name = "description"
+    syntax = "description text"
+    snippet = "description \"${1:Help text}\""
+    help =
+      "Sets the command's help text (`description text`, where `text : String`). May appear once."
+  },
+  {
+    name = "flag"
+    syntax = "flag name \"alias\" : T = default"
+    snippet = "flag ${1:name} : ${2:Bool}"
+    help =
+      "Declares `flag name : T`, a named option `--name` and a field of type `T` in the handler's record. Optional aliases precede `:`; `= default` supplies an absent value. A `///` comment supplies its help text."
+  },
+  {
+    name = "arg"
+    syntax = "arg name : T = default"
+    snippet = "arg ${1:name} : ${2:String}"
+    help =
+      "Declares `arg name : T`, a positional argument and a field of type `T` in the handler's record. `= default` supplies an absent value. A `List T` argument consumes the remaining arguments and must be last; a `///` comment supplies its help text."
+  },
+  {
+    name = "subcommand"
+    syntax = "subcommand command"
+    snippet = "subcommand ${1:command}"
+    help =
+      "Adds a nested command (`subcommand command`, where `command : Cli.Command r e`). A `///` comment supplies its help text. A command with subcommands cannot also declare positional arguments."
+  },
+  {
+    name = "handle"
+    syntax = "handle (fun options -> …)"
+    snippet = "handle fun ${1:options} -> ${0:()}"
+    help =
+      "Sets the handler (`handle f`, where `f : Options ->{r; e} Unit`). `Options` is the exact record of this block's flags and arguments. May appear once; runs only after the command line has been parsed."
+  },
+]
+
+indent : B.Block -> Option Int
+let indent block =
+  match List.find (_.span.start >= block.body) block.tokens with
+  | None -> None
+  | Some t ->
+    let before = Source.text_of block { start = block.body; end = t.span.start }
+    Option.map
+      (fun i ->
+        Bytes.length (Bytes.encode_utf8 (String.slice (i + 1) (String.length before) before))
+      )
+      (String.last_index_of "\n" before)
+
+at_clause : B.Block -> UInt32 -> Bool
+let at_clause block offset =
+  match Source.slice { start = block.body; end = offset } block.text with
+  | None -> false
+  | Some before ->
+    let last ch = Option.with_default (-1) (String.last_index_of ch before)
+    let max = (if _1 > _2 then _1 else _2)
+    let cut = max (last "\n") (max (last ";") (last "{"))
+    let line = String.slice (cut + 1) (String.length before) before
+    let word = String.trim_start line
+    let ascii = String.contains _ "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    if not (List.all ascii (String.chars word)) then
+      false
+    else if cut < 0 || cut == last ";" then
+      true
+    else if cut == last "{" then
+      String.ends_with "\"" (String.trim_end (String.slice 0 cut before))
+    else
+      match indent block with
+      | None -> true
+      | Some depth ->
+        Bytes.length (Bytes.encode_utf8 line) - Bytes.length (Bytes.encode_utf8 word) <= depth
+
+complete : B.Block -> UInt32 -> List B.Completion
+let complete block offset =
+  if at_clause block offset then
+    List.map
+      ({
+        label = _1.name
+        detail = Some _1.syntax
+        documentation = Some _1.help
+        snippet = Some _1.snippet
+      })
+      clauses
+  else
+    []
+
+is_ident : B.Token -> Bool
+let is_ident token =
+  match token.kind_ with
+  | B.TokenKindIdent -> true
+  | _ -> false
+
+is_param : String -> Bool
+let is_param w = w == "flag" || w == "arg"
+
+highlight : B.Block -> List B.Highlight
+let highlight block =
+  let visit (found, param) token =
+    let w = R.token_text block token
+    let keyword = is_ident token && List.contains w R.words && at_clause block token.span.start
+    let more =
+      if param && is_ident token then
+        [{ span = token.span; kind_ = B.HighlightKindParameter }]
+      else if keyword then
+        [{ span = token.span; kind_ = B.HighlightKindKeyword }]
+      else
+        []
+    (more ++ found, not param && keyword && is_param w)
+  let (rev, _) =
+    List.fold_left visit ([], false) (List.drop_while (_.span.start < block.body) block.tokens)
+  List.reverse rev
+
+type_tokens : B.Block -> UInt32 -> List B.Token -> List B.Token
+let rec type_tokens block last tokens =
+  match tokens with
+  | [] -> []
+  | [t, ...more] ->
+    let between = Source.text_of block { start = last; end = t.span.start }
+    if String.contains "\n" between || List.contains (R.token_text block t) ["=", ";"] then
+      []
+    else
+      [t] ++ type_tokens block t.span.end more
+
+written_type : B.Block -> Int -> Option String
+let written_type block i =
+  match List.drop_while (fun t -> R.token_text block t != ":") (List.drop (i + 1) block.tokens) with
+  | [] -> None
+  | [colon, ...after] ->
+    let tokens = type_tokens block colon.span.end after
+    match (List.head tokens, List.last tokens) with
+    | (Some first, Some last) ->
+      let raw = Source.text_of block { start = first.span.start; end = last.span.end }
+      let normalized =
+        String.chars raw |> List.map (if String.trim _1 == "" then " " else _1) |> String.join ""
+      Some (String.split " " normalized |> List.filter String.is_non_empty |> String.join " ")
+    | _ -> None
+
+param_hover : B.Block -> Int -> B.Token -> Option B.Hover
+let param_hover block i token =
+  match List.get (i - 1) block.tokens with
+  | Some prev ->
+    if is_param (R.token_text block prev) && at_clause block prev.span.start then
+      let docs = R.docs block prev.span.start "\n"
+      let tail = if docs == "" then "" else "\n\n" ++ docs
+      Option.map
+        ({
+          span = token.span
+          markdown = "```flick\n" ++ R.token_text block token ++ " : " ++ _ ++ "\n```" ++ tail
+        })
+        (written_type block i)
+    else
+      None
+  | None -> None
+
+token_hover : B.Block -> Int -> B.Token -> Option B.Hover
+let token_hover block i token =
+  if not (is_ident token) then
+    None
+  else
+    let info = List.find (_.name == R.token_text block token) clauses
+    match info with
+    | Some c ->
+      if at_clause block token.span.start then
+        Some { markdown = "```flick\n" ++ c.syntax ++ "\n```\n\n" ++ c.help; span = token.span }
+      else
+        param_hover block i token
+    | None -> param_hover block i token
+
+hover : B.Block -> UInt32 -> Option B.Hover
+let hover block offset =
+  here : B.Token -> Bool
+  let here t = t.span.start >= block.body && t.span.start <= offset && offset < t.span.end
+  match List.find_index here block.tokens with
+  | None -> None
+  | Some i -> Option.bind (token_hover block i) (List.get i block.tokens)

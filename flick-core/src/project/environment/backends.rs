@@ -11,7 +11,7 @@ use crate::types::{
     AxisTagModel, BackendTagModel, ForeignBackendSpec, HostTagModel, NativeOverrideEnv,
 };
 
-/// Built-in metadata for the official `flick/js`, `flick/go`, and `flick/vm` backends.
+/// Built-in metadata for the official JS, Go, Wasm, and VM targets.
 /// `flick/js` and `flick/go` must stay in sync with `backends/js/src/component.rs`
 /// and `backends/go/src/component.rs`.
 pub fn official_backends() -> Vec<BackendTags> {
@@ -63,6 +63,19 @@ pub fn official_backends() -> Vec<BackendTags> {
             type_form_attributes: go.type_form_attributes,
             #[cfg(not(target_arch = "wasm32"))]
             value_abi: go.value_abi,
+        },
+        BackendTags {
+            id: "flick/wasm".into(),
+            short: "wasm".into(),
+            tags: vec!["wasm".into()],
+            axes: Vec::new(),
+            environments: ["wasi", "component", "node", "browser"]
+                .map(|platform| ("wasm".into(), platform.into()))
+                .into(),
+            foreign_adapters: Vec::new(),
+            type_form_attributes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            value_abi: None,
         },
         BackendTags {
             id: "flick/vm".into(),

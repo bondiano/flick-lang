@@ -1,0 +1,105 @@
+module Pairs.Diagnostics exposing (check, check_calls)
+
+import Bytes
+import Flick.Defect as Defect
+import Plugin.Bindings as B
+import Plugin.Source as Source
+import UInt32
+
+coded : String -> String -> B.Span -> B.Diagnostic
+let coded code message span =
+  let base = Source.error message span
+  { ...base; code = Some code }
+
+check : B.Block -> Bytes.Bytes -> List B.Fact -> List B.Diagnostic
+let check block _ facts =
+  lint : B.Fact -> B.Diagnostic
+  let lint fact =
+    let edit = { span = fact.span; replacement = "(" ++ Source.text_of block fact.span ++ ")" }
+    let fix = { message = "add the parentheses"; edits = [edit]; safe = true }
+    let note = coded "X003" "write it in parentheses" fact.span
+    { ...note; severity = B.SeverityWarning; fixes = [fix] }
+  typed : B.Fact -> B.Diagnostic
+  let typed fact = coded "X002" ("`_` is `" ++ fact.ty.shown ++ "`") fact.span
+  if block.head == "linted" then
+    List.map lint facts
+  else if block.head == "typed" then
+    List.map typed facts
+  else
+    []
+
+frame : B.Enclosing -> String
+let frame f = "{" ++ String.join ", " f.services ++ "}" ++ (if f.open then ".." else "")
+
+tally : B.CallSite -> Option B.Diagnostic
+let tally call =
+  match (call.name, call.arguments) with
+  | ("tally", [arg, ..._]) ->
+    match arg.constant with
+    | Some (B.ConstantNumber n) when n > 0.0 -> None
+    | _ -> Some (coded "X005" "`tally` counts from one" arg.span)
+  | _ -> None
+
+reference : B.CallSite -> Option B.Diagnostic
+let reference call =
+  match (call.refinement, call.binding) with
+  | (Some (B.RefinementPredicate expression), _) when String.ends_with "$admit" call.name ->
+    let name = String.join "." (String.split "$" call.name)
+    let count = Int.to_string (List.length expression.nodes)
+    Some
+      (coded
+        "X009"
+        ("`" ++ name ++ "` is read by an expression of " ++ count ++ " nodes")
+        call.span)
+  | (_, Some binding) when call.name == "keyed" ->
+    let name = Option.with_default "_" binding.name
+    let suffix = if binding.in_function then ", in a function" else ""
+    Some
+      (coded
+        "X008"
+        ("`keyed` in `" ++ name ++ "`, given " ++ UInt32.to_string binding.applied ++ suffix)
+        call.span)
+  | _ -> tally call
+
+call_check : B.CallSite -> Option B.Diagnostic
+let call_check call =
+  if call.name == "boom" then
+    Defect.defect "no calls"
+  else
+    match (call.tagged, call.binding) with
+    | (Some tag, _) ->
+      let around = String.join " in " (List.map frame tag.inside)
+      Some
+        (coded
+          "X006"
+          ("`"
+            ++ tag.named
+            ++ "` reaches `"
+            ++ tag.reaches
+            ++ "` of `@"
+            ++ tag.tag
+            ++ "` inside "
+            ++ around)
+          call.span)
+    | (_, Some binding) ->
+      match binding.gives with
+      | Some result ->
+        let name = Option.with_default "" binding.name
+        Some
+          (coded
+            "X007"
+            ("`"
+              ++ name
+              ++ "` asks for `"
+              ++ call.module_
+              ++ "."
+              ++ call.name
+              ++ "` to give `"
+              ++ result.shown
+              ++ "`")
+            call.span)
+      | None -> reference call
+    | _ -> reference call
+
+check_calls : List B.CallSite -> Bytes.Bytes -> List B.Diagnostic
+let check_calls calls _ = List.filter_map call_check calls

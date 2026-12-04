@@ -1,0 +1,86 @@
+module Pairs.State exposing (token_string, collect, publish, count, reached, refuse)
+
+import Bytes
+import UInt32
+import Plugin.Bindings as B
+import Plugin.Source as Source
+import Plugin.Cursor as C
+
+token_string : String -> String
+let token_string token = Option.with_default token (Source.string_value token)
+
+note : B.Block -> String
+let note block =
+  match (block.head, C.arguments block) with
+  | ("note", [name, text, ..._]) ->
+    block.module_
+      ++ "\t"
+      ++ Source.text_of block name.span
+      ++ "\t"
+      ++ token_string (Source.text_of block text.span)
+      ++ "\n"
+  | _ -> ""
+
+refuse : B.ReachError -> String
+let refuse reason =
+  match reason with
+  | B.ReachErrorDenied m -> "refused: " ++ m
+  | B.ReachErrorFailed m -> "refused: " ++ m
+  | B.ReachErrorOffline m -> "refused: " ++ m
+
+word : Int -> List Int
+let word value = List.map (fun n -> Int.bit_and 255 (Int.shift_right value n)) [0, 8, 16, 24]
+
+read_word : Int -> Bytes.Bytes -> Int
+let read_word at bytes =
+  match Bytes.slice at (at + 4) bytes with
+  | None -> 0
+  | Some chunk ->
+    match Bytes.to_list chunk with
+    | [a, b, c, d] -> a + Int.shift_left b 8 + Int.shift_left c 16 + Int.shift_left d 24
+    | _ -> 0
+
+collect : List B.Block ->{B.ReadFile} Bytes.Bytes
+let collect blocks =
+  let total = List.length (List.filter (_.head == "pairs") blocks)
+  let reached =
+    if List.any (_.head == "stated") blocks then
+      match B.compiler_read_file "stated.txt" with
+      | Ok bytes -> bytes
+      | Err e -> Bytes.encode_utf8 (refuse e)
+    else
+      Bytes.empty
+  let notes = Bytes.encode_utf8 (String.join "" (List.map note blocks))
+  Result.with_default
+    Bytes.empty
+    (Bytes.from_list
+      (word total ++ word (Bytes.length reached) ++ Bytes.to_list reached ++ Bytes.to_list notes))
+
+count : Bytes.Bytes -> UInt32
+let count bytes = UInt32.wrapping_from_int (read_word 0 bytes)
+
+payload_end : Bytes.Bytes -> Int
+let payload_end state =
+  let remaining = Int.max 0 (Bytes.length state - 8)
+  let size = read_word 4 state
+  8 + (if size < 0 then remaining else Int.min remaining size)
+
+reached : Bytes.Bytes -> Bytes.Bytes
+let reached state = Option.with_default Bytes.empty (Bytes.slice 8 (payload_end state) state)
+
+line : String -> Option B.Published
+let line text =
+  match String.split "\t" text with
+  | [owner, name, first, ...rest] ->
+    Some {
+      module_ = owner
+      name = name
+      data = Bytes.encode_utf8 (String.join "\t" ([first] ++ rest))
+    }
+  | _ -> None
+
+publish : Bytes.Bytes -> List B.Published
+let publish state =
+  let notes =
+    Option.with_default Bytes.empty (Bytes.slice (payload_end state) (Bytes.length state) state)
+  List.filter_map line (String.lines (Source.decode_lossy notes))

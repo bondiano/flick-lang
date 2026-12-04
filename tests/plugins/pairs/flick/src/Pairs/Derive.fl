@@ -1,0 +1,53 @@
+module Pairs.Derive exposing (derive)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+instance_node : B.Span -> String -> B.NodeId -> Q.Builder -> B.Arena
+let instance_node at ty_name value builder =
+  let (t, a) = Q.ty at (B.TyName ty_name) builder
+  let (cls, b) = Q.ty at (B.TyName "Pairs.Arbitrary") a
+  let (head, c) = Q.ty at (B.TyApply { function = cls; arguments = [t] }) b
+  binding : B.LetDecl
+  let binding = { name = "arbitrary"; params = []; ty = None; body = value; rec_ = false }
+  let (member_, d) = Q.decl at (B.DeclLet binding) c
+  Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [member_] }) d)
+
+make_case : B.Span -> String -> List B.Written -> Q.Builder -> (B.NodeId, Q.Builder)
+let make_case at name fields builder =
+  argument : (List B.NodeId, Q.Builder) -> B.Written -> (List B.NodeId, Q.Builder)
+  let argument (ids, acc) _ =
+    let (id, after) = Q.name at "Pairs.arbitrary" acc
+    ([id] ++ ids, after)
+  let (ids, acc) = List.fold_left argument ([], builder) fields
+  let (constructor, after) = Q.name at name acc
+  if List.is_empty ids then
+    (constructor, after)
+  else
+    Q.apply at constructor (List.reverse ids) after
+
+derive :
+  B.DeriveTarget ->
+  String ->
+  Option B.Block ->
+  List B.DeriveTarget ->
+  Bytes.Bytes ->
+  Result (List B.Diagnostic) B.Arena
+let derive target cls _ _ _ =
+  let at = Source.whole target.decl
+  if cls != "Pairs.Arbitrary" then
+    Err [Source.error ("`" ++ cls ++ "` has no derive in pairs") at]
+  else
+    match target.cases with
+    | [] -> Err [Source.error ("`" ++ target.name ++ "` has no constructor") at]
+    | [first, ..._] ->
+      let (value, builder) =
+        match target.wraps with
+        | None -> make_case at first.name first.fields Q.empty
+        | Some _ ->
+          let (ctor, a) = Q.name at (target.name ++ ".make") Q.empty
+          let (arg, b) = Q.name at "Pairs.arbitrary" a
+          Q.apply at ctor [arg] b
+      Ok (instance_node at target.name value builder)

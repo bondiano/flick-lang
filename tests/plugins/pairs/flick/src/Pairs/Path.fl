@@ -1,0 +1,18 @@
+module Pairs.Path exposing (extension, flick_source)
+
+/// An initial dot belongs to the filename. A later dot starts its extension.
+extension : String -> Option String
+let extension path =
+  let parts = List.filter (_1 != "" && _1 != ".") (String.split "/" path)
+  match List.last parts with
+  | Some name when name != ".." ->
+    match String.last_index_of "." name with
+    | Some at when at > 0 -> Some (String.slice (at + 1) (String.length name) name)
+    | _ -> None
+  | _ -> None
+
+flick_source : String -> Bool
+let flick_source path =
+  match extension path with
+  | Some ext -> List.contains ext ["fl", "fL", "Fl", "FL"]
+  | None -> false

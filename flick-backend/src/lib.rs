@@ -31,6 +31,12 @@ pub const VERSION: &str = "0.1.0";
 /// project, not only for one with foreign items.
 pub const CHECK_TARGET_CAPABILITY: &str = "flick.check-target";
 
+/// Capability prefix for a platform that produces artifacts without a host launcher.
+pub const BUILD_ONLY_PLATFORM: &str = "flick.build-only.";
+
+/// Capability prefix selecting a declared launch runtime for an individual platform.
+pub const LAUNCH_RUNTIME_PLATFORM: &str = "flick.launch-runtime.";
+
 // Generate the native records from the WIT itself, so the two cannot drift.
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 #[doc(hidden)]
