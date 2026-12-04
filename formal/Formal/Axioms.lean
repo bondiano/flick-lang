@@ -29,6 +29,7 @@ import Formal.RecordSpread
 import Formal.RecordFields
 import Formal.TypeLiterals
 import Formal.Axioms.Memory
+import Formal.Axioms.Bytecode
 import Formal.HotSwap
 
 /-!
