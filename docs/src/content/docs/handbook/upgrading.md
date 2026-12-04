@@ -80,6 +80,7 @@ change needs.
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
 | [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
+| [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1102,3 +1103,28 @@ Existing Flick sources require no edits.
 ## Attach an authenticated REPL to a running VM process
 
 `flick run --target vm --attach [addr]` (and the `flick_vm::attach` embedding API) optionally opens a single-session authenticated `flick-attach/0.1` REPL listener over shared `Content-Length` framing. Attach is off by default across all profiles (no release default opens a socket). The default transport is an owner-only `0600` Unix domain socket verifying peer UID; TCP requires an explicit `host:port` and a 256-bit token generated at startup into an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` inspects loaded modules and globals with their types, prints live values, compiles phrases locally against process-reported interfaces, sends verified bytecode executed as a safe-point task under sandbox capabilities and fuel limits (`Ctrl-C` cancels only the attach task, never the process), and hot-swaps definitions and server callbacks in place while logging connections, refusals, and swapped bindings without tokens or values. Existing Flick sources require no edits.
+
+## The VM debugger stops on breakpoints and failures
+
+Lowering to the VM's memory IR now keeps, beside the code as it keeps spans,
+the source name and checked type of each parameter, `let` and pattern binder
+and captured variable, and the global each function belongs to
+(`Program::debug`). `flick_vm::session::VmSession` uses them to debug a
+stepped evaluation on tiers 0, 1 and 2:
+
+- Breakpoints on entry to a function (`Main.fact`), on a source line, on a
+  `perform` of an effect operation, and on any raised typed error or defect
+  before a scope finalizer runs for it. A line with no code stops on the
+  nearest later line that has some.
+- Stepping into, over and out of functions. A generated branch or match
+  helper counts as part of its function, and stepping over a `perform`
+  stops in the handler arm that runs the operation.
+- Frames with their function, source span, values under their source names
+  and types (`n = 3 : Int`), the handler around them, and the continuations
+  that `perform` captured.
+
+While a breakpoint is set, a native region runs as bytecode, with the same
+result; without one, a run checks nothing per instruction. `:debug` and
+`:tui` show the values of the selected frame. VM images leave the names out,
+so their bytes are unchanged. `VmSession::start_debug_eval` takes the tier
+to run on. Existing Flick sources require no edits.

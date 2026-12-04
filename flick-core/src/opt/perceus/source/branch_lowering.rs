@@ -27,6 +27,7 @@ impl Lower<'_> {
             .zip(params.iter().copied().skip(1))
             .collect();
         let mut then_ = Code::new(params.clone());
+        Self::name_env(&inside, &mut then_);
         let result = self.expr(yes, &inside, &mut then_)?;
         let then_ = then_.finish(result).body;
         let mut else_ = Code::new(params.clone());

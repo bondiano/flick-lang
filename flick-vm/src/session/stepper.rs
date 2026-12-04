@@ -7,15 +7,16 @@ use std::sync::Arc;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::debug::DebugRun;
 use crate::sandbox::{SandboxError, check_program_capabilities};
 use crate::tier0::{
-    Error, Heap, ProgramOutcome, SessionRunSpec, SuspendedTier0, Tier0StepResult, abort_tier0_step,
-    execute_session_step, start_tier0_step, step_tier0_n,
+    Error, Heap, ProgramOutcome, SessionRunSpec, SuspendedTier0, Tier0StepResult, Value,
+    abort_tier0_step, execute_session_step, start_tier0_step, step_tier0_n,
 };
 use crate::tier1::PreparedStats;
 use crate::tier1::opcode::Prepared;
 use crate::tier1::session as tier1_session;
-use crate::tier1::stepper::{SuspendedTier1, Tier1StepResult};
+use crate::tier1::stepper::{NativeCode, SuspendedTier1, Tier1StepResult};
 use crate::tier2::ExecutionCounters;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tier2::{Prepared as Tier2Prepared, compile_prepared, execute_session_prepared};
@@ -43,6 +44,14 @@ impl SuspendedTask {
         match self {
             Self::Tier0(t0) => t0.pinned_codes(),
             Self::Tier1(t1) => t1.pinned_codes(),
+        }
+    }
+
+    /// Where the task keeps its debugger, while it has frames.
+    pub(crate) fn debug_slot(&mut self) -> Option<&mut Option<Box<DebugRun>>> {
+        match self {
+            Self::Tier0(t0) => t0.debug_slot(),
+            Self::Tier1(t1) => Some(&mut t1.debug),
         }
     }
 }
@@ -224,6 +233,16 @@ impl VmSession {
         entry: &Name,
         tier: ExecutionTier,
     ) -> Result<StepTaskId, HotSwapError> {
+        self.load_stepped(incoming, entry)?;
+        self.start_step_existing(entry, tier)
+    }
+
+    /// Links `incoming` for a stepped evaluation of `entry`.
+    pub(super) fn load_stepped(
+        &mut self,
+        incoming: &Program,
+        entry: &Name,
+    ) -> Result<(), HotSwapError> {
         if let Err(err) = check_program_capabilities(
             incoming,
             Some(slice::from_ref(entry)),
@@ -243,14 +262,36 @@ impl VmSession {
             });
         }
         self.program.load(incoming);
-        self.start_step_existing(entry, tier)
+        Ok(())
     }
 
-    /// Starts a steppable evaluation of an already-loaded global `entry` on `tier`.
+    /// Starts a steppable evaluation of an already-loaded global `entry` on
+    /// `tier`. A tier-2 task runs its bytecode, so each step can pause.
     pub fn start_step_existing(
         &mut self,
         entry: &Name,
         tier: ExecutionTier,
+    ) -> Result<StepTaskId, HotSwapError> {
+        self.start_step_with(entry, tier, Vec::new(), false)
+    }
+
+    /// Starts a debugged call of an already-loaded function global `entry`
+    /// with `()` on `tier`, as a `Unit -> a` entry point runs. On tier 2 it
+    /// enters native regions where no breakpoint or step needs bytecode.
+    pub fn start_step_call(
+        &mut self,
+        entry: &Name,
+        tier: ExecutionTier,
+    ) -> Result<StepTaskId, HotSwapError> {
+        self.start_step_with(entry, tier, vec![Value::Unit], true)
+    }
+
+    pub(super) fn start_step_with(
+        &mut self,
+        entry: &Name,
+        tier: ExecutionTier,
+        arguments: Vec<Value>,
+        native: bool,
     ) -> Result<StepTaskId, HotSwapError> {
         let task = match tier {
             ExecutionTier::Tier0 => {
@@ -260,6 +301,7 @@ impl VmSession {
                     self.execution,
                     &mut self.persistent,
                     entry,
+                    arguments,
                     self.fuel,
                     self.host_mode,
                     &self.sandbox,
@@ -268,19 +310,20 @@ impl VmSession {
                 SuspendedTask::Tier0(Box::new(t0))
             }
             ExecutionTier::Tier1 | ExecutionTier::Tier2 => {
-                let extra_codes = self.all_pinned_codes();
-                let prepared =
-                    prepare_verified_tier1(self.program.program(), entry, None, &extra_codes)?;
-                let t1 = SuspendedTier1::start(
+                let native_tier = if native { tier } else { ExecutionTier::Tier1 };
+                let (prepared, native) = self.prepare_stepped(entry, native_tier)?;
+                let mut t1 = SuspendedTier1::start(
                     &mut self.heap,
                     prepared,
                     self.execution,
                     &mut self.persistent,
                     entry,
+                    arguments,
                     self.fuel,
                     self.host_mode,
                 )
                 .map_err(|e| HotSwapError::Vm(e.to_string()))?;
+                t1.native = native;
                 SuspendedTask::Tier1(Box::new(t1))
             }
         };
@@ -336,6 +379,9 @@ impl VmSession {
                         Ok(StepEvalOutcome::Running { steps_taken: 0 })
                     }
                     Tier1StepResult::Finished(report) => {
+                        if t1.native.is_some() {
+                            self.last_tier2_counters = Some(t1.native_counters.clone());
+                        }
                         let outcome = self.classify_value_report(report);
                         let pinned = self.all_pinned_codes();
                         self.program.reclaim_retired_codes(&pinned);
@@ -388,6 +434,27 @@ impl VmSession {
             }
         }
         first_err.map_or(Ok(()), Err)
+    }
+
+    /// Bytecode for a stepped task, with the native code of a tier-2 one.
+    fn prepare_stepped(
+        &mut self,
+        entry: &Name,
+        tier: ExecutionTier,
+    ) -> Result<(Prepared, Option<NativeCode>), HotSwapError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if tier == ExecutionTier::Tier2 {
+            let compiled = self.get_or_prepare_tier2(entry, None)?;
+            let native = NativeCode {
+                loops: Arc::clone(&compiled.loops),
+                regions: Arc::clone(&compiled.regions),
+            };
+            return Ok((compiled.bytecode.clone(), Some(native)));
+        }
+        let _ = tier;
+        let extra_codes = self.all_pinned_codes();
+        let prepared = prepare_verified_tier1(self.program.program(), entry, None, &extra_codes)?;
+        Ok((prepared, None))
     }
 
     fn get_or_prepare_tier1(

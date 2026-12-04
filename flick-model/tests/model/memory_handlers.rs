@@ -48,6 +48,7 @@ fn program(functions: Vec<Function>) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn entry() -> Name {

@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use flick_core::ir::memory::{
-    self, Block, CodeId, Exit, HostPrimitive, Instruction, Intrinsic, Local, MemorySpan, Name,
-    Program,
+    self, Block, CodeId, DebugSite, Exit, HostPrimitive, Instruction, Intrinsic, Local, MemorySpan,
+    Name, Program,
 };
 
-use super::opcode::{CompiledFunction, Instr, PrepareError, Prepared, PreparedOp};
+use super::opcode::{CompiledFunction, FunctionDebug, Instr, PrepareError, Prepared, PreparedOp};
 use super::prepare_fuse;
 
 pub(super) struct Interner<T> {
@@ -37,6 +37,10 @@ impl<T: Ord + Clone> Interner<T> {
 #[derive(Default)]
 pub(super) struct Slots {
     pub(super) count: usize,
+    /// Registers holding a value a debugger can name, with its defining site.
+    pub(super) named: Vec<(usize, DebugSite)>,
+    /// The defining site of each local of the current path that has a name.
+    pub(super) sites: BTreeMap<Local, DebugSite>,
 }
 
 impl Slots {
@@ -44,6 +48,22 @@ impl Slots {
         let slot = self.count;
         self.count += 1;
         slot
+    }
+
+    /// Records that `slot` now holds `local`, defined at `site` when a
+    /// debugger has a name for it, or by the site its copy came from.
+    fn hold(&mut self, slot: usize, local: Local, site: Option<DebugSite>) {
+        let site = match site {
+            Some(site) => {
+                self.sites.insert(local, site);
+                site
+            }
+            None => match self.sites.get(&local) {
+                Some(&site) => site,
+                None => return,
+            },
+        };
+        self.named.push((slot, site));
     }
 }
 
@@ -231,12 +251,17 @@ impl Lowering<'_> {
         let mut spans = Vec::new();
         let mut slots = Slots::default();
         let mut tokens = Tokens::default();
+        let debug = &self.program.debug;
         let params: Vec<usize> = function
             .params
             .iter()
             .map(|&local| {
                 let slot = slots.reserve();
                 tokens.bind(local, slot);
+                let site = DebugSite::Param(local);
+                if debug.locals.contains_key(&(code, site)) {
+                    slots.hold(slot, local, Some(site));
+                }
                 slot
             })
             .collect();
@@ -260,6 +285,14 @@ impl Lowering<'_> {
             slots: slots.count,
             instructions,
             spans,
+            debug: {
+                let function = self.program.debug.functions.get(&code);
+                FunctionDebug {
+                    helper: self.program.debug.is_helper(code),
+                    prologue: function.and_then(|function| function.span),
+                    slots: slots.named,
+                }
+            },
         })
     }
 
@@ -283,12 +316,19 @@ impl Lowering<'_> {
                     let span = self.program.op_spans.get(&(code, current_op)).copied();
                     let instr = self.translate_operation(code, value, dst, span, &mut tokens)?;
                     tokens.bind(*binding, dst);
+                    let site = DebugSite::Let(current_op);
+                    if self.program.debug.locals.contains_key(&(code, site)) {
+                        slots.hold(dst, *binding, Some(site));
+                    } else {
+                        slots.sites.remove(binding);
+                    }
                     (instr, span)
                 }
                 Instruction::Dup(local) => {
                     let src = tokens.peek(*local);
                     let dst = slots.reserve();
                     tokens.bind(*local, dst);
+                    slots.hold(dst, *local, None);
                     (Instr::Dup { src, dst }, None)
                 }
                 Instruction::Drop(local) => (

@@ -11,6 +11,7 @@ fn ordinary_store_and_entry_reject_markers_without_losing_owned_selected_edges()
             function(vec![], vec![bind(0, Operation::Literal(Lit::Unit))], 0),
         )]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     for entry in [false, true] {
         for fuel in 0..3 {
@@ -122,6 +123,7 @@ fn interrupted_recovery_cleanup_keeps_no_accepted_owned_roots(mode: u8) {
         globals: vec![],
         functions: BTreeMap::from([(0, function(vec![0, 1], vec![], 1))]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     let external = heap

@@ -245,6 +245,7 @@ fn handler_lookup_cache_hits_and_invalidates_on_epoch_change() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let prepared = tier1::prepare(&program, &entry).expect("prepare");
     let mut heap = Heap::new();

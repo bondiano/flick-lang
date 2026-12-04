@@ -74,6 +74,7 @@ fn saving_host_resources_fails_with_exact_global_and_field_or_index_path() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     });
 
     // Case 1: App.server.socket -> ForeignHandle
@@ -164,6 +165,7 @@ fn saving_live_os_file_handle_fails_with_exact_global_and_field_path() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let res = live.eval_declarations(
         &open_prog,

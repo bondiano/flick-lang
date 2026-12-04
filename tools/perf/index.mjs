@@ -1,10 +1,11 @@
 // The performance baseline: the time to check the check corpus, to rebuild
 // a copy of examples/mtl after an edit and to hit its build cache, the
 // language server's hover latency, the throughput of the load servers of
-// tools/load at concurrency 16 and the size of the Go one, the resident
-// memory of the language server and those servers at their peak, and the
-// time tools/bench/console.fl takes, as a Go executable and on Flick's own
-// runtime, to print its lines through a service operation. Writes
+// tools/load at concurrency 16 and the size of the Go one, the size of the
+// VM runtime and the time its tier 1 takes to run tools/perf/vm-dispatch.fl,
+// the resident memory of the language server and those servers at their
+// peak, and the time tools/bench/console.fl takes, as a Go executable and on
+// Flick's own runtime, to print its lines through a service operation. Writes
 // target/perf.json and a table (also to $GITHUB_STEP_SUMMARY) and fails
 // when a metric is past its budget in budgets.json; a budget of null is
 // only reported. A metric that beats its budget by a factor of more than
@@ -41,6 +42,7 @@ export const METRICS = {
   "load.json.go.rps": { unit: "req/s", better: "higher" },
   "load.json.go.binary": { unit: "bytes", better: "lower" },
   "vm.runtime.binary": { unit: "bytes", better: "lower" },
+  "vm.dispatch": { unit: "ms", better: "lower" },
   "load.ssr.rps": { unit: "req/s", better: "higher" },
   "lsp.rss.peak": { unit: "MiB", better: "lower" },
   "lsp.soak.rss.growth": { unit: "MiB", better: "lower" },
@@ -245,6 +247,9 @@ const main = async () => {
       vmRuntime = path.join(root, "target/release", vmExe);
     }
     values["vm.runtime.binary"] = statSync(vmRuntime).size;
+    // bytecode dispatch with no debugger attached, on tier 1 of the runtime
+    build(".", ["tools/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
+    values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "1", path.join(root, "target/perf/vm/main.fvm")]);
 
     values["check.corpus"] = Math.round(checkCorpus(flick));
     console.log(`check corpus: median ${values["check.corpus"]} ms of ${RUNS}`);

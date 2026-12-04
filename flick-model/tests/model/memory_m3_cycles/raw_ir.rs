@@ -65,6 +65,7 @@ pub(super) fn broken_cycle_raw_program() -> (Name, Program) {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (name, program)
 }
@@ -160,6 +161,7 @@ fn broken_cycle_frees_old_payload_mid_execution_while_unbroken_retains_until_tea
                     initializer: 0,
                 }],
                 op_spans: BTreeMap::new(),
+                ..Default::default()
             },
         )
     };
@@ -236,6 +238,7 @@ fn external_alias_stored_in_cyclic_ref_survives_teardown_untouched() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     let mut completed = false;

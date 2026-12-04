@@ -70,7 +70,20 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn run_slice(&mut self, mut slice_budget: u64) -> Result<SliceExit, Error> {
+    /// Runs up to `slice_budget` steps, checking the attached debugger before
+    /// each instruction only when there is one.
+    fn run_slice(&mut self, slice_budget: u64) -> Result<SliceExit, Error> {
+        if self.debug.is_some() {
+            self.run_slice_with::<true>(slice_budget)
+        } else {
+            self.run_slice_with::<false>(slice_budget)
+        }
+    }
+
+    fn run_slice_with<const DEBUG: bool>(
+        &mut self,
+        mut slice_budget: u64,
+    ) -> Result<SliceExit, Error> {
         if let Some(active_finished) = self.idle_yield.take() {
             self.schedule_next(active_finished)?;
             if self.idle_yield.is_some() {
@@ -86,6 +99,9 @@ impl Machine<'_, '_> {
             }
             self.poll_external_interrupt()?;
             if self.failure.is_some() && !self.failure_elected {
+                if DEBUG && self.debug_stops_on_failure()? {
+                    return Ok(SliceExit::Yielded);
+                }
                 self.prepare_failure()?;
             }
             self.drain_dropped_continuations();
@@ -110,11 +126,18 @@ impl Machine<'_, '_> {
             if slice_budget == 0 {
                 return Ok(SliceExit::Yielded);
             }
-            self.fuel -= 1;
-            slice_budget -= 1;
-            self.maybe_quantum_preempt()?;
+            // The instruction a debugger stopped before has paid its step.
+            let resuming = DEBUG && self.debug.as_deref_mut().is_some_and(DebugRun::take_resume);
+            if !resuming {
+                self.fuel -= 1;
+                slice_budget -= 1;
+                self.maybe_quantum_preempt()?;
+            }
             if self.pending_resume_close.is_some() || self.pending_provide_result.is_some() {
                 continue;
+            }
+            if DEBUG && !resuming && self.runs_frame_next() && self.debug_stops_before() {
+                return Ok(SliceExit::Yielded);
             }
             self.dispatch_run_step()?;
         }
@@ -206,6 +229,15 @@ impl Machine<'_, '_> {
             ));
         }
         Ok(RunPoll::Step)
+    }
+
+    /// Whether the next step runs the top frame's next instruction.
+    fn runs_frame_next(&self) -> bool {
+        self.discard.is_none()
+            && self.ready.is_none()
+            && self.failure.is_none()
+            && self.top.is_none()
+            && !self.frames.is_empty()
     }
 
     fn dispatch_run_step(&mut self) -> Result<(), Error> {

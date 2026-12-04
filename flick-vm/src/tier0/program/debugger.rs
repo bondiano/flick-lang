@@ -1,0 +1,248 @@
+// The debugger's checks inside the tier-0 slice loop, and read-only
+// snapshots of a suspended tier-0 evaluation with named locals.
+
+/// Instructions of `block` and its branches, in the pre-order `op_spans` uses.
+fn preorder_len(block: &Block) -> usize {
+    block.instructions.len()
+        + match &block.exit {
+            Exit::Branch { then_, else_, .. } => preorder_len(then_) + preorder_len(else_),
+            Exit::Return(_) => 0,
+        }
+}
+
+impl BlockLoc {
+    fn branches(&self) -> impl Iterator<Item = bool> + '_ {
+        (0..self.path.len)
+            .map(|idx| ((self.path.bits >> idx) & 1) != 0)
+            .chain(self.path.overflow.iter().copied())
+    }
+
+    fn is_root(&self) -> bool {
+        self.path.len == 0
+    }
+
+    /// Visits the blocks from the function body to this one, with the
+    /// pre-order index of each block's first instruction.
+    fn walk<'p>(&self, program: &'p Program, mut visit: impl FnMut(&'p Block, usize)) {
+        let Some(function) = program.functions.get(&self.code) else {
+            return;
+        };
+        let mut block = &function.body;
+        let mut base = 0;
+        for take_then in self.branches() {
+            visit(block, base);
+            let Exit::Branch { then_, else_, .. } = &block.exit else {
+                return;
+            };
+            base += block.instructions.len();
+            block = if take_then {
+                then_
+            } else {
+                base += preorder_len(then_);
+                else_
+            };
+        }
+        visit(block, base);
+    }
+
+    /// The pre-order index of instruction `at` of this block.
+    fn preorder(&self, program: &Program, at: usize) -> usize {
+        let mut index = at;
+        self.walk(program, |_, base| index = base + at);
+        index
+    }
+}
+
+impl Machine<'_, '_> {
+    /// Whether the attached debugger stops before the top frame's next
+    /// instruction, which has not run then.
+    fn debug_stops_before(&mut self) -> bool {
+        let Some(mut run) = self.debug.take() else {
+            return false;
+        };
+        let program = self.program;
+        let frame = self.frames.last().expect("running frame");
+        let block = frame.block.resolve(program).ok();
+        let instruction = block.and_then(|block| block.instructions.get(frame.at));
+        let operation = match instruction {
+            Some(Instruction::Let {
+                value: Operation::Perform { effect, op, .. },
+                ..
+            }) => Some((effect.as_str(), op.as_str())),
+            _ => None,
+        };
+        let span = instruction.and_then(|_| {
+            let index = frame.block.preorder(program, frame.at);
+            program.op_spans.get(&(frame.block.code, index)).copied()
+        });
+        let function = program.debug.functions.get(&frame.block.code);
+        let site = Site {
+            code: frame.block.code,
+            helper: program.debug.is_helper(frame.block.code),
+            prologue: function.and_then(|function| function.span),
+            entry: frame.block.is_root() && frame.at == 0,
+            span,
+            depth: self.frames.len(),
+            operation,
+        };
+        let frames = &self.frames;
+        let stop = run.before(&site, |depth| {
+            program.debug.is_helper(frames[depth].block.code)
+        });
+        self.debug = Some(run);
+        stop
+    }
+
+    /// Whether the attached debugger stops on the failure raised since the
+    /// last step, before it is elected and frames unwind for it.
+    fn debug_stops_on_failure(&mut self) -> Result<bool, Error> {
+        let Some(mut run) = self.debug.take() else {
+            return Ok(false);
+        };
+        let cause = self.failure.as_ref().expect("raised failure");
+        let stop = match raised_defect(self.heap, cause)? {
+            Some(defect) => run.on_failure(defect),
+            None => false,
+        };
+        self.debug = Some(run);
+        Ok(stop)
+    }
+}
+
+const MAX_DEBUG_FRAMES: usize = 256;
+const MAX_VALUE_CHARS: usize = 120;
+const MAX_OUTPUT_CHARS: usize = 8192;
+
+/// The view of one frame; `past` when it is past its next instruction, as a
+/// caller is past its call and a raising frame past the raise.
+fn debug_frame(
+    heap: &Heap,
+    program: &Program,
+    activations: &BTreeMap<usize, Activation>,
+    frame: &Frame,
+    past: bool,
+) -> DebugFrame {
+    let names = FrameNames {
+        debug: &program.debug,
+    };
+    let code = frame.block.code;
+    let at = if past { frame.at.saturating_sub(1) } else { frame.at };
+    let mut sites = Vec::new();
+    if let Some(function) = program.functions.get(&code) {
+        sites.extend(function.params.iter().map(|&p| (p, DebugSite::Param(p))));
+    }
+    let mut path = Vec::new();
+    frame.block.walk(program, |block, base| path.push((block, base)));
+    let last = path.len().saturating_sub(1);
+    for (step, &(block, base)) in path.iter().enumerate() {
+        let len = block.instructions.len();
+        let bound = if step == last { frame.at.min(len) } else { len };
+        for (index, instruction) in block.instructions[..bound].iter().enumerate() {
+            if let Instruction::Let { binding, .. } = instruction {
+                sites.push((*binding, DebugSite::Let(base + index)));
+            }
+        }
+    }
+    let span = path.last().and_then(|&(block, base)| {
+        (at..preorder_len(block).max(at + 1))
+            .find_map(|i| program.op_spans.get(&(code, base + i)).copied())
+    });
+    let locals = (sites.into_iter().enumerate())
+        .filter_map(|(order, (local, site))| {
+            let (name, ty) = names.local(code, site)?;
+            let value = frame.locals.peek(local).ok()?;
+            let text = render_value(heap, value).map_or_else(
+                |_| "<unavailable>".to_owned(),
+                |t| preview(&t, MAX_VALUE_CHARS),
+            );
+            let value = DebugValue {
+                name: name.to_owned(),
+                ty: ty.map(str::to_owned),
+                value: text,
+            };
+            Some((order, value))
+        })
+        .collect();
+    let handlers = match &frame.destination {
+        Destination::Handle { activation, .. } => (activations.get(activation))
+            .map(|activation| DebugHandler {
+                operations: (activation.operations.iter())
+                    .map(|op| format!("{}.{}", op.effect, op.name))
+                    .collect(),
+            })
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let (function, helper) = names
+        .function(code)
+        .unwrap_or_else(|| (format!("f{code}"), true));
+    DebugFrame {
+        function,
+        next_pc: frame.at,
+        span,
+        helper,
+        locals: FrameNames::dedup(locals),
+        handlers,
+    }
+}
+
+/// The continuation a `perform` captured, read from its top frame, which
+/// is just past that `perform`.
+fn debug_continuation(program: &Program, continuation: &CapturedContinuation) -> DebugContinuation {
+    let perform = continuation.frames.last().and_then(|frame| {
+        let at = frame.at.checked_sub(1)?;
+        let block = frame.block.resolve(program).ok()?;
+        let Instruction::Let {
+            value: Operation::Perform { effect, op, .. },
+            ..
+        } = block.instructions.get(at)?
+        else {
+            return None;
+        };
+        let index = frame.block.preorder(program, at);
+        let span = program.op_spans.get(&(frame.block.code, index)).copied();
+        Some((format!("{effect}.{op}"), span))
+    });
+    DebugContinuation {
+        operation: perform.as_ref().map(|(op, _)| op.clone()),
+        perform: perform.and_then(|(_, span)| span),
+        frames: continuation.frames.len(),
+    }
+}
+
+impl SuspendedSessionEval {
+    /// Reads the frames of this paused evaluation without stepping it.
+    pub(crate) fn debug_snapshot(
+        &self,
+        heap: &Heap,
+        program: &Program,
+        selected_frame: usize,
+        limited_fuel: bool,
+    ) -> DebugSnapshot {
+        let stop = self.debug.as_deref().and_then(|run| run.stop().cloned());
+        let raised = matches!(stop, Some(StopReason::Failure { .. }));
+        let frames: Vec<DebugFrame> = (self.frames.iter().rev().take(MAX_DEBUG_FRAMES))
+            .enumerate()
+            .map(|(depth, frame)| {
+                debug_frame(heap, program, &self.activations, frame, depth > 0 || raised)
+            })
+            .collect();
+        let continuations = (self.continuations.values().flatten())
+            .map(|continuation| debug_continuation(program, continuation))
+            .collect();
+        DebugSnapshot {
+            fiber: self.active_fiber,
+            fuel: limited_fuel.then_some(self.fuel),
+            selected_frame: selected_frame.min(frames.len().saturating_sub(1)),
+            frames,
+            total_frames: self.frames.len(),
+            instructions: Vec::new(),
+            registers: Vec::new(),
+            stdout: preview(&self.stdout, MAX_OUTPUT_CHARS),
+            stderr: preview(&self.stderr, MAX_OUTPUT_CHARS),
+            stop,
+            continuations,
+        }
+    }
+}

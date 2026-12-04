@@ -256,6 +256,10 @@ Use `Tab` / `Shift+Tab` to switch panes and the arrows or Page Up / Page Down
 to navigate. In the debugger, `s` or Space steps one instruction and `c` runs
 or pauses. `q`, Esc, or Ctrl+C returns to the prompt.
 
+Each stack frame names the global its function belongs to, such as
+`Repl.P1.fact`. The Registers pane starts with the values of the selected
+frame under their source names and types, such as `n = 3 : Int`.
+
 ## Projects, live reload, hot-swap, persistence, and profiling
 
 Running `flick repl` inside a project (or with `--project <path>`) automatically

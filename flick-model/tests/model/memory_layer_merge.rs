@@ -64,6 +64,7 @@ fn program(instructions: Vec<Instruction>, result: u32, callback: Function) -> P
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn perform(effect: &str, op: &str) -> Operation {
@@ -395,6 +396,7 @@ fn construction_is_inert_and_deep_shared_graph_destruction_is_iterative() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     let value = match execute_program_outcome(&mut heap, &p, &entry(), vec![], 100_000).outcome {

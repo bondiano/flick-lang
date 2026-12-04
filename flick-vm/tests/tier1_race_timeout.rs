@@ -42,6 +42,7 @@ fn program_of(funcs: impl IntoIterator<Item = (u32, Function)>) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

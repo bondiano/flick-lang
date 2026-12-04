@@ -117,6 +117,7 @@ fn handler_metadata_is_checked_even_in_unreferenced_code() {
             functions: BTreeMap::from([(7, function)]),
             globals: vec![],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             memory::validate_program(&program),

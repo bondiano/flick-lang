@@ -134,6 +134,7 @@ fn call_caller_phrase(
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -171,6 +172,7 @@ fn int_global_program(module: &str, name: &str, val: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -407,6 +409,7 @@ fn tier2_swapped_global_constant_is_immediately_observed() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         session.eval_declarations(&gprog, "Cfg", slice::from_ref(&offset), None, None),
@@ -482,6 +485,7 @@ fn failed_phrase_rollback_evicts_tier1_and_tier2_prepared_caches() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     let entry = Name::new("Repl.Roll", "it");

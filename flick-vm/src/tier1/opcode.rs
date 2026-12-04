@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::{error, fmt};
 
 use flick_core::ir::memory::{
-    self, AsyncIntrinsic, CellLayout, CliIntrinsic, CodeId, HostServiceIntrinsic, Intrinsic,
-    LayerIntrinsic, MemorySpan, Name, ValueRep,
+    self, AsyncIntrinsic, CellLayout, CliIntrinsic, CodeId, DebugSite, HostServiceIntrinsic,
+    Intrinsic, LayerIntrinsic, MemorySpan, Name, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -106,6 +106,19 @@ pub(crate) struct CompiledFunction {
     pub(crate) slots: usize,
     pub(crate) instructions: Vec<Instr>,
     pub(crate) spans: Vec<Option<MemorySpan>>,
+    /// Debugger metadata, which no instruction reads.
+    pub(crate) debug: FunctionDebug,
+}
+
+/// What a debugger knows of a compiled function: whether it is a generated
+/// helper of its caller, and which registers hold named source values.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FunctionDebug {
+    pub(crate) helper: bool,
+    /// The span of the function's prologue (`DebugFunction::span`).
+    pub(crate) prologue: Option<MemorySpan>,
+    /// Registers in binding order, each with the site that defined its value.
+    pub(crate) slots: Vec<(usize, DebugSite)>,
 }
 
 /// Copyable immediate scalar values stored directly in bytecode instructions.

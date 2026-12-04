@@ -106,6 +106,7 @@ pub fn add_const_program(module: &str, name: &str, delta: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -131,6 +132,7 @@ pub fn int_global_program(module: &str, name: &str, value: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -166,6 +168,7 @@ pub fn unary_closure_program(module: &str, name: &str, body: Block) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -415,6 +418,7 @@ pub fn render_two_version_program(v1_delta: i32) -> Program {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -477,6 +481,7 @@ pub fn render_handler_program() -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -522,5 +527,6 @@ pub fn int_task_phrase(mod_name: &str, input: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
