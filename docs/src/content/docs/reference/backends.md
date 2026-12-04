@@ -442,8 +442,10 @@ the requests of its connections and runs each one in one of two places:
   through a bounded inbox; it runs each on a fiber, so a handler that
   shares state through a `Ref` sees every request.
 
-Both places run the same callback on the same request, so a response does
-not depend on where it was made. Each request starts in the effect context
+A run that bounds its fuel, stack, wall time or heap keeps every request
+on the VM that called `serve`, within those bounds. Both places run the
+same callback on the same request, so a response does not depend on where
+it was made. Each request starts in the effect context
 `serve` was called in, and the router gives the handler its path
 parameters as a request-local `Http.Router.RouteContext`. A hot swap of the
 handler over `repl --attach` moves the server's requests to the owner VM,
