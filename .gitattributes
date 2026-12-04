@@ -19,3 +19,6 @@ editors/tree-sitter-flick/src/grammar.json linguist-generated=true
 runtime/src/rt/vendor/** linguist-vendored=true
 # tools/unicode-normalize/gen.mjs writes the Unicode normalization tables from Node
 packages/core/src/String/NormalizeData.fl linguist-generated=true
+# Raw samples emitted by the ownership benchmark runners
+tools/bench/ownership/samples.json linguist-generated=true
+tools/bench/ownership/extra-samples.json linguist-generated=true

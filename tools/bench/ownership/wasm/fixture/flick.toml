@@ -1,0 +1,6 @@
+schema-version = 1
+[project]
+kind = "app"
+entry = "Bench"
+[build]
+environment = "wasm/node"
