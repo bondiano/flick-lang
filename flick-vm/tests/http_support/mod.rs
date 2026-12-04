@@ -30,15 +30,15 @@ pub fn serial() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-struct MemHost<'a>(&'a str);
+struct MemHost<'a>(&'a [(&'a str, &'a str)]);
 
 impl project::Host for MemHost<'_> {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        if p == Path::new("/App/Main.fl") {
-            Ok(self.0.as_bytes().to_vec())
-        } else {
-            Err(io::ErrorKind::NotFound.into())
-        }
+        self.0
+            .iter()
+            .find(|(path, _)| p == Path::new(path))
+            .map(|(_, source)| source.as_bytes().to_vec())
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn display(&self, p: &Path) -> String {
@@ -46,15 +46,12 @@ impl project::Host for MemHost<'_> {
     }
 }
 
-/// The program of the module `App.Main` in `source`, lowered for `entries`.
-pub fn lower(source: &str, entries: &[&str]) -> Program {
+/// The program of the modules `files`, lowered for the `main` of each of
+/// `entries`.
+pub fn lower(files: &[(&str, &str)], entries: &[&str]) -> Program {
     let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(
-        &MemHost(source),
-        &mut sources,
-        None,
-        &[PathBuf::from("/App/Main.fl")],
-    );
+    let roots: Vec<PathBuf> = files.iter().map(|(path, _)| PathBuf::from(path)).collect();
+    let (diags, comp) = project::compile(&MemHost(files), &mut sources, None, &roots);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -73,11 +70,21 @@ pub fn lower(source: &str, entries: &[&str]) -> Program {
         .collect();
     let names: Vec<Name> = entries
         .iter()
-        .map(|e| Name::new("App.Main", e))
+        .map(|e| entry(e))
         .chain([Name::new("Host", "live")])
         .collect();
     let roots: Vec<&Name> = names.iter().collect();
     perceus::lower_roots_with_declarations(modules.iter(), decls, &roots).expect("lower")
+}
+
+/// `Module.name`, or the `main` of `Module`.
+fn entry(entry: &str) -> Name {
+    match entry.rsplit_once('.') {
+        Some((module, name)) if name.starts_with(|c: char| c.is_lowercase()) => {
+            Name::new(module, name)
+        }
+        _ => Name::new(entry, "main"),
+    }
 }
 
 #[derive(Debug)]
@@ -108,10 +115,10 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(program: Program, entry: &str) -> Self {
+    pub fn start(program: Program, name: &str) -> Self {
         let interrupt = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&interrupt);
-        let entry = Name::new("App.Main", entry);
+        let entry = entry(name);
         let (tx, lines) = mpsc::channel();
         let thread = thread::spawn(move || {
             let mut heap = Heap::new();
@@ -137,10 +144,14 @@ impl Server {
                 ProgramOutcome::Returned(v) | ProgramOutcome::Raised(v) => {
                     heap.drop_value(v).map_err(|e| e.to_string())?;
                 }
-                ProgramOutcome::Failed(cause) => heap.drop_cause(cause).map_err(|e| e.to_string())?,
+                ProgramOutcome::Failed(cause) => {
+                    heap.drop_cause(cause).map_err(|e| e.to_string())?
+                }
                 ProgramOutcome::Fault(err) => return Err(format!("fault: {err}")),
             }
-            heap.finish().map_err(|leak| format!("leak: {leak}"))
+            heap.finish()
+                .map(|_| ())
+                .map_err(|leak| format!("leak: {leak}"))
         });
         Self {
             interrupt,
@@ -150,7 +161,9 @@ impl Server {
     }
 
     pub fn line(&self) -> String {
-        self.lines.recv_timeout(WAIT).expect("a line of the program")
+        self.lines
+            .recv_timeout(WAIT)
+            .expect("a line of the program")
     }
 
     /// The address the program announces in a `listening on` line.
@@ -164,8 +177,13 @@ impl Server {
 
     /// Interrupts the program as a host would and waits for it to end with
     /// an empty heap.
-    pub fn interrupt(mut self) {
+    pub fn interrupt(self) {
         self.interrupt.store(true, Ordering::Release);
+        self.join();
+    }
+
+    /// Waits for the program to end with an empty heap.
+    pub fn join(mut self) {
         let thread = self.thread.take().expect("running");
         thread.join().expect("the VM thread").expect("a clean end");
     }
@@ -232,7 +250,9 @@ pub fn read_reply(conn: &mut BufReader<TcpStream>, head_only: bool) -> Option<Re
         head,
         body: String::new(),
     };
-    let len: usize = reply.header("content-length").map_or(0, |v| v.parse().expect("a length"));
+    let len: usize = reply
+        .header("content-length")
+        .map_or(0, |v| v.parse().expect("a length"));
     if !head_only && len > 0 {
         let mut body = vec![0; len];
         conn.read_exact(&mut body).expect("a body");
@@ -248,15 +268,28 @@ pub fn exchange(address: SocketAddr, wire: &str) -> Reply {
     read_reply(&mut conn, wire.starts_with("HEAD")).expect("a reply")
 }
 
-/// Whether the peer closed the connection (without another response).
+/// Whether the peer closed the connection without another response.
 pub fn closed(conn: &mut BufReader<TcpStream>) -> bool {
     let mut byte = [0; 1];
-    matches!(conn.read(&mut byte), Ok(0)) || matches!(conn.read(&mut byte), Err(e) if e.kind() == io::ErrorKind::ConnectionReset)
+    match conn.read(&mut byte) {
+        Ok(0) => true,
+        Err(err) => err.kind() == io::ErrorKind::ConnectionReset,
+        Ok(_) => false,
+    }
 }
 
+/// The listener of `address` is gone. Some hosts (WSL) let a connect to a
+/// closed loopback port hang instead of refusing it; it never connects.
 pub fn assert_refused(address: SocketAddr) {
-    let err = TcpStream::connect_timeout(&address, IO).expect_err("the listener is closed");
-    assert_eq!(err.kind(), io::ErrorKind::ConnectionRefused, "{err}");
+    let err = TcpStream::connect_timeout(&address, Duration::from_secs(2))
+        .expect_err("the listener is closed");
+    assert!(
+        matches!(
+            err.kind(),
+            io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut
+        ),
+        "{err}"
+    );
 }
 
 /// Waits for every acceptor and worker thread to end.
