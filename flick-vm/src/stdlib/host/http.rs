@@ -242,22 +242,22 @@ impl HostServices {
     }
 
     /// Hands each server whose handler is the old function of one of
-    /// `relinks` its new value, so the next request runs the new code. Its
-    /// workers hand requests to the owner from then on: their snapshot holds
-    /// the old code.
+    /// `relinks` its new value, so the next request runs the new code. Every
+    /// server's workers hand requests to the owner from then on: a swap may
+    /// change any code or global their snapshot holds.
     pub(crate) fn relink_http_handlers(
         &mut self,
         heap: &mut Heap,
         relinks: &[(ClosureParts, Value)],
     ) -> Result<(), Error> {
         for server in self.http_servers.values_mut() {
+            server.server.decertify();
             let Some(held) = heap.closure_parts(&server.handler) else {
                 continue;
             };
             if let Some((_, new)) = relinks.iter().find(|(old, _)| *old == held) {
                 let old = mem::replace(&mut server.handler, heap.dup(new)?);
                 heap.drop_value(old)?;
-                server.server.decertify();
             }
         }
         Ok(())
