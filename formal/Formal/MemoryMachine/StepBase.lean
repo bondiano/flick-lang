@@ -32,19 +32,35 @@ def takeLocals (f : Frame) : List Local → Option (List Val × Frame)
 def storeTop (s : State) (f : Frame) (rest : List Frame) (binding : Local) (val : Val) : State :=
   { s with frames := f.setLocal binding val :: rest }
 
-/-- Push a new call frame for `code` with `args`; returns `none` only when
-`code` is missing or arity mismatches (impossible for validated programs). -/
-def pushCallFrame (prog : Program) (s : State) (code : CodeId) (args : List Val)
-    (dest : Dest) : Option State :=
-  match prog.getFunction code with
-  | none => none
-  | some fn =>
-      if fn.params.length != args.length then none
-      else
-        let frame : Frame :=
-          { block := fn.body, atIdx := 0, locals := fn.params.zip args
-            vars := [], iters := [], dest := dest, evidence := s.currentEvidence }
-        some { s with mode := .running, frames := frame :: s.frames }
+/-- Point the handler frame at the bottom of a resumed continuation at the
+resumer's binding, so the handled computation's result reaches the resumer. -/
+def retargetHandle (binding : Local) : List Frame → List Frame
+  | [] => []
+  | [f] =>
+      match f.dest with
+      | .handle actId _ => [{ f with dest := .handle actId binding }]
+      | _ => [f]
+  | f :: fs => f :: retargetHandle binding fs
+
+/-- Split `frames` at the nearest frame whose destination `sel` selects:
+the frames above it, that frame, the selected payload, and the frames below. -/
+def splitAtDest {α : Type} (sel : Dest → Option α) :
+    List Frame → Option (List Frame × Frame × α × List Frame)
+  | [] => none
+  | f :: fs =>
+      match sel f.dest with
+      | some a => some ([], f, a, fs)
+      | none => (splitAtDest sel fs).map fun (above, t, a, below) => (f :: above, t, a, below)
+
+/-- Selects the frame of loop `id`: its body, saved arguments and binding. -/
+def loopDest (id : Nat) : Dest → Option (CodeId × List Val × Local)
+  | .loop_ lid code args b => if lid == id then some (code, args, b) else none
+  | _ => none
+
+/-- Selects a function-boundary frame: its binding. -/
+def boundaryDest : Dest → Option Local
+  | .fnBoundary b => some b
+  | _ => none
 
 /-- Invoke a unary closure or one-shot continuation `fnVal` on `argVal`. -/
 def applyClosureVal (prog : Program) (s : State) (fnVal argVal : Val)
@@ -53,15 +69,21 @@ def applyClosureVal (prog : Program) (s : State) (fnVal argVal : Val)
   | .cont cid =>
       match s.getCont cid with
       | some (.live capFrames capOwner capBind) =>
-          let s1 := s.setCont cid .consumed
-          let restored := match capFrames with
-            | top :: rest => top.setLocal capBind argVal :: rest
-            | [] => []
-          (.control_resume,
-            { s1 with
-              mode := .running
-              currentOwner := capOwner
-              frames := restored ++ s1.frames })
+          match dest with
+          | .bind b =>
+              let s1 := s.setCont cid .consumed
+              let restored := match capFrames with
+                | top :: rest => top.setLocal capBind argVal :: rest
+                | [] => []
+              (.control_resume,
+                { s1 with
+                  mode := .running
+                  currentOwner := capOwner
+                  frames := retargetHandle b restored ++ s1.frames })
+          | _ =>
+              -- Both VM tiers resume a continuation only from a call.
+              let h' := s.heap.dropVal dropFuelConst argVal
+              (.op_apply, { s with heap := h' }.halt (.fault .typeError))
       | some .consumed | some .discontinued =>
           let h' := s.heap.dropVal dropFuelConst argVal
           (.control_resume_twice, { s with heap := h' }.enterUnwind (.die .resumeTwice))

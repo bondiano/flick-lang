@@ -168,8 +168,10 @@ def stepScheduling (s : State) : RuleName × State :=
       | none =>
           (.fiber_switch, { s with runQueue := restQ, mode := .scheduling })
 
-/-- Master deterministic single-step dispatcher (prior to host oracle resolution). -/
-def stepPure (prog : Program) (s : State) : StepAction :=
+/-- One deterministic step of a machine whose running frames step with
+`running`. Unwinding, closing, discarding and scheduling are shared by the
+memory IR machine and the bytecode machine. -/
+def stepWith (prog : Program) (running : State → StepAction) (s : State) : StepAction :=
   match s.mode with
   | .halted _ => .stuck
   | _ =>
@@ -179,7 +181,7 @@ def stepPure (prog : Program) (s : State) : StepAction :=
           let sTick := { s with fuel := f }
           match sTick.mode with
           | .halted _ => .stuck
-          | .running => stepRunning prog sTick
+          | .running => running sTick
           | .unwinding cause =>
               let (r, s') := stepUnwinding prog sTick cause
               .pure r s'
@@ -192,6 +194,10 @@ def stepPure (prog : Program) (s : State) : StepAction :=
           | .scheduling =>
               let (r, s') := stepScheduling sTick
               .pure r s'
+
+/-- Master deterministic single-step dispatcher (prior to host oracle resolution). -/
+def stepPure (prog : Program) (s : State) : StepAction :=
+  stepWith prog (stepRunning prog) s
 
 /-- Mechanized small-step operational semantics of the full memory IR machine,
 parameterized by an explicit relational host oracle `oracle`. -/

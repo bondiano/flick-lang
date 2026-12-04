@@ -195,7 +195,21 @@ signature and golden certificates.
   (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces
   (`corrupted_*_rejected`); `just model-certs` checks emitted Tier 0 traces
   across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated
-  programs, and corrupted negative traces in Lean. `Formal/Axioms.lean` pins
+  programs, and corrupted negative traces in Lean. `Formal/Bytecode.lean`
+  (`Bytecode/{Syntax,Step,Translate,Run}.lean`) models `flick-vm`'s tier 1
+  register bytecode on that machine: its instruction set with the eleven fused
+  instructions, a bytecode frame as a memory machine frame with a function
+  and program counter whose locals are keyed by slot, and a step relation in
+  which only the running frame differs (`stepCode`); `Bytecode.translate` is
+  the base, unfused translation of `flick-vm/src/tier1/prepare.rs`, and `Run`
+  records a run's host-call trace. `just model-certs` checks by `decide` that
+  `translate` recomputes the bytecode Rust emits without fusion for every
+  corpus case and a batch of generated programs, and rejects a certificate
+  with one instruction changed. Building this model aligned the memory
+  machine with both VM tiers: a resumed continuation returns to the
+  resumer's binding, `LoopExit` and `?` on `None` leave every frame up to
+  their loop or function boundary, and a scope closed while discarding resumes
+  that discard. `Formal/Axioms.lean` pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
   `MemoryArena`, `MemoryScopes`, `MemorySoundness`, and `MemoryMachine`
   theorems using `#guard_msgs` (standard Lean axioms `propext`,
