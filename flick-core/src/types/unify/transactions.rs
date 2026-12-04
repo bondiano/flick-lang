@@ -128,6 +128,7 @@ impl Checker<'_> {
         let types = self.store.checkpoint();
         let kinds = self.kinds.checkpoint();
         let deferred = self.cx.regions.deferred.len();
+        let pending_indices = self.indices.pending.len();
         let widened = self.cx.widened_rows.len();
         let waiting = self.cx.index.pending.len();
         let result = check(self);
@@ -138,6 +139,7 @@ impl Checker<'_> {
             self.store.rollback(types);
             self.kinds.rollback(kinds);
             self.cx.regions.deferred.truncate(deferred);
+            self.indices.pending.truncate(pending_indices);
             self.cx.widened_rows.truncate(widened);
             self.cx.index.pending.truncate(waiting);
         }

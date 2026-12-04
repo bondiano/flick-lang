@@ -233,7 +233,35 @@ impl Machine<'_> {
     /// The steps of the constants (§3.4), and of the natives that stand
     /// for foreign bindings under hypothesis G1.
     fn delta(&mut self, c: &Const, args: &[Term]) -> Step {
+        use crate::syntax::Storage;
         Ok(match (c, args) {
+            (Const::Storage(Storage::Block(_) | Storage::Parameter(_)), [thunk]) => {
+                Control::Eval(Term::app(thunk.clone(), Term::unit()))
+            }
+            (Const::Storage(Storage::Alloc(..)), [record @ Term::Record(_)]) => {
+                self.mem.push(record.clone());
+                Control::Ret(Term::Loc(self.mem.len() - 1))
+            }
+            (Const::Storage(Storage::Load(_, field)), [Term::Loc(l)]) => {
+                let Some(Term::Record(slots)) = self.mem.get(*l) else {
+                    return Err(stuck("invalid storage handle"));
+                };
+                let Some((_, value)) = slots.iter().find(|(k, _)| k == field) else {
+                    return Err(stuck("invalid field"));
+                };
+                Control::Ret(value.clone())
+            }
+            (Const::Storage(Storage::Store(_, field)), [Term::Loc(l), value]) => {
+                let Some(Term::Record(slots)) = self.mem.get_mut(*l) else {
+                    return Err(stuck("invalid storage handle"));
+                };
+                let Some((_, old)) = Rc::make_mut(slots).iter_mut().find(|(k, _)| k == field)
+                else {
+                    return Err(stuck("invalid field"));
+                };
+                *old = value.clone();
+                Control::Ret(Term::unit())
+            }
             (Const::RefMake, [v]) => {
                 self.mem.push(v.clone());
                 Control::Ret(Term::Loc(self.mem.len() - 1))

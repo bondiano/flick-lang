@@ -393,6 +393,51 @@ type are the types the user wrote in the block. A field the plugin made
 itself has no span to give, and a class a plugin derives is then
 `FLICK-P036`. The derived code goes with the block's own.
 
+## Writing one in Flick
+
+The CLI plugin in `plugins/cli/flick` implements block parsing, diagnostics, formatting, editor hooks and the `Cli.Value` derive in Flick. From the repository root, build `plugins/cli/flick/dist/component.wasm` and compare it with the linked Rust implementation through the CLI's plugin host.
+
+```sh
+flick --project plugins/cli/flick --offline build
+cargo test --locked -p flick --features wasm-plugins --bin flick cli_flick_matches_native
+```
+
+A plugin project is a library with a dependency on `packages/plugin-sdk`, the `wasm/component` environment and `world = "plugin"` under `[target.wasm]`. `Plugin.Bindings` provides WIT types and imports from the compiler. `Plugin.Defaults` supplies default hook implementations. Implement the hooks you need in a module, then generate the entry module. This command, run from the repository root, prints an entry that delegates `metadata` and `expand` to `Demo.Hooks`. Save the output in the plugin project's `src/Demo/Entry.fl`.
+
+```sh
+cargo run --locked -p flick-wit -- --plugin-entry flick-plugin/wit plugin Demo.Entry Demo.Hooks metadata expand
+```
+
+For a plugin with several related hooks, define an instance of `Plugin.Author.CompilerPlugin` and expose its value as `plugin`. The SDK supplies a default for each of the 23 plugin and command methods. The `Hello.Guest` example overrides `expand` and inherits `emit`. Generate its WIT entry with this command from the repository root.
+
+```sh
+cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin Hello.Entry Hello.Guest
+```
+
+The generator emits the exact WIT name on each `@export`, including the commands of `flick:command/command@0.1.0`. For a backend, the same binding generator reads `flick-backend/wit` and the `backend` world. The backend contract includes `describe`, `check-target` and `generate`.
+
+`Plugin.Cursor` asks the compiler to parse user code. `Plugin.Quote` builds an arena and records the originating source span for each node. A span counts UTF-8 bytes. In `a😀b`, the final letter starts at byte 5 and UTF-16 index 3. Use `Plugin.Source.slice` to read text from a span. `Plugin.Ir.decode` reads the CBOR snapshot passed to `transform`. Use `type_at`, `module_at` and `walk` to traverse its types, modules and expressions by ID.
+
+### Permissions, installation and browsers
+
+During compilation, Flick checks exported effects and reachable compiler imports. The **authoring project** needs a nonempty entry in its own `[plugins.<package-name>]` table for each capability it uses. `ReadFile` requires `fs-read`, `Env` requires `env`, and `Fetch` requires `net`. To generate an effectful export, pass a hook argument such as `expand=Fetch` or `collect=ReadFile+Env`. At execution time the host checks each requested path, variable or network address against the **consuming project's** grants.
+
+The library manifest names the distributed component and the project that builds it. Set `plugin-source = "."` when the library itself contains the guest sources.
+
+```toml
+[package]
+name = "demo"
+version = "0.1.0"
+plugin = "dist/component.wasm"
+plugin-source = "."
+```
+
+On `flick install`, the CLI builds available plugin sources in release mode for the current `plugin` world, checks the component type and records its SHA-256 in `flick.lock`. When the source project is absent, installation can use the shipped component or the copy in the store matching the lockfile. A package distributing a prebuilt component can pin `plugin-sha256` under `[package]`. Run `flick install --locked --offline` to verify the locked inputs and digests. Its dependencies and compiler backend must already be available locally.
+
+The `flick new --from` command loads a prebuilt template component and checks its declared `plugin-sha256`. To scaffold from a source package directory, first build the guest and place it at the path named by `[package] plugin`.
+
+The browser playground runs the standard library plugins linked into its compiler. Loading arbitrary third-party plugin components in the playground is currently unsupported. The `wasm/browser` environment lets applications run generated core modules with a JavaScript loader. [WebAssembly build outputs](../backends/#webassembly-build-outputs)
+
 ## Writing one in Rust
 
 `flick new demo --template plugin` makes a library with a plugin: the module
@@ -536,7 +581,7 @@ modules but with where they declare each lang item, after the checks of
 effects pass it and before the build optimizes
 it, in `flick build`, `run` and `test`, never in `flick check` or the editor.
 Its `transform` gives the program the build compiles instead. The compiler
-checks it for form and type consistency (`0.20.0`): the version of the IR,
+checks it for form and type consistency (`0.21.0`): the version of the IR,
 every module of the build and no other, the lang items as it got them, every
 local bound where it is used, every global of a module there is, every span of
 a file the build read, well-formed IR types and type argument counts, and
@@ -578,7 +623,7 @@ at the block's head or the class, with the manifest's line beside it, in
 ## Reaching outside
 
 A plugin reaches nothing but its blocks unless the project that uses it
-grants more in its `flick.toml`; the package of the plugin declares nothing:
+grants more in its `flick.toml`. For example, an application may grant the SQL plugin access to these resources.
 
 ```toml
 [plugins.sql]

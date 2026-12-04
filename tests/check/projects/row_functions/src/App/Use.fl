@@ -1,0 +1,33 @@
+module App.Use exposing (..)
+
+import App.Schema exposing (Secret, Visible, Rename, OnlyNames, KeysOf)
+
+type Keys (keys : List Symbol) = Keys
+type alias Renamed rest = Rename { id : Int | rest }
+type alias Filtered rest = OnlyNames { id : Int | rest }
+type alias Names rest = Keys (KeysOf { id : Int | rest })
+
+renamed : { id : Int | rest } -> Renamed rest -> Renamed rest
+let renamed _ x = x
+
+filtered : { id : Int | rest } -> Filtered rest -> Filtered rest
+let filtered _ x = x
+
+names : { id : Int | rest } -> Names rest -> Names rest
+let names _ x = x
+
+first : ({ v_id : Int; v_name : String }, { name : String }, Keys ["id", "name"])
+let first =
+  let row = { id = 1; name = "Ada" }
+  (renamed row { v_id = 1; v_name = "Ada" }, filtered row { name = "Ada" }, names row Keys)
+
+second : ({ v_id : Int; v_paid : Bool }, {}, Keys ["id", "paid"])
+let second =
+  let row = { paid = true; id = 1 }
+  (renamed row { v_paid = true; v_id = 1 }, filtered row {}, names row Keys)
+
+visible : Rename Visible
+let visible = { v_id = 1 }
+
+type alias Reflected = Row.MapTypes Option Secret
+//~ FLICK-T096 @32:24-32:50 requires a visible structural record

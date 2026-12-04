@@ -26,6 +26,7 @@ http = ["flick-vm?/http"]
 ffi = ["flick-vm?/ffi"]
 
 [dependencies]
+flick-wit = { path = "../tools/wit-flick" }
 anstyle = "1.0.14"
 clap = { version = "4.6.7", features = ["derive", "string"] }
 ciborium = "0.2.2"

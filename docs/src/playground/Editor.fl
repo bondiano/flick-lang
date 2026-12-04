@@ -58,7 +58,7 @@ let declarations_pane m =
     m.dts_tokens
 
 syntax_nodes : List SyntaxToken -> List Ui
-let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens
+let syntax_nodes = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) _
 
 info_popover_id : String
 let info_popover_id = "fp-editor-info"

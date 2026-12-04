@@ -8,7 +8,7 @@ type alias Map = OrderedMap.OrderedMap Int String
 
 /// The map with each pair inserted in order.
 map_of : List (Int, String) -> Map
-let map_of pairs = List.fold_left (fun m (k, v) -> OrderedMap.insert k v m) OrderedMap.empty pairs
+let map_of = List.fold_left (fun m (k, v) -> OrderedMap.insert k v m) OrderedMap.empty _
 
 /// The bindings in traversal order.
 listed : OrderedMap.OrderedMap k v -> List (k, v)

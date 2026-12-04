@@ -14,13 +14,14 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.20.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.21.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
-component by default. The official
-JS and Go emitters live in `backends/js` and `backends/go`, independently of
-`flick-core`, and external backends implement the same world out of tree. The contract probes exercise both `PerModule` and `WholeProgram`
+component by default. The official emitters in `backends/js`, `backends/go`
+and `backends/wasm` consume portable IR independently of `flick-core`.
+The Wasm emitter builds compiler plugins for the `flick:plugin` world.
+External backends implement the same backend world out of tree. The contract probes exercise both `PerModule` and `WholeProgram`
 modes with IR and plain data without `Compilation` or `Settings`. The
 distributed components are checked against their Rust/WIT sources; real
 release-binary tests require component selection for build/run/test. The native
@@ -36,8 +37,8 @@ host's loaded pin before snapshotting any input, even when that input is
 unavailable; a mismatch remains a P013 diagnostic with no reader calls.
 The CLI supports [explicit pinned package selection](registry.md) through
 this world for `build`, `run`, `dev`, `test` and `inspect --emit output`.
-Projects without a pin select the shipped `flick/js` component by default or
-`flick/go` when `[build] target = "go"` / `--target go` is selected.
+Projects without a pin select the shipped `flick/js` component by default.
+Selecting Go uses `flick/go`. A `wasm/*` environment uses `flick/wasm`.
 Each backend declares its own CLI and `[target.<name>]` options in
 `descriptor.options` (`option-descriptor`: `parameter`, `default`,
 `implicit-value`, `choices`, `verbs`), along with target metadata
@@ -126,7 +127,29 @@ root-handler module references stay inside the closed graph.
 Every item and nested expression span must fit the supplied UTF-8 source.
 Source aliases share one retained input buffer and line index during validation.
 
-In IR 0.20.0, `Program` carries host-named exports (`Module.exports.host`:
+Programs carry the capabilities of their storage instructions in
+`TargetRequest.required-capabilities` at version `0.1.0`. The host checks these
+against the program and the descriptor before generation. JS, Go and the counted VM advertise
+`storage.local` and `storage.confined`. `storage.atomic`, `storage.publication`, `storage.borrow`,
+`storage.exclusive` and `storage.transfer` require explicit profile support.
+Allocation requires both the owner's capability and those of the declared slots.
+The reserved IR type namespace `$storage` preserves the qualified handle and
+slot modes through the existing type pool and substitutions. A generic
+`Local s a` can forward its handle. Substituting a mutable record for `a`
+preserves the local owner and installs the record’s slot layout. Field access
+requires that concrete layout. Structural
+projection of a handle is invalid. The operands of a store are its receiver
+and new value, in that evaluation order.
+
+An atomic `FetchAdd` is one read-modify-write instruction. Its memory order
+survives serialization, as do the success and failure orders of a comparison.
+`Observe` returns the opaque identity of a publication. `ComparePublish`
+takes this witness before the replacement payload, so an equal-valued
+republication can invalidate the comparison.
+
+Consumers of 0.20 IR recompile from source for the new minor version.
+
+In IR 0.21.0, `Program` carries host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,
@@ -244,13 +267,13 @@ that call. Descriptor capabilities and the preflight response must agree.
 Structural IR validation does not establish semantic equivalence; official
 backends also require the language conformance corpus.
 
-`flick check` and the editor call the `check-target` of a pinned backend
-other than `flick/js` and `flick/go` with `command = "check"`, the project's
-modules (without built-in bodies) and its entries. They do so for a project
-with foreign items, and for every project when the descriptor declares the
-capability `flick.check-target` at version `0.1.0` (`CHECK_TARGET_CAPABILITY`
-of `flick-backend`), read from the store's descriptor cache by digest. The
-official components check in-process instead.
+`flick check` and the editor validate JS and Go foreign adapters in-process.
+For Wasm and third-party backends they call `check-target` with
+`command = "check"` when a project has a foreign item, foreign preamble or
+host export. A descriptor declaring `flick.check-target@0.1.0` requests this
+check for every project. The Wasm seed receives the same program construction
+used by the build so it can check reachable standard-library bodies and WIT
+exports. Third-party components receive the project's modules and entries.
 
 ## Output boundary
 
@@ -628,3 +651,11 @@ These checks establish the boundary's shape and validation behavior. They do
 not replace official-backend native/component parity, production selection tests,
 debug/release conformance, locked/offline checks or before/after measurements
 on a real project, which remain required for R3/R4.
+
+An environment that only produces artifacts can advertise the capability
+`flick.build-only.<platform>` at version `0.1.0`. The host accepts a build
+without entry launchers on that platform. A run still requires its requested
+launcher. For example, a browser build can emit a module and loader that a
+web page imports.
+
+A multi-platform backend can declare `flick.launch-runtime.<platform>.<tool>` at version `0.1.0` for each tool a platform needs. Each tool must also appear in `launch-runtimes`. Platforms without these capabilities use the descriptor's full runtime list.

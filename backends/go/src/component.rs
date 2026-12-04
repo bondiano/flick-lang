@@ -13,6 +13,8 @@ mod session;
 mod templates;
 mod value_abi;
 
+use std::iter;
+
 use flick_backend::{
     Abi, AdapterArg, AdapterArgKind, AdapterWord, Backend, BackendId, BuildRequest, BuildResult,
     Capability, Descriptor, Diagnostic, Environment, EnvironmentServices, Inputs, Mode, NamedRange,
@@ -86,6 +88,17 @@ impl Go {
     }
 }
 
+fn storage_capabilities() -> Vec<flick_backend::Capability> {
+    flick_ir::PRIVATE_STORAGE_CAPABILITIES
+        .into_iter()
+        .map(|name| flick_backend::Capability {
+            name: name.into(),
+            version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
+        })
+        .chain(iter::once(template_capability()))
+        .collect()
+}
+
 impl Backend for Go {
     fn commands(&self) -> Vec<command::Descriptor> {
         let mut commands = ffi::descriptors();
@@ -137,7 +150,7 @@ impl Backend for Go {
                 version: "0.2.0".into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.20.0", "0.21.0"),
+            ir: range("0.21.0", "0.22.0"),
             language: range("0.2.0", "0.3.0"),
             runtime_abis: vec![
                 NamedRange {
@@ -162,7 +175,7 @@ impl Backend for Go {
             }],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
-            capabilities: vec![template_capability()],
+            capabilities: storage_capabilities(),
             options: go_options(),
             launch_runtimes: vec![],
             host_tools: vec!["go".into()],
@@ -232,7 +245,7 @@ impl Backend for Go {
         let data = data::Data::read(request, inputs)?;
         data.check(request)?;
         Ok(TargetSupport {
-            capabilities: vec![template_capability()],
+            capabilities: storage_capabilities(),
         })
     }
 

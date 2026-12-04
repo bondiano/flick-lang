@@ -1,0 +1,60 @@
+module App.LocalWrites exposing (..)
+
+type alias Slots = { name : String; mut value : Int; atomic count : Int }
+
+plain_slot : Local s Slots ->{mut s} Unit
+let plain_slot c =
+  c.name = "next"
+//  ^^^^ FLICK-T069
+
+atomic_slot : Local s Slots ->{mut s} Unit
+let atomic_slot c =
+  c.count = 1
+//  ^^^^^ FLICK-T069
+
+unknown_slot : Local s Slots ->{mut s} Unit
+let unknown_slot c =
+  c.missing = 1
+//  ^^^^^^^ FLICK-T003
+
+wrong_type : Local s Slots ->{mut s} Unit
+let wrong_type c =
+  c.value = true
+//          ^^^^ FLICK-T003
+
+type alias Cell a = { mut item : a }
+
+make_cell : a ->{mut s} Local s (Cell a)
+let make_cell item = { item = item }
+
+one_allocation : Unit -> Unit
+let one_allocation () = mut {
+  let shared = make_cell []
+  shared.item = [1]
+  shared.item = [true]
+}
+//~ FLICK-T003 @34:18-34:22
+
+store_inner : Unit -> Unit
+let store_inner () = mut outer {
+  let slot = make_cell None
+  mut inner {
+    let inside : Local inner (Cell Int) = make_cell 1
+    slot.item = Some inside
+  }
+}
+//~ FLICK-G002 @43:17-43:28
+
+copy_value : Local s (Cell Int) -> Local s (Cell Int) ->{mut s} Unit
+let copy_value left right =
+  left.item = right.item
+
+different_regions : Unit -> Unit
+let different_regions () = mut outer {
+  let a : Local outer (Cell Int) = make_cell 1
+  mut inner {
+    let b : Local inner (Cell Int) = make_cell 2
+    copy_value a b
+  }
+}
+//~ FLICK-T003 @57:18-57:19

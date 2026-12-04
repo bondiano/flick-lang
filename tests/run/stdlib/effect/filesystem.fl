@@ -17,7 +17,7 @@ let reason failure =
 
 /// `path` with Windows separators as `/`, so both OSes print the same.
 slashes : String -> String
-let slashes path = String.replace_all "\\" "/" path
+let slashes = String.replace_all "\\" "/"
 
 kind_of : FileSystem.Info -> FileSystem.FileType
 let kind_of info = info.type_

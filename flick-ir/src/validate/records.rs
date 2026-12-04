@@ -171,7 +171,14 @@ impl Validator<'_> {
                     .collect(),
             );
             let parameters: Vec<_> = source.quantifiers.iter().flatten().cloned().collect();
-            if !matching::matches(self.types, &actual, &parameters, &expected, &mut names) {
+            if !matching::matches(
+                self.types,
+                &actual,
+                &parameters,
+                &expected,
+                &mut names,
+                true,
+            ) {
                 self.problems.push(format!(
                     "`{}` record overlay fields have type `{actual}`, expected `{expected}`",
                     self.module
@@ -179,6 +186,27 @@ impl Validator<'_> {
             }
         }
     }
+}
+
+/// Compare outer type arguments consistently through a nested higher-rank callback.
+pub(super) fn matches_nested_scheme(
+    types: &super::decls::TypeIndex<'_>,
+    source: &IrType,
+    parameters: &[String],
+    target: &IrType,
+    in_data: bool,
+) -> bool {
+    let mut names = parameters.iter().cloned().collect();
+    collect_resolved_names(types, source, &mut names, 0);
+    collect_resolved_names(types, target, &mut names, 0);
+    matching::matches(
+        types,
+        &TypeRef::new(source.clone()),
+        parameters,
+        &TypeRef::new(target.clone()),
+        &mut names,
+        in_data,
+    )
 }
 
 fn project(fields: Vec<(String, TypeRef)>) -> TypeRef {

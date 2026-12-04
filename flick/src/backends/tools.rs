@@ -125,6 +125,20 @@ const ADAPTERS: &[Adapter] = &[
         fixed: &[],
     },
     Adapter {
+        id: "wasmtime",
+        version: &["--version"],
+        version_on_stderr: false,
+        parse: |out| {
+            let version = out.strip_prefix("wasmtime ")?.split_whitespace().next()?;
+            (semver::Version::parse(version).ok()?.major >= 50).then(|| version.to_owned())
+        },
+        inherit: &[],
+        settable: &[],
+        launch_settable: &[],
+        validate_launch_args: no_launch_args,
+        fixed: &[],
+    },
+    Adapter {
         id: "go",
         // `go --version` is no flag of `go`
         version: &["version"],

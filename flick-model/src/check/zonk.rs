@@ -11,6 +11,7 @@ use super::regions::drop_empty_live;
 use super::{Checker, Solved};
 use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Row, Scheme, Stage, Type, Var};
+use crate::variance::spine;
 
 impl Checker<'_> {
     pub(super) fn solution(&self, v: &Var) -> Option<&Solved> {
@@ -51,10 +52,26 @@ impl Checker<'_> {
         {
             t = next.clone();
         }
-        if let Type::App(h, a) = &t
-            && let Type::EffOf(r, e) = self.resolve(h)
-        {
-            return Type::Eff(r, e, a.clone());
+        if let Type::App(h, a) = &t {
+            let head = self.resolve(h);
+            if let Type::EffOf(r, e) = head {
+                return Type::Eff(r, e, a.clone());
+            }
+            // Instantiating a predicate parameter with a class constructor
+            // makes its saturated application the nominal dictionary type.
+            if let Some((path, args)) = spine(&head)
+                && let Some(class) = self.decls.classes.get(path)
+            {
+                if args.len() + 1 == class.params.len() {
+                    return Type::Dict(
+                        path.clone(),
+                        args.into_iter().chain([a.as_ref()]).cloned().collect(),
+                    );
+                }
+                if head != **h && args.len() + 1 < class.params.len() {
+                    return Type::App(Rc::new(head), a.clone());
+                }
+            }
         }
         t
     }

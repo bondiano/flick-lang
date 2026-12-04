@@ -24,7 +24,10 @@ impl Checker<'_> {
                 {
                     redundant = Some(header);
                 }
-                ty
+                match parts.body {
+                    Some(body) => self.storage_ascription(body, ty),
+                    None => ty,
+                }
             }
             (true, None) => parts.body.map_or(Type::Error, |b| self.infer(b)),
         };

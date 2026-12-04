@@ -1,0 +1,14 @@
+module Hello.Guest exposing (Greeting, plugin)
+
+import Plugin.Author exposing (CompilerPlugin, Instance(..))
+import Plugin.Quote as Quote
+import Plugin.Source as Source
+
+type Greeting = Greeting
+
+plugin : Instance Greeting {}
+let plugin = Instance Greeting
+
+instance CompilerPlugin Greeting {} =
+  let expand _ block _ =
+    Ok (Quote.finish (Quote.text (Source.whole block) "hello from Flick" Quote.empty))

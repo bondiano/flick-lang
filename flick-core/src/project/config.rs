@@ -133,6 +133,10 @@ pub struct Package {
     /// `plugin = "…"`: the WebAssembly component of the plugin the library
     /// provides, relative to its directory.
     pub plugin: Option<String>,
+    /// A Flick authoring project relative to this package, used by install.
+    pub plugin_source: Option<String>,
+    /// Optional SHA-256 of the component published by this package.
+    pub plugin_sha256: Option<String>,
     /// `load = ["proto"]`: the extensions of the files its plugin turns into
     /// modules, without the dot.
     pub load: Vec<String>,

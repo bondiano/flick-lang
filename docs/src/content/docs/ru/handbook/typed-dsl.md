@@ -1,12 +1,13 @@
 ---
 title: "Свой типизированный DSL"
-source_hash: 9b6b28706ad72a37
+source_hash: 3ade007c88a19c53
 ---
 
-DSL должен превращать предметный язык в обычное проверяемое значение, а не в
-строку в обход компилятора. Построим `validate { positive 42 }` с результатом
-`Result ValidationError Int`. В [рабочем примере](https://github.com/bondiano/flick-lang/tree/main/examples/typed-dsl)
-есть Rust-плагин, библиотека Flick и приложение-потребитель.
+Выражение `validate { positive 42 }` возвращает значение типа
+`Result ValidationError Int`. В примере один и тот же плагин компилятора
+реализован на Flick и Rust. Обе реализации подключаются к одной библиотеке
+и одному приложению на Flick.
+[Рабочий пример](https://github.com/bondiano/flick-lang/tree/main/examples/typed-dsl)
 
 ## Начните с результата
 
@@ -23,20 +24,24 @@ Int; программа сама обрабатывает отказ. Строк
 
 ## Соберите и импортируйте плагин
 
-Из корня репозитория:
+Соберите оба компонента из корня репозитория.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm -C runtime build
 pnpm -C packages/effect-ts build
-cargo build -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
-cargo build -p flick --features wasm-plugins
-node examples/typed-dsl/check.mjs
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo build --locked --release -p flick --features wasm-plugins
+cargo build --locked --release -p flick-example-typed-dsl --features guest --target wasm32-wasip2
+target/release/flick --offline --project examples/typed-dsl/plugin/flick build --profile release
+FLICK_BIN="$PWD/target/release/flick" node examples/typed-dsl/check.mjs
 ```
 
-Скрипт копирует компонент в библиотеку, проверяет принятые и отклонённые программы,
-запускает оба предметных исхода и восстанавливает исходник даже при сбое.
-Компилятор должен поддерживать WASM-плагины.
+Скрипт устанавливает каждый компонент в отдельную копию проекта, проверяет
+диагностику и запускает одни и те же примеры. Для обеих реализаций
+`positive 42` должен вернуть `Ok 42`, а `positive 0` — `Err NotPositive`.
+Отдельный бенчмарк измеряет производительность релизных компонентов.
+[Бенчмарк и результаты](https://github.com/bondiano/flick-lang/tree/main/tools/plugin-bench)
 
 В `flick.toml` библиотеки указано `plugin = "validation.wasm"` в `[package]`,
 а приложение зависит от `validation = { path = "../library" }`. Импортируем тип
@@ -54,15 +59,20 @@ Markdown-doctest доверяет импортированным пакетам.
 
 ## Прочитайте синтаксис, верните код
 
-Откройте `plugin/src/lib.rs`:
+Реализация на Flick в `plugin/flick/src/Validation/Guest.fl` определяет методы
+`metadata`, `expand`, `complete` и `hover` класса `Plugin.Author.CompilerPlugin`.
+Сгенерированный модуль экспортирует эти методы и реализации по умолчанию под
+именами из WIT. Исходный код версии на Rust находится в `plugin/src/lib.rs`.
 
-1. `collect` возвращает пустое состояние: общей схемы у блоков нет.
+1. `collect` возвращает пустое состояние, поскольку каждый блок раскрывается самостоятельно.
 2. `expand` находит первый токен тела; вместо `positive` выдаёт
    `validation/V001` на его span.
-3. `Compiler::parse_expr` разбирает выражение после слова как hole, а не как
-   текст, повторно разбираемый плагином. Лишние токены отклоняются.
-4. `flick!(b, PositiveDsl.positive #hole)` строит arena. Сгенерированное имя
-   квалифицировано, а пользовательское выражение сохраняет происхождение.
+3. Обе реализации передают компилятору выражение после ключевого слова.
+   В ответ компилятор возвращает ссылку на выражение с его диапазоном
+   в исходном тексте. Лишние токены приводят к ошибке.
+4. Плагин на Flick строит вызов `PositiveDsl.positive` с помощью
+   `Plugin.Quote`, а плагин на Rust использует макрос `flick!`. Аргумент
+   сохраняет свой диапазон в исходном тексте.
 5. Flick разрешает имена и проверяет arena. Поэтому `positive "42"` даёт
    `FLICK-T003`, а `positive 0` компилируется и возвращает `Err NotPositive`.
 

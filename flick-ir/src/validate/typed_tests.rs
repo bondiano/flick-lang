@@ -500,3 +500,68 @@ fn curried_lambda_checks_types_and_stages_beyond_forall() {
 
 mod record_overlay;
 mod record_overlay_polymorphic;
+mod storage;
+
+#[test]
+fn nested_visitor_instantiation_shares_its_outer_result() {
+    let program = program(at(ExprKind::Lit(Lit::Unit)));
+    let index = super::decls::TypeIndex::build(&program);
+    let mut types = TypeInterner::new();
+    let outer = types.var("out");
+    let text = types.named("Prelude", "String", vec![]);
+    let int = types.named("Prelude", "Int", vec![]);
+    let inner = types.var("field");
+    let mut signature = |binder: &str, class: &str, stage, visit_result, result| {
+        let field = types.var(binder);
+        let body = types.fun(field.clone(), stage, visit_result);
+        let visitor = types.intern(IrType::Forall {
+            vars: vec![binder.into()],
+            constraints: vec![crate::Constraint {
+                module: "App.Invoice".into(),
+                class: class.into(),
+                args: vec![field],
+            }],
+            body,
+        });
+        types.fun(visitor, Stage::Pure, result)
+    };
+    let scheme = signature("a", "Cell", Stage::Pure, outer.clone(), outer);
+    let accepts = |actual: TypeRef| {
+        super::agree::matches_scheme(&index, &scheme, &["out".into()], &actual, false, false)
+    };
+    assert!(accepts(signature(
+        "field",
+        "Cell",
+        Stage::Pure,
+        text.clone(),
+        text.clone()
+    )));
+    assert!(!accepts(signature(
+        "field",
+        "Cell",
+        Stage::Pure,
+        int,
+        text.clone()
+    )));
+    assert!(!accepts(signature(
+        "field",
+        "Cell",
+        Stage::Pure,
+        inner,
+        text.clone()
+    )));
+    assert!(!accepts(signature(
+        "field",
+        "Other",
+        Stage::Pure,
+        text.clone(),
+        text.clone()
+    )));
+    assert!(!accepts(signature(
+        "field",
+        "Cell",
+        Stage::Runtime,
+        text.clone(),
+        text
+    )));
+}

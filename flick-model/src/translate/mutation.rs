@@ -9,6 +9,7 @@
 //! that can abandon or resume their body use private model cells instead.
 
 use flick_core::types::lang::Lang;
+use flick_ir::StorageOp;
 use std::iter;
 use std::rc::Rc;
 
@@ -218,6 +219,12 @@ impl Tr<'_> {
                 .with_value(layer_run(func).expect("layer"), |tr, layer| {
                     tr.provide_value(layer, arg, &|tr, body| tr.joined(body, xs))
                 }),
+            ExprKind::Storage(storage)
+                if let StorageOp::Region { region } = &storage.op
+                    && let [body] = storage.operands.as_slice() =>
+            {
+                super::expr::under_block(region, self.joined(body, xs))
+            }
             ExprKind::App { func, arg, .. } if is_lang(func, Lang::ScopeRun) => {
                 self.scope_with(arg, &|tr, body| tr.joined(body, xs))
             }

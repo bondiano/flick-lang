@@ -17,6 +17,11 @@ impl fmt::Display for Atom<'_> {
 }
 
 impl Kind {
+    /// Displays one constructor argument, grouping compound kinds.
+    pub(crate) fn atom(&self) -> impl fmt::Display + '_ {
+        Atom(self)
+    }
+
     /// The kinds this one is built from.
     pub fn parts(&self) -> Vec<&Kind> {
         match self {
@@ -103,7 +108,9 @@ impl KindStore {
 
     fn subkind_inner(&mut self, found: &Kind, expected: &Kind) -> Result<(), (Kind, Kind)> {
         match (self.resolve(found), self.resolve(expected)) {
-            (Kind::Fun(..), Kind::Arrow(..)) => {
+            // a constraint is not the type of a value: nothing takes its
+            // application apart, so an arrow into one takes a function too
+            (Kind::Fun(..), Kind::Arrow(..)) if !into_constraint(&self.resolve_deep(expected)) => {
                 Err((self.zonk(found, false), self.zonk(expected, false)))
             }
             (Kind::Arrow(a, b) | Kind::Fun(a, b), Kind::Arrow(c, d) | Kind::Fun(c, d)) => {
@@ -135,5 +142,13 @@ impl KindStore {
         let k = self.fresh();
         fresh.push((name.clone(), k.clone()));
         k
+    }
+}
+
+/// Whether the arrows of `kind` end in `Constraint`.
+fn into_constraint(kind: &Kind) -> bool {
+    match kind {
+        Kind::Arrow(_, result) | Kind::Fun(_, result) => into_constraint(result),
+        other => *other == Kind::Constraint,
     }
 }

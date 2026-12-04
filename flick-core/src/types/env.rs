@@ -149,12 +149,16 @@ pub enum Form {
     /// constant without parameters.
     TypeLet {
         params: Vec<String>,
+        /// The checked body, which reduces a call in any module that
+        /// imports the function; none while it is not checked, or has errors.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "super::ty::body_option"
+        )]
+        body: Option<Arc<Body>>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         recursive: bool,
-        /// The checked body, for the reference model: an interface does
-        /// not carry it.
-        #[serde(default, skip)]
-        body: Option<Arc<Body>>,
     },
 }
 

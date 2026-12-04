@@ -9,7 +9,10 @@
 use std::sync::Arc;
 
 use crate::types::Checker;
-use crate::types::ty::{Body, Builtin, Ctor, Fun, Index, Lit, Op, Pat, Term, Type};
+use crate::types::env::Form;
+use crate::types::lang::Lang;
+use crate::types::ty::{Body, Builtin, Ctor, Fun, Index, Lit, Pat, Term, Type};
+use ops::truth;
 
 /// The steps one reduction may take before it reports its budget.
 // shortcut: fixed budgets; #1377 measures and makes them configurable
@@ -56,12 +59,41 @@ enum Matched {
 }
 
 impl Checker<'_> {
-    /// The body of a `type let` of this module.
+    /// The checked body of a `type let`, of this module or from the
+    /// interface of the module that declares it.
     fn let_body(&self, module: &str, name: &str) -> Option<Arc<Body>> {
-        (module == self.env.module)
-            .then(|| self.type_lets.iter().find(|(n, _)| n == name))
-            .flatten()
-            .map(|(_, body)| body.clone())
+        match &self.env.type_def(module, name)?.form {
+            Form::TypeLet { body, .. } => body.clone(),
+            _ => None,
+        }
+    }
+
+    /// The normal form of `ty` within the budget of one reduction.
+    pub(in crate::types) fn index_normal(&self, ty: &Type) -> Result<Type, Stop> {
+        self.normalize_index(ty, &mut Fuel::new(STEPS))
+    }
+
+    /// `ty` reduced as far as it goes now, or `None` when it does not move
+    /// or cannot reduce.
+    pub(in crate::types) fn reduce_head(&self, ty: &Type) -> Option<Type> {
+        match self.index_normal(ty) {
+            Ok(reduced) if reduced != *ty => Some(reduced),
+            _ => None,
+        }
+    }
+
+    /// `ty` normalized, with its aliases expanded at the head: what an
+    /// operation on records reads.
+    fn index_unfolded(&self, ty: &Type, fuel: &mut Fuel) -> Result<Type, Stop> {
+        let mut ty = self.normalize_index(ty, fuel)?;
+        loop {
+            let expanded = self.unfold_aliases(&ty);
+            if expanded == ty {
+                return Ok(ty);
+            }
+            fuel.step()?;
+            ty = self.normalize_index(&expanded, fuel)?;
+        }
     }
 
     /// The normal form of `ty`: reduced at its head and in every part.
@@ -142,6 +174,7 @@ impl Checker<'_> {
                 Fun::Closure { .. } | Fun::Builtin(Builtin::Succ) => 1,
                 Fun::Thunk { .. } => 0,
                 Fun::Builtin(Builtin::Cons) => 2,
+                Fun::Builtin(Builtin::Row(op)) => row_arity(*op),
             };
             if args.len() < arity {
                 return Ok(ty);
@@ -179,6 +212,11 @@ impl Checker<'_> {
             Fun::Builtin(Builtin::Cons) => {
                 let tail = self.index_forced(args[1].clone(), fuel)?;
                 Ok(cons(args[0].clone(), tail))
+            }
+            Fun::Builtin(Builtin::Row(op)) => {
+                let mut normal = |t: &Type| self.index_unfolded(t, fuel);
+                self.reduce_row_function(*op, args, &mut normal)?
+                    .ok_or(Stop::Stuck)
             }
         }
     }
@@ -243,60 +281,6 @@ impl Checker<'_> {
             }
             // the forms `at_hand` takes
             _ => unreachable!("a value at hand"),
-        })
-    }
-
-    fn index_op(
-        &self,
-        op: Op,
-        a: &Term,
-        b: &Term,
-        truth_module: &str,
-        env: &[Type],
-        fuel: &mut Fuel,
-    ) -> Result<Type, Stop> {
-        let a = self.index_eval(a, env, fuel)?;
-        let a = self.index_forced(a, fuel)?;
-        if matches!(op, Op::And | Op::Or) {
-            // `No && b` and `Yes || b` leave `b` alone
-            return match (op, truth(&a)) {
-                (Op::And, Some(false)) | (Op::Or, Some(true)) => Ok(a),
-                (_, Some(_)) => self.index_eval(b, env, fuel),
-                (_, None) => Err(Stop::Stuck),
-            };
-        }
-        let b = self.index_eval(b, env, fuel)?;
-        let b = self.index_forced(b, fuel)?;
-        let answer = |yes: bool| Type::con(truth_module, if yes { "Yes" } else { "No" });
-        if matches!(op, Op::Eq | Op::Ne) {
-            let a = self.normalize_index(&a, fuel)?;
-            let b = self.normalize_index(&b, fuel)?;
-            if !is_data(&a) || !is_data(&b) {
-                return Err(Stop::Stuck);
-            }
-            return Ok(answer((a == b) == (op == Op::Eq)));
-        }
-        let (Some(x), Some(y)) = (number(&a), number(&b)) else {
-            return Err(Stop::Stuck);
-        };
-        let overflow = || {
-            Stop::Domain(format!(
-                "`{x} {op:?} {y}` leaves the range of a 64-bit index"
-            ))
-        };
-        Ok(match op {
-            Op::Add => index(Index::Int(x.checked_add(y).ok_or_else(overflow)?)),
-            Op::Sub => index(Index::Int(x.checked_sub(y).ok_or_else(overflow)?)),
-            Op::Mul => index(Index::Int(x.checked_mul(y).ok_or_else(overflow)?)),
-            Op::Div | Op::Rem if y == 0 => {
-                return Err(Stop::Domain(format!("`{x}` is divided by zero")));
-            }
-            Op::Div => index(Index::Int(x.div_euclid(y))),
-            Op::Rem => index(Index::Int(x.rem_euclid(y))),
-            Op::Lt => answer(x < y),
-            Op::Le => answer(x <= y),
-            Op::Gt => answer(x > y),
-            _ => answer(x >= y),
         })
     }
 
@@ -484,25 +468,6 @@ fn cons(head: Type, tail: Type) -> Type {
     }
 }
 
-/// `Yes` or `No`, by the name of the member.
-fn truth(value: &Type) -> Option<bool> {
-    match value {
-        Type::Con { name, .. } if name == "Yes" => Some(true),
-        Type::Con { name, .. } if name == "No" => Some(false),
-        _ => None,
-    }
-}
-
-fn number(value: &Type) -> Option<i64> {
-    match value {
-        Type::Index(i) => match **i {
-            Index::Int(n) => Some(n),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 /// A value that waits for an unknown: a variable, a call that cannot run
 /// yet, or an application of one of them.
 pub(in crate::types) fn is_neutral(value: &Type) -> bool {
@@ -511,7 +476,7 @@ pub(in crate::types) fn is_neutral(value: &Type) -> bool {
         Type::Index(i) => matches!(
             &**i,
             Index::Apply {
-                fun: Fun::Let { .. } | Fun::Thunk { .. },
+                fun: Fun::Let { .. } | Fun::Thunk { .. } | Fun::Builtin(Builtin::Row(_)),
                 ..
             }
         ),
@@ -526,3 +491,10 @@ fn is_data(value: &Type) -> bool {
         is_neutral(t) || matches!(t, Type::Index(i) if matches!(**i, Index::Apply { .. }))
     })
 }
+
+/// How many arguments an operation of the core library on records takes.
+fn row_arity(op: Lang) -> usize {
+    if op == Lang::RowLabels { 1 } else { 2 }
+}
+
+mod ops;

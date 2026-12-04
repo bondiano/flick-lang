@@ -1,0 +1,369 @@
+//! Generative state regions and the modes of structural record slots.
+//!
+//! The private constructors cannot be named by a Flick program. Keeping the
+//! payload in the ordinary type tree makes substitution, row unification and
+//! interface publication preserve each field's mode and each arrow's region.
+
+use crate::diagnostics::codes;
+use crate::source::Span;
+use crate::syntax::cst::Node;
+use crate::syntax::fields::FieldMode;
+use crate::syntax::kind::SyntaxKind as K;
+use flick_ir::StorageOwner;
+
+use super::convert::TyVar;
+use super::kinds::Kind;
+use super::lang::Lang;
+use super::ty::{Effects, Row, Type};
+use super::typing::range;
+use super::{Checker, Elem};
+
+mod reach;
+
+const STORAGE_MODULE: &str = "$storage";
+const STATE: &str = "$storage.State";
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Permissions {
+    pub bound: Vec<Type>,
+    pub required: Option<Box<Type>>,
+    /// Operations whose regions are still visible outside a nested block.
+    pub observed: Vec<Type>,
+    pub infer: bool,
+}
+
+pub(super) struct StorageShape {
+    pub(super) region: Option<Type>,
+    pub(super) row: Row,
+}
+
+pub(super) fn slot_type(mode: FieldMode, field: Type) -> Type {
+    let name = match mode {
+        FieldMode::Plain => return field,
+        FieldMode::Mutable => "Mutable",
+        FieldMode::Atomic => "Atomic",
+    };
+    Type::app(Type::con(STORAGE_MODULE, name), field)
+}
+
+pub(super) fn slot_parts(ty: &Type) -> (FieldMode, &Type) {
+    if let Type::App { head, arg } = ty
+        && let Type::Con { module, name } = head.as_ref()
+        && module == STORAGE_MODULE
+    {
+        match name.as_str() {
+            "Mutable" => return (FieldMode::Mutable, arg),
+            "Atomic" => return (FieldMode::Atomic, arg),
+            _ => {}
+        }
+    }
+    (FieldMode::Plain, ty)
+}
+
+impl Effects {
+    pub(super) fn local(region: Type) -> Self {
+        let state = Type::app(Type::con(STORAGE_MODULE, "State"), region);
+        let services = Type::Row(Row::closed(vec![(Elem::named(STATE), state)]));
+        Self {
+            sync: true,
+            ..Self::new(services, Type::empty_row())
+        }
+    }
+
+    pub(super) fn local_region(&self) -> Option<&Type> {
+        if self.sync
+            && let Type::Row(row) = &self.services
+            && let Some(Type::App { arg, .. }) = row.get(STATE)
+        {
+            return Some(arg);
+        }
+        None
+    }
+}
+
+impl Checker<'_> {
+    /// Fresh block skolems use their binder position even for nested, identically
+    /// named blocks. Signature regions retain their quantified name.
+    pub(super) fn storage_region_name(&self, region: &Type) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Type::Skolem(id) = self.store.resolve(region)
+            && let Some(key) = self.typing.scope_skolems.get(&id)
+            && let Some(name) = self.typing.storage_blocks.get(key)
+        {
+            return name.clone();
+        }
+        match self.store.resolve(region) {
+            Type::Skolem(s) => self
+                .cx
+                .regions
+                .storage_blocks
+                .iter()
+                .find(|(id, _)| *id == s)
+                .map_or_else(
+                    || self.store.skolem_name(s).to_owned(),
+                    |(_, span)| format!("mut@{}", span.start),
+                ),
+            other => self.show_exact(&other),
+        }
+    }
+
+    pub(super) fn mut_block(&mut self, node: &Node, expected: Option<&Type>) -> Type {
+        let Some(body) = node.nodes().next() else {
+            return Type::Error;
+        };
+        let name = node.child_tokens().find(|t| t.kind == K::Ident);
+        let span = node
+            .child_tokens()
+            .find(|t| t.kind == K::MutKw)
+            .map_or_else(|| self.span(node), |t| self.token_span(t));
+        self.store.level += 1;
+        let region = self.store.skolem(name.map_or("s", |n| n.text(self.text)));
+        let Type::Skolem(id) = region else {
+            unreachable!("fresh skolem")
+        };
+        self.cx.regions.rigid_kinds.push((id, Kind::Region));
+        self.cx.regions.storage_blocks.push((id, span));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.typing.scope_skolems.insert(id, node.range());
+        self.typing
+            .storage_blocks
+            .insert(node.range(), self.storage_region_name(&region));
+        let tyvars = self.cx.tyvars.len();
+        if let Some(name) = name {
+            self.cx.tyvars.push(TyVar {
+                name: name.text(self.text).to_owned(),
+                ty: region.clone(),
+                kind: Kind::Region,
+            });
+        }
+        let external = self.cx.runtime;
+        let calls = self.cx.stage.calls;
+        let observed = self.cx.stage.storage.observed.len();
+        self.cx
+            .regions
+            .open_storage
+            .push((id, self.cx.locals.len()));
+        self.cx.stage.storage.bound.push(region.clone());
+        let result = self.block(body, expected);
+        self.cx.stage.storage.bound.pop();
+        self.cx.regions.open_storage.pop();
+        let operations = self.cx.stage.storage.observed.split_off(observed);
+        for used in operations {
+            if self.store.resolve(&used) != region {
+                self.cx.stage.storage.observed.push(used);
+            }
+        }
+        self.cx.runtime = external
+            || self.cx.stage.calls != calls
+            || self.cx.stage.storage.observed.len() > observed;
+        self.cx.tyvars.truncate(tyvars);
+        self.store.level -= 1;
+        self.grow();
+        if let Err(escaped) = self.store.leave(&result) {
+            let at = body
+                .nodes()
+                .last()
+                .map_or_else(|| self.span(body), |value| self.span(value));
+            self.region_escape(escaped, "the returned value holds a local region", at);
+        }
+        self.note_value(node.range(), &result);
+        result
+    }
+
+    pub(super) fn require_local(&mut self, region: &Type, span: Span) {
+        // A stateful RHS observes or allocates storage, so its value is
+        // monomorphic even when the enclosing function discharges the region.
+        self.cx.runtime = true;
+        if !self.cx.regions.open_storage.is_empty() {
+            self.cx.stage.storage.observed.push(region.clone());
+        }
+        let needed = self.store.resolve(region);
+        if self
+            .cx
+            .stage
+            .storage
+            .bound
+            .iter()
+            .any(|bound| self.store.resolve(bound) == needed)
+        {
+            return;
+        }
+        if matches!(needed, Type::Meta(_))
+            && let Some(innermost) = self.cx.stage.storage.bound.last().cloned()
+        {
+            self.expect(&needed, &innermost, span);
+            return;
+        }
+        if self.cx.stage.storage.infer && !self.cx.stage.runtime {
+            if let Some(previous) = self.cx.stage.storage.required.as_deref().cloned() {
+                self.expect(&needed, &previous, span);
+            } else {
+                self.cx.stage.storage.required = Some(Box::new(needed));
+            }
+            return;
+        }
+        let name = self.show_exact(&needed);
+        self.error(codes::E001, span, format!("this operation requires local state in region `{name}`; enclose it in its `mut` block or declare `->{{mut {name}}}`"));
+    }
+
+    pub(super) fn storage_shape(&self, ty: &Type) -> Option<StorageShape> {
+        let bare = self.borrowed_whnf(ty);
+        if let Type::App { head, arg: record } = bare.as_ref()
+            && let Type::App {
+                head: local,
+                arg: region,
+            } = head.as_ref()
+            && local.is_lang(Lang::LocalStorage)
+            && let Type::Record(row) = self.whnf(record)
+        {
+            return Some(StorageShape {
+                region: Some((**region).clone()),
+                row,
+            });
+        }
+        if let Type::Record(row) = bare.as_ref()
+            && row
+                .entries
+                .iter()
+                .any(|(_, ty)| slot_parts(ty).0 != FieldMode::Plain)
+        {
+            return Some(StorageShape {
+                region: None,
+                row: row.clone(),
+            });
+        }
+        None
+    }
+
+    fn storage_operation(&mut self, shape: &StorageShape, at: Span, needs_effect: bool) {
+        let owner = if let Some(region) = &shape.region {
+            if needs_effect {
+                self.require_local(region, at);
+            }
+            StorageOwner::Local(self.storage_region_name(region))
+        } else {
+            if needs_effect {
+                let empty = Type::empty_row();
+                self.perform(&empty, &empty, at);
+            }
+            StorageOwner::Confined
+        };
+        self.typing.storage_accesses.insert(range(at), owner);
+    }
+
+    pub(super) fn check_storage_literal(&mut self, node: &Node, expected: &Type) -> bool {
+        let Some(shape) = self.storage_shape(expected) else {
+            return false;
+        };
+        if node.nodes().any(|n| n.kind == K::RecordSpread) {
+            self.error(
+                codes::T003,
+                self.span(node),
+                "a storage allocation needs an initializer for each field",
+            );
+            return true;
+        }
+        let at = self.span(node);
+        self.storage_operation(&shape, at, true);
+        let row = Row {
+            entries: shape
+                .row
+                .entries
+                .iter()
+                .map(|(field, ty)| (field.clone(), slot_parts(ty).1.clone()))
+                .collect(),
+            ..shape.row
+        };
+        let literal = self.record(node, Some(&row));
+        if self.expect(&literal, &Type::Record(row), at) {
+            self.check_storage_store(&literal, shape.region.as_ref(), at);
+        }
+        self.note_value(node.range(), expected);
+        true
+    }
+
+    pub(super) fn read_storage_field(
+        &mut self,
+        shape: &StorageShape,
+        label: &str,
+        at: Span,
+        label_span: Span,
+    ) -> Type {
+        let Some(slot) = shape.row.get(label) else {
+            self.error(
+                codes::T003,
+                label_span,
+                format!("storage record has no field `{label}`"),
+            );
+            return Type::Error;
+        };
+        let (mode, ty) = slot_parts(slot);
+        if mode == FieldMode::Atomic {
+            self.error(
+                codes::T003,
+                label_span,
+                format!("field `{label}` requires an atomic load"),
+            );
+            return Type::Error;
+        }
+        self.storage_operation(shape, at, mode == FieldMode::Mutable);
+        let value = self.instantiate(ty, at);
+        // An alias may have stored a value in this field. Its abstract payload
+        // can still reach the cell's region, even after a later projection.
+        self.retain_storage(&value, shape.region.iter())
+    }
+
+    pub(super) fn write_storage_field(
+        &mut self,
+        assignment: &Node,
+        target: &Node,
+        value: Option<&Node>,
+    ) {
+        let Some(receiver) = target.nodes().next() else {
+            return;
+        };
+        let Some(label) = target.child_tokens().find(|t| t.kind == K::Ident) else {
+            return;
+        };
+        let name = label.text(self.text);
+        let at = self.token_span(label);
+        let ty = self.infer(receiver);
+        let Some(shape) = self.storage_shape(&ty) else {
+            self.error(
+                codes::T069,
+                at,
+                format!("assignment requires a mutable field `{name}`"),
+            );
+            return;
+        };
+        let Some(field) = shape.row.get(name) else {
+            self.error(
+                codes::T003,
+                at,
+                format!("storage record has no field `{name}`"),
+            );
+            return;
+        };
+        let (mode, field) = slot_parts(field);
+        if mode != FieldMode::Mutable {
+            let message = if mode == FieldMode::Atomic {
+                "requires an atomic store"
+            } else {
+                "is immutable"
+            };
+            self.error(codes::T069, at, format!("field `{name}` {message}"));
+            return;
+        }
+        self.storage_operation(&shape, self.span(assignment), true);
+        if let Some(value) = value {
+            let since = self.diagnostics.len();
+            let actual = self.check_value(value, field);
+            if self.diagnostics[since..]
+                .iter()
+                .all(|d| d.code != codes::G002)
+            {
+                self.check_storage_store(&actual, shape.region.as_ref(), self.span(value));
+            }
+        }
+    }
+}

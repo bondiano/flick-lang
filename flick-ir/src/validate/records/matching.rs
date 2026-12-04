@@ -13,6 +13,7 @@ pub(super) fn matches(
     parameters: &[String],
     target: &TypeRef,
     names: &mut BTreeSet<String>,
+    in_data: bool,
 ) -> bool {
     Matcher {
         types,
@@ -22,7 +23,7 @@ pub(super) fn matches(
         rigid: BTreeSet::new(),
         names,
     }
-    .compare(source, target, 0)
+    .compare(source, target, 0, in_data)
 }
 
 struct Matcher<'a, 'p> {
@@ -35,7 +36,7 @@ struct Matcher<'a, 'p> {
 }
 
 impl Matcher<'_, '_> {
-    fn compare(&mut self, source: &TypeRef, target: &TypeRef, depth: usize) -> bool {
+    fn compare(&mut self, source: &TypeRef, target: &TypeRef, depth: usize, in_data: bool) -> bool {
         if depth > 128 {
             return false;
         }
@@ -61,10 +62,10 @@ impl Matcher<'_, '_> {
             };
         }
         if let Some(unfolded) = unfold_opaque_alias(self.types, source) {
-            return self.compare(&unfolded, target, depth + 1);
+            return self.compare(&unfolded, target, depth + 1, in_data);
         }
         if let Some(unfolded) = unfold_opaque_alias(self.types, target) {
-            return self.compare(source, &unfolded, depth + 1);
+            return self.compare(source, &unfolded, depth + 1, in_data);
         }
         if [Lang::Errors, Lang::ServiceImpl].iter().any(|role| {
             self.types.is_lang_con(source, *role) || self.types.is_lang_con(target, *role)
@@ -77,23 +78,30 @@ impl Matcher<'_, '_> {
                 &TypeRef::new(source.clone()),
                 &TypeRef::new(target.clone()),
                 depth + 1,
+                true,
             );
         }
         match (
             self.types.is_lang_named(source, Lang::FuncRef),
             self.types.is_lang_named(target, Lang::FuncRef),
         ) {
-            (Some([function]), None) => return self.compare(function, target, depth + 1),
-            (None, Some([function])) => return self.compare(source, function, depth + 1),
+            (Some([function]), None) => return self.compare(function, target, depth + 1, in_data),
+            (None, Some([function])) => return self.compare(source, function, depth + 1, in_data),
             _ => {}
         }
-        if let Some(result) = self.polymorphic(source, target, depth) {
+        if let Some(result) = self.polymorphic(source, target, depth, in_data) {
             return result;
         }
-        self.compare_shape(source, target, depth)
+        self.compare_shape(source, target, depth, in_data)
     }
 
-    fn polymorphic(&mut self, source: &TypeRef, target: &TypeRef, depth: usize) -> Option<bool> {
+    fn polymorphic(
+        &mut self,
+        source: &TypeRef,
+        target: &TypeRef,
+        depth: usize,
+        in_data: bool,
+    ) -> Option<bool> {
         Some(match (&**source, &**target) {
             (
                 IrType::Forall {
@@ -131,14 +139,14 @@ impl Matcher<'_, '_> {
                     for (a, b) in a.args.iter().zip(&b.args) {
                         let a = a.substitute(&sa, &mut interner);
                         let b = b.substitute(&sb, &mut interner);
-                        if !self.compare(&a, &b, depth + 1) {
+                        if !self.compare(&a, &b, depth + 1, true) {
                             return Some(false);
                         }
                     }
                 }
                 let a = ab.substitute(&sa, &mut interner);
                 let b = bb.substitute(&sb, &mut interner);
-                self.compare(&a, &b, depth + 1)
+                self.compare(&a, &b, depth + 1, in_data)
             }
             (IrType::Forall { vars, body, .. }, _) => {
                 let mark = self.parameters.len();
@@ -155,7 +163,7 @@ impl Matcher<'_, '_> {
                     self.allowed_rigids.insert(name.clone(), self.rigid.clone());
                 }
                 self.parameters.extend(fresh.iter().cloned());
-                let result = self.compare(&body, target, depth + 1);
+                let result = self.compare(&body, target, depth + 1, in_data);
                 self.parameters.truncate(mark);
                 for name in fresh {
                     self.substitutions.remove(&name);
@@ -168,7 +176,13 @@ impl Matcher<'_, '_> {
         })
     }
 
-    fn compare_shape(&mut self, source: &TypeRef, target: &TypeRef, depth: usize) -> bool {
+    fn compare_shape(
+        &mut self,
+        source: &TypeRef,
+        target: &TypeRef,
+        depth: usize,
+        in_data: bool,
+    ) -> bool {
         match (&**source, &**target) {
             (
                 IrType::Named {
@@ -183,20 +197,24 @@ impl Matcher<'_, '_> {
                 },
             ) => am == bm && an == bn && self.sequence(a, b, depth),
             (IrType::App { head: a, args: aa }, IrType::App { head: b, args: ba }) => {
-                self.compare(a, b, depth + 1) && self.sequence(aa, ba, depth)
+                self.compare(a, b, depth + 1, in_data) && self.sequence(aa, ba, depth)
             }
             (
                 IrType::Fun {
                     param: a,
                     result: ar,
-                    ..
+                    stage: sa,
                 },
                 IrType::Fun {
                     param: b,
                     result: br,
-                    ..
+                    stage: sb,
                 },
-            ) => self.compare(a, b, depth + 1) && self.compare(ar, br, depth + 1),
+            ) => {
+                (in_data || sa == sb)
+                    && self.compare(a, b, depth + 1, in_data)
+                    && self.compare(ar, br, depth + 1, in_data)
+            }
             (IrType::Tuple(a), IrType::Tuple(b)) => self.sequence(a, b, depth),
             (
                 IrType::Record {
@@ -212,7 +230,7 @@ impl Matcher<'_, '_> {
                     let Some((_, target)) = b.iter().find(|(name, _)| name == label) else {
                         return false;
                     };
-                    if !self.compare(source, target, depth + 1) {
+                    if !self.compare(source, target, depth + 1, true) {
                         return false;
                     }
                 }
@@ -228,6 +246,7 @@ impl Matcher<'_, '_> {
                         tail: bt.clone(),
                     }),
                     depth + 1,
+                    true,
                 )
             }
             (
@@ -244,7 +263,7 @@ impl Matcher<'_, '_> {
                     && a.len() == b.len()
                     && a.iter()
                         .zip(b)
-                        .all(|((an, a), (bn, b))| an == bn && self.compare(a, b, depth + 1))
+                        .all(|((an, a), (bn, b))| an == bn && self.compare(a, b, depth + 1, true))
             }
             _ => {
                 let substitutions: Vec<_> = self
@@ -260,6 +279,9 @@ impl Matcher<'_, '_> {
     }
 
     fn sequence(&mut self, a: &[TypeRef], b: &[TypeRef], depth: usize) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.compare(a, b, depth + 1))
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(a, b)| self.compare(a, b, depth + 1, true))
     }
 }

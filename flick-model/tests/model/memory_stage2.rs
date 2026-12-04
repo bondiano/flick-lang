@@ -93,6 +93,8 @@ fn newly_unlocked_stage2_corpus_and_rt_cases_match_stdout_with_zero_leaks() {
         "codegen/known_defaults",
         "codegen/for_comprehension",
         "codegen/ranges",
+        "codegen/local_state_counter",
+        "codegen/local_storage_order",
         "runtime/scope_close",
     ] {
         let path = run_root.join(format!("{case}.fl"));

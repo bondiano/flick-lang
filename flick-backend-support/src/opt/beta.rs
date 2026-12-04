@@ -54,6 +54,9 @@ pub fn beta(e: &mut Expr, preserve_types: bool) -> bool {
         // a call of an effectful stage runs the body, which then runs here,
         // in the stage of the call; a stage before others runs nothing
         || (*stage != Stage::Pure && params.len() > 1)
+        // The helper call provides its state region. Moving its parameter binder to
+        // the caller would change which operations the serialized IR authorizes.
+        || matches!(&body.kind, ExprKind::Storage(storage) if matches!(storage.op, flick_ir::StorageOp::RegionParam { .. }))
         // an `o?` returns from the function it is in, not from the one around
         || (params.len() == 1 && exits(body))
     {

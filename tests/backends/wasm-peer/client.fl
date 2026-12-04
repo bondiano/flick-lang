@@ -1,0 +1,12 @@
+module Client exposing (call_peer, mirror)
+
+tag : String -> String
+foreign pure tag from "wit:fixture:peer/text@1.0.0" "tag"
+
+@export "call-peer"
+call_peer : String -> String
+let call_peer s = tag s ++ "!"
+
+@export "mirror"
+mirror : Result (Option String) (List String) -> Result (Option String) (List String)
+let mirror value = value

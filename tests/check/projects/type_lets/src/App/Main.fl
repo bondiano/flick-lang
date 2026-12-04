@@ -1,10 +1,13 @@
-module App.Main exposing (Verdict(..), negated)
+module App.Main exposing (Verdict(..), negated, wrong)
 
 import App.Truths exposing (Truth(..), Not)
 
 type Verdict (v : Truth) = Verdict
 
-// the body of a `type let` stays in its module until interfaces carry it
+// the interface of `App.Truths` carries the body of `Not`, which reduces here
 negated : Verdict (Not Yes) -> Verdict No
-//~ FLICK-T096 @8:20-8:23 `Not` is a type-level function of another module
 let negated v = v
+
+wrong : Verdict (Not No) -> Verdict No
+let wrong v = v
+//~ FLICK-T003 @12:15-12:16 expected `Verdict No`, found `Verdict Yes`: `Yes` is not `No`

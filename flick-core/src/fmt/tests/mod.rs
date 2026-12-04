@@ -14,6 +14,7 @@ mod let_else;
 mod orelse;
 mod plugins;
 mod sections;
+mod storage;
 mod type_let;
 mod use_stmt;
 

@@ -12,7 +12,7 @@ use super::eval::{self, Fuel, Stop, is_neutral};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
-use crate::types::ty::{Index, Type};
+use crate::types::ty::{Builtin, Fun, Index, Type};
 use crate::types::unify::{Mismatch, Unified};
 
 /// The equalities of one item that wait, and where the expression being
@@ -33,15 +33,6 @@ impl Checker<'_> {
     pub(in crate::types) fn defer_index(&mut self, a: &Type, b: &Type) {
         let at = self.cx.index.at;
         self.cx.index.pending.push((a.clone(), b.clone(), at));
-    }
-
-    /// `ty` reduced as far as it goes now, or `None` when it does not move.
-    pub(in crate::types) fn reduce_head(&self, ty: &Type) -> Option<Type> {
-        let mut fuel = Fuel::new(eval::STEPS);
-        match self.normalize_index(ty, &mut fuel) {
-            Ok(reduced) if reduced != *ty => Some(reduced),
-            _ => None,
-        }
     }
 
     /// Decides the equalities that wait as far as their unknowns allow;
@@ -103,6 +94,15 @@ impl Checker<'_> {
     /// Unifies an index with another type: data by its constructors, and a
     /// call that waits by deferring the equality.
     pub(in crate::types) fn unify_index_with(&mut self, a: &Type, b: &Type) -> Unified {
+        // an operation of the core library on records that waits is equal
+        // only to itself, at once: what it returns says nothing of its inputs
+        if (row_call(a) || row_call(b)) && (waits(a) || waits(b)) {
+            return if a == b {
+                Ok(())
+            } else {
+                Err(Mismatch::Types(a.clone(), b.clone()))
+            };
+        }
         if waits(a) || waits(b) {
             if a != b {
                 self.defer_index(a, b);
@@ -122,4 +122,12 @@ impl Checker<'_> {
         let decl = self.top.current_decl();
         decl.map_or(Span::new(self.file, 0, 0), |d| self.span(d))
     }
+}
+
+/// A call of an operation of the core library on records or symbols.
+pub(in crate::types) fn row_call(ty: &Type) -> bool {
+    matches!(ty, Type::Index(index) if matches!(
+        &**index,
+        Index::Apply { fun: Fun::Builtin(Builtin::Row(_)), .. }
+    ))
 }

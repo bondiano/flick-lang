@@ -1,0 +1,15 @@
+==================
+Fresh local regions and a helper signature
+==================
+
+increment : Local heap Counter ->{mut heap} Unit
+let answer = mut outer { mut { 42 } }
+let ordinary = local { value = 42 }
+
+---
+
+(source_file
+  (identifier) (operator) (constructor) (identifier) (constructor)
+  (operator) (braces (keyword) (identifier)) (constructor)
+  (keyword) (identifier) (operator) (keyword) (identifier) (braces (keyword) (braces (number)))
+  (keyword) (identifier) (operator) (identifier) (braces (identifier) (operator) (number)))

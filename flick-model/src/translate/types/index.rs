@@ -5,11 +5,12 @@
 //! a list into the list and `Succ` of a number into the number, so each
 //! value has one form here too. A call of a `type let` with all its
 //! arguments is `Type::Stuck`, which the checker reduces with the model's
-//! body of it. A closure, a thunk or a partial application has no form in
+//! body of it; one of a built-in operation on records stays `Stuck`, equal
+//! only to itself. A closure, a thunk or a partial application has no form in
 //! the model: it is a constant of [`GAP`], which the checker reports as a
 //! translation gap wherever it compares one.
 
-use flick_core::types::{self as fc};
+use flick_core::types::{self as fc, lang::Lang};
 
 use super::Types;
 use crate::syntax::Path;
@@ -62,10 +63,20 @@ impl Types<'_> {
                     None => gap(&format!("a call of `{name}`, whose parameters are unknown")),
                 }
             }
+            // an operation of the core library on records that waits is
+            // equal only to itself, as it is in flick-core
+            fc::Index::Apply {
+                fun: fc::Fun::Builtin(fc::Builtin::Row(op)),
+                args,
+            } if args.len() == if *op == Lang::RowLabels { 1 } else { 2 } => {
+                let item = fc::lang::item(*op);
+                let path = Path::new(&item.module, &item.name);
+                Type::Stuck(path, args.iter().map(|a| self.ty(a)).collect())
+            }
             fc::Index::Apply { fun, .. } => gap(match fun {
                 fc::Fun::Closure { .. } => "a type-level `fun`",
                 fc::Fun::Thunk { .. } => "a type-level expression not computed yet",
-                fc::Fun::Builtin(_) => "`Succ` or `Cons` as a function",
+                fc::Fun::Builtin(_) => "a built-in type-level function before all its arguments",
                 fc::Fun::Let { .. } => unreachable!("a call of a `type let` is kept"),
             }),
         }

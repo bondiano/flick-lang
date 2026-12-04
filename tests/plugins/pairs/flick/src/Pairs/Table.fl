@@ -1,0 +1,65 @@
+module Pairs.Table exposing (expand)
+
+import Plugin.Bindings as B
+import Plugin.Cursor as C
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+type alias Column = { label : String; ty : B.Span; value : B.Span }
+type alias Columns = Result (List B.Diagnostic) (List Column)
+
+read_columns : B.Block -> List B.Token -> List Column -> Columns
+let rec read_columns block tokens cols =
+  match tokens with
+  | [key, ...rest] when key.kind_ == B.TokenKindIdent ->
+    match C.eat ":" block rest with
+    | (false, _) -> Err [Source.error "expected `:`" key.span]
+    | (true, tail) ->
+      match C.parse B.compiler_parse_type block tail with
+      | Err ds -> Err ds
+      | Ok (ty, r) ->
+        match C.eat "=" block r with
+        | (false, _) -> Err [Source.error "expected `=`" key.span]
+        | (true, expr) ->
+          match C.parse B.compiler_parse_expr block expr with
+          | Err ds -> Err ds
+          | Ok (value, after) ->
+            let (_, next) = C.eat ";" block after
+            let col = { label = Source.text_of block key.span; ty = ty; value = value }
+            read_columns block next ([col] ++ cols)
+  | _ -> Ok (List.reverse cols)
+
+quoted : B.Span -> Bool -> (List B.Field, Q.Builder) -> Column -> (List B.Field, Q.Builder)
+let quoted at types (fields, b) col =
+  let (id, after) =
+    if types then Q.ty at (B.TyHole col.ty) b else Q.expr at (B.ExprHole col.value) b
+  ([{ label = col.label; value = id }] ++ fields, after)
+
+build : B.Span -> String -> String -> List Column -> B.Arena
+let build at name docs columns =
+  let (types, a) = List.fold_left (quoted at true) ([], Q.empty) columns
+  let (record, b) = Q.ty at (B.TyRecord (List.reverse types)) a
+  let (alias, c) = Q.decl at (B.DeclAlias { name = name; params = []; ty = record }) b
+  let (doc, d) =
+    if docs == "" then (alias, c) else Q.decl at (B.DeclDoc { text = docs; decl = alias }) c
+  let (ty, e) = Q.ty at (B.TyName name) d
+  let (values, f) = List.fold_left (quoted at false) ([], e) columns
+  let (data, g) = Q.expr at (B.ExprRecord (List.reverse values)) f
+  let initial = String.slice 0 1 name
+  let lower =
+    match String.index_of initial "ABCDEFGHIJKLMNOPQRSTUVWXYZ" with
+    | Some index ->
+      String.slice index (index + 1) "abcdefghijklmnopqrstuvwxyz"
+        ++ String.slice 1 (String.length name) name
+    | None -> name
+  let (decl, h) = Q.binding at lower [] (Some ty) data g
+  Q.finish (Q.group at [doc, decl] h)
+
+expand : B.Block -> Result (List B.Diagnostic) B.Arena
+let expand block =
+  match C.arguments block with
+  | [key, ..._] when key.kind_ == B.TokenKindCon ->
+    Result.map
+      (build key.span (Source.text_of block key.span) block.docs)
+      (read_columns block (C.body block) [])
+  | _ -> Err [Source.error "expected the table's name" (Source.whole block)]

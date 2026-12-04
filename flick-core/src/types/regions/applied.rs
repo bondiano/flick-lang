@@ -2,6 +2,7 @@
 //! function and argument hold, and a local `forall v. τ^v -> σ` with `v`
 //! not in `σ` nothing of what its argument holds.
 
+use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
@@ -12,13 +13,30 @@ impl Checker<'_> {
     /// Pure parametric code can return only captures from its function and
     /// argument. Refine abstract results, not independent concrete scalars.
     pub fn application_result(
-        &self,
+        &mut self,
         result: Type,
         function: &Type,
         argument: &Type,
         parametric: bool,
+        span: Span,
     ) -> Type {
+        self.check_storage_call(function, argument, span);
         let result = self.value_bound(result);
+        // A constructor, a partial application or an abstract factory can hide
+        // its argument's private storage behind a concrete result type.
+        if !self.cx.regions.storage_blocks.is_empty() && !self.scalar(&result) {
+            let environment = self.bound_captures(function);
+            let mut captures = Norm::default();
+            if let Some(environment) = environment {
+                self.capture_row(&environment, &mut captures);
+            }
+            if !parametric {
+                self.collect_captures(argument, &mut captures);
+            }
+            if let Some(held) = self.private_storage_bound(&result, captures) {
+                return held;
+            }
+        }
         // under `live.rs` a function, task or lazy holds nothing it needs live;
         // a value-bounded (`Type::Bounded`) curried function carries its bound
         // across pure stages onto its callable result

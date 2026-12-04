@@ -8,8 +8,7 @@ type alias Queue = PriorityQueue.PriorityQueue Int String
 
 /// The queue with each pair pushed in order.
 queue_of : List (Int, String) -> Queue
-let queue_of pairs =
-  List.fold_left (fun q (p, a) -> PriorityQueue.push p a q) PriorityQueue.empty pairs
+let queue_of = List.fold_left (fun q (p, a) -> PriorityQueue.push p a q) PriorityQueue.empty _
 
 /// The pairs repeated pops give, least first.
 drained : Ord p => PriorityQueue.PriorityQueue p a -> List (p, a)

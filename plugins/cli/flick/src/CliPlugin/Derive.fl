@@ -1,0 +1,79 @@
+module CliPlugin.Derive exposing (derive)
+
+import CliPlugin.Read as R
+import CliPlugin.Code exposing (call, apply_ty, build_many)
+import Plugin.Source as Source
+import Plugin.Quote as Q
+import Plugin.Bindings as B
+
+base : String -> String
+let base name = Option.with_default name (List.last (String.split "." name))
+
+kebab_part : (List String, Bool) -> String -> (List String, Bool)
+let kebab_part (pieces, prev) c =
+  let upper = String.index_of c "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  let prefix = if Option.is_some upper && prev then "-" else ""
+  let next = String.contains c "abcdefghijklmnopqrstuvwxyz0123456789"
+  let lower =
+    match upper with
+    | Some i -> String.slice i (i + 1) "abcdefghijklmnopqrstuvwxyz"
+    | None -> c
+  ([prefix ++ lower] ++ pieces, next)
+
+kebab : String -> String
+let kebab name =
+  let (rev, _) = List.fold_left kebab_part ([], false) (String.chars name)
+  String.join "" (List.reverse rev)
+
+choice : B.Span -> B.CaseTarget -> Q.Builder -> (B.NodeId, Q.Builder)
+let choice at c b =
+  let label =
+    match c.literal_value with
+    | Some (B.LiteralValueString text) -> text
+    | Some (B.LiteralValueInt number) -> number
+    | None -> kebab (base c.name)
+  let (text, b1) = Q.text at label b
+  let (value, b2) = Q.name at c.name b1
+  Q.expr at (B.ExprTuple [text, value]) b2
+
+derive : B.DeriveTarget -> String -> Result (List B.Diagnostic) B.Arena
+let derive target class_name =
+  let at = Source.whole target.decl
+  let own = base target.name
+  if class_name != "Cli.Value" then
+    Err [Source.error ("`" ++ class_name ++ "` has no derive in std") at]
+  else if Option.is_none target.wraps
+    && (List.is_empty target.cases || List.any (fun c -> not (List.is_empty c.fields)) target.cases) then
+    Err [
+      R.diagnostic
+        "L010"
+        at
+        ("cannot derive `Cli.Value` for `"
+          ++ own
+          ++ "`: it is derived for a choice among constructors without fields, or for a refined type"),
+    ]
+  else
+    let (params, b1) = build_many (fun p -> Q.ty at (B.TyName p)) target.params Q.empty
+    let (named, b2) =
+      if List.is_empty params then
+        Q.ty at (B.TyName target.name) b1
+      else
+        apply_ty at target.name params b1
+    let (head, b3) = apply_ty at "Cli.Value" [named] b2
+    let (text, b4) = Q.name at "text" b3
+    let (body, b5) =
+      if Option.is_some target.wraps then
+        let (name, a) = Q.text at own b4
+        let (check, after) = Q.name at (target.name ++ ".parse") a
+        call at "Cli.refined" [name, check, text] after
+      else
+        let (pairs, a) = build_many (choice at) target.cases b4
+        let (values, after) = Q.expr at (B.ExprItems pairs) a
+        call at "Cli.choice" [values, text] after
+    let (arg, b6) = Q.pat at (B.PatVar "text") b5
+    let (member, b7) =
+      Q.decl
+        at
+        (B.DeclLet { name = "parse"; params = [arg]; ty = None; body = body; rec_ = false })
+        b6
+    Ok (Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [member] }) b7))

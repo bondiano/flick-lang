@@ -8,7 +8,8 @@ use crate::types::Checker;
 use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
 use crate::types::kinds::Kind;
-use crate::types::ty::{Index, Type};
+use crate::types::ty::Type;
+use crate::types::type_let::is_call;
 
 impl Checker<'_> {
     /// A name or an application `F a b`, with its kind.
@@ -47,7 +48,12 @@ impl Checker<'_> {
             return (Type::Error, Kind::Type);
         }
         // the arguments of a type-level function wait until it selects them
-        let call = matches!(&head, Type::Index(i) if matches!(**i, Index::Apply { .. }));
+        let call = is_call(&head);
+        // an alias over a call expands where it is applied, so that a call
+        // that rejects the arguments is reported there
+        let computed_alias = matches!(&head, Type::Con { module, name }
+            if self.env.type_def(module, name).is_some_and(|d| matches!(&d.form,
+                Form::Alias { body, opaque: false, .. } if body.contains(&mut is_call))));
         self.let_args += u32::from(call);
         let mut ty = head;
         for arg in args {
@@ -75,6 +81,23 @@ impl Checker<'_> {
         self.let_args -= u32::from(call);
         if call && self.let_args == 0 {
             ty = self.reduce_type(&ty, node);
+        } else if computed_alias && self.let_args == 0 {
+            match self.checked_index_head(&ty) {
+                Ok(expanded) => ty = expanded,
+                Err(why) => {
+                    self.error(codes::T096, self.span(node), why);
+                    return (Type::Error, kind);
+                }
+            }
+        }
+        if (call || computed_alias) && self.let_args == 0 {
+            // a call that waits here may reject what its unknowns become
+            let span = self.span(node);
+            ty.visit(&mut |part| {
+                if is_call(part) {
+                    self.indices.pending.push((part.clone(), span));
+                }
+            });
         }
         if first_class_module {
             let (_, applied) = ty.spine();

@@ -2,6 +2,8 @@
 //! library from the saved modules while its sources, the compiler and the
 //! project's configuration stay the same, and checks it again otherwise.
 
+#[path = "package_cache/local_storage.rs"]
+mod local_storage;
 #[path = "package_cache/replica.rs"]
 mod replica;
 #[path = "package_cache/templates.rs"]

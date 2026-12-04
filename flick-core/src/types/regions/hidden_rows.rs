@@ -6,6 +6,7 @@
 //! data inside a type argument keep the row empty.
 
 use super::live::merge;
+use super::unfold::{Unfold, leave_alias};
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
 use crate::types::env::{Form, TypeDef};
@@ -46,18 +47,35 @@ impl Checker<'_> {
     /// Whether a field of type `t` is a function or a computation, or holds
     /// one in the data it is.
     fn field_hides(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
-        let t = self.whnf(t);
-        match &t {
+        let unfold = self.enter_alias(t, seen);
+        if matches!(unfold, Unfold::Again) {
+            // The recursive field contributes only what its arguments hide.
+            let (_, args) = self.store.spine(t);
+            return args.iter().any(|arg| self.field_hides(arg, seen));
+        }
+        let hidden = self.field_hides_unfolded(t, seen);
+        leave_alias(seen, unfold);
+        hidden
+    }
+
+    fn field_hides_unfolded(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+        let t = self.borrowed_head(t);
+        match t.as_ref() {
             Type::Fun { .. } => true,
-            _ if self.eff_parts(&t).is_some() => true,
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.field_hides(ty, seen),
             Type::Tuple(items) => items.iter().any(|t| self.field_hides(t, seen)),
             Type::Record(row) => row.entries.iter().any(|(_, t)| self.field_hides(t, seen)),
             Type::Forall { body, .. } => self.field_hides(body, seen),
-            Type::Con { .. } | Type::App { .. } if t.spine().0.is_lang(Lang::List) => {
-                t.spine().1.iter().any(|a| self.field_hides(a, seen))
+            Type::Con { .. } | Type::App { .. } => {
+                let (head, args) = t.spine();
+                if head.is_lang(Lang::Eff) && args.len() == 3 {
+                    true
+                } else if head.is_lang(Lang::List) {
+                    args.iter().any(|a| self.field_hides(a, seen))
+                } else {
+                    self.data_hides(&t, seen)
+                }
             }
-            Type::Con { .. } | Type::App { .. } => self.data_hides(&t, seen),
             _ => false,
         }
     }

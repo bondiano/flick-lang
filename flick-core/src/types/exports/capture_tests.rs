@@ -4,6 +4,33 @@ use crate::types::unify::test_checker::with_source;
 use crate::types::{Atom, Elem, Elided, Kind};
 
 #[test]
+fn recursive_opaque_fields_preserve_exported_storage_information() {
+    use crate::iface::Namespace;
+    use crate::ir::tests::check_text;
+    use crate::types::Form;
+
+    let (_, interface) = check_text(
+        "Storage",
+        "module Storage exposing (Plain, WithCallback)
+opaque type alias Links a = (Links a, a)
+opaque type Plain = Plain (Links Int)
+opaque type WithCallback = WithCallback (Links (Int -> Int))
+",
+    )
+    .expect("recursive fields can be exported");
+    for (name, expected) in [("Plain", false), ("WithCallback", true)] {
+        let definition = interface
+            .find(Namespace::Type, name)
+            .and_then(|export| export.definition.as_ref())
+            .expect("exported data type");
+        let Form::Nominal { hidden, .. } = definition.typing() else {
+            panic!("expected {name} to export a nominal type");
+        };
+        assert_eq!(*hidden, expected, "{name}");
+    }
+}
+
+#[test]
 fn publication_preserves_capture_binders_exclusions_and_unknown_atoms() {
     with_source("module Probe exposing ()\n", |checker, _| {
         let label = Elem::Capture(Atom::Var("s".into()));

@@ -1,12 +1,14 @@
 //! The row primitives of records. The compiler solves them from the
 //! fields of known records; a program cannot declare instances of them.
 
+use std::fmt::Write;
+
 use super::solve::{Givens, Outcome};
 use super::{Dict, has_metas};
-use crate::types::Checker;
 use crate::types::Elem;
 use crate::types::lang::Lang;
 use crate::types::ty::{Row, Type};
+use crate::types::{Checker, passes_dictionary};
 
 /// What is known about the rest of a record's fields.
 enum Rest {
@@ -55,13 +57,6 @@ impl Checker<'_> {
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let refuse = |reason: String| Outcome::Missing(c.clone(), Some(reason));
-        let unknown = || {
-            if has_metas(c) {
-                Outcome::Stuck
-            } else {
-                Outcome::Missing(c.clone(), None)
-            }
-        };
         // the record is open: the field may be in the part nobody knows yet
         let elsewhere = |row: &Row, what: String| match rest(row) {
             Rest::Unknown => Outcome::Stuck,
@@ -127,7 +122,7 @@ impl Checker<'_> {
                     }
                 }
                 // shortcut: an open `out` keeps only its known fields at run time, in canonical label order
-                primitive(self.show_exact(c), sorted_row_labels(out))
+                primitive(self.show_exact(c), out.field_labels())
             }
             (Lang::UnionDisjoint, [Type::Record(a), Type::Record(b), out]) => {
                 self.union_disjoint(c, (a, b), out, givens, chain)
@@ -146,6 +141,11 @@ impl Checker<'_> {
                     refuse("the record is open, so its other fields are not known".to_owned())
                 }
             },
+            (Lang::AllFields, [predicate, Type::Record(row)]) => match rest(row) {
+                Rest::Closed => self.all_fields(predicate, row, givens, chain),
+                Rest::Unknown => Outcome::Stuck,
+                Rest::Open => Outcome::Missing(c.clone(), None),
+            },
             (Lang::Labels, [Type::Record(row)]) => match rest(row) {
                 Rest::Closed => solved(self),
                 Rest::Unknown => Outcome::Stuck,
@@ -154,7 +154,70 @@ impl Checker<'_> {
                 }
             },
             (Lang::PathParams, [Type::Symbol(path), part]) => self.params_of_path(c, path, part),
-            _ => unknown(),
+            _ if has_metas(c) => Outcome::Stuck,
+            _ => Outcome::Missing(c.clone(), None),
+        }
+    }
+
+    /// Builds the instance for a closed shape. Its only method projects each
+    /// label and applies the visitor with that field's dictionary.
+    fn all_fields(
+        &mut self,
+        predicate: &Type,
+        row: &Row,
+        givens: &Givens,
+        chain: &mut Vec<Type>,
+    ) -> Outcome {
+        let mut fields = Vec::with_capacity(row.entries.len());
+        for (label, ty) in &row.entries {
+            let field = self.canon(&Type::app(predicate.clone(), ty.clone()));
+            match self.entail(&field, givens, chain) {
+                Outcome::Solved(dict) => {
+                    let argument = if passes_dictionary(&field) {
+                        dict
+                    } else {
+                        self.erased_predicate_argument(&field)
+                    };
+                    fields.push((label.to_string(), argument));
+                }
+                Outcome::Missing(missing, reason) => {
+                    let reason = reason.map_or_else(
+                        || format!("field `{label}` requires this instance"),
+                        |why| format!("field `{label}` requires this instance: {why}"),
+                    );
+                    return Outcome::Missing(missing, Some(reason));
+                }
+                other => return other,
+            }
+        }
+        flick_ir::sort_by_utf16(&mut fields, |(label, _)| label.as_str());
+        let (labels, args): (Vec<_>, _) = fields.into_iter().unzip();
+        // Hex keeps a label that resembles a backend identifier escape from
+        // colliding with an escape introduced for another shape's separators.
+        let mut name = "$allFields".to_owned();
+        for label in &labels {
+            name.push('_');
+            for byte in label.bytes() {
+                write!(name, "{byte:02x}").expect("writing to a String");
+            }
+        }
+        self.typing
+            .all_fields_instances
+            .entry(name.clone())
+            .or_insert(labels);
+        Outcome::Solved(Dict::Instance {
+            module: self.env.module.clone(),
+            name,
+            args,
+        })
+    }
+
+    /// The empty dictionary of a methodless, erased row relation at a call
+    /// whose generic predicate parameter takes a runtime dictionary.
+    pub(super) fn erased_predicate_argument(&self, constraint: &Type) -> Dict {
+        Dict::Primitive {
+            constraint: self.show_exact(constraint),
+            labels: Vec::new(),
         }
     }
 
@@ -312,12 +375,6 @@ fn path_params(path: &str, mut fields: Vec<String>) -> Option<String> {
         listed(&params),
         listed(&fields)
     ))
-}
-
-fn sorted_row_labels(row: &Row) -> Vec<String> {
-    let mut labels: Vec<String> = row.entries.iter().map(|(l, _)| l.to_string()).collect();
-    flick_ir::sort_strings_utf16(&mut labels);
-    labels
 }
 
 fn primitive(constraint: String, labels: Vec<String>) -> Outcome {

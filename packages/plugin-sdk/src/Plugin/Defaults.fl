@@ -1,0 +1,119 @@
+/// Default hooks for a compiler plugin. Override only the hooks it provides.
+module Plugin.Defaults exposing (..)
+
+import Plugin.Bindings exposing (..)
+import Plugin.Source as Source
+import Bytes
+
+command_error : String -> String -> CommandDiagnostic
+let command_error code message = {
+  code = code
+  severity = CommandSeverityError
+  message = message
+  notes = []
+  span = None
+  help = None
+}
+
+unknown : String -> List CommandDiagnostic
+let unknown name = [command_error "P052" ("this contributor has no command `" ++ name ++ "`")]
+
+metadata : Unit -> PluginMetadata
+let metadata () = {
+  heads = []
+  watch = []
+  derives = []
+  own_codes = []
+  attributes = []
+}
+
+collect : List Block -> Bytes.Bytes
+let collect _ = Bytes.empty
+
+publish : Bytes.Bytes -> List Published
+let publish _ = []
+
+load : String -> Bytes.Bytes -> Result (List Diagnostic) Arena
+let load _ bytes = Err [Source.error "this plugin loads no files" (Source.whole_bytes bytes)]
+
+transform : Bytes.Bytes -> Result (List Diagnostic) Bytes.Bytes
+let transform program = Ok program
+
+emit : List Artifact -> Result (List Diagnostic) (List Artifact)
+let emit artifacts = Ok artifacts
+
+expand : Block -> Bytes.Bytes -> Result (List Diagnostic) Arena
+let expand block _ = Err [Source.error "this plugin expands no blocks" (Source.whole block)]
+
+complete : Block -> Bytes.Bytes -> UInt32 -> Bool -> List Completion
+let complete _ _ _ _ = []
+
+hover : Block -> Bytes.Bytes -> UInt32 -> List Fact -> Option Hover
+let hover _ _ _ _ = None
+
+highlight : Block -> Bytes.Bytes -> List Highlight
+let highlight _ _ = []
+
+format : Block -> Bytes.Bytes -> Option (List Piece)
+let format _ _ = None
+
+derive :
+  DeriveTarget ->
+  String ->
+  Option Block ->
+  List DeriveTarget ->
+  Bytes.Bytes ->
+  Result (List Diagnostic) Arena
+let derive target name _ _ _ =
+  Err [Source.error ("`" ++ name ++ "` has no derive in this plugin") (Source.whole target.decl)]
+
+check : Block -> Bytes.Bytes -> List Fact -> List Diagnostic
+let check _ _ _ = []
+
+check_structure : Block -> Structure -> List Diagnostic
+let check_structure _ _ = []
+
+check_calls : List CallSite -> Bytes.Bytes -> List Diagnostic
+let check_calls _ _ = []
+
+command_describe : Unit -> List CommandDescriptor
+let command_describe () = []
+
+command_run : CommandInvocation -> Result (List CommandDiagnostic) CommandPlan
+let command_run invocation = Err (unknown invocation.name)
+
+command_resume :
+  Bytes.Bytes ->
+  List CommandFile ->
+  List CommandAnswer ->
+  Result (List CommandDiagnostic) CommandPlan
+let command_resume _ _ _ = Err [command_error "P055" "this contributor resumes no plan"]
+
+command_open : CommandInvocation -> Result (List CommandDiagnostic) CommandOpened
+let command_open invocation = Err (unknown invocation.name)
+
+command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer -> Result String CommandHandled
+let command_handle _ _ _ = Err "this plugin has no session command"
+
+command_close : Bytes.Bytes -> CommandPlan
+let command_close _ = {
+  files = []
+  steps = []
+  diagnostics = []
+  stdout = Bytes.empty
+  resume = None
+  needs = []
+}
+
+command_templates : Unit -> List CommandTemplateDescriptor
+let command_templates () = []
+
+command_scaffold : CommandTemplateRequest -> Result (List CommandDiagnostic) CommandPlan
+let command_scaffold request =
+  Err [
+    command_error
+      "P060"
+      ("unsupported template `"
+        ++ request.template
+        ++ "`: this contributor provides no project templates"),
+  ]

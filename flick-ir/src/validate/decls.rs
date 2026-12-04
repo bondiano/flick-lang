@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Validator;
+use crate::storage::malformed_storage_type;
 use crate::{
     ConstructorDecl, IrType, ItemKind, Lang, Module, Program, TypeDecl, TypeRef, cmp_utf16,
 };
@@ -241,6 +242,10 @@ impl Validator<'_> {
                 name,
                 args,
             } => {
+                if malformed_storage_type(ty) {
+                    self.problems
+                        .push(format!("`{module}` malformed storage type evidence `{ty}`"));
+                }
                 if let Some(decl) = self.types.type_decls.get(&(m.as_str(), name.as_str())) {
                     let bad = if allow_partial {
                         args.len() > decl.params.len()

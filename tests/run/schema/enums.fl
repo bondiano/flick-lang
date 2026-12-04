@@ -21,7 +21,7 @@ type Api = Calls Method | Code Status Float
   deriving Eq, Show, Schema, Url
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 encoded : Schema a -> a -> String
 let encoded s value =

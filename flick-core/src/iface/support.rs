@@ -6,7 +6,8 @@ mod variance;
 
 use super::{Entity, Interface, Namespace};
 use crate::types::{
-    Form, Kind, ModuleNominalKind, ModuleRequirement, ModuleSignature, Type, TypeDef, impl_def,
+    Form, Kind, ModuleNominalKind, ModuleRequirement, ModuleSignature, Type, TypeDef, Visit,
+    impl_def,
 };
 use variance::{validate_definition_variances, validate_signature_variances};
 
@@ -255,9 +256,7 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                 Kind::Named { module, name } => {
                     names.insert(entity(module, name));
                 }
-                Kind::Arrow(a, b) => pending.extend([Part::Kind(a), Part::Kind(b)]),
-                Kind::Row(inner) => pending.push(Part::Kind(inner)),
-                _ => {}
+                other => pending.extend(other.parts().into_iter().map(Part::Kind)),
             },
             Part::Definition(def) => {
                 pending.push(Part::Kind(&def.kind));
@@ -267,6 +266,10 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
                         opaque: false,
                         ..
                     } => pending.push(Part::Type(body)),
+                    Form::TypeLet {
+                        body: Some(body), ..
+                    } => index_dependencies(|v| body.visit(v), &mut names),
+                    Form::Kind { member, .. } => pending.extend(member.iter().map(Part::Kind)),
                     Form::ModuleContract { requirements } => {
                         pending.extend(requirements.iter().map(Part::Requirement));
                     }
@@ -355,6 +358,10 @@ fn type_dependencies<'a>(ty: &'a Type, pending: &mut Vec<Part<'a>>, names: &mut 
         );
         return;
     }
+    if let Type::Index(index) = ty {
+        index_dependencies(|v| index.visit(v), names);
+        return;
+    }
     if let Type::Con { module, name } = ty {
         // A lexical member's declaration is carried by Exists.contract.
         if !module.starts_with("$exists:") && !module.starts_with("$module:") {
@@ -407,6 +414,19 @@ fn type_children<'a>(ty: &'a Type, pending: &mut Vec<Part<'a>>) {
         }
         _ => {}
     }
+}
+
+/// The declarations a type-level body or index names, and what the types
+/// it holds need: an importer reduces its calls.
+fn index_dependencies(each: impl FnOnce(&mut Visit<'_>), names: &mut BTreeSet<Entity>) {
+    let mut types = Vec::new();
+    let mut found = Vec::new();
+    each(&mut Visit {
+        ty: &mut |t| types.push(t.clone()),
+        name: &mut |module, name| found.push(entity(module, name)),
+    });
+    names.extend(found);
+    names.extend(collect(types.iter().map(Part::Type).collect()));
 }
 
 /// Nominal support needed to interpret a value's scheme in an importer.

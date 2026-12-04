@@ -1,6 +1,6 @@
 ---
 title: "Кинды и типы"
-source_hash: fb0d0a4fff6d4db2
+source_hash: cdf0e2aaf7454762
 ---
 
 После разрешения имён компилятор проверяет типы в каждом модуле без
@@ -157,6 +157,16 @@ name : forall fields. { name : String | fields } -> String
 let name value = value.name
 ```
 
+При объявлении поля можно указать, что оно изменяемое или атомарное.
+Модификатор пишут перед именем поля в типе. В литерале записи значение
+по-прежнему задают через `имя = значение`. Запись `atomic : Bool` объявляет
+обычное поле с именем `atomic`. Если у поля есть атрибут, вынесите его на
+отдельную строку, чтобы следующая строка начиналась с модификатора поля.
+
+```flick
+type alias Counters = { title : String; mut count : Int; atomic requests : Int }
+```
+
 `{ ...r; f = v }` копирует поля `r`, затем добавляет или заменяет `f`,
 включая его тип. Несколько spread могут стоять в любой позиции; для каждой
 метки побеждает самый правый элемент. Дважды явно записанная метка литерала,
@@ -279,8 +289,7 @@ type Expr a =
   | Lit a
 
 eval : forall a. Expr a -> a
-let rec eval e =
-  match e with
+let rec eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -306,8 +315,7 @@ let rec eval e =
 #   | BoolLit Bool : Expr Bool
 #   | Add (Expr Int) (Expr Int) : Expr Int
 size : Expr Int -> Int
-let rec size e =
-  match e with
+let rec size = fun
   | IntLit _ -> 1
   | Add x y -> size x + size y
 ```
@@ -322,9 +330,9 @@ let rec size e =
 того, что она узнала; такому типу нужна аннотация. `let` внутри ветви не
 обобщается. Экзистенциальный тип не может покинуть свою ветвь (`FLICK-T007`).
 То, что держит поле, держит и значение, поэтому ресурс области, спрятанный в
-значении, тоже не выйдет из неё. Уточняет и скрывает типы только ветвь
-`match`: образец `let`, параметра или альтернатива or-образца этого не
-делают (`FLICK-T058`). Регионы сохраняют свою идентичность;
+значении, тоже не выйдет из неё. Ветви `match` и `fun`
+могут уточнять или скрывать типы. Попытка сделать это в образце
+`let`, обычного параметра или в альтернативе or-образца даёт `FLICK-T058`. Регионы сохраняют свою идентичность;
 [индексы строк](../gadts/#индексы-строк) могут уточняться.
 
 `TypeEq a b` из core-модуля `TypeEq` — свидетельство того, что два типа
@@ -338,11 +346,10 @@ type Ty a =
   | TStr : Ty String
 
 equal_types : forall a b. Ty a -> Ty b -> Option (TypeEq a b)
-let equal_types a b =
-  match (a, b) with
-  | (TInt, TInt) -> Some Refl
-  | (TStr, TStr) -> Some Refl
-  | _ -> None
+let equal_types = fun
+  | TInt, TInt -> Some Refl
+  | TStr, TStr -> Some Refl
+  | _, _ -> None
 
 coerce : forall a b. Ty a -> Ty b -> a -> Option b
 let coerce a b x =

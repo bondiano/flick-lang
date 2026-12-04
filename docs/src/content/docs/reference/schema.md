@@ -111,8 +111,7 @@ shows:
 #   deriving Schema
 #
 tree_schema : Schema a -> Schema (Tree a)
-let tree_schema item_schema =
-  Tree.schema item_schema
+let tree_schema = Tree.schema
 ```
 
 Every field needs a witness: a primitive, `List`, `Option`, `Result`,

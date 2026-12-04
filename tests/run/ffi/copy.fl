@@ -48,7 +48,7 @@ deep_async : Float -> Deep -> Deep ->{Async} Deep
 foreign deep_async from "./bindings.mjs" "copyDeepAsync"
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 main : Unit ->{Host.Console, Async} Unit
 let main () =

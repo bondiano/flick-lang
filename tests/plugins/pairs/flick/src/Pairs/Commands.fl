@@ -1,0 +1,167 @@
+module Pairs.Commands exposing (describe, run, resume, templates, scaffold)
+
+import Bytes
+import Pairs.Path as Path
+import Plugin.Bindings as B
+import Plugin.Defaults as Defaults
+import Plugin.Source as Source
+import UInt32
+
+empty : B.CommandPlan
+let empty = Defaults.command_close Bytes.empty
+
+param : String -> B.CommandValueKind -> String -> B.CommandParameter
+let param name kind_ help = {
+  name = name
+  kind_ = kind_
+  help = help
+  multiple = false
+  required = true
+}
+
+greeting : String -> B.CommandDescriptor
+let greeting name = {
+  name = name
+  summary = "the pairs plugin's `" ++ name ++ "`"
+  positionals = [param "who" B.CommandValueKindText "whom to greet"]
+  options = []
+  inputs = []
+  reads = []
+  writes = ["pairs.txt"]
+  style = B.CommandStylePlan
+}
+
+describe : Unit -> List B.CommandDescriptor
+let describe () =
+  eval : B.CommandDescriptor
+  let eval = {
+    name = "pairs-eval"
+    summary = "run an in-memory Flick expression through the selected backend"
+    positionals = [
+      param "body" B.CommandValueKindText "Flick body expression for Platform.stdout_write",
+    ]
+    options = [param "out" B.CommandValueKindPath "output file path"]
+    inputs = ["$sources"]
+    reads = []
+    writes = ["$out"]
+    style = B.CommandStylePlan
+  }
+  [greeting "pairs-hello", greeting "greet", eval]
+
+argument : String -> String -> B.CommandInvocation -> String
+let argument name fallback invocation =
+  let arg = List.find (_.name == name) invocation.arguments
+  Option.with_default fallback (Option.bind (List.head _.values) arg)
+
+file : String -> Bytes.Bytes -> B.CommandFile
+let file path bytes = { path = path; bytes = bytes; executable = false }
+
+prefix_end : Bytes.Bytes -> Int -> Int
+let rec prefix_end bytes n =
+  match Option.bind Bytes.decode_utf8 (Bytes.slice 0 n bytes) with
+  | Some _ -> n
+  | None -> if n == 0 then 0 else prefix_end bytes (n - 1)
+
+origin : B.CommandFile -> Option B.CommandSpan
+let origin input =
+  match Bytes.decode_utf8 input.bytes with
+  | None -> None
+  | Some _ ->
+    let n = prefix_end input.bytes (Int.min 16 (Bytes.length input.bytes))
+    Some { path = input.path; start = 0u32; end = UInt32.wrapping_from_int n }
+
+eval : B.CommandInvocation -> B.CommandPlan
+let eval invocation =
+  let body = argument "body" "\"\"" invocation
+  let output = argument "out" "eval.txt" invocation
+  let imported =
+    if List.any (String.ends_with "App/Main.fl" _.path) invocation.inputs then
+      "import App.Main\n\n"
+    else
+      ""
+  let source =
+    "module PairsEvalGen exposing (main)\n\n"
+      ++ imported
+      ++ "main : Unit ->{Host.Console; AppError} Unit\nlet main () =\n  "
+      ++ body
+      ++ "\n"
+  let found = List.find (Path.flick_source _.path) invocation.inputs
+  step : B.CommandRunFlickStep
+  let step = {
+    id = "eval"
+    entry = "PairsEvalGen"
+    modules = [{ name = "PairsEvalGen"; source = source }]
+    arguments = []
+    output = Some "eval.raw"
+    origin = Option.bind origin found
+  }
+  { ...empty; steps = [B.CommandStepRunFlick step]; resume = Some (Bytes.encode_utf8 output) }
+
+run : B.CommandInvocation -> Result (List B.CommandDiagnostic) B.CommandPlan
+let run invocation =
+  if invocation.name == "pairs-eval" then
+    Ok (eval invocation)
+  else if invocation.name == "pairs-hello" || invocation.name == "greet" then
+    let who = argument "who" "nobody" invocation
+    let bytes = Bytes.encode_utf8 ("pairs " ++ invocation.name ++ " " ++ who ++ "\n")
+    Ok {
+      ...empty
+      files = [file "pairs.txt" bytes]
+      stdout = Bytes.encode_utf8 ("pairs greets " ++ who ++ "\n")
+    }
+  else
+    Defaults.command_run invocation
+
+resume :
+  Bytes.Bytes ->
+  List B.CommandFile ->
+  List B.CommandAnswer ->
+  Result (List B.CommandDiagnostic) B.CommandPlan
+let resume state outputs _ =
+  let raw =
+    Option.with_default Bytes.empty (Option.map .bytes (List.find (_.path == "eval.raw") outputs))
+  let prefix = Bytes.from_string "pairs-eval: "
+  let bytes = Result.with_default Bytes.empty (Bytes.from_list (prefix ++ Bytes.to_list raw))
+  Ok {
+    ...empty
+    files = [file (Source.decode_lossy state) bytes]
+    stdout = Bytes.encode_utf8 "pairs-eval ok\n"
+  }
+
+templates : Unit -> List B.CommandTemplateDescriptor
+let templates () = [{ name = "pair-app"; summary = "Minimal project from the pairs plugin" }]
+
+scaffold : B.CommandTemplateRequest -> Result (List B.CommandDiagnostic) B.CommandPlan
+let scaffold request =
+  if request.template != "pair-app" then
+    Err [
+      Defaults.command_error
+        "P060"
+        ("unsupported template `"
+          ++ request.template
+          ++ "`; available templates:\n  pair-app — Minimal project from the pairs plugin"),
+    ]
+  else
+    let config = "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n"
+    let source =
+      "module App.Main exposing (main)\n\nmain : Unit ->{Host.Console; AppError} Unit\nlet main () = Platform.stdout_line \"pairs template "
+        ++ request.name
+        ++ "\"\n"
+    let notes =
+      "pair-app "
+        ++ request.name
+        ++ " "
+        ++ request.compiler
+        ++ " init="
+        ++ (if request.init then "true" else "false")
+        ++ "\n"
+    let files = [
+      file "flick.toml" (Bytes.encode_utf8 config),
+      file "src/App/Main.fl" (Bytes.encode_utf8 source),
+      file "NOTES.md" (Bytes.encode_utf8 notes),
+    ]
+    Ok {
+      ...empty
+      files = files
+      stdout = Bytes.encode_utf8 ("Next: pairs template `" ++ request.name ++ "` ready\n")
+    }

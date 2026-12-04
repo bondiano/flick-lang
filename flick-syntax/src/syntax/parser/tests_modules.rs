@@ -234,3 +234,12 @@ fn foreign_inline_bindings_and_module_preambles_parse() {
     assert!(!errors("foreign f from inline \"a\\{x}\"\n").is_empty());
     assert!(!errors("foreign module inline \"a\\{x}\"\n").is_empty());
 }
+
+#[test]
+fn foreign_metadata_ends_before_a_bare_not() {
+    // `not` starts an argument but is no atom: the metadata ends before it,
+    // and the word after is reported, where the parser used to spin
+    let source = "foreign pure f from \"./f.mjs\" \"f\"\n  x not\n";
+    let found = errors(source);
+    assert!(!found.is_empty(), "{found:?}");
+}

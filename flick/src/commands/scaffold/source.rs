@@ -4,7 +4,7 @@
 
 use std::env;
 use std::fs;
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -324,8 +324,35 @@ fn load_plugin_template(
             ),
         ));
     };
+    if let Some(source) = &package.plugin_source
+        && pkg_dir
+            .join(&plugin_rel)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    {
+        return Err(Diagnostic::new(
+            codes::P035,
+            Severity::Error,
+            format!(
+                "template component `{plugin_rel}` is missing: build the plugin project `{source}` and place its component at `{plugin_rel}` before using --from"
+            ),
+        ));
+    }
     let (real_component, bytes) = read_contained_file(pkg_dir, &plugin_rel, codes::P035)?;
-    let component_digest = format!("sha256:{}", fetch::hex(&Sha256::digest(&bytes)));
+    let hash = fetch::hex(&Sha256::digest(&bytes));
+    if let Some(expected) = &package.plugin_sha256
+        && !hash.eq_ignore_ascii_case(expected)
+    {
+        return Err(Diagnostic::new(
+            codes::P035,
+            Severity::Error,
+            format!(
+                "template plugin {} component digest mismatch: expected sha256:{expected}, found sha256:{hash}",
+                package.name
+            ),
+        ));
+    }
+    let component_digest = format!("sha256:{hash}");
     let contributor = plugins::contributor(&package.name, &real_component)
         .map_err(|why| Diagnostic::new(codes::P035, Severity::Error, why))?;
     let locked = LockedTemplate {

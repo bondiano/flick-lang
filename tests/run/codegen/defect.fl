@@ -1,5 +1,5 @@
 // A defect is reported with the Flick source line it comes from.
-module App.Main exposing (main)
+module App.Main exposing (divide, main)
 
 divide : Int -> Int ->{} Int
 let divide a b = Int.unsafe_div a b

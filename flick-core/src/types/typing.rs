@@ -64,6 +64,11 @@ pub struct Typing {
     pub method_dispatch: HashMap<Range, Vec<String>>,
     /// Accesses to local mutable cells, for order- and capture-sensitive fixes.
     pub mutable_reads: HashSet<Range>,
+    /// Qualified allocation, field load or assignment at a source site.
+    pub storage_accesses: HashMap<Range, flick_ir::StorageOwner>,
+    /// Fresh region bound by a block and abstract region supplied by a helper.
+    pub storage_blocks: HashMap<Range, String>,
+    pub storage_helpers: HashMap<Range, String>,
     /// The public runtime values captured by each `pack M as Sig`.
     pub packs: HashMap<Range, Vec<(String, String, String)>>,
     /// The binder of each name of the user's code that is a local, where an
@@ -178,6 +183,8 @@ pub struct Typing {
     pub(super) pending_foreigns: Vec<super::ffi::PendingForeign>,
     /// Instances declared or derived in this module.
     pub instances: Vec<InstanceInfo>,
+    /// Compiler-generated `AllFields` visitors, with labels in dictionary argument order.
+    pub all_fields_instances: BTreeMap<String, Vec<String>>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.
     pub wire_codecs: HashMap<Range, super::wire::WireCodec>,
     /// The type of each `_` of generated code, for its plugin's `check`.

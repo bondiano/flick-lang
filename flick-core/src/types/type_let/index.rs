@@ -17,6 +17,7 @@ use crate::types::Checker;
 use crate::types::convert::{Free, TyVar};
 use crate::types::env::{Form, Found};
 use crate::types::kinds::Kind;
+use crate::types::lang::{self, Lang};
 use crate::types::ty::{Builtin, Ctor, Lam, Lit, Pat, Term, Type};
 
 /// What checking one declaration's expressions keeps.
@@ -36,6 +37,11 @@ pub(super) struct Elab {
     /// Where the expression stands in a type, what a new type variable
     /// there means.
     pub(super) free: Option<Free>,
+    /// The values of the names bound outside the expression, the bottom of
+    /// `locals`: the type variables around a type it is written in, which a
+    /// closure keeps in its environment, where substitution and the region
+    /// checks see them.
+    pub(super) outer: Vec<Type>,
 }
 
 impl Elab {
@@ -129,7 +135,7 @@ impl Checker<'_> {
 
     /// Ordinary type syntax, converted as a type with the bound names in
     /// scope as type variables of their kinds.
-    pub(super) fn as_type(&mut self, node: &Node, expected: &Kind, cx: &Elab) -> Term {
+    pub(super) fn as_type(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) -> Term {
         let mark = self.cx.tyvars.len();
         self.cx
             .tyvars
@@ -138,8 +144,16 @@ impl Checker<'_> {
                 ty: Type::Var(name.clone()),
                 kind: kind.clone(),
             }));
-        let ty = self.ty(node, expected, Free::Reject);
+        let ty = self.ty(node, expected, cx.free.unwrap_or(Free::Reject));
+        // a variable the type brings in is one of the type around the
+        // expression, bound outside it
+        let brought = self.cx.tyvars.split_off(mark + cx.locals.len());
         self.cx.tyvars.truncate(mark);
+        for var in brought {
+            cx.locals.insert(0, (var.name.clone(), var.kind.clone()));
+            cx.outer.insert(0, var.ty.clone());
+            self.cx.tyvars.push(var);
+        }
         // the innermost binding of each name the type may use
         let mut names: Vec<(String, u32)> = Vec::new();
         for (position, (name, _)) in cx.locals.iter().enumerate().rev() {
@@ -273,7 +287,7 @@ impl Checker<'_> {
     /// A name in an expression and its kind: a bound name, a variable of the
     /// signature around it, or a type-level name in scope; a term is an
     /// error of its phase.
-    fn index_name(&mut self, node: &Node, cx: &Elab) -> Option<(Term, Kind)> {
+    fn index_name(&mut self, node: &Node, cx: &mut Elab) -> Option<(Term, Kind)> {
         let lowercase = node
             .child_tokens()
             .last()
@@ -293,8 +307,11 @@ impl Checker<'_> {
             return Some((Term::Ty(var.ty.clone(), Vec::new()), var.kind.clone()));
         }
         if let Some(free) = cx.free {
+            // a variable the type brings in here is bound outside the expression
             let (ty, kind) = self.type_name(node, free)?;
-            return Some((Term::Ty(ty, Vec::new()), kind));
+            cx.locals.insert(0, (name, kind.clone()));
+            cx.outer.insert(0, ty);
+            return Some((Term::Var(cx.index_of(0)), kind));
         }
         let span = self.span(node);
         if cx.terms.contains(&name)
@@ -373,6 +390,8 @@ impl Checker<'_> {
                 );
                 return None;
             }
+            Form::KindMember if lang::is(Lang::RowNil, &module, name) => (Ctor::Nil, def.kind),
+            Form::KindMember if lang::is(Lang::RowCons, &module, name) => (Ctor::Cons, def.kind),
             Form::KindMember => (member, def.kind),
             Form::TypeLet { .. } => (
                 Ctor::Let {
@@ -380,6 +399,14 @@ impl Checker<'_> {
                     name: name.clone(),
                 },
                 def.kind,
+            ),
+            // an operation of the core library is a function
+            _ if lang::table().row_operation(&module, name).is_some() => (
+                Ctor::Type {
+                    module: module.clone(),
+                    name: name.clone(),
+                },
+                def.kind.as_functions(),
             ),
             _ => (
                 Ctor::Type {
@@ -438,7 +465,13 @@ fn con_term(ctor: Ctor) -> Term {
     match ctor {
         Ctor::Succ => Term::Builtin(Builtin::Succ),
         Ctor::Cons => Term::Builtin(Builtin::Cons),
+        Ctor::Nil => Term::List(Vec::new()),
         Ctor::Let { module, name } => Term::Let { module, name },
+        Ctor::Type { module, name }
+            if let Some(op) = lang::table().row_operation(&module, &name) =>
+        {
+            Term::Builtin(Builtin::Row(op))
+        }
         Ctor::Member { module, name } | Ctor::Type { module, name } => {
             Term::Ty(Type::con(&module, &name), Vec::new())
         }

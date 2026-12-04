@@ -21,6 +21,7 @@ mod program;
 mod projection;
 mod span;
 mod stage;
+mod storage;
 mod ty;
 mod validate;
 mod visit;
@@ -51,5 +52,9 @@ pub use program::{Error, Program, VERSION};
 pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
 pub use span::{FileId, Span};
 pub use stage::{Lift, Stage};
+pub use storage::{
+    AtomicAccess, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION, StorageExpr,
+    StorageFieldMode, StorageOp, StorageOrder, StorageOwner,
+};
 pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
 pub use validate::validate;

@@ -123,6 +123,17 @@ fn every_binding_of_std_has_a_class() {
 }
 
 #[test]
+fn the_plugin_compiler_interface_is_supplied_by_the_host() {
+    let manifest = manifest();
+    for export in ["parse-expr", "read-file"] {
+        assert_eq!(
+            manifest.class("wit:flick:plugin/compiler@0.6.0", export),
+            Some(Class::Host)
+        );
+    }
+}
+
+#[test]
 fn an_unclassified_binding_is_reported() {
     let pairs = [
         ("flick:rt".to_owned(), "refMake".to_owned()),

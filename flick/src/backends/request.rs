@@ -43,6 +43,7 @@ mod go_tests;
 mod inline;
 mod javascript;
 mod javascript_facts;
+mod plugin_effects;
 #[cfg(test)]
 mod projection_tests;
 mod resources;
@@ -52,7 +53,9 @@ mod tests;
 
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
+pub(super) use plugin_effects::plugin_effects;
 pub(crate) use resources::path_option_files;
+pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
 use target::target;
 
@@ -126,7 +129,7 @@ impl Prepared {
         let timing = timings::enabled();
         let t_preflight = timing.then(Instant::now);
         let package = project.and_then(|p| project::project_name(host, p));
-        let (target_request, module_root) = target(project, compilation, output, descriptor);
+        let (mut target_request, module_root) = target(project, compilation, output, descriptor);
         let declared_dependencies = declared_dependencies(host, project, compilation, output);
         let preflight_diagnostics = javascript_preflight(
             host,
@@ -155,6 +158,15 @@ impl Prepared {
         if let Some(t) = t_program {
             timings::phase("backend prepare: program build", t.elapsed());
         }
+        target_request.required_capabilities.extend(
+            program
+                .storage_requirements()
+                .into_iter()
+                .map(|name| flick_backend::Capability {
+                    name: name.into(),
+                    version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
+                }),
+        );
         let t_cbor = timing.then(Instant::now);
         let program_cbor = program.to_cbor();
         let program_bytes = u64::try_from(program_cbor.len()).unwrap_or(u64::MAX);

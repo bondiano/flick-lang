@@ -263,6 +263,17 @@ pub struct Row {
 }
 
 impl Row {
+    /// Field names in the order used by `Record.labels` on every target.
+    pub(in crate::types) fn field_labels(&self) -> Vec<String> {
+        let mut labels: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect();
+        flick_ir::sort_strings_utf16(&mut labels);
+        labels
+    }
+
     /// Sorts the entries of a row by label. Every row is sorted here: a
     /// sort is compiled once for each comparison it is given, and one
     /// written in each place is some kilobytes of the same code each time.
@@ -436,6 +447,15 @@ impl Type {
         }
     }
 
+    /// The function head without collecting the arguments.
+    pub(in crate::types) fn application_head(&self) -> &Type {
+        let mut ty = self;
+        while let Type::App { head, .. } = ty {
+            ty = head;
+        }
+        ty
+    }
+
     /// The head constructor and arguments of an application.
     pub fn spine(&self) -> (&Type, Vec<&Type>) {
         let mut args = Vec::new();
@@ -463,7 +483,16 @@ mod elided;
 pub use elided::Elided;
 
 mod index;
+mod index_serde;
+mod index_walk;
 pub use index::{Body, Builtin, Ctor, Fun, Index, Lam, Lit, Op, Pat, Term};
+pub(crate) use index_serde::body_option;
+
+/// What the type level is built of, for the crates that read it.
+pub mod level {
+    pub use super::index::{Body, Builtin, Ctor, Fun, Index, Pat, Term};
+    pub use super::index_walk::{Rename, Visit};
+}
 
 #[cfg(test)]
 mod tests;

@@ -557,6 +557,7 @@ fn relabel(label: &Elem, t: &Type) -> Elem {
 }
 
 mod compare;
+mod index;
 mod instances;
 
 #[cfg(test)]

@@ -96,6 +96,9 @@ impl Checker<'_> {
     pub(super) fn field_of(&mut self, record: &Type, label: Token, at: Span) -> Type {
         let label_span = self.token_span(label);
         let label = label.text(self.text).to_owned();
+        if let Some(storage) = self.storage_shape(record) {
+            return self.read_storage_field(&storage, &label, at, label_span);
+        }
         #[cfg(feature = "ide")]
         self.note_field(label_span, record);
         // a polymorphic field (`S.Impl`, a dictionary) is used at an instance,
@@ -208,9 +211,9 @@ impl Checker<'_> {
                 Some(ty) => {
                     let ty = ty.clone();
                     self.field_path.push(name.clone());
-                    self.check(value, &ty);
+                    let actual = self.check_value(value, &ty);
                     self.field_path.pop();
-                    ty
+                    self.retain_storage(&ty, [&actual])
                 }
                 None => self.infer(value),
             };

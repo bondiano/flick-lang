@@ -164,7 +164,7 @@ impl Host for SessionHost<'_> {
         &self,
         project: &Project,
         compilation: &Compilation,
-        sources: &SourceMap,
+        sources: &mut SourceMap,
         environment: &ResolvedEnvironment,
         stages_by_class: bool,
     ) -> Vec<Diagnostic> {

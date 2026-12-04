@@ -4,8 +4,31 @@
 //! its own node, apart from the propagation `user?.city`, whose `?` is a
 //! `QuestionExpr` below the step.
 
-use super::cst::Node;
+use super::cst::{Node, Token};
 use super::kind::SyntaxKind as K;
+
+/// Access mode declared on a record slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldMode {
+    Plain,
+    Mutable,
+    Atomic,
+}
+
+/// The explicit mode and its source range, when present on a `RecordTypeField`.
+pub fn mode_token(field: &Node) -> Option<Token> {
+    field
+        .child_tokens()
+        .find(|t| matches!(t.kind, K::MutKw | K::AtomicKw))
+}
+
+pub fn mode(field: &Node) -> FieldMode {
+    match mode_token(field).map(|t| t.kind) {
+        Some(K::MutKw) => FieldMode::Mutable,
+        Some(K::AtomicKw) => FieldMode::Atomic,
+        _ => FieldMode::Plain,
+    }
+}
 
 /// Whether `step`, a `FieldExpr` or an `AccessorStep`, is written `.?label`.
 pub fn is_optional(step: &Node) -> bool {

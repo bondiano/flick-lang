@@ -11,10 +11,10 @@ type Wrapped = Wrapped Http.Url.Url
   deriving Show
 
 render : Http.Url.Url -> String
-let render url = show url
+let render = show
 
 render_any : Show a => a -> String
-let render_any value = show value
+let render_any = show
 
 render_later : Http.Url.Url -> Unit -> String
 let render_later url = fun () -> render url

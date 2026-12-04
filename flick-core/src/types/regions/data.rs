@@ -101,32 +101,48 @@ impl Checker<'_> {
     /// unfolding: one met again inside its own unfolding hides what its
     /// arguments hide.
     pub(super) fn hidden_fields(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+        self.fields_can_hide(t, seen, false)
+    }
+
+    /// Private storage also remains reachable through a constructor's erased
+    /// existential parameters. Resource scopes continue to track actual use.
+    pub(super) fn fields_can_hide(
+        &self,
+        t: &Type,
+        seen: &mut Vec<(String, String)>,
+        private: bool,
+    ) -> bool {
         let unfold = self.enter_alias(t, seen);
         if matches!(unfold, Unfold::Again) {
             let observed = self.store.head(t);
             let (_, args) = observed.spine();
-            return args.iter().any(|a| self.hidden_fields(a, seen));
+            return args.iter().any(|a| self.fields_can_hide(a, seen, private));
         }
-        let hidden = self.hidden_unfolded(t, seen);
+        let hidden = self.hidden_unfolded(t, seen, private);
         leave_alias(seen, unfold);
         hidden
     }
 
-    fn hidden_unfolded(&self, t: &Type, seen: &mut Vec<(String, String)>) -> bool {
+    fn hidden_unfolded(&self, t: &Type, seen: &mut Vec<(String, String)>, private: bool) -> bool {
         let t = self.borrowed_head(t);
         match &*t {
-            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.hidden_fields(ty, seen),
+            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => {
+                self.fields_can_hide(ty, seen, private)
+            }
             Type::Fun { .. } => true,
-            Type::Tuple(items) => items.iter().any(|t| self.hidden_fields(t, seen)),
-            Type::Record(row) => row.entries.iter().any(|(_, t)| self.hidden_fields(t, seen)),
-            Type::Forall { body, .. } => self.hidden_fields(body, seen),
+            Type::Tuple(items) => items.iter().any(|t| self.fields_can_hide(t, seen, private)),
+            Type::Record(row) => row
+                .entries
+                .iter()
+                .any(|(_, t)| self.fields_can_hide(t, seen, private)),
+            Type::Forall { body, .. } => self.fields_can_hide(body, seen, private),
             Type::Con { .. } | Type::App { .. } => {
                 let (head, args) = t.spine();
                 let Type::Con { module, name } = head else {
                     return true;
                 };
                 if head.is_lang(Lang::List) {
-                    return args.iter().any(|t| self.hidden_fields(t, seen));
+                    return args.iter().any(|t| self.fields_can_hide(t, seen, private));
                 }
                 if SCALARS.into_iter().any(|n| head.is_lang(n)) {
                     return false;
@@ -163,6 +179,18 @@ impl Checker<'_> {
                                 Refined::Impossible => return false,
                                 Refined::Unifier { bound, .. } => {
                                     instantiated = body.substitute(&bound);
+                                    // A constructor-local parameter appearing in a field but
+                                    // absent from the result can package an arbitrary cell.
+                                    let result = built(&instantiated);
+                                    if private
+                                        && locals.iter().any(|binder| {
+                                            let var = Type::Var(binder.name.clone());
+                                            !result.contains(&mut |t| *t == var)
+                                                && instantiated.contains(&mut |t| *t == var)
+                                        })
+                                    {
+                                        return true;
+                                    }
                                     &instantiated
                                 }
                                 _ => body,
@@ -183,7 +211,7 @@ impl Checker<'_> {
                         current = body;
                     }
                     while let Type::Fun { param, result, .. } = current {
-                        if self.hidden_fields(param, seen) {
+                        if self.fields_can_hide(param, seen, private) {
                             return true;
                         }
                         current = result;
@@ -193,6 +221,46 @@ impl Checker<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Preserve the private storage which a value may retain even when its
+    /// public type hides its representation. Ordinary resource scopes still
+    /// follow their use-based contract.
+    pub(in crate::types) fn retain_storage<'t>(
+        &self,
+        ty: &Type,
+        values: impl IntoIterator<Item = &'t Type>,
+    ) -> Type {
+        if self.cx.regions.storage_blocks.is_empty() || self.scalar(ty) {
+            return ty.clone();
+        }
+        let mut captures = Norm::default();
+        for value in values {
+            self.collect_captures(value, &mut captures);
+        }
+        self.private_storage_bound(ty, captures)
+            .unwrap_or_else(|| ty.clone())
+    }
+
+    pub(in crate::types) fn private_storage_bound(
+        &self,
+        ty: &Type,
+        mut held: Norm,
+    ) -> Option<Type> {
+        self.filter_private_regions(&mut held);
+        if held.entries.is_empty() || !self.fields_can_hide(ty, &mut Vec::new(), true) {
+            return None;
+        }
+        let known = self.zonk(ty);
+        held.entries
+            .retain(|(_, region)| !known.contains(&mut |t| t == region));
+        if held.entries.is_empty() {
+            return None;
+        }
+        Some(Type::Bounded {
+            ty: Box::new(ty.clone()),
+            captures: Box::new(held.into_type()),
+        })
     }
 
     pub fn data_value(&self, ty: &Type, captures: Norm) -> Type {

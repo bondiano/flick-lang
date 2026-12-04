@@ -74,7 +74,7 @@ impl Checker<'_> {
                 let exact = self.capture_identity(&actual) == self.capture_identity(&expected)
                     && self.captures_of(&actual) == self.captures_of(&expected)
                     && !actual.contains(&mut |t| matches!(t, Type::Meta(_) | Type::Error));
-                self.expect(&actual, &expected, self.span(node));
+                self.expect_storage_value(&actual, &expected, self.span(node));
                 exact
             }
         };

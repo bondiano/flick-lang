@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: a2e8b32136e29b4c
+source_hash: 52109484101bccb5
 ---
 
 ## Pure and effectful traversal
@@ -12,15 +12,13 @@ source_hash: a2e8b32136e29b4c
 # service Users =
 #   get : UserId ->{; NotFound} User
 # normalize_name : String -> String
-# let normalize_name name = String.trim name
+# let normalize_name = String.trim
 #
 normalize_names : List String -> List String
-let normalize_names raw_names =
-  List.map normalize_name raw_names
+let normalize_names = List.map normalize_name _
 
 load_users : List UserId ->{Users; NotFound} List User
-let load_users user_ids =
-  List.map_effect Users.get user_ids
+let load_users = List.map_effect Users.get _
 
 requests_for : List UserId -> List (Eff {Users} {NotFound} User)
 let requests_for user_ids =

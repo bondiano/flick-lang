@@ -263,6 +263,17 @@ impl Checker<'_> {
         let super::env::Found::Entity(entity) = self.env.find_type(qualifier) else {
             return None;
         };
+        if lang::is(Lang::AllFields, &entity.module, &entity.name) {
+            self.error(
+                codes::C012,
+                span,
+                format!(
+                    "`{}` is a row primitive: only the compiler can supply its field dictionaries",
+                    entity.name
+                ),
+            );
+            return Some(Type::Error);
+        }
         let def = self.env.type_def(&entity.module, &entity.name)?.clone();
         let super::env::Form::Class {
             params,
