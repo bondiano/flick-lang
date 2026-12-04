@@ -80,6 +80,7 @@ change needs.
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
 | [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
+| [The VM serves HTTP from worker threads](#the-vm-serves-http-from-worker-threads) | no | `FLICK-P012` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1102,3 +1103,29 @@ Existing Flick sources require no edits.
 ## Attach an authenticated REPL to a running VM process
 
 `flick run --target vm --attach [addr]` (and the `flick_vm::attach` embedding API) optionally opens a single-session authenticated `flick-attach/0.1` REPL listener over shared `Content-Length` framing. Attach is off by default across all profiles (no release default opens a socket). The default transport is an owner-only `0600` Unix domain socket verifying peer UID; TCP requires an explicit `host:port` and a 256-bit token generated at startup into an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` inspects loaded modules and globals with their types, prints live values, compiles phrases locally against process-reported interfaces, sends verified bytecode executed as a safe-point task under sandbox capabilities and fuel limits (`Ctrl-C` cancels only the attach task, never the process), and hot-swaps definitions and server callbacks in place while logging connections, refusals, and swapped bindings without tokens or values. Existing Flick sources require no edits.
+
+## The VM serves HTTP from worker threads
+
+On `--target vm`, `Http.Server.serve` runs on listener threads the VM owns
+and, for a handler the VM certifies, on worker VMs; see
+[HTTP servers on the VM](../../reference/backends/#http-servers-on-the-vm).
+Programs need no edits. What a VM program may notice:
+
+- A listener holds 128 connections, waits 2 s for a request head, 10 s for
+  a body and 2 s between body bytes; past those it answers `503` or `408`.
+- Closing the scope of a server lets running requests finish within
+  `gracefulShutdownTimeout` (20 s by default), as on JS and Go, instead of
+  interrupting them at once.
+- `Http.ServerResponse.text` and `html` answer `text/plain` and `text/html`
+  without a `charset`, as on JS and Go.
+- `Http.ServerRequest.search_params`, `url_params_body` and
+  `schema_body_json` and the reading functions of `Http.UrlParams` run on
+  the VM.
+- `flick run --target vm` exits with 130 on `SIGINT` and 143 on `SIGTERM`
+  after the main fiber's scopes close, and a program with nothing left to
+  run waits for such a signal instead of failing with a deadlock.
+
+The VM's HTTP server sits behind `flick`'s `http` Cargo feature, which the
+default build enables; the `vm` feature no longer turns it on. A `flick`
+built with `vm` and without `http` reports `FLICK-P012` at each call of
+`Http.Server.serve` before the program runs.
