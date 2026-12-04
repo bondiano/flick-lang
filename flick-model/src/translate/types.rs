@@ -16,6 +16,7 @@ use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 mod contracts;
 pub(crate) mod index;
+use index::GAP;
 mod record_queries;
 #[cfg(test)]
 mod tests;
@@ -386,7 +387,14 @@ impl<'a> Types<'a> {
             fc::Type::Captured { ty: inner, .. } | fc::Type::Bounded { ty: inner, .. } => {
                 self.add(inner, out);
             }
-            _ => {}
+            fc::Type::Meta(_) | fc::Type::Error => {}
+            // what the model cannot read, as a type-level call that waits, is
+            // a variable no program names: equal only to the same part, so a
+            // comparison with a known row fails rather than holds without it
+            other => {
+                let gap = Var::Named(format!("{GAP}:{other:?}").as_str().into());
+                out.add_var(&gap, &BTreeSet::new());
+            }
         }
     }
 

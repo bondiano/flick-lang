@@ -1,0 +1,94 @@
+// Expected errors computed by `type let`: `recover_with` names its policy,
+// `AfterMissing`. Its fallback runs only for `Missing`, once; another error
+// of the work, or the fallback's own, goes out.
+module Language.TypeErrorRows exposing (tests)
+
+type error Missing = Missing String
+  deriving Show
+
+type error Offline = Offline
+  deriving Show
+
+type error BadBackup = BadBackup String
+  deriving Show
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+recover_with :
+  (String -> Eff rh eh a) -> Eff rb eb a -> Eff (JoinServices rb rh) (AfterMissing eh eb) a
+let recover_with fallback work = task {
+  try await work with
+  | Missing path -> await (fallback path)
+}
+
+/// A fallback that counts its calls and gives the length of the path.
+counted : Ref Int -> String -> Eff none none Int
+let counted calls path = task {
+  Ref.set calls (Ref.get calls + 1)
+  String.length path
+}
+
+/// A fallback that counts its calls and fails with its own error.
+failing : Ref Int -> String -> Eff none {BadBackup} Int
+let failing calls path = task {
+  Ref.set calls (Ref.get calls + 1)
+  Fail.fail (BadBackup path)
+}
+
+tests : List Test.Test
+let tests = [
+  Test.effect_test
+    "the fallback does not run when the work succeeds"
+    (task {
+      let calls = Ref.make 0
+      let work : Eff none {Missing, Offline} Int = task { 7 }
+      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let result =
+        try await client with
+        | Offline -> -1
+      Test.check (Test.equal (7, 0) (result, Ref.get calls))
+    }),
+  Test.effect_test
+    "a missing value runs the fallback once"
+    (task {
+      let calls = Ref.make 0
+      let work : Eff none {Missing, Offline} Int = task { Fail.fail (Missing "cache") }
+      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let result =
+        try await client with
+        | Offline -> -1
+      Test.check (Test.equal (5, 1) (result, Ref.get calls))
+    }),
+  Test.effect_test
+    "another error goes out without the fallback"
+    (task {
+      let calls = Ref.make 0
+      let work : Eff none {Missing, Offline} Int = task { Fail.fail Offline }
+      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let result =
+        try await client with
+        | Offline -> -1
+      Test.check (Test.equal (-1, 0) (result, Ref.get calls))
+    }),
+  Test.effect_test
+    "the fallback's own error goes out"
+    (task {
+      let calls = Ref.make 0
+      let work : Eff none {Missing} Int = task { Fail.fail (Missing "disk") }
+      let client : Eff none {BadBackup} Int = recover_with (failing calls) work
+      let result =
+        try await client with
+        | BadBackup path -> String.length path * 10
+      Test.check (Test.equal (40, 1) (result, Ref.get calls))
+    }),
+]

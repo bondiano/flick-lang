@@ -42,15 +42,17 @@ pub enum Expr {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     /// The arms are tried in order.
     Match(Box<Expr>, Vec<(Pat, Expr)>),
-    /// A call of a `type let` with at least the arguments it takes. An
-    /// argument is a name, a type or an application, which a call computes
-    /// when it needs it.
+    /// A call of a `type let`, or with fewer arguments than it takes a
+    /// partial application of it. An argument is a name, a type or an
+    /// application, which a call computes when it needs it.
     Call(Path, Vec<Expr>),
     /// A type applied to arguments, as `List Int`.
     Apply(Box<Expr>, Vec<Expr>),
     Tuple(Vec<Expr>),
     /// A list, built by the rigid `Cons` and `Nil` of index data.
     List(Vec<Expr>),
+    /// `a + b` of two rows, each computed before they are joined.
+    Union(Box<Expr>, Box<Expr>),
     /// `Succ n`: the number after `n`, or the rigid `Succ` of a variable.
     Succ(Box<Expr>),
     /// An operator, with what flick-core keeps beside it: the module of the
@@ -94,6 +96,11 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
     let go = |t: &fc::Term| expr(tr, lets, t).map(Box::new);
     Some(match term {
         fc::Term::Var(i) => Expr::Var(*i),
+        // a side of a union may compute a row, as `transform body + handler`
+        fc::Term::Ty(fc::Type::Union(a, b), names) => {
+            let side = |t: &fc::Type| expr(tr, lets, &fc::Term::Ty(t.clone(), names.clone()));
+            Expr::Union(Box::new(side(a)?), Box::new(side(b)?))
+        }
         fc::Term::Ty(ty, names) => Expr::Ty(
             tr.ty(ty),
             names
@@ -136,9 +143,12 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
                 .map(|a| lazy(a).then(|| expr(tr, lets, a)).flatten())
                 .collect::<Option<_>>()?;
             match head {
+                // with fewer arguments than it takes, a partial application,
+                // which applying more arguments completes
                 fc::Term::Let { module, name } => {
                     let path = Path::new(module, name);
-                    (n >= *lets.get(&path)?).then_some(Expr::Call(path, args))?
+                    lets.get(&path)?;
+                    Expr::Call(path, args)
                 }
                 // a primitive with all its arguments is a call the reducer runs
                 fc::Term::Builtin(fc::Builtin::Row(op))

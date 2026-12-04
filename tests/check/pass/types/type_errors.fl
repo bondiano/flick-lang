@@ -1,0 +1,76 @@
+// Expected-error rows computed by `type let`: a recovery policy masks the
+// errors a handler removes from the body, then adds the handler's own.
+module App.TypeErrors exposing (
+  Fails(..),
+  recovered,
+  restored,
+  opened,
+  merged,
+  recover_with,
+  kept,
+  partial,
+)
+
+type error Missing = Missing String
+
+type error Offline = Offline
+
+type error BadBackup = BadBackup
+
+type error Failed a = Failed a
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type JoinErrors : ErrorRow -> ErrorRow -> ErrorRow
+type let JoinErrors left right = left + right
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+// mask the body first, then add what the handler raises
+type AfterCatch : (ErrorRow -> ErrorRow) -> ErrorRow -> ErrorRow -> ErrorRow
+type let AfterCatch transform handler body = transform body + handler
+
+type AfterMissing : ErrorRow -> ErrorRow -> ErrorRow
+type let AfterMissing = AfterCatch WithoutMissing
+
+// a type that only carries an error row, to compare computed rows
+type Fails (e : ErrorRow) = Fails
+
+recovered : Fails (AfterMissing {; BadBackup} {; Missing, Offline}) -> Fails {; BadBackup, Offline}
+let recovered f = f
+
+// the handler runs outside the body: its own `Missing` goes out again
+restored : Fails (AfterMissing {; Missing} {; Missing, Offline}) -> Fails {; Missing, Offline}
+let restored f = f
+
+opened : Fails (AfterMissing none e) -> Fails {; -Missing | e}
+let opened f = f
+
+merged : Fails (JoinErrors {; Failed Int} {; Failed Int}) -> Fails {; Failed Int}
+let merged f = f
+
+recover_with :
+  (String -> Eff rh eh a) -> Eff rb eb a -> Eff (JoinServices rb rh) (AfterMissing eh eb) a
+let recover_with fallback work = task {
+  try await work with
+  | Missing path -> await (fallback path)
+}
+
+// a guarded arm, even `when true`, removes nothing: the policy keeps `eb`
+kept :
+  (String -> Eff rh eh Int) ->
+  Eff rb eb Int ->
+  Eff (JoinServices rb rh) (AfterCatch (fun e -> e) eh eb) Int
+let kept fallback work = task {
+  try await work with
+  | Missing path when true -> await (fallback path)
+}
+
+// so does an arm of one payload
+partial : Eff r e Int -> Eff r (AfterCatch (fun e -> e) none e) Int
+let partial work = task {
+  try await work with
+  | Missing "cache" -> 0
+}
