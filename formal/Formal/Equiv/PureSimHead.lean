@@ -59,7 +59,7 @@ theorem pure_val {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (ha : Va
   | doneF hnB | doneR hnB | againF1 hnB | againF2 _ hnB | againF3 hnB
   | againR1 hnB | againR2 _ hnB | againR3 hnB | letRaise hnB | letUnw hnB | letTodo hnB =>
     exact (hnB hB).elim
-  | etaA _ hE' | etaC _ hE' => exact (hE hE').elim
+  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' => exact (hE hE').elim
   | bornS _ _ _ hs => rcases hs with rfl | rfl | rfl | rfl | rfl <;> cases ha
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | hloc hB hH => exact ⟨.loc, .hloc hB hH⟩
@@ -85,7 +85,7 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
   cases hh with
   | @beta v b hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.beta hv).not_value
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ h => (hE h).elim)
     obtain rfl := hno hk
     rcases hcase with ⟨b', rfl, hb, hn'⟩ | ⟨-, hE', -⟩
     · have hv' := h₂.top_value rfl hv hn
@@ -94,7 +94,7 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
   | @fix v f hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.fix hv).not_value
     have hv' := h₂.top_value rfl hv hn
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix (fun _ h => (hE h).elim)
     obtain rfl := hno hk
     rcases hcase with ⟨f₂, rfl, hf, hn⟩ |
       ⟨l', e, e', b, b', hB, rfl, rfl, hhr, hce, hpe, he, hb, hnb⟩ |
@@ -120,7 +120,8 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     obtain ⟨e', rfl, h₁⟩ := h.inv_proj
     have ⟨hv', s₁⟩ := pure_val h₁ rfl hv hB hE
       (hpa.of_frame (F := .proj l) trivial) (hpb.of_frame (F := .proj l) trivial)
-    obtain ⟨w', hw', hw⟩ := (s₁.field rfl (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) l).some_left hf
+    obtain ⟨w', hw', hw⟩ := (s₁.field rfl (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
+      (fun _ h => (hE h).elim) l).some_left hf
     exact ⟨_, .proj hv' hw', hw.lower⟩
   | @update v w l v₁ hv hw hs =>
     obtain ⟨e', a', rfl, h₁, h₂⟩ := h.inv_update
@@ -129,7 +130,7 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     have ⟨hw', s₂⟩ := pure_val h₂ rfl hw hB hE
       (hpa.of_frame (F := .updR v l) hv) (hpb.of_frame (F := .updR e' l) hv')
     obtain ⟨v₂, hs', hvv⟩ := (Sim.setField s₁ s₂ (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
-      l).some_left hs
+      (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) l).some_left hs
     exact ⟨_, .update hv' hw' hs', hvv.lower⟩
   | @matchYes v p δ b rest hv hm =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_match
@@ -137,7 +138,7 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     have ⟨hv', s₁⟩ := pure_val h₁ rfl hv hB hE
       (hpa.of_frame (F := .match_ (.acons p b rest)) trivial)
       (hpb.of_frame (F := .match_ (.acons p b' r')) trivial)
-    obtain ⟨δ₂, hm', hδ⟩ := s₁.matchP_sub hv' (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
+    obtain ⟨δ₂, hm', hδ⟩ := s₁.matchP_sub hv hv' (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
       (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) hm
       (hpa.matchVals .refl [] v p b rest δ OkE.nil hv hm (.inl rfl))
       (fun δ₂ hm₂ => hpb.matchVals .refl [] e' p b' r' δ₂ OkE.nil hv' hm₂ (.inl rfl))
@@ -152,14 +153,15 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
       (hpa.of_frame (F := .match_ (.acons p b rest)) trivial)
       (hpb.of_frame (F := .match_ (.acons p b' r')) trivial)
     exact ⟨_, .matchNo hv' ((s₁.matchP (p := p) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
-      (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)).none_left hm), .match_ s₁.lower hr⟩
+      (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
+      (fun _ h => (hE h).elim)).none_left hm), .match_ s₁.lower hr⟩
   | @guardYes v p δ g b rest hv hm =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_match
     obtain ⟨g', b', r', rfl, hg, hb, hr⟩ := h₂.inv_aguard
     have ⟨hv', s₁⟩ := pure_val h₁ rfl hv hB hE
       (hpa.of_frame (F := .match_ (.aguard p g b rest)) trivial)
       (hpb.of_frame (F := .match_ (.aguard p g' b' r')) trivial)
-    obtain ⟨δ₂, hm', hδ⟩ := s₁.matchP_sub hv' (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
+    obtain ⟨δ₂, hm', hδ⟩ := s₁.matchP_sub hv hv' (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
       (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) hm
       (hpa.matchVals .refl [] v p b rest δ OkE.nil hv hm (.inr (.inl ⟨g, rfl⟩)))
       (fun δ₂ hm₂ => hpb.matchVals .refl [] e' p b' r' δ₂ OkE.nil hv' hm₂ (.inr (.inl ⟨g', rfl⟩)))
@@ -172,7 +174,8 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
       (hpa.of_frame (F := .match_ (.aguard p g b rest)) trivial)
       (hpb.of_frame (F := .match_ (.aguard p g' b' r')) trivial)
     exact ⟨_, .guardNo hv' ((s₁.matchP (p := p) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
-      (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)).none_left hm), .match_ s₁.lower hr⟩
+      (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)
+      (fun _ h => (hE h).elim)).none_left hm), .match_ s₁.lower hr⟩
   | @tryVal v A hv =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_try
     have ⟨hv', s₁⟩ := pure_val h₁ rfl hv hB hE
@@ -180,15 +183,16 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     exact ⟨_, .tryVal hv', s₁.lower⟩
   | @intEq a b =>
     obtain ⟨f', b', rfl, h₁, h₂⟩ := h.inv_app PHead.intEq.not_value
-    obtain ⟨k, c', a', rfl, hk, h₃, h₄, -⟩ := h₁.inv_appV
+    obtain ⟨k, c', a', rfl, hk, h₃, h₄, -⟩ := h₁.inv_appV (fun _ h => (hE h).elim)
     obtain rfl := hno hk
-    obtain ⟨m, rfl, hm⟩ := h₃.inv_const
+    obtain ⟨m, rfl, hm⟩ := h₃.inv_const (fun _ h => (hE h).elim)
     obtain rfl := hno hm
-    rw [h₂.inv_lit (fun _ h => (hE h).elim), h₄.inv_lit (fun _ h => (hE h).elim)]
+    rw [h₂.inv_lit (fun _ h => (hE h).elim) (fun _ h => (hE h).elim),
+      h₄.inv_lit (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)]
     exact ⟨_, .intEq, .lit⟩
   | @funcRef v hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.funcRef hv).not_value
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ h => (hE h).elim)
     obtain rfl := hno hk
     exact ⟨_, .funcRef (h₂.top_value rfl hv hn), h₂.lower⟩
   | @hwithVal v p ℓ E rf al hv =>

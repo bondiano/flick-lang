@@ -87,7 +87,7 @@ private theorem pure_base_step {μ₁ μ₂ : List Tm} (hst : StR W μ₁ μ₂)
       exact ⟨r', .inr (.glob OkE.nil hg), Sim.refl (hglob _ r' hg) .any (by decide)⟩
   | hloc => exact (hnv .loc).elim
   | o4Fix1 | o4Fix2 => exact (hnv .fix).elim
-  | etaA _ hE' | etaC _ hE' => exact (hnE hE').elim
+  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' => exact (hnE hE').elim
   | _ =>
     subst hx
     rcases hp with hh | ⟨_, h, -⟩
@@ -237,7 +237,7 @@ private theorem pure_plug_step {μ₁ μ₂ : List Tm} (hst : StR W μ₁ μ₂)
       | settle hl' h₁ =>
         subst hx; cases F <;> simp only [Frame.plug] at hsf <;> cases hsf
         exact wrap (F' := .settle _) trivial (fun hb => .settle hl' hb) h₁ hpb
-      | etaA _ hE' | etaC _ hE' => exact (hnE hE').elim
+      | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' => exact (hnE hE').elim
       | _ => cases F <;> simp only [Frame.plug] at hsf <;> cases hsf
 
 /-- **Pure step simulation**: a `PStep` of a pure left term is matched by zero or one `PStep` of

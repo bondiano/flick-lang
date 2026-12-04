@@ -221,5 +221,12 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   | etaC {x : Pos} {f f' b' : Tm} : W.B → W.E → b' = .app (f'.rename (· + 1)) (.var 0) →
       ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
       Sim W x f (.lam b')
+  /-- A global unfolded on the right only: its body is a closed value, related to the right side
+  (`World.R`). The left unfolds it while the right side waits, as for eta (`World.E`). -/
+  | globA {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v → v.Closed →
+      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x (.glob g) v'
+  /-- A global unfolded on the left only: the right side unfolds it as it catches up. -/
+  | globC {x : Pos} {g : Nat} {v v' : Tm} : W.B → W.E → W.R.glob g = some v' → v'.Closed →
+      Value v → Value v' → v'.NoIns → Sim W .any v v' → Sim W x v (.glob g)
 
 end Flick.Equiv

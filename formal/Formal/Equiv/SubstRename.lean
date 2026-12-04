@@ -113,6 +113,7 @@ theorem Sim.value_noIns {x : Pos} {a b : Tm} (h : Sim W x a b) : Value b → b.N
     subst hs'; intro _
     exact Tm.NoIns.subst hnc fun i => by cases i <;> simp [inst, Tm.NoIns, Tm.Has]
   | etaA _ _ _ _ _ _ hn => intro _; exact hn
+  | globA _ _ _ _ _ _ hn => intro _; exact hn
   | etaC _ _ hb _ _ _ hn =>
     subst hb; intro _
     have := Tm.NoIns.rename (· + 1) hn
@@ -366,6 +367,12 @@ theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
   | aconsD hd hn _ ih =>
     intro ξ; simp only [Tm.rename]
     exact .aconsD (hd.imp (·.rename _) (·.rename _)) (Tm.NoIns.rename _ hn) (ih ξ)
+  | globA hB hE hg hc hv hv' hn _ ih =>
+    intro ξ; simp only [Tm.rename]
+    exact .globA hB hE hg hc hv hv'.rename (Tm.NoIns.rename ξ hn) (by simpa [hc.rename] using ih ξ)
+  | globC hB hE hg hc hv hv' hn _ ih =>
+    intro ξ; simp only [Tm.rename]
+    exact .globC hB hE hg hc hv.rename hv' hn (by simpa [hc.rename] using ih ξ)
   | _ =>
     intro ξ; simp only [Tm.rename]
     constructor <;> first | assumption | exact Tm.NoIns.rename _ ‹_› | apply_assumption

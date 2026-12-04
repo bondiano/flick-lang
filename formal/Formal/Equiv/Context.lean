@@ -262,9 +262,9 @@ theorem Ends.sim {S : Sig} {root : Roots} {C₁ C₂ : Tm} {o : Lit} {b e : Prop
   obtain ⟨Λ, μ, h⟩ := h
   have hr : CfgR (World.empty root b e) ⟨[], [], C₁⟩ ⟨[], [], C₂⟩ :=
     ⟨.inl hs, StR.empty root b e, ⟨rfl, fun _ _ _ h => by simp at h⟩⟩
-  obtain ⟨W', c₂, -, hs₂, hr'⟩ := csteps_sim p₁.2.1 h hr rfl (p₁.reach hns₁) (p₂.reach hns₂)
+  obtain ⟨W', c₂, hW, hs₂, hr'⟩ := csteps_sim p₁.2.1 h hr rfl (p₁.reach hns₁) (p₂.reach hns₂)
   obtain ⟨Λ₂, μ₂, hs₃⟩ := lit_sim (root := root) hr' (fun _ => (p₂.reach hns₂ _ hs₂).1.main_closed)
-    (fun _ _ _ _ hk => (p₂.reach hns₂ _ (hs₂.trans (hk.main _))).1.main_eta.1)
+    (fun _ _ _ _ hk => (p₂.reach hns₂ _ (hs₂.trans (hk.main _))).1.main_eta.1) hW.R.symm
   exact ⟨Λ₂, μ₂, hs₂.trans hs₃⟩
 
 /-- **Terms related both ways under typed roots are contextually equivalent**, when one makes or

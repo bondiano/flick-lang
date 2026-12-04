@@ -257,6 +257,7 @@ theorem running_iff {c c' : Tm} (h : Sim W .top c c') :
     | force _ => exact ⟨_, rfl⟩
     | jR hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
+    | globC _ _ _ _ hv => cases hv
     | _ => cases hx
   · rintro ⟨e', rfl⟩
     generalize hx : Pos.top = x at h
@@ -265,6 +266,7 @@ theorem running_iff {c c' : Tm} (h : Sim W .top c c') :
     | jL hx' => exact (hx' hx.symm).elim
     | dead => cases hx
     | etaA _ _ _ _ hf' => exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf').elim
+    | globA _ _ _ _ _ hv' => cases hv'
     | _ => first | cases hx | rename_i h; exact (h rfl).elim
 
 end Flick.Equiv

@@ -147,6 +147,13 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
   | aconsD hd hn _ ih =>
     intro σ σ' hσ; simp only [Tm.subst]
     exact .aconsD (hd.imp (·.subst _) (·.subst _)) (Tm.NoIns.subst hn (hσ.lift _).noIns) (ih _ _ hσ)
+  | globA hB hE hg hc hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .globA hB hE hg hc hv hv'.subst (Tm.NoIns.subst hn hσ.noIns)
+      (by simpa [hc.subst] using ih _ _ hσ)
+  | globC hB hE hg hc hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .globC hB hE hg hc hv.subst hv' hn (by simpa [hc.subst] using ih _ _ hσ)
   | _ =>
     intro σ σ' hσ; simp only [Tm.subst]
     constructor <;> first

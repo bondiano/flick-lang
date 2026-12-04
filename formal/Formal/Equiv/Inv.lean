@@ -41,13 +41,15 @@ theorem Sim.inv_letrec {f : Tm} {b : Tm} {r₂ : Tm} (h : Sim W .top (.letrec f 
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_rcons {l : Label} {e : Tm} {r : Tm} {r₂ : Tm} (h : Sim W .top (.rcons l e r) r₂)
-    (hr : W.B → W.E → r₂.EtaOk) :
+    (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) :
     ∃ e' r', r₂ = (.rcons l e' r') ∧ Sim W .top e e' ∧ Sim W .top r r' := by
   generalize hx : Pos.top = x at h
   cases h with
   | rcons =>
     subst hx; exact ⟨_, _, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_proj {e : Tm} {l : Label} {r₂ : Tm} (h : Sim W .top (.proj e l) r₂) :
@@ -92,13 +94,15 @@ theorem Sim.inv_aguard {p : Pat} {g : Tm} {b : Tm} {r : Tm} {r₂ : Tm} (h : Sim
     subst hx; exact ⟨_, _, _, rfl, ‹_›, ‹_›, ‹_›⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_task {e : Tm} {r₂ : Tm} (h : Sim W .top (.task e) r₂) (hr : W.B → W.E → r₂.EtaOk) :
+theorem Sim.inv_task {e : Tm} {r₂ : Tm} (h : Sim W .top (.task e) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) :
     ∃ e', r₂ = (.task e') ∧ Sim W .any e e' ∧ e'.NoIns := by
   generalize hx : Pos.top = x at h
   cases h with
   | task =>
     subst hx; exact ⟨_, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_await {e : Tm} {r₂ : Tm} (h : Sim W .top (.await e) r₂) :
@@ -165,13 +169,15 @@ theorem Sim.inv_inside {p : Nat} {e : Tm} {r₂ : Tm} (h : Sim W .top (.inside p
     subst hx; exact ⟨_, rfl, ‹_›⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_drec {c : Nat} {r : Tm} {r₂ : Tm} (h : Sim W .top (.drec c r) r₂) (hr : W.B → W.E → r₂.EtaOk) :
+theorem Sim.inv_drec {c : Nat} {r : Tm} {r₂ : Tm} (h : Sim W .top (.drec c r) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) :
     ∃ r', r₂ = (.drec c r') ∧ Sim W .top r r' ∧ r'.NoIns := by
   generalize hx : Pos.top = x at h
   cases h with
   | drec =>
     subst hx; exact ⟨_, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_hdl {E : Name} {al : Tm} {r : Tm} {e : Tm} {r₂ : Tm} (h : Sim W .top (.hdl E al r e) r₂) :
@@ -238,13 +244,15 @@ theorem Sim.inv_unw {p : Nat} {ℓ : Nat} {a : Tm} {r₂ : Tm} (h : Sim W .top (
     subst hx; exact ⟨_, _, _, rfl, ‹_›, ‹_›⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_loc {l : Nat} {r₂ : Tm} (h : Sim W .top (.loc l) r₂) (hr : W.B → W.E → r₂.EtaOk) :
+theorem Sim.inv_loc {l : Nat} {r₂ : Tm} (h : Sim W .top (.loc l) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) :
     ∃ l', r₂ = (.loc l') ∧ ((∃ k, W.L l l' k) ∨ (W.B ∧ W.H l l')) := by
   generalize hx : Pos.top = x at h
   cases h with
   | loc => subst hx; exact ⟨_, rfl, .inl ⟨_, ‹_›⟩⟩
   | hloc => subst hx; exact ⟨_, rfl, .inr ⟨‹_›, ‹_›⟩⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_settle {ℓ : Nat} {e : Tm} {r₂ : Tm} (h : Sim W .top (.settle ℓ e) r₂) :
@@ -255,31 +263,41 @@ theorem Sim.inv_settle {ℓ : Nat} {e : Tm} {r₂ : Tm} (h : Sim W .top (.settle
     subst hx; exact ⟨_, _, rfl, ‹_›, ‹_›⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_lit {l : Lit} {r₂ : Tm} (h : Sim W .top (.lit l) r₂) (hr : W.B → W.E → r₂.EtaOk) : r₂ = (.lit l) := by
+theorem Sim.inv_lit {l : Lit} {r₂ : Tm} (h : Sim W .top (.lit l) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) : r₂ = (.lit l) := by
   generalize hx : Pos.top = x at h
   cases h with
   | lit => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_cap {p : Nat} {r₂ : Tm} (h : Sim W .top (.cap p) r₂) (hr : W.B → W.E → r₂.EtaOk) : r₂ = (.cap p) := by
+theorem Sim.inv_cap {p : Nat} {r₂ : Tm} (h : Sim W .top (.cap p) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) : r₂ = (.cap p) := by
   generalize hx : Pos.top = x at h
   cases h with
   | cap => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_own {p : Nat} {r₂ : Tm} (h : Sim W .top (.own p) r₂) (hr : W.B → W.E → r₂.EtaOk) : r₂ = (.own p) := by
+theorem Sim.inv_own {p : Nat} {r₂ : Tm} (h : Sim W .top (.own p) r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) : r₂ = (.own p) := by
   generalize hx : Pos.top = x at h
   cases h with
   | own => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_glob {g : Nat} {r₂ : Tm} (h : Sim W .top (.glob g) r₂) : r₂ = (.glob g) := by
+/-- A global at `top`: the same global, or (`Sim.globA`) a value related to its body. -/
+theorem Sim.inv_glob {g : Nat} {r₂ : Tm} (h : Sim W .top (.glob g) r₂) :
+    r₂ = (.glob g) ∨ W.B ∧ W.E ∧ ∃ v, W.R.glob g = some v ∧ v.Closed ∧ Value v ∧ Value r₂ ∧
+      r₂.NoIns ∧ Sim W .any v r₂ := by
   generalize hx : Pos.top = x at h
   cases h with
-  | glob => rfl
+  | glob => exact .inl rfl
+  | globA hB hE hg hc hv hv' hn hs => exact .inr ⟨hB, hE, _, hg, hc, hv, hv', hn, hs⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_hole {p : Nat} {r₂ : Tm} (h : Sim W .top (.hole p) r₂) : r₂ = (.hole p) := by
@@ -294,11 +312,13 @@ theorem Sim.inv_todo  {r₂ : Tm} (h : Sim W .top .todo r₂) : r₂ = .todo := 
   | todo => rfl
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
-theorem Sim.inv_rnil {r₂ : Tm} (h : Sim W .top .rnil r₂) (hr : W.B → W.E → r₂.EtaOk) : r₂ = .rnil := by
+theorem Sim.inv_rnil {r₂ : Tm} (h : Sim W .top .rnil r₂) (hr : W.B → W.E → r₂.EtaOk)
+    (hng : W.B → W.E → ∀ g, r₂ ≠ .glob g) : r₂ = .rnil := by
   generalize hx : Pos.top = x at h
   cases h with
   | rnil => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
+  | globC hB hE => exact (hng hB hE _ rfl).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_anil  {r₂ : Tm} (h : Sim W .top .anil r₂) : r₂ = .anil := by

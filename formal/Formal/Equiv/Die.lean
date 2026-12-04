@@ -143,7 +143,7 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
         · exact (hB (hj.le.B.2 ((hj.st _ hst).hrel l₀ l' hH).1)).elim
       · have hrel := hfr.plugs hs.lower
         obtain ⟨f₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app (Flick.Elab.kont_redex hu).1
-        obtain ⟨nk, ℓ', k, rfl, hnk, hl⟩ := h₁.inv_kont
+        obtain ⟨nk, ℓ', k, rfl, hnk, hl⟩ := h₁.inv_kont (fun h => (hB (hj.le.B.2 h)).elim)
         obtain rfl : nk = 0 := by
           cases nk with
           | zero => rfl
@@ -164,7 +164,8 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
 
 /-- **A main thread that steps to a defect** on the left is answered by a right one. -/
 theorem dies_sim {root : Roots} {c₁ c₂ : Cfg} (hr : CfgR W c₁ c₂) (hB : ¬ W.B)
-    (hd : MainDies root c₁) : ∃ c₂', CSteps root c₂ c₂' ∧ MainDies root c₂' := by
+    (hd : MainDies root c₁) (hR : W.R = root := by assumption) :
+    ∃ c₂', CSteps root c₂ c₂' ∧ MainDies root c₂' := by
   obtain ⟨l, hd⟩ := hd
   obtain ⟨W', μ₂', t₂', l', hk, hd', -⟩ := die_sim (Λ₂ := c₂.rgs) hr.1 hr.2.1 hB hd
   exact ⟨⟨c₂.rgs, μ₂', t₂'⟩, hk.ksteps.main c₂.rgs, l', hd'⟩

@@ -32,13 +32,13 @@ theorem Sim.value_doneCell {o o' : Tm} (h : Sim W .any o o') (hnB : ¬ W.B)
     cases h with
     | raise | jL | dropA | dropB | forceA | doneF => cases hv
     | bornV hB | dead hB | o4Alloc1 hB | o4Bind hB => exact hnB hB
-    | etaA hB => exact (hnB hB).elim
+    | etaA hB | globA hB => exact (hnB hB).elim
     | _ => cases hx
   · exfalso; generalize hx : Pos.any = x at h
     cases h with
     | todo | jL | dropA | dropB | forceA | doneF => cases hv
     | bornV hB | dead hB | o4Alloc1 hB | o4Bind hB => exact hnB hB
-    | etaA hB => exact (hnB hB).elim
+    | etaA hB | globA hB => exact (hnB hB).elim
     | _ => cases hx
 
 theorem Sim.raise_doneCell {v o' : Tm} (h : Sim W .any (.raise v) o') (hnB : ¬ W.B)
@@ -48,7 +48,7 @@ theorem Sim.raise_doneCell {v o' : Tm} (h : Sim W .any (.raise v) o') (hnB : ¬ 
     cases h with
     | raise | dropC | forceC | jR | doneR | o4AllocR => cases hv'
     | bornS hB => exact hnB hB
-    | etaC hB => exact (hnB hB).elim
+    | etaC hB | globC hB => exact (hnB hB).elim
     | _ => cases hx
   · generalize hx : Pos.any = x at h
     cases h with
@@ -65,7 +65,7 @@ theorem Sim.todo_doneCell {o' : Tm} (h : Sim W .any .todo o') (hnB : ¬ W.B)
     cases h with
     | todo | dropC | forceC | jR | doneR | o4AllocR => cases hv'
     | bornS hB | dead hB => exact hnB hB
-    | etaC hB => exact (hnB hB).elim
+    | etaC hB | globC hB => exact (hnB hB).elim
     | _ => cases hx
   · exfalso; generalize hx : Pos.any = x at h
     cases h with

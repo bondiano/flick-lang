@@ -42,17 +42,17 @@ a dead arm (`Sim.aconsD`): what the step gives has no lazy cell where a pattern 
 theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (hav : AppV r r₂)
     {μ₁ : List Tm} (μ : List Tm) (hst : StR W μ₁ μ)
     (hcl : W.B → r.Closed ∧ r₂.Closed)
-    (hmvl : r.MatchVals) (hmvr : ∀ μ' a, AStar μ r₂ μ' a → a.MatchVals)
-    (hel : r.EtaInv) (her : ∀ μ' a, AStar μ r₂ μ' a → a.EtaInv)
+    (hmvl : r.MatchVals) (hmvr : ∀ μ' a, AStar W.R μ r₂ μ' a → a.MatchVals)
+    (hel : r.EtaInv) (her : ∀ μ' a, AStar W.R μ r₂ μ' a → a.EtaInv)
     (hzl : ¬ r'.LzTop .any)
-    (hzr : ∀ μ' a r₂', AStar μ r₂ μ' a → PHead a r₂' → ¬ r₂'.LzTop .any) :
+    (hzr : ∀ μ' a r₂', AStar W.R μ r₂ μ' a → PHead a r₂' → ¬ r₂'.LzTop .any) :
     ∃ W' μ' a₂ r₂', RJ W μ r₂ W' μ' a₂ ∧ (PHead a₂ r₂' ∨ (W.B ∧ r₂' = a₂)) ∧
       Sim W' .any r' r₂' := by
   cases hh with
   | @beta v b hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.beta hv).not_value
-    obtain ⟨-, hv'⟩ := hav.vals
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam
+    obtain ⟨hvf', hv'⟩ := hav.vals
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ _ => hvf'.ne_glob)
     have rj := RJ.unEta (W := W) (μ := μ) (g := g) hv' hk
     rcases hcase with ⟨b', rfl, hb, hn⟩ | ⟨hB, hE, f₀, rfl, hf₀, hg, hs, hgn⟩
     · exact ⟨W, μ, _, _, rj, .inl (.beta hv'),
@@ -61,8 +61,8 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
       exact ⟨W, μ, _, _, rj, .inr ⟨hB, rfl⟩, .app (by decide) hs h₂.lower⟩
   | @fix v f hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.fix hv).not_value
-    obtain ⟨-, hv'⟩ := hav.vals
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix
+    obtain ⟨hvf', hv'⟩ := hav.vals
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix (fun _ _ => hvf'.ne_glob)
     have rj := RJ.unEta (W := W) (μ := μ) (g := g) hv' hk
     rcases hcase with ⟨f₂, rfl, hf, hn⟩ |
       ⟨l', e, e', b, b', hB, rfl, rfl, hhr, hce, hpe, he, hb, hnb⟩ |
@@ -95,7 +95,7 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     obtain ⟨W₁, μ₁', v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl hv μ hst (F := .proj l) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .proj _) a, closed_frame_inner (F := .proj _) b⟩)
     obtain ⟨w', hw', hw⟩ := ((s₁.value_any hv hv' .top).field rfl (fun _ _ => hel.1)
-      (fun _ _ => (her _ _ r₁.steps).1) l).some_left hf
+      (fun _ _ => (her _ _ r₁.steps).1) (fun _ _ => .inl hv) (fun _ _ => .inl hv') l).some_left hf
     exact ⟨W₁, μ₁', _, _, r₁, .inl (.proj hv' hw'), hw.lower⟩
   | @update v w l v₁ hv hw hs =>
     obtain ⟨e', a', rfl, h₁, h₂⟩ := h.inv_update
@@ -106,7 +106,8 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
         (fun hB => let ⟨a, b⟩ := hcl (r₁.le.B.2 hB);
           ⟨closed_frame_inner (F := .updR _ _) a, closed_frame_inner (F := .updR _ _) b⟩)
     obtain ⟨v₂, hs', hvv⟩ := (Sim.setField ((s₁.mono r₂.le).value_any hv hv' .top)
-      (s₂.value_any hw hw' .top) (fun _ _ => hel.1.1) (fun _ _ => (her _ _ (r₁.steps.trans r₂.steps)).1.1) l).some_left hs
+      (s₂.value_any hw hw' .top) (fun _ _ => hel.1.1) (fun _ _ => (her _ _ (r₁.trans r₂).steps).1.1)
+      (fun _ _ => hv) (fun _ _ => hv') l).some_left hs
     exact ⟨W₂, μ₂, _, _, r₁.trans r₂, .inl (.update hv' hw' hs'), hvv.lower⟩
   | @matchYes v p δ b rest hv hm =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_match
@@ -114,7 +115,7 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     obtain ⟨W₁, μ₁', v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl hv μ hst (F := .match_ (.acons p b' r')) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .match_ _) a, closed_frame_inner (F := .match_ _) b⟩)
     have her₁ := her _ _ r₁.steps
-    obtain ⟨δ₂, hm', hδ⟩ := (s₁.value_any hv hv' .top).matchP_sub hv' (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
+    obtain ⟨δ₂, hm', hδ⟩ := (s₁.value_any hv hv' .top).matchP_sub hv hv' (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
       (fun _ _ => hel.match_ hv) (fun _ _ => her₁.match_ hv') hm
       (hmvl [] v p b rest δ OkE.nil hv hm (.inl rfl))
       (fun δ₂ hm₂ => hmvr _ _ r₁.steps [] v' p b' r' δ₂ OkE.nil hv' hm₂ (.inl rfl))
@@ -129,7 +130,8 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .match_ _) a, closed_frame_inner (F := .match_ _) b⟩)
     have her₁ := her _ _ r₁.steps
     have hm' := ((s₁.value_any hv hv' .top).matchP (p := p) (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
-      (fun _ _ => hel.match_ hv) (fun _ _ => her₁.match_ hv')).none_left hm
+      (fun _ _ => hel.match_ hv) (fun _ _ => her₁.match_ hv')
+      (fun _ _ => hv) (fun _ _ => hv')).none_left hm
     exact ⟨W₁, μ₁', _, _, r₁, .inl (.matchNo hv' hm'), .match_ s₁ (hr.mono r₁.le)⟩
   | @guardYes v p δ g b rest hv hm =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_match
@@ -138,7 +140,7 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
       vcu_frame h₁ rfl hv μ hst (F := .match_ (.aguard p g' b' r')) trivial
         (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .match_ _) a, closed_frame_inner (F := .match_ _) b⟩)
     have her₁ := her _ _ r₁.steps
-    obtain ⟨δ₂, hm', hδ⟩ := (s₁.value_any hv hv' .top).matchP_sub hv' (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
+    obtain ⟨δ₂, hm', hδ⟩ := (s₁.value_any hv hv' .top).matchP_sub hv hv' (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
       (fun _ _ => hel.guard hv) (fun _ _ => her₁.guard hv') hm
       (hmvl [] v p b rest δ OkE.nil hv hm (.inr (.inl ⟨g, rfl⟩)))
       (fun δ₂ hm₂ => hmvr _ _ r₁.steps [] v' p b' r' δ₂ OkE.nil hv' hm₂ (.inr (.inl ⟨g', rfl⟩)))
@@ -152,7 +154,8 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
         (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .match_ _) a, closed_frame_inner (F := .match_ _) b⟩)
     have her₁ := her _ _ r₁.steps
     have hm' := ((s₁.value_any hv hv' .top).matchP (p := p) (fun _ _ => hel.1.1) (fun _ _ => her₁.1.1)
-      (fun _ _ => hel.guard hv) (fun _ _ => her₁.guard hv')).none_left hm
+      (fun _ _ => hel.guard hv) (fun _ _ => her₁.guard hv')
+      (fun _ _ => hv) (fun _ _ => hv')).none_left hm
     exact ⟨W₁, μ₁', _, _, r₁, .inl (.guardNo hv' hm'), .match_ s₁ (hr.mono r₁.le)⟩
   | @tryVal v A hv =>
     obtain ⟨e', al', rfl, h₁, h₂⟩ := h.inv_try
@@ -162,18 +165,19 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
   | @intEq a b =>
     obtain ⟨f', b', rfl, h₁, h₂⟩ := h.inv_app PHead.intEq.not_value
     obtain ⟨hvf, hvb⟩ := hav.vals
-    obtain ⟨k, c', a', rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV
-    obtain ⟨m, rfl, -⟩ := h₃.inv_const
+    obtain ⟨k, c', a', rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+    have hca := app_value_parts (hval hvf)
+    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
     obtain rfl := etaN_const_app (hval hvf)
     have rj := RJ.unEta (W := W) (μ := μ) (g := .app (.const .intEq) a') hvb hk
     have hok := (her _ _ rj.steps).1
-    obtain rfl := h₂.inv_lit (fun _ _ => hok.2)
-    obtain rfl := h₄.inv_lit (fun _ _ => hok.1.2)
+    obtain rfl := h₂.inv_lit (fun _ _ => hok.2) (fun _ _ => hvb.ne_glob)
+    obtain rfl := h₄.inv_lit (fun _ _ => hok.1.2) (fun _ _ => hca.2.ne_glob)
     exact ⟨W, μ, _, _, rj, .inl .intEq, .lit⟩
   | @funcRef v hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.funcRef hv).not_value
-    obtain ⟨-, hv'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨hvf', hv'⟩ := hav.vals
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
     exact ⟨W, μ, _, _, RJ.unEta (g := .const .funcRefFun) hv' hk, .inl (.funcRef hv'), h₂.lower⟩
   | @hwithVal v p ℓ E rf al hv =>
     obtain ⟨ℓ', k, al', r', e', rfl, hl, hal, hr, h₁⟩ := h.inv_hwith

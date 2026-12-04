@@ -142,6 +142,7 @@ import Formal.RT.LazyCell
 import Formal.Equiv.Context
 import Formal.Equiv.All
 import Formal.Equiv.Eta
+import Formal.Equiv.EtaGlob
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed

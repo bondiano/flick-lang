@@ -18,7 +18,8 @@ theorem TRes.last {root : Roots} {τ : Option (Nat × Nat)} {Λ₂ Λ' Λ₂' : 
     {μ μ' μ₂ μ₂a μ₂' : List Tm} {t₂ t₂a t' t₂' : Tm} {l : Lbl} {W' W'' : World}
     (hj : RJ W μ₂ t₂ W' μ₂a t₂a) (hs : Step root l Λ₂ μ₂a t₂a (.cfg Λ₂' μ₂' t₂'))
     (hW : W'.le W'') (ht : ThR W'' μ' τ t' t₂') (hst : StR W'' μ' μ₂') (hk : KeepO W τ μ μ')
-    (hrg : RgsR W'' μ' τ Λ' Λ₂') : TRes root W τ Λ₂ μ₂ t₂ μ Λ' μ' t' :=
+    (hrg : RgsR W'' μ' τ Λ' Λ₂') (hR : W.R = root := by assumption) :
+    TRes root W τ Λ₂ μ₂ t₂ μ Λ' μ' t' :=
   ⟨W'', Λ₂', μ₂', t₂', hj.le.trans hW, ⟨_, _, l, hj.ksteps, hs⟩, ht, hst, hk, hrg⟩
 
 theorem fin_app {c : Const} {p : Nat} {t : Tm} (hc : c = .addFin ∨ c = .spawn) (ht : Value t) :
@@ -42,12 +43,14 @@ theorem addFin_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨f₂, t₂', rfl, h₁, h₂⟩ := hs.inv_app (fin_redex (.inl rfl) hv).1
   obtain ⟨hvf, hv₂⟩ := hav.vals
-  obtain ⟨k, c₂, o₂, rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV
-  obtain ⟨m, rfl, -⟩ := h₃.inv_const
+  have hR' : W'.R = root := hj.le.R.symm.trans hR
+  obtain ⟨k, c₂, o₂, rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+  have hca := app_value_parts (hval hvf)
+  obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
   obtain rfl := etaN_const_app (hval hvf)
   have rj := (RJ.unEta (W := W') (μ := μ₂') (g := .app (.const .addFin) o₂) hv₂ hk).plug hE₂
   obtain rfl := h₄.inv_own (fun _ _ =>
-    ((her _ _ (hj.ksteps.trans rj.ksteps)).plug_inner hE₂).1.1.2)
+    ((her _ _ (hj.ksteps.trans rj.ksteps)).plug_inner hE₂).1.1.2) (fun _ _ => hca.2.ne_glob)
   obtain ⟨g₂, hg₂, hr⟩ := (hrg.keep hj.le keepO_refl).get hg
   exact TRes.last (hj.trans rj) (.addFin hE₂ hg₂ (hr.live ▸ hl) hv₂) (World.le.refl _) (.inl (hfr.plugs .lit))
     (hj.st _ hst) keepO_refl ((hrg.keep hj.le keepO_refl).set hg hg₂
@@ -68,12 +71,14 @@ theorem spawn_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ 
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨f₂, t₂', rfl, h₁, h₂⟩ := hs.inv_app (fin_redex (.inr rfl) hv).1
   obtain ⟨hvf, hv₂⟩ := hav.vals
-  obtain ⟨k, c₂, o₂, rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV
-  obtain ⟨m, rfl, -⟩ := h₃.inv_const
+  have hR' : W'.R = root := hj.le.R.symm.trans hR
+  obtain ⟨k, c₂, o₂, rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+  have hca := app_value_parts (hval hvf)
+  obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
   obtain rfl := etaN_const_app (hval hvf)
   have rj := (RJ.unEta (W := W') (μ := μ₂') (g := .app (.const .spawn) o₂) hv₂ hk).plug hE₂
   obtain rfl := h₄.inv_own (fun _ _ =>
-    ((her _ _ (hj.ksteps.trans rj.ksteps)).plug_inner hE₂).1.1.2)
+    ((her _ _ (hj.ksteps.trans rj.ksteps)).plug_inner hE₂).1.1.2) (fun _ _ => hca.2.ne_glob)
   obtain ⟨g₂, hg₂, hr⟩ := (hrg.keep hj.le keepO_refl).get hg
   exact TRes.last (hj.trans rj) (.spawn hE₂ hg₂ (hr.live ▸ hl) hv₂) (World.le.refl _) (.inl (hfr.plugs .lit))
     (hj.st _ hst) keepO_refl ((hrg.keep hj.le keepO_refl).set hg hg₂
@@ -93,8 +98,8 @@ theorem root_sim {root : Roots} (hroot : root.Src) {Λ Λ₂ : List Rgn} {μ μ�
     (.performRoot hE hh hr hf hv) ?_
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨c₂, v₂, rfl, h₁, h₂⟩ := hs.inv_app (perform_redex hv).1
-  obtain ⟨-, hv₂⟩ := hav.vals
-  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  obtain ⟨hvc, hv₂⟩ := hav.vals
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvc.ne_glob)
   have rj := (RJ.unEta (W := W') (μ := μ₂') (g := .const (.perform Ef o .tail)) hv₂ hk).plug hE₂
   exact TRes.last (hj.trans rj) (.performRoot hE₂ (hfr.handlesE hh) hr hf hv₂) (World.le.refl _)
     (.inl (hfr.plugs (.app (by decide) (Sim.refl ((hroot.1 _ _ hr).field hf) _ (by decide))
@@ -119,11 +124,16 @@ theorem glob_sim {root : Roots} (hroot : root.Src) {μ μ₂ : List Tm}
     ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
   · exact (dec_act (τ := τ) (Λ := []) hE hst hR hroot.2 hcl₁ hcl₁' hcl₂ hrun hdone₁ hdone₂ hzl hzr
       (.glob hE hg) hd).2
-  · obtain rfl := hs.inv_glob
-    exact ⟨W', μ₂', plug E₂ v, hj.le,
-      .inl (hj.ksteps.pos ⟨_, _, fun _ => ⟨_, .glob hE₂ hg⟩, .refl⟩),
-      .inl (hfr.plugs (Sim.refl (hroot.2 _ _ hg) _ (by decide))), hj.st _ hst,
-      fun _ _ _ _ _ h => h⟩
+  · have hR' : W'.R = root := hj.le.R.symm.trans hR
+    rcases hs.inv_glob with rfl | ⟨hB, -, v₀, hg₀, -, -, -, -, hs₀⟩
+    · exact ⟨W', μ₂', plug E₂ v, hj.le,
+        .inl (hj.ksteps.pos ⟨_, _, fun _ => ⟨_, .glob hE₂ hg⟩, .refl⟩),
+        .inl (hfr.plugs (Sim.refl (hroot.2 _ _ hg) _ (by decide))), hj.st _ hst,
+        fun _ _ _ _ _ h => h⟩
+    · -- a global unfolded on the right only: the left unfolds it while the right waits
+      rw [hR', hg] at hg₀; cases hg₀
+      exact ⟨W', μ₂', plug E₂ r₂, hj.le, hj.ksteps.ans (hj.le.B.2 hB), .inl (hfr.plugs hs₀),
+        hj.st _ hst, fun _ _ _ _ _ h => h⟩
   · cases h'
 
 end Flick.Equiv

@@ -40,7 +40,7 @@ theorem Sim.top_head {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top) (h
     | ctorApp hf' _ _ => exact ih₁ hx hf' hK
     | constApp _ _ => simp [Tm.head] at hK
   | etaA => simp [Tm.head] at hK
-  | etaC hB hE => exact (hn hB hE).elim
+  | etaC hB hE | globC hB hE => exact (hn hB hE).elim
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
   | dropA | dropB | dropC | forceA | forceC | bornA | bornB | bornS | bornV | dead
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle
@@ -63,8 +63,8 @@ theorem Sim.top_value {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top) (ha
       cases h₁ with
       | const => exact .constApp hc (ih₂ rfl he)
       | jR hx' => exact (hx' rfl).elim
-      | etaC hB hE => exact (hn hB hE).elim
-  | etaA hB hE => exact (hn hB hE).elim
+      | etaC hB hE | globC hB hE => exact (hn hB hE).elim
+  | etaA hB hE | globC hB hE => exact (hn hB hE).elim
   | etaC => exact .lam
   | rcons _ _ _ ih₁ ih₂ => cases ha with
     | rcons h₁ h₂ => subst hx; exact .rcons (ih₁ rfl h₁) (ih₂ rfl h₂)
@@ -173,6 +173,8 @@ theorem armOf_eq {o : Name} {x : Pos} {al al' : Tm} (h : Sim W x al al') (hx : x
     rcases hf with ⟨j, rfl⟩ | hv
     · simp [Tm.armOf, ORel]
     · cases hv <;> simp [Tm.armOf, ORel]
+  | globA _ _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | globC _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
   | _ => simp [Tm.armOf, ORel]
 
 theorem FrS.handles {F F' : Frame} (h : FrS W F F') (E o : Name) :

@@ -55,6 +55,8 @@ theorem Sim.top_cell {x : Pos} {c c' : Tm} (h : Sim W x c c') (hx : x = .top) :
     rcases hf with ⟨j, rfl⟩ | hv
     · simp
     · cases hv <;> simp
+  | globA _ _ _ _ _ hv => cases hv <;> simp
+  | globC _ _ _ _ hv => cases hv <;> simp
   | _ => simp
 
 theorem Sim.top_isCell {c c' : Tm} (h : Sim W .top c c') : c.IsCell ↔ c'.IsCell := by

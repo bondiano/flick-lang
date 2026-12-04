@@ -22,26 +22,33 @@ def AStep (μ : List Tm) (t : Tm) (μ' : List Tm) (t' : Tm) : Prop :=
   ∃ E e e', OkE E ∧ t = plug E e ∧ t' = plug E e' ∧
     ((PHead e e' ∧ μ' = μ) ∨ ∀ Λ, RHead Λ μ e Λ μ' e')
 
-inductive AStar : List Tm → Tm → List Tm → Tm → Prop
-  | refl {μ t} : AStar μ t μ t
-  | step {μ t μ₁ t₁ μ' t'} : AStep μ t μ₁ t₁ → AStar μ₁ t₁ μ' t' → AStar μ t μ' t'
+/-- Steps that read no region, and unfoldings of globals of `root`. -/
+inductive AStar (root : Roots) : List Tm → Tm → List Tm → Tm → Prop
+  | refl {μ t} : AStar root μ t μ t
+  | step {μ t μ₁ t₁ μ' t'} : AStep μ t μ₁ t₁ → AStar root μ₁ t₁ μ' t' → AStar root μ t μ' t'
+  | glob {μ E g v μ' t'} : OkE E → root.glob g = some v → AStar root μ (plug E v) μ' t' →
+      AStar root μ (plug E (.glob g)) μ' t'
 
 theorem AStep.plug {μ μ' : List Tm} {t t' : Tm} (h : AStep μ t μ' t')
     {E₀ : List Frame} (hE : OkE E₀) : AStep μ (Flick.plug E₀ t) μ' (Flick.plug E₀ t') := by
   obtain ⟨E, e, e', hE', rfl, rfl, hh⟩ := h
   exact ⟨E ++ E₀, e, e', hE'.append' hE, by rw [plug_append], by rw [plug_append], hh⟩
 
-theorem AStar.plug {μ μ' : List Tm} {t t' : Tm} (h : AStar μ t μ' t')
-    {E₀ : List Frame} (hE : OkE E₀) : AStar μ (Flick.plug E₀ t) μ' (Flick.plug E₀ t') := by
+theorem AStar.plug {root : Roots} {μ μ' : List Tm} {t t' : Tm} (h : AStar root μ t μ' t')
+    {E₀ : List Frame} (hE : OkE E₀) : AStar root μ (Flick.plug E₀ t) μ' (Flick.plug E₀ t') := by
   induction h with
   | refl => exact .refl
   | step s _ ih => exact .step (s.plug hE) ih
+  | glob hE' hg _ ih =>
+    rw [← plug_append]; rw [← plug_append] at ih
+    exact .glob (hE'.append' hE) hg ih
 
-theorem AStar.trans {μ μ₁ μ' : List Tm} {t t₁ t' : Tm} (h₁ : AStar μ t μ₁ t₁)
-    (h₂ : AStar μ₁ t₁ μ' t') : AStar μ t μ' t' := by
+theorem AStar.trans {root : Roots} {μ μ₁ μ' : List Tm} {t t₁ t' : Tm} (h₁ : AStar root μ t μ₁ t₁)
+    (h₂ : AStar root μ₁ t₁ μ' t') : AStar root μ t μ' t' := by
   induction h₁ with
   | refl => exact h₂
   | step s _ ih => exact .step s (ih h₂)
+  | glob hE hg _ ih => exact .glob hE hg (ih h₂)
 
 theorem AStep.step {root : Roots} {μ μ' : List Tm} {t t' : Tm}
     (h : AStep μ t μ' t') (Λ : List Rgn) : ∃ l, Step root l Λ μ t (.cfg Λ μ' t') := by
@@ -50,14 +57,15 @@ theorem AStep.step {root : Roots} {μ μ' : List Tm} {t t' : Tm}
   · exact ⟨_, .rt hE (hh Λ)⟩
 
 theorem AStar.steps {root : Roots} {Λ : List Rgn} {μ μ' : List Tm} {t t' : Tm}
-    (h : AStar μ t μ' t') : Steps root (fun _ => True) Λ μ t Λ μ' t' := by
+    (h : AStar root μ t μ' t') : Steps root (fun _ => True) Λ μ t Λ μ' t' := by
   induction h with
   | refl => exact .refl
   | step s _ ih => obtain ⟨l, s'⟩ := s.step (root := root) Λ; exact .step s' trivial ih
+  | glob hE hg _ ih => exact .step (.glob hE hg) trivial ih
 
 /-- Steps of the right side that change only cells it alone has. -/
 structure RJ (W : World) (μ : List Tm) (b : Tm) (W' : World) (μ' : List Tm) (b' : Tm) : Prop where
-  steps : AStar μ b μ' b'
+  steps : AStar W.R μ b μ' b'
   le : W.le W'
   st : ∀ μ₁, StR W μ₁ μ → StR W' μ₁ μ'
   /-- The left cells, and the ones reserved for a force, stay. -/
@@ -74,7 +82,7 @@ theorem RJ.refl (μ : List Tm) (b : Tm) : RJ W μ b W μ b :=
 
 theorem RJ.trans {W₁ W₂ : World} {μ μ₁ μ₂ : List Tm} {b b₁ b₂ : Tm} (h₁ : RJ W μ b W₁ μ₁ b₁)
     (h₂ : RJ W₁ μ₁ b₁ W₂ μ₂ b₂) : RJ W μ b W₂ μ₂ b₂ :=
-  ⟨h₁.steps.trans h₂.steps, h₁.le.trans h₂.le, fun _ h => h₂.st _ (h₁.st _ h),
+  ⟨h₁.steps.trans (h₁.le.R ▸ h₂.steps), h₁.le.trans h₂.le, fun _ h => h₂.st _ (h₁.st _ h),
     fun _ h => h₁.j₁ _ (h₂.j₁ _ h), fun _ _ h => h₁.o _ _ (h₂.o _ _ h), by
       rcases h₁.pot with ⟨rfl, rfl⟩ | p₁ | e₁ <;> rcases h₂.pot with ⟨rfl, rfl⟩ | p₂ | e₂
       · exact .inl ⟨rfl, rfl⟩

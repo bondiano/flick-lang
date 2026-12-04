@@ -19,7 +19,7 @@ theorem Sim.top_const {x : Pos} {c : Const} {b : Tm} (h : Sim W x (.const c) b) 
   cases h with
   | const => rfl
   | jR hx' => exact (hx' hx).elim
-  | etaC hB hE => exact (hn hB hE).elim
+  | etaC hB hE | globC hB hE => exact (hn hB hE).elim
   | _ => cases hx
 
 /-- **The right side reaches a value** related to a value of the left side. -/
@@ -165,6 +165,8 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
     | etaC hB hE hbe hf hf' hs hn =>
       subst hx
       exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaC (hW.B.1 hB) (hW.E.1 hE) hbe hf hf' (hs.mono hW) hn⟩
+    | globC hB hE hg hc _ hv' _ hs =>
+      exact ⟨W', μ, _, RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc, hv', hs.mono hW⟩
     | _ =>
       first
         | (cases ha; done)
@@ -243,6 +245,7 @@ theorem Sim.rcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
     | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
+    | globC _ _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.rcu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {v : Tm} (hr : r = .raise v)
@@ -317,6 +320,7 @@ theorem Sim.ucu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
     | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
+    | globC _ _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.ucu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {p ℓ : Nat} {a : Tm}

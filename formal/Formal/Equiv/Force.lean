@@ -49,13 +49,14 @@ theorem ucu_frame {x : Pos} {a b : Tm} {p ℓ : Nat} {c : Tm} (h : Sim W x a b) 
 /-- The location under a force, after the right side catches up. -/
 theorem force_loc {l : Nat} {e₂ : Tm} (h : Sim W .any (.loc l) e₂)
     {μ₁ : List Tm} (μ : List Tm) (hst : StR W μ₁ μ) (hcl : W.B → e₂.Closed)
-    (hok : W.B → W.E → ∀ μ' a, AStar μ (.force e₂) μ' a → a.EtaOk) :
+    (hok : W.B → W.E → ∀ μ' a, AStar W.R μ (.force e₂) μ' a → a.EtaOk) :
     ∃ W' μ' l', RJ W μ (.force e₂) W' μ' (.force (.loc l')) ∧
       ((∃ k, W'.L l l' k) ∨ (W'.B ∧ W'.H l l')) := by
   obtain ⟨W', μ', v', r, hv', s⟩ :=
     h.vcu rfl .loc W μ (World.le.refl _) hst (fun hB => ⟨fun _ hi => hi, hcl hB⟩)
   have rf := r.frame (F := .force) trivial
   obtain ⟨l', rfl, hl⟩ := (s.value_any .loc hv' .top).inv_loc (fun hB hE => (hok (r.le.B.2 hB) (r.le.E.2 hE) _ (.force v') rf.steps : (Tm.force v').EtaOk))
+    (fun _ _ => hv'.ne_glob)
   exact ⟨W', μ', l', rf, hl⟩
 
 theorem settleCell_running {μ : List Tm} {l : Nat} {e o : Tm} (h : l < μ.length) :
@@ -68,7 +69,7 @@ theorem settleCell_running {μ : List Tm} {l : Nat} {e o : Tm} (h : l < μ.lengt
 theorem force_sim {Λ : List Rgn} {μ μ' μ₂ : List Tm} {l : Nat} {r' e₂ : Tm}
     (hh : RHead Λ μ (.force (.loc l)) Λ μ' r') (h : Sim W .any (.loc l) e₂) (hst : StR W μ μ₂)
     (hglob : ∀ g v, W.R.glob g = some v → v.Src) (hcl : W.B → e₂.Closed)
-    (hok : W.B → W.E → ∀ μ' a, AStar μ₂ (.force e₂) μ' a → a.EtaOk) :
+    (hok : W.B → W.E → ∀ μ' a, AStar W.R μ₂ (.force e₂) μ' a → a.EtaOk) :
     HAns W μ₂ (.force e₂) μ μ' r' := by
   obtain ⟨W₁, μ₁, l', r₁, hloc⟩ := force_loc h μ₂ hst hcl hok
   have hst₁ := r₁.st _ hst

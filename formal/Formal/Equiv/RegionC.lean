@@ -38,9 +38,10 @@ theorem open_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ :
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.open_ hg hl)) ?_
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app (unary_not_value rfl)
-  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hav.vals.1.ne_glob)
   have hj := hj.trans ((RJ.unEta (g := .const .open_) hav.vals.2 hk).plug hE₂)
   obtain rfl := h₂.inv_own (fun _ _ => ((her _ _ hj.ksteps).plug_inner hE₂).1.2)
+    (fun _ _ => hav.vals.2.ne_glob)
   have hrg' := hrg.keep hj.le keepO_refl
   obtain ⟨g₂, hg₂, hr⟩ := hrg'.get hg
   exact TRes.last hj (.rt hE₂ (.open_ hg₂ (hr.live ▸ hl))) (World.le.refl _) (.inl (hfr.plugs .cap))
@@ -60,9 +61,10 @@ theorem op_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : O
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.op hg hl)) ?_
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app (unary_not_value rfl)
-  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hav.vals.1.ne_glob)
   have hj := hj.trans ((RJ.unEta (g := .const .op) hav.vals.2 hk).plug hE₂)
   obtain rfl := h₂.inv_cap (fun _ _ => ((her _ _ hj.ksteps).plug_inner hE₂).1.2)
+    (fun _ _ => hav.vals.2.ne_glob)
   have hrg' := hrg.keep hj.le keepO_refl
   obtain ⟨g₂, hg₂, hr⟩ := hrg'.get hg
   exact TRes.last hj (.rt hE₂ (.op hg₂ (hr.live ▸ hl))) (World.le.refl _) (.inl (hfr.plugs .lit))

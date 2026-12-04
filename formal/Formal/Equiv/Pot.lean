@@ -118,7 +118,7 @@ theorem Act.not_force {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h 
     · obtain ⟨-, h⟩ := decomp_eq (E := [.let_ _]) (force_val_redex hv) (force_redex n)
         (OkE.nil.cons' (F := .let_ _) trivial) hE ha
       cases h
-      obtain ⟨l', -, ⟨k, hl⟩ | ⟨hB', -⟩⟩ := (he .top (by decide)).inv_loc (fun h => (hB h).elim)
+      obtain ⟨l', -, ⟨k, hl⟩ | ⟨hB', -⟩⟩ := (he .top (by decide)).inv_loc (fun h => (hB h).elim) (fun h => (hB h).elim)
       · exact hst.not_j₁ hl hn
       · exact hB hB'
   | againF2 _ _ hfn _ _ _ _ _ _ | againR2 _ _ hfn _ _ _ _ _ _ =>

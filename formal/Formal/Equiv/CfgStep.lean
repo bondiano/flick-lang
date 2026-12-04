@@ -172,6 +172,7 @@ theorem cstep_every {root : Roots} (hroot : root.Src) {l : Lbl} {c₁ c₁' c₂
         simp only; rw [← hR''.live, hl']
       obtain ⟨W'', μ₂'', k₂', r, hf₂, ht'', hst''⟩ :=
         ht'.fcu hf hst' (fun _ => ⟨left.1, (right _ _ _ hT).1⟩)
+      have hR₁ : W'.R = root := hW.R.symm.trans hR
       have hcu := r.ksteps.kid (root := root) e₂ (Flick.Elab.setKid_get hg₂') hl₂'
         (List.getElem?_set_self hj₂)
       rw [setKid_setKid'] at hcu
@@ -219,7 +220,8 @@ theorem csteps_sim {root : Roots} (hroot : root.Src) {c₁ c₁' : Cfg} (hs : CS
 /-- **A main thread that ends with a literal** on the left ends with it on the right. -/
 theorem lit_sim {root : Roots} {Λ : List Rgn} {μ : List Tm} {o : Lit} {c₂ : Cfg}
     (hr : CfgR W ⟨Λ, μ, .lit o⟩ c₂) (hcl₂ : W.B → c₂.main.Closed)
-    (hok : W.B → W.E → ∀ μ'' t'', KSteps root c₂.mem c₂.main μ'' t'' → t''.EtaOk) :
+    (hok : W.B → W.E → ∀ μ'' t'', KSteps root c₂.mem c₂.main μ'' t'' → t''.EtaOk)
+    (hR : W.R = root := by first | assumption | rfl) :
     ∃ Λ₂ μ₂, CSteps root c₂ ⟨Λ₂, μ₂, .lit o⟩ := by
   obtain ⟨Λ₂, μ₂, e₂⟩ := c₂
   obtain ⟨ht, hst, -⟩ := hr
@@ -227,7 +229,7 @@ theorem lit_sim {root : Roots} {Λ : List Rgn} {μ : List Tm} {o : Lit} {c₂ : 
   · obtain ⟨W', μ₂', v, r, hv, s⟩ :=
       ht.vcu rfl .lit W μ₂ (World.le.refl _) hst (fun hB => ⟨fun _ hi => hi, hcl₂ hB⟩)
     have := (s.value_any .lit hv .top).inv_lit
-      (fun hB hE => hok (r.le.B.2 hB) (r.le.E.2 hE) _ _ r.ksteps)
+      (fun hB hE => hok (r.le.B.2 hB) (r.le.E.2 hE) _ _ r.ksteps) (fun _ _ => hv.ne_glob)
     subst this
     exact ⟨Λ₂, μ₂', r.ksteps.main Λ₂⟩
   · exact (ht.not_final (.inl .lit)).elim

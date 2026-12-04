@@ -225,6 +225,10 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | aconsD hd hn _ ih => exact .aconsD hd hn ih
   | etaA hB hE hb hf hf' _ hn ih => exact .etaA (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
   | etaC hB hE hb hf hf' _ hn ih => exact .etaC (hW.B.1 hB) (hW.E.1 hE) hb hf hf' ih hn
+  | globA hB hE hg hc hv hv' hn _ ih =>
+    exact .globA (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
+  | globC hB hE hg hc hv hv' hn _ ih =>
+    exact .globC (hW.B.1 hB) (hW.E.1 hE) (hW.R ▸ hg) hc hv hv' hn ih
   | _ => constructor <;> assumption
 
 theorem FrS.mono {W' : World} (hW : W.le W') {F F' : Frame} (h : FrS W F F') : FrS W' F F' := by

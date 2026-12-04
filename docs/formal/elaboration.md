@@ -164,6 +164,7 @@ costs strictly less: fewer tokens, or as many and an earlier family. `flick fmt`
 | a reference or a partial application needs a callee and arguments that are values | `Witness.Safe` |
 | a witness whose argument is a call is rejected: the function is made without running it, the form runs it when made | `unsafe_rejected`, `unsafe_runs_early` |
 | a safe reference or partial application whose callee is a variable or a value of the core is contextually equivalent to its function: typed programs around them end with the same literals | `Flick.Equiv.eta` (`Formal/Equiv/Eta.lean`) |
+| a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Flick.Equiv.eta_glob` (`Formal/Equiv/EtaGlob.lean`) |
 
 Choosing a rewrite and checking its preconditions is implementation-only: the families and costs
 of `canonical.rs`, `made_by_nothing` and `retyped` of `canonical/forwarding.rs`, the identity form,

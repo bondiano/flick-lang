@@ -39,25 +39,25 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     (hst : StR W μ μ₂)
     (hglob : ∀ g v, W.R.glob g = some v → v.Src) (hcl : W.B → r.Closed ∧ r₂.Closed)
     (hmvl : r.MatchVals) (hmvr : r₂.MatchVals)
-    (hel : r.EtaInv) (her : ∀ μ' a, AStar μ₂ r₂ μ' a → a.EtaInv)
+    (hel : r.EtaInv) (her : ∀ μ' a, AStar W.R μ₂ r₂ μ' a → a.EtaInv)
     (hcell : ∀ (l : Nat) (c : Tm), μ[l]? = some c → c.IsCell → ∃ c', μ'[l]? = some c' ∧ c'.IsCell)
     (hzl : ¬ r'.LzTop .any) (hzr : ∀ r₂', (∀ Λ, RHead Λ μ₂ r₂ Λ μ₂ r₂') → ¬ r₂'.LzTop .any) :
     HAns W μ₂ r₂ μ μ' r' := by
   cases hh with
   | @refMake v _ _ hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (RHead.refMake (Λ := []) (μ := []) hv).not_value
-    obtain ⟨-, hv'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨hvf', hv'⟩ := hav.vals
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
     refine ⟨W, μ₂, _, _, _, _, RJ.unEta (g := .const .refMake) hv' hk, HSeqP.one (fun _ => .refMake hv'),
       World.le_addL _ _ _ .sym,
       .loc (k := .sym) (.inr ⟨rfl, rfl, rfl⟩), hst.alloc (h₂.mono (World.le_addL _ _ _ _)),
       fun n hn => getElem?_append_old (hst.j₁ n hn).1⟩
   | refGet hc hnc =>
     obtain ⟨f', a', rfl, h₁, h₂⟩ := h.inv_app (RHead.refGet (Λ := []) hc hnc).not_value
-    obtain ⟨-, ha'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨hvf', ha'⟩ := hav.vals
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .const .refGet) ha' hk
-    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2)
+    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.ne_glob)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · obtain ⟨c, c', hc₁, hc', hcr⟩ := hst.cell _ _ _ hl
       rw [hc] at hc₁; cases hc₁
@@ -76,10 +76,10 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
       rcases hstL with rfl | rfl | ⟨_, rfl, -⟩ <;> exact (hnc trivial).elim
   | refGetCell hc hic =>
     obtain ⟨f', a', rfl, h₁, h₂⟩ := h.inv_app (RHead.refGetCell (Λ := []) hc hic).not_value
-    obtain ⟨-, ha'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨hvf', ha'⟩ := hav.vals
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .const .refGet) ha' hk
-    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2)
+    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.ne_glob)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · obtain ⟨c, c', hc₁, hc', hcr⟩ := hst.cell _ _ _ hl
       rw [hc] at hc₁; cases hc₁
@@ -100,11 +100,12 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | @refSet v l _ _ hv hl₀ =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (RHead.refSet (Λ := []) hv hl₀).not_value
     obtain ⟨hvf, hv'⟩ := hav.vals
-    obtain ⟨k₀, c', a', rfl, hk₀, h₃, h₄, hval⟩ := h₁.inv_appV
-    obtain ⟨m, rfl, -⟩ := h₃.inv_const
+    obtain ⟨k₀, c', a', rfl, hk₀, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+    have hca := app_value_parts (hval hvf)
+    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
     obtain rfl := etaN_const_app (hval hvf)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .app (.const .refSet) a') hv' hk₀
-    obtain ⟨l', rfl, hloc⟩ := h₄.inv_loc (fun _ _ => (her _ _ rj.steps).1.1.2)
+    obtain ⟨l', rfl, hloc⟩ := h₄.inv_loc (fun _ _ => (her _ _ rj.steps).1.1.2) (fun _ _ => hca.2.ne_glob)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · have hv' := hv'
       have hnj : ∀ n, W.J₁ n → n ≠ l := fun n hn e => hst.not_j₁ hl (e ▸ hn)
@@ -132,7 +133,7 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     obtain ⟨W₁, μ₁, v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl .task μ₂ hst (F := .await) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .await) a, closed_frame_inner (F := .await) b⟩)
     obtain ⟨e₂, rfl, he, -⟩ := (s₁.value_any .task hv' .top).inv_task
-      (fun _ _ => ((her _ _ r₁.steps).1 : (Tm.await v').EtaOk))
+      (fun _ _ => ((her _ _ r₁.steps).1 : (Tm.await v').EtaOk)) (fun _ _ => hv'.ne_glob)
     exact HAns.one r₁ (fun _ => .await) he hst
   | lazy =>
     obtain ⟨e', rfl, h₁⟩ := h.inv_lazy
@@ -187,7 +188,7 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     obtain ⟨b', r', rfl, hb, hr⟩ := h₂.inv_acons
     have her₀ := her _ _ .refl
     have hv' := her₀.handle_value
-    obtain ⟨δ₂, hm', hδ⟩ := h₁.matchP_sub hv' (fun _ _ => hel.1.1) (fun _ _ => her₀.1.1)
+    obtain ⟨δ₂, hm', hδ⟩ := h₁.matchP_sub hv hv' (fun _ _ => hel.1.1) (fun _ _ => her₀.1.1)
       (fun _ _ => hel.handle hv) (fun _ _ => her₀.handle hv') hm
       (hmvl [] _ _ _ _ _ OkE.nil hv hm (.inr (.inr (.inl rfl))))
       (fun δ₂ hm₂ => hmvr [] v' _ b' r' δ₂ OkE.nil hv' hm₂ (.inr (.inr (.inl rfl))))
@@ -201,14 +202,15 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     have her₀ := her _ _ .refl
     have hv' := her₀.handle_value
     exact HAns.one (.refl _ _) (fun _ => .handleNo hv' ((h₁.matchP (fun _ _ => hel.1.1)
-      (fun _ _ => her₀.1.1) (fun _ _ => hel.handle hv) (fun _ _ => her₀.handle hv')).none_left hm))
+      (fun _ _ => her₀.1.1) (fun _ _ => hel.handle hv) (fun _ _ => her₀.handle hv')
+        (fun _ _ => hv) (fun _ _ => hv')).none_left hm))
       (.handle h₁ hr) hst
   | hguardYes hv hm =>
     obtain ⟨v', al', rfl, h₁, h₂⟩ := h.inv_handle
     obtain ⟨g', b', r', rfl, hg, hb, hr⟩ := h₂.inv_aguard
     have her₀ := her _ _ .refl
     have hv' := her₀.handle_value
-    obtain ⟨δ₂, hm', hδ⟩ := h₁.matchP_sub hv' (fun _ _ => hel.1.1) (fun _ _ => her₀.1.1)
+    obtain ⟨δ₂, hm', hδ⟩ := h₁.matchP_sub hv hv' (fun _ _ => hel.1.1) (fun _ _ => her₀.1.1)
       (fun _ _ => hel.hguard hv) (fun _ _ => her₀.hguard hv') hm
       (hmvl [] _ _ _ _ _ OkE.nil hv hm (.inr (.inr (.inr ⟨_, rfl⟩))))
       (fun δ₂ hm₂ => hmvr [] v' _ b' r' δ₂ OkE.nil hv' hm₂ (.inr (.inr (.inr ⟨g', rfl⟩))))
@@ -220,7 +222,8 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     have her₀ := her _ _ .refl
     have hv' := her₀.handle_value
     exact HAns.one (.refl _ _) (fun _ => .hguardNo hv' ((h₁.matchP (fun _ _ => hel.1.1)
-      (fun _ _ => her₀.1.1) (fun _ _ => hel.hguard hv) (fun _ _ => her₀.hguard hv')).none_left hm))
+      (fun _ _ => her₀.1.1) (fun _ _ => hel.hguard hv) (fun _ _ => her₀.hguard hv')
+        (fun _ _ => hv) (fun _ _ => hv')).none_left hm))
       (.handle h₁ hr) hst
   | handleNil hv =>
     obtain ⟨v', al', rfl, h₁, h₂⟩ := h.inv_handle
@@ -228,8 +231,8 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     exact HAns.one (.refl _ _) (fun _ => .handleNil (her _ _ .refl).handle_value) (.raise h₁.lower) hst
   | scopeRun hf =>
     obtain ⟨c', f', rfl, h₁, h₂⟩ := h.inv_app (RHead.scopeRun (Λ := []) (μ := []) hf).not_value
-    obtain ⟨-, hf'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+    obtain ⟨hvc, hf'⟩ := hav.vals
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvc.ne_glob)
     exact HAns.one (RJ.unEta (g := .const .scopeRun) hf' hk) (fun _ => .scopeRun hf')
       (.scope (.app (by decide) (h₂.lower.rename _) (.var (by decide)))) hst
   | hctlRaise hEi hk hw =>

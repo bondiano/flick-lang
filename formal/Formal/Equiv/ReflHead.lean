@@ -40,7 +40,8 @@ theorem phead_rev {S : Sig} {r r₂ r₂' : Tm} (hs : Sim W .top r r₂) (hr : R
   | proj hv hf =>
     obtain ⟨e, rfl, he⟩ := hs.rinv_proj
     have hev := hr.2 (.proj _) e trivial rfl
-    obtain ⟨w, hw⟩ := ORel.some_right ((he.value_any hev hv .top).field rfl (fun h => (hB h).elim) (fun h => (hB h).elim) _) hf
+    obtain ⟨w, hw⟩ := ORel.some_right ((he.value_any hev hv .top).field rfl (fun h => (hB h).elim) (fun h => (hB h).elim)
+      (fun h => (hB h).elim) (fun h => (hB h).elim) _) hf
     exact ⟨_, .proj hev hw⟩
   | update hv hw hset =>
     obtain ⟨e, a, rfl, he, ha⟩ := hs.rinv_update
@@ -48,7 +49,8 @@ theorem phead_rev {S : Sig} {r r₂ r₂' : Tm} (hs : Sim W .top r r₂) (hr : R
     have hav := hr.2 (.updR e _) a hev rfl
     obtain ⟨w, hw'⟩ :=
       ORel.some_right (Sim.setField (he.value_any hev hv .top) (ha.value_any hav hw .top)
-        (fun h => (hB h).elim) (fun h => (hB h).elim) _) hset
+        (fun h => (hB h).elim) (fun h => (hB h).elim) (fun h => (hB h).elim) (fun h => (hB h).elim) _)
+        hset
     exact ⟨_, .update hev hav hw'⟩
   | matchYes | matchNo =>
     obtain ⟨e, al, rfl, -, hal⟩ := hs.rinv_match

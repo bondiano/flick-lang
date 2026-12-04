@@ -52,6 +52,12 @@ theorem RJ.pureE {μ : List Tm} {b b' : Tm} (h : PHead b b') (hB : W.B) (hE : W.
   ⟨.step ⟨[], b, b', OkE.nil, rfl, rfl, .inl ⟨h, rfl⟩⟩ .refl, World.le.refl _,
     fun _ h => h, fun _ h => h, fun _ _ h => h, .inr (.inr ⟨hB, hE⟩), hcl⟩
 
+/-- The right side unfolds a global the pairs of globals put there. -/
+theorem RJ.glob {μ : List Tm} {g : Nat} {v : Tm} (hg : W.R.glob g = some v) (hB : W.B) (hE : W.E)
+    (hcl : v.Closed) : RJ W μ (.glob g) W μ v :=
+  ⟨.glob (E := []) OkE.nil hg .refl, World.le.refl _, fun _ h => h, fun _ h => h, fun _ _ h => h,
+    .inr (.inr ⟨hB, hE⟩), fun _ => hcl⟩
+
 /-- **The right side reduces the expansions it applies.** -/
 theorem RJ.unEta {μ : List Tm} {v : Tm} (hv : Value v) :
     ∀ {k : Nat} {g : Tm}, (0 < k → W.B ∧ W.E) → RJ W μ (.app (etaN k g) v) W μ (.app g v)
@@ -142,28 +148,36 @@ def _root_.Flick.Tm.FnShape : Tm → Prop
   | .lam _ | .fix _ | .const _ | .ctor _ | .kont _ _ | .app _ _ => True
   | _ => False
 
+/-- The record of a dictionary: fields on a spine of `rcons` that ends in `rnil`. -/
+def _root_.Flick.Tm.DSpine : Tm → Prop
+  | .rnil => True
+  | .rcons _ _ r => r.DSpine
+  | _ => False
+
 /-- Every expansion `λx. g x` of a value, outside the bodies of arms, expands a function: what
-typing gives, as `g` is applied. -/
+typing gives, as `g` is applied. The record of a dictionary is a spine of fields. -/
 def _root_.Flick.Tm.EtaOk : Tm → Prop
   | .lam b => (∀ g, b = .app g (.var 0) → Value g → g.FnShape) ∧ b.EtaOk
   | .app f a | .let_ f a | .letrec f a | .rcons _ f a | .update f _ a | .match_ f a
   | .try_ f a | .handle f a | .hres _ _ f a => f.EtaOk ∧ a.EtaOk
   | .acons _ _ r | .aguard _ _ _ r => r.EtaOk
   | .fix b | .task b | .await b | .lazy b | .force b | .raise b | .scope b | .proj b _
-  | .inside _ b | .drec _ b | .hdone _ b | .unw _ _ b | .settle _ b => b.EtaOk
+  | .inside _ b | .hdone _ b | .unw _ _ b | .settle _ b => b.EtaOk
+  | .drec _ r => r.EtaOk ∧ r.DSpine
   | .hdl _ al r e | .hwith _ _ _ al r e => al.EtaOk ∧ r.EtaOk ∧ e.EtaOk
   | .hkeep _ _ _ al e => al.EtaOk ∧ e.EtaOk
   | .hkarm _ _ _ al a k => al.EtaOk ∧ a.EtaOk ∧ k.EtaOk
   | .hctl _ _ _ _ _ al r a k => al.EtaOk ∧ r.EtaOk ∧ a.EtaOk ∧ k.EtaOk
   | _ => True
 
-/-- `p` reads a λ with no constructor and no application pattern: what typing gives, as those
-patterns read data. The arguments of an application pattern are read once its head matched. -/
+/-- `p` reads a λ with no constructor and no application pattern, and reads values as fields: what
+typing gives, as those patterns read data. The arguments of an application pattern are read once
+its head matched. -/
 def PatLam : Pat → Tm → Prop
   | .ctor _, .lam _ => False
   | .app _ _, .lam _ => False
   | .app p q, .app f e => PatLam p f ∧ ∀ δ, matchP p f = some δ → PatLam q e
-  | .rfield l p r, v => (∀ x, v.field l = some x → PatLam p x) ∧ PatLam r v
+  | .rfield l p r, v => (∀ x, v.field l = some x → Value x ∧ PatLam p x) ∧ PatLam r v
   | .or p q, v => PatLam p v ∧ PatLam q v
   | _, _ => True
 
@@ -341,7 +355,7 @@ theorem _root_.Flick.Tm.EtaOk.field {l : Label} : ∀ {v x : Tm}, v.EtaOk → v.
     split at hx
     · cases hx; exact hv.1
     · exact ihr hv.2 hx
-  | drec c r ih => intro x hv hx; exact ih hv hx
+  | drec c r ih => intro x hv hx; exact ih hv.1 hx
   | _ => intro x _ hx; simp [Tm.field] at hx
 
 /-- What typing gives a thread about eta: its expansions expand functions (`Tm.EtaOk`), the

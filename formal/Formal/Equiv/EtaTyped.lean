@@ -48,6 +48,13 @@ theorem _root_.Flick.Tm.EtaOk.plug_swap : ∀ {E : List Frame} {x y : Tm}, (plug
   | F :: E, x, _, h, hy => Tm.EtaOk.plug_swap (E := E) (x := F.plug x) h
       ((Tm.EtaOk.plug_inner (E := E) h).frame_swap hy)
 
+/-- The record of a typed dictionary is a spine of fields. -/
+theorem _root_.Flick.Typ.dspine {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : ∀ fs, J = .dfs fs → e.DSpine := by
+  induction h with
+  | dnil => intro _ _; trivial
+  | dcons _ _ _ ih₂ => intro _ hJ; cases hJ; exact ih₂ _ rfl
+  | _ => intro _ hJ; cases hJ
+
 /-- **Typing keeps the expansions of a term**: each expands a function. -/
 theorem _root_.Flick.Typ.etaOk {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : e.EtaOk := by
   induction h with
@@ -64,6 +71,7 @@ theorem _root_.Flick.Typ.etaOk {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : e.EtaOk
   | hkarm _ _ _ _ _ hk _ _ _ _ _ _ _ _ ih₁ ih₂ ih₃ =>
     subst hk
     exact ⟨ih₁, ih₃, ih₂.plug_swap trivial⟩
+  | drec _ _ hr _ _ ih => exact ⟨ih, hr.dspine _ rfl⟩
   | _ =>
     try simp only [Tm.EtaOk]
     all_goals first
@@ -218,8 +226,8 @@ theorem _root_.Flick.PatTy.patLam {fl p t Δ} (hp : PatTy S fl p t Δ) :
   | rfield hR _ _ ih₁ ih₂ =>
     intro Ψ Θ Γ v t' hvv hv ht _
     obtain rfl := ht rfl
-    exact ⟨fun x hx => ih₁ (hvv.field hv hx hR) (field_typ hv hx hR) (fun _ => rfl)
-      (fun h => by cases h), ih₂ hvv hv (fun _ => rfl) (fun h => by cases h)⟩
+    exact ⟨fun x hx => ⟨hvv.field hv hx hR, ih₁ (hvv.field hv hx hR) (field_typ hv hx hR) (fun _ => rfl)
+      (fun h => by cases h)⟩, ih₂ hvv hv (fun _ => rfl) (fun h => by cases h)⟩
   | or _ _ ih₁ ih₂ =>
     intro Ψ Θ Γ v t' hvv hv ht hk
     exact ⟨ih₁ hvv hv ht hk, ih₂ hvv hv ht hk⟩
