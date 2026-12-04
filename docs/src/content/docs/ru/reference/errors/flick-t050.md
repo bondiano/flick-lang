@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T050"
-source_hash: "9c1614af6ddcb5aa"
+source_hash: "7fd20baae8337342"
 ---
 
 `List.concat (List.map f xs)` строит список списков, а затем объединяет его.  
@@ -8,5 +8,5 @@ source_hash: "9c1614af6ddcb5aa"
 
 ```flick
 doubled : List Float -> List Float
-let doubled xs = List.flat_map ([_1, _1]) xs
+let doubled = List.flat_map ([_1, _1]) _
 ```

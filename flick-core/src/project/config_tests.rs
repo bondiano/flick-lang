@@ -338,6 +338,19 @@ fn rejects_invalid_workspaces_and_scripts() {
 }
 
 #[test]
+fn a_package_can_provide_the_flick_source_and_content_pin_of_its_plugin() {
+    let source = |path: &str, digest: &str| {
+        format!(
+            "schema-version = 1\n[package]\nname = \"pairs\"\nversion = \"1.0.0\"\nplugin = \"guest.wasm\"\nplugin-source = \"{path}\"\nplugin-sha256 = \"{digest}\"\n[project]\nkind = \"lib\"\n"
+        )
+    };
+    let digest = "b".repeat(64);
+    assert!(parse_text(&source("author", &digest)).is_ok());
+    assert!(parse_text(&source("../author", &digest)).is_err());
+    assert!(parse_text(&source("author", "1234")).is_err());
+}
+
+#[test]
 fn a_package_names_its_plugin_inside_itself() {
     let package = |plugin: &str| {
         parse_text(&format!(

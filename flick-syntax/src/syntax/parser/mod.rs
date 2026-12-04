@@ -636,6 +636,8 @@ mod defer_tests;
 #[cfg(test)]
 mod exposing_tests;
 #[cfg(test)]
+mod field_mode_tests;
+#[cfg(test)]
 mod hole_tests;
 #[cfg(test)]
 mod let_else_tests;

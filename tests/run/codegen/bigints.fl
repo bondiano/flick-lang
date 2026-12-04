@@ -12,7 +12,7 @@ remainder : BigInt -> BigInt -> BigInt
 let remainder = (%)
 
 to_number : BigInt -> Float
-let to_number n = BigInt.to_number n
+let to_number = BigInt.to_number
 
 radix : BigInt -> String
 let radix n =

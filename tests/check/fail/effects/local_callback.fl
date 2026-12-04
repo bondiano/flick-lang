@@ -19,3 +19,7 @@ let missing_nested_store () =
 
 //~ FLICK-E002 @13:3-13:25 the signature of `missing_store` does not allow service `Store Int`
 //~ FLICK-E002 @18:3-18:25 the signature of `missing_nested_store` does not allow service `Store Int`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @8:1-8:38

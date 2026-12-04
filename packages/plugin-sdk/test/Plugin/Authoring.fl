@@ -1,0 +1,41 @@
+module Plugin.Authoring exposing (tests)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Quote as Quote
+import Plugin.Source as Source
+
+span : UInt32 -> UInt32 -> B.Span
+let span start end = { start = start; end = end }
+
+tests : List Test.Test
+let tests = [
+  Test.test "a closing quote alone does not open a string" (fun () ->
+    Test.equal None (Source.string_value "name\"")
+  ),
+  Test.test "raw Flick strings retain literal escapes" (fun () ->
+    Test.equal (Some "a\\n") (Source.string_value "r#\"a\\n\"#")
+  ),
+  Test.test "lossy UTF-8 keeps the valid byte following an incomplete scalar" (fun () ->
+    let bytes = Result.with_default Bytes.empty (Bytes.from_list [226, 130, 97, 255])
+    Test.equal "�a�" (Source.decode_lossy bytes)
+  ),
+  Test.test "byte span after a multibyte scalar" (fun () ->
+    Test.equal (Some "b") (Source.slice (span 5u32 6u32) "a🌍b")
+  ),
+  Test.test "a split UTF-8 scalar has no source text" (fun () ->
+    Test.equal None (Source.slice (span 2u32 5u32) "a🌍b")
+  ),
+  Test.test "out-of-range empty byte spans are invalid" (fun () ->
+    Test.equal None (Source.slice (span 3u32 3u32) "a")
+  ),
+  Test.test "quote preserves child references, node order and spans" (fun () ->
+    let origin = span 2u32 5u32
+    let token = span 3u32 4u32
+    let (f, s) = Quote.name origin "f" Quote.empty
+    let (x, t) = Quote.hole token s
+    let arena = Quote.finish (Quote.apply origin f [x] t)
+    let origins = List.map .origin arena.nodes
+    Test.equal (2u32, [origin, token, origin]) (arena.root, origins)
+  ),
+]

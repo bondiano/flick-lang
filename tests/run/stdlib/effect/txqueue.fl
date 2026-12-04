@@ -10,7 +10,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 fill : List Float -> TxQueue.TxQueue Float {Closed} ->{Async, Tx.Transaction} List Float
-let fill xs q = TxQueue.offer_all xs q
+let fill = TxQueue.offer_all
 
 /// A failure of `Closed`, as a child's exit gives it.
 closed_failure : String ->{} Option (Failure {Closed})

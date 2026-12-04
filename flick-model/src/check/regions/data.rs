@@ -13,16 +13,24 @@ impl Checker<'_> {
     /// function, a computation, a cell, a type without constructors, or
     /// data with such a field (§1.2).
     pub(super) fn hidden(&self, t: &Type, seen: &mut Vec<Path>) -> bool {
+        self.can_hide(t, seen, false)
+    }
+
+    pub(in crate::check) fn can_hide_storage(&self, t: &Type) -> bool {
+        self.can_hide(t, &mut Vec::new(), true)
+    }
+
+    fn can_hide(&self, t: &Type, seen: &mut Vec<Path>, private: bool) -> bool {
         match self.resolve(t) {
-            Type::Var(_) | Type::Module(_) | Type::OpenedModule(..) => false,
-            Type::Bounded(t, _) => self.hidden(&t, seen),
-            Type::Tuple(ts) => ts.iter().any(|t| self.hidden(t, seen)),
+            Type::Var(_) | Type::Module(_) | Type::OpenedModule(..) => private,
+            Type::Bounded(t, _) => self.can_hide(&t, seen, private),
+            Type::Tuple(ts) => ts.iter().any(|t| self.can_hide(t, seen, private)),
             Type::Record(f) => {
                 let f = self.zonk_fields(&f);
-                f.tail.is_some() || f.fields.values().any(|t| self.hidden(t, seen))
+                f.tail.is_some() || f.fields.values().any(|t| self.can_hide(t, seen, private))
             }
-            Type::Forall(s) => self.hidden(&s.body, seen),
-            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.hidden(&b, seen),
+            Type::Forall(s) => self.can_hide(&s.body, seen, private),
+            Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => self.can_hide(&b, seen, private),
             t @ (Type::Con(_) | Type::App(..)) => {
                 let mut args = Vec::new();
                 let mut head = t;
@@ -36,7 +44,7 @@ impl Checker<'_> {
                     return false;
                 }
                 if p == Path::new("Prelude", "List") {
-                    return args.iter().any(|t| self.hidden(t, seen));
+                    return args.iter().any(|t| self.can_hide(t, seen, private));
                 }
                 if seen.contains(&p) {
                     return false;
@@ -45,7 +53,7 @@ impl Checker<'_> {
                     return true;
                 };
                 seen.push(p);
-                fields.iter().any(|t| self.hidden(t, seen))
+                fields.iter().any(|t| self.can_hide(t, seen, private))
             }
             _ => true,
         }

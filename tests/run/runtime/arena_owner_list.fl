@@ -11,7 +11,7 @@ let callbacks = [acquire]
 module Box exposing (Box, make, get) =
   opaque type Box a = Box a
   make : a -> Box a
-  let make value = Box value
+  let make = Box
   get : Box a -> a
   let get (Box value) = value
 

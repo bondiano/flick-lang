@@ -5,7 +5,7 @@
 module App.Main exposing (main)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 ap : Option (a -> b) -> Option a -> Option b
 let ap fs xs = map2 (fun f x -> f x) fs xs
@@ -15,7 +15,7 @@ let compose f g x = f (g x)
 
 /// Fails at 0.
 inverse : Int -> Int
-let inverse n = Int.unsafe_div 1 n
+let inverse = Int.unsafe_div 1
 
 shown : Option Int -> String
 let shown v =

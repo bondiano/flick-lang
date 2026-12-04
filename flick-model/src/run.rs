@@ -11,6 +11,7 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::opt::perceus;
 use flick_core::project::{self, Compiled, Host};
 use flick_core::source::SourceMap;
+use flick_core::types::lang::{self, Lang};
 use flick_core::{build, ir};
 
 use crate::check::check_program;
@@ -122,6 +123,11 @@ pub fn decls(modules: &[Compiled]) -> Decls {
         .chain(build::builtin_modules())
     {
         for item in &module.items {
+            if let ir::ItemKind::Instance { info, .. } = &item.kind
+                && lang::item(Lang::AllFields).is(&info.class.0, &info.class.1)
+            {
+                decls.add_field_visitor(info);
+            }
             if let ir::ItemKind::Foreign(foreign) = &item.kind
                 && let Some(source) = &foreign.source_name
             {

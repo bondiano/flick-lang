@@ -20,10 +20,10 @@ instance Area Shape =
     | Rect w h -> w * h
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 total : Area a => List a -> Float
-let total shapes = List.fold_left (fun sum s -> sum + area s) 0 shapes
+let total = List.fold_left (fun sum s -> sum + area s) 0 _
 
 scaled : Float -> (Shape -> Shape)
 let scaled k = fun s ->

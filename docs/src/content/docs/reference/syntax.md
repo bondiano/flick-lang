@@ -176,7 +176,8 @@ See [modules.md](../modules/).
 | Keyword | Meaning | Example |
 | - | - | - |
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
-| `mut` | `let mut` declares a variable of a function, which `name = value` assigns | `let mut total = 0` |
+| `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region | `let mut total = 0` |
+| `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
 | `rec` | `let rec` lets a function call itself; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
 | `assert` | `let assert` binds a pattern that may not match, and fails when it does not | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
@@ -461,7 +462,8 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
-member      = Con { kind }               // each field a kind: `Fork (Tree k) (Tree k)`
+member      = Con { kind_atom }          // Fork (Tree k) (Tree k)
+kind_atom   = name | Con { "." Con } | "(" kind { "," kind } ")"
 kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
             // the kind of this module's `type`, `type alias` or `type let` Con
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
@@ -632,7 +634,7 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
+effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: row or capture union, or a sum
             // other operators of the operator table except `orelse`, on indices,
@@ -642,8 +644,9 @@ capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
-            | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
+            | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
+slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
 - `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
@@ -683,10 +686,11 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   function that keeps both. An argument is computed only when the body uses
   it, so `If Yes 3 (Count 1000000)` is `3`. A `match` tries its arms in
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
-  is until `t` is. A reduction has a budget of steps (`FLICK-T100`); a
-  primitive outside its domain, such as a division by zero, and a `type let`
-  of another module, which this compiler does not reduce yet, are
-  `FLICK-T096`.
+  is until `t` is. The same reduction computes the record types in
+  [Row primitives](../classes/#row-primitives), and a `type let` of another
+  module reduces from the body its interface carries. A reduction has a
+  budget of steps (`FLICK-T100`); a primitive outside its domain, such as a
+  division by zero, or an operation that rejects its input is `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No
@@ -740,6 +744,19 @@ save_with :
 # let save_with _ = task { () }
 ```
 
+### Local state blocks
+
+`mut { … }` opens a fresh storage region. In `mut heap { … }`, the name
+`heap` refers to that region in type annotations inside the block. Each
+nested block introduces its own region. A helper can name its caller’s
+region in its signature.
+
+| Signature | What the call can do |
+| --- | --- |
+| `answer : Unit -> Int` | Return a pure result, including one computed inside a private `mut` block. |
+| `tick : Unit ->{} Unit` | Run an effectful operation with empty service and error rows. |
+| `increment : Local s Counter ->{mut s} Unit` | Update a counter in the region `s` supplied by its caller. |
+
 ## Expressions
 
 ```text
@@ -779,6 +796,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
             | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // a head an import exposes as `plugin head`, with an
                                             // argument or a body; `cli` with its body
@@ -915,7 +933,7 @@ type alias Address = { city : String }
 type alias User = { name : String; address : Address }
 
 cities : List User -> List String
-let cities users = List.map .address.city users
+let cities = List.map .address.city _
 
 name_of : User -> String
 let name_of user = user |> .name

@@ -10,7 +10,7 @@ type alias Place = { code : Int; floor : Int; door : Int; address : Address }
 type alias Row = { name : Int; place : Place }
 
 sum : List Int -> Int
-let sum xs = List.fold_left (fun acc x -> (acc + x) % 1000003) 0 xs
+let sum = List.fold_left (fun acc x -> (acc + x) % 1000003) 0 _
 
 site0 : List Row -> Row -> Int
 let site0 rows row = sum (List.map .name rows) + .place.code row + 0

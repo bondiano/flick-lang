@@ -11,7 +11,8 @@ use flick_backend_support::specialize::{
     DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedProgram, SymbolId,
 };
 use flick_ir::{
-    Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, RecordField, Span, TypeRef,
+    Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, RecordField, Span,
+    StorageExpr, TypeRef,
 };
 
 use parts::{
@@ -387,6 +388,13 @@ pub(super) fn spec_expr_to_ir(expr: &SpecExpr, sym_map: &SymbolMap) -> Expr {
         SpecExprKind::Within(owner, inner) => {
             ExprKind::Within(owner.clone(), Box::new(spec_expr_to_ir(inner, sym_map)))
         }
+        SpecExprKind::Storage(op, args) => ExprKind::Storage(Box::new(StorageExpr {
+            op: op.clone(),
+            operands: args
+                .iter()
+                .map(|arg| spec_expr_to_ir(arg, sym_map))
+                .collect(),
+        })),
         SpecExprKind::ReadOwnerEvidence => ExprKind::ReadOwnerEvidence,
         SpecExprKind::WithOwnerEvidence(ev, inner) => ExprKind::WithOwnerEvidence(
             Box::new(spec_expr_to_ir(ev, sym_map)),

@@ -1,0 +1,9 @@
+increment : Local heap Counter ->{mut heap} Unit
+//                                ^ keyword
+//                                    ^ variable
+let answer = mut outer {
+  mut { 42 }
+//^ keyword
+}
+let ordinary = local { value = 42 }
+//             ^ variable

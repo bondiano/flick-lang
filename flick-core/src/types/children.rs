@@ -243,7 +243,7 @@ impl Checker<'_> {
                 self.call_effects(&self.live_call(function, effects), span);
             }
             let result = self.instantiate(result, span);
-            return Some(self.application_result(result, function, argument, false));
+            return Some(self.application_result(result, function, argument, false, span));
         }
         let start = head.range().0;
         // no child leaves the call no text of its own: its place is its end
@@ -309,7 +309,7 @@ impl Checker<'_> {
             self.call_effects(&self.live_call(function, effects), span);
         }
         let result = self.instantiate(result, span);
-        self.application_result(result, function, &argument, false)
+        self.application_result(result, function, &argument, false, span)
     }
 }
 

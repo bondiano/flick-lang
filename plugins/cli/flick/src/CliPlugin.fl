@@ -1,0 +1,136 @@
+/// Component exports for the standard CLI block and the Cli.Value derive.
+module CliPlugin exposing (..)
+
+import Bytes
+import Plugin.Bindings exposing (..)
+import Plugin.Defaults as Defaults
+import CliPlugin.Read as Read
+import CliPlugin.Code as Code
+import CliPlugin.Shape as Shape
+import CliPlugin.Derive as Derive
+import CliPlugin.Editor as Editor
+import CliPlugin.Layout as Layout
+
+@export "metadata"
+metadata : Unit -> PluginMetadata
+let metadata () = {
+  heads = [
+    {
+      head = "cli"
+      module_ = "Cli"
+      bare = false
+      declarations = []
+      named = false
+      top = false
+      bracket_args = false
+    },
+  ]
+  derives = ["Cli.Value"]
+  watch = []
+  own_codes = []
+  attributes = []
+}
+
+@export "collect"
+collect : List Block -> Bytes.Bytes
+let collect blocks = Defaults.collect blocks
+
+@export "publish"
+publish : Bytes.Bytes -> List Published
+let publish state = Defaults.publish state
+
+@export "load"
+load : String -> Bytes.Bytes -> Result (List Diagnostic) Arena
+let load path bytes = Defaults.load path bytes
+
+@export "transform"
+transform : Bytes.Bytes -> Result (List Diagnostic) Bytes.Bytes
+let transform program = Defaults.transform program
+
+@export "emit"
+emit : List Artifact -> Result (List Diagnostic) (List Artifact)
+let emit artifacts = Defaults.emit artifacts
+
+@export "expand"
+expand : Block -> Bytes.Bytes -> Result (List Diagnostic) Arena
+let expand block _ =
+  match Read.command block with
+  | Err err -> Err [err]
+  | Ok cmd ->
+    match Shape.check block cmd with
+    | [] -> Ok (Code.arena block cmd)
+    | errors -> Err errors
+
+@export "complete"
+complete : Block -> Bytes.Bytes -> UInt32 -> Bool -> List Completion
+let complete block _ offset _ = Editor.complete block offset
+
+@export "hover"
+hover : Block -> Bytes.Bytes -> UInt32 -> List Fact -> Option Hover
+let hover block _ offset _ = Editor.hover block offset
+
+@export "highlight"
+highlight : Block -> Bytes.Bytes -> List Highlight
+let highlight block _ = Editor.highlight block
+
+@export "format"
+format : Block -> Bytes.Bytes -> Option (List Piece)
+let format block _ = Layout.format block
+
+@export "derive"
+derive :
+  DeriveTarget ->
+  String ->
+  Option Block ->
+  List DeriveTarget ->
+  Bytes.Bytes ->
+  Result (List Diagnostic) Arena
+let derive target name _ _ _ = Derive.derive target name
+
+@export "check"
+check : Block -> Bytes.Bytes -> List Fact -> List Diagnostic
+let check block state facts = Defaults.check block state facts
+
+@export "check-structure"
+check_structure : Block -> Structure -> List Diagnostic
+let check_structure block structure = Defaults.check_structure block structure
+
+@export "check-calls"
+check_calls : List CallSite -> Bytes.Bytes -> List Diagnostic
+let check_calls calls state = Defaults.check_calls calls state
+
+@export "flick:command/command@0.1.0#describe"
+command_describe : Unit -> List CommandDescriptor
+let command_describe () = Defaults.command_describe ()
+
+@export "flick:command/command@0.1.0#run"
+command_run : CommandInvocation -> Result (List CommandDiagnostic) CommandPlan
+let command_run invocation = Defaults.command_run invocation
+
+@export "flick:command/command@0.1.0#resume"
+command_resume :
+  Bytes.Bytes ->
+  List CommandFile ->
+  List CommandAnswer ->
+  Result (List CommandDiagnostic) CommandPlan
+let command_resume state files answers = Defaults.command_resume state files answers
+
+@export "flick:command/command@0.1.0#open"
+command_open : CommandInvocation -> Result (List CommandDiagnostic) CommandOpened
+let command_open invocation = Defaults.command_open invocation
+
+@export "flick:command/command@0.1.0#handle"
+command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer -> Result String CommandHandled
+let command_handle state input answers = Defaults.command_handle state input answers
+
+@export "flick:command/command@0.1.0#close"
+command_close : Bytes.Bytes -> CommandPlan
+let command_close state = Defaults.command_close state
+
+@export "flick:command/command@0.1.0#templates"
+command_templates : Unit -> List CommandTemplateDescriptor
+let command_templates () = Defaults.command_templates ()
+
+@export "flick:command/command@0.1.0#scaffold"
+command_scaffold : CommandTemplateRequest -> Result (List CommandDiagnostic) CommandPlan
+let command_scaffold request = Defaults.command_scaffold request

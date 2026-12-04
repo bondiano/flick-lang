@@ -1,0 +1,84 @@
+/// The validation rule delegates the user's expression to the Flick parser.
+module Validation.Guest exposing (Validate, plugin)
+
+import Plugin.Author exposing (CompilerPlugin, Instance(..))
+import Plugin.Bindings as B
+import Plugin.Defaults as Defaults
+import Plugin.Quote as Quote
+import Plugin.Source as Source
+
+type Validate = Validate
+
+plugin : Instance Validate {}
+let plugin = Instance Validate
+
+rule_error : String -> B.Span -> B.Diagnostic
+let rule_error message span =
+  let issue = Source.error message span
+  { ...issue; code = Some "V001" }
+
+keyword : B.Block -> Result B.Diagnostic B.Span
+let keyword block =
+  let token = List.find (_.span.start >= block.body) block.tokens
+  match token with
+  | Some t when Source.text_of block t.span == "positive" -> Ok t.span
+  | _ ->
+    let at = Option.with_default (Source.whole block) (Option.map .span token)
+    Err (rule_error "expected `positive` followed by an Int expression" at)
+
+quote : B.Span -> B.Span -> B.Arena
+let quote origin hole =
+  let (callee, first) = Quote.name origin "PositiveDsl.positive" Quote.empty
+  let (argument, second) = Quote.expr origin (B.ExprHole hole) first
+  Quote.finish (Quote.apply origin callee [argument] second)
+
+expand_rule : B.Block -> Result (List B.Diagnostic) B.Arena
+let expand_rule block =
+  let origin = Source.whole block
+  match keyword block with
+  | Err issue -> Err [issue]
+  | Ok word ->
+    match B.compiler_parse_expr word.end origin.end with
+    | Err issue -> Err [issue]
+    | Ok hole ->
+      trailing : B.Token -> Bool
+      let trailing t = t.span.start >= hole.span.end && Source.text_of block t.span != "}"
+      if List.any trailing block.tokens then
+        Err [rule_error "expected one expression" origin]
+      else
+        Ok (quote origin hole.span)
+
+instance CompilerPlugin Validate {} =
+  let metadata _ () =
+    let defaults = Defaults.metadata ()
+    let rule = {
+      head = "validate"
+      module_ = "PositiveDsl"
+      bare = false
+      declarations = []
+      named = false
+      top = false
+      bracket_args = false
+    }
+    { ...defaults; heads = [rule] }
+  let expand _ block _ = expand_rule block
+  let complete _ _ _ _ member =
+    if member then
+      []
+    else
+      [
+        {
+          label = "positive"
+          detail = Some "Int -> Result ValidationError Int"
+          documentation = None
+          snippet = None
+        },
+      ]
+  let hover _ block _ offset _ =
+    match keyword block with
+    | Ok span when span.start <= offset && offset <= span.end ->
+      Some {
+        span = span
+        markdown = "`positive`: an Int greater than zero, or `NotPositive`. No I/O."
+      }
+    | _ -> None

@@ -5,7 +5,7 @@ module App.Main exposing (main)
 type Pair = Pair Int Int
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 input : Unit ->{Host.Console} Pair
 let input () =

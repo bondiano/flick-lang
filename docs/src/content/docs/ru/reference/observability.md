@@ -1,6 +1,6 @@
 ---
 title: "Наблюдаемость"
-source_hash: 82c8264ada5ea450
+source_hash: 21cedd046becc5e6
 ---
 
 Трасса отвечает на вопрос «где запрос потратил время?», запись журнала —
@@ -191,7 +191,7 @@ let make_metrics_app () =
 
 ```flick
 observe_actions : (Eff r e a)^c ->{r; e} a
-let observe_actions mount = Ui.Tracing.with_action_spans true mount
+let observe_actions = Ui.Tracing.with_action_spans true _
 ```
 
 При включённой настройке каждая задача, которую запускает action или обработчик события

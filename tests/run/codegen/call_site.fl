@@ -18,7 +18,7 @@ fixed : String
 let fixed = here
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

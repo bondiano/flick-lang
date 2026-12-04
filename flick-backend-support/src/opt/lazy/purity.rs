@@ -69,6 +69,7 @@ pub(super) fn pure_body(
         ExprKind::Perform { .. }
         | ExprKind::Await(_)
         | ExprKind::Within(..)
+        | ExprKind::Storage(_)
         | ExprKind::ReadOwnerEvidence
         | ExprKind::WithOwnerEvidence(..)
         | ExprKind::Handle(_)
@@ -136,6 +137,7 @@ pub(super) fn no_outer_var_or_exit(
     inner_loops: &HashSet<String>,
 ) -> bool {
     match &e.kind {
+        ExprKind::Storage(_) => false,
         ExprKind::Var(name) => inner_vars.contains(name),
         ExprKind::LoopExit { id, value } => {
             inner_loops.contains(id)

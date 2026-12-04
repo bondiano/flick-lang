@@ -122,6 +122,7 @@ impl Serialize for ExprKind {
             Self::WithOwnerEvidence(x, y) => pair(serializer, 38, "WithOwnerEvidence", x, y),
             Self::Handle(x) => newtype(serializer, 39, "Handle", x),
             Self::Lift(x, y) => pair(serializer, 40, "Lift", x, y),
+            Self::Storage(storage) => newtype(serializer, 41, "Storage", storage),
         }
     }
 }

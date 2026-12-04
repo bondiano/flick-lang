@@ -1,0 +1,22 @@
+schema-version = 1
+
+[package]
+name = "pairs"
+version = "0.1.0"
+
+[project]
+kind = "lib"
+
+[dependencies]
+plugin-sdk = { path = "../../../../packages/plugin-sdk" }
+
+[build]
+environment = "wasm/component"
+
+[target.wasm]
+world = "plugin"
+
+[plugins.pairs]
+fs-read = ["stated.txt", "fixture.txt"]
+env = ["PAIRS_VALUE"]
+net = ["127.0.0.1"]

@@ -5,8 +5,8 @@ title: "Regions and captures"
 A `scope` releases what it acquired when its body ends, and the checker
 proves that nothing uses it afterwards (see [Resources](../../spec/05-errors-and-concurrency/#resources), [Static regions and captures](../../spec/05-errors-and-concurrency/#static-regions-and-captures)). Regions are checked after types and effects; there is no early
 close and no linearity: a resource may be used any number of times while its
-scope is open. What is checked is where a value **uses** a region, not what
-it **holds**: a value may keep a handle past the end of its scope, provided
+scope is open. For scoped resources the checker tracks where a value
+**uses** a region. A value may keep a handle past the end of its scope, provided
 nothing uses it there.
 
 ## Scopes and owners
@@ -70,7 +70,7 @@ value:
 
 ```flick
 with_region : (forall s. Fiber.Owner s ->{Scope s; none} String) ->{} String
-let with_region body = Scope.run body
+let with_region = Scope.run _
 ```
 
 Lowering to `Scope.run` does not mean source typing equivalence, so `scope`
@@ -86,6 +86,41 @@ first-class closure boundary cannot preserve:
   (`FLICK-G003`), nested acquisition into an enclosing `Scope outer` alongside
   the inner `{Scope s | r}`, and binding `s` as a region type name inside the
   body.
+
+## Private mutable storage
+
+Each evaluation of `mut { … }` opens a fresh storage region. A helper can
+name that region in its signature. Here `counter` allocates a record in
+`s`, and `increment` writes to the same record. Each call to `answer ()`
+returns `42`.
+
+```flick
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c =
+  c.value = c.value + 1
+
+answer : Unit -> Int
+let answer () = mut {
+  let c = counter 41
+  increment c
+  c.value
+}
+```
+
+`mut outer { … }` gives the region a name that types in the block can use,
+for example `Local outer Counter`. An inner block handles its own region.
+A write through an outer handle still requires the outer region, and a
+write to an external `Ref` still requires a runtime arrow.
+
+The block may return the scalar `c.value`, an immutable copy, or a closure
+over that copy. The cell `c` and a closure that retains it must stay in
+the block. Putting the cell in a record or hiding its type in a constructor
+preserves this restriction.
 
 ## Scoped arenas
 

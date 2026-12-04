@@ -21,6 +21,7 @@ use crate::command::Outcome;
 use crate::fetch;
 #[cfg(feature = "wasm-plugins")]
 use crate::plugins as plugin_host;
+use crate::sources::FsHost;
 
 /// Lists the plugins of the project, one a line, the compiler's own first.
 pub fn plugins(global: &GlobalArguments) -> Outcome {
@@ -84,7 +85,7 @@ pub fn plugins(global: &GlobalArguments) -> Outcome {
 /// The packages of the project's dependencies that provide a plugin, with
 /// the path of its component, whether it is there or not.
 #[cfg(feature = "wasm-backends")]
-pub(crate) fn components(project: &Project) -> Vec<(String, PathBuf)> {
+pub(crate) fn components(project: &Project) -> Vec<(String, Result<PathBuf, String>)> {
     let Ok(lock) = fetch::lock_of(&project.root) else {
         return Vec::new();
     };
@@ -93,11 +94,17 @@ pub(crate) fn components(project: &Project) -> Vec<(String, PathBuf)> {
         .filter_map(|dependency| {
             let library =
                 project::library_dir(&project.root, dependency, &lock, store.as_deref()).ok()?;
-            let component = plugin_of(&library)?;
-            Some((
-                dependency.name.clone(),
-                project::normalize(&library.join(component)),
-            ))
+            let package = package_of(&library)?;
+            let component = project::library_plugin(
+                &FsHost::new(),
+                &library,
+                dependency,
+                &package,
+                &lock,
+                store.as_deref(),
+            )
+            .transpose()?;
+            Some((dependency.name.clone(), component))
         })
         .collect()
 }
@@ -121,11 +128,25 @@ pub(crate) fn doctor_lines(project: &Project) -> Vec<(Option<bool>, String, Stri
         else {
             continue;
         };
-        let Some(component) = plugin_of(&library) else {
+        let Some(package) = package_of(&library) else {
             continue;
         };
-        let path = project::normalize(&library.join(&component));
         let what = format!("plugin {}", dependency.name);
+        let path = match project::library_plugin(
+            &FsHost::new(),
+            &library,
+            dependency,
+            &package,
+            &lock,
+            store.as_deref(),
+        ) {
+            Ok(Some(path)) => path,
+            Ok(None) => continue,
+            Err(why) => {
+                lines.push((Some(false), what, why));
+                continue;
+            }
+        };
         let Ok(bytes) = fs::read(&path) else {
             lines.push((
                 Some(false),
@@ -138,22 +159,6 @@ pub(crate) fn doctor_lines(project: &Project) -> Vec<(Option<bool>, String, Stri
             continue;
         };
         let checksum = format!("sha256:{}", fetch::hex(&Sha256::digest(&bytes)));
-        if matches!(dependency.source, Source::Path(_)) {
-            let shown = fetch::relative(&project.root, &path);
-            if let Some(pinned) = lock
-                .plugins
-                .iter()
-                .find(|p| p.name == dependency.name && p.component == shown)
-                && pinned.checksum != checksum
-            {
-                lines.push((
-                    Some(false),
-                    what,
-                    format!("component `{shown}` differs from `flick.lock` (run `flick install`)"),
-                ));
-                continue;
-            }
-        }
         #[cfg(feature = "wasm-plugins")]
         if let Err(why) = plugin_host::plugin(&dependency.name, Some(&path)) {
             lines.push((Some(false), what, format!("failed to load: {why}")));
@@ -175,10 +180,13 @@ fn plugin_of_dependency(
     store: Option<&Path>,
 ) -> Result<Option<String>, Diagnostic> {
     let library = project::library_dir(root, dependency, lock, store)?;
-    let Some(component) = plugin_of(&library) else {
+    let Some(package) = package_of(&library) else {
         return Ok(None);
     };
-    let path = project::normalize(&library.join(&component));
+    let Some(component) = package.plugin.as_ref() else {
+        return Ok(None);
+    };
+    let path = project::normalize(&library.join(component));
     let path_source = matches!(dependency.source, Source::Path(_));
     let shown = if path_source {
         fetch::relative(root, &path)
@@ -188,40 +196,46 @@ fn plugin_of_dependency(
             .expect("the library directory names a lock entry");
         format!("{} ({component})", locked.source)
     };
-    let status = match fs::read(&path) {
-        Err(_) if path_source => {
-            "missing: build it, as `flick run plugin` in its package does".to_owned()
-        }
-        Err(_) => "missing: the package store does not have it".to_owned(),
-        Ok(bytes) => {
-            let checksum = format!("sha256:{}", fetch::hex(&Sha256::digest(&bytes)));
-            if path_source {
-                match lock
-                    .plugins
-                    .iter()
-                    .find(|p| p.name == dependency.name && p.component == shown)
-                {
-                    None => format!("{checksum}, not in `flick.lock`: run `flick install`"),
-                    Some(p) if p.checksum != checksum => {
+    let pinned = lock.plugins.iter().find(|p| p.name == dependency.name);
+    let status = match project::library_plugin(
+        &FsHost::new(),
+        &library,
+        dependency,
+        &package,
+        lock,
+        store,
+    ) {
+        Ok(Some(resolved)) => match fs::read(resolved) {
+            Ok(bytes) => {
+                let checksum = format!("sha256:{}", fetch::hex(&Sha256::digest(&bytes)));
+                match pinned {
+                    None if path_source => {
+                        format!("{checksum}, not in `flick.lock`: run `flick install`")
+                    }
+                    Some(pin) if pin.checksum != checksum => {
                         format!("{checksum}, another build than `flick.lock` pins")
                     }
-                    Some(_) => format!("{checksum}, pinned"),
+                    _ => format!("{checksum}, pinned"),
                 }
-            } else {
-                format!("{checksum}, pinned")
             }
+            Err(_) if path_source => {
+                "missing: build it, as `flick run plugin` in its package does".to_owned()
+            }
+            Err(_) => "missing: the package store does not have it".to_owned(),
+        },
+        Ok(None) => return Ok(None),
+        Err(why) if pinned.is_some() && path_source && path.is_file() => {
+            format!("{why}; another build than `flick.lock` pins")
         }
+        Err(why) => why,
     };
     Ok(Some(format!("{shown}, {status}")))
 }
 
-/// The component of the plugin the library at `dir` provides.
-fn plugin_of(dir: &Path) -> Option<String> {
+/// The manifest package of the dependency at `dir`.
+fn package_of(dir: &Path) -> Option<config::Package> {
     let text = fs::read_to_string(dir.join(project::CONFIG_FILE)).ok()?;
-    config::parse(&text, FileId::default())
-        .ok()?
-        .package?
-        .plugin
+    config::parse(&text, FileId::default()).ok()?.package
 }
 
 /// The dependencies `project` has from its workspace, not from its manifest.

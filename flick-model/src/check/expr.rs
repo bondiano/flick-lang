@@ -12,7 +12,7 @@ use super::generalize::own_regions;
 use super::regions::live_stage;
 use super::{Check, Checker, error};
 use crate::subst::free_vars;
-use crate::syntax::{Const, Head, Lit, Name, Path, Term};
+use crate::syntax::{Const, Head, Lit, Name, Path, Storage, Term};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 pub(super) fn prelude(name: &str) -> Type {
@@ -50,6 +50,8 @@ pub(super) fn scheme(vars: &[(&str, Kind)], body: Type) -> Scheme {
 pub(super) fn runtime(r: Row, e: Row) -> Stage {
     Stage::Runtime(r, e)
 }
+
+mod storage;
 
 include!("expr/inference.rs");
 include!("expr/applications_records.rs");

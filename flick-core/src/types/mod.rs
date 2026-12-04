@@ -74,6 +74,7 @@ mod let_lazy;
 #[cfg(test)]
 mod lint_tests;
 mod lints;
+mod local_storage;
 mod makers;
 mod module_contract;
 mod module_signature;
@@ -107,6 +108,7 @@ mod redundant;
 mod regions;
 mod report;
 mod route_template;
+mod row_functions;
 mod rows;
 mod schemas;
 mod sections;
@@ -188,7 +190,8 @@ pub use services::{OpClass, Operation};
 pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::{
-    Binder, Effects, Elided, Fun, Index, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of,
+    Binder, Body, Builtin, Effects, Elided, Fun, Index, MetaOccurrence, Rename, Row, Scope,
+    ScopeId, Stage, Term, Type, Visit, stage_of,
 };
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
@@ -389,6 +392,7 @@ fn checker_in<'a>(
         contract_types: Vec::new(),
         opened_modules: Vec::new(),
         witness_counter: 0,
+        indices: type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
         sites: Vec::new(),
@@ -414,7 +418,6 @@ fn checker_in<'a>(
         holes: Vec::new(),
         hole_ok: false,
         kind_vars: Vec::new(),
-        type_lets: Vec::new(),
         let_args: 0,
         control_effects: HashSet::new(),
         builtin: builtins::builtin_sources()
@@ -467,6 +470,7 @@ fn run_in_mode(
     let static_parameters = checker.prepare_static_parameters(module);
     let static_results = checker.prepare_static_applications(module);
     checker.module(module.tree);
+    checker.check_pending_indices();
     if checker.mode == BuiltinCheckMode::InterfaceOnly {
         checker.populate_own_variances();
         checker.fill(interface);

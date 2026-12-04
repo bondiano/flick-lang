@@ -26,6 +26,7 @@ Elaborated here:
 | Not covered | Where | How the model accounts for it |
 | - | - | - |
 | Solving the `Record` row primitives (`HasField`, `Lacks`, `Remove`, `Project`, `UnionDisjoint`, `Map`, `Labels`) | `classes/prims.rs` | Rule (Prim) of §2.3 is a black box: it yields a `Dict::Primitive` with the labels the operation needs at run time |
+| Solving `Record.AllFields p r` | `classes/prims.rs`, `ir/lower/all_fields.rs` | A closed shape elaborates to an ordinary instance with one premise `p t` per field. A given supplies the instance in an open-row definition. The reference checker verifies the generated method for a universally quantified predicate and field types. `Formal/RecordFields.lean` checks the visit given those dictionaries in the selected order. |
 | Captures and regions in dictionaries | `regions.md` | A dictionary is built from top-level values and has no captures of its own (`regions.md` §0) |
 | Sets of services and errors: `...`, `-` and aliases of a row | `types/convert/sets.rs` | Expanded when a type is converted, before the stage described here: the model sees plain rows |
 | Record sugar, field accessors `.a.b`, optional field paths `.a.?b` (`match`es on `Option`, no form of their own: Lean is unaffected), operators, `\|>`, `<\|`, `>>`, `<<`, expression holes `f a _ c`, sections `(+ 10)` and `(_2 - _1)`, `sql` and `ui` blocks | `core.md` §1.4 | Elaborated before the stage described here, or as constants of Γ₀ |
@@ -118,6 +119,18 @@ D_C ᾱ = { $slot₁ : D_{S₁} ῡ₁, …, $slotₖ : D_{Sₖ} ῡₖ,  m₁ :
 ⟦τ⟧                  — the same elaboration inside τ (higher-rank parameters)
 D_{C τ̄}              = D_C ᾱ [ᾱ := τ̄]
 ```
+
+The reference checker represents the dictionary type of an abstract predicate
+`p : Type -> Constraint` at field type `t` as the application `p t`.
+When `p` is instantiated with a partially applied class `C τ̄`, the saturated
+application is the ordinary dictionary type `D_C τ̄ t`. This lets the checker
+verify that each field visitor receives a dictionary for the type of that field.
+
+When translating a scheme with a given `Record.Lacks key r`, the reference
+checker reduces `Row.Lookup key r` to `Row.None` and `Row.HasKey key r` to
+`Row.No`. The same fact applies to a different visible prefix of the same
+open tail if both prefixes omit the key. The reduction takes place in the
+scope of the given and adds no term to λFlick⁺.
 
 For a constrained `let` scheme, the dictionary arrows carry the qualifier `q`, which is what the right-hand side holds: `⟦∀ᾱ. Q̄ ⇒ τ⟧_q = ∀ᾱ. D_{Q₁} →P^q … →P^q ⟦τ⟧` ([dictionary arrows carry the qualifier](#the-dictionary-function-of-let-sig-dict-holds-what-the-right-hand-side-holds)). For methods, constants of Γ₀ and instances, `q = ∅`.
 

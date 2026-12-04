@@ -162,7 +162,7 @@ fn an_inline_opaque_container_keeps_its_flattened_nominal_identity() {
 module Box exposing (Box, make, get) =
   opaque type Box a = Box a
   make : a -> Box a
-  let make value = Box value
+  let make = Box
   get : Box a -> a
   let get (Box value) = value
 answer : Unit -> String

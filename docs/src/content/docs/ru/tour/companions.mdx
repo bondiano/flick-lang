@@ -2,7 +2,7 @@
 title: Проверить приватную функцию
 description: Проверить приватную функцию
 tableOfContents: false
-source_hash: 26e6d12850f69f18
+source_hash: 2cbf7221bf54675c
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -19,7 +19,7 @@ import TourLesson from "../../../../components/TourLesson.astro";
 module Main
 import Test exposing (expect, to)
 # trim : String -> String
-# let trim name = String.trim name
+# let trim = String.trim
 test "private trim" { expect (trim "  Ada  ") |> to.equal "Ada" }
 ```
 

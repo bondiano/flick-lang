@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use crate::backends;
 use crate::fetch;
 
+mod plugin;
+
 /// The canonical archive filename for `[package] name` and `version`.
 pub fn file_name(name: &str, version: &str) -> String {
     format!(
@@ -43,6 +45,23 @@ pub fn write(
     let dest_file = out.join(&archive_name);
     let skip = skipped_paths(project, &source_root, out, &dest_file);
     collect_sources(&source_root, &skip, &mut files)?;
+    if let Some(author) = project
+        .config
+        .package
+        .as_ref()
+        .and_then(|p| p.plugin_source.as_deref())
+    {
+        let author = root.join(author);
+        if author.join(CONFIG_FILE).is_file() {
+            plugin::collect(
+                &author,
+                &canonical_root,
+                &skip,
+                &mut BTreeSet::new(),
+                &mut files,
+            )?;
+        }
+    }
 
     // a package ships its sources, not the tests beside them
     files.retain(|path| !is_companion(path));

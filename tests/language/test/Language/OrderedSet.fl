@@ -8,7 +8,7 @@ type alias Set = OrderedSet.OrderedSet Int
 
 /// The set of the elements, inserted in order.
 set_of : List Int -> Set
-let set_of xs = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty xs
+let set_of = List.fold_left (OrderedSet.insert _2 _1) OrderedSet.empty _
 
 /// The elements in traversal order.
 listed : OrderedSet.OrderedSet a -> List a

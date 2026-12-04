@@ -1,0 +1,12 @@
+package fixture:peer@1.0.0;
+
+interface text {
+    tag: func(s: string) -> string;
+}
+
+world rust-peer { export text; }
+world flick-client {
+    import text;
+    export call-peer: func(s: string) -> string;
+    export mirror: func(value: result<list<string>, option<string>>) -> result<list<string>, option<string>>;
+}

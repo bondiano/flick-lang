@@ -8,5 +8,5 @@ opposite. The quick fix rewrites `== 0`, `!= 0`, `> 0`, `>= 1` and `< 1`.
 
 ```flick
 nothing : List Float -> Bool
-let nothing xs = List.is_empty xs
+let nothing = List.is_empty
 ```

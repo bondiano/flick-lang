@@ -3,7 +3,8 @@ impl Lower<'_> {
         let span = self.span(node);
         let mark = self.scope.len();
         let statements: Vec<&Node> = node.nodes().collect();
-        let siblings = (self.typing.siblings.get(&node.range()).cloned()).map(|f| (f, node.range()));
+        let siblings =
+            (self.typing.siblings.get(&node.range()).cloned()).map(|f| (f, node.range()));
         let block = self.statements(&statements, span, siblings.as_ref());
         self.scope.truncate(mark);
         block
@@ -82,12 +83,7 @@ impl Lower<'_> {
 
     /// `let pattern = initializer else fallback` and the statements after it:
     /// `match initializer with | pattern -> rest | _ -> fallback`.
-    fn let_else(
-        &mut self,
-        decl: &Node,
-        span: Span,
-        rest: impl FnOnce(&mut Self) -> Expr,
-    ) -> Expr {
+    fn let_else(&mut self, decl: &Node, span: Span, rest: impl FnOnce(&mut Self) -> Expr) -> Expr {
         let parts = let_parts(decl, self.text);
         let value = parts.body.map_or_else(
             || Expr::new(ExprKind::Lit(Lit::Unit), span),
@@ -200,6 +196,16 @@ impl Lower<'_> {
     fn assign(&mut self, node: &Node) -> Stmt {
         let mut children = node.nodes();
         let target = children.next();
+        if let Some(target) = target.filter(|t| t.kind == K::FieldExpr) {
+            let receiver = self.expr(target.nodes().next().expect("checked field receiver"));
+            let value = self.expr(children.next().expect("checked assignment value"));
+            let field = self.token_text(target, K::Ident).expect("checked field");
+            let owner = self.typing.storage_accesses[&node.range()].clone();
+            let op = flick_ir::StorageOp::Store { owner, field };
+            let mut store = self.storage_expr(op, vec![receiver, value], node);
+            store.ty = super::types::lang_bare(Lang::Unit);
+            return Stmt::Expr(store);
+        }
         let token = target.and_then(|t| t.child_tokens().find(|t| t.kind == K::Ident));
         let unique = token
             .and_then(|t| self.local(t.text(self.text), t.start))

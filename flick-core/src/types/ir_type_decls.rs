@@ -8,14 +8,14 @@ use flick_ir::{ConstructorDecl, ForeignTypeForm, IrType, Rep, TypeDecl, TypeRef}
 
 use super::Checker;
 use super::env::Form;
-use super::gadt::scheme::{built, is_hidden_captures};
+use super::gadt::scheme::built;
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
 use super::options::ModuleLookup;
 use super::ty::Type;
-use super::typing::Typing;
+use super::typing::{Ref, Typing};
 use super::variance::decl_param_names;
-use crate::iface::Namespace;
+use crate::iface::{Entity, Namespace};
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -35,6 +35,11 @@ impl Checker<'_> {
         let pending_coercions = mem::take(&mut typing.pending_coercion_targets);
 
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
+        lower.storage_regions = typing
+            .scope_skolems
+            .iter()
+            .filter_map(|(id, at)| Some((*id, typing.storage_blocks.get(at)?.clone())))
+            .collect();
 
         for (at, ty) in pending_ir.iter().chain(&typing.pending_types) {
             if typing.ir_values.contains_key(at) {
@@ -50,30 +55,27 @@ impl Checker<'_> {
             }
         }
         for (at, args) in &pending_args {
-            let lowered: Option<Vec<TypeRef>> = args
-                .iter()
-                .filter(|(k, _)| is_layout_kind(k))
-                .map(|(_, t)| lower.lower(t))
-                .collect();
-            if let Some(lowered) = lowered {
+            let scheme = || match typing.names.get(at) {
+                Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
+                    self.env.value(&Entity {
+                        module: module.clone(),
+                        namespace: Namespace::Value,
+                        name: name.clone(),
+                    })
+                }
+                _ => None,
+            };
+            if let Some(lowered) = lower.lower_instantiation(args, scheme) {
                 typing.ir_type_args.entry(*at).or_insert(lowered);
             }
         }
         for (at, entity, args) in &pending_cons {
-            let type_args: Option<Vec<TypeRef>> = args
-                .iter()
-                .filter(|(k, _)| is_layout_kind(k))
-                .map(|(_, t)| lower.lower(t))
-                .collect();
-            if let Some(type_args) = type_args {
+            let scheme = self.env.value(entity);
+            if let Some(type_args) = lower.lower_instantiation(args, || scheme) {
                 typing.ir_type_args.entry(*at).or_insert(type_args.clone());
-                if let Some(scheme) = self.env.value(entity) {
+                if let Some(scheme) = scheme {
                     let (vars, _, body) = peel_scheme(scheme);
-                    let layout_vars: Vec<String> = vars
-                        .iter()
-                        .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-                        .map(|v| v.name.clone())
-                        .collect();
+                    let layout_vars = lower.scheme_params(&vars, body);
                     let raw_fields = fun_params(body);
                     let decl_fields: Option<Vec<TypeRef>> =
                         raw_fields.iter().map(|f| lower.lower(f)).collect();
@@ -201,7 +203,9 @@ impl Checker<'_> {
             let Some(def) = self.env.type_def(module, &name) else {
                 continue;
             };
-            if matches!(def.form, Form::Alias { opaque: false, .. }) {
+            if matches!(def.form, Form::Alias { opaque: false, .. })
+                || super::lang::table().row_operation(module, &name).is_some()
+            {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);
@@ -320,11 +324,7 @@ impl Checker<'_> {
         let entity = self.env.entity(Namespace::Constructor, ctor_name);
         let scheme = self.env.value(&entity)?;
         let (vars, raw_constraints, body) = peel_scheme(scheme);
-        let type_params: Vec<String> = vars
-            .iter()
-            .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-            .map(|v| v.name.clone())
-            .collect();
+        let type_params = lower.scheme_params(&vars, body);
         let constraints = lower.lower_constraints(&raw_constraints);
         let raw_fields = fun_params(body);
         let fields: Vec<TypeRef> = raw_fields
@@ -387,7 +387,7 @@ fn fun_params(mut ty: &Type) -> Vec<&Type> {
     out
 }
 
-fn collect_free_vars(ty: &IrType, out: &mut BTreeSet<String>) {
+pub(super) fn collect_free_vars(ty: &IrType, out: &mut BTreeSet<String>) {
     match ty {
         IrType::Var(v) => {
             out.insert(v.clone());

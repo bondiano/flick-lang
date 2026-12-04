@@ -1,0 +1,108 @@
+module Hello.Entry exposing (..)
+
+import Bytes
+import Plugin.Bindings exposing (..)
+import Plugin.Author as Author
+import Hello.Guest as Guest
+
+@export "metadata"
+metadata : Unit ->{} PluginMetadata
+let metadata arg0 = Author.metadata Guest.plugin arg0
+
+@export "collect"
+collect : List Block ->{} Bytes.Bytes
+let collect arg0 = Author.collect Guest.plugin arg0
+
+@export "publish"
+publish : Bytes.Bytes ->{} List Published
+let publish arg0 = Author.publish Guest.plugin arg0
+
+@export "load"
+load : String -> Bytes.Bytes ->{} Result (List Diagnostic) Arena
+let load arg0 arg1 = Author.load Guest.plugin arg0 arg1
+
+@export "transform"
+transform : Bytes.Bytes ->{} Result (List Diagnostic) Bytes.Bytes
+let transform arg0 = Author.transform Guest.plugin arg0
+
+@export "emit"
+emit : List Artifact ->{} Result (List Diagnostic) (List Artifact)
+let emit arg0 = Author.emit Guest.plugin arg0
+
+@export "expand"
+expand : Block -> Bytes.Bytes ->{} Result (List Diagnostic) Arena
+let expand arg0 arg1 = Author.expand Guest.plugin arg0 arg1
+
+@export "complete"
+complete : Block -> Bytes.Bytes -> UInt32 -> Bool ->{} List Completion
+let complete arg0 arg1 arg2 arg3 = Author.complete Guest.plugin arg0 arg1 arg2 arg3
+
+@export "hover"
+hover : Block -> Bytes.Bytes -> UInt32 -> List Fact ->{} Option Hover
+let hover arg0 arg1 arg2 arg3 = Author.hover Guest.plugin arg0 arg1 arg2 arg3
+
+@export "highlight"
+highlight : Block -> Bytes.Bytes ->{} List Highlight
+let highlight arg0 arg1 = Author.highlight Guest.plugin arg0 arg1
+
+@export "format"
+format : Block -> Bytes.Bytes ->{} Option (List Piece)
+let format arg0 arg1 = Author.format Guest.plugin arg0 arg1
+
+@export "derive"
+derive :
+  DeriveTarget ->
+  String ->
+  Option Block ->
+  List DeriveTarget ->
+  Bytes.Bytes ->{}
+  Result (List Diagnostic) Arena
+let derive arg0 arg1 arg2 arg3 arg4 = Author.derive Guest.plugin arg0 arg1 arg2 arg3 arg4
+
+@export "check"
+check : Block -> Bytes.Bytes -> List Fact ->{} List Diagnostic
+let check arg0 arg1 arg2 = Author.check Guest.plugin arg0 arg1 arg2
+
+@export "check-structure"
+check_structure : Block -> Structure ->{} List Diagnostic
+let check_structure arg0 arg1 = Author.check_structure Guest.plugin arg0 arg1
+
+@export "check-calls"
+check_calls : List CallSite -> Bytes.Bytes ->{} List Diagnostic
+let check_calls arg0 arg1 = Author.check_calls Guest.plugin arg0 arg1
+
+@export "flick:command/command@0.1.0#describe"
+command_describe : Unit ->{} List CommandDescriptor
+let command_describe arg0 = Author.command_describe Guest.plugin arg0
+
+@export "flick:command/command@0.1.0#run"
+command_run : CommandInvocation ->{} Result (List CommandDiagnostic) CommandPlan
+let command_run arg0 = Author.command_run Guest.plugin arg0
+
+@export "flick:command/command@0.1.0#resume"
+command_resume :
+  Bytes.Bytes ->
+  List CommandFile ->
+  List CommandAnswer ->{}
+  Result (List CommandDiagnostic) CommandPlan
+let command_resume arg0 arg1 arg2 = Author.command_resume Guest.plugin arg0 arg1 arg2
+
+@export "flick:command/command@0.1.0#open"
+command_open : CommandInvocation ->{} Result (List CommandDiagnostic) CommandOpened
+let command_open arg0 = Author.command_open Guest.plugin arg0
+
+@export "flick:command/command@0.1.0#handle"
+command_handle : Bytes.Bytes -> Bytes.Bytes -> List CommandAnswer ->{} Result String CommandHandled
+let command_handle arg0 arg1 arg2 = Author.command_handle Guest.plugin arg0 arg1 arg2
+
+@export "flick:command/command@0.1.0#close"
+command_close : Bytes.Bytes ->{} CommandPlan
+let command_close arg0 = Author.command_close Guest.plugin arg0
+
+@export "flick:command/command@0.1.0#templates"
+command_templates : Unit ->{} List CommandTemplateDescriptor
+let command_templates arg0 = Author.command_templates Guest.plugin arg0
+
+@export "flick:command/command@0.1.0#scaffold"
+command_scaffold : CommandTemplateRequest ->{} Result (List CommandDiagnostic) CommandPlan
+let command_scaffold arg0 = Author.command_scaffold Guest.plugin arg0

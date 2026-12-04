@@ -214,7 +214,8 @@ impl Checker<'_> {
 
     /// `φ ⊔ φ'` into the stage of the expression being checked.
     pub(super) fn perform(&mut self, s: &Stage) -> Check<()> {
-        let s = &match s {
+        let residual = self.discharge_storage(s)?;
+        let s = &match residual.as_ref().unwrap_or(s) {
             Stage::Runtime(r, e) => Stage::Runtime(self.split_provided(r)?, e.clone()),
             Stage::Pure => Stage::Pure,
         };

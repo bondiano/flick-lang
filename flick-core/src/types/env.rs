@@ -4,13 +4,13 @@
 
 pub use flick_ir::{EnumLit, JsClass, Rep};
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
 use super::kinds::Kind;
 use super::services::Operation;
-use super::ty::{Binder, Type};
+use super::ty::{Binder, Body, Type};
 use super::variance::Variance;
 use crate::iface::{Entity, Export, Interface, Invariant, Namespace, support as iface_support};
 use crate::resolve::{ItemKind, ModuleSyntax};
@@ -149,6 +149,14 @@ pub enum Form {
     /// constant without parameters.
     TypeLet {
         params: Vec<String>,
+        /// The checked body, which reduces a call in any module that
+        /// imports the function; none while it is not checked, or has errors.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "super::ty::body_option"
+        )]
+        body: Option<Arc<Body>>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         recursive: bool,
     },

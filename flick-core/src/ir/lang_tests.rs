@@ -113,6 +113,13 @@ fn a_program_gives_its_backend_every_lang_item() {
     let items: Vec<String> = (lang_items().iter())
         .map(|i| format!("{} {:?} {}.{}", i.lang, i.namespace, i.module, i.name))
         .collect();
-    assert_eq!(items.len(), Lang::ALL.len(), "every lang item is declared");
+    for role in Lang::ALL {
+        assert!(
+            lang::table().find(*role).is_some(),
+            "missing @lang {}",
+            role.name()
+        );
+    }
+    assert_eq!(items.len(), Lang::BACKEND.len());
     insta::assert_snapshot!(items.join("\n"));
 }

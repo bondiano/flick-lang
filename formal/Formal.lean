@@ -205,6 +205,7 @@ import Formal.Live.Install
 import Formal.LiveVariance
 import Formal.Axioms
 
+import Formal.LocalState
 import Formal.LocalControl
 import Formal.Memory
 import Formal.MemoryPass

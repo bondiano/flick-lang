@@ -1,0 +1,13 @@
+module App.Schema exposing (Secret, Visible, Rename, OnlyNames, KeysOf)
+
+opaque type alias Secret = { id : Int }
+type alias Visible = { id : Int }
+
+type Rename : Type -> Type
+type let Rename = Row.RenameKeys (fun key -> Symbol.Append "v_" key)
+
+type OnlyNames : Type -> Type
+type let OnlyNames = Row.FilterKeys (fun key -> Row.HasKey key { name : String })
+
+type KeysOf : Type -> Row.Keys
+type let KeysOf = Row.Labels

@@ -1,0 +1,109 @@
+module Pairs.IrTests exposing (tests)
+
+import Bytes
+import Pairs.Ir as Pairs
+import Plugin.Ir as Ir
+import Plugin.Ir.Cbor as C
+
+object : List (String, List Int) -> List Int
+let object fields =
+  C.prefix 5 (List.length fields)
+    ++ List.flat_map (fun (key, value) -> C.string key ++ value) fields
+
+array : List (List Int) -> List Int
+let array values = C.prefix 4 (List.length values) ++ List.concat values
+
+text_lit : String -> List Int
+let text_lit s = C.tagged "Lit" (C.tagged "String" (C.string s))
+
+expr : List Int -> List Int
+let expr kind_ =
+  let span = object [("file", [0]), ("start", [0]), ("end", [1])]
+  object [("kind", kind_), ("span", span), ("ty", [0])]
+
+/// Spell both input and expected wire images independently of the visitor.
+document : String -> Bool -> List Int
+let document version changed =
+  let first = expr (text_lit (if changed then "HELLO" else "hello"))
+  let second =
+    expr (if changed then C.tagged "Local" (C.string "dangling") else text_lit "break the IR")
+  let op = C.tagged "Region" (object [("region", C.string "hello")])
+  let storage = expr (C.tagged "Storage" (object [("op", op), ("operands", array [first])]))
+  let tuple = expr (C.tagged "Tuple" (array [storage, second]))
+  let value = object [("name", C.string "hello"), ("dicts", array []), ("body", tuple)]
+  let span = object [("file", [0]), ("start", [0]), ("end", [1])]
+  let item = object [("kind", C.tagged "Value" value), ("span", span)]
+  let module_ = object [("name", C.string "App"), ("items", array [item]), ("labels", object [])]
+  let str = C.tagged "Named" (object [("module", C.string "Prelude"), ("name", C.string "String")])
+  object [
+    ("ir_version", C.string version),
+    ("compiler", C.string "hello"),
+    ("files", array [C.string "hello"]),
+    ("types", array [str]),
+    ("modules", array [module_]),
+    ("lang", array []),
+  ]
+
+accepts : String -> Bool
+let accepts version =
+  match Bytes.from_list (document version false) with
+  | Ok bytes -> Result.is_ok (Ir.decode bytes)
+  | Err _ -> false
+
+tests : List Test.Test
+let tests = [
+  Test.test
+    "editing a storage operand preserves its opcode, region and the shared type table"
+    (fun () ->
+      match Bytes.from_list (document "0.21.0" false) with
+      | Err _ -> Test.is_true "valid CBOR bytes" false
+      | Ok input ->
+        match Pairs.transform input with
+        | Ok output -> Test.equal (document "0.21.0" true) (Bytes.to_list output)
+        | Err _ -> Test.is_true "IR transform succeeds" false
+    ),
+  Test.test
+    "typed expression IDs refer back to the same snapshot and type IDs index its table"
+    (fun () ->
+      match Bytes.from_list (document "0.21.0" false) with
+      | Ok bytes ->
+        match Ir.decode bytes with
+        | Ok snapshot ->
+          inspect : Int -> Ir.Expression -> Int
+          let inspect count e =
+            match (Ir.expr_at snapshot e.id, Option.bind (Ir.type_at snapshot) e.ty) with
+            | (Some again, Some ty) ->
+              if again.id == e.id && Option.is_some (C.field "Named" bytes ty) then
+                count + 1
+              else
+                count
+            | _ -> count
+          let count =
+            Ir.fold_modules (fun acc _ m -> Ir.fold_bodies true inspect acc snapshot m) 0 snapshot
+          Test.equal 4 count
+        | Err _ -> Test.is_true "snapshot is readable" false
+      | Err _ -> Test.is_true "valid CBOR" false
+    ),
+  Test.test "wire versions require a numeric patch and the current pre-1.0 minor" (fun () ->
+    Test.equal
+      [true, true, true, false, false, false, false, false]
+      (List.map accepts [
+        "0.21.37",
+        "0.21.18446744073709551615",
+        "+0.021.1.extra",
+        "0.20.0",
+        "0.22.0",
+        "1.21.0",
+        "0.21.bad",
+        "0.21.18446744073709551616",
+      ])
+  ),
+  Test.test "truncated CBOR is rejected" (fun () ->
+    match Bytes.from_list [165, 97] with
+    | Ok short ->
+      match Pairs.transform short with
+      | Err [d] -> Test.equal "malformed IR snapshot" d.message
+      | _ -> Test.is_true "expected one error" false
+    | Err _ -> Test.is_true "valid bytes" false
+  ),
+]

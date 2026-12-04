@@ -187,6 +187,16 @@ fn runtime_abis() -> Vec<NamedRange> {
     .collect()
 }
 
+fn storage_capabilities() -> Vec<flick_backend::Capability> {
+    flick_ir::PRIVATE_STORAGE_CAPABILITIES
+        .into_iter()
+        .map(|name| flick_backend::Capability {
+            name: name.into(),
+            version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
+        })
+        .collect()
+}
+
 impl Backend for Javascript {
     fn package_files(&self) -> Vec<String> {
         packages::files()
@@ -282,7 +292,7 @@ impl Backend for Javascript {
                 version: "0.2.0".into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.20.0", "0.21.0"),
+            ir: range("0.21.0", "0.22.0"),
             language: range("0.2.0", "0.3.0"),
             runtime_abis: runtime_abis(),
             environments: ["node", "browser", "bun", "cloudflare"]
@@ -309,7 +319,7 @@ impl Backend for Javascript {
             ],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::PerModule, Mode::WholeProgram],
-            capabilities: vec![],
+            capabilities: storage_capabilities(),
             options: options(),
             launch_runtimes: vec!["node".into()],
             host_tools: vec!["node".into(), "pnpm".into()],
@@ -378,7 +388,7 @@ impl Backend for Javascript {
         let data = data::Data::read(request, inputs)?;
         data.check(request)?;
         Ok(TargetSupport {
-            capabilities: vec![],
+            capabilities: storage_capabilities(),
         })
     }
 

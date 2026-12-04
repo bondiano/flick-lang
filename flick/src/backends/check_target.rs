@@ -32,7 +32,7 @@ use crate::toolchain;
 pub(crate) fn check_target_for_project(
     project: &Project,
     compilation: &Compilation,
-    sources: &SourceMap,
+    sources: &mut SourceMap,
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
 ) -> Vec<Diagnostic> {
@@ -61,7 +61,7 @@ pub(crate) fn check_target_for_project(
     let Some(backend) = load(&pin, &bytes) else {
         return Vec::new();
     };
-    let (request, files, input_bytes) = build_check_request(
+    let (mut request, files, mut input_bytes) = build_check_request(
         project,
         compilation,
         sources,
@@ -69,6 +69,29 @@ pub(crate) fn check_target_for_project(
         stages_by_class,
         &pin,
     );
+    if request
+        .target
+        .options
+        .iter()
+        .any(|o| o.key.starts_with("option."))
+        && let Some(descriptor) =
+            options::descriptor_for_target(project, Some(&environment.backend_id))
+    {
+        match request::resource_inputs(project, &descriptor, &request.target.options) {
+            Ok(resources) => {
+                for (id, bytes) in resources {
+                    request.inputs.push(Input {
+                        id: id.clone(),
+                        kind: InputKind::Resource,
+                        sha256: sha256(&bytes),
+                        size: u64::try_from(bytes.len()).expect("host input length fits u64"),
+                    });
+                    input_bytes.insert(id, bytes);
+                }
+            }
+            Err(error) => return vec![Diagnostic::new(codes::P012, Severity::Error, error)],
+        }
+    }
     let Ok(mut declared) = DeclaredInputs::new(&request.inputs, |id| input_bytes.get(id).cloned())
     else {
         return Vec::new();
@@ -110,24 +133,28 @@ fn entries(project: &Project, compiled: &Compilation) -> Vec<Entry> {
 fn build_check_request(
     project: &Project,
     compilation: &Compilation,
-    sources: &SourceMap,
+    sources: &mut SourceMap,
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
     pin: &BackendPin,
 ) -> (BuildRequest, Vec<FileId>, BTreeMap<String, Vec<u8>>) {
     let pruned = compilation.prune_for_environment(sources, stages_by_class);
-    let files = RefCell::new(Vec::new());
-    let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
-    let program = Program::new(
-        &format!("flick {}", toolchain::COMPILER),
-        ir_modules,
-        ir::lang_items(),
-        &|file| {
-            files.borrow_mut().push(file);
-            sources.get(file).path.clone()
-        },
-    );
-    let files = files.into_inner();
+    let (program, files) = if environment.backend_id == options::OFFICIAL_WASM {
+        request::program(sources, &pruned, stages_by_class)
+    } else {
+        let files = RefCell::new(Vec::new());
+        let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
+        let program = Program::new(
+            &format!("flick {}", toolchain::COMPILER),
+            ir_modules,
+            ir::lang_items(),
+            &|file| {
+                files.borrow_mut().push(file);
+                sources.get(file).path.clone()
+            },
+        );
+        (program, files.into_inner())
+    };
     let inline_foreign = super::request::collect_inline_foreign(&program);
     let exports = super::request::collect_own_host_exports(&program, &pruned);
     let (inputs, req_sources, input_bytes) = source_inputs(&program, &files, sources);
@@ -156,6 +183,9 @@ fn build_check_request(
         project,
         Some(&environment.backend_id),
     ));
+    if environment.backend_id == options::OFFICIAL_WASM {
+        req_options.extend(request::plugin_effects(Some(project), compilation));
+    }
     let headers = super::request::check_header_request(&req_options, &environment.backend_id);
     let request = BuildRequest {
         target: TargetRequest {

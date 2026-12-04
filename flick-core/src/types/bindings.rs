@@ -151,8 +151,8 @@ impl Checker<'_> {
                 _ if last => {
                     result = Some(match expected {
                         Some(expected) => {
-                            self.check(statement, expected);
-                            expected.clone()
+                            let actual = self.check_value(statement, expected);
+                            self.retain_storage(expected, [&actual])
                         }
                         None => self.infer(statement),
                     });

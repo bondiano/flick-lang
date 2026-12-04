@@ -12,8 +12,10 @@ use crate::iface::Namespace;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
+use crate::types::convert::is_type;
 use crate::types::env::{Form, TypeDef};
 use crate::types::kinds::Kind;
+use crate::types::lang::{self, Lang};
 
 impl Checker<'_> {
     /// Declares every kind of the module, then the members of each: a field
@@ -48,13 +50,17 @@ impl Checker<'_> {
         let mut declared = Vec::new();
         for (decl, name, params) in heads {
             // `Tree k`: the kind each member builds
-            let result = params.iter().fold(
+            let head = if lang::is(Lang::RowKeys, &module, &name) {
+                Kind::List(Box::new(Kind::Symbol))
+            } else {
                 Kind::Named {
                     module: module.clone(),
                     name: name.clone(),
-                },
-                |head, p| Kind::App(Box::new(head), Box::new(Kind::Var(p.clone()))),
-            );
+                }
+            };
+            let result = params.iter().fold(head, |head, p| {
+                Kind::App(Box::new(head), Box::new(Kind::Var(p.clone())))
+            });
             let outer = mem::replace(&mut self.kind_vars, params.clone());
             let mut fields = Vec::new();
             for variant in decl.nodes().filter(|n| n.kind == K::Variant) {
@@ -63,6 +69,7 @@ impl Checker<'_> {
                 };
                 let own: Vec<Kind> = variant
                     .nodes()
+                    .filter(|field| is_type(field.kind))
                     .map(|field| {
                         let kind = self.kind(field);
                         fields.push((self.span(field), kind.clone()));

@@ -138,7 +138,7 @@ let alias_hole_valid () =
 
 alias_mk_outer_service : Unit ->{} Unit
 let alias_mk_outer_service () =
-  let mk l = Layer.run l
+  let mk = Layer.run
   provide greeter {
     scope outer {
       let run_o = mk other

@@ -1,0 +1,71 @@
+module App.RowFunctions exposing (..)
+
+import Row exposing (Some, None)
+
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+type alias User = { id : Int; display : String }
+
+patch : Patch (Prefixed User)
+let patch = { api_id = Some 1; api_display = Some "Ada" }
+
+nested : Row.MapTypes (fun t -> Option (List t)) User
+let nested = { id = Some [1]; display = Some ["Ada"] }
+
+overlaid : Row.Overlay { id : Int } { id : String }
+let overlaid = { id = "replacement" }
+
+type Witness (field : Option Type) = Witness
+
+found : Witness (Row.Lookup "id" { id : Int | rest }) -> Witness (Some Int)
+let found x = x
+
+absent :
+  Record.Lacks "id" { name : String | rest } =>
+  Witness (Row.Lookup "id" { name : String | rest }) -> Witness None
+let absent x = x
+
+type Keys (keys : List Symbol) = Keys
+
+canonical : Keys (Row.Labels User) -> Keys ["display", "id"]
+let canonical x = x
+
+filtered : Row.FilterKeys (fun key -> Row.HasKey key { id : Int }) User
+let filtered = { id = 1 }
+
+relabel : Row.RenameKeys (fun _ -> "catch") { key : Bool }
+let relabel = { catch = true }
+
+type Truth (answer : Row.Truth) = Truth
+
+has : Truth (Row.HasKey "id" { id : Int | rest }) -> Truth Row.Yes
+let has x = x
+
+lacks : Truth (Row.HasKey "id" { user : String }) -> Truth Row.No
+let lacks x = x
+
+shared_tail :
+  Record.Lacks "id" { name : String | rest } =>
+  Truth (Row.HasKey "id" { active : Bool | rest }) -> Truth Row.No
+let shared_tail x = x
+
+computed_absence :
+  Record.Lacks "id" (Row.MapTypes Option r) =>
+  Witness (Row.Lookup "id" (Row.MapTypes Option r)) -> Witness None
+let computed_absence x = x
+
+kind Packed k = PackedKeys k
+type Wrapped (v : Packed (List Symbol)) = Wrapped
+
+packed : Wrapped (PackedKeys (Row.Labels { id : Int })) -> Wrapped (PackedKeys ["id"])
+let packed x = x
+
+empty_keys : Keys (Row.Labels {}) -> Keys Row.Nil
+let empty_keys x = x
+
+explicit_keys : Keys (Row.Cons "id" Row.Nil) -> Keys ["id"]
+let explicit_keys x = x

@@ -7,12 +7,11 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use flick_backend::command::ValueKind;
-use flick_backend::{Descriptor, InputKind};
+use flick_backend::{Descriptor, InputKind, OptionValue};
 use flick_core::project::Project;
 
 use super::Prepared;
 use crate::backends::options::{self, ResolvedOptions};
-use crate::cache;
 use crate::commands::build::BuildPlan;
 
 /// Maximum combined bytes of declared resource inputs per build request.
@@ -53,10 +52,22 @@ fn collect_resource(
     root: &Path,
     option: &str,
     rel: &str,
-    files: &mut BTreeMap<String, Vec<u8>>,
+    files: &mut BTreeMap<String, PathBuf>,
     total_bytes: &mut u64,
 ) -> Result<(), String> {
     let full = root.join(rel);
+    for parent in Path::new(rel)
+        .ancestors()
+        .skip(1)
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        if fs::symlink_metadata(root.join(parent)).is_ok_and(|m| m.is_symlink()) {
+            return Err(format!(
+                "option `{option}` cannot read through symlink `{}`",
+                parent.display()
+            ));
+        }
+    }
     let meta = fs::symlink_metadata(&full).map_err(|_| {
         format!("option `{option}` names `{rel}`, which does not exist in the project")
     })?;
@@ -73,8 +84,7 @@ fn collect_resource(
                 RESOURCE_BUDGET >> 20
             ));
         }
-        let bytes = fs::read(&full).map_err(|e| format!("cannot read resource `{rel}`: {e}"))?;
-        files.insert(rel.to_owned(), bytes);
+        files.insert(rel.to_owned(), full);
         return Ok(());
     }
     if meta.is_dir() {
@@ -109,28 +119,40 @@ impl Prepared {
         let Some(project) = project else {
             return Ok(());
         };
-        let mut total_bytes = 0_u64;
-        for opt in descriptor
-            .options
-            .iter()
-            .filter(|o| o.parameter.kind == ValueKind::Path)
-        {
-            let name = opt.parameter.name.as_str();
-            let Some(values) = output.options.values.get(name) else {
-                continue;
-            };
-            let mut collected = BTreeMap::new();
-            for raw in values {
-                let rel = normalize_relative(raw)?;
-                collect_resource(&project.root, name, &rel, &mut collected, &mut total_bytes)?;
-            }
-            for (rel, bytes) in collected {
-                let id = format!("resource/{name}/{rel}");
-                self.input(id, InputKind::Resource, bytes);
-            }
+        for (id, bytes) in resource_inputs(project, descriptor, &output.options.to_wire())? {
+            self.input(id, InputKind::Resource, bytes);
         }
         Ok(())
     }
+}
+
+/// Content of path options available through the same declared input IDs during check and build.
+pub(in crate::backends) fn resource_inputs(
+    project: &Project,
+    descriptor: &Descriptor,
+    options: &[OptionValue],
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut inputs = BTreeMap::new();
+    let mut total_bytes = 0;
+    for parameter in descriptor
+        .options
+        .iter()
+        .map(|option| &option.parameter)
+        .filter(|p| p.kind == ValueKind::Path)
+    {
+        let name = &parameter.name;
+        let key = format!("option.{name}");
+        let mut collected = BTreeMap::new();
+        for entry in options.iter().filter(|o| o.key == key) {
+            let rel = normalize_relative(&entry.value)?;
+            collect_resource(&project.root, name, &rel, &mut collected, &mut total_bytes)?;
+        }
+        for (rel, path) in collected {
+            let bytes = fs::read(path).map_err(|e| format!("cannot read resource `{rel}`: {e}"))?;
+            inputs.insert(format!("resource/{name}/{rel}"), bytes);
+        }
+    }
+    Ok(inputs)
 }
 
 /// Collects project files referenced by `ValueKind::Path` backend options for
@@ -158,11 +180,11 @@ pub(crate) fn path_option_files(
             let Ok(rel) = normalize_relative(&entry.value) else {
                 continue;
             };
-            let full = project.root.join(&rel);
-            if full.is_dir() {
-                cache::files_under(&full, &mut paths);
-            } else {
-                paths.push(full);
+            let mut found = BTreeMap::new();
+            if collect_resource(&project.root, &opt.parameter.name, &rel, &mut found, &mut 0)
+                .is_ok()
+            {
+                paths.extend(found.into_values());
             }
         }
     }

@@ -9,8 +9,9 @@ use crate::types::{
     kinds::Kind,
     module_contract,
     ty::{Row, Type},
+    type_let::is_call,
 };
-use std::{borrow::Cow, collections::HashSet, ptr};
+use std::{borrow::Cow, collections::HashSet};
 
 impl Checker<'_> {
     pub fn fresh(&mut self) -> Type {
@@ -118,62 +119,10 @@ impl Checker<'_> {
         (t, entered)
     }
 
-    fn borrowed_head_observing<'a>(
-        &'a self,
-        t: &'a Type,
-        stop_at_opaque: bool,
-        should_expand: &mut impl FnMut(&str, &str) -> bool,
-    ) -> Cow<'a, Type> {
-        let mut t = self.store.head(t);
-        for _ in 0..64 {
-            // only an application or a constructor has a head to reduce
-            if !matches!(*t, Type::App { .. } | Type::Con { .. }) {
-                break;
-            }
-            let (head, args) = t.spine();
-            if let Some(reduced) = self.project(head, &args) {
-                t = Cow::Owned(self.store.resolve(&reduced));
-                continue;
-            }
-            let resolved = self.store.head(head);
-            if !ptr::eq(resolved.as_ref(), head) && resolved.as_ref() != head {
-                t = Cow::Owned(Type::apps(resolved.into_owned(), args.into_iter().cloned()));
-                continue;
-            }
-            let Type::Con { module, name } = head else {
-                break;
-            };
-            let Some(Form::Alias {
-                params,
-                body,
-                opaque,
-            }) = self.env.type_def(module, name).map(|d| &d.form)
-            else {
-                break;
-            };
-            if args.len() < params.len() || (stop_at_opaque && *opaque) {
-                break;
-            }
-            if !should_expand(module, name) {
-                break;
-            }
-            let subst: Vec<(String, Type)> = params
-                .iter()
-                .cloned()
-                .zip(args.iter().map(|a| (*a).clone()))
-                .collect();
-            t = Cow::Owned(self.store.resolve(&Type::apps(
-                body.substitute(&subst),
-                args[params.len()..].iter().map(|a| (*a).clone()),
-            )));
-        }
-        t
-    }
-
     /// The fixed projections of a row into a type, once the row is known
     /// well enough: `Errors none` is `Never`, `Errors {E}` is `E`, and
     /// `ServiceImpl {S}` is `S.Impl`; `Record.Field "x" T` is `{ x : T }`.
-    fn project(&self, head: &Type, args: &[&Type]) -> Option<Type> {
+    pub(super) fn project(&self, head: &Type, args: &[&Type]) -> Option<Type> {
         if let ([label, field], Type::Con { module, name }) = (args, head)
             && lang::is(Lang::Field, module, name)
             && let Type::Symbol(label) = self.store.resolve(label)
@@ -305,6 +254,10 @@ impl Checker<'_> {
                 return self.unify(&identity, other);
             }
             _ => {}
+        }
+        let invalid = |ty: &Type| is_call(ty) && self.checked_index_head(ty).is_err();
+        if invalid(&left) || invalid(&right) {
+            return Err(Mismatch::Types(left, right));
         }
         if self.same_application(&left, &right) {
             return Ok(());

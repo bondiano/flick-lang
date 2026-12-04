@@ -1,10 +1,12 @@
 # backends
 
-The official code generators, each a Rust crate and a shipped component of
-the [`flick:backend`](../flick-backend/AGENTS.md) world: `js` (JavaScript
-and TypeScript, see its [README](js/README.md)) and `go` (one Go module per
-entry, with `runtime-go` embedded). They read portable `flick_ir` and the
-host's projections, never `flick-core`.
+The official code generators ship as components of the
+[`flick:backend`](../flick-backend/AGENTS.md) world. The [JS emitter](js/README.md)
+generates JavaScript and TypeScript. The Go emitter generates one Go module per
+entry and embeds `runtime-go`. The Wasm emitter builds WIT components, WASI
+commands and core modules for Node and browsers. All three read portable
+`flick_ir` and the inputs declared by their descriptors. Keep `flick-core`
+out of their dependency graph.
 
 ## Layout
 
@@ -24,7 +26,7 @@ host's projections, never `flick-core`.
   After changing anything a component links, run `just update-component
   <name>`, or the CLI and the e2e suites keep the old code. The browser
   compiler (JS) and `flick-core` tests see a change at once.
-- Both images embed the binding tables `flick-backend-support/build.rs`
+- The JS and Go images embed the binding tables `flick-backend-support/build.rs`
   reads; the Go image also embeds `runtime-go/flickrt`, its optional
   packages and `go.mod`/`go.sum` (`go/build.rs`).
 - Find built-ins through `Program.lang` by role (`flick-ir/src/lang.rs`),
@@ -36,6 +38,7 @@ host's projections, never `flick-core`.
 
 - `cargo test -p flick-core --lib codegen::` and the JS README's
   standalone checks.
-- `just check-component js` or `go`, then `just wasm-backends`.
+- Run `just check-component <name>` for each affected emitter (`js`, `go`,
+  `wasm`), then `just wasm-backends`.
 - The "IR, lowering or optimization" row of the
   [validation matrix](../docs/agents/validation.md).

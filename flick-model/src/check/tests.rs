@@ -190,3 +190,5 @@ include!("tests/expressions.rs");
 include!("tests/effects_patterns.rs");
 include!("tests/bounds_provenance.rs");
 include!("tests/func_ref.rs");
+
+mod storage;

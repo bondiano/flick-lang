@@ -7,7 +7,7 @@ use super::caps::{
 use super::{Dir, VarBounds};
 use crate::types::Checker;
 use crate::types::classes::has_metas;
-use crate::types::classes::matching::Match;
+use crate::types::classes::matching::{Match, match_neutral};
 use crate::types::elem::Elem;
 use crate::types::lang::Lang;
 use crate::types::ty::{Binder, Effects, Norm, Stage, Type, stage_of};
@@ -43,6 +43,7 @@ impl Checker<'_> {
         }
 
         let body_m = match (&*p_bare, &*t_bare) {
+            (p, t) if let Some(result) = match_neutral(p, t) => result,
             (
                 Type::Fun {
                     param: p1,

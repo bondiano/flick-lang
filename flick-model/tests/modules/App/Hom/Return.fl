@@ -10,4 +10,4 @@ module App.Hom.Return(F : App.Hom.Contracts.Factory) : App.Hom.Contracts.Factory
   let answer = Built.answer
 
   same : Value -> Value -> Bool
-  let same a b = Built.same a b
+  let same = Built.same

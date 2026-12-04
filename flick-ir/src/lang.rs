@@ -30,16 +30,19 @@ pub enum Namespace {
 pub const STRUCTURAL: [Lang; 4] = [Lang::Eq, Lang::Ord, Lang::Hash, Lang::Show];
 
 macro_rules! lang_items {
-    ($($item:ident = $name:literal,)*) => {
+    ($($item:ident = $name:literal,)* $(; $($checked:ident = $checked_name:literal,)*)?) => {
         /// A lang item, spelled in snake case after `@lang`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Lang {
             $($item,)*
+            $($($checked,)*)?
         }
 
         impl Lang {
-            pub const ALL: &[Lang] = &[$(Lang::$item,)*];
-            const NAMES: &[&str] = &[$($name,)*];
+            /// Roles that cross the portable IR boundary.
+            pub const BACKEND: &[Lang] = &[$(Lang::$item,)*];
+            pub const ALL: &[Lang] = &[$(Lang::$item,)* $($(Lang::$checked,)*)?];
+            const NAMES: &[&str] = &[$($name,)* $($($checked_name,)*)?];
 
             pub fn name(self) -> &'static str {
                 Self::NAMES[self as usize]
@@ -80,6 +83,7 @@ lang_items! {
     List = "list",
     Seq = "seq",
     Ref = "ref",
+    LocalStorage = "local_storage",
     Redacted = "redacted",
     Schema = "schema",
     Url = "url",
@@ -242,4 +246,24 @@ lang_items! {
     TodoAt = "todo_at",
     EchoAt = "echo_at",
     AssertAt = "assert_at",
+    ;
+    AllFields = "all_fields",
+    // The result-producing type-level operations on structural records.
+    RowTruth = "row_truth",
+    RowYes = "row_yes",
+    RowNo = "row_no",
+    RowFieldType = "row_field_type",
+    RowNone = "row_none",
+    RowSome = "row_some",
+    RowKeys = "row_keys",
+    RowNil = "row_nil",
+    RowCons = "row_cons",
+    RowLabels = "row_labels",
+    RowLookup = "row_lookup",
+    RowHasKey = "row_has_key",
+    RowMapTypes = "row_map_types",
+    RowFilterKeys = "row_filter_keys",
+    RowRenameKeys = "row_rename_keys",
+    RowOverlay = "row_overlay",
+    SymbolAppend = "symbol_append",
 }

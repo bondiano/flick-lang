@@ -344,3 +344,8 @@ let leaked_record_field_compose () = scope outer {
 //~ FLICK-G003 @293:32-293:43 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-G003 @301:36-301:47 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-G003 @309:28-309:39 the `provide` that builds `Greeter` releases it earlier
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @140:3-140:29
+//~ FLICK-T097 @154:3-154:25

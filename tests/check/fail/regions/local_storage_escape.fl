@@ -1,0 +1,149 @@
+module App.LocalEscapes exposing (..)
+
+type alias Counter = { mut value : Int }
+
+new_counter : Int ->{mut s} Local s Counter
+let new_counter value = { value = value }
+
+type Box a = Box a
+
+type Hidden =
+  | Hide a : Hidden
+
+direct : Unit -> Unit
+let direct () =
+  let escaped = mut { new_counter 0 }
+  ignore escaped
+//~ FLICK-G002 @15:23-15:36
+
+record : Unit -> Unit
+let record () =
+  let escaped = mut { { holder = new_counter 0 } }
+  ignore escaped
+//~ FLICK-G002 @21:23-21:49
+
+variant : Unit -> Unit
+let variant () =
+  let escaped = mut { Box (new_counter 0) }
+  ignore escaped
+//~ FLICK-G002 @27:23-27:42
+
+reader : Unit -> Unit
+let reader () =
+  let escaped = mut {
+    let c = new_counter 0
+    fun () -> c.value
+  }
+  ignore escaped
+//~ FLICK-G002 @35:5-35:22
+
+deferred : Unit -> Unit
+let deferred () =
+  let escaped = mut {
+    let c = new_counter 0
+    task { ignore c }
+  }
+  ignore escaped
+//~ FLICK-G002 @44:5-44:22
+
+existential : Unit -> Hidden
+let existential () = mut { Hide (new_counter 0) }
+//~ FLICK-G002 @50:28-50:48
+
+remember : a -> Bool
+let remember x =
+  ignore x
+  true
+
+dictionary : Unit -> Eq.Dict Int
+let dictionary () = mut {
+  let c = new_counter 0
+  Eq.dictionary { eq = fun _ _ -> remember c }
+}
+//~ FLICK-G002 @61:3-61:47
+
+read_offset : Local s Counter -> Int ->{mut s} Int
+let read_offset c offset = c.value + offset
+
+partial : Unit -> Unit
+let partial () =
+  let escaped = mut { read_offset (new_counter 0) }
+  ignore escaped
+//~ FLICK-G002 @70:23-70:50
+
+hide_value : a -> Hidden
+let hide_value a = Hide a
+
+hidden_by_helper : Unit -> Hidden
+let hidden_by_helper () = mut { hide_value (new_counter 0) }
+//~ FLICK-G002 @78:33-78:59
+
+branched : Bool -> Hidden
+let branched flag = mut {
+  if flag then Hide (new_counter 1) else Hide 2
+}
+
+ascribed : Unit -> Hidden
+let ascribed () = mut {
+  let hidden : Hidden = Hide (new_counter 1)
+  hidden
+}
+
+type alias HiddenSlot = { mut value : Hidden }
+
+new_slot : Hidden ->{mut s} Local s HiddenSlot
+let new_slot value = { value = value }
+
+store_hidden : Unit -> Unit
+let store_hidden () = mut outer {
+  let slot = new_slot (Hide 1)
+  mut inner {
+    let c = new_counter 2
+    slot.value = Hide c
+  }
+}
+
+//~ FLICK-G002 @83:3-83:48
+//~ FLICK-G002 @89:3-89:9
+//~ FLICK-G002 @102:18-102:24
+
+put : Local s HiddenSlot -> a ->{mut s} Unit
+let put slot x =
+  slot.value = Hide x
+
+store_through_helper : Unit -> Unit
+let store_through_helper () = mut outer {
+  let slot = new_slot (Hide 1)
+  mut inner {
+    let c = new_counter 2
+    put slot c
+  }
+}
+//~ FLICK-G002 @119:5-119:15
+
+assign_outer_binding : Unit -> Hidden
+let assign_outer_binding () =
+  let mut result = Hide 0
+  mut {
+    result = Hide (new_counter 2)
+  }
+  result
+
+read_hidden_slot : Unit -> Hidden
+let read_hidden_slot () = mut {
+  let c = new_counter 2
+  let slot = new_slot (Hide 0)
+  let alias = slot
+  alias.value = Hide c
+  slot.value
+}
+//~ FLICK-G002 @128:14-128:34
+//~ FLICK-G002 @138:3-138:13
+
+ascribed_mutable_binding : Unit -> Hidden
+let ascribed_mutable_binding () = mut {
+  let mut hidden : Hidden = Hide (new_counter 1)
+  hidden
+}
+//~ FLICK-G002 @146:3-146:9
+//~ FLICK-R020 @145:7-145:10

@@ -2,8 +2,7 @@
 //! the module's types, a kind signature gives the kind of the declaration
 //! of its module that has its name, and the body of a `type let` is checked
 //! against that kind ([`index`]): type-level names and the parameters it
-//! binds, never a term. Reducing an application of a `type let` is not done
-//! here.
+//! binds, never a term. Applicative bodies are stored for reduction.
 
 use std::collections::HashMap;
 use std::mem;
@@ -20,8 +19,16 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use eval::{Fuel, Stop};
+use eval::Fuel;
+pub(super) use eval::Stop;
 use index::Elab;
+
+#[derive(Default)]
+pub(super) struct State {
+    /// Calls written or instantiated where they wait: once their unknowns
+    /// are solved, one may reject its input, which is checked at the end.
+    pub(super) pending: Vec<(Type, Span)>,
+}
 
 /// The index expressions of types, which only a reduction turns into a type.
 pub(super) fn is_index_expression(kind: K) -> bool {
@@ -29,6 +36,18 @@ pub(super) fn is_index_expression(kind: K) -> bool {
         kind,
         K::FunType | K::IfType | K::MatchType | K::LitType | K::ListType | K::BinaryType
     )
+}
+
+/// A call of a type-level function: of a `type let`, a `fun` or an
+/// operation of the core library.
+pub(super) fn is_call(ty: &Type) -> bool {
+    matches!(ty, Type::Index(index) if matches!(**index, Index::Apply { .. }))
+}
+
+/// A call is equal to another type only when it is the same call: what it
+/// returns says nothing of its arguments.
+pub(super) fn neutral_call_equality(a: &Type, b: &Type) -> Option<bool> {
+    (is_call(a) || is_call(b)).then(|| a == b)
 }
 
 impl Checker<'_> {
@@ -53,6 +72,7 @@ impl Checker<'_> {
                     form: Form::TypeLet {
                         params,
                         recursive: decl.has_token(K::RecKw),
+                        body: None,
                     },
                     variance: Vec::new(),
                     native: None,
@@ -255,6 +275,10 @@ impl Checker<'_> {
         let Some(root) = self.root else {
             return Vec::new();
         };
+        if !decls.iter().any(|d| d.kind == K::TypeLetDecl) {
+            return Vec::new();
+        }
+        let cyclic = self.cyclic_type_functions(decls);
         // the module's own terms, which a body must not use either
         let terms: Vec<String> = declarations(root, self.text, self.file)
             .into_iter()
@@ -304,8 +328,15 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx);
-            self.type_lets
-                .push((name.clone(), Arc::new(Body { params, term })));
+            // a cycle keeps its calls, which never finish unfolding
+            if !cyclic.contains(&decl.range())
+                && let Some(TypeDef {
+                    form: Form::TypeLet { body, .. },
+                    ..
+                }) = self.env.type_def_mut(&name)
+            {
+                *body = Some(Arc::new(Body { params, term }));
+            }
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
                 && !self.exposes_type(&name)
@@ -355,12 +386,16 @@ impl Checker<'_> {
             free: Some(free),
             ..Elab::default()
         };
+        for var in &self.cx.tyvars {
+            cx.locals.push((var.name.clone(), var.kind.clone()));
+            cx.outer.push(var.ty.clone());
+        }
         let term = self.index(node, expected, &mut cx);
         self.settle_indices(&mut cx);
         let thunk = Type::Index(Box::new(Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(term),
-                env: Vec::new(),
+                env: cx.outer,
             },
             args: Vec::new(),
         }));
@@ -400,14 +435,42 @@ impl Checker<'_> {
 
     /// The error for an application of a `type let` of another module,
     /// whose body this module does not have.
-    pub(super) fn unreduced(&mut self, node: &Node, what: &str) {
-        self.error(
-            codes::T096,
-            self.span(node),
-            format!(
-                "{what} is a type-level function of another module, and this compiler reduces a type-level function only in its own module yet: write the type it stands for"
-            ),
-        );
+    /// Prefer the underlying reduction error when comparing computed types.
+    pub(super) fn index_mismatch(&self, left: &Type, right: &Type) -> Option<String> {
+        [left, right]
+            .into_iter()
+            .filter(|ty| self.is_type_computation(ty))
+            .find_map(|ty| self.checked_index_head(ty).err())
+    }
+
+    /// Reduces once more each call that waited where it was written or
+    /// instantiated: one that rejects its input now is reported there.
+    pub(super) fn check_pending_indices(&mut self) {
+        let mut errors = Vec::new();
+        for (ty, span) in mem::take(&mut self.indices.pending) {
+            let found = match self.index_normal(&self.zonk(&ty)) {
+                Err(Stop::Domain(why)) => (codes::T096, why),
+                Err(Stop::Budget) => (
+                    codes::T100,
+                    format!(
+                        "reducing `{}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                        self.show(&ty),
+                        eval::STEPS
+                    ),
+                ),
+                _ => continue,
+            };
+            if !errors.contains(&(span, found.clone())) {
+                errors.push((span, found));
+            }
+        }
+        for (span, (code, message)) in errors {
+            let known =
+                |d: &Diagnostic| d.code == code && d.span == Some(span) && d.message == message;
+            if !self.diagnostics.iter().any(known) {
+                self.error(code, span, message);
+            }
+        }
     }
 
     /// The normal form of a type-level computation where a type is needed;
@@ -448,6 +511,7 @@ fn arity(kind: &Kind) -> usize {
 
 mod compare;
 mod coverage;
+mod cycles;
 mod eval;
 mod index;
 mod kind_decl;

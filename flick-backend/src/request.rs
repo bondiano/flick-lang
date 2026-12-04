@@ -34,6 +34,18 @@ pub fn validate_request(
     if request.target.ir_version != program.ir_version {
         return Err("request IR version differs from its program".into());
     }
+    for required in program.storage_requirements() {
+        if !request
+            .target
+            .required_capabilities
+            .iter()
+            .any(|cap| cap.name == required && cap.version == flick_ir::STORAGE_CAPABILITY_VERSION)
+        {
+            return Err(format!(
+                "IR uses undeclared storage capability `{required}`"
+            ));
+        }
+    }
     let mut ids = BTreeSet::new();
     let mut manifest = BTreeMap::new();
     let mut size = 0_u64;

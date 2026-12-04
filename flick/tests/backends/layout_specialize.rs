@@ -95,7 +95,7 @@ fn layout_specialize_reports_exact_layouts_zero_boxed_cells_and_is_deterministic
     );
 
     let report: Value = serde_json::from_slice(&report1_bytes).expect("valid report json");
-    assert_eq!(report["ir_version"], "0.20.0");
+    assert_eq!(report["ir_version"], "0.21.0");
     assert_eq!(report["mode"], "whole-program");
 
     // 1. Independently expected 64-bit layouts (`#739` AC #2):

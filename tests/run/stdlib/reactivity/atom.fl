@@ -29,8 +29,7 @@ read_doubled : Unit ->{Atom.Registry} Float
 let read_doubled () = Atom.get doubled
 
 describe : AsyncResult.AsyncResult Float none -> String
-let describe result =
-  AsyncResult.fold "initial" (fun n -> "success " ++ show n) (fun _ -> "failure") result
+let describe = AsyncResult.fold "initial" (fun n -> "success " ++ show n) (fun _ -> "failure") _
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = provide Atom.layer {

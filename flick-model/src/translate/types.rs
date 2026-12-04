@@ -15,6 +15,7 @@ use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 mod contracts;
+mod record_queries;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +84,7 @@ fn add_caps(t: &fc::Type, out: &mut Caps) {
 pub(crate) struct Types<'a> {
     params: &'a HashMap<Path, Vec<Kind>>,
     vars: Vec<(Rc<str>, Kind)>,
+    lacks: Vec<record_queries::Absence>,
 }
 
 impl<'a> Types<'a> {
@@ -90,15 +92,27 @@ impl<'a> Types<'a> {
         Self {
             params,
             vars: Vec::new(),
+            lacks: Vec::new(),
         }
     }
 
-    fn under(&self, vars: &[Binder]) -> Self {
+    fn under(&self, vars: &[Binder], constraints: &[fc::Type]) -> Self {
         let mut inner = Self {
             params: self.params,
             vars: self.vars.clone(),
+            lacks: self
+                .lacks
+                .iter()
+                .filter(|a| !a.shadowed_by(vars))
+                .cloned()
+                .collect(),
         };
         inner.vars.extend(binders(vars));
+        inner.lacks.extend(
+            constraints
+                .iter()
+                .filter_map(record_queries::Absence::given),
+        );
         inner
     }
     /// Class constraints pass dictionaries; Outlives stays in Θ.
@@ -109,7 +123,7 @@ impl<'a> Types<'a> {
                 constraints,
                 body,
             } => {
-                let inner = self.under(vars);
+                let inner = self.under(vars, constraints);
                 let mut out = inner.ty(body);
                 for c in constraints.iter().rev().filter(|c| passes(c)) {
                     out = Type::fun(inner.constraint(c), Stage::Pure, out);
@@ -167,6 +181,9 @@ impl<'a> Types<'a> {
             fc::Type::Con { module, name } => {
                 Type::Dict(Path::new(module, name), self.arguments(head, &args).into())
             }
+            // A predicate parameter becomes the type constructor of its
+            // dictionaries. Keep its arguments until the caller selects it.
+            fc::Type::Var(_) => self.ty(c),
             other => Type::Con(Path::new("?", &format!("{other:?}"))),
         }
     }
@@ -225,6 +242,20 @@ impl<'a> Types<'a> {
             // instantiating a row variable there gives it (`generalize::substitute`)
             fc::Type::Row(_) | fc::Type::Union(..) | fc::Type::Without { .. } => {
                 Type::Errors(self.row(t))
+            }
+            // a query of a record that waits on what an enclosing
+            // `Record.Lacks` constraint knows
+            fc::Type::Index(index)
+                if let fc::Index::Apply {
+                    fun:
+                        fc::Fun::Builtin(fc::Builtin::Row(op @ (Lang::RowLookup | Lang::RowHasKey))),
+                    args,
+                } = &**index
+                    && let [fc::Type::Symbol(label), record] = args.as_slice()
+                    && let Some(result) =
+                        self.record_query(*op == Lang::RowLookup, label, record) =>
+            {
+                result
             }
             other => Type::Con(Path::new("?", &format!("{other:?}"))),
         }

@@ -481,7 +481,7 @@ fn build_trial_expr(
 }
 
 fn reads_mutable_var(e: &Expr) -> bool {
-    let mut found = matches!(e.kind, ExprKind::Var(_));
+    let mut found = matches!(e.kind, ExprKind::Var(_) | ExprKind::Storage(_));
     if !found {
         e.each_child(&mut |c| found |= reads_mutable_var(c));
     }

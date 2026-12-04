@@ -1,6 +1,8 @@
 //! `flick plugins` lists the plugin of every dependency source: a path, a git
 //! tag and a url with its sha256, the same chain a restored store shows.
 
+#[cfg(feature = "wasm-plugins")]
+use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::TcpListener;
@@ -271,4 +273,101 @@ fn an_invalid_lock_is_p034() {
     let store = project("plugins-invalid-store", &[]);
     let app = fetched_app("plugins-invalid-lock", Some("version = 2\n"));
     assert_p034(&app, &store, "invalid `flick.lock`");
+}
+
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn source_plugin_commands_resolve_and_verify_the_installed_component() {
+    let fixture = env::var_os("FLICK_PAIRS_COMPONENT").map_or_else(
+        || {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../target/wasm32-wasip2/release/flick_test_pairs.wasm")
+        },
+        PathBuf::from,
+    );
+    let bytes = fs::read(fixture).expect("build the Pairs component with just wasm-plugins");
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    let manifest = plugin_manifest("pairs").replace(
+        "plugin = \"pairs.wasm\"",
+        "plugin = \"pairs.wasm\"\nplugin-source = \"guest\"",
+    );
+    let lock = format!(
+        "version = 1\n[[plugin]]\nname = \"pairs\"\ncomponent = \"../lib/pairs.wasm\"\nchecksum = \"sha256:{hash}\"\n"
+    );
+    let root = project(
+        "source-plugin-commands",
+        &[
+            ("app/flick.toml", super::APP),
+            ("app/src/App/Main.fl", MAIN),
+            ("app/flick.lock", &lock),
+            ("lib/flick.toml", &manifest),
+            ("lib/src/Pairs.fl", super::PAIRS),
+        ],
+    );
+    let app = root.join("app");
+    let store = root.join("store");
+    let cache = store.join("plugin-components").join(&hash);
+    fs::create_dir_all(&cache).expect("cached component directory");
+    fs::write(cache.join("component.wasm"), &bytes).expect("cached component");
+    let listing = flick(&app, &store, &["--offline", "plugins"]);
+    assert!(listing.status.success(), "{listing:?}");
+    assert!(
+        String::from_utf8_lossy(&listing.stdout)
+            .contains(&format!("../lib/pairs.wasm, sha256:{hash}, pinned"))
+    );
+    let doctor = flick(&app, &store, &["--offline", "doctor"]);
+    let health = String::from_utf8_lossy(&doctor.stdout);
+    assert!(
+        health.contains("plugin pairs") && health.contains(&format!("loaded (sha256:{hash})")),
+        "{doctor:?}"
+    );
+    let execution = flick(&app, &store, &["--offline", "pairs-hello", "Ada"]);
+    assert!(execution.status.success(), "{execution:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&execution.stdout),
+        "pairs greets Ada\n"
+    );
+
+    // A changed published file must fail even when the previous valid build remains cached.
+    fs::write(root.join("lib/pairs.wasm"), "another build").expect("replace component");
+    let refused = flick(&app, &store, &["--offline", "pairs-hello", "Ada"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("digest mismatch"),
+        "{refused:?}"
+    );
+}
+
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn explicit_template_sources_require_their_prebuilt_component_and_verify_its_digest() {
+    let manifest = plugin_manifest("pairs").replace(
+        "plugin = \"pairs.wasm\"",
+        &format!("plugin = \"pairs.wasm\"\nplugin-source = \"guest\"\nplugin-sha256 = \"{HASH}\""),
+    );
+    let root = project(
+        "explicit-template-source-component",
+        &[("plugin/flick.toml", &manifest)],
+    );
+    let run = || {
+        flick(
+            &root,
+            &root.join("store"),
+            &["new", "app", "--from", "./plugin"],
+        )
+    };
+    let missing = run();
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("build the plugin project `guest`"),
+        "{missing:?}"
+    );
+    fs::write(root.join("plugin/pairs.wasm"), "another build").expect("prebuilt component");
+    let mismatch = run();
+    assert!(!mismatch.status.success(), "{mismatch:?}");
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr).contains("digest mismatch"),
+        "{mismatch:?}"
+    );
+    assert!(!root.join("app/flick.toml").exists());
 }

@@ -271,6 +271,26 @@ fn support_closure_is_required_only_and_hides_opaque_representations() {
 }
 
 #[test]
+fn exported_type_function_retains_the_private_kind_of_its_list_elements() {
+    let interface = provider(
+        "module Probe exposing (Keep)\nkind Hidden = Marker\nkind Unused = Extra\ntype Keep : List Hidden -> List Hidden\ntype let Keep xs = xs\n",
+    );
+    let names: Vec<_> = interface
+        .support_types
+        .iter()
+        .map(|s| s.entity.name.as_str())
+        .collect();
+    assert_eq!(names, ["Hidden"]);
+    assert_eq!(
+        read(
+            write(&interface).expect("publishable interface").as_bytes(),
+            "Probe"
+        ),
+        Ok(interface)
+    );
+}
+
+#[test]
 fn support_projection_closure_handles_cycles_and_drops_unused_records() {
     use super::{Decl, Entity, Export, SupportType};
     use crate::types::TypeDef;

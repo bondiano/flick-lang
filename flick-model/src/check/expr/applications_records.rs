@@ -88,6 +88,11 @@ impl Checker<'_> {
             head = g;
         }
         args.reverse();
+        if let Term::Apply(Head::Const(Const::Storage(op)), given) = head
+            && given.is_empty()
+        {
+            return self.storage_application(op, &args);
+        }
         if let Term::Apply(Head::Con(c), given) = head
             && given.len() + args.len() == c.arity
         {

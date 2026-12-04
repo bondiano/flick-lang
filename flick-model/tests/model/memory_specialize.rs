@@ -125,9 +125,9 @@ fn count_spec_boxed_cells(expr: &SpecExpr) -> usize {
                     })
                     .sum::<usize>()
         }
-        SpecExprKind::Tuple(items) | SpecExprKind::List(items) => {
-            items.iter().map(count_spec_boxed_cells).sum()
-        }
+        SpecExprKind::Tuple(items)
+        | SpecExprKind::List(items)
+        | SpecExprKind::Storage(_, items) => items.iter().map(count_spec_boxed_cells).sum(),
         SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
             fields.iter().map(|(_, v)| count_spec_boxed_cells(v)).sum()
         }

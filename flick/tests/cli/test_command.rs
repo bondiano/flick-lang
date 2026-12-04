@@ -29,7 +29,7 @@ crash : String ->{} Unit
 foreign crash from global "JSON.parse"
 
 note : String ->{Host.Console} Unit
-let note text = Platform.stderr_line text
+let note = Platform.stderr_line
 
 broken : forall e. Failure e ->{} Unit
 let broken _ = todo

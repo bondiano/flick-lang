@@ -1,0 +1,49 @@
+/// Type-level operations on the visible fields of structural records.
+module Row exposing (..)
+
+@lang row_truth
+/// The result of testing a field label.
+kind Truth = @lang row_yes Yes | @lang row_no No
+
+@lang row_field_type
+/// The optional field type returned by `Lookup`.
+kind FieldType = @lang row_none None | @lang row_some Some Type
+
+@lang row_keys
+/// A list of field labels in canonical order.
+kind Keys = @lang row_nil Nil | @lang row_cons Cons Symbol Keys
+
+type Labels : Type -> List Symbol
+@lang row_labels
+/// The labels of a closed record in canonical order.
+type Labels
+
+type Lookup : Symbol -> Type -> Option Type
+@lang row_lookup
+/// The type of a known field. Absence requires a closed row or a `Record.Lacks` constraint.
+type Lookup
+
+type HasKey : Symbol -> Type -> Truth
+@lang row_has_key
+/// Whether a record contains the label.
+type HasKey
+
+type MapTypes : (Type -> Type) -> Type -> Type
+@lang row_map_types
+/// Apply a type function to each field type, retaining the field names.
+type MapTypes
+
+type FilterKeys : (Symbol -> Truth) -> Type -> Type
+@lang row_filter_keys
+/// Retain fields whose labels satisfy the predicate.
+type FilterKeys
+
+type RenameKeys : (Symbol -> Symbol) -> Type -> Type
+@lang row_rename_keys
+/// Rename each field. Every resulting label must be valid and unique.
+type RenameKeys
+
+type Overlay : Type -> Type -> Type
+@lang row_overlay
+/// Combine two records, using the right field type when labels coincide.
+type Overlay

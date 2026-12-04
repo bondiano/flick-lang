@@ -141,6 +141,16 @@ name : forall fields. { name : String | fields } -> String
 let name value = value.name
 ```
 
+A field declaration can mark a slot as mutable or atomic. Put the modifier
+before the label in the type. The initializer still uses `label = value`.
+`atomic : Bool` declares an ordinary field named `atomic`. When a field also
+has an attribute, put the attribute on its own line so the modifier starts
+the field declaration.
+
+```flick
+type alias Counters = { title : String; mut count : Int; atomic requests : Int }
+```
+
 `{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
 including its type. Multiple spreads may appear anywhere; the rightmost entry
 for a label wins. A label explicitly written twice in a literal, or repeated
