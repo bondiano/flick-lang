@@ -32,6 +32,8 @@ use super::machine_unwind::Discard;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
 
+pub(crate) use crate::tier0::program::LinkedPlugins;
+
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
     pub(super) image: &'p Prepared,
@@ -128,6 +130,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) record_reads: ReadCaches,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    pub(super) plugins: Option<LinkedPlugins>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -247,6 +250,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             instrumentation: None,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            plugins: None,
         }
     }
 }

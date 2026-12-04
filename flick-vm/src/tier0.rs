@@ -46,6 +46,8 @@ pub(crate) use record_fields::{RecordFields, RecordShape};
 pub(crate) type ClosureParts = (memory::CodeId, Vec<Value>);
 mod record_update;
 mod shape_pool;
+#[cfg(feature = "vm-plugins")]
+pub use program::execute_main_with_plugins;
 pub use program::{
     DiscoveredTest, Executed, ExecutionReport, OnlyMode, ProgramOutcome, TestCaseResult,
     TestRunOptions, TestRunOutcome, discover_tests_program_with_host, execute_main_program,

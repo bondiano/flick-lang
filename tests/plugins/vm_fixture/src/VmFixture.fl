@@ -1,0 +1,14 @@
+// The functions of the VM plugin `vm_fixture`, which the VM links before
+// the program runs.
+module VmFixture exposing (hot_mix, host_greet)
+
+/// `a * 3 + b * 7 + 1`: an intrinsic, which a native region may compute
+/// without crossing into the plugin.
+hot_mix : Int -> Int -> Int
+foreign pure hot_mix from "plugin:vm_fixture" "hot_mix"
+  arity 2
+
+/// `"hello, " ++ name`: a host function of the plugin.
+host_greet : String ->{} String
+foreign host_greet from "plugin:vm_fixture" "host_greet"
+  arity 1

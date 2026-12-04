@@ -3,9 +3,11 @@
 #![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name};
 
+use super::hot::{HotFunction, HotSet};
 use super::{RegionEntryKind, RegionEntryMeta};
 use crate::tier1::opcode::{Instr, Prepared as Tier1Prepared};
 
@@ -19,6 +21,8 @@ pub(crate) struct RegionPlan {
     pub(crate) closure_table_index: BTreeMap<usize, usize>,
     pub(crate) referenced_globals: Vec<usize>,
     pub(crate) all_deps: BTreeSet<Name>,
+    /// The hot intrinsics the pure functions call, as the region takes them in.
+    pub(crate) hot: Vec<(String, String, Arc<HotFunction>)>,
 }
 
 impl RegionPlan {
@@ -26,7 +30,7 @@ impl RegionPlan {
         clippy::too_many_lines,
         reason = "purity fixed-point, closure table, and dependency plan"
     )]
-    pub(crate) fn analyze(bytecode: &Tier1Prepared) -> Self {
+    pub(crate) fn analyze(bytecode: &Tier1Prepared, hot: &HotSet) -> Self {
         let mut pure_funcs: BTreeSet<usize> = bytecode
             .functions
             .iter()
@@ -34,7 +38,7 @@ impl RegionPlan {
             .filter_map(|(idx, func)| {
                 func.instructions
                     .iter()
-                    .all(is_pure_instr_syntax)
+                    .all(|instr| is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some())
                     .then_some(idx)
             })
             .collect();
@@ -129,6 +133,19 @@ impl RegionPlan {
             });
         }
 
+        let mut used_hot: Vec<(String, String, Arc<HotFunction>)> = Vec::new();
+        for &code in &pure_funcs {
+            for instr in &bytecode.functions[code].instructions {
+                if let Some(called) = hot_call(instr, hot)
+                    && !used_hot
+                        .iter()
+                        .any(|(p, n, _)| (p, n) == (&called.0, &called.1))
+                {
+                    used_hot.push(called.clone());
+                }
+            }
+        }
+
         Self {
             pure_funcs,
             entries,
@@ -137,8 +154,37 @@ impl RegionPlan {
             closure_table_index,
             referenced_globals: all_referenced_globals.into_iter().collect(),
             all_deps,
+            hot: used_hot,
         }
     }
+}
+
+/// The hot intrinsic an instruction calls with the arguments it takes.
+#[cfg(feature = "vm-plugins")]
+pub(crate) fn hot_call<'a>(
+    instr: &Instr,
+    hot: &'a HotSet,
+) -> Option<&'a (String, String, Arc<HotFunction>)> {
+    let Instr::Plugin {
+        plugin,
+        name,
+        intrinsic: true,
+        args,
+        ..
+    } = instr
+    else {
+        return None;
+    };
+    hot.iter()
+        .find(|(p, n, f)| p == plugin && n == name && f.arity == args.len())
+}
+
+#[cfg(not(feature = "vm-plugins"))]
+pub(crate) const fn hot_call<'a>(
+    _instr: &Instr,
+    _hot: &'a HotSet,
+) -> Option<&'a (String, String, Arc<HotFunction>)> {
+    None
 }
 
 fn compute_escaped_loop_exits(
@@ -318,8 +364,19 @@ fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::Loop { .. }
                 | Instr::Branch { .. }
                 | Instr::CompareBranch { .. }
-        )
+        ) || is_plugin_call(instr)
     })
+}
+
+/// A plugin call left in a pure function is a hot intrinsic's.
+#[cfg(feature = "vm-plugins")]
+const fn is_plugin_call(instr: &Instr) -> bool {
+    matches!(instr, Instr::Plugin { .. })
+}
+
+#[cfg(not(feature = "vm-plugins"))]
+const fn is_plugin_call(_instr: &Instr) -> bool {
+    false
 }
 
 fn entry_applies_impure_closure(

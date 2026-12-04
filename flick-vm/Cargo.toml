@@ -18,6 +18,9 @@ record-shapes = []
 http = ["native-host"]
 ffi = ["native-host"]
 native-regions = ["dep:wasm-encoder", "dep:wasmparser", "dep:wasmtime"]
+# VM plugins: components of `flick:vm-plugin` (flick-plugin/wit/vm) that add
+# intrinsics, host functions and preparation passes; wasmtime runs them natively
+vm-plugins = ["dep:flick-backend", "dep:wasmtime", "wasmtime?/component-model", "wasm-encoder?/wasmparser"]
 
 [[example]]
 name = "record_shapes_bench"
@@ -26,6 +29,7 @@ required-features = ["record-shapes"]
 [dependencies]
 base64 = "0.22.1"
 ciborium = "0.2.2"
+flick-backend = { path = "../flick-backend", optional = true }
 flick-core = { path = "../flick-core", default-features = false }
 num-bigint = "0.5.1"
 num-traits = "0.2.19"
@@ -45,3 +49,4 @@ rustix = { version = "1.1.6", features = ["fs", "net", "process"], optional = tr
 
 [dev-dependencies]
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std"] }
+flick-test-vm-fixture = { path = "../tests/plugins/vm_fixture/plugin" }

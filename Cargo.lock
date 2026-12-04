@@ -1167,6 +1167,14 @@ name = "flick-test-support"
 version = "0.1.0"
 
 [[package]]
+name = "flick-test-vm-fixture"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "flick-plugin",
+]
+
+[[package]]
 name = "flick-test-wasm-peer"
 version = "0.1.0"
 dependencies = [
@@ -1179,7 +1187,9 @@ version = "0.2.0"
 dependencies = [
  "base64",
  "ciborium",
+ "flick-backend",
  "flick-core",
+ "flick-test-vm-fixture",
  "num-bigint",
  "num-traits",
  "regex-automata",
