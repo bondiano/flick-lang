@@ -1,9 +1,9 @@
 //! Structural record and tuple dictionary operations for the reference model.
 use std::rc::Rc;
 
-use crate::syntax::Term;
+use crate::syntax::{Arm, Pat, Term};
 
-use super::{concat, cond, list};
+use super::{concat, cond, data, list, model, prelude};
 
 /// The values of the fields, and their labels if a record.
 type Fields = (Vec<Term>, Option<Vec<Rc<str>>>);
@@ -71,4 +71,70 @@ pub(super) fn struct_eq(args: &[Term], _: &mut String) -> Result<Term, String> {
         .fold(Term::bool(true), |rest, ((x, y), d)| {
             cond(field_call(d, "eq", [x, y]), rest, Term::bool(false))
         }))
+}
+
+/// The first field whose `compare` is not `EQ` decides, in label order.
+pub(super) fn struct_compare(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let dicts = list(&args[0])?;
+    let ((xs, _), (ys, _)) = (fields(&args[1])?, fields(&args[2])?);
+    let pairs: Vec<_> = xs.into_iter().zip(ys).zip(dicts).collect();
+    let equal = data(prelude("Ordering", "EQ", 0), Vec::new());
+    Ok(pairs.into_iter().rev().fold(equal, |rest, ((x, y), d)| {
+        let arms = [
+            Arm {
+                pat: Pat::Con(prelude("Ordering", "EQ", 0), Rc::from([])),
+                guard: None,
+                body: rest,
+            },
+            Arm {
+                pat: Pat::Var("$o".into()),
+                guard: None,
+                body: Term::Var("$o".into()),
+            },
+        ];
+        Term::Match(Rc::new(field_call(d, "compare", [x, y])), Rc::from(arms))
+    }))
+}
+
+/// The record of the compiler-owned instance of `class` for a record or a
+/// tuple whose fields have the dictionaries `fields`.
+pub fn structural_dict(class: &str, fields: &[Term]) -> Term {
+    let list = Term::List(fields.into());
+    let var = |x: &str| Term::Var(x.into());
+    let (name, body) = match class {
+        "Show" => (
+            "show",
+            Term::lam("$v", Term::apps(model("structShow"), [list, var("$v")])),
+        ),
+        "Eq" => (
+            "eq",
+            Term::lam(
+                "$a",
+                Term::lam(
+                    "$b",
+                    Term::apps(model("structEq"), [list, var("$a"), var("$b")]),
+                ),
+            ),
+        ),
+        "Ord" => {
+            // `Eq a => Ord a`: the fields' `Eq` are their `Ord`'s superclass
+            let eqs = fields
+                .iter()
+                .map(|d| Term::Field(Rc::new(d.clone()), "$Eq".into()));
+            let compare = Term::lam(
+                "$a",
+                Term::lam(
+                    "$b",
+                    Term::apps(model("structCompare"), [list, var("$a"), var("$b")]),
+                ),
+            );
+            let eq = structural_dict("Eq", &eqs.collect::<Vec<_>>());
+            return Term::Record(Rc::from([("$Eq".into(), eq), ("compare".into(), compare)]));
+        }
+        other => (
+            "compare",
+            Term::Stuck(format!("the instance `{other}` of a record or tuple").into()),
+        ),
+    };
+    Term::Record(Rc::from([(Rc::from(name), body)]))
 }

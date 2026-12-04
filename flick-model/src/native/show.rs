@@ -8,6 +8,7 @@ use std::rc::Rc;
 use flick_core::opt::{js_number, json_string};
 
 use super::{concat, data, list, prelude};
+use crate::eval::compare_lits;
 use crate::syntax::{Arm, Head, Lit, Pat, Term};
 
 /// `Show` of a primitive.
@@ -89,36 +90,11 @@ fn ordering(o: Ordering) -> Term {
 /// zeros and all NaNs equal; strings by UTF-16 code units.
 pub fn compare(args: &[Term], _: &mut String) -> Result<Term, String> {
     let o = match (&args[0], &args[1]) {
-        (Term::Lit(Lit::Int(a)), Term::Lit(Lit::Int(b))) => a.cmp(b),
-        (Term::Lit(Lit::Int8(a)), Term::Lit(Lit::Int8(b))) => a.cmp(b),
-        (Term::Lit(Lit::Int16(a)), Term::Lit(Lit::Int16(b))) => a.cmp(b),
-        (Term::Lit(Lit::Int64(a)), Term::Lit(Lit::Int64(b))) => a.cmp(b),
-        (Term::Lit(Lit::UInt8(a)), Term::Lit(Lit::UInt8(b))) => a.cmp(b),
-        (Term::Lit(Lit::UInt16(a)), Term::Lit(Lit::UInt16(b))) => a.cmp(b),
-        (Term::Lit(Lit::UInt32(a)), Term::Lit(Lit::UInt32(b))) => a.cmp(b),
-        (Term::Lit(Lit::UInt64(a)), Term::Lit(Lit::UInt64(b))) => a.cmp(b),
-        (Term::Lit(Lit::BigInt(a)), Term::Lit(Lit::BigInt(b))) => a.cmp(b),
-        (Term::Lit(Lit::Float(a)), Term::Lit(Lit::Float(b))) => match (a.is_nan(), b.is_nan()) {
-            (true, true) => Ordering::Equal,
-            (true, false) => Ordering::Greater,
-            (false, true) => Ordering::Less,
-            (false, false) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
-        },
-        (Term::Lit(Lit::Float32(a)), Term::Lit(Lit::Float32(b))) => {
-            match (a.is_nan(), b.is_nan()) {
-                (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
-            }
-        }
-        (Term::Lit(Lit::String(a)), Term::Lit(Lit::String(b))) => {
-            a.encode_utf16().cmp(b.encode_utf16())
-        }
-        (Term::Lit(Lit::Bool(a)), Term::Lit(Lit::Bool(b))) => a.cmp(b),
-        (a, b) => return Err(format!("{a:?} and {b:?}")),
+        (Term::Lit(a), Term::Lit(b)) => compare_lits(a, b),
+        _ => None,
     };
-    Ok(ordering(o))
+    o.map(ordering)
+        .ok_or_else(|| format!("{:?} and {:?}", args[0], args[1]))
 }
 
 /// The first pair `cmp` does not find equal decides; then the lengths.
