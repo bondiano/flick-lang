@@ -27,6 +27,8 @@ impl LowerCtx<'_, '_> {
         for (i, (pty, stage)) in params.into_iter().enumerate() {
             let pname = format!("$box_arg_{i}");
             spec_params.push(SpecParam {
+                #[cfg(feature = "perceus")]
+                boxed_ty: Some(pty.clone()),
                 pat: SpecPat::Bind(pname.clone()),
                 stage,
                 rep: ValueRep::Boxed,
@@ -86,6 +88,21 @@ impl LowerCtx<'_, '_> {
             expr.rep = ValueRep::Boxed;
             return expr;
         }
+        #[cfg(feature = "perceus")]
+        let concrete_params: Vec<_> = {
+            let signature = expr.ty.as_ref().map_or_default(|ty| ty.fun_stages().0);
+            params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| match &p.rep {
+                    ValueRep::Unboxed(ty) => Some(ty.clone()),
+                    ValueRep::Boxed => p
+                        .boxed_ty
+                        .clone()
+                        .or_else(|| signature.get(i).map(|(ty, _)| (*ty).clone())),
+                })
+                .collect()
+        };
         let param_specs: Vec<(ValueRep, Stage)> =
             params.iter().map(|p| (p.rep.clone(), p.stage)).collect();
         let body_rep = body.rep.clone();
@@ -95,6 +112,8 @@ impl LowerCtx<'_, '_> {
         for (i, (prep, stage)) in param_specs.into_iter().enumerate() {
             let pname = format!("$box_arg_cb_{i}");
             outer_params.push(SpecParam {
+                #[cfg(feature = "perceus")]
+                boxed_ty: concrete_params[i].clone(),
                 pat: SpecPat::Bind(pname.clone()),
                 stage,
                 rep: ValueRep::Boxed,

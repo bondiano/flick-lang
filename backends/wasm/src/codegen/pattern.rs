@@ -20,8 +20,10 @@ impl Body {
         self.lower(genr, value)?;
         let base = self.save(ValType::I64);
         self.op(I::Block(BlockType::Result(ValType::I64)));
+        self.ownership.plan.enter_match(value, base);
         for arm in arms {
             let outer = self.names.clone();
+            self.shadow_pattern(&arm.pat);
             self.pattern(genr, &arm.pat, base, value.ty.as_ref(), span)?;
             self.op(I::If(BlockType::Empty));
             if let Some(guard) = &arm.guard {
@@ -36,6 +38,7 @@ impl Body {
             self.op(I::End);
             self.names = outer;
         }
+        self.ownership.plan.leave_match(value);
         self.ops([I::Unreachable, I::End]);
         Ok(())
     }
@@ -48,10 +51,19 @@ impl Body {
         ty: Option<&TypeRef>,
         span: Span,
     ) -> Result<()> {
+        self.shadow_pattern(pat);
         self.pattern(genr, pat, value, ty, span)?;
         self.op(I::I32Eqz);
         self.trap_if();
         Ok(())
+    }
+
+    fn shadow_pattern(&mut self, pat: &SpecPat) {
+        let mut names = Vec::new();
+        binders(pat, &mut names);
+        for name in names {
+            self.names.remove(name);
+        }
     }
 
     fn pattern(
@@ -67,7 +79,12 @@ impl Body {
         match pat {
             SpecPat::Wild => self.op(I::I32Const(1)),
             SpecPat::Bind(name) => {
+                let kind = match ty {
+                    Some(ty) => genr.kind(ty)?,
+                    None => self.local_kind(value),
+                };
                 let local = *self.names.entry(name.clone()).or_insert_with(|| value);
+                self.ownership.kinds.insert(local, kind);
                 if local != value {
                     self.ops([I::LocalGet(value), I::LocalSet(local)]);
                 }
@@ -245,6 +262,13 @@ impl Body {
         }
         if let Some(rest) = rest {
             let desc = self.allocate(genr, 8, 4);
+            self.ops([
+                I::LocalGet(desc),
+                I::LocalGet(value),
+                I::I32WrapI64,
+                I::I32Load(mem(0, 2)),
+                I::Call(genr.link),
+            ]);
             self.ops([
                 I::LocalGet(desc),
                 I::LocalGet(value),

@@ -17,17 +17,38 @@ its declared interface type. The internal representation and its RC header
 stay private to the module. [32-bit layout](../../flick-backend-support/src/layout/primitives.rs) ·
 [Numeric policy](numeric-policy.md)
 
-Each owning local, captured environment and owning heap edge holds one
-reference. Duplication retains it, transfer moves it, and release at zero
-drops its owning fields. Reuse requires the layout and uniqueness tests in the
-memory IR. A recursive function refers to its code directly or shares a
-separate lexical environment. Ordinary counted edges form an acyclic graph.
-A `Ref` can participate in a source-level cycle because the root arena owns
-its payload and the handle is nonowning. An overwrite releases the old
-payload. At owner close, settle children and hooks, run finalizers in LIFO
-order, then detach *all* cell payloads before dropping them and retiring
-storage. Apply the same close order on typed abort and cancellation.
-[Ownership and cycle policy](../formal/memory.md)
+The direct backend emits a counted heap in linear memory. Each owning local,
+captured environment and heap edge holds a reference. Releasing the last
+reference also releases the object's children and returns its storage to the
+allocator. Record updates and compatible variant reconstructions can reuse
+their input in place when the compiler identifies a last use and the runtime
+confirms unique ownership and the expected layout. Released blocks can also serve later allocations. Linear memory keeps
+the pages it has grown. [Ownership and cycle policy](../formal/memory.md) ·
+[Direct Wasm ownership benchmark](../../tools/wasm-perceus/README.md)
+
+The shared memory model permits cycles through root-arena-owned `Ref` cells.
+Its close protocol settles children and hooks, runs finalizers in LIFO order,
+then detaches all cell payloads before dropping them and retiring storage.
+The direct seed continues to reject local storage. [Memory model](../formal/memory.md#5-cycles-through-ref)
+
+Raw core exports borrow arguments for the call. A complex result carries one
+ownership token for its managed storage, even if it aliases a managed argument
+or field. A core host calls `flick_release` once for that result and uses
+`flick_retain` to acquire another token. For a closure, the counted address
+is its environment pointer. Static values require no storage retirement. When
+a host supplies an unmanaged pointer, the host keeps its backing storage alive
+for the lifetime of every alias, including returned aliases. A host that needs
+counted input storage can construct the guest representation with
+`flick_rc_alloc` and record owning references with `flick_rc_link`.
+
+WIT callers pass interface values. The adapter copies strings, buffers and
+nested values into independently owned guest storage when lifting. A pointer
+field owns its child. A copied inline aggregate passes ownership of its child
+references to the enclosing object. On export, lowering copies the result to
+canonical buffers before releasing the guest result. Canonical buffers returned
+to the host live through post-return. On import, the adapter lifts the host
+result before resetting that call's canonical scratch space. A WIT `result`
+uses this path for either case. [Component adapters](../../backends/wasm/src/component/abi/call.rs)
 
 Strings hold UTF-16 code units in little-endian memory. Length and slice
 indices count those units, including individual surrogate halves. Lift and
@@ -38,9 +59,8 @@ such data. An SDK source span counts UTF-8 bytes. For example, in `a😀b`
 the `b` starts at byte 5 and UTF-16 index 3. Use a boundary conversion when
 slicing the author's text. During a call, the guest allocator must support
 a resize as well as an initial allocation. Wasmtime can reserve twice the
-input UTF-8 byte length, transcode and shrink the buffer. A result stays
-live through lifting and the guest releases its owned temporary storage in
-post-return. [Flick strings](../../packages/core/src/String.fl) ·
+input UTF-8 byte length, transcode and shrink the buffer.
+[Flick strings](../../packages/core/src/String.fl) ·
 [Plugin spans](../../flick-plugin/wit/plugin.wit)
 
 ## Calls and host capabilities

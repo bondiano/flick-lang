@@ -1,0 +1,16 @@
+module Boundary exposing (measure, tag)
+
+@export "tag"
+tag : String -> String
+let tag text = text ++ "!"
+
+text : Int -> String
+foreign pure text from "wit:bench:memory/input" "text"
+
+lengths : Int -> Int -> Int
+let rec lengths left sum =
+  if left == 0 then sum else lengths (left - 1) (sum + String.length (text left))
+
+@export "measure"
+measure : Int -> Int
+let measure n = lengths n 0

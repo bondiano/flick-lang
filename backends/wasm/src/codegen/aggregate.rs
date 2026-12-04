@@ -35,6 +35,15 @@ pub(super) fn typed(e: &SpecExpr) -> Result<&TypeRef> {
     }
 }
 
+/// Box and unbox share a carrier in the direct backend. Inspect the expression
+/// beneath those coercions when recognizing a literal or a local operand.
+pub(super) fn uncoerced(mut expr: &SpecExpr) -> &SpecExpr {
+    while let E::Box { expr: inner, .. } | E::Unbox { expr: inner, .. } = &expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
 pub(super) fn list_item(ty: &TypeRef, span: Span) -> Result<&TypeRef> {
     if let IrType::Named { args, .. } = &**ty
         && let [item] = args.as_slice()
@@ -157,14 +166,9 @@ impl Body {
         value: u32,
         span: Span,
     ) -> Result<()> {
-        self.store_value(
-            &genr.layout(&field.ty)?,
-            field.is_pointer(),
-            field.offset,
-            base,
-            value,
-            span,
-        )
+        let layout = genr.layout(&field.ty)?;
+        self.link_stored(genr, base, &layout, field.is_pointer(), value, span)?;
+        self.store_value(&layout, field.is_pointer(), field.offset, base, value, span)
     }
 
     pub fn new_value(
@@ -195,6 +199,8 @@ impl Body {
                     return Err(CodegenError::at(e.span, "expected a closed record layout"));
                 };
                 let ptr = self.new_value(genr, &layout, e.span)?;
+                let tag = genr.layout_tag(ty)?;
+                self.ops([I::LocalGet(ptr), I::I32Const(tag), I::Call(genr.set_layout)]);
                 for (name, expr) in fields {
                     let field =
                         record
@@ -235,15 +241,16 @@ impl Body {
                     .iter()
                     .find(|f| f.label == *label)
                     .ok_or_else(|| CodegenError::at(e.span, "missing field layout"))?;
-                self.lower(genr, record)?;
-                let saved = self.save(ValType::I64);
-                return self.read_field(genr, saved, &field.field, e.span);
+                return self.project_record_field(genr, record, &field.field, e.span);
             }
-            E::RecordOverlay(left, right) => self.overlay(genr, left, right, &layout, e.span)?,
+            E::RecordOverlay(left, right) => {
+                self.overlay(genr, left, right, ty, &layout, e.span)?
+            }
             E::UpdateByLabel { record, fields } => self.updated_record(
                 genr,
                 record,
                 fields.iter().map(|(label, e)| (label.as_str(), e)),
+                ty,
                 &layout,
                 e.span,
             )?,
@@ -251,25 +258,13 @@ impl Body {
                 genr,
                 record,
                 fields.iter().map(|(label, _, _, e)| (label.as_str(), e)),
+                ty,
                 &layout,
                 e.span,
             )?,
             E::List(items) => self.list_literal(genr, items, ty, e.span)?,
             E::Construct { ctor, dicts, .. } if dicts.is_empty() => {
-                let mut result = ty;
-                for _ in 0..ctor.arity {
-                    let IrType::Fun { result: next, .. } = &**result else {
-                        return Err(CodegenError::at(
-                            e.span,
-                            "constructor arity disagrees with its type",
-                        ));
-                    };
-                    result = next;
-                }
-                let layout = genr.layout(result)?;
-                return self.curry(genr, ctor.arity, &mut |b, g, args| {
-                    b.variant(g, &layout, &ctor.name, args, e.span)
-                });
+                return self.constructor(genr, ty, ctor, e.span);
             }
             _ => {
                 return Err(CodegenError::at(
@@ -282,92 +277,29 @@ impl Body {
         Ok(())
     }
 
-    fn overlay(
+    fn constructor(
         &mut self,
         genr: &mut Generator<'_>,
-        left: &SpecExpr,
-        right: &SpecExpr,
-        result: &TypeLayout,
+        ty: &TypeRef,
+        ctor: &flick_ir::Constructor,
         span: Span,
-    ) -> Result<u32> {
-        let TypeRepr::Record(result_fields) = &result.repr else {
-            return Err(CodegenError::at(
-                span,
-                "record spread requires a concrete result layout",
-            ));
-        };
-        self.lower(genr, left)?;
-        let first = self.save(ValType::I64);
-        self.lower(genr, right)?;
-        let second = self.save(ValType::I64);
-        let TypeRepr::Record(a) = genr.layout(typed(left)?)?.repr else {
-            return Err(CodegenError::at(
-                left.span,
-                "record spread requires a concrete left operand",
-            ));
-        };
-        let TypeRepr::Record(b) = genr.layout(typed(right)?)?.repr else {
-            return Err(CodegenError::at(
-                right.span,
-                "record spread requires a concrete right operand",
-            ));
-        };
-        let ptr = self.new_value(genr, result, span)?;
-        for dest in &result_fields.fields {
-            let (src, field) = b
-                .fields
-                .iter()
-                .find(|f| f.label == dest.label)
-                .map(|f| (second, f))
-                .or_else(|| {
-                    a.fields
-                        .iter()
-                        .find(|f| f.label == dest.label)
-                        .map(|f| (first, f))
-                })
-                .ok_or_else(|| CodegenError::at(span, "record spread has no source field"))?;
-            self.read_field(genr, src, &field.field, span)?;
-            let value = self.save(ValType::I64);
-            self.write_field(genr, ptr, &dest.field, value, span)?;
+    ) -> Result<()> {
+        let mut result = ty;
+        for _ in 0..ctor.arity {
+            let IrType::Fun { result: next, .. } = &**result else {
+                return Err(CodegenError::at(
+                    span,
+                    "constructor arity disagrees with its type",
+                ));
+            };
+            result = next;
         }
-        Ok(ptr)
-    }
-
-    fn updated_record<'a>(
-        &mut self,
-        genr: &mut Generator<'_>,
-        record: &SpecExpr,
-        fields: impl Iterator<Item = (&'a str, &'a SpecExpr)>,
-        layout: &TypeLayout,
-        span: Span,
-    ) -> Result<u32> {
-        let TypeRepr::Record(shape) = &layout.repr else {
-            return Err(CodegenError::at(span, "missing record shape"));
-        };
-        self.lower(genr, record)?;
-        let original = self.save(ValType::I64);
-        let ptr = self.new_value(genr, layout, span)?;
-        self.ops([
-            I::LocalGet(ptr),
-            I::LocalGet(original),
-            I::I32WrapI64,
-            I::I32Const(as_u32(layout.size, span)?.cast_signed()),
-            I::MemoryCopy {
-                src_mem: 0,
-                dst_mem: 0,
-            },
-        ]);
-        for (label, expr) in fields {
-            let field = shape
-                .fields
-                .iter()
-                .find(|f| f.label == label)
-                .ok_or_else(|| CodegenError::at(span, "invalid source record field"))?;
-            self.lower(genr, expr)?;
-            let value = self.save(ValType::I64);
-            self.write_field(genr, ptr, &field.field, value, expr.span)?;
-        }
-        Ok(ptr)
+        let layout = genr.layout(result)?;
+        let (params, kind) = genr.signature_kinds(ty, ctor.arity, span)?;
+        self.curry(genr, &params, kind, &mut |b, g, args| {
+            b.variant(g, &layout, &ctor.name, args, span)?;
+            Ok(false)
+        })
     }
 
     fn list_literal(
@@ -386,6 +318,7 @@ impl Body {
         for (i, item) in items.iter().enumerate() {
             self.lower(genr, item)?;
             let value = self.save(ValType::I64);
+            self.link_stored(genr, data, &item_layout, false, value, item.span)?;
             self.store_value(
                 &item_layout,
                 false,
@@ -396,6 +329,7 @@ impl Body {
             )?;
         }
         let desc = self.allocate(genr, 8, 4);
+        self.ops([I::LocalGet(desc), I::LocalGet(data), I::Call(genr.link)]);
         self.ops([
             I::LocalGet(desc),
             I::LocalGet(data),
@@ -415,6 +349,19 @@ impl Body {
         args: &[u32],
         span: Span,
     ) -> Result<()> {
+        let ptr = self.new_value(genr, layout, span)?;
+        self.write_variant(genr, layout, name, args, span, ptr)
+    }
+
+    pub(super) fn write_variant(
+        &mut self,
+        genr: &mut Generator<'_>,
+        layout: &TypeLayout,
+        name: &str,
+        args: &[u32],
+        span: Span,
+        ptr: u32,
+    ) -> Result<()> {
         let TypeRepr::Data(data) = &layout.repr else {
             return Err(CodegenError::at(span, "missing variant layout"));
         };
@@ -429,7 +376,6 @@ impl Body {
                 "constructor field count disagrees with layout",
             ));
         }
-        let ptr = self.new_value(genr, layout, span)?;
         if let Some(tag) = variant.tag {
             match &data.discriminant {
                 Discriminant::Tag { width, offset } | Discriminant::Niche { width, offset, .. } => {

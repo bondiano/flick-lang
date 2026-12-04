@@ -1,12 +1,13 @@
 //! Curried closure entries take (closure, argument). The closure packs its
 //! table slot in the low word and its captured environment pointer in the high.
 
-use flick_backend_support::specialize::{SpecExpr, SpecParam, SymbolId, ValueRep};
-use flick_ir::Span;
+use flick_backend_support::specialize::{SpecExpr, SpecParam, SpecPat, SymbolId, ValueRep};
+use flick_ir::{IrType, Span, TypeRef};
 use wasm_encoder::{Instruction as I, ValType};
 
 use super::body::{Body, mem};
 use super::module::Generator;
+use super::ownership::Kind;
 use super::{CodegenError, Result};
 
 impl Body {
@@ -18,6 +19,9 @@ impl Body {
     ) -> Result<bool> {
         use flick_backend_support::specialize::SpecExprKind as E;
         use std::collections::VecDeque;
+        if self.saturated_constructor(g, expression)? {
+            return Ok(true);
+        }
         let mut current = expression;
         let mut stages = Vec::new();
         while let E::App {
@@ -67,20 +71,12 @@ impl Body {
         }
         let mut arguments = vec![0; n];
         for i in evaluation {
-            self.lower(g, stages[n - 1 - i].0)?;
+            self.expr(g, stages[n - 1 - i].0, false)?;
             arguments[i] = self.save(ValType::I64);
         }
-        let mark = if !tail
-            && expression
-                .ty
-                .as_ref()
-                .is_some_and(|ty| matches!(g.escapes(ty), Ok(false)))
-        {
-            self.op(I::GlobalGet(0));
-            Some(self.save(ValType::I32))
-        } else {
-            None
-        };
+        if tail {
+            self.clean_tail(g);
+        }
         for arg in arguments {
             self.op(I::LocalGet(arg));
         }
@@ -89,9 +85,6 @@ impl Body {
         } else {
             I::Call(index)
         });
-        if let Some(mark) = mark {
-            self.ops([I::LocalGet(mark), I::GlobalSet(0)]);
-        }
         Ok(true)
     }
 
@@ -115,7 +108,7 @@ impl Body {
         });
     }
 
-    fn capture(&mut self, genr: &Generator<'_>, entry: u32, locals: &[u32]) -> Result<()> {
+    fn capture(&mut self, genr: &Generator<'_>, entry: u32, locals: &[(u32, Kind)]) -> Result<()> {
         let bytes = u32::try_from(locals.len())
             .ok()
             .and_then(|n| n.checked_mul(8))
@@ -125,7 +118,8 @@ impl Body {
             return Ok(());
         }
         let env = self.allocate(genr, bytes, 8);
-        for (i, &local) in locals.iter().enumerate() {
+        for (i, &(local, kind)) in locals.iter().enumerate() {
+            self.link_value(genr, env, local, kind);
             self.ops([
                 I::LocalGet(env),
                 I::LocalGet(local),
@@ -159,31 +153,65 @@ impl Body {
         genr: &mut Generator<'_>,
         params: &[SpecParam],
         body: &SpecExpr,
+        signature: Option<&TypeRef>,
         recursive: Option<&String>,
     ) -> Result<()> {
         let Some((param, remaining)) = params.split_first() else {
             return self.lower(genr, body);
         };
         let mut entry = Body::new(2);
+        entry.own(0, Kind::Closure);
         let mut captured = vec![];
         for (i, (name, &local)) in self.names.iter().enumerate() {
-            captured.push(local);
+            let kind = self.local_kind(local);
+            captured.push((local, kind));
             let restored = entry.captured(i);
+            entry.ownership.kinds.insert(restored, kind);
             entry.names.insert(name.clone(), restored);
         }
         if let Some(name) = recursive {
-            entry.names.insert(name.clone(), 0);
+            // The environment owns the restored captures for the whole call.
+            // A recursive self-reference borrows it just like another capture.
+            entry.op(I::LocalGet(0));
+            let this = entry.save(ValType::I64);
+            entry.ownership.kinds.insert(this, Kind::Closure);
+            entry.names.insert(name.clone(), this);
         }
+        let signature = signature.and_then(|ty| match &**ty {
+            IrType::Fun { param, result, .. } => Some((param, result)),
+            _ => None,
+        });
         let ty = match &param.rep {
             ValueRep::Unboxed(ty) => Some(ty),
-            ValueRep::Boxed => None,
-        };
-        entry.bind(genr, &param.pat, 1, ty, body.span)?;
+            ValueRep::Boxed => signature
+                .map(|(argument, _)| argument)
+                .or(param.boxed_ty.as_ref())
+                .or_else(|| match (&param.pat, param.binder_reps.as_slice()) {
+                    (SpecPat::Bind(arg), [(name, ValueRep::Unboxed(ty))]) if arg == name => {
+                        Some(ty)
+                    }
+                    _ => None,
+                }),
+        }
+        .ok_or_else(|| {
+            CodegenError::at(body.span, "Wasm callback needs a concrete argument type")
+        })?;
+        entry.own(1, genr.kind(ty)?);
+        entry.bind(genr, &param.pat, 1, Some(ty), body.span)?;
         if remaining.is_empty() {
+            entry.prepare_plan(genr, body)?;
             entry.expr(genr, body, true)?;
         } else {
-            entry.lambda(genr, remaining, body, None)?;
+            entry.lambda(
+                genr,
+                remaining,
+                body,
+                signature.map(|(_, result)| result),
+                None,
+            )?;
+            entry.retain_top(genr, Kind::Closure);
         }
+        entry.clean(genr, 0);
         let idx = genr.reserve(vec![ValType::I64; 2], Some(ValType::I64));
         genr.set(idx, entry);
         self.capture(genr, idx, &captured)
@@ -194,22 +222,35 @@ impl Body {
     pub fn curry(
         &mut self,
         genr: &mut Generator<'_>,
-        arity: usize,
-        build: &mut impl FnMut(&mut Body, &mut Generator<'_>, &[u32]) -> Result<()>,
+        params: &[Kind],
+        result: Kind,
+        build: &mut impl FnMut(&mut Body, &mut Generator<'_>, &[u32]) -> Result<bool>,
     ) -> Result<()> {
-        if arity == 0 {
-            return build(self, genr, &[]);
+        if params.is_empty() {
+            if build(self, genr, &[])? {
+                self.track_top(result);
+            }
+            return Ok(());
         }
         let mut next = None;
-        for n in (0..arity).rev() {
+        for n in (0..params.len()).rev() {
             let mut entry = Body::new(2);
+            entry.own(0, Kind::Closure);
+            entry.own(1, params[n]);
             let mut args = (0..n).map(|i| entry.captured(i)).collect::<Vec<_>>();
             args.push(1);
             if let Some(target) = next {
-                entry.capture(genr, target, &args)?;
-            } else {
-                build(&mut entry, genr, &args)?;
+                let captures = args
+                    .iter()
+                    .copied()
+                    .zip(params.iter().copied())
+                    .collect::<Vec<_>>();
+                entry.capture(genr, target, &captures)?;
+                entry.retain_top(genr, Kind::Closure);
+            } else if !build(&mut entry, genr, &args)? {
+                entry.retain_top(genr, result);
             }
+            entry.clean(genr, 0);
             let idx = genr.reserve(vec![ValType::I64; 2], Some(ValType::I64));
             genr.set(idx, entry);
             next = Some(idx);
@@ -217,10 +258,21 @@ impl Body {
         self.capture(genr, next.expect("nonzero curry arity"), &[])
     }
 
+    /// The caller of a curried wrapper already owns its incoming closure and argument.
+    /// Forward fresh tokens for captured values before disposing the environment.
+    pub fn forward(&mut self, genr: &Generator<'_>, target: u32, args: &[u32], kinds: &[Kind]) {
+        for (&arg, &kind) in args.iter().zip(kinds) {
+            self.retain_value(genr, arg, kind);
+            self.op(I::LocalGet(arg));
+        }
+        self.op(I::Call(target));
+    }
+
     pub fn foreign(
         &mut self,
         genr: &mut Generator<'_>,
         symbol: &SymbolId,
+        ty: &TypeRef,
         span: Span,
     ) -> Result<()> {
         let import = genr
@@ -228,14 +280,37 @@ impl Body {
             .get(symbol)
             .cloned()
             .ok_or_else(|| CodegenError::at(span, "missing Wasm foreign import"))?;
-        self.curry(genr, import.params.len(), &mut |body, _genr, args| {
+        let (params, result) = genr.signature_kinds(ty, import.params.len(), span)?;
+        self.curry(genr, &params, result, &mut |body, _genr, args| {
             for (&arg, &ty) in args.iter().zip(&import.params) {
                 body.op(I::LocalGet(arg));
                 body.native(ty);
             }
             body.op(I::Call(import.index));
             body.carrier(import.result, import.signed);
-            Ok(())
+            Ok(true)
         })
+    }
+}
+
+impl Generator<'_> {
+    pub fn signature_kinds(
+        &mut self,
+        mut ty: &TypeRef,
+        arity: usize,
+        span: Span,
+    ) -> Result<(Vec<Kind>, Kind)> {
+        let mut params = Vec::with_capacity(arity);
+        for _ in 0..arity {
+            let IrType::Fun { param, result, .. } = &**ty else {
+                return Err(CodegenError::at(
+                    span,
+                    "Wasm function lacks its argument type",
+                ));
+            };
+            params.push(self.kind(param)?);
+            ty = result;
+        }
+        Ok((params, self.kind(ty)?))
     }
 }

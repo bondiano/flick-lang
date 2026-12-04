@@ -1,11 +1,11 @@
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::{Body, Ids, Kind, Result, Shape, mem, word};
+use super::{Body, Heap, Ids, Kind, Result, Shape, mem, word};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Direction {
-    Lift,
-    Lower,
+    Lift(Heap),
+    Lower(u32),
 }
 
 #[derive(Clone, Copy)]
@@ -14,54 +14,21 @@ struct Element {
     align: u32,
 }
 
-impl Body {
-    pub(super) fn lift_sequence(
-        &mut self,
-        shape: &Shape,
-        ids: Ids<'_>,
-        realloc: u32,
-    ) -> Result<()> {
-        self.sequence(shape, ids, Direction::Lift, realloc)
-    }
-
-    pub(super) fn lower_sequence(
-        &mut self,
-        shape: &Shape,
-        ids: Ids<'_>,
-        realloc: u32,
-    ) -> Result<()> {
-        self.check_at(0, 8, 4);
-        self.sequence(shape, ids, Direction::Lower, realloc)
-    }
-
-    fn sequence(
-        &mut self,
-        shape: &Shape,
-        ids: Ids<'_>,
-        direction: Direction,
-        realloc: u32,
-    ) -> Result<()> {
+impl Element {
+    fn layouts(shape: &Shape, direction: Direction) -> Result<(Self, Self)> {
         let (canonical, flick) = match &shape.kind {
-            Kind::String => (
-                Element {
-                    stride: 2,
-                    align: 2,
-                },
-                Element {
-                    stride: 2,
-                    align: 2,
-                },
-            ),
-            Kind::Bytes => (
-                Element {
-                    stride: 1,
-                    align: 1,
-                },
-                Element {
-                    stride: 1,
-                    align: 1,
-                },
-            ),
+            Kind::String | Kind::Bytes => {
+                let size = if matches!(shape.kind, Kind::String) {
+                    2
+                } else {
+                    1
+                };
+                let layout = Self {
+                    stride: size,
+                    align: size,
+                };
+                (layout, layout)
+            }
             Kind::List(child) => (
                 Element {
                     stride: child.size,
@@ -74,10 +41,30 @@ impl Body {
             ),
             _ => return Err("expected WIT sequence".into()),
         };
-        let (from, to) = match direction {
-            Direction::Lift => (canonical, flick),
-            Direction::Lower => (flick, canonical),
-        };
+        Ok(match direction {
+            Direction::Lift(_) => (canonical, flick),
+            Direction::Lower(_) => (flick, canonical),
+        })
+    }
+}
+
+impl Body {
+    pub(super) fn lift_sequence(&mut self, shape: &Shape, ids: Ids<'_>, heap: Heap) -> Result<()> {
+        self.sequence(shape, ids, Direction::Lift(heap))
+    }
+
+    pub(super) fn lower_sequence(
+        &mut self,
+        shape: &Shape,
+        ids: Ids<'_>,
+        realloc: u32,
+    ) -> Result<()> {
+        self.check_at(0, 8, 4);
+        self.sequence(shape, ids, Direction::Lower(realloc))
+    }
+
+    fn sequence(&mut self, shape: &Shape, ids: Ids<'_>, direction: Direction) -> Result<()> {
+        let (from, to) = Element::layouts(shape, direction)?;
         self.extend([I::LocalGet(0), I::I32Load(mem(0, 2))]);
         let input = self.save(ValType::I32);
         self.extend([I::LocalGet(0), I::I32Load(mem(4, 2))]);
@@ -87,24 +74,32 @@ impl Body {
             self.check_utf16(input, count);
         }
         let bytes = self.byte_count(count, to.stride);
-        self.extend([
-            I::I32Const(0),
-            I::I32Const(0),
-            I::I32Const(to.align.cast_signed()),
-        ]);
-        self.extend([I::LocalGet(bytes), I::Call(realloc)]);
+        match direction {
+            Direction::Lift(heap) => self.extend([
+                I::LocalGet(bytes),
+                I::I32Const(to.align.cast_signed()),
+                I::Call(heap.alloc),
+            ]),
+            Direction::Lower(realloc) => self.extend([
+                I::I32Const(0),
+                I::I32Const(0),
+                I::I32Const(to.align.cast_signed()),
+                I::LocalGet(bytes),
+                I::Call(realloc),
+            ]),
+        }
         let output = self.save(ValType::I32);
         match &shape.kind {
             Kind::List(child) if from.stride != 0 || to.stride != 0 => {
                 let index = self.begin_loop(count);
                 match direction {
-                    Direction::Lift => {
+                    Direction::Lift(heap) => {
                         self.element_addr(output, index, to.stride);
                         self.element_addr(input, index, from.stride);
                         self.emit(I::Call(ids(child).0));
-                        self.store_internal(&child.flick, false)?;
+                        self.store_lifted(output, child, false, heap)?;
                     }
-                    Direction::Lower => {
+                    Direction::Lower(_) => {
                         self.element_addr(input, index, from.stride);
                         self.load_internal(&child.flick, false)?;
                         self.element_addr(output, index, to.stride);
@@ -124,10 +119,13 @@ impl Body {
                 },
             ]),
         }
-        let descriptor = if direction == Direction::Lift {
-            self.allocate(realloc, 8, 4)
-        } else {
-            1
+        let descriptor = match direction {
+            Direction::Lift(heap) => {
+                let ptr = self.heap_alloc(8, 4, heap);
+                self.transfer_edge(ptr, output, heap.link, heap);
+                ptr
+            }
+            Direction::Lower(_) => 1,
         };
         self.extend([
             I::LocalGet(descriptor),
@@ -137,7 +135,7 @@ impl Body {
             I::LocalGet(count),
             I::I32Store(mem(4, 2)),
         ]);
-        if direction == Direction::Lift {
+        if matches!(direction, Direction::Lift(_)) {
             self.emit(I::LocalGet(descriptor));
         }
         Ok(())

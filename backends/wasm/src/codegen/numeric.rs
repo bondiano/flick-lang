@@ -1,4 +1,4 @@
-use flick_backend_support::layout::{Primitive, TypeRepr};
+use flick_backend_support::layout::{Primitive, TypeLayout, TypeRepr};
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E};
 use flick_ir::{Arith, BinOp, Num, NumKind, Span};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -42,16 +42,10 @@ impl Body {
         let b = self.save(ValType::I64);
         match op {
             BinOp::Arith(arith, num) => self.arith(arith, num, a, b, span)?,
-            BinOp::Concat => self.concat(genr, a, b, 2, 2),
+            BinOp::Concat => self.concat(genr, a, b, None, span)?,
             BinOp::ListConcat => {
                 let layout = genr.layout(list_item(typed(left)?, span)?)?;
-                self.concat(
-                    genr,
-                    a,
-                    b,
-                    as_u32(layout.size, span)?,
-                    as_u32(layout.align, span)?,
-                );
+                self.concat(genr, a, b, Some(&layout), span)?;
             }
             _ => {
                 let ty = typed(left).or_else(|_| typed(right))?;
@@ -457,7 +451,18 @@ impl Body {
         ]);
     }
 
-    fn concat(&mut self, genr: &Generator<'_>, a: u32, b: u32, stride: u32, alignment: u32) {
+    fn concat(
+        &mut self,
+        genr: &mut Generator<'_>,
+        a: u32,
+        b: u32,
+        elements: Option<&TypeLayout>,
+        span: Span,
+    ) -> Result<()> {
+        let (stride, alignment) = match elements {
+            Some(layout) => (as_u32(layout.size, span)?, as_u32(layout.align, span)?),
+            None => (2, 2),
+        };
         self.ops([
             I::LocalGet(a),
             I::I32WrapI64,
@@ -482,7 +487,7 @@ impl Body {
             I::I32Const(alignment.cast_signed()),
             I::Call(genr.alloc),
         ]);
-        let data = self.save(ValType::I32);
+        let data = self.save_allocation();
         let dest = self.temp(ValType::I32);
         self.ops([I::LocalGet(data), I::LocalSet(dest)]);
         for src in [a, b] {
@@ -510,7 +515,18 @@ impl Body {
                 I::LocalSet(dest),
             ]);
         }
+        if let Some(layout) = elements
+            && super::ownership::Kind::of(layout) != super::ownership::Kind::Immediate
+        {
+            self.for_index(len, |b, index| {
+                b.address(data, index, stride);
+                b.load_value(layout, false, 0, span)?;
+                let item = b.save(ValType::I64);
+                b.link_stored(genr, data, layout, false, item, span)
+            })?;
+        }
         self.descriptor(genr, data, len);
+        Ok(())
     }
 }
 

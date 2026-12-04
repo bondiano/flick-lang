@@ -19,9 +19,7 @@ use std::mem;
 
 use crate::ir::memory::{Block, Exit, Function, Instruction, Local, Operation, ValueRep};
 
-pub(crate) use super::reuse_shapes::{
-    AllocShape, CandidateShape, LayoutKnowledge, arms_scrutinee_shape, pattern_shape,
-};
+pub(crate) use super::reuse_shapes::{AllocShape, CandidateShape, LayoutKnowledge, pattern_shape};
 
 /// Applies frame-limited FBIP reuse to a validated memory-IR function, using
 /// optional parameter shape hints (for example, marking closure/task `self`

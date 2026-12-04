@@ -39,7 +39,7 @@ def hasCompatibleAlloc (kind : TargetKind) : Block width → Bool
   | .branch _ yes no => hasCompatibleAlloc kind yes || hasCompatibleAlloc kind no
 
 /-- Frame-limited reuse pairing along every control-flow path of a block.
-Matches `flick-core/src/opt/perceus/reuse.rs::pair_reuse_block`. -/
+Matches `flick-backend-support/src/perceus/reuse.rs::pair_reuse_block`. -/
 def pairReuse (r : Local width) (kind : TargetKind) : Block width → Block width
   | .ret result => .seq (.drop r) (.ret result)
   | .seq (.let_ binding op) next =>

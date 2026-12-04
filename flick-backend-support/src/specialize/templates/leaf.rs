@@ -110,6 +110,8 @@ pub(super) fn materialize(template: &Expr, source: &Expr) -> Option<SpecExpr> {
         (ExprKind::Lambda { params, body }, ExprKind::Lambda { body: src, .. }) => {
             let param = |p: &Param| {
                 Some(SpecParam {
+                    #[cfg(feature = "perceus")]
+                    boxed_ty: None,
                     pat: match &p.pat {
                         Pat::Wild => SpecPat::Wild,
                         Pat::Bind(n) => SpecPat::Bind(n.clone()),

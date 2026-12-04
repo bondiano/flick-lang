@@ -1,0 +1,10 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[build]
+environment = "wasm/component"
+
+[target.wasm]
+wit = "world.wit"

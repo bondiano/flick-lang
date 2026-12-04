@@ -260,6 +260,10 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
                 self.lower_pat_and_bind(&p.pat, &p.binder_types, p_ty.as_ref())?;
             saved_all.extend(saved);
             spec_params.push(SpecParam {
+                #[cfg(feature = "perceus")]
+                boxed_ty: matches!(p_rep, ValueRep::Boxed)
+                    .then(|| p_ty.clone())
+                    .flatten(),
                 pat: spec_pat,
                 stage: p.stage,
                 rep: p_rep,

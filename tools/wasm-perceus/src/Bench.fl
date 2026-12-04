@@ -1,0 +1,24 @@
+// The snapshot aliases the accumulator at the midpoint and stays observable.
+module Bench exposing (churn, main)
+
+type alias Row = { a : Int; b : Int; c : Int; d : Int }
+
+loop : Int -> Int -> Row -> Row -> Int
+let rec loop left midpoint row snapshot =
+  if left == 0 then
+    row.a + row.b + row.c + row.d + snapshot.a + snapshot.b + snapshot.c + snapshot.d
+  else
+    let next = { ...row; a = row.a + 1; b = row.a }
+    if left == midpoint then
+      loop (left - 1) midpoint next next
+    else
+      loop (left - 1) midpoint next snapshot
+
+@export "churn"
+churn : Int -> Int
+let churn n =
+  let initial = { a = 1; b = 0; c = 7; d = 13 }
+  loop n (n / 2) initial initial
+
+main : Unit -> Unit
+let main () = ()

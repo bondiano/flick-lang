@@ -148,6 +148,144 @@ fn core_environments_deliver_a_working_loader_and_wasi_delivers_a_command() {
     }
 }
 
+#[test]
+fn wit_import_temporaries_are_reclaimed_inside_a_long_running_export() {
+    use wasmtime::{StoreLimits, StoreLimitsBuilder};
+
+    let root = project(
+        "wasm_import_scratch",
+        &[
+            (
+                "flick.toml",
+                include_str!("../../../tools/wasm-perceus/wit/flick.toml"),
+            ),
+            (
+                "world.wit",
+                include_str!("../../../tools/wasm-perceus/wit/world.wit"),
+            ),
+            (
+                "src/Boundary.fl",
+                include_str!("../../../tools/wasm-perceus/wit/src/Boundary.fl"),
+            ),
+        ],
+    );
+    let build = flick_in(&root, &["build", "--offline", "--profile", "release"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let engine = Engine::default();
+    let component =
+        Component::from_file(&engine, root.join("dist/component.wasm")).expect("component");
+    let mut store = Store::new(
+        &engine,
+        StoreLimitsBuilder::new().memory_size(1 << 20).build(),
+    );
+    store.limiter(|limits| limits);
+    let mut linker = Linker::<StoreLimits>::new(&engine);
+    let text = "λ🍐".repeat(1024);
+    linker
+        .instance("bench:memory/input")
+        .expect("interface")
+        .func_wrap("text", move |_, (_index,): (i32,)| Ok((text.clone(),)))
+        .expect("register host string");
+    let guest = linker
+        .instantiate(&mut store, &component)
+        .expect("instantiate");
+    let measure = guest
+        .get_typed_func::<(i32,), (i32,)>(&mut store, "measure")
+        .expect("typed function");
+    // More than 3 MiB crosses this one call. The same small arena and heap
+    // must supply every iteration while earlier returned strings are released.
+    assert_eq!(
+        measure
+            .call(&mut store, (512,))
+            .expect("bounded working set"),
+        (512 * 3072,)
+    );
+}
+
+#[test]
+fn a_string_projected_from_an_imported_inline_tuple_escapes_its_parent() {
+    use wasmtime::{StoreLimits, StoreLimitsBuilder};
+
+    let root = project(
+        "wasm_import_projected_string",
+        &[
+            (
+                "flick.toml",
+                include_str!("../../../tools/wasm-perceus/wit/flick.toml"),
+            ),
+            (
+                "world.wit",
+                r"package fixture:escape;
+interface source {
+    pair: func(index: s32) -> tuple<string, tuple<string, string>>;
+}
+world boundary {
+    import source;
+    export selected-text: func(index: s32) -> string;
+}
+",
+            ),
+            (
+                "src/Boundary.fl",
+                r#"module Boundary exposing (selected_text)
+
+pair : Int -> (String, (String, String))
+foreign pure pair from "wit:fixture:escape/source" "pair"
+
+@export "selected-text"
+selected_text : Int -> String
+let selected_text i =
+  let (_, (_, selected)) = pair i
+  selected
+"#,
+            ),
+        ],
+    );
+    let build = flick_in(&root, &["build", "--offline", "--profile", "release"]);
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let engine = Engine::default();
+    let component = Component::from_file(&engine, root.join("dist/component.wasm"))
+        .expect("compiled component");
+    let mut store = Store::new(
+        &engine,
+        StoreLimitsBuilder::new().memory_size(1 << 20).build(),
+    );
+    store.limiter(|limits| limits);
+    let mut linker = Linker::<StoreLimits>::new(&engine);
+    let suffix = "λ🍐".repeat(256);
+    let payload = suffix.clone();
+    linker
+        .instance("fixture:escape/source")
+        .expect("source interface")
+        .func_wrap("pair", move |_, (i,): (i32,)| {
+            Ok(((payload.clone(), (payload.clone(), format!("{i}:{payload}"))),))
+        })
+        .expect("register imported nested tuple");
+    let guest = linker
+        .instantiate(&mut store, &component)
+        .expect("instantiate projected string fixture");
+    let selected_text = guest
+        .get_typed_func::<(i32,), (String,)>(&mut store, "selected-text")
+        .expect("selected string export");
+    for i in 0..256 {
+        assert_eq!(
+            selected_text
+                .call(&mut store, (i,))
+                .expect("projected string result")
+                .0,
+            format!("{i}:{suffix}")
+        );
+    }
+}
+
 fn compiled_peer_client() -> PathBuf {
     let root = project(
         "wasm_component_peer",
