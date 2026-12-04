@@ -9,12 +9,12 @@ render_twice : (forall a. Show a => a -> String) -> (String, String)
 let render_twice render = (render 42, render "hello")
 
 keep : a -> a
-let keep value = value
+let keep = identity
 
 use_both : Unit -> (Float, String)
 let use_both () =
   let pair = apply_twice keep
-  let lambda = apply_twice (fun x -> x)
+  let imported = apply_twice identity
   let shown = render_twice show
   let quoted = render_twice (fun x -> "<" ++ show x ++ ">")
   pair

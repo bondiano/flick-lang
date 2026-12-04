@@ -4,8 +4,8 @@ module App.LocalGeneralization exposing (pairs, values, both, operators, list_op
 
 pairs : Unit ->{} (Int, String)
 let pairs () =
-  let same x = x
-  (same 1, same "a")
+  let twice f x = f (f x)
+  (twice (+ 1) 1, twice (++ "!") "a")
 
 values : Unit ->{} (Int, String)
 let values () =

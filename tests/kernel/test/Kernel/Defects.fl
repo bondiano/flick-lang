@@ -4,7 +4,7 @@
 module Kernel.Defects exposing (tests)
 
 same : a -> a
-let same x = x
+let same = identity
 
 tests : List Test.Test
 let tests = [

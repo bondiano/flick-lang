@@ -147,7 +147,7 @@ fn run_five_phrase_conformance(engine: &mut dyn ReplEngine) -> (Vec<String>, Vec
         "type error Boom = Boom String",
         "task { Fail.fail (Boom \"oops\") }",
         "x + 1",
-        "fun z -> z",
+        "(_1, _1)",
         "Platform.stdout_line \"hi\"",
     ];
     let mut outputs = Vec::new();
@@ -200,7 +200,7 @@ fn conformance_1_five_phrase_sequence_matches_across_vm_literal_live_and_replay(
     let expected_out = vec![
         "110 : Int".to_owned(),
         "101 : Int".to_owned(),
-        "<function> : a -> a".to_owned(),
+        "<function> : a -> (a, a)".to_owned(),
         "hi".to_owned(),
         "() : Unit".to_owned(),
     ];

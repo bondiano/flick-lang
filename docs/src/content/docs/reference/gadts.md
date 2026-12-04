@@ -165,7 +165,7 @@ type Equ a b =
 
 coerce : Equ a b -> a -> b
 let coerce = fun
-  | Refl -> fun x -> x
+  | Refl -> identity
 ```
 
 Matching `Refl` tells the branch that `a` is `b`, so the input is already the

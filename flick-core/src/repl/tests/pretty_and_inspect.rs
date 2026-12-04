@@ -197,7 +197,7 @@ fn explicit_show_takes_precedence_while_deriving_show_uses_structural_printer() 
     );
     let box_int = accept(&mut session, "Box 42");
     assert_eq!(box_int.show_fn.as_deref(), Some("__repl_show_fn"));
-    let box_fn = accept(&mut session, "Box (fun x -> x)");
+    let box_fn = accept(&mut session, "Box identity");
     assert!(box_fn.show_fn.is_none());
 
     // `deriving Show` stays structural (`show_fn` is `None`).

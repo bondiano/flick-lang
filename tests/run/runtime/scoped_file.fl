@@ -38,7 +38,7 @@ let main () = provide File.node {
   let outcome =
     try
       File.write_text (path ()) "hello from a file"
-      say (reading "success" (fun text -> text))
+      say (reading "success" identity)
       say
         (
           try reading "error" (fun _ -> Fail.fail (Oops "body failed")) with

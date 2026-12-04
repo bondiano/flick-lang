@@ -110,7 +110,7 @@ let handled_error packed =
   | Missing -> -1
 
 provided_packed : Packed {Db} ->{} Int
-let provided_packed packed = provide (Layer.succeed Db { get = fun key -> key }) {
+let provided_packed packed = provide (Layer.succeed Db { get = identity }) {
   match packed with
   | Packed work -> await work
 }

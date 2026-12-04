@@ -7,7 +7,8 @@ form spells the same is an error, with a safe fix that writes that form;
 `[lint] short-functions = "warn"` in `flick.toml` makes it a warning and
 `"off"` turns it off. The forms, from the most preferred:
 
-- the function itself: `fun x -> f x` and `f _` are `f`;
+- the function itself: `fun x -> f x` and `f _` are `f`, and `fun x -> x`
+  is `identity` where that name is the Prelude's;
 - an accessor: `fun p -> p.price` is `.price`;
 - an operator: `fun a b -> a + b` is `(+)`, and `fun b -> not b` is `not`;
 - a partial application: `fun x -> add 1 x` is `add 1`;
@@ -30,7 +31,11 @@ the same module that names more parameters. A declaration checked against
 a plain type of its own, a local one or a top-level one under its
 signature, goes further. Its body may also be a class method or a service
 operation unapplied, since each finds its instance or service when it is
-called: `let render x = show x` is `let render = show`. It may also be a
+called: `let render x = show x` is `let render = show`. Its body is
+`identity` only under a signature written `t -> t`, or none, without `~`:
+at `String -> UserId` or a computed `Label (Rebuild "a") -> Label "a"` its
+parameter is the result through an equality `identity` is checked against
+apart. It may also be a
 function of another module given fewer arguments than its definition
 names, as that module's interface records it, and an argument may be a
 function written there. An argument position keeps the hole for these: the

@@ -10,7 +10,7 @@ report : Failure e ->{} Unit
 let report _ = ()
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> name }
+let greeter = Layer.succeed Greeter { greet = identity }
 
 // the owner's scope is inside the `provide`
 inner_owner : Unit ->{} Unit
