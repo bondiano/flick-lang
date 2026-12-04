@@ -40,7 +40,7 @@ theorem Sim.inv_lam_gen {x : Pos} {a r₂ : Tm} (h : Sim W x a r₂) {b : Tm} (h
     obtain ⟨k, g, rfl, -, hg⟩ := ih ha (.inr hf') (fun _ _ => vov_notPend hf')
     exact ⟨k + 1, g, rfl, fun _ => ⟨hB, hE⟩, hg⟩
   | bornS _ _ _ hs => subst ha; rcases hs with h | h | h | h | h <;> cases h
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ =>
     first
       | (cases ha; done)
@@ -98,7 +98,7 @@ theorem Sim.inv_appV_gen {x : Pos} {t r₂ : Tm} (h : Sim W x t r₂) {f a : Tm}
         h₁.value_any (app_value_parts hv).1 hv''.1 _, h₂.value_any (app_value_parts hv).2 hv''.2 _,
         hval⟩
   | bornS _ _ _ hs => subst ht; rcases hs with h | h | h | h | h <;> cases h
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | betaA => cases ht; exact (hnl _ rfl).elim
   | _ =>
     first
@@ -141,7 +141,7 @@ theorem Sim.inv_fix_gen {x : Pos} {t r₂ : Tm} (h : Sim W x t r₂) {f : Tm} (h
     obtain ⟨k, g, rfl, -, hg⟩ := ih ht (.inr hf') (fun _ _ => vov_notPend hf')
     exact ⟨k + 1, g, rfl, fun _ => ⟨hB, hE⟩, hg⟩
   | bornS _ _ _ hs => subst ht; rcases hs with h | h | h | h | h <;> cases h
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ =>
     first
       | (cases ht; done)
@@ -168,7 +168,7 @@ theorem Sim.inv_kont_gen {x : Pos} {t r₂ : Tm} (h : Sim W x t r₂) {p ℓ : N
     obtain ⟨n, ℓ', k, rfl, -, hl⟩ := ih ht (.inr hf') (fun _ _ => vov_notPend hf')
     exact ⟨n + 1, ℓ', k, rfl, fun _ => ⟨hB, hE⟩, hl⟩
   | bornS _ _ _ hs => subst ht; rcases hs with h | h | h | h | h <;> cases h
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ =>
     first
       | (cases ht; done)
@@ -187,7 +187,7 @@ theorem Sim.inv_const {c : Const} {r₂ : Tm} (h : Sim W .top (.const c) r₂) (
     subst hbe
     obtain ⟨k, rfl, -⟩ := hs.const_eta rfl hf'
     exact ⟨k + 1, rfl, fun _ => ⟨hB, hE⟩⟩
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_ctor {K : Name} {r₂ : Tm} (h : Sim W .top (.ctor K) r₂) (hng : W.B → W.E → ¬ r₂.Pend) :
@@ -199,7 +199,7 @@ theorem Sim.inv_ctor {K : Name} {r₂ : Tm} (h : Sim W .top (.ctor K) r₂) (hng
     subst hbe
     obtain ⟨k, rfl, -⟩ := hs.ctor_eta rfl hf'
     exact ⟨k + 1, rfl, fun _ => ⟨hB, hE⟩⟩
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 end Flick.Equiv

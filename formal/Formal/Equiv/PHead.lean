@@ -110,7 +110,11 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
     exact ⟨W, μ, _, _, RJ.refl _ _, .inl .letrec,
       h₂.subst _ _ (SubR.inst (.cons (Sim.sub (Sim.fix (x := .any) h₁ hn) .fix .fix) .nil))⟩
   | @proj v l w hv hf =>
-    obtain ⟨e', rfl, h₁⟩ := h.inv_proj
+    rcases h.inv_proj with ⟨e', rfl, h₁⟩ | ⟨hB, -, w₀, hw₀, -, hs⟩
+    case inr =>
+      -- a method of a dictionary projected on the left only: the right side waits
+      rw [hf] at hw₀; cases hw₀
+      exact ⟨W, μ, r₂, r₂, RJ.refl _ _, .inr ⟨hB, rfl⟩, hs⟩
     obtain ⟨W₁, μ₁', v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl hv μ hst (F := .proj l) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .proj _) a, closed_frame_inner (F := .proj _) b⟩)
     obtain ⟨w', hw', hw⟩ := ((s₁.value_any hv hv' .top).field rfl (fun _ _ => hel.1)

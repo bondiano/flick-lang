@@ -194,6 +194,42 @@ theorem body_inst_subst (b v : Tm) (σ : Nat → Tm) :
   simp only [Tm.subst] at this
   exact Tm.lam.inj this
 
+theorem _root_.Flick.Tm.field_rename {l : Label} (ξ : Nat → Nat) : ∀ {r w : Tm}, r.field l = some w →
+    (r.rename ξ).field l = some (w.rename ξ) := by
+  intro r
+  induction r with
+  | rcons l' e r _ ihr =>
+    intro w h; simp only [Tm.field, Tm.rename] at h ⊢
+    split at h
+    · cases h; simp_all
+    · simp_all
+  | drec c r ih => intro w h; exact ih h
+  | _ => intro w h; simp [Tm.field] at h
+
+theorem _root_.Flick.Tm.field_subst {l : Label} (σ : Nat → Tm) : ∀ {r w : Tm}, r.field l = some w →
+    (r.subst σ).field l = some (w.subst σ) := by
+  intro r
+  induction r with
+  | rcons l' e r _ ihr =>
+    intro w h; simp only [Tm.field, Tm.subst] at h ⊢
+    split at h
+    · cases h; simp_all
+    · simp_all
+  | drec c r ih => intro w h; exact ih h
+  | _ => intro w h; simp [Tm.field] at h
+
+theorem _root_.Flick.Tm.free_of_field {l : Label} {j : Nat} : ∀ {r w : Tm}, r.field l = some w →
+    w.Free j → r.Free j := by
+  intro r
+  induction r with
+  | rcons l' e r _ ihr =>
+    intro w h hw; simp only [Tm.field] at h
+    split at h
+    · cases h; exact .inl hw
+    · exact .inr (ihr h hw)
+  | drec c r ih => intro w h hw; exact ih h hw
+  | _ => intro w h; simp [Tm.field] at h
+
 /-! ## Structural term size preserved by renaming and location substitution -/
 
 /-- Structural node count of a term: every leaf has size 1, so substituting a location keeps it. -/

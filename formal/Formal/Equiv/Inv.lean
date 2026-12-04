@@ -65,15 +65,19 @@ theorem Sim.inv_rcons {l : Label} {e : Tm} {r : Tm} {r₂ : Tm} (h : Sim W .top 
   | rcons =>
     subst hx; exact ⟨_, _, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
+/-- A projection at `top`: the congruence, or (`Sim.projA`) the projection of a dictionary on the
+left only. -/
 theorem Sim.inv_proj {e : Tm} {l : Label} {r₂ : Tm} (h : Sim W .top (.proj e l) r₂) :
-    ∃ e', r₂ = (.proj e' l) ∧ Sim W .any e e' := by
+    (∃ e', r₂ = (.proj e' l) ∧ Sim W .any e e') ∨
+      (W.B ∧ W.E ∧ ∃ w, e.field l = some w ∧ Value r₂ ∧ Sim W .any w r₂) := by
   generalize hx : Pos.top = x at h
   cases h with
   | proj =>
-    subst hx; exact ⟨_, rfl, ‹_›⟩
+    subst hx; exact .inl ⟨_, rfl, ‹_›⟩
+  | projA hB hE hw _ hv' hs => exact .inr ⟨hB, hE, _, hw, hv', hs⟩
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_update {e : Tm} {l : Label} {a : Tm} {r₂ : Tm} (h : Sim W .top (.update e l a) r₂) :
@@ -118,7 +122,7 @@ theorem Sim.inv_task {e : Tm} {r₂ : Tm} (h : Sim W .top (.task e) r₂) (hr : 
   | task =>
     subst hx; exact ⟨_, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_await {e : Tm} {r₂ : Tm} (h : Sim W .top (.await e) r₂) :
@@ -193,7 +197,7 @@ theorem Sim.inv_drec {c : Nat} {r : Tm} {r₂ : Tm} (h : Sim W .top (.drec c r) 
   | drec =>
     subst hx; exact ⟨_, rfl, ‹_›, ‹_›⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_hdl {E : Name} {al : Tm} {r : Tm} {e : Tm} {r₂ : Tm} (h : Sim W .top (.hdl E al r e) r₂) :
@@ -268,7 +272,7 @@ theorem Sim.inv_loc {l : Nat} {r₂ : Tm} (h : Sim W .top (.loc l) r₂) (hr : W
   | loc => subst hx; exact ⟨_, rfl, .inl ⟨_, ‹_›⟩⟩
   | hloc => subst hx; exact ⟨_, rfl, .inr ⟨‹_›, ‹_›⟩⟩
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_settle {ℓ : Nat} {e : Tm} {r₂ : Tm} (h : Sim W .top (.settle ℓ e) r₂) :
@@ -285,7 +289,7 @@ theorem Sim.inv_lit {l : Lit} {r₂ : Tm} (h : Sim W .top (.lit l) r₂) (hr : W
   cases h with
   | lit => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_cap {p : Nat} {r₂ : Tm} (h : Sim W .top (.cap p) r₂) (hr : W.B → W.E → r₂.EtaOk)
@@ -294,7 +298,7 @@ theorem Sim.inv_cap {p : Nat} {r₂ : Tm} (h : Sim W .top (.cap p) r₂) (hr : W
   cases h with
   | cap => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_own {p : Nat} {r₂ : Tm} (h : Sim W .top (.own p) r₂) (hr : W.B → W.E → r₂.EtaOk)
@@ -303,7 +307,7 @@ theorem Sim.inv_own {p : Nat} {r₂ : Tm} (h : Sim W .top (.own p) r₂) (hr : W
   cases h with
   | own => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 /-- A global at `top`: the same global, or (`Sim.globA`) a value related to its body. -/
@@ -334,7 +338,7 @@ theorem Sim.inv_rnil {r₂ : Tm} (h : Sim W .top .rnil r₂) (hr : W.B → W.E �
   cases h with
   | rnil => rfl
   | etaC hB hE hbe hf hf' hs _ => exact absurd (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp [Tm.FnShape])
-  | globC hB hE | betaC hB hE => exact (hng hB hE trivial).elim
+  | globC hB hE | betaC hB hE | projC hB hE => exact (hng hB hE trivial).elim
   | _ => first | (cases hx; done) | vov_absurd | (subst hx; contradiction)
 
 theorem Sim.inv_anil  {r₂ : Tm} (h : Sim W .top .anil r₂) : r₂ = .anil := by

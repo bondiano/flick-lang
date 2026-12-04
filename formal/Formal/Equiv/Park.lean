@@ -19,11 +19,12 @@ theorem vov_false {t : Tm} (hv : ¬ Value t) (hvar : ∀ j, t ≠ .var j)
     (h : (∃ j, t = .var j) ∨ Value t) : False :=
   h.elim (fun ⟨j, hj⟩ => hvar j hj) hv
 
-/-- A form the right side reduces before it is a value, which the pairs of globals and of β put
-there: a global, or a redex of a function of two parameters. -/
+/-- A form the right side reduces before it is a value, which the pairs of globals, of β and of
+methods put there: a global, a redex of a function of two parameters, a projection of a
+dictionary. -/
 def _root_.Flick.Tm.Pend : Tm → Prop
   | .glob _ => True
-  | .app (.lam (.lam _)) _ => True
+  | .app (.lam (.lam _)) _ | .proj (.drec _ _) _ => True
   | _ => False
 
 theorem vov_notPend {t : Tm} (h : (∃ j, t = .var j) ∨ Value t) : ¬ t.Pend := by
@@ -31,7 +32,7 @@ theorem vov_notPend {t : Tm} (h : (∃ j, t = .var j) ∨ Value t) : ¬ t.Pend :
   · exact id
   · intro hp
     cases t with
-    | glob => cases hv
+    | glob | proj => cases hv
     | app f a =>
       cases f with
       | lam b => cases b <;> first | exact hp | exact not_value_beta hv
@@ -67,7 +68,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | app hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | betaA => simp [Tm.Spine] at ha
     | _ => cases hx
   | appR v =>
@@ -79,7 +80,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | app hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | betaA _ _ ha' => exact (vov_not_spine ha ha').elim
     | _ => cases hx
   | rconsL l r =>
@@ -91,7 +92,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | rcons hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | rconsR l v =>
     simp only [Frame.plug] at h jr ⊢
@@ -102,7 +103,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | rcons hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | updL l e =>
     simp only [Frame.plug] at h jr ⊢
@@ -113,7 +114,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | update hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | updR v l =>
     simp only [Frame.plug] at h jr ⊢
@@ -124,7 +125,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | update hx' => exact (hx' hx.symm).elim
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | settle ℓ =>
     simp only [Frame.plug] at h jr ⊢
@@ -134,7 +135,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
     | jR hx' hn h' => exact .inr (.inr (.inl (jr hx' hn h')))
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | let_ b =>
     simp only [Frame.plug] at h jr
@@ -151,7 +152,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
         .againR hB hl hc hσ hσn hσv hσv' .nil, trivial, ht⟩))
     | etaC _ _ _ hf => exact (vov_not_spine (Frame.plug_spine hF ha) hf).elim
     | globC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
-    | betaC _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
+    | betaC _ _ _ hv | projC _ _ _ _ hv => exact ((Frame.plug_spine hF ha).not_value hv).elim
     | _ => cases hx
   | match_ al =>
     simp only [Frame.plug] at h jr
@@ -168,6 +169,7 @@ theorem Sim.park_frame' {x : Pos} {F : Frame} {a t : Tm} (h : Sim W x (F.plug a)
       | (cases hx; done)
       | (exfalso; apply vov_not_spine (Frame.plug_spine hF ha); assumption)
       | (exfalso; exact (Frame.plug_spine hF ha).not_value ‹Value (Frame.plug _ _)›)
+      | (simp [Tm.Spine] at ha; done)
       | (subst hx; exact .inl ⟨.proj _, _, rfl, by constructor <;> assumption, trivial, ‹_›⟩)
   | await =>
     simp only [Frame.plug] at h jr

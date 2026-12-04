@@ -59,7 +59,7 @@ theorem pure_val {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (ha : Va
   | doneF hnB | doneR hnB | againF1 hnB | againF2 _ hnB | againF3 hnB
   | againR1 hnB | againR2 _ hnB | againR3 hnB | letRaise hnB | letUnw hnB | letTodo hnB =>
     exact (hnB hB).elim
-  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' | betaA _ hE' | betaC _ hE' | etaRA _ hE' | etaRC _ hE' => exact (hE hE').elim
+  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' | betaA _ hE' | betaC _ hE' | etaRA _ hE' | etaRC _ hE' | projA _ hE' | projC _ hE' => exact (hE hE').elim
   | bornS _ _ _ hs => rcases hs with rfl | rfl | rfl | rfl | rfl <;> cases ha
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | hloc hB hH => exact ⟨.loc, .hloc hB hH⟩
@@ -118,7 +118,8 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     exact ⟨_, .letrec,
       h₂.subst _ _ (SubR.inst (.cons (Sim.sub (Sim.fix (x := .any) h₁ hn) .fix .fix) .nil))⟩
   | @proj v l w hv hf =>
-    obtain ⟨e', rfl, h₁⟩ := h.inv_proj
+    rcases h.inv_proj with ⟨e', rfl, h₁⟩ | ⟨-, hE', -⟩
+    case inr => exact (hE hE').elim
     have ⟨hv', s₁⟩ := pure_val h₁ rfl hv hB hE
       (hpa.of_frame (F := .proj l) trivial) (hpb.of_frame (F := .proj l) trivial)
     obtain ⟨w', hw', hw⟩ := (s₁.field rfl (fun _ h => (hE h).elim) (fun _ h => (hE h).elim) (fun _ h => (hE h).elim)

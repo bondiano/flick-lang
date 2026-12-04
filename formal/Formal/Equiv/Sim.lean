@@ -244,6 +244,13 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   | etaRC {x : Pos} {b a f c r : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
       f = .app (.lam (.lam b)) a → r = .app (f.rename (· + 1)) (.var 0) →
       Sim W .any c (b.subst (liftS 1 (inst [a]))) → b.NoIns → a.NoIns → Sim W x (.lam c) (.lam r)
+  /-- The method of a dictionary, projected on the left only: `proj (drec c r) l` steps to the
+  field, a value, related to the right side, which waits. -/
+  | projA {x : Pos} {c : Nat} {r w e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Value w → Value e' → Sim W .any w e' → Sim W x (.proj (.drec c r) l) e'
+  /-- The projection the other way round: the right side projects as it catches up. -/
+  | projC {x : Pos} {c : Nat} {r w e : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Value w → Value e → r.NoIns → Sim W .any e w → Sim W x e (.proj (.drec c r) l)
 
 /-- A β-redex is no value. -/
 theorem not_value_beta {b a : Tm} : ¬ Value (.app (.lam b) a) := by

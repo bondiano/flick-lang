@@ -14,7 +14,7 @@ open Flick.Elab (raise_redex unw_redex perform_redex kont_redex fin_redex)
 /-- Redexes whose steps are head steps. -/
 def _root_.Flick.Tm.Simple : Tm → Prop
   | .lazy _ | .let_ _ _ | .force _ | .settle _ _ | .todo => True
-  | .app (.lam (.lam _)) _ => True
+  | .app (.lam (.lam _)) _ | .proj (.drec _ _) _ => True
   | _ => False
 
 theorem Step.simple {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' : List Tm} {E : List Frame}

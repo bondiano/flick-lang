@@ -149,7 +149,7 @@ theorem Act.not_force {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h 
       (OkE.nil.cons' trivial) hE ha
     cases h
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' => exact hB hB'
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' | projA hB' => exact hB hB'
 
 /-- **A thread related by `Sim` forces no left cell at its next step**: the focus of a force of a
 related cell is related by a congruence, and a related location is no left cell. -/

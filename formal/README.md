@@ -448,8 +448,18 @@ signature and golden certificates.
   a λ. The pairs of β (`Sim.betaA`, `Sim.betaC`) relate the redex to the λ it steps to, the left
   side stepping while the right waits (`Act.betaA`) or the right side catching up (`RJ.pureE`),
   and the pairs `Sim.etaRA`, `Sim.etaRC` relate the expansion of the redex to that λ by their
-  bodies, the right side reducing its redex when the expansion is applied. Not covered: the
-  method of a dictionary (a projection, which steps to its field).
+  bodies, the right side reducing its redex when the expansion is applied.
+- **Eta-reduction of a method** (`Formal/Equiv/EtaMeth.lean`): an unapplied method elaborates to
+  the projection `proj d (N.meth m)` of its dictionary (`Tr.meth`); for a declaration with its
+  own plain type the dictionary is an instance without premises, a global whose body is a record
+  `drec c r` (`RealRun.inst`). `Equiv.eta_meth` proves `fun x -> show x` and `proj (glob i) l`
+  contextually equivalent when every typed root gives the global `i` such a record whose field
+  `l` is a value. After the global is inlined, the projection steps to its field; projecting on
+  one side only is a pair of the simulation (`Sim.projA`, `Sim.projC`, `Act.projA`), so a typed
+  program ends with the literals its copy with the projection replaced by the field ends with
+  (`Tm.unproj`, `Typ.unproj`, `Ends.unproj`), and `eta` of the field relates the copies. Not
+  covered: the dictionary of an instance with premises (`app (glob i) d…`), a superclass slot
+  (`proj d (N.slot k)`), and a method field that is no value.
 - **T6, the elaboration** (`Formal/Elab/`), with runtime stages `R r e` whose rows take
   variables, constructors whose values carry the dictionaries of their constraints with
   arms on them refined by the most general unifier, and **variance-directed class
@@ -500,7 +510,7 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `lzOnce`,
 `MutOk.lzDecl`, `LzSig.typ_run`, `MutOk.lzAwait`, `MutOk.lzWrite`,
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
-`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.PSteps.det` and `Typ.pure_eval` with
+`Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
@@ -1061,6 +1071,7 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | §1.5 a safe reference or partial application, whose callee is a variable or a value of the core, is contextually equivalent to its function | `Equiv.eta` (`Equiv/Eta.lean`); the pairs `Sim.etaA`, `Sim.etaC` (`Equiv/Sim.lean`), `RJ.unEta` (`Equiv/EtaBase.lean`); the typing invariant `Tm.EtaInv`, `Typ.etaInv` (`Equiv/EtaBase.lean`, `Equiv/EtaTyped.lean`) |
 | §1.5 a reference to a top-level function, whose body is a value, is contextually equivalent to its function | `Equiv.eta_glob` (`Equiv/EtaGlob.lean`); inlining a global, `Tm.inl`, `Typ.inl`, `Ends.inl` (`Equiv/Inline.lean`); the pairs `Sim.globA`, `Sim.globC` (`Equiv/Sim.lean`) |
 | §1.5 a partial application `g a` of a top-level function of two parameters to a value is contextually equivalent to its function | `Equiv.eta_glob_app` (`Equiv/EtaGlob.lean`); the pairs `Sim.betaA`, `Sim.betaC`, `Sim.etaRA`, `Sim.etaRC` (`Equiv/Sim.lean`), `Act.betaA` (`Equiv/ActDef.lean`) |
+| §1.5 an unapplied method of an instance without premises, whose field is a value, is contextually equivalent to its function | `Equiv.eta_meth`, `Tm.unproj`, `Typ.unproj`, `Ends.unproj` (`Equiv/EtaMeth.lean`); the pairs `Sim.projA`, `Sim.projC` (`Equiv/Sim.lean`), `Act.projA` (`Equiv/ActDef.lean`) |
 | Prelude methods and constants of Γ₀ the sugar uses | `Sugar` (`Elab/Sugar.lean`); the schemes of the exports of `Prelude`, `Seq`, `Option`, `Result` and `List` generated from the checker, those the model cannot write listed as skipped with a reason, none today (`Elab/PreludeSchemes.lean`, [Prelude scheme generator with skip list](../docs/formal/elaboration.md#the-scheme-generator-translated-only-the-sugar-names)) |
 | "≈ gives the same result" | the hypothesis `Sim` (`Elab/Hyp.lean`); from the steps of a target `Target.sim` (`Elab/Run.lean`), then `T6b_target` (`Elab/Close.lean`) |
 | §2.4 (Con-Dict), (Case-Dict): constructors with dictionaries, arms that bind them as givens, refined by the most general unifier or dropped | `Ctor`, `Prog.ctors`, `Ty.tcon` (`Elab/Syntax.lean`); `Eqs`, `Unify`, `Clash` (`Elab/Unify.lean`); `Exp.con`, `Exp.caseK`, `Tm.caseK`, `armS`, `armΔ`, `Elab.con`, `Elab.caseK`, `Elab.caseKDead` (`Elab/Source.lean`); the laws `con`, `caseK`, `caseKDead`, `armT` (`Elab/Target.lean`); `Elab.dbelow` (`Elab/T6a.lean`) |

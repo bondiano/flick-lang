@@ -116,6 +116,8 @@ theorem Sim.value_noIns {x : Pos} {a b : Tm} (h : Sim W x a b) : Value b → b.N
   | globA _ _ _ _ _ _ hn => intro _; exact hn
   | betaA _ _ _ _ _ ih => exact ih
   | betaC => intro hv; exact absurd hv not_value_beta
+  | projA _ _ _ _ _ _ ih => exact ih
+  | projC => intro hv; cases hv
   | etaRA _ _ _ _ _ _ hn => intro _; exact hn
   | etaRC _ _ _ hf hr _ hb hn =>
     subst hr hf; intro _
@@ -163,6 +165,8 @@ theorem Sim.value_any {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hb 
   | etaC hB hE he hf hf' h hn => intro _; exact .etaC hB hE he hf hf' h hn
   | betaA => exact absurd ha not_value_beta
   | betaC => exact absurd hb not_value_beta
+  | projA => cases ha
+  | projC => cases hb
   | etaRA hB hE hva hf hl h hn => intro _; exact .etaRA hB hE hva hf hl h hn
   | etaRC hB hE hva hf hr h hbn hn => intro _; exact .etaRC hB hE hva hf hr h hbn hn
   | _ => intro y; first | (cases ha; done) | (constructor <;> assumption)

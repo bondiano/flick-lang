@@ -244,6 +244,12 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
       exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
         hst, keep⟩
     · cases hh
+  | @projA c r w e' l hB _ hw hs' =>
+    rcases Step.simple hE₁ (PHead.proj .drec hw).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
+    · obtain rfl := PHead.det hh (.proj .drec hw)
+      exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
+        hst, keep⟩
+    · cases hh
   | @o4Bind l₀ c c' hB hc =>
     rcases Step.simple hE₁ (let_redex .loc) trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
     · cases hh

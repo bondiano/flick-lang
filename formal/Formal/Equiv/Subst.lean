@@ -168,6 +168,12 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
     have h := ih _ _ (hσ.lift 1); rw [body_inst_subst] at h
     exact .etaRA (f := f.subst σ) hB hE (varVal_subst ha hσ.leftVarVal) (by subst hf; rfl)
       (by rw [subst_up]; rfl) h (Tm.NoIns.subst hn (hσ.lift 1).noIns)
+  | projA hB hE hw hv hv' _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .projA hB hE (Tm.field_subst σ hw) hv.subst hv'.subst (ih _ _ hσ)
+  | projC hB hE hw hv hv' hn _ ih =>
+    intro σ σ' hσ; simp only [Tm.subst]
+    exact .projC hB hE (Tm.field_subst σ' hw) hv.subst hv'.subst (Tm.NoIns.subst hn hσ.noIns) (ih _ _ hσ)
   | @etaRC _ _ _ f _ _ hB hE ha hf hr _ hb hn ih =>
     subst hr; intro σ σ' hσ; simp only [Tm.subst]
     have h := ih _ _ (hσ.lift 1); rw [body_inst_subst] at h

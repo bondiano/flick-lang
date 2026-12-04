@@ -160,6 +160,8 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   | betaC hB hE ha hv hb hn h _ => exact .betaC hB hE ha hv hb hn h
   | etaRA hB hE ha hf hl h hn _ => exact .etaRA hB hE ha hf hl h hn
   | etaRC hB hE ha hf hr h hb hn _ => exact .etaRC hB hE ha hf hr h hb hn
+  | projA hB hE hw hv hv' h _ => exact .projA hB hE hw hv hv' h
+  | projC hB hE hw hv hv' hn h _ => exact .projC hB hE hw hv hv' hn h
   | _ => constructor <;> first | assumption | decide
 
 theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a b) :
@@ -237,6 +239,8 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | betaC hB hE ha hv hb hn _ ih => exact .betaC (hW.B.1 hB) (hW.E.1 hE) ha hv hb hn ih
   | etaRA hB hE ha hf hl _ hn ih => exact .etaRA (hW.B.1 hB) (hW.E.1 hE) ha hf hl ih hn
   | etaRC hB hE ha hf hr _ hb hn ih => exact .etaRC (hW.B.1 hB) (hW.E.1 hE) ha hf hr ih hb hn
+  | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw hv hv' ih
+  | projC hB hE hw hv hv' hn _ ih => exact .projC (hW.B.1 hB) (hW.E.1 hE) hw hv hv' hn ih
   | _ => constructor <;> assumption
 
 theorem FrS.mono {W' : World} (hW : W.le W') {F F' : Frame} (h : FrS W F F') : FrS W' F F' := by

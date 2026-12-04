@@ -20,7 +20,7 @@ variable {W : World}
 theorem Sim.top_head_rev {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top) (hf : Value f')
     (hB : ¬ W.B := by assumption) {K : Name} (hK : f'.head = .ctor K) : f.head = .ctor K := by
   induction h with
-  | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' => exact (hB hB').elim
+  | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' | projA hB' | projC hB' => exact (hB hB').elim
   | app _ _ _ ih₁ _ =>
     simp only [Tm.head] at hK ⊢
     cases hf with
@@ -39,7 +39,7 @@ theorem Sim.top_head_rev {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top
 theorem Sim.top_value_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top) (hb : Value b)
     (hB : ¬ W.B := by assumption) : Value a := by
   induction h with
-  | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' => exact (hB hB').elim
+  | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' | projA hB' | projC hB' => exact (hB hB').elim
   | app _ h₁ h₂ ih₁ ih₂ =>
     subst hx
     cases hb with
@@ -48,7 +48,7 @@ theorem Sim.top_value_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top)
       cases h₁ with
       | const => exact .constApp hc (ih₂ rfl he)
       | jL hx' => exact (hx' rfl).elim
-      | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+      | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
   | rcons _ _ _ ih₁ ih₂ => cases hb with
     | rcons h₁ h₂ => subst hx; exact .rcons (ih₁ rfl h₁) (ih₂ rfl h₂)
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
@@ -70,127 +70,127 @@ theorem Sim.frame_rev {r a₂ : Tm} {F₂ : Frame} (h : Sim W .top r (F₂.plug 
     simp only [Frame.plug] at h
     cases h with
     | app _ h₁ h₂ => subst hx; exact ⟨.appL _, _, rfl, .appL h₂.lower, h₁.lower⟩
-    | etaA hB' | globA hB' | betaA hB' | betaC hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | betaC hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | appR v₂ =>
     simp only [Frame.plug] at h
     cases h with
     | app _ h₁ h₂ => subst hx; exact ⟨.appR _, _, rfl, .appR h₁.lower, h₂.lower⟩
-    | etaA hB' | globA hB' | betaA hB' | betaC hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | betaC hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | let_ b₂ =>
     simp only [Frame.plug] at h
     cases h with
     | let_ h₁ h₂ => subst hx; exact ⟨.let_ _, _, rfl, .let_ h₂, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | match_ al₂ =>
     simp only [Frame.plug] at h
     cases h with
     | match_ h₁ h₂ => subst hx; exact ⟨.match_ _, _, rfl, .match_ h₂, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | rconsL l r₂ =>
     simp only [Frame.plug] at h
     cases h with
     | rcons _ h₁ h₂ => subst hx; exact ⟨.rconsL _ _, _, rfl, .rconsL h₂.lower, h₁.lower⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | rconsR l v₂ =>
     simp only [Frame.plug] at h
     cases h with
     | rcons _ h₁ h₂ => subst hx; exact ⟨.rconsR _ _, _, rfl, .rconsR h₁.lower, h₂.lower⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | proj l =>
     simp only [Frame.plug] at h
     cases h with
     | proj h₁ => subst hx; exact ⟨.proj _, _, rfl, .proj, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | updL l e₂ =>
     simp only [Frame.plug] at h
     cases h with
     | update _ h₁ h₂ => subst hx; exact ⟨.updL _ _, _, rfl, .updL h₂, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | updR v₂ l =>
     simp only [Frame.plug] at h
     cases h with
     | update _ h₁ h₂ => subst hx; exact ⟨.updR _ _, _, rfl, .updR h₁, h₂⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | await =>
     simp only [Frame.plug] at h
     cases h with
     | await h₁ => subst hx; exact ⟨.await, _, rfl, .await, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | try_ al =>
     simp only [Frame.plug] at h
     cases h with
     | try_ h₁ h₂ => subst hx; exact ⟨.try_ _, _, rfl, .try_ h₂, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | raise =>
     simp only [Frame.plug] at h
     cases h with
     | raise h₁ => subst hx; exact ⟨.raise, _, rfl, .raise, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | inside p =>
     simp only [Frame.plug] at h
     cases h with
     | inside h₁ => subst hx; exact ⟨.inside _, _, rfl, .inside, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hwith p ℓ E al r =>
     simp only [Frame.plug] at h
     cases h with
     | hwith hl ha hr h₁ => subst hx; exact ⟨.hwith _ _ _ _ _, _, rfl, .hwith hl ha hr, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hctlA p ℓ κ tl E al r k =>
     simp only [Frame.plug] at h
     cases h with
     | hctl hl hk ha hr h₁ hc => subst hx; exact ⟨.hctlA _ _ _ _ _ _ _ _, _, rfl, .hctlA hl hk ha hr hc, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hresB p ℓ a =>
     simp only [Frame.plug] at h
     cases h with
     | hres hl ha h₁ => subst hx; exact ⟨.hresB _ _ _, _, rfl, .hresB hl ha, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hdone p =>
     simp only [Frame.plug] at h
     cases h with
     | hdone h₁ => subst hx; exact ⟨.hdone _, _, rfl, .hdone, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hkeep q ℓ E al =>
     simp only [Frame.plug] at h
     cases h with
     | hkeep hl ha h₁ => subst hx; exact ⟨.hkeep _ _ _ _, _, rfl, .hkeep hl ha, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | hkarmA q ℓ E al k =>
     simp only [Frame.plug] at h
     cases h with
     | hkarm hl ha h₁ hc => subst hx; exact ⟨.hkarmA _ _ _ _ _, _, rfl, .hkarmA hl ha hc, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | force =>
     simp only [Frame.plug] at h
     cases h with
     | force h₁ => subst hx; exact ⟨.force, _, rfl, .force, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
   | settle ℓ =>
     simp only [Frame.plug] at h
     cases h with
     | settle hl h₁ => subst hx; exact ⟨.settle _, _, rfl, .settle hl, h₁⟩
-    | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+    | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
     | _ => first | (cases hx; done) | (subst hx; contradiction)
 
 /-- The frame of a part of a focus is ordered: the parts before it are values. -/
@@ -229,7 +229,7 @@ theorem Sim.top_const_rev {x : Pos} {c : Const} {a : Tm} (h : Sim W x a (.const 
   cases h with
   | const => rfl
   | jL hx' => exact (hx' hx).elim
-  | etaA hB' | globA hB' | betaA hB' => exact (hB hB').elim
+  | etaA hB' | globA hB' | betaA hB' | projA hB' => exact (hB hB').elim
   | _ => cases hx
 
 /-- A step of the left side that reads no region, at a store. -/
@@ -285,7 +285,7 @@ theorem Sim.value_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (hb
     · exact .inr (s.frame (F := .settle _) trivial)
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
   | hloc hB' | o4A hB' | o4B hB' | o4Fix1 hB' | o4Fix2 hB'
-  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' => exact (hB hB').elim
+  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' | projA hB' | projC hB' => exact (hB hB').elim
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | _ => first | (cases hb; done) | exact .inl (by constructor)
 
@@ -312,7 +312,7 @@ theorem Sim.raise_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) {v 
     · exact .inr (s.frame (F := .settle _) trivial)
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
   | hloc hB' | o4A hB' | o4B hB' | o4Fix1 hB' | o4Fix2 hB'
-  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' => exact (hB hB').elim
+  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' | projA hB' | projC hB' => exact (hB hB').elim
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | _ => cases hb
 
@@ -335,7 +335,7 @@ theorem Sim.unw_rev {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) {p �
     · exact .inr (s.frame (F := .settle _) trivial)
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
   | hloc hB' | o4A hB' | o4B hB' | o4Fix1 hB' | o4Fix2 hB'
-  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' => exact (hB hB').elim
+  | o4Alloc1 hB' | o4AllocR hB' | o4Bind hB' | o4Settle hB' | etaA hB' | etaC hB' | globA hB' | globC hB' | betaA hB' | betaC hB' | etaRA hB' | etaRC hB' | projA hB' | projC hB' => exact (hB hB').elim
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | _ => cases hb
 

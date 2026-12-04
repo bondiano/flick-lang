@@ -57,8 +57,8 @@ theorem Sim.top_cell {x : Pos} {c c' : Tm} (h : Sim W x c c') (hx : x = .top) :
     · cases hv <;> simp
   | globA _ _ _ _ _ hv => cases hv <;> simp
   | globC _ _ _ _ hv => cases hv <;> simp
-  | betaA _ _ _ hv => cases hv <;> simp
-  | betaC _ _ _ hv => cases hv <;> simp
+  | betaA _ _ _ hv | projA _ _ _ _ hv => cases hv <;> simp
+  | betaC _ _ _ hv | projC _ _ _ _ hv => cases hv <;> simp
   | _ => simp
 
 theorem Sim.top_isCell {c c' : Tm} (h : Sim W .top c c') : c.IsCell ↔ c'.IsCell := by
