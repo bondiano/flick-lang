@@ -68,8 +68,9 @@ reference-counted tier-0 executor (`tier0`) specified in
   operation must fail `tier1::prepare` with `PrepareError::Unsupported` naming
   the operation and its source span. Keep one `translate_*` function per IR
   operation: `Flick.Bytecode.translate` (`formal/Formal/Bytecode/`) mirrors
-  each translator, and `just model-certs` recomputes `prepare`'s unfused
-  output in Lean, so change both together.
+  each translator, `just model-certs` recomputes `prepare`'s unfused
+  output in Lean, and `translate_correct` proves that translation correct, so
+  a translator change needs the Lean translation and its proof updated too.
 - Changes to ownership, scope-close, arena, or reuse semantics must keep
   [docs/formal/memory.md](../docs/formal/memory.md) and the Lean proofs in
   `formal/Formal/Memory*.lean` aligned.

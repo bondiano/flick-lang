@@ -152,11 +152,10 @@ def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
       let (h', v) := sBase.heap.alloc (.serviceTag key)
       .pure .op_service_tag (storeTop { sBase with heap := h' } f rest binding v)
   | .dictionary entries =>
-      let locals := entries.map fun (_, e) => match e with | .val l => l | .getter l => l
-      match takeLocals f locals with
+      match takeLocals f (entries.map fun e => e.2.local) with
       | none => .pure .op_dictionary (sBase.halt (.fault .invalidLocal))
       | some (vs, f1) =>
-          let built := (entries.zip vs).map fun ((k, e), v) => match e with | .val _ => (k, false, v) | .getter _ => (k, true, v)
+          let built := (entries.zip vs).map fun ev => (ev.1.1, ev.1.2.isGetter, ev.2)
           let (h', v) := sBase.heap.alloc (.dict built)
           .pure .op_dictionary (storeTop { sBase with heap := h' } f1 rest binding v)
   | .method dict label =>

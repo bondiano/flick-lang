@@ -2,11 +2,14 @@ import Formal.Bytecode.Syntax
 import Formal.Bytecode.Step
 import Formal.Bytecode.Translate
 import Formal.Bytecode.Run
+import Formal.Bytecode.Sim.Correct
 
 /-!
 # Tier 1 register bytecode
 
 The Lean model of `flick-vm`'s tier 1 bytecode on the memory machine of
 `Formal.MemoryMachine`: the instruction set with its fused instructions
-(`Syntax`) and its step relation (`Step`).
+(`Syntax`), its step relation (`Step`), the base translation from memory IR
+programs (`Translate`), runs with their host-call traces (`Run`), and the proof
+that the translation is correct (`Sim`, ending in `translate_correct`).
 -/

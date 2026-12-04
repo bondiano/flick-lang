@@ -153,6 +153,10 @@ def stepUnboxConsume (sBase : State) (f : Frame) (rest : List Frame) (binding : 
   | some (v, _) => .pure .op_unbox_consume ({ sBase with heap := sBase.heap.dropVal dropFuelConst v }.halt (.fault .typeError))
   | none => .pure .op_unbox_consume (sBase.halt (.fault .invalidLocal))
 
+/-- The operation `sp` installed with handler function `v`. -/
+def HandlerOp.install (sp : HandlerOp) (v : Val) : InstalledOp :=
+  { effect := sp.effect, name := sp.name, cls := sp.cls, dicts := sp.dicts, arity := sp.arity, fnVal := v }
+
 def stepHandle (prog : Program) (sBase : State) (f : Frame) (rest : List Frame) (binding : Local)
     (body : Local) (effects : List HandlerEffect) (ret errors : Option Local) : StepAction :=
   let opLocals := effects.flatMap fun e => e.ops.map HandlerOp.fnLocal
@@ -163,8 +167,7 @@ def stepHandle (prog : Program) (sBase : State) (f : Frame) (rest : List Frame) 
       let tailVals := restVals.drop opSpecs.length
       let retVal := if ret.isSome then tailVals.head? else none
       let errVal := if errors.isSome then (if ret.isSome then (tailVals.drop 1).head? else tailVals.head?) else none
-      let installed := (opSpecs.zip opVals).map fun (sp, v) =>
-        { effect := sp.effect, name := sp.name, cls := sp.cls, dicts := sp.dicts, arity := sp.arity, fnVal := v }
+      let installed := (opSpecs.zip opVals).map fun sv => sv.1.install sv.2
       let aid := sBase.nextAct
       let act : Activation := { id := aid, ops := installed, retFn := retVal, errFn := errVal, owner := sBase.currentOwner }
       let s1 := { sBase with frames := f1 :: rest, activations := act :: sBase.activations, nextAct := aid + 1 }
@@ -177,7 +180,12 @@ def stepPerform (prog : Program) (sBase : State) (f : Frame) (rest : List Frame)
   | none => .pure .op_perform (sBase.halt (.fault .invalidLocal))
   | some (vals, f1) =>
       match findHandlerFrame sBase effect opName [] (f1 :: rest) with
-      | none => .pure .op_perform ({ sBase with heap := sBase.heap.dropVals dropFuelConst vals }.enterUnwind (.die .missingHandler))
+      | none =>
+          -- The operands are consumed and released; unwinding starts from the
+          -- frame without them.
+          .pure .op_perform
+            ({ sBase with heap := sBase.heap.dropVals dropFuelConst vals, frames := f1 :: rest }.enterUnwind
+              (.die .missingHandler))
       | some (above, hFrame, below, act, iop) =>
           let s1 := { sBase with heap := sBase.heap.dupVal dropFuelConst iop.fnVal }
           let hBind := match hFrame.dest with | .handle _ hb => hb | _ => binding
