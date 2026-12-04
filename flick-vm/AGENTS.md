@@ -31,8 +31,10 @@ reference-counted tier-0 executor (`tier0`) specified in
   `prepare_ops_data.rs`, `prepare_fuse.rs`), opcode/error types (`opcode.rs`),
   register machine (`machine.rs`, `machine_entry.rs`, `machine_ops.rs`,
   `machine_cli.rs`, `machine_dict.rs`, `machine_call.rs`, `machine_recovery.rs`,
-  `machine_tier2.rs`, etc.), and bytecode test runner (`test_runner.rs`,
-  `test_runner/`) running over `tier0::Heap` and `crate::stdlib`.
+  `machine_tier2.rs`, etc.), bytecode test runner (`test_runner.rs`,
+  `test_runner/`) running over `tier0::Heap` and `crate::stdlib`, and the
+  Lean recomputation certificates of the unfused translation (`lean_cert.rs`,
+  `lean_cert_instr.rs`, `lean_cert_ir.rs`).
 - `src/tier2/` — Cranelift-compiled integer loop and pure region executor
   (`mod.rs`, `plan.rs`, `period.rs`, `ref_globals.rs`, `wasm.rs`, `native.rs`,
   `hooks.rs`, `region/`) gated behind the `native-regions` feature (disabled on
@@ -65,7 +67,9 @@ reference-counted tier-0 executor (`tier0`) specified in
 - `tier1` must never silently fall back to `tier0`; any reachable unsupported
   operation must fail `tier1::prepare` with `PrepareError::Unsupported` naming
   the operation and its source span. Keep one `translate_*` function per IR
-  operation so `#980` Lean proofs map directly onto each translator.
+  operation: `Flick.Bytecode.translate` (`formal/Formal/Bytecode/`) mirrors
+  each translator, and `just model-certs` recomputes `prepare`'s unfused
+  output in Lean, so change both together.
 - Changes to ownership, scope-close, arena, or reuse semantics must keep
   [docs/formal/memory.md](../docs/formal/memory.md) and the Lean proofs in
   `formal/Formal/Memory*.lean` aligned.

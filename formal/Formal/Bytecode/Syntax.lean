@@ -1,0 +1,143 @@
+import Formal.MemoryMachine
+
+/-!
+# Tier 1 register bytecode: instruction set and prepared image
+
+The Lean model of `flick-vm`'s tier 1 bytecode (`flick-vm/src/tier1/opcode.rs`)
+at the abstraction of `Flick.MemoryMachine`: values, the heap, handlers and
+intrinsics are the memory machine's, so strings, tags, labels, patterns,
+binary operators and loop or effect names are numbered identities, and an
+intrinsic is its `IntrinsicKind`.
+
+Operands are dense slot numbers `0 … slots-1` of the running function, with the
+parameters in `0 … params-1`; branch targets and function entries are program
+counters. Code identities are the memory IR `CodeId`s of the functions: the
+Rust image numbers its functions densely and maps them back through
+`Prepared::ir_codes`, which the correspondence check uses.
+
+Each constructor below mirrors one `tier1::Instr` variant, except that every
+Rust instruction which runs an intrinsic into a destination slot (`Primitive`,
+`StringPredicate`, `HostIntrinsic`, `HostService`, `Cli`, `AsyncOp`, `LayerOp`
+and the dedicated scope, arena, cell, lazy, layer and sequence instructions)
+is one `intrinsic` instruction carrying its kind and argument slots in
+operand order. `construct` and `reuse` carry dictionaries like Rust's, so they
+also stand for `ConstructWithDicts` and `ReuseWithDicts`.
+
+The last eleven constructors are the fused instructions of
+`flick-vm/src/tier1/prepare_fuse.rs`. The base translation never emits them;
+their semantics are the compositions they replace.
+-/
+
+namespace Flick.Bytecode
+
+open Flick.MemoryMachine
+
+/-- Operand of a fused instruction: a slot, the frame variable whose `Var`
+token a slot holds, or an immediate literal. -/
+inductive Source where
+  | slot (s : Nat)
+  | cell (var : Nat)
+  | imm (v : LitVal)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- One tier 1 bytecode instruction. -/
+inductive BInstr where
+  | literal (dst : Nat) (v : LitVal)
+  | label (dst name : Nat)
+  | serviceTag (dst key : Nat)
+  | readOwnerEvidence (dst : Nat)
+  | dup (src dst : Nat)
+  | drop (src : Nat)
+  | binary (dst op left right : Nat)
+  | not_ (dst src : Nat)
+  | neg (dst num src : Nat)
+  | intrinsic (dst : Nat) (kind : IntrinsicKind) (args : List Nat)
+  | raise (src : Nat)
+  | die (src : Nat)
+  | failureRethrow (src : Nat)
+  | matchFail
+  | construct (dst tag : Nat) (fields dicts : List Nat) (rep : ValueRep)
+      (layout : Option CellLayout)
+  | dropReuse (dst obj : Nat)
+  | reuse (dst obj tag : Nat) (fields dicts : List Nat) (layout : Option CellLayout)
+  | reuseRecord (dst obj : Nat) (fields : List (Nat × Nat))
+  | boxAggregate (dst val : Nat) (layout : Option CellLayout)
+  | unboxBorrow (dst obj : Nat)
+  | unboxConsume (dst obj : Nat)
+  | project (dst obj field : Nat)
+  | record (dst : Nat) (fields : List (Nat × Nat))
+  | field (site dst obj label : Nat)
+  | fieldSlot (dst obj label slot : Nat)
+  | update (dst obj : Nat) (fields : List (Nat × Nat))
+  | match_ (dst obj pat : Nat)
+  | closure (dst code : Nat) (captures : List Nat)
+  | apply (dst fn arg : Nat)
+  | call (dst code : Nat) (args : List Nat)
+  | global (dst name : Nat)
+  | dictionary (dst : Nat) (entries : List (Nat × Nat × Bool))
+  | method (dst dict label : Nat)
+  | structure_ (dst obj expected : Nat)
+  | varMake (dst src : Nat)
+  | varGet (dst var : Nat)
+  | varSet (dst var val : Nat)
+  | loop_ (dst id code : Nat) (args : List Nat)
+  | loopExit (id : Nat) (val : Option Nat)
+  | functionBoundary (dst code : Nat) (args : List Nat)
+  | unwrapOption (dst opt : Nat)
+  | handle (dst body : Nat) (ops : List HandlerOp) (ret errors : Option Nat)
+  | perform (dst effect op : Nat) (dicts args : List Nat)
+  | task (dst code : Nat) (captures : List Nat)
+  | await_ (dst task : Nat)
+  | within (dst owner code : Nat) (args : List Nat)
+  | withOwnerEvidence (dst owner code : Nat) (args : List Nat)
+  | generateStrict (dst code : Nat) (args : List Nat)
+  | generateLazy (dst code : Nat) (captures : List Nat) (limit : Option Nat)
+  | yield_ (dst val : Nat)
+  | seqOpen (dst src : Nat)
+  | seqNext (dst iter : Nat)
+  | recovery (dst : Nat) (selected : Option Nat)
+  | ret (value : Nat)
+  | branch (cond thenPc elsePc : Nat)
+  -- Fused instructions.
+  | compute (dst op : Nat) (left right : Source)
+  | compareBranch (op : Nat) (left right : Source) (thenPc elsePc : Nat)
+  | readCell (dst var : Nat)
+  | writeCell (var val : Nat)
+  | updateCell (var op : Nat) (right : Source)
+  | projectOwned (dst obj field : Nat)
+  | matchFlag (dst obj pat : Nat)
+  | matchBranch (obj pat thenPc elsePc : Nat)
+  | retUnit
+  | tailCall (dst code : Nat) (args : List Nat)
+  | tailApply (dst fn arg : Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- A prepared function: its parameter count, slot count and code. -/
+structure BFunction where
+  params : Nat
+  slots : Nat
+  code : List BInstr
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- A prepared image: its functions by memory IR code identity, and the
+initializer of each global. -/
+structure BProgram where
+  functions : List (CodeId × BFunction)
+  globals : List (Nat × CodeId)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+def BProgram.getFunction (bp : BProgram) (code : CodeId) : Option BFunction :=
+  (bp.functions.find? fun p => p.1 == code).map Prod.snd
+
+/-- The instruction at program counter `pc` of function `code`. -/
+def BProgram.instrAt (bp : BProgram) (code : CodeId) (pc : Nat) : Option BInstr :=
+  (bp.getFunction code).bind fun f => f.code[pc]?
+
+/-- The image in the program form the shared machine steps use: each function
+keeps only its parameter slots, and call frames start at program counter `0`. -/
+def BProgram.shell (bp : BProgram) : Program :=
+  { functions := bp.functions.map fun (c, f) => (c, { params := List.range f.params, body := default })
+    globals := bp.globals
+    bytecode := true }
+
+end Flick.Bytecode

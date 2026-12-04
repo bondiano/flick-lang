@@ -1,9 +1,10 @@
 //! Per-operation IR-to-bytecode dispatch and core/primitive/control translators.
 //!
 //! Each supported `flick_ir::memory::Operation` has its own dedicated
-//! `translate_*` function so formal translation-correctness proofs (`#980`)
-//! can be stated directly per IR operation. Data, aggregate, dictionary,
-//! reuse, and variable/loop translators live in [`super::prepare_ops_data`].
+//! `translate_*` function, mirrored case by case by the Lean base translation
+//! `Flick.Bytecode.transOp` (`formal/Formal/Bytecode/Translate.lean`). Data,
+//! aggregate, dictionary, reuse, and variable/loop translators live in
+//! [`super::prepare_ops_data`].
 
 use flick_core::ir::memory::{
     CodeId, HostPrimitive, Intrinsic, Local, MemorySpan, Name, Operation,

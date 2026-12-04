@@ -221,13 +221,30 @@ def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
           match pushCallFrame prog { sBase with heap := h', frames := f1 :: rest } code vs (.loop_ id code vs binding) with
           | some sNext => .pure .op_loop sNext
           | none => .stuck
-  | .loopExit _ valOpt =>
-      match valOpt with
-      | none => .pure .op_loop_exit (sBase.halt (.fault .missingLoopTarget))
-      | some l =>
-          match f.takeLocal l with
-          | none => .pure .op_loop_exit (sBase.halt (.fault .invalidLocal))
-          | some (v, f1) => .pure .op_loop_exit { sBase with frames := rest, mode := .discarding [f1] .normalReturn (.deliverVal binding v) }
+  | .loopExit id valOpt =>
+      match takeLocals f valOpt.toList with
+      | none => .pure .op_loop_exit (sBase.halt (.fault .invalidLocal))
+      | some (vs, f1) =>
+          -- Leave every frame up to and including the nearest frame of loop `id`.
+          match splitAtDest (loopDest id) (f1 :: rest) with
+          | none =>
+              .pure .op_loop_exit
+                ({ sBase with heap := sBase.heap.dropVals dropFuelConst vs }.halt (.fault .missingLoopTarget))
+          | some (above, target, (code, args, b), below) =>
+              match vs with
+              | [v] =>
+                  .pure .op_loop_exit
+                    { sBase with
+                      frames := below
+                      mode := .discarding (above ++ [target]) .normalReturn (.deliverVal b v) }
+              | _ =>
+                  -- Without a value the loop continues: its saved arguments move to
+                  -- the next iteration instead of being released with its frame.
+                  .pure .op_loop_exit
+                    { sBase with
+                      frames := below
+                      mode := .discarding (above ++ [{ target with dest := .top }]) .normalReturn
+                        (.loopContinue id code args b) }
   | .functionBoundary code args =>
       match takeLocals f args with
       | none => .pure .op_function_boundary (sBase.halt (.fault .invalidLocal))
@@ -243,10 +260,15 @@ def stepOp (prog : Program) (s : State) (f : Frame) (rest : List Frame)
               let h2 := (sBase.heap.dupVal dropFuelConst v).dropVal dropFuelConst (.obj id)
               .pure .op_unwrap_option (storeTop { sBase with heap := h2 } f1 rest binding v)
           | some ⟨_, .tagged _ 0 [] _⟩ =>
-              .pure .op_unwrap_option
-                { sBase with
-                  heap := sBase.heap.dropVal dropFuelConst (.obj id), frames := rest,
-                  mode := .discarding [f1] .normalReturn (.returnNone binding) }
+              -- `None` returns `None` from the nearest enclosing function boundary.
+              let s1 := { sBase with heap := sBase.heap.dropVal dropFuelConst (.obj id) }
+              match splitAtDest boundaryDest (f1 :: rest) with
+              | none => .pure .op_unwrap_option (s1.halt (.fault .missingFunctionBoundary))
+              | some (above, target, b, below) =>
+                  .pure .op_unwrap_option
+                    { s1 with
+                      frames := below
+                      mode := .discarding (above ++ [target]) .normalReturn (.returnNone b) }
           | _ => .pure .op_unwrap_option ({ sBase with heap := sBase.heap.dropVal dropFuelConst (.obj id) }.halt (.fault .typeError))
       | some (v, _) => .pure .op_unwrap_option ({ sBase with heap := sBase.heap.dropVal dropFuelConst v }.halt (.fault .typeError))
       | none => .pure .op_unwrap_option (sBase.halt (.fault .invalidLocal))

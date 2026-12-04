@@ -295,7 +295,18 @@ structure Frame where
   iters : List IterId
   dest : Dest
   evidence : Option OwnerId
+  /-- Function and program counter of a bytecode frame. A memory IR frame
+  leaves it unset and runs `block` from `atIdx`; a bytecode frame keys its
+  `locals` by slot. -/
+  pc : Option (CodeId × Nat) := none
   deriving Repr, BEq, Inhabited
+
+/-- A fresh frame entering `fn`, the function `code` of `prog`, with `locals`
+bound to its parameters. Bytecode programs start it at program counter `0`. -/
+def Program.enterFrame (prog : Program) (code : CodeId) (fn : Function)
+    (locals : List (Local × Val)) (dest : Dest) (evidence : Option OwnerId) : Frame :=
+  { block := fn.body, atIdx := 0, locals, vars := [], iters := [], dest, evidence
+    pc := if prog.bytecode then some (code, 0) else none }
 
 def Frame.getLocal (f : Frame) (l : Local) : Option Val :=
   (f.locals.find? fun p => p.1 == l).map Prod.snd
@@ -370,13 +381,6 @@ structure FiberState where
   maskDepth : Nat
   deriving Repr, BEq, Inhabited
 
-/-- Continuation action after a C0–C6 owner close finishes. -/
-inductive CloseResume where
-  | deliverVal (prevOwner : OwnerId) (binding : Option Local) (val : Val)
-  | continueUnwind (prevOwner : OwnerId) (cause : Cause)
-  | continueDiscard (prevOwner : OwnerId) (frames : List Frame) (exit : ExitPath)
-  deriving Repr, BEq, Inhabited
-
 /-- Continuation action after discarding frames (abort/discontinue/loopExit/unwrapOption). -/
 inductive DiscardResume where
   | deliverVal (binding : Local) (val : Val)
@@ -385,6 +389,15 @@ inductive DiscardResume where
   | loopContinue (id : Nat) (code : CodeId) (args : List Val) (binding : Local)
   | returnNone (binding : Local)
   | resumeUnwind (cause : Cause)
+  deriving Repr, BEq, Inhabited
+
+/-- Continuation action after a C0–C6 owner close finishes. A close met while
+discarding resumes the discard with its remaining frames and original resume. -/
+inductive CloseResume where
+  | deliverVal (prevOwner : OwnerId) (binding : Option Local) (val : Val)
+  | continueUnwind (prevOwner : OwnerId) (cause : Cause)
+  | continueDiscard (prevOwner : OwnerId) (frames : List Frame) (exit : ExitPath)
+      (resume : DiscardResume)
   deriving Repr, BEq, Inhabited
 
 /-- Active operational mode of the memory machine. -/
