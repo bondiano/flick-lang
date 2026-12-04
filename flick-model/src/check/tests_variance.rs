@@ -167,6 +167,17 @@ fn a_parameter_has_the_sign_its_fields_allow() {
     }
 }
 
+/// The built-in list has no declaration: a type that holds one reads its
+/// sign as `+` from the start, not once the others are settled.
+#[test]
+fn a_type_that_holds_the_builtin_list_is_covariant() {
+    let mut d = Decls::default();
+    let list = Type::app(Type::con("Prelude", "List"), a());
+    ctor(&mut d, "Elems", "Elems", vec![list], data("Elems", a()));
+    d.finish();
+    assert_eq!(d.signs[&Path::new(T, "Elems")], [Sign::Pos]);
+}
+
 /// `fun x -> x` checked at `before -> after`.
 fn identity(before: Type, after: Type) -> Result<(), super::TypeError> {
     let s = Scheme::new(Vec::new(), Type::fun(before, Stage::Pure, after));

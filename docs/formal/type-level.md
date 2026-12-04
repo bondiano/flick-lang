@@ -140,7 +140,9 @@ A field that is a type-level call has the variance of what it reduces to:
 field `a -> Unit` does, and `Elems a = List a` lets `a` move as in `List a`.
 A call that waits gives no evidence: every parameter it may hide is
 invariant. A recursive kind uses itself only strictly positively, also
-through the parameter of another kind (`FLICK-T098`).
+through the parameter of another kind (`FLICK-T098`). The reference model reads
+the signs of a declared type from its reduced constructor fields, and knows
+the built-in list as covariant before it reads any other type.
 
 The type variables an index expression in a type uses are values of its
 environment, never names inside its body. A closure such as

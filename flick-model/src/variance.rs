@@ -222,6 +222,11 @@ pub fn signs(d: &Decls) -> HashMap<Path, Vec<Sign>> {
         .iter()
         .map(|p| ((*p).clone(), vec![Sign::Bi; d.params[*p].len()]))
         .collect();
+    // known before the others are read: a type that holds a list holds it
+    // covariantly
+    signs
+        .entry(Path::new("Prelude", "List"))
+        .or_insert_with(|| vec![Sign::Pos]);
     loop {
         let mut changed = false;
         for p in &types {
@@ -234,9 +239,6 @@ pub fn signs(d: &Decls) -> HashMap<Path, Vec<Sign>> {
             }
         }
         if !changed {
-            signs
-                .entry(Path::new("Prelude", "List"))
-                .or_insert_with(|| vec![Sign::Pos]);
             return signs;
         }
     }
