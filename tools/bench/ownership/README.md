@@ -34,7 +34,7 @@ The second VM probe specializes the existing three-field `update_labels` path at
 
 ## Reproduce
 
-Use the repository revision `feaee23e3d18d307241784e07732398282abaa3c`, its backend components and the CLI built from its source tree. Run from the repository root with the pinned Node version available on PATH.
+The baseline checkout `f2ec3701c` contains the harness and the compiler, runtimes and backend components from the measured revision `feaee23e3`. Run from the repository root with the Node version from `.tool-versions` on `PATH`. [Baseline checkout](https://github.com/bondiano/flick-lang/tree/f2ec3701cf144fb89d22d7f0872e99762277d919)
 
 ```sh
 cargo build --locked --release -p flick
@@ -49,3 +49,20 @@ Measured on an Apple M4 Max, 64 GiB, arm64, macOS 26.6.2, Node 24.18.0, Go 1.27.
 **Sampling.** JS uses fresh Node processes, four warmup loops and eight timed 20,000-update loops per sample. Go uses `GOGC=400`, one processor for the map benchmark and twelve repetitions of a map build per sample. The complete Go binaries are rebuilt with identical flags, warmed once and timed in alternating order. VM samples use fresh release executables with one million local reads or 20,000 shared iterations. Each of nine fresh V8 Wasm processes warms all variants, pre-grows memory, and rotates three 200,000-call blocks per variant. Use the median of those three blocks as that process's observation. The supplemental series uses twelve list builds per Go sample and fresh VM processes with one million local or 100,000 shared updates. All speedups are medians of matched baseline/candidate ratios. Quartiles in the report use linear interpolation.
 
 [Raw samples](samples.json) · [Go end-to-end harness](go_program.py) · [Direct Wasm fixture and protocol](wasm/README.md) · [VM probe and protocol](vm/README.md)
+
+## Compare a change with the baseline
+
+Run the reproduction commands in the implementation checkout with its own CLI, runtimes and backend components. Keep the two tracked JSON files as the historical reference. The new samples go under `target/`. Print the two reports separately and compare the same workload, mode and unit in each.
+
+```sh
+suite=tools/bench/ownership
+python3 "$suite/report.py" "$suite/samples.json" "$suite/extra-samples.json" > target/ownership-baseline.md
+python3 "$suite/report.py" target/ownership-samples.json target/ownership-extra.json > target/ownership-current.md
+diff -u target/ownership-baseline.md target/ownership-current.md
+```
+
+For example, the historical `persistent` column for the complete Go program is the ordinary release output (10.631 ms). Compare the new compiler's ordinary output on `tools/bench/hashmap.fl` with that column and check stdout against `[16668333, 5000, 31250000]`. The historical `fresh` column (9.225 ms) measures the hand specialization. For kernel changes, include the corresponding allocation, arena-byte or reference-count totals from the JSON and the shared-value control.
+
+The paired speedup in each report uses observations from that run. To report a paired speedup between revisions, alternate the two release builds on the same host with matching toolchains and inputs. Link the raw samples, revisions and emitted operation from the implementation issue under [#1677](https://github.com/bondiano/flick-lang/issues/1677).
+
+The Go call-site substitution and the Wasm module patch check the code shape they were written for. The VM guard probe always builds from the historical source. When an implementation changes those paths, measure its ordinary release output with the same fixture and output checks, and keep the original probes available for reruns. The JS runtime kernel and the VM heap probes measure individual operations. An end-to-end compiler claim also needs the emitted program.
