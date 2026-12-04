@@ -1,0 +1,14 @@
+module Bench exposing (fallback, main, step)
+
+type alias Row = { a : Int; b : Int; c : Int; d : Int; e : Int; f : Int; g : Int; h : Int }
+
+@export "step"
+step : Row -> Row
+let step r = { ...r; a = r.a + 1; b = r.a }
+
+@export "fallback"
+fallback : Row -> Row
+let fallback r = { ...r; a = 1 + r.a; b = r.a }
+
+main : Unit -> Unit
+let main () = ()
