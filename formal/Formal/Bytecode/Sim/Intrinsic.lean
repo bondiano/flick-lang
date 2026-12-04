@@ -13,6 +13,7 @@ open Flick.MemoryMachine
 
 variable {p : Program} {bp : BProgram}
 
+-- `stepIntrinsic` matches on every intrinsic class and the proof splits each one.
 set_option maxHeartbeats 8000000 in
 theorem stepIntrinsic_rel (htr : translate p = .ok bp) {s b : State} (ho : Outside p bp s b)
     (hm : s.mode = .running) (hm' : b.mode = .running) {f g : Frame} {rest grest : List Frame}
