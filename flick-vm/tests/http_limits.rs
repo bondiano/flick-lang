@@ -11,6 +11,7 @@ use std::io::{BufRead as _, Write as _};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use flick_core::ir::memory::Program;
 use flick_vm::stdlib::http_counters;
 use http_support::{
     Server, assert_no_threads, assert_refused, closed, connect, exchange, lower, read_reply,
@@ -101,7 +102,7 @@ let expire_server = closing_server 200 5000
 
 "#;
 
-fn program() -> flick_core::ir::memory::Program {
+fn program() -> Program {
     lower(
         &[("/App/Main.fl", SERVERS)],
         &[

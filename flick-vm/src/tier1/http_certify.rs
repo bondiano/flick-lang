@@ -50,35 +50,15 @@ pub(super) fn certify(
 }
 
 fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str> {
+    if local(instruction) {
+        return Ok(());
+    }
     match instruction {
         Instr::Perform { op_id, .. } if image.operations[*op_id].effect == ROUTE_SERVICE => Ok(()),
         Instr::Perform { .. } => Err("an effect operation of the owner's context"),
-        Instr::HostService {
-            op: HostServiceIntrinsic::HttpRouteMatch,
-            ..
-        }
-        | Instr::HostIntrinsic {
-            kind: Intrinsic::Show,
-            ..
-        } => Ok(()),
         Instr::HostService { .. } => Err("a host service"),
         Instr::HostIntrinsic { .. } => Err("console, clock, random or environment access"),
         Instr::Cli { .. } => Err("a command-line operation"),
-        // Failure handling and masking stay within the worker's fiber; what
-        // waits on timers, other fibers or deferreds stays on the owner, so a
-        // worker never sleeps while its sockets wait.
-        Instr::AsyncOp {
-            op:
-                AsyncIntrinsic::FailureInspect
-                | AsyncIntrinsic::EffectCatchCause
-                | AsyncIntrinsic::EffectOrDie
-                | AsyncIntrinsic::EffectInterruptible
-                | AsyncIntrinsic::EffectUninterruptibleMask
-                | AsyncIntrinsic::EffectInterruptibleMask
-                | AsyncIntrinsic::EffectEnsuring
-                | AsyncIntrinsic::EffectOnExitPrimitive,
-            ..
-        } => Ok(()),
         Instr::AsyncOp { .. } => Err("an operation that waits on timers, fibers or deferreds"),
         Instr::LayerOp { .. } => Err("a dynamic context or scope operation"),
         Instr::RefMake { .. }
@@ -90,80 +70,106 @@ fn worker_safe(image: &Prepared, instruction: &Instr) -> Result<(), &'static str
         Instr::ArenaMake { .. } | Instr::ArenaAlloc { .. } | Instr::ArenaGet { .. } => {
             Err("an arena")
         }
-        Instr::Literal { .. }
-        | Instr::String { .. }
-        | Instr::BigInt { .. }
-        | Instr::Label { .. }
-        | Instr::ServiceTag { .. }
-        | Instr::ReadOwnerEvidence { .. }
-        | Instr::Dup { .. }
-        | Instr::Drop { .. }
-        | Instr::Binary { .. }
-        | Instr::Compute { .. }
-        | Instr::Not { .. }
-        | Instr::Neg { .. }
-        | Instr::Primitive { .. }
-        | Instr::StringPredicate { .. }
-        | Instr::Construct { .. }
-        | Instr::DropReuse { .. }
-        | Instr::Reuse { .. }
-        | Instr::ReuseRecord { .. }
-        | Instr::BoxAggregate { .. }
-        | Instr::UnboxBorrow { .. }
-        | Instr::UnboxConsume { .. }
-        | Instr::Project { .. }
-        | Instr::ProjectOwned { .. }
-        | Instr::Record { .. }
-        | Instr::Field { .. }
-        | Instr::FieldSlot { .. }
-        | Instr::Update { .. }
-        | Instr::Match { .. }
-        | Instr::MatchFlag { .. }
-        | Instr::MatchBranch { .. }
-        | Instr::Apply { .. }
-        | Instr::TailApply { .. }
-        | Instr::Dictionary { .. }
-        | Instr::Method { .. }
-        | Instr::Structure { .. }
-        | Instr::VarMake { .. }
-        | Instr::VarGet { .. }
-        | Instr::VarSet { .. }
-        | Instr::ReadCell { .. }
-        | Instr::WriteCell { .. }
-        | Instr::UpdateCell { .. }
-        | Instr::LoopExit { .. }
-        | Instr::UnwrapOption { .. }
-        | Instr::Try { .. }
-        | Instr::Handle { .. }
-        | Instr::ScopeRun { .. }
-        | Instr::ScopeCurrent { .. }
-        | Instr::ScopeAddFinalizer { .. }
-        | Instr::ScopeAddFinalizerExit { .. }
-        | Instr::ScopeAddClose { .. }
-        | Instr::AcquireRelease { .. }
-        | Instr::Bracket { .. }
-        | Instr::Uninterruptible { .. }
-        | Instr::Await { .. }
-        | Instr::Yield { .. }
-        | Instr::SeqOpen { .. }
-        | Instr::SeqNext { .. }
-        | Instr::SeqOfList { .. }
-        | Instr::SeqToList { .. }
-        | Instr::EffectExit { .. }
-        | Instr::EffectCatchDefect { .. }
-        | Instr::LayerSucceed { .. }
-        | Instr::LayerMerge { .. }
-        | Instr::LayerRun { .. }
-        | Instr::Recovery { .. }
-        | Instr::FromResult { .. }
-        | Instr::Raise { .. }
-        | Instr::Die { .. }
-        | Instr::FailureRethrow { .. }
-        | Instr::MatchFail
-        | Instr::Return { .. }
-        | Instr::ReturnUnit
-        | Instr::Branch { .. }
-        | Instr::CompareBranch { .. } => Ok(()),
         _ => Err("an operation not audited for workers"),
     }
+}
+
+/// Operations confined to the worker's own heap, frames and fiber.
+/// Failure handling and masking stay within its fiber; what waits on timers,
+/// other fibers or deferreds stays on the owner, so a worker never sleeps
+/// while its sockets wait.
+fn local(instruction: &Instr) -> bool {
+    matches!(
+        instruction,
+        Instr::HostService {
+            op: HostServiceIntrinsic::HttpRouteMatch,
+            ..
+        } | Instr::HostIntrinsic {
+            kind: Intrinsic::Show,
+            ..
+        } | Instr::AsyncOp {
+            op: AsyncIntrinsic::FailureInspect
+                | AsyncIntrinsic::EffectCatchCause
+                | AsyncIntrinsic::EffectOrDie
+                | AsyncIntrinsic::EffectInterruptible
+                | AsyncIntrinsic::EffectUninterruptibleMask
+                | AsyncIntrinsic::EffectInterruptibleMask
+                | AsyncIntrinsic::EffectEnsuring
+                | AsyncIntrinsic::EffectOnExitPrimitive,
+            ..
+        } | Instr::Literal { .. }
+            | Instr::String { .. }
+            | Instr::BigInt { .. }
+            | Instr::Label { .. }
+            | Instr::ServiceTag { .. }
+            | Instr::ReadOwnerEvidence { .. }
+            | Instr::Dup { .. }
+            | Instr::Drop { .. }
+            | Instr::Binary { .. }
+            | Instr::Compute { .. }
+            | Instr::Not { .. }
+            | Instr::Neg { .. }
+            | Instr::Primitive { .. }
+            | Instr::StringPredicate { .. }
+            | Instr::Construct { .. }
+            | Instr::DropReuse { .. }
+            | Instr::Reuse { .. }
+            | Instr::ReuseRecord { .. }
+            | Instr::BoxAggregate { .. }
+            | Instr::UnboxBorrow { .. }
+            | Instr::UnboxConsume { .. }
+            | Instr::Project { .. }
+            | Instr::ProjectOwned { .. }
+            | Instr::Record { .. }
+            | Instr::Field { .. }
+            | Instr::FieldSlot { .. }
+            | Instr::Update { .. }
+            | Instr::Match { .. }
+            | Instr::MatchFlag { .. }
+            | Instr::MatchBranch { .. }
+            | Instr::Apply { .. }
+            | Instr::TailApply { .. }
+            | Instr::Dictionary { .. }
+            | Instr::Method { .. }
+            | Instr::Structure { .. }
+            | Instr::VarMake { .. }
+            | Instr::VarGet { .. }
+            | Instr::VarSet { .. }
+            | Instr::ReadCell { .. }
+            | Instr::WriteCell { .. }
+            | Instr::UpdateCell { .. }
+            | Instr::LoopExit { .. }
+            | Instr::UnwrapOption { .. }
+            | Instr::Try { .. }
+            | Instr::Handle { .. }
+            | Instr::ScopeRun { .. }
+            | Instr::ScopeCurrent { .. }
+            | Instr::ScopeAddFinalizer { .. }
+            | Instr::ScopeAddFinalizerExit { .. }
+            | Instr::ScopeAddClose { .. }
+            | Instr::AcquireRelease { .. }
+            | Instr::Bracket { .. }
+            | Instr::Uninterruptible { .. }
+            | Instr::Await { .. }
+            | Instr::Yield { .. }
+            | Instr::SeqOpen { .. }
+            | Instr::SeqNext { .. }
+            | Instr::SeqOfList { .. }
+            | Instr::SeqToList { .. }
+            | Instr::EffectExit { .. }
+            | Instr::EffectCatchDefect { .. }
+            | Instr::LayerSucceed { .. }
+            | Instr::LayerMerge { .. }
+            | Instr::LayerRun { .. }
+            | Instr::Recovery { .. }
+            | Instr::FromResult { .. }
+            | Instr::Raise { .. }
+            | Instr::Die { .. }
+            | Instr::FailureRethrow { .. }
+            | Instr::MatchFail
+            | Instr::Return { .. }
+            | Instr::ReturnUnit
+            | Instr::Branch { .. }
+            | Instr::CompareBranch { .. }
+    )
 }

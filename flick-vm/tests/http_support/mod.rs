@@ -8,7 +8,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ pub const IO: Duration = Duration::from_secs(5);
 /// One server at a time: the counters of the process are shared.
 pub fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct MemHost<'a>(&'a [(&'a str, &'a str)]);
@@ -145,7 +145,7 @@ impl Server {
                     heap.drop_value(v).map_err(|e| e.to_string())?;
                 }
                 ProgramOutcome::Failed(cause) => {
-                    heap.drop_cause(cause).map_err(|e| e.to_string())?
+                    heap.drop_cause(cause).map_err(|e| e.to_string())?;
                 }
                 ProgramOutcome::Fault(err) => return Err(format!("fault: {err}")),
             }

@@ -268,7 +268,7 @@ impl Worker {
             }
         }
         for conn in mem::take(&mut self.conns) {
-            self.close(conn);
+            self.close(&conn);
         }
     }
 
@@ -366,14 +366,14 @@ impl Worker {
         while index < self.conns.len() {
             if matches!(self.conns[index].state, State::Done) {
                 let conn = self.conns.swap_remove(index);
-                self.close(conn);
+                self.close(&conn);
             } else {
                 index += 1;
             }
         }
     }
 
-    fn close(&self, conn: Conn) {
+    fn close(&self, conn: &Conn) {
         let _ = conn.stream.shutdown(Shutdown::Both);
         if conn.counted {
             self.shared.live.fetch_sub(1, Ordering::AcqRel);

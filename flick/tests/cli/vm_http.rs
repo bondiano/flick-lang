@@ -9,7 +9,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
-use std::{fs, thread};
+use std::{env, fs, thread};
 
 use super::vm_exe::copy_dir_filtered;
 
@@ -113,7 +113,7 @@ fn command(dir: &Path, target: &str, entry: &str) -> Command {
         }
         "go" => Command::new(dir.join(format!(
             "dist/go/flick-{entry}{}",
-            std::env::consts::EXE_SUFFIX
+            env::consts::EXE_SUFFIX
         ))),
         _ => {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_flick"));

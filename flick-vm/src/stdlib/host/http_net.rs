@@ -1,6 +1,7 @@
 //! Readiness waits of the native HTTP server's threads: `poll` over their
 //! sockets and a wake pipe on Unix, short sleeps elsewhere.
 
+use std::io;
 #[cfg(unix)]
 use std::io::{ErrorKind, Read as _, Write as _};
 #[cfg(unix)]
@@ -28,7 +29,7 @@ pub(super) struct Waker {
 }
 
 impl Waker {
-    pub(super) fn new() -> std::io::Result<Self> {
+    pub(super) fn new() -> io::Result<Self> {
         #[cfg(unix)]
         {
             let (tx, rx) = UnixStream::pair()?;
