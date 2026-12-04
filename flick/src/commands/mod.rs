@@ -29,6 +29,7 @@ mod summary;
 mod tarball;
 mod test;
 mod tools;
+mod upgrade;
 
 pub use build::BuildCommand;
 pub use check::CheckCommand;
@@ -52,3 +53,4 @@ pub use scaffold::ScaffoldCommand;
 pub use script::script;
 pub use test::{settled_snapshot, test, watch_snapshot, watched, watched_with_proofs};
 pub use tools::{doctor, explain};
+pub use upgrade::upgrade;

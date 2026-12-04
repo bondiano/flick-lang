@@ -57,6 +57,9 @@ curl -fsSL https://flick-lang.dev/install.sh | sh
 brew install bondiano/tap/flick
 ```
 
+To update a script installation, run `flick upgrade`. For Homebrew, run
+`brew upgrade bondiano/tap/flick`.
+
 On Windows, download the `flick` archive from the
 [releases](https://github.com/bondiano/flick-lang/releases) and put
 `flick.exe` on your `PATH`. A project also needs Node.js 24.18 or newer and
