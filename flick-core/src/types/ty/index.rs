@@ -8,13 +8,13 @@
 use std::fmt;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use flick_ir::Lang;
 
 use super::Type;
 
-/// An index, or a function at the type level.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// An index, or a function at the type level. An interface writes it as a
+/// `Type` (see `index_serde`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Index {
     /// A number of kind `Nat` or `Int`.
     Int(i64),
@@ -33,24 +33,20 @@ pub enum Index {
 }
 
 /// What a type-level application applies.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Fun {
     /// A `type let` by its module and name.
     Let {
         module: String,
         name: String,
     },
-    /// A `fun` with the values of the names around it. An interface does
-    /// not carry one, nor the bodies it runs, until #1369.
-    #[serde(skip)]
+    /// A `fun` with the values of the names around it.
     Closure {
         lam: Arc<Lam>,
         env: Vec<Type>,
     },
     /// An expression evaluated when it is needed: the argument of a call
     /// until the call's body selects it.
-    #[serde(skip)]
     Thunk {
         term: Arc<Term>,
         env: Vec<Type>,
@@ -58,12 +54,15 @@ pub enum Fun {
     Builtin(Builtin),
 }
 
-/// The constructors of the built-in index kinds, as functions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The constructors of the built-in index kinds, and the operations of the
+/// core library on records and symbols, as functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Builtin {
     Succ,
     Cons,
+    /// `Row.Labels`, `Row.MapTypes`, `Symbol.Append` and the others, by
+    /// their lang item.
+    Row(Lang),
 }
 
 /// `fun pat -> body`, one parameter.

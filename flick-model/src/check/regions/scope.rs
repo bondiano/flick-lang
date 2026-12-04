@@ -59,6 +59,44 @@ impl Checker<'_> {
         self.regions.scopes.insert(pi, (0, parent));
     }
 
+    pub(in crate::check) fn mut_block(
+        &mut self,
+        name: &Name,
+        body: &Term,
+        expected_package: Option<&Type>,
+    ) -> Check<Type> {
+        self.level += 1;
+        self.rigid += 1;
+        let s: Name = format!("{name}#{}", self.rigid).into();
+        let region = Type::Var(Var::Named(s.clone()));
+        self.regions.kinds.insert(Var::Named(s.clone()));
+        self.regions
+            .scopes
+            .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
+        self.local_blocks.push((region.clone(), 0));
+        self.tyvars.push((name.clone(), Inst::Type(region)));
+        // An erased dictionary or module is a record. Retain the actual
+        // footprint for the escape test and check its public packing contract.
+        let checked = self.own_stage(body, None).and_then(|inferred| {
+            if let Some(expected) = expected_package {
+                self.own_stage(body, Some(expected))?;
+            }
+            Ok(inferred)
+        });
+        self.tyvars.pop();
+        self.local_blocks.pop();
+        self.level -= 1;
+        let (t, stage) = checked?;
+        self.grow_holds()?;
+        let result = Type::fun(Type::con("Prelude", "Unit"), stage.clone(), t.clone());
+        if self.free_regions(&result).contains(&s) {
+            return error("Storage", format!("region `{name}` leaves its local block"));
+        }
+        self.lower(&result, self.level);
+        self.perform(&stage)?;
+        Ok(t)
+    }
+
     fn scoped(
         &mut self,
         name: &Name,
@@ -194,7 +232,7 @@ impl Checker<'_> {
     /// `fr(τ)` for (Scope) (`docs/formal/regions.md` §2.3): free named
     /// variables of `t`, including its rows and hidden qualifiers, while
     /// ignoring vacuous value bounds on types that hold nothing.
-    fn free_regions(&self, t: &Type) -> BTreeSet<Name> {
+    pub(in crate::check) fn free_regions(&self, t: &Type) -> BTreeSet<Name> {
         let mut out = BTreeSet::new();
         self.free_regions_into(&self.zonk(t), &mut out);
         out
@@ -348,7 +386,9 @@ impl Checker<'_> {
         };
         let bound = mem::replace(&mut self.stage_bound, stage.cloned());
         let outer = mem::replace(&mut self.regions.declared, declared);
+        let blocks = mem::take(&mut self.local_blocks);
         let out = check(self);
+        self.local_blocks = blocks;
         self.regions.declared = outer;
         self.stage_bound = bound;
         out

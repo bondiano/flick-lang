@@ -11,7 +11,7 @@ use crate::diagnostics::codes;
 use std::mem;
 
 use super::matching::{Match, Subst};
-use super::{Dict, RECORD_CLASSES, has_metas, split, super_slot, which};
+use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, super_slot, which};
 use crate::numeric::{Num, default_num};
 use crate::types::Checker;
 use crate::types::env::Instance;
@@ -115,10 +115,7 @@ impl Checker<'_> {
                                 result,
                             );
                         }
-                        // `Detached` and `NoControl` are the compiler's to decide: no dictionary at run time
-                        if passes_dictionary(&w.constraint) {
-                            self.record_dict(w.span, w.order, dict.clone());
-                        }
+                        self.record_wanted_dict(&w, &dict);
                         self.classes.evidence.push((w.span, dict));
                     }
                     outcome => left.push((w, outcome)),
@@ -146,6 +143,18 @@ impl Checker<'_> {
             }
             pending = left.into_iter().map(|(w, _)| w).collect();
         }
+    }
+
+    /// Supplies the runtime argument required by the callee's scheme.
+    fn record_wanted_dict(&mut self, w: &Wanted, dict: &Dict) {
+        let argument = if passes_dictionary(&w.constraint) {
+            dict.clone()
+        } else if w.predicate_parameter {
+            self.erased_predicate_argument(&w.constraint)
+        } else {
+            return;
+        };
+        self.record_dict(w.span, w.order, argument);
     }
 
     /// Gives each integer literal's type that `wanted` leaves open the first
@@ -333,7 +342,17 @@ impl Checker<'_> {
 
     fn entail_one(&mut self, c: &Type, givens: &Givens, chain: &mut Vec<Type>) -> Outcome {
         let Some(((module, name), args)) = split(c) else {
-            return Outcome::Solved(Dict::Error);
+            // An abstract predicate can only be discharged by the matching
+            // assumption. Inference may still discover a concrete class.
+            return if !super::predicate_parameter(c) {
+                Outcome::Solved(Dict::Error)
+            } else if let Some((_, dict)) = givens.iter().find(|(given, _)| given == c) {
+                Outcome::Solved(dict.clone())
+            } else if has_metas(c) {
+                Outcome::Stuck
+            } else {
+                Outcome::Missing(c.clone(), None)
+            };
         };
         let (module, name) = (module.to_owned(), name.to_owned());
         let args: Vec<Type> = args.into_iter().cloned().collect();

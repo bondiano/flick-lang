@@ -11,6 +11,8 @@ js-component: (backend-component "js")
 
 go-component: (backend-component "go")
 
+wasm-component: (backend-component "wasm")
+
 # Update the component `name` distributed with every compiler binary;
 # CI only checks that a rebuild reproduces it.
 update-component name: (backend-component name)
@@ -23,6 +25,7 @@ check-component name: (backend-component name)
 # by default. Both runners need these images in a fresh checkout.
 backend-fixtures: js-component go-component
     cargo build -p flick-test-backend --features guest --target wasm32-wasip2 --release
+    cargo build -p flick-test-wasm-peer --example peer --target wasm32-wasip2 --release
 
 backend-test-runtimes:
     pnpm install --frozen-lockfile
@@ -36,6 +39,7 @@ wasm-backend-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-test-backend --features guest --target wasm32-wasip2 -- -D warnings
     just check-component js
     just check-component go
+    just check-component wasm
     cargo clippy -p flick-backend --features host --all-targets -- -D warnings
     cargo test -p flick-backend --profile e2e --features host --test component_host -- --include-ignored
     cargo clippy -p flick --features wasm-backends --all-targets -- -D warnings

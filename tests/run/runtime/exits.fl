@@ -6,7 +6,7 @@ type error Boom = Boom Float
   deriving Show
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 nap : Float ->{Async} Unit
 let nap millis =
@@ -18,7 +18,7 @@ flags : Failure e -> String
 let flags f = show (Cause.has_fails f, Cause.has_dies f, Cause.has_interrupts f)
 
 ended : Exit {Boom} Float -> String
-let ended exit = Exit.match_ (fun v -> "value " ++ show v) (fun f -> "failed " ++ flags f) exit
+let ended = Exit.match_ (fun v -> "value " ++ show v) (fun f -> "failed " ++ flags f) _
 
 quiet : Failure e ->{} Unit
 let quiet _ = ()

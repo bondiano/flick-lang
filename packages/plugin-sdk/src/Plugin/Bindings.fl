@@ -1,0 +1,840 @@
+module Plugin.Bindings exposing (..)
+
+import Bytes
+
+type alias WrittenSpan = {
+  start : UInt32
+  end : UInt32
+}
+
+type alias WrittenName = {
+  name : String
+  args : List UInt32
+}
+
+type alias WrittenAttribute = {
+  name : String
+  args : String
+  span : WrittenSpan
+}
+
+type alias WrittenRecordField = {
+  name : String
+  name_span : WrittenSpan
+  span : WrittenSpan
+  ty : UInt32
+  docs : String
+  source_index : UInt32
+  attributes : List WrittenAttribute
+}
+
+type alias WrittenRecord = {
+  fields : List WrittenRecordField
+  open : Bool
+}
+
+type alias WrittenRow = {
+  services : List UInt32
+  services_open : Bool
+  errors : List UInt32
+  errors_open : Bool
+}
+
+type alias WrittenArrow = {
+  takes : UInt32
+  gives : UInt32
+  row : Option WrittenRow
+}
+
+type alias WrittenConstraint = {
+  class_ : String
+  args : List UInt32
+  span : WrittenSpan
+}
+
+type alias WrittenForall = {
+  vars : List String
+  constraints : List WrittenConstraint
+  body : UInt32
+}
+
+type WrittenKind =
+  | WrittenKindCon WrittenName
+  | WrittenKindVar WrittenName
+  | WrittenKindRecord WrittenRecord
+  | WrittenKindTuple (List UInt32)
+  | WrittenKindUnit
+  | WrittenKindArrow WrittenArrow
+  | WrittenKindCaptured UInt32
+  | WrittenKindForall WrittenForall
+  | WrittenKindStringLit String
+  | WrittenKindNone
+  | WrittenKindOther
+
+type alias WrittenNode = {
+  kind_ : WrittenKind
+  start : UInt32
+  end : UInt32
+}
+
+type alias Written = List WrittenNode
+
+type alias Span = {
+  start : UInt32
+  end : UInt32
+}
+
+type TokenKind =
+  | TokenKindIdent
+  | TokenKindCon
+  | TokenKindNumber
+  | TokenKindString
+  | TokenKindKeyword
+  | TokenKindPunct
+
+type alias Token = {
+  kind_ : TokenKind
+  span : Span
+}
+
+type Place = PlaceExpression | PlaceDeclaration
+
+type alias SignatureAbove = {
+  text : String
+  tokens : List Token
+  ty : Option Written
+}
+
+type alias Block = {
+  head : String
+  text : String
+  body : UInt32
+  place : Place
+  tokens : List Token
+  docs : String
+  signature : Option SignatureAbove
+  module_ : String
+}
+
+type HoleKind = HoleKindExpr | HoleKindTy | HoleKindPat | HoleKindDecl | HoleKindLines
+
+type alias Hole = {
+  kind_ : HoleKind
+  span : Span
+}
+
+type alias NodeId = UInt32
+
+type alias Field = {
+  label : String
+  value : NodeId
+}
+
+type alias Apply = {
+  function : NodeId
+  arguments : List NodeId
+}
+
+type alias Lambda = {
+  params : List NodeId
+  body : NodeId
+}
+
+type alias Get = {
+  record : NodeId
+  label : String
+}
+
+type alias Annot = {
+  expr : NodeId
+  ty : NodeId
+}
+
+type alias Arrow = {
+  input : NodeId
+  output : NodeId
+}
+
+type alias ConPat = {
+  name : String
+  arguments : List NodeId
+}
+
+type alias Arm = {
+  pattern : NodeId
+  guard : Option NodeId
+  body : NodeId
+}
+
+type alias MatchOn = {
+  scrutinee : NodeId
+  arms : List Arm
+}
+
+type alias Branches = {
+  condition : NodeId
+  then_ : NodeId
+  otherwise : NodeId
+}
+
+type alias Statements = {
+  items : List NodeId
+  result : NodeId
+}
+
+type alias Opened = {
+  module_ : String
+  child : Option String
+  through : Option String
+  siblings : Option String
+  body : NodeId
+}
+
+type Expr =
+  | ExprName String
+  | ExprNumber Float
+  | ExprText String
+  | ExprBoolean Bool
+  | ExprUnit
+  | ExprApply Apply
+  | ExprLambda Lambda
+  | ExprRecord (List Field)
+  | ExprGet Get
+  | ExprItems (List NodeId)
+  | ExprTuple (List NodeId)
+  | ExprAnnot Annot
+  | ExprHole Span
+  | ExprLines Span
+  | ExprConcat (List NodeId)
+  | ExprTask NodeId
+  | ExprMatch MatchOn
+  | ExprIf Branches
+  | ExprBlock Statements
+  | ExprOpen Opened
+
+type alias ForallTy = {
+  vars : List String
+  body : NodeId
+}
+
+type Ty =
+  | TyName String
+  | TyApply Apply
+  | TyRecord (List Field)
+  | TyFunction Arrow
+  | TyText String
+  | TyWildcard
+  | TyHole Span
+  | TyForall ForallTy
+  | TyRow (List NodeId)
+  | TySigned Span
+  | TyTuple (List NodeId)
+
+type Pat =
+  | PatVar String
+  | PatWildcard
+  | PatCon ConPat
+  | PatRecord (List Field)
+  | PatHole Span
+  | PatTuple (List NodeId)
+
+type alias LetDecl = {
+  name : String
+  params : List NodeId
+  ty : Option NodeId
+  body : NodeId
+  rec_ : Bool
+}
+
+type alias Signature = {
+  name : String
+  ty : NodeId
+}
+
+type alias Alias = {
+  name : String
+  params : List String
+  ty : NodeId
+}
+
+type alias Case = {
+  name : String
+  fields : List NodeId
+}
+
+type alias Adt = {
+  name : String
+  params : List String
+  cases : List Case
+  deriving_ : List String
+  unboxed : Bool
+}
+
+type alias Instance = {
+  context : List NodeId
+  head : NodeId
+  members : List NodeId
+}
+
+type alias Doc = {
+  text : String
+  decl : NodeId
+}
+
+type alias Checked = {
+  by : String
+  decl : NodeId
+}
+
+type alias Invariant = {
+  check : String
+  value : String
+  prove : String
+  decl : NodeId
+}
+
+type Decl =
+  | DeclLet LetDecl
+  | DeclSignature Signature
+  | DeclAlias Alias
+  | DeclAdt Adt
+  | DeclInstance Instance
+  | DeclGroup (List NodeId)
+  | DeclHole Span
+  | DeclDoc Doc
+  | DeclChecked Checked
+  | DeclInvariant Invariant
+
+type Kind = KindExpr Expr | KindTy Ty | KindPat Pat | KindDecl Decl
+
+type alias Node = {
+  kind_ : Kind
+  origin : Span
+}
+
+type alias Arena = {
+  nodes : List Node
+  root : NodeId
+}
+
+type alias Artifact = {
+  path : String
+  contents : String
+}
+
+type Severity = SeverityError | SeverityWarning | SeverityNote
+
+type alias Edit = {
+  span : Span
+  replacement : String
+}
+
+type alias Fix = {
+  message : String
+  edits : List Edit
+  safe : Bool
+}
+
+type alias Diagnostic = {
+  message : String
+  span : Span
+  code : Option String
+  severity : Severity
+  fixes : List Fix
+}
+
+type alias Completion = {
+  label : String
+  detail : Option String
+  documentation : Option String
+  snippet : Option String
+}
+
+type alias Hover = {
+  markdown : String
+  span : Span
+}
+
+type alias FactType = {
+  shown : String
+  exact : Option String
+  literal_of : Option String
+}
+
+type alias FactField = {
+  label : String
+  ty : FactType
+}
+
+type alias Nesting = {
+  span : Span
+  depth : UInt32
+}
+
+type alias Structure = {
+  lines : UInt32
+  complexity : UInt32
+  nesting : List Nesting
+  max_lines : UInt32
+  max_complexity : UInt32
+  max_nesting : UInt32
+}
+
+type alias Fact = {
+  span : Span
+  ty : FactType
+  fields : Option (List FactField)
+}
+
+type Constant = ConstantNumber Float | ConstantText String | ConstantBoolean Bool
+
+type alias Argument = {
+  span : Span
+  ty : FactType
+  fields : Option (List FactField)
+  constant : Option Constant
+  lambda : Bool
+}
+
+type alias ReferenceFact = {
+  module_ : String
+  name : String
+}
+
+type alias UnaryFact = {
+  op : String
+  value : UInt32
+}
+
+type alias BinaryFact = {
+  op : String
+  left : UInt32
+  right : UInt32
+}
+
+type alias IfFact = {
+  condition : UInt32
+  then_ : UInt32
+  otherwise : UInt32
+}
+
+type alias LambdaFact = {
+  parameter : String
+  body : UInt32
+}
+
+type ExpressionKind =
+  | ExpressionKindConstant Constant
+  | ExpressionKindBigInt String
+  | ExpressionKindReference ReferenceFact
+  | ExpressionKindVariable String
+  | ExpressionKindUnary UnaryFact
+  | ExpressionKindBinary BinaryFact
+  | ExpressionKindIf IfFact
+  | ExpressionKindLambda LambdaFact
+  | ExpressionKindUnknown
+
+type alias ExpressionFact = {
+  nodes : List ExpressionKind
+  root : UInt32
+}
+
+type Refinement = RefinementLiterals (List Constant) | RefinementPredicate ExpressionFact
+
+type alias Binding = {
+  module_ : String
+  name : Option String
+  span : Span
+  constrained : Bool
+  in_function : Bool
+  applied : UInt32
+  gives : Option FactType
+}
+
+type alias Enclosing = {
+  services : List String
+  open : Bool
+}
+
+type alias Tagged = {
+  tag : String
+  named : String
+  reaches : String
+  inside : List Enclosing
+}
+
+type alias Lacking = {
+  allowed : Enclosing
+  what : String
+  services : List String
+  labels : List String
+  errors : List String
+}
+
+type alias CallSite = {
+  module_ : String
+  name : String
+  span : Span
+  arguments : List Argument
+  refinement : Option Refinement
+  binding : Option Binding
+  generated : Bool
+  tagged : Option Tagged
+  lacking : Option Lacking
+}
+
+type HighlightKind = HighlightKindKeyword | HighlightKindParameter
+
+type alias Highlight = {
+  span : Span
+  kind_ : HighlightKind
+}
+
+type Piece = PieceText String | PieceLine | PieceIndent | PieceDedent | PieceHole Hole
+
+type ReachError = ReachErrorDenied String | ReachErrorOffline String | ReachErrorFailed String
+
+type Namespace = NamespaceValue | NamespaceType
+
+type alias Published = {
+  module_ : String
+  name : String
+  data : Bytes.Bytes
+}
+
+type alias Request = {
+  method : String
+  url : String
+  headers : List (String, String)
+  body : Bytes.Bytes
+}
+
+type alias Response = {
+  status : UInt16
+  body : Bytes.Bytes
+}
+
+type Visibility = VisibilityPublicConstructors | VisibilityOpaque | VisibilityPrivate
+
+type alias AttributeMeta = {
+  name : String
+  args : String
+  span : Span
+}
+
+type alias ConstraintMeta = {
+  class_ : String
+  args : List Written
+  span : Span
+}
+
+type LiteralValue = LiteralValueString String | LiteralValueInt String
+
+type alias HeadSpec = {
+  head : String
+  module_ : String
+  bare : Bool
+  declarations : List String
+  named : Bool
+  top : Bool
+  bracket_args : Bool
+}
+
+type AttributeTarget =
+  | AttributeTargetDeclaration
+  | AttributeTargetVariant
+  | AttributeTargetRecordField
+
+type alias AttributeSpec = {
+  name : String
+  targets : List AttributeTarget
+  doc : String
+}
+
+type alias PluginMetadata = {
+  heads : List HeadSpec
+  watch : List String
+  derives : List String
+  own_codes : List String
+  attributes : List AttributeSpec
+}
+
+type alias CaseTarget = {
+  name : String
+  span : Span
+  name_span : Span
+  docs : String
+  attributes : List AttributeMeta
+  constraints : List ConstraintMeta
+  fields : List Written
+  result : Option Written
+  literal : Option Span
+  literal_value : Option LiteralValue
+  refined : Bool
+  constrained : Bool
+}
+
+type alias DeriveTarget = {
+  decl : Block
+  name : String
+  name_span : Span
+  params : List String
+  param_spans : List Span
+  kinds : List String
+  cases : List CaseTarget
+  alias : Option Written
+  wraps : Option Written
+  modifiers : List String
+  deriving_ : List String
+  deriving_spans : List Span
+  visibility : Visibility
+  attributes : List AttributeMeta
+  local : Bool
+}
+
+type CommandValueKind = CommandValueKindFlag | CommandValueKindText | CommandValueKindPath
+
+type alias CommandParameter = {
+  name : String
+  kind_ : CommandValueKind
+  multiple : Bool
+  required : Bool
+  help : String
+}
+
+type CommandStyle = CommandStylePlan | CommandStyleSession
+
+type alias CommandDescriptor = {
+  name : String
+  summary : String
+  positionals : List CommandParameter
+  options : List CommandParameter
+  inputs : List String
+  reads : List String
+  writes : List String
+  style : CommandStyle
+}
+
+type alias CommandArgument = {
+  name : String
+  values : List String
+}
+
+type alias CommandTool = {
+  id : String
+  version : String
+  sha256 : String
+}
+
+type alias CommandDependency = {
+  name : String
+  version : String
+  by : Option String
+}
+
+type alias CommandFile = {
+  path : String
+  bytes : Bytes.Bytes
+  executable : Bool
+}
+
+type alias CommandInvocation = {
+  name : String
+  arguments : List CommandArgument
+  sources : String
+  inputs : List CommandFile
+  tools : List CommandTool
+  dependencies : List CommandDependency
+}
+
+type alias CommandVariable = {
+  name : String
+  value : String
+}
+
+type alias CommandToolStep = {
+  id : String
+  tool : CommandTool
+  arguments : List String
+  environment : List CommandVariable
+  inputs : List String
+  reads : List String
+  outputs : List String
+  in_place : Bool
+}
+
+type alias CommandFlickModule = {
+  name : String
+  source : String
+}
+
+type CommandSeverity = CommandSeverityError | CommandSeverityWarning | CommandSeverityNote
+
+type alias CommandSpan = {
+  path : String
+  start : UInt32
+  end : UInt32
+}
+
+type alias CommandRunFlickStep = {
+  id : String
+  entry : String
+  modules : List CommandFlickModule
+  arguments : List String
+  output : Option String
+  origin : Option CommandSpan
+}
+
+type CommandStep = CommandStepTool CommandToolStep | CommandStepRunFlick CommandRunFlickStep
+
+type alias CommandDiagnostic = {
+  code : String
+  severity : CommandSeverity
+  message : String
+  notes : List String
+  span : Option CommandSpan
+  help : Option String
+}
+
+type alias CommandSource = {
+  path : String
+  text : Option String
+}
+
+type CommandNeed = CommandNeedTypescript CommandSource
+
+type alias CommandPlan = {
+  files : List CommandFile
+  steps : List CommandStep
+  diagnostics : List CommandDiagnostic
+  stdout : Bytes.Bytes
+  resume : Option Bytes.Bytes
+  needs : List CommandNeed
+}
+
+type alias CommandTsSpan = {
+  ts_start : UInt32
+  ts_end : UInt32
+  fl_start : UInt32
+  fl_end : UInt32
+  exact : Bool
+}
+
+type alias CommandTypescriptModule = {
+  path : String
+  source : String
+  text : String
+  spans : List CommandTsSpan
+}
+
+type CommandAnswer = CommandAnswerTypescript (Option CommandTypescriptModule)
+
+type alias CommandHandled = {
+  state : Bytes.Bytes
+  response : Option Bytes.Bytes
+  needs : List CommandNeed
+}
+
+type CommandOpened = CommandOpenedSession Bytes.Bytes | CommandOpenedPlan CommandPlan
+
+type alias CommandTemplateDescriptor = {
+  name : String
+  summary : String
+}
+
+type alias CommandTemplateRequest = {
+  template : String
+  name : String
+  compiler : String
+  init : Bool
+}
+
+service Env
+
+service Fetch
+
+service ReadFile
+
+compiler_parse_expr : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_expr from "wit:flick:plugin/compiler@0.6.0" "parse-expr"
+  arity 2
+
+compiler_parse_type : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_type from "wit:flick:plugin/compiler@0.6.0" "parse-type"
+  arity 2
+
+compiler_parse_pat : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_pat from "wit:flick:plugin/compiler@0.6.0" "parse-pat"
+  arity 2
+
+compiler_parse_decl : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_decl from "wit:flick:plugin/compiler@0.6.0" "parse-decl"
+  arity 2
+
+compiler_parse_body : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_body from "wit:flick:plugin/compiler@0.6.0" "parse-body"
+  arity 2
+
+compiler_parse_lines : UInt32 -> UInt32 -> Result Diagnostic Hole
+foreign pure compiler_parse_lines from "wit:flick:plugin/compiler@0.6.0" "parse-lines"
+  arity 2
+
+compiler_read_file : String ->{ReadFile} Result ReachError Bytes.Bytes
+foreign compiler_read_file from "wit:flick:plugin/compiler@0.6.0" "read-file"
+
+compiler_env : String ->{Env} Result ReachError (Option String)
+foreign compiler_env from "wit:flick:plugin/compiler@0.6.0" "env"
+
+compiler_fetch : Request ->{Fetch} Result ReachError Response
+foreign compiler_fetch from "wit:flick:plugin/compiler@0.6.0" "fetch"
+
+compiler_literal_of : String -> Option String
+foreign pure compiler_literal_of from "wit:flick:plugin/compiler@0.6.0" "literal-of"
+
+compiler_published : String -> Option Bytes.Bytes
+foreign pure compiler_published from "wit:flick:plugin/compiler@0.6.0" "published"
+
+compiler_published_names : Unit -> List String
+foreign pure compiler_published_names from "wit:flick:plugin/compiler@0.6.0" "published-names"
+  arity 0
+
+compiler_in_scope : Namespace -> Option String -> List Completion
+foreign pure compiler_in_scope from "wit:flick:plugin/compiler@0.6.0" "in-scope"
+  arity 2
+
+type alias Exports (r : ServiceRow) = {
+  metadata : Unit ->{r} PluginMetadata
+  collect : List Block ->{r} Bytes.Bytes
+  publish : Bytes.Bytes ->{r} List Published
+  load : String -> Bytes.Bytes ->{r} Result (List Diagnostic) Arena
+  transform : Bytes.Bytes ->{r} Result (List Diagnostic) Bytes.Bytes
+  emit : List Artifact ->{r} Result (List Diagnostic) (List Artifact)
+  expand : Block -> Bytes.Bytes ->{r} Result (List Diagnostic) Arena
+  complete : Block -> Bytes.Bytes -> UInt32 -> Bool ->{r} List Completion
+  hover : Block -> Bytes.Bytes -> UInt32 -> List Fact ->{r} Option Hover
+  highlight : Block -> Bytes.Bytes ->{r} List Highlight
+  format : Block -> Bytes.Bytes ->{r} Option (List Piece)
+  derive : DeriveTarget ->
+    String ->
+    Option Block ->
+    List DeriveTarget ->
+    Bytes.Bytes ->{r}
+    Result (List Diagnostic) Arena
+  check : Block -> Bytes.Bytes -> List Fact ->{r} List Diagnostic
+  check_structure : Block -> Structure ->{r} List Diagnostic
+  check_calls : List CallSite -> Bytes.Bytes ->{r} List Diagnostic
+  command_describe : Unit ->{r} List CommandDescriptor
+  command_run : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan
+  command_resume : Bytes.Bytes ->
+    List CommandFile ->
+    List CommandAnswer ->{r}
+    Result (List CommandDiagnostic) CommandPlan
+  command_open : CommandInvocation ->{r} Result (List CommandDiagnostic) CommandOpened
+  command_handle : Bytes.Bytes ->
+    Bytes.Bytes ->
+    List CommandAnswer ->{r}
+    Result String CommandHandled
+  command_close : Bytes.Bytes ->{r} CommandPlan
+  command_templates : Unit ->{r} List CommandTemplateDescriptor
+  command_scaffold : CommandTemplateRequest ->{r} Result (List CommandDiagnostic) CommandPlan
+}

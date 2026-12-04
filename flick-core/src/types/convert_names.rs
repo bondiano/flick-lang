@@ -170,19 +170,32 @@ impl Checker<'_> {
                 let Type::Con { module, .. } = ty else {
                     return None;
                 };
-                if module != self.env.module {
-                    self.unreduced(node, &format!("`{name}`"));
-                    return None;
-                }
-                let fun = super::ty::Fun::Let {
+                let fun = Fun::Let {
                     module,
                     name: name.to_owned(),
                 };
-                let args = Vec::new();
-                let call = Type::Index(Box::new(super::ty::Index::Apply { fun, args }));
-                return Some((call, self.kinds.instantiate(&def.kind)));
+                return Some((function(fun), self.kinds.instantiate(&def.kind)));
             }
             _ => def.kind,
+        };
+        // the operations of the core library on records, functions whose
+        // arrows are applicable, and its lists of labels
+        let kind = match &ty {
+            Type::Con { module, name } if lang::table().row_operation(module, name).is_some() => {
+                kind.as_functions()
+            }
+            _ => kind,
+        };
+        let ty = match &ty {
+            Type::Con { module, name } => match lang::table().row_operation(module, name) {
+                Some(op) => function(Fun::Builtin(Builtin::Row(op))),
+                None if lang::is(Lang::RowNil, module, name) => {
+                    Type::Index(Box::new(Index::List(Vec::new())))
+                }
+                None if lang::is(Lang::RowCons, module, name) => function(Fun::Builtin(Builtin::Cons)),
+                None => ty,
+            },
+            _ => ty,
         };
         Some((ty, self.kinds.instantiate(&kind)))
     }
@@ -272,4 +285,12 @@ impl Checker<'_> {
         )
         .then_some((entity.module, entity.name))
     }
+}
+
+/// A type-level function before its arguments.
+fn function(fun: Fun) -> Type {
+    Type::Index(Box::new(Index::Apply {
+        fun,
+        args: Vec::new(),
+    }))
 }

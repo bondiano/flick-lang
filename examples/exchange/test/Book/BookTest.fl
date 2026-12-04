@@ -17,8 +17,7 @@ let trade taker maker price qty = Traded { taker = taker; maker = maker; price =
 /// The book after the commands, from an empty one, and the events of the
 /// last of them.
 replay : List Command -> (Book, List Event)
-let replay commands =
-  List.fold_left (fun (book, _) command -> Book.step command book) (Book.empty, []) commands
+let replay = List.fold_left (fun (book, _) command -> Book.step command book) (Book.empty, []) _
 
 last_events : List Command -> List Event
 let last_events commands =

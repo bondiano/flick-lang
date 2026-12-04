@@ -48,7 +48,7 @@ errors and time-zone names differently.
 | [`flick-core`](./flick-core/) | Shared compiler, proof/contract solver and language-server core (`L0`–`L6` internal layer DAG) |
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
-| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.20.0`), ownership/memory IR, binary/JSON codecs and structural validator |
+| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.21.0`), ownership/memory IR, binary/JSON codecs and structural validator |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.6.0` WIT world for compiler and IDE plugins |
@@ -56,6 +56,7 @@ errors and time-zone names differently.
 | [`flick-backend-support`](./flick-backend-support/) | Portable release optimizer, constant folder, layout engine, specialization, decision trees and `flick.kernel` tables shared by emitters |
 | [`flick-backend-js`](./backends/js/) | Sandboxed `flick/js` component emitter, JS FFI adapter and TypeScript content mapper |
 | [`flick-backend-go`](./backends/go/) | Sandboxed `flick/go` component emitter over `flickrt` and embedded `go:ffi` package inspector |
+| [`flick-backend-wasm`](./backends/wasm/) | WebAssembly emitter for WIT components, WASI commands and Node/browser modules |
 | [`flick-vm`](./flick-vm/) | In-process `.fvm` virtual machine: `tier1` register bytecode VM, `tier0` reference-counted oracle, shared `stdlib` kernel and live hot swap |
 | [`flick-vm-wasm`](./flick-vm-wasm/) | Browser/host-embeddable `wasm32` build of `flick-vm` with fuel-sliced cooperative stepping |
 | [`flick`](./flick/) | The `flick` CLI, language server, REPL driver and Wasmtime component host |
@@ -209,7 +210,9 @@ public doc-comment examples with real imports, and wraps the resulting Markdown
 for both locales. It does not parse signatures or create a doc JSON model.
 Rebuild the native compiler after changing `flick doc`; `FLICK_BIN` can select
 another build. Source links use the checkout's Git revision.
-`just wasm-plugins` also builds and verifies the standalone typed-DSL guide example.
+`just wasm-plugins` also builds the Rust and Flick versions of the typed-DSL
+example and checks both against the same consumer. `just plugin-bench` measures
+their release components using the [plugin benchmark](tools/plugin-bench/README.md).
 
 `docs/astro.sidebar.mjs` owns section labels and translations;
 `docs/src/styles/custom.css` owns the shared visual tokens. Geist is

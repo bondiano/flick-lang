@@ -1,3 +1,4 @@
+import Formal.LocalState
 import Formal.Soundness
 import Formal.Elab.T6a
 import Formal.Elab.Coherence
@@ -25,6 +26,7 @@ import Formal.Equiv.Context
 import Formal.Equiv.All
 import Formal.RecordOrder
 import Formal.RecordSpread
+import Formal.RecordFields
 import Formal.Axioms.Memory
 import Formal.HotSwap
 
@@ -399,3 +401,27 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.RecordSpread.elabOverwritten_result' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.RecordSpread.elabOverwritten_result
+
+/-- info: 'Flick.RecordFields.lookup_mapTypes' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.RecordFields.lookup_mapTypes
+
+/-- info: 'Flick.RecordFields.visit_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordFields.visit_exact
+
+/-- info: 'Flick.RecordFields.visit_congr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.RecordFields.visit_congr
+
+/-- info: 'Flick.LocalState.mem_discharge' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.LocalState.mem_discharge
+
+/-- info: 'Flick.LocalState.export_safe' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.LocalState.export_safe
+
+/-- info: 'Flick.LocalState.counter_fresh' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.LocalState.counter_fresh

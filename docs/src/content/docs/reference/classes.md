@@ -277,6 +277,7 @@ type level is a string: `"name"`, of kind `Symbol`.
 | `Overlay a b out` | `out` combines both records; right fields replace left fields, including types (`a b -> out`) |
 | `Map f r out` | `out` has the labels of `r`, each field type `t` becoming `f t` (`f r -> out`) |
 | `Labels r` | the labels of `r` are known |
+| `AllFields p r` | the class `p` has an instance for every field type in `r` |
 
 `Record.Field "x" T` is `{ x : T }`. Functions: `Record.label : Label l`
 (used as `(Record.label : Record.Label "x")`), `Record.get`, `Record.extend`
@@ -286,8 +287,73 @@ Extending an open record needs `Lacks` for its row in the signature:
 
 ```flick
 tag : Record.Lacks "tag" { id : Float | r } => { id : Float | r } -> { id : Float; tag : String | r }
-let tag value = Record.extend (Record.label : Record.Label "tag") "t" value
+let tag = Record.extend (Record.label : Record.Label "tag") "t" _
 ```
+
+### Computing a record type
+
+`Row` operates on the visible shape of a structural record of kind `Type`.
+Transparent aliases expose their fields. An opaque alias protects its fields
+outside its defining module.
+
+| Operation | Result |
+| - | - |
+| `Row.Labels r` | Field names as a type-level list of symbols, in the order of `Record.labels`. |
+| `Row.Lookup key r` | `Row.Some t` for a field of type `t`, or `Row.None` for an absent field. |
+| `Row.HasKey key r` | `Row.Yes` or `Row.No`, with the same presence rules as `Lookup`. |
+| `Row.MapTypes f r` | Applies `f` to each field type and keeps its label. |
+| `Row.FilterKeys keep r` | Keeps the labels for which `keep` returns `Row.Yes`. |
+| `Row.RenameKeys rename r` | Computes each new label. Each must be a valid, distinct field name. |
+| `Row.Overlay left right` | Combines both shapes. The right-hand field supplies the type of a shared label. |
+
+Use partial application to build a schema for an ordinary record value.
+
+```flick
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type Prefixed : Type -> Type
+type let Prefixed = Row.RenameKeys (Symbol.Append "api_")
+
+patch : Patch (Prefixed { id : Int; display : String })
+let patch = { api_id = Some 7; api_display = Some "Ada" }
+```
+
+Both fields are required. A nested callback such as `fun t -> Option (List t)`
+also works. On an open row, lookup can resolve a known field immediately.
+A closed row or a `Record.Lacks` constraint proves absence. Operations that
+need the whole set of labels wait for the caller to close the row.
+
+### Visiting field values
+
+`Record.map_fields` calls its visitor once per field, ordering labels by UTF-16
+code units just like `Record.labels`.
+The witness selects the class. For each call the compiler supplies that
+field's instance, label and value. An empty record produces an empty list.
+
+```flick
+class CsvCell a =
+  csv_cell : a -> String
+
+instance CsvCell Int =
+  let csv_cell amount = show amount
+
+instance CsvCell Bool =
+  let csv_cell paid = if paid then "yes" else "no"
+
+cells : Record.AllFields CsvCell r => r -> List (String, String)
+let cells record =
+  Record.map_fields (Record.ForFields : Record.ForFields CsvCell)
+    (fun name value -> (name, csv_cell value)) record
+
+invoice : List (String, String)
+let invoice = cells { total_cents = 1250; paid = true }
+```
+
+Here `invoice` is `[("paid", "yes"), ("total_cents", "1250")]`. A caller
+can add a field of any type with a `CsvCell` instance. An open-record
+exporter carries `AllFields` in its signature, and each concrete caller
+supplies the evidence for its own record.
 
 ## Call sites
 

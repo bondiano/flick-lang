@@ -8,7 +8,7 @@ type ShowBox =
   | Show b => ShowBox b : ShowBox
 
 pack : Show a => a -> ShowBox
-let pack x = ShowBox x
+let pack = ShowBox
 
 type alias CustomKey = { id : Int; tag : String }
 

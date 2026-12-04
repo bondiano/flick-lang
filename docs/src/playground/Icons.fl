@@ -34,7 +34,7 @@ let svg_box size body =
         ++ "</svg>"))
 
 icon : String -> Ui
-let icon body = svg_box "15" body
+let icon = svg_box "15"
 
 play : Ui
 let play =

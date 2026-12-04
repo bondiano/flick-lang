@@ -7,7 +7,7 @@ use super::caps::{
     row_without_live_norm, split_caps_cow, stage_norm, wrap_caps,
 };
 use crate::types::Checker;
-use crate::types::classes::matching::{Match, Subst};
+use crate::types::classes::matching::{Match, Subst, match_neutral};
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::{Binder, Effects, Norm, Row, Stage, Type, Written, stage_of};
@@ -173,6 +173,9 @@ impl Checker<'_> {
     }
 
     fn verify_app_le(&mut self, a: &Type, b: &Type) -> Match {
+        if let Some(result) = match_neutral(a, b) {
+            return result;
+        }
         let (h1, args1) = a.spine();
         let (h2, args2) = b.spine();
         if args1.len() != args2.len() {

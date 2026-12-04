@@ -1,0 +1,19 @@
+module Language.Invoice exposing (CsvCell(..), invoice_cells)
+
+class CsvCell a =
+  csv_cell : a -> String
+
+instance CsvCell Int =
+  let csv_cell amount = show amount
+
+instance CsvCell String =
+  let csv_cell text = text
+
+named_cell : CsvCell a => String -> a -> (String, String)
+let named_cell name value = (name, "\"" ++ String.replace_all "\"" "\"\"" (csv_cell value) ++ "\"")
+
+invoice_cells :
+  Record.AllFields CsvCell { customer : String | rest } =>
+  { customer : String | rest } -> List (String, String)
+let invoice_cells invoice =
+  Record.map_fields (Record.ForFields : Record.ForFields CsvCell) named_cell invoice

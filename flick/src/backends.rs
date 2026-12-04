@@ -375,7 +375,23 @@ pub(crate) fn officials() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The official backend `id`, loaded lightweight for scaffolding (`flick new` / `flick init`).
+/// Resolve the seed once for all authored plugins of an installation.
+#[cfg(feature = "wasm-backends")]
+pub(crate) fn pin_authoring_backend(
+    lock: &mut Lock,
+    locked: bool,
+    offline: bool,
+) -> Result<(), Diagnostic> {
+    let id = official::WASM;
+    let needs_pin = !lock.backends.iter().any(|entry| entry.id == id);
+    let (_, _, entry) = official::resolve_target(id, Some(lock), offline || locked && needs_pin)?;
+    if needs_pin && let Some(entry) = entry {
+        lock.backends.push(entry);
+    }
+    Ok(())
+}
+
+/// Load an official contributor for `flick new` and `flick init`.
 #[cfg(feature = "wasm-backends")]
 pub(crate) fn scaffold_target(
     id: &str,

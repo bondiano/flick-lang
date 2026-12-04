@@ -381,6 +381,9 @@ fn released(dir: &Path, store: &Path, args: &[&str]) -> Output {
 
 include!("fetched_dependencies/source_split.rs");
 
+#[cfg(all(feature = "wasm-plugins", feature = "vm"))]
+mod source_plugin;
+
 const GREET: &str = "module Lib.Greet exposing (hi)
 
 hi : String ->{} String

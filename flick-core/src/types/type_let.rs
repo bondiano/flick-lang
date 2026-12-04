@@ -2,8 +2,7 @@
 //! the module's types, a kind signature gives the kind of the declaration
 //! of its module that has its name, and the body of a `type let` is checked
 //! against that kind ([`index`]): type-level names and the parameters it
-//! binds, never a term. Reducing an application of a `type let` is not done
-//! here.
+//! binds, never a term. Applicative bodies are stored for reduction.
 
 use std::collections::HashMap;
 use std::mem;
@@ -20,9 +19,17 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use eval::{Fuel, Stop};
+use eval::Fuel;
+pub(super) use eval::Stop;
 use index::Elab;
-pub(super) use obligations::{Obligations, waits};
+pub(super) use obligations::{Obligations, row_call, waits};
+
+#[derive(Default)]
+pub(super) struct State {
+    /// Calls written or instantiated where they wait: once their unknowns
+    /// are solved, one may reject its input, which is checked at the end.
+    pub(super) pending: Vec<(Type, Span)>,
+}
 
 /// The index expressions of types, which only a reduction turns into a type.
 pub(super) fn is_index_expression(kind: K) -> bool {
@@ -30,6 +37,18 @@ pub(super) fn is_index_expression(kind: K) -> bool {
         kind,
         K::FunType | K::IfType | K::MatchType | K::LitType | K::ListType | K::BinaryType
     )
+}
+
+/// A call of a type-level function: of a `type let`, a `fun` or an
+/// operation of the core library.
+pub(super) fn is_call(ty: &Type) -> bool {
+    matches!(ty, Type::Index(index) if matches!(**index, Index::Apply { .. }))
+}
+
+/// A call is equal to another type only when it is the same call: what it
+/// returns says nothing of its arguments.
+pub(super) fn neutral_call_equality(a: &Type, b: &Type) -> Option<bool> {
+    (is_call(a) || is_call(b)).then(|| a == b)
 }
 
 impl Checker<'_> {
@@ -260,6 +279,10 @@ impl Checker<'_> {
         let Some(root) = self.root else {
             return Vec::new();
         };
+        if !decls.iter().any(|d| d.kind == K::TypeLetDecl) {
+            return Vec::new();
+        }
+        let cyclic = self.cyclic_type_functions(decls);
         // the module's own terms, which a body must not use either
         let terms: Vec<String> = declarations(root, self.text, self.file)
             .into_iter()
@@ -309,15 +332,15 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx);
-            let body = Arc::new(Body { params, term });
-            if let Some(TypeDef {
-                form: Form::TypeLet { body: kept, .. },
-                ..
-            }) = self.env.type_def_mut(&name)
+            // a cycle keeps its calls, which never finish unfolding
+            if !cyclic.contains(&decl.range())
+                && let Some(TypeDef {
+                    form: Form::TypeLet { body, .. },
+                    ..
+                }) = self.env.type_def_mut(&name)
             {
-                *kept = Some(body.clone());
+                *body = Some(Arc::new(Body { params, term }));
             }
-            self.type_lets.push((name.clone(), body));
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
                 && !self.exposes_type(&name)
@@ -416,16 +439,6 @@ impl Checker<'_> {
 
     /// The error for an application of a `type let` of another module,
     /// whose body this module does not have.
-    pub(super) fn unreduced(&mut self, node: &Node, what: &str) {
-        self.error(
-            codes::T096,
-            self.span(node),
-            format!(
-                "{what} is a type-level function of another module, and this compiler reduces a type-level function only in its own module yet: write the type it stands for"
-            ),
-        );
-    }
-
     /// The normal form of a type-level computation where a type is needed;
     /// a computation over its budget or outside a primitive's domain is
     /// reported.
@@ -472,13 +485,17 @@ fn arity(kind: &Kind) -> usize {
 
 mod compare;
 mod coverage;
+mod cycles;
 mod declared;
 mod eval;
+#[cfg(not(target_arch = "wasm32"))]
+mod hidden;
 mod index;
 mod kind_decl;
 mod obligations;
 mod operators;
 mod patterns;
+mod pending;
 mod positivity;
 
 #[cfg(test)]

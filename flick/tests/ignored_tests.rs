@@ -76,6 +76,11 @@ enum Runner {
 /// The ignored tests no recipe runs, and why; each must still exist.
 const MANUAL: &[(&str, &str, &str)] = &[
     (
+        "flick",
+        "measure_typed_dsl_plugins",
+        "a release timing probe needing two built plugin components and a raw output path",
+    ),
+    (
         "flick-core",
         "dump",
         "prints a tree for a file named by `DUMP`/`DUMP_FILE`",
@@ -175,6 +180,7 @@ fn runner(test: &Ignored) -> Runner {
             | "write_fixes_of_built_in_signatures"
             | "measure_large_adts",
         )
+        | ("flick", "flick", "measure_typed_dsl_plugins")
         | ("flick-pretty", _, "printing_time_grows_linearly")
         | ("flick-backend-support", _, "measure_large_tagged_matches") => Runner::Manual,
         _ => Runner::E2eTests,

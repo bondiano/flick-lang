@@ -1,0 +1,74 @@
+module Plugin.Author exposing (..)
+
+import Bytes
+import Plugin.Bindings exposing (..)
+import Plugin.Defaults as Defaults
+
+type Instance p (r : ServiceRow) = Instance p
+
+class CompilerPlugin p (r : ServiceRow) | p -> r =
+  metadata : Instance p r -> Unit ->{r} PluginMetadata
+  let metadata _ arg0 = Defaults.metadata arg0
+  collect : Instance p r -> List Block ->{r} Bytes.Bytes
+  let collect _ arg0 = Defaults.collect arg0
+  publish : Instance p r -> Bytes.Bytes ->{r} List Published
+  let publish _ arg0 = Defaults.publish arg0
+  load : Instance p r -> String -> Bytes.Bytes ->{r} Result (List Diagnostic) Arena
+  let load _ arg0 arg1 = Defaults.load arg0 arg1
+  transform : Instance p r -> Bytes.Bytes ->{r} Result (List Diagnostic) Bytes.Bytes
+  let transform _ arg0 = Defaults.transform arg0
+  emit : Instance p r -> List Artifact ->{r} Result (List Diagnostic) (List Artifact)
+  let emit _ arg0 = Defaults.emit arg0
+  expand : Instance p r -> Block -> Bytes.Bytes ->{r} Result (List Diagnostic) Arena
+  let expand _ arg0 arg1 = Defaults.expand arg0 arg1
+  complete : Instance p r -> Block -> Bytes.Bytes -> UInt32 -> Bool ->{r} List Completion
+  let complete _ arg0 arg1 arg2 arg3 = Defaults.complete arg0 arg1 arg2 arg3
+  hover : Instance p r -> Block -> Bytes.Bytes -> UInt32 -> List Fact ->{r} Option Hover
+  let hover _ arg0 arg1 arg2 arg3 = Defaults.hover arg0 arg1 arg2 arg3
+  highlight : Instance p r -> Block -> Bytes.Bytes ->{r} List Highlight
+  let highlight _ arg0 arg1 = Defaults.highlight arg0 arg1
+  format : Instance p r -> Block -> Bytes.Bytes ->{r} Option (List Piece)
+  let format _ arg0 arg1 = Defaults.format arg0 arg1
+  derive :
+    Instance p r ->
+    DeriveTarget ->
+    String ->
+    Option Block ->
+    List DeriveTarget ->
+    Bytes.Bytes ->{r}
+    Result (List Diagnostic) Arena
+  let derive _ arg0 arg1 arg2 arg3 arg4 = Defaults.derive arg0 arg1 arg2 arg3 arg4
+  check : Instance p r -> Block -> Bytes.Bytes -> List Fact ->{r} List Diagnostic
+  let check _ arg0 arg1 arg2 = Defaults.check arg0 arg1 arg2
+  check_structure : Instance p r -> Block -> Structure ->{r} List Diagnostic
+  let check_structure _ arg0 arg1 = Defaults.check_structure arg0 arg1
+  check_calls : Instance p r -> List CallSite -> Bytes.Bytes ->{r} List Diagnostic
+  let check_calls _ arg0 arg1 = Defaults.check_calls arg0 arg1
+  command_describe : Instance p r -> Unit ->{r} List CommandDescriptor
+  let command_describe _ arg0 = Defaults.command_describe arg0
+  command_run : Instance p r -> CommandInvocation ->{r} Result (List CommandDiagnostic) CommandPlan
+  let command_run _ arg0 = Defaults.command_run arg0
+  command_resume :
+    Instance p r ->
+    Bytes.Bytes ->
+    List CommandFile ->
+    List CommandAnswer ->{r}
+    Result (List CommandDiagnostic) CommandPlan
+  let command_resume _ arg0 arg1 arg2 = Defaults.command_resume arg0 arg1 arg2
+  command_open :
+    Instance p r -> CommandInvocation ->{r} Result (List CommandDiagnostic) CommandOpened
+  let command_open _ arg0 = Defaults.command_open arg0
+  command_handle :
+    Instance p r ->
+    Bytes.Bytes ->
+    Bytes.Bytes ->
+    List CommandAnswer ->{r}
+    Result String CommandHandled
+  let command_handle _ arg0 arg1 arg2 = Defaults.command_handle arg0 arg1 arg2
+  command_close : Instance p r -> Bytes.Bytes ->{r} CommandPlan
+  let command_close _ arg0 = Defaults.command_close arg0
+  command_templates : Instance p r -> Unit ->{r} List CommandTemplateDescriptor
+  let command_templates _ arg0 = Defaults.command_templates arg0
+  command_scaffold :
+    Instance p r -> CommandTemplateRequest ->{r} Result (List CommandDiagnostic) CommandPlan
+  let command_scaffold _ arg0 = Defaults.command_scaffold arg0

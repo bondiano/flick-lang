@@ -248,7 +248,7 @@ fn is_eager_effect_or_control(node: &Node) -> bool {
             | K::QuestionExpr
             | K::TodoExpr
             | K::LazyExpr
-            | K::ScopeExpr
+            | K::MutExpr | K::ScopeExpr
             | K::ProvideExpr
             | K::TryExpr
             | K::CatchExpr
@@ -333,6 +333,7 @@ fn preserves_immediate_eval(
             | K::TryExpr
             | K::CatchExpr
             | K::ResultExpr
+            | K::MutExpr
             | K::ScopeExpr
             | K::ProvideExpr
             | K::DoExpr

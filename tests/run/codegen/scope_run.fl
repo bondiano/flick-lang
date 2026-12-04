@@ -8,7 +8,7 @@ log : String -> Eff none none Unit
 let log line = task { Host.raw_stdout_line line }
 
 with_region : (forall s. Fiber.Owner s ->{Scope s} String) ->{} String
-let with_region body = Scope.run body
+let with_region = Scope.run _
 
 closes : Fiber.Owner s ->{Scope s} String
 let closes owner =

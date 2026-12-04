@@ -21,6 +21,8 @@ codegen/call_site
 codegen/eval_order
 codegen/local_functions
 codegen/local_generic
+codegen/local_state_counter
+codegen/local_storage_order
 codegen/sections
 codegen/clause_functions
 codegen/shadowed_globals

@@ -1,0 +1,13 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[dependencies]
+plugin-sdk = { path = "../../../../packages/plugin-sdk" }
+
+[build]
+environment = "wasm/component"
+
+[target.wasm]
+world = "plugin"

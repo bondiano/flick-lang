@@ -214,7 +214,11 @@ fn fmt_writes_the_canonical_functions_of_a_project() {
     let main = dir.join("src/App/Main.fl");
     let read = || fs::read_to_string(&main).expect("read");
     let laid_out = LONG.replace("(fun x ->   x + 1)", "(fun x -> x + 1)");
-    let canonical = LONG.replace("(fun x ->   x + 1)", "(+ 1)");
+    // the section first, then the private declaration that now only forwards
+    let canonical = LONG.replace(
+        "let bump xs = List.map (fun x ->   x + 1) xs",
+        "let bump = List.map (+ 1) _",
+    );
 
     let check = common::flick_in(&dir, &["fmt", "--check", "--color", "never"]);
     assert_eq!(check.status.code(), Some(1));
@@ -273,7 +277,10 @@ fn fmt_stdin_shortens_the_editors_text_in_its_project() {
     assert!(out.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        LONG.replace("(fun x ->   x + 1)", "(+ 1)")
+        LONG.replace(
+            "let bump xs = List.map (fun x ->   x + 1) xs",
+            "let bump = List.map (+ 1) _"
+        )
     );
     let disk = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
     assert_eq!(disk, "module App.Main\n", "the file on disk is left alone");
@@ -292,8 +299,9 @@ fn fmt_shortens_a_crlf_unicode_file_with_an_error_elsewhere() {
     );
     assert!(common::flick_in(&dir, &["fmt"]).status.success());
     let written = fs::read_to_string(dir.join("src/App/Main.fl")).expect("read");
-    let expected = source
-        .replace("\r\n", "\n")
-        .replace("(fun x -> x + 1)", "(+ 1)");
+    let expected = source.replace("\r\n", "\n").replace(
+        "let bump xs = List.map (fun x -> x + 1) xs",
+        "let bump = List.map (+ 1) _",
+    );
     assert_eq!(written, expected);
 }

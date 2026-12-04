@@ -1,0 +1,22 @@
+(component
+  (import "tick" (func $tick (param "weight" u32)))
+  (core func $lower-tick (canon lower (func $tick)))
+  ;; CORE_MODULE
+  (core instance $guest (instantiate $profile
+    (with "host" (instance (export "tick" (func $lower-tick))))))
+  (alias core export $guest "memory" (core memory $mem))
+  (alias core export $guest "realloc" (core func $realloc))
+  (alias core export $guest "post-echo" (core func $post))
+  (func (export "hello") (result string)
+    (canon lift (core func $guest "hello") (memory $mem) string-encoding=utf16))
+  (func (export "echo") (param "text" string) (result string)
+    (canon lift (core func $guest "echo") (memory $mem) (realloc $realloc) string-encoding=utf16 (post-return $post)))
+  (func (export "invalid") (param "low" bool) (result string)
+    (canon lift (core func $guest "invalid") (memory $mem) string-encoding=utf16))
+  (func (export "live-strings") (result u32) (canon lift (core func $guest "live-strings")))
+  (func (export "self-tail") (param "depth" u32) (result u32) (canon lift (core func $guest "self-tail")))
+  (func (export "mutual-tail") (param "depth" u32) (result u32) (canon lift (core func $guest "mutual-tail")))
+  (func (export "start") (param "value" s32) (result u32) (canon lift (core func $guest "start")))
+  (func (export "finish") (param "ticket" u32) (param "abort" bool) (param "value" s32)
+    (result (result s32 (error s32))) (canon lift (core func $guest "finish") (memory $mem)))
+  (func (export "closes") (result u32) (canon lift (core func $guest "closes"))))

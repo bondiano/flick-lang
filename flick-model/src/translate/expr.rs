@@ -9,6 +9,8 @@
 
 mod await_call;
 mod patterns;
+mod storage;
+pub(in crate::translate) use storage::under_block;
 
 use patterns::lit;
 pub use patterns::pat;
@@ -152,6 +154,7 @@ impl Tr<'_> {
             ExprKind::Lit(l) => {
                 lit(l).map_or_else(|| stuck("an invalid `BigInt` literal"), Term::Lit)
             }
+            ExprKind::Storage(storage) => self.storage(storage, e.ty.as_deref()),
             ExprKind::Local(x) => Term::Var(x.as_str().into()),
             ExprKind::Var(x) => self.version(x),
             ExprKind::Global { module, name, .. } => Term::Global(Path::new(module, name)),

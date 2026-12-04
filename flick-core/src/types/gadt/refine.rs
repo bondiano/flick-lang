@@ -10,7 +10,7 @@ use crate::types::Checker;
 use crate::types::kinds::Kind;
 use crate::types::regions::{AliasKey, Unfold, leave_alias};
 use crate::types::ty::{Binder, Index, Type};
-use crate::types::type_let::waits;
+use crate::types::type_let::{neutral_call_equality, waits};
 
 /// The outcome of matching a constructor against a value's type.
 #[derive(Debug, Clone, PartialEq)]
@@ -282,6 +282,13 @@ impl Refiner<'_, '_> {
                 self.equate(later, other)
             }
             (Type::Skolem(s), t) | (t, Type::Skolem(s)) => self.equate(*s, t),
+            _ if let Some(equal) = neutral_call_equality(&a, &b) => {
+                if equal {
+                    Ok(())
+                } else {
+                    Err(Stop::Unknown)
+                }
+            }
             (Type::Con { .. }, Type::Con { .. }) | (Type::Symbol(_), Type::Symbol(_)) => {
                 if a == b {
                     Ok(())

@@ -1,0 +1,122 @@
+module Pairs.Newtype exposing (expand)
+
+import Plugin.Bindings as B
+import Plugin.Cursor as C
+import Plugin.Quote as Q
+import Plugin.Source as Source
+
+type alias Made = Result (List B.Diagnostic) B.Arena
+
+wrap : B.Span -> String -> String -> Q.Builder -> (B.NodeId, Q.Builder)
+let wrap at name suffix builder =
+  let (p, a) = Q.pat at (B.PatVar "value") builder
+  let (f, b) = Q.name at (name ++ "$Make") a
+  let (x, c) = Q.name at "value" b
+  let (body, d) = Q.apply at f [x] c
+  Q.binding at (name ++ suffix) [p] None body d
+
+unwrap : B.Span -> String -> Q.Builder -> (B.NodeId, Q.Builder)
+let unwrap at name builder =
+  let (p, a) = Q.pat at (B.PatVar "value") builder
+  let (ctor, b) = Q.pat at (B.PatCon { name = name ++ "$Make"; arguments = [p] }) a
+  let (x, c) = Q.name at "value" b
+  Q.binding at (name ++ ".value") [ctor] None x c
+
+wrapped_type : B.Block -> List B.Token -> Result (List B.Diagnostic) (B.Ty, List String)
+let wrapped_type block tokens =
+  match C.eat "=" block tokens with
+  | (false, _) -> Ok (B.TyName "Float", [])
+  | (true, rest) ->
+    match C.parse B.compiler_parse_type block rest with
+    | Err d -> Err d
+    | Ok (base, after) ->
+      let names = List.map (Source.text_of block _.span) after
+      let classes =
+        match List.drop_while (!= "deriving") names with
+        | [_, ...cs] -> List.filter (!= "") (String.split "," (String.join "" cs))
+        | [] -> []
+      Ok (B.TyHole base, classes)
+
+wrapped : B.Block -> B.Span -> String -> List B.Token -> Made
+let wrapped block at name tokens =
+  match wrapped_type block tokens with
+  | Err issues -> Err issues
+  | Ok (t, classes) ->
+    let (base, a) = Q.ty at t Q.empty
+    let (ty, b) = Q.constructor at name [base] classes a
+    let (make, c) = wrap at name ".make" b
+    let (value, d) = unwrap at name c
+    Ok (Q.finish (Q.group at [ty, make, value] d))
+
+invariant : B.Span -> String -> B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
+let invariant at check decl builder =
+  Q.decl
+    at
+    (B.DeclInvariant { check = check; value = "value"; prove = "prove"; decl = decl })
+    builder
+
+newtype : B.Span -> String -> String -> (B.NodeId, Q.Builder)
+let newtype at name check =
+  let (base, a) = Q.ty at (B.TyName "Float") Q.empty
+  let (ty, b) = Q.constructor at name [base] [] a
+  invariant at check ty b
+
+claimed : B.Span -> String -> Bool -> Made
+let claimed at name stray =
+  if stray then
+    let (nothing, a) = Q.group at [] Q.empty
+    Ok (Q.finish (invariant at "label" nothing a))
+  else
+    let (ty, a) = newtype at name "label"
+    let (value, b) = unwrap at name a
+    Ok (Q.finish (Q.group at [ty, value] b))
+
+kept : B.Span -> String -> B.Span -> Bool -> Made
+let kept at name predicate leaky =
+  let (ty, a) = newtype at name "check"
+  let (hole, b) = Q.expr at (B.ExprHole predicate) a
+  let (check, c) = Q.binding at (name ++ ".check") [] None hole b
+  let (value, d) = unwrap at name c
+  if leaky then
+    let (ctor, e) = Q.name at (name ++ "$Make") d
+    let (raw, f) = Q.binding at (name ++ ".raw") [] None ctor e
+    let (forge, g) = wrap at name ".forge" f
+    Ok (Q.finish (Q.group at [ty, check, value, raw, forge] g))
+  else
+    Ok (Q.finish (Q.group at [ty, check, value] d))
+
+gated : B.Span -> String -> B.Span -> Made
+let gated at name predicate =
+  let holds = name ++ ".holds"
+  let (hole, a) = Q.expr at (B.ExprHole predicate) Q.empty
+  let (held, b) = Q.binding at holds [] None hole a
+  let (p, c) = Q.pat at (B.PatVar "value") b
+  let (x, d) = Q.name at "value" c
+  let (admit, e) = Q.binding at (name ++ ".admit") [p] None x d
+  let (checked, f) = Q.decl at (B.DeclChecked { by = holds; decl = admit }) e
+  Ok (Q.finish (Q.group at [held, checked] f))
+
+expand : B.Block -> Made
+let expand block =
+  let at = Source.whole block
+  match block.tokens with
+  | [first, ...rest] when first.kind_ == B.TokenKindCon ->
+    let name = Source.text_of block first.span
+    match block.head with
+    | "wrapped" -> wrapped block at name rest
+    | "claimed" -> claimed at name false
+    | "stray" -> claimed at name true
+    | _ ->
+      match C.parse B.compiler_parse_expr block (C.body block) with
+      | Err issues -> Err issues
+      | Ok (span, _) ->
+        if block.head == "gated" then
+          gated at name span
+        else
+          kept at name span (block.head == "leaky")
+  | _ ->
+    Err [
+      Source.error
+        (if block.head == "wrapped" then "expected the type's name" else "expected a type")
+        at,
+    ]

@@ -1,0 +1,59 @@
+module Pairs.Loader exposing (load)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Source as Source
+import Plugin.Quote as Q
+import UInt32
+
+type alias Group = (UInt32, List B.NodeId, Q.Builder)
+
+split_binding : String -> Option (String, String)
+let split_binding line =
+  match String.index_of "=" line with
+  | None -> None
+  | Some eq ->
+    let value = String.trim (String.slice (eq + 1) (String.length line) line)
+    if String.length value >= 2 && String.starts_with "\"" value && String.ends_with "\"" value then
+      Some (String.trim (String.slice 0 eq line), String.slice 1 (String.length value - 1) value)
+    else
+      None
+
+length_utf8 : String -> UInt32
+let length_utf8 line = UInt32.wrapping_from_int (Bytes.length (Bytes.encode_utf8 line))
+
+line_decl : Result (List B.Diagnostic) Group -> String -> Result (List B.Diagnostic) Group
+let line_decl group line =
+  match group with
+  | Err issues -> Err issues
+  | Ok (start, ids, builder) ->
+    let at = { start = start; end = start + length_utf8 (String.trim_end line) }
+    let next = start + length_utf8 line
+    if String.trim line == "" then
+      Ok (next, ids, builder)
+    else
+      match split_binding line with
+      | None ->
+        let diagnostic = Source.error "expected `name = \"text\"`" at
+        Err [{ ...diagnostic; code = Some "X004" }]
+      | Some (name, value) ->
+        let (ty, a) = Q.ty at (B.TyName "String") builder
+        let (body, b) = Q.text at value a
+        binding : B.LetDecl
+        let binding = {
+          name = name
+          params = []
+          ty = Some ty
+          body = body
+          rec_ = false
+        }
+        let (id, c) = Q.decl at (B.DeclLet binding) b
+        Ok (next, [id] ++ ids, c)
+
+load : String -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena
+let load _ bytes =
+  let lines = String.lines_with_separators (Source.decode_lossy bytes)
+  let zero = { start = 0u32; end = 0u32 }
+  match List.fold_left line_decl (Ok (0u32, [], Q.empty)) lines with
+  | Err issues -> Err issues
+  | Ok (_, ids, builder) -> Ok (Q.finish (Q.group zero (List.reverse ids) builder))

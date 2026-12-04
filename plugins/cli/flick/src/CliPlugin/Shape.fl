@@ -1,0 +1,120 @@
+module CliPlugin.Shape exposing (check)
+
+import CliPlugin.Read exposing (Clause(..), Command, Param, diagnostic, parameter, word)
+import Plugin.Source as Source
+import Plugin.Bindings as B
+
+type alias Seen = {
+  names : List String
+  fields : List String
+  single : List String
+  errors : List B.Diagnostic
+}
+
+report : String -> B.Span -> String -> Seen -> Seen
+let report code at message s = {
+  names = s.names
+  fields = s.fields
+  single = s.single
+  errors = [diagnostic code at message] ++ s.errors
+}
+
+take_name : String -> String -> B.Span -> Seen -> Seen
+let take_name what name at s =
+  let dashed = (if List.length (String.chars name) == 1 then "-" else "--") ++ name
+  if List.contains name ["help", "h", "version", "completions"] then
+    report "L001" at ("`" ++ dashed ++ "` is reserved by the CLI") s
+  else if List.contains name s.names then
+    report "L001" at (what ++ " `" ++ dashed ++ "` is already taken in this command") s
+  else
+    ({ names = [name] ++ s.names; fields = s.fields; single = s.single; errors = s.errors })
+
+unquote : String -> String
+let unquote text =
+  if String.starts_with "\"" text && String.ends_with "\"" text then
+    String.slice 1 (String.length text - 1) text
+  else
+    text
+
+check_param : B.Block -> Seen -> Param -> Seen
+let check_param block s p =
+  let field = Source.text_of block p.name
+  if List.contains field s.fields then
+    report "L001" p.name ("the options already have a field `" ++ field ++ "`") s
+  else
+    let with_field = {
+      names = s.names
+      fields = [field] ++ s.fields
+      single = s.single
+      errors = s.errors
+    }
+    let names =
+      if p.flag then
+        let first = take_name "the name" (String.replace_all "_" "-" field) p.name with_field
+        List.fold_left
+          (fun acc at -> take_name "the alias" (unquote (Source.text_of block at)) at acc)
+          first
+          p.aliases
+      else
+        match p.aliases with
+        | [alias, ..._] -> report "L007" alias "a positional `arg` has no other names" with_field
+        | [] -> with_field
+    match (p.multi, p.default) with
+    | ("optional", Some at) ->
+      report "L002" at "an `Option` parameter is `None` when absent: it takes no `= default`" names
+    | _ -> names
+
+check_clause : B.Block -> Seen -> Clause -> Seen
+let check_clause block s clause =
+  let at = word clause
+  let w = Source.text_of block at
+  match clause with
+  | Parameter p -> check_param block s p
+  | Subcommand _ _ _ -> s
+  | _ ->
+    if List.contains w s.single then
+      report "L004" at ("`" ++ w ++ "` is given twice") s
+    else
+      ({ names = s.names; fields = s.fields; single = [w] ++ s.single; errors = s.errors })
+
+check : B.Block -> Command -> List B.Diagnostic
+let check block command =
+  let s =
+    List.fold_left
+      (check_clause block)
+      { names = []; fields = []; single = []; errors = [] }
+      command.clauses
+  let args = List.filter_map parameter command.clauses |> List.filter (not _.flag)
+  let early =
+    List.drop 1 (List.reverse args)
+    |> List.filter (_1.multi == "many" || _1.multi == "some")
+    |> List.map
+      (diagnostic
+        "L003"
+        _.ty
+        "an `arg` of many values takes the rest of the line: only the last one can")
+  let sub =
+    List.any
+      (match _ with
+      | Subcommand _ _ _ -> true
+      | _ -> false)
+      command.clauses
+  let end =
+    match (sub, args) with
+    | (true, [p, ..._]) -> [
+      diagnostic
+        "L006"
+        p.word
+        "a command with subcommands takes no `arg`: it could not be told from a subcommand's name",
+    ]
+    | _ ->
+      if sub || List.contains "handle" s.single then
+        []
+      else
+        [
+          diagnostic
+            "L005"
+            (Source.whole block)
+            "a command needs `handle` or at least one `subcommand`",
+        ]
+  List.reverse s.errors ++ early ++ end

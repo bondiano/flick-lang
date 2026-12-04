@@ -1,0 +1,27 @@
+module Language.FieldPredicates exposing (tests)
+
+overlay_witness : Record.ForFields (Record.Overlay {} { flag : Bool })
+let overlay_witness = Record.ForFields
+
+name_of : Record.Overlay {} { flag : Bool } a => String -> a -> String
+let name_of name _ = name
+
+traverse :
+  Record.AllFields p r =>
+  Record.ForFields p -> (forall t. p t => String -> t -> out) -> r -> List out
+let traverse witness visit record = Record.map_fields witness visit record
+
+one : p a => Record.ForFields p -> (forall t. p t => String -> t -> out) -> a -> List out
+let one witness visit value = traverse witness visit { value = value }
+
+tests : List Test.Test
+let tests = [
+  Test.test "an erased row predicate can be passed as a field visitor predicate" (fun () ->
+    let record = { item = { flag = true } }
+    Test.all [
+      Test.equal ["item"] (Record.map_fields overlay_witness name_of record),
+      Test.equal ["item"] (traverse overlay_witness name_of record),
+      Test.equal ["value"] (one overlay_witness name_of record.item),
+    ]
+  ),
+]

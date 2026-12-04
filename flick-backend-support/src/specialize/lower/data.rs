@@ -1,7 +1,9 @@
 //! Data aggregate, record field offset/label, dictionary, handler, and
 //! remaining expression lowering.
 
-use flick_ir::{BinOp, Expr, ExprKind, Handler, IrType, Span, TypeRef};
+use flick_ir::{
+    BinOp, Expr, ExprKind, Handler, IrType, Span, StorageExpr, StorageOp, StorageOwner, TypeRef,
+};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm};
@@ -370,6 +372,44 @@ impl LowerCtx<'_, '_> {
         })
     }
 
+    fn storage_operation(
+        &mut self,
+        storage: &StorageExpr,
+    ) -> Result<SpecExprKind, SpecializeError> {
+        let mut op = storage.op.clone();
+        let region = match &mut op {
+            StorageOp::RegionParam { region }
+            | StorageOp::Alloc {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | StorageOp::Load {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | StorageOp::Store {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | StorageOp::Atomic {
+                owner: StorageOwner::Local(region),
+                ..
+            } => Some(region),
+            _ => None,
+        };
+        if let Some(region) = region
+            && let Some(IrType::Var(replacement)) = self.type_subst.get(region).map(|ty| &**ty)
+        {
+            region.clone_from(replacement);
+        }
+        let args = storage
+            .operands
+            .iter()
+            .map(|operand| self.lower_expr(operand))
+            .collect::<Result<_, _>>()?;
+        Ok(SpecExprKind::Storage(op, args))
+    }
+
     pub(super) fn lower_misc(
         &mut self,
         expr: &Expr,
@@ -389,6 +429,7 @@ impl LowerCtx<'_, '_> {
             ExprKind::Within(owner, inner) => {
                 SpecExprKind::Within(owner.clone(), Box::new(self.lower_expr(inner)?))
             }
+            ExprKind::Storage(storage) => self.storage_operation(storage)?,
             ExprKind::ReadOwnerEvidence => SpecExprKind::ReadOwnerEvidence,
             ExprKind::WithOwnerEvidence(o, b) => SpecExprKind::WithOwnerEvidence(
                 Box::new(self.lower_expr(o)?),

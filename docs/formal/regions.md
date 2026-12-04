@@ -1250,3 +1250,34 @@ Outside regions, found along the way:
 
 - Symptom: `import App.Missing exposing (thing)` in a file passed to `flick build` panicked with `the checker resolved` in `ir/lower/expr.rs:208`. `flick check` on the same file reports `FLICK-R003`.
 - Resolution, compiler: `build` does not proceed to lowering if loading produced errors (`project/load/checking.rs`). Test: `flick/tests/cli/build_command.rs` `build_stops_at_an_unknown_module`.
+
+## Local state
+
+A local block binds a fresh region `s`. Closing the block removes each
+`state(s)` effect. The remaining effect list includes all state operations
+on other regions and every ordinary runtime effect, including runtime calls
+with empty service and error rows. The theorem `LocalState.mem_discharge`
+states this membership condition. A `->{mut s}` helper receives its caller’s
+region. Each block creates a fresh one, so passing a handle to an operation
+indexed by a different region fails. The existing `scope` rules govern
+resource acquisition and finalization. A legacy `let mut` variable keeps
+its lexical binding and assignment semantics.
+
+An eager allocation inside a block contributes a state effect to its own
+`let` right-hand side. Its result has one monomorphic slot type even when
+the enclosing block can eventually discharge that effect.
+
+A handle can leave a region indirectly through an aggregate, a closure's
+environment or a polymorphic value. The Lean value calculus collects all
+reachable regions in a footprint. `LocalState.export_safe` proves that a
+value passes the export test exactly when it has no path to a handle in
+the closing region. The same condition applies to a value written into
+storage that outlives that region. The proof assumes that closure
+environments and polymorphic payloads expose their captures to the check.
+
+The reference interpreter allocates a fresh heap cell for each private
+record. A load projects the named slot. Assignment evaluates its receiver
+and new value before updating the slot in place, so aliases observe the
+write. In the source corpus, two calls to `answer ()` in
+[`local_state_counter.fl`](../../tests/run/codegen/local_state_counter.fl)
+each allocate an independent counter and return 42.

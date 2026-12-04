@@ -24,7 +24,7 @@ use flick_core::source::{FileId, SourceMap};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
-use crate::plugins;
+use crate::{fetch, plugins};
 
 mod snapshot;
 
@@ -107,6 +107,17 @@ impl FsHost {
 
 impl Host for FsHost {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let resolved;
+        let path = if path
+            .file_name()
+            .is_some_and(|name| name == project::lock::LOCK_FILE)
+            && let Some(root) = path.parent()
+        {
+            resolved = fetch::lock_path(root);
+            resolved.as_path()
+        } else {
+            path
+        };
         match self.edits.get(&project::normalize(&self.cwd.join(path))) {
             Some(text) => Ok(text.clone().into_bytes()),
             None => self
@@ -193,7 +204,7 @@ impl Host for FsHost {
         &self,
         project: &Project,
         compilation: &Compilation,
-        sources: &SourceMap,
+        sources: &mut SourceMap,
         environment: &ResolvedEnvironment,
         stages_by_class: bool,
     ) -> Vec<Diagnostic> {

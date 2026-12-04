@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: 6fc8291f7dc4b4c2
+source_hash: f807752c643ff98b
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -201,10 +201,10 @@ sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
 foreign sort_with from "./sort.mjs" "sortWith"
 
 ascending : List Int ->{} List Int
-let ascending xs = sort_with compare_ints xs
+let ascending = sort_with compare_ints _
 
 descending : List Int ->{} List Int
-let descending xs = sort_with (fun a b -> b - a) xs
+let descending = sort_with (fun a b -> b - a) _
 ```
 
 На JS и Go `FuncRef` — сама функция, адаптированная к арности хоста, как

@@ -8,15 +8,15 @@ use flick_ir::{ConstructorDecl, ForeignTypeForm, IrType, Rep, TypeDecl, TypeRef}
 
 use super::Checker;
 use super::env::Form;
-use super::gadt::scheme::{built, is_hidden_captures};
+use super::gadt::scheme::built;
 use super::ir_types::{IrTypeLower, is_layout_kind, kind_params, peel_scheme};
 use super::kinds::Kind;
 use super::options::ModuleLookup;
 use super::ty::Type;
-use super::typing::Typing;
+use super::typing::{Ref, Typing};
 use super::variance::decl_param_names;
 use crate::diagnostics::codes;
-use crate::iface::Namespace;
+use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::attr::attr_parts;
 use crate::syntax::cst::Node;
@@ -38,16 +38,18 @@ impl Checker<'_> {
 
         let mut lower = IrTypeLower::with_lookup(self, ir_lookup);
         let mut waiting = Vec::new();
+        lower.storage_regions = typing
+            .scope_skolems
+            .iter()
+            .filter_map(|(id, at)| Some((*id, typing.storage_blocks.get(at)?.clone())))
+            .collect();
+
         for (at, ty) in pending_ir.iter().chain(&typing.pending_types) {
             if typing.ir_values.contains_key(at) {
                 continue;
             }
-            lower.waiting = false;
             if let Some(ir_ty) = lower.lower(ty) {
                 typing.ir_values.insert(*at, ir_ty);
-            }
-            if lower.waiting && !waiting.iter().any(|(w, _)| w == at) {
-                waiting.push((*at, self.show(ty)));
             }
         }
         for (at, ty) in &pending_coercions {
@@ -56,30 +58,27 @@ impl Checker<'_> {
             }
         }
         for (at, args) in &pending_args {
-            let lowered: Option<Vec<TypeRef>> = args
-                .iter()
-                .filter(|(k, _)| is_layout_kind(k))
-                .map(|(_, t)| lower.lower(t))
-                .collect();
-            if let Some(lowered) = lowered {
+            let scheme = || match typing.names.get(at) {
+                Some(Ref::Value { module, name } | Ref::Method { module, name }) => {
+                    self.env.value(&Entity {
+                        module: module.clone(),
+                        namespace: Namespace::Value,
+                        name: name.clone(),
+                    })
+                }
+                _ => None,
+            };
+            if let Some(lowered) = lower.lower_instantiation(args, scheme) {
                 typing.ir_type_args.entry(*at).or_insert(lowered);
             }
         }
         for (at, entity, args) in &pending_cons {
-            let type_args: Option<Vec<TypeRef>> = args
-                .iter()
-                .filter(|(k, _)| is_layout_kind(k))
-                .map(|(_, t)| lower.lower(t))
-                .collect();
-            if let Some(type_args) = type_args {
+            let scheme = self.env.value(entity);
+            if let Some(type_args) = lower.lower_instantiation(args, || scheme) {
                 typing.ir_type_args.entry(*at).or_insert(type_args.clone());
-                if let Some(scheme) = self.env.value(entity) {
+                if let Some(scheme) = scheme {
                     let (vars, _, body) = peel_scheme(scheme);
-                    let layout_vars: Vec<String> = vars
-                        .iter()
-                        .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-                        .map(|v| v.name.clone())
-                        .collect();
+                    let layout_vars = lower.scheme_params(&vars, body);
                     let raw_fields = fun_params(body);
                     let decl_fields: Option<Vec<TypeRef>> =
                         raw_fields.iter().map(|f| lower.lower(f)).collect();
@@ -121,31 +120,21 @@ impl Checker<'_> {
         }
 
         // Module type declarations and constructor field types.
-        self.collect_ir_type_decls(&mut lower, typing);
+        self.collect_ir_type_decls(&mut lower, typing, &mut waiting);
         drop(lower);
         self.refuse_waiting(waiting);
     }
 
-    /// P012 for each declaration with a value whose type waits on a
-    /// type-level call: its runtime type depends on the call (#1368).
-    fn refuse_waiting(&mut self, mut waiting: Vec<((u32, u32), String)>) {
-        // one report for each declaration: its parts are refused with it
-        waiting.sort_by_key(|((start, _), _)| *start);
-        let decls: Vec<(u32, u32)> = self
-            .root
-            .map_or_else(Vec::new, |root| root.nodes().map(Node::range).collect());
-        let mut reported: Vec<Option<(u32, u32)>> = Vec::new();
+    /// P012 for each type declaration whose fields wait on a type-level call
+    /// over its parameters: a declared type takes no hidden parameter.
+    // shortcut: a field type that waits is refused, until #1368 erases calls before the IR
+    fn refuse_waiting(&mut self, waiting: Vec<((u32, u32), String)>) {
         for ((start, end), shown) in waiting {
-            let decl = decls.iter().copied().find(|&(s, e)| s <= start && end <= e);
-            if decl.is_some() && reported.contains(&decl) {
-                continue;
-            }
-            reported.push(decl);
             self.error(
                 codes::P012,
                 Span::new(self.file, start, end),
                 format!(
-                    "a value of type `{shown}` waits on a type-level call, which this compiler cannot compile yet: write a type that reduces"
+                    "a field of `{shown}` waits on a type-level call over the type's parameters, which this compiler cannot compile yet: write a type that reduces"
                 ),
             );
         }
@@ -210,7 +199,12 @@ impl Checker<'_> {
         }
     }
 
-    fn collect_ir_type_decls(&self, lower: &mut IrTypeLower<'_, '_>, typing: &mut Typing) {
+    fn collect_ir_type_decls(
+        &self,
+        lower: &mut IrTypeLower<'_, '_>,
+        typing: &mut Typing,
+        waiting: &mut Vec<((u32, u32), String)>,
+    ) {
         let Some(root) = self.root else { return };
         let module = &self.env.module;
         let mut seen = BTreeSet::new();
@@ -234,10 +228,13 @@ impl Checker<'_> {
             let Some(def) = self.env.type_def(module, &name) else {
                 continue;
             };
-            if matches!(def.form, Form::Alias { opaque: false, .. }) {
+            if matches!(def.form, Form::Alias { opaque: false, .. })
+                || super::lang::table().row_operation(module, &name).is_some()
+            {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);
+            lower.waiting = false;
             let kinds = kind_params(&def.kind);
             let written_names = decl_param_names(root, self.text, &name);
             let params: Vec<String> = kinds
@@ -285,6 +282,9 @@ impl Checker<'_> {
                     .ir_ctor_fields
                     .insert(name.clone(), cdecl.fields.clone());
                 constructors.push(cdecl);
+            }
+            if lower.waiting {
+                waiting.push((decl.range(), name.clone()));
             }
             typing.ir_type_decls.push(TypeDecl {
                 name,
@@ -353,11 +353,7 @@ impl Checker<'_> {
         let entity = self.env.entity(Namespace::Constructor, ctor_name);
         let scheme = self.env.value(&entity)?;
         let (vars, raw_constraints, body) = peel_scheme(scheme);
-        let type_params: Vec<String> = vars
-            .iter()
-            .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-            .map(|v| v.name.clone())
-            .collect();
+        let type_params = lower.scheme_params(&vars, body);
         let constraints = lower.lower_constraints(&raw_constraints);
         let raw_fields = fun_params(body);
         let fields: Vec<TypeRef> = raw_fields
@@ -420,7 +416,7 @@ fn fun_params(mut ty: &Type) -> Vec<&Type> {
     out
 }
 
-fn collect_free_vars(ty: &IrType, out: &mut BTreeSet<String>) {
+pub(super) fn collect_free_vars(ty: &IrType, out: &mut BTreeSet<String>) {
     match ty {
         IrType::Var(v) => {
             out.insert(v.clone());

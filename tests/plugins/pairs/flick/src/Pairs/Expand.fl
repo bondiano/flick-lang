@@ -1,0 +1,184 @@
+module Pairs.Expand exposing (expand)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Cursor as C
+import Plugin.Quote as Q
+import Plugin.Source as Source
+import Pairs.State as State
+import Pairs.Newtype as Newtype
+import Pairs.Forms as Forms
+import Pairs.Table as Table
+import Pairs.Record as Record
+import UInt16
+
+type alias Made = Result (List B.Diagnostic) B.Arena
+
+text : B.Span -> String -> Made
+let text at value = Ok (Q.finish (Q.text at value Q.empty))
+
+argument : B.Block -> String
+let argument block =
+  match C.arguments block with
+  | [t, ..._] -> State.token_string (Source.text_of block t.span)
+  | [] -> ""
+
+reached : B.Span -> Result B.ReachError String -> Made
+let reached at answer =
+  match answer with
+  | Ok s -> text at s
+  | Err e -> text at (State.refuse e)
+
+binding : B.Span -> String -> B.NodeId -> Q.Builder -> Made
+let binding at name value builder =
+  Ok
+    (Q.finish
+      (Q.decl
+        at
+        (B.DeclLet { name = name; params = []; ty = None; body = value; rec_ = false })
+        builder))
+
+note : B.Block -> B.Span -> Made
+let note block at =
+  match C.arguments block with
+  | [name, raw, ..._] ->
+    let (value, builder) = Q.text at (State.token_string (Source.text_of block raw.span)) Q.empty
+    binding at (Source.text_of block name.span) value builder
+  | _ -> Err [Source.error "expected a name and a text" at]
+
+from_body : B.Block -> B.Span -> Made
+let from_body block at =
+  let read = C.parse B.compiler_parse_expr block
+  let body = C.body block
+  match block.head with
+  | "typed" -> Result.bind (fun (span, _) -> annotate at span) (read body)
+  | "linted" -> Result.bind (fun (span, _) -> annotate at span) (read body)
+  | "opens" -> Result.bind (fun (span, _) -> opened at span None) (read body)
+  | "runs" -> Result.bind (fun (span, _) -> opened at span (Some "Pairs.run")) (read body)
+  | _ ->
+    let companion = block.head == "companion"
+    let failure = if companion then "expected a type" else "expected a name"
+    match block.tokens with
+    | [token, ..._] ->
+      let name = Source.text_of block token.span
+      match (companion, token.kind_) with
+      | (true, B.TokenKindCon) ->
+        Result.bind (fun (span, _) -> definition token.span span (name ++ ".label")) (read body)
+      | (false, B.TokenKindIdent) ->
+        Result.bind (fun (span, _) -> definition at span name) (read body)
+      | _ -> Err [Source.error failure at]
+    | [] -> Err [Source.error failure at]
+
+annotate : B.Span -> B.Span -> Made
+let annotate at span =
+  let (ty, a) = Q.ty span B.TyWildcard Q.empty
+  let (expr, b) = Q.expr at (B.ExprHole span) a
+  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = expr; ty = ty }) b))
+
+opened : B.Span -> B.Span -> Option String -> Made
+let opened at span through =
+  let (body, a) = Q.hole span Q.empty
+  open_ : B.Opened
+  let open_ = { module_ = "Pairs"; child = None; through = through; siblings = None; body = body }
+  Ok (Q.finish (Q.expr at (B.ExprOpen open_) a))
+
+definition : B.Span -> B.Span -> String -> Made
+let definition at span name =
+  let (body, a) = Q.expr at (B.ExprHole span) Q.empty
+  binding at name body a
+
+bad : B.Span -> Made
+let bad at =
+  let (n, a) = Q.expr at (B.ExprNumber 1.0) Q.empty
+  let (ty, b) = Q.ty at (B.TyName "String") a
+  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = n; ty = ty }) b))
+
+spin : Unit -> Made
+let rec spin () = spin ()
+
+/// A live, growing value exercises the store's memory limit.
+hog : String -> Made
+let rec hog held = hog (held ++ held)
+
+expand : B.Block -> Bytes.Bytes ->{B.ReadFile, B.Env, B.Fetch} Made
+let expand block state =
+  let expression =
+    List.contains block.head [
+      "named",
+      "text_of",
+      "capture",
+      "typed",
+      "linted",
+      "twice",
+      "opens",
+      "forged",
+      "runs",
+    ]
+  let declaration =
+    List.contains block.head [
+      "define",
+      "table",
+      "traced",
+      "variants",
+      "shows",
+      "companion",
+      "signed",
+      "wrapped",
+      "gated",
+      "kept",
+      "leaky",
+      "claimed",
+      "stray",
+    ]
+  let misplaced =
+    match block.place with
+    | B.PlaceExpression -> declaration
+    | B.PlaceDeclaration -> expression
+  if misplaced then
+    Err [Source.error ("`" ++ block.head ++ "` stands elsewhere") (Source.whole block)]
+  else
+    dispatch block state
+
+dispatch : B.Block -> Bytes.Bytes ->{B.ReadFile, B.Env, B.Fetch} Made
+let dispatch block state =
+  let at = Source.whole block
+  match block.head with
+  | "coded" ->
+    let issue = Source.error "refused" at
+    Err [{ ...issue; code = Some (String.trim block.text) }]
+  | "bad" -> bad at
+  | "spin" -> spin ()
+  | "hog" -> hog "x"
+  | "read_file" ->
+    reached at (Result.map Source.decode_lossy (B.compiler_read_file (argument block)))
+  | "env_var" ->
+    reached at (Result.map (Option.with_default "unset") (B.compiler_env (argument block)))
+  | "fetch_text" ->
+    request : B.Request
+    let request = { method = "GET"; url = argument block; body = Bytes.empty; headers = [] }
+    render : B.Response -> String
+    let render r = UInt16.to_string r.status ++ " " ++ Source.decode_lossy r.body
+    reached at (Result.map render (B.compiler_fetch request))
+  | "stated" -> text at (Source.decode_lossy (State.reached state))
+  | "above" -> text at (Option.with_default "none" (Option.map .text block.signature))
+  | "heard" ->
+    text
+      at
+      (Option.with_default
+        "unheard"
+        (Option.map Source.decode_lossy (B.compiler_published (String.trim block.text))))
+  | "note" -> note block at
+  | "named" -> text at (String.trim block.text)
+  | "text_of" -> text at (argument block)
+  | "forged" ->
+    let (f, a) = Q.name at (String.trim block.text ++ "$Make") Q.empty
+    let (n, b) = Q.expr at (B.ExprNumber 1.0) a
+    Ok (Q.finish (Q.apply at f [n] b))
+  | head when List.contains head ["typed", "linted", "opens", "runs", "define", "companion"] ->
+    from_body block at
+  | head when List.contains head ["wrapped", "claimed", "stray", "kept", "leaky", "gated"] ->
+    Newtype.expand block
+  | head when List.contains head ["traced", "signed", "shows", "variants", "capture", "twice"] ->
+    Forms.expand block
+  | "table" -> Table.expand block
+  | _ -> Record.expand block state

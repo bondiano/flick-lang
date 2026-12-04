@@ -1,0 +1,94 @@
+//! A block and a region parameter take a thunk so the checker sees the binder
+//! before the body, even though ordinary model applications are strict.
+
+use super::{Tr, stuck};
+use crate::syntax::{Const, Name, Storage, Term};
+use flick_ir::{IrType, StorageExpr, StorageFieldMode, StorageOp, StorageOwner};
+
+pub(in crate::translate) fn under_block(region: &str, body: Term) -> Term {
+    Term::app(
+        Term::konst(Const::Storage(Storage::Block(region.into()))),
+        Term::lam("_", body),
+    )
+}
+
+impl Tr<'_> {
+    pub(super) fn storage(&mut self, expr: &StorageExpr, ty: Option<&IrType>) -> Term {
+        let owner = |o: &StorageOwner| match o {
+            StorageOwner::Local(s) => Some(Some(Name::from(s.as_str()))),
+            StorageOwner::Confined => Some(None),
+            _ => None,
+        };
+        let apply = |s, arg| Term::app(Term::konst(Const::Storage(s)), arg);
+        let (op, args) = (&expr.op, expr.operands.as_slice());
+        match (op, args) {
+            (StorageOp::Region { region } | StorageOp::RegionParam { region }, [body]) => {
+                let body = self.expr(body);
+                if matches!(op, StorageOp::Region { .. }) {
+                    under_block(region, body)
+                } else {
+                    apply(
+                        Storage::Parameter(region.as_str().into()),
+                        Term::lam("_", body),
+                    )
+                }
+            }
+            (StorageOp::Alloc { owner: o, labels }, values) if labels.len() == values.len() => {
+                let Some(o) = owner(o) else {
+                    return stuck("non-private storage allocation");
+                };
+                let Some(IrType::Named { args, .. }) = ty else {
+                    return stuck("missing storage layout");
+                };
+                let Some(record) = args.last() else {
+                    return stuck("missing record layout");
+                };
+                let mut fields = Vec::new();
+                let mut initial = Vec::new();
+                for (field, value) in labels.iter().zip(values) {
+                    let Some(slot) = record.record_field_type(field) else {
+                        return stuck("missing slot layout");
+                    };
+                    let mode = match &**slot {
+                        IrType::Named { module, name, .. }
+                            if module == "$storage" && name == "MutableSlot" =>
+                        {
+                            StorageFieldMode::Mutable
+                        }
+                        IrType::Named { module, name, .. }
+                            if module == "$storage" && name == "AtomicSlot" =>
+                        {
+                            StorageFieldMode::Atomic
+                        }
+                        IrType::Named { module, name, .. }
+                            if module == "$storage" && name == "PublicationSlot" =>
+                        {
+                            StorageFieldMode::Publication
+                        }
+                        _ => StorageFieldMode::Plain,
+                    };
+                    fields.push((Name::from(field.as_str()), mode));
+                    initial.push((Name::from(field.as_str()), self.expr(value)));
+                }
+                apply(
+                    Storage::Alloc(o, fields.into()),
+                    Term::Record(initial.into()),
+                )
+            }
+            (StorageOp::Load { owner: o, field }, [cell]) => {
+                let Some(o) = owner(o) else {
+                    return stuck("non-private storage load");
+                };
+                apply(Storage::Load(o, field.as_str().into()), self.expr(cell))
+            }
+            (StorageOp::Store { owner: o, field }, [cell, value]) => {
+                let Some(o) = owner(o) else {
+                    return stuck("non-private storage store");
+                };
+                let store = apply(Storage::Store(o, field.as_str().into()), self.expr(cell));
+                Term::app(store, self.expr(value))
+            }
+            _ => stuck("unsupported storage operation"),
+        }
+    }
+}

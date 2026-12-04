@@ -75,6 +75,11 @@ impl Checker<'_> {
                 }
             }
             _ => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let type_args = match self.env.value(entity) {
+                    Some(scheme) if !self.skip_ir_types => self.with_hidden_args(scheme, type_args),
+                    _ => type_args,
+                };
                 self.record_type_args(at, type_args);
                 Ref::Value {
                     module: entity.module.clone(),
@@ -258,6 +263,17 @@ impl Checker<'_> {
         let super::env::Found::Entity(entity) = self.env.find_type(qualifier) else {
             return None;
         };
+        if lang::is(Lang::AllFields, &entity.module, &entity.name) {
+            self.error(
+                codes::C012,
+                span,
+                format!(
+                    "`{}` is a row primitive: only the compiler can supply its field dictionaries",
+                    entity.name
+                ),
+            );
+            return Some(Type::Error);
+        }
         let def = self.env.type_def(&entity.module, &entity.name)?.clone();
         let super::env::Form::Class {
             params,

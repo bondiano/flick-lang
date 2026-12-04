@@ -210,6 +210,9 @@ impl Checker<'_> {
             return Match::Unknown;
         }
         let caps_m = norm_within(&ca, &cb).and(|| norm_within(&cb, &ca));
+        if let Some(result) = super::matching::match_neutral(&ba, &bb) {
+            return caps_m.and(|| result);
+        }
         if caps_m == Match::No {
             return Match::No;
         }

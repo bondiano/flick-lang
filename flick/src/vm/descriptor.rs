@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use flick_backend::command::{Parameter, ValueKind};
 use flick_backend::{
-    BackendId, Descriptor, Environment, Mode, OptionDescriptor, Profile, Verb, VersionRange,
+    BackendId, Capability as BackendCapability, Descriptor, Environment, Mode, OptionDescriptor,
+    Profile, Verb, VersionRange,
 };
 #[cfg(feature = "vm")]
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -154,7 +155,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.20.0", "0.21.0"),
+        ir: range("0.21.0", "0.22.0"),
         language: range("0.2.0", "0.3.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
@@ -165,7 +166,13 @@ pub(crate) fn descriptor() -> Descriptor {
         axes: Vec::new(),
         profiles: vec![Profile::Debug, Profile::Release],
         modes: vec![Mode::WholeProgram],
-        capabilities: Vec::new(),
+        capabilities: flick_ir::PRIVATE_STORAGE_CAPABILITIES
+            .into_iter()
+            .map(|name| BackendCapability {
+                name: name.into(),
+                version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
+            })
+            .collect(),
         options: vm_options(),
         launch_runtimes: Vec::new(),
         host_tools: Vec::new(),

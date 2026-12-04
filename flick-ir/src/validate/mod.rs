@@ -13,12 +13,14 @@ mod exprs;
 mod items;
 mod patterns;
 mod records;
+mod storage;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod typed_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use crate::{
     Constraint, Expr, ExprKind, FileId, Handler, ItemKind, Pat, Program, Span, Stage, Stmt, TypeRef,
@@ -44,6 +46,8 @@ pub fn validate(
         local_types: Vec::new(),
         var_types: Vec::new(),
         loops: Vec::new(),
+        storage_regions: Vec::new(),
+        storage_lambda_entry: false,
         gadt_depth: 0,
         problems: Vec::new(),
     };
@@ -134,6 +138,8 @@ struct Validator<'p> {
     /// Typed `Var` bindings in scope, parallel to `vars`.
     var_types: Vec<(String, Option<TypeRef>)>,
     loops: Vec<String>,
+    storage_regions: Vec<String>,
+    storage_lambda_entry: bool,
     /// Depth inside match arms on indexed (GADT) constructors where rigid
     /// type variables may be refined by local equalities.
     gadt_depth: usize,
@@ -224,11 +230,13 @@ impl Validator<'_> {
     #[allow(clippy::too_many_lines)]
     fn expr(&mut self, e: &Expr) {
         self.span(e.span);
+        let storage_lambda_entry = mem::take(&mut self.storage_lambda_entry);
         if let Some(ty) = &e.ty {
             self.check_type_wf(ty, None);
         }
         let (mark, vars) = (self.scope.len(), self.vars.len());
         match &e.kind {
+            ExprKind::Storage(storage) => self.check_storage(e, storage, storage_lambda_entry),
             ExprKind::ControlLoop {
                 id,
                 condition,
@@ -294,6 +302,7 @@ impl Validator<'_> {
                         self.push_pat(&p.pat, &p.binder_types);
                     }
                 }
+                self.storage_lambda_entry = params.last().is_some_and(|p| p.stage == Stage::Sync);
                 self.expr(body);
                 self.check_lambda(params, body, e.ty.as_ref());
             }

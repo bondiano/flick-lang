@@ -129,6 +129,8 @@ syntax_kinds! {
         OrElse = "orelse",
     }
     after {
+        /// `atomic` before the label of an atomic record type field.
+        AtomicKw,
         /// `and` between the bindings of a `do` group, a keyword only there.
         AndKw,
         /// `plugin` before a head in the exposed items of an import, a keyword
@@ -382,6 +384,8 @@ syntax_kinds! {
         ContinueExpr,
         ForExpr,
         ScopeExpr,
+        /// `mut [region] { … }`: a fresh region for local mutable storage.
+        MutExpr,
         ProvideExpr,
         /// `defer { … }` or `errdefer { … }`: scope-owned cleanup statement.
         DeferStmt,

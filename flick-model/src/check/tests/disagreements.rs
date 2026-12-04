@@ -519,3 +519,29 @@ fn open_region_solving_only_binds_written_qualifier_region_metas() {
         );
     }
 }
+
+#[test]
+fn a_dictionary_identifies_the_predicate_and_its_last_argument() {
+    let path = Path::new(T, "Convert");
+    let mut d = decls();
+    d.classes.insert(
+        path.clone(),
+        Class {
+            params: vec!["a".into(), "b".into()],
+            supers: vec![],
+            methods: vec![],
+        },
+    );
+    let mut c = Checker::new(&d);
+    let p = c.fresh();
+    let t = c.fresh();
+    let abstract_dict = Type::app(p.clone(), t.clone());
+    let partial = Type::app(Type::Con(path.clone()), ty("Int"));
+    let concrete = Type::Dict(path, [ty("Int"), ty("String")].into());
+    c.unify(&abstract_dict, &concrete)
+        .expect("p t unifies with Convert.Dict Int String");
+    assert_eq!(c.zonk(&p), partial);
+    assert_eq!(c.zonk(&t), ty("String"));
+    assert_eq!(c.zonk(&abstract_dict), concrete);
+    rejected_by(c.unify(&Type::app(p, ty("Bool")), &concrete), "≡");
+}

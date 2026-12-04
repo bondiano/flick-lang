@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 450d4007299e83ce
+source_hash: 91aba30948361e47
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -187,7 +187,8 @@ false in when for yield do break continue
 | Ключевое слово | Назначение | Пример |
 | - | - | - |
 | `let` | Связывает имя со значением или функцией на уровне модуля либо внутри блока | `let total = a + b` |
-| `mut` | `let mut` объявляет переменную функции, которой присваивает `name = value` | `let mut total = 0` |
+| `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения | `let mut total = 0` |
+| `atomic` | контекстное слово перед именем поля в типе записи. Объявляет атомарное поле | `{ atomic requests : Int }` |
 | `rec` | В `let rec` разрешает функции вызывать себя; блок `rec { … }` объединяет взаимно рекурсивные функции | `let rec go n = …` |
 | `assert` | `let assert` связывает образец, который может не подойти, и завершается с ошибкой, если он не подошёл | `let assert [x, ..._] = xs as "no items"` |
 | `type` | Объявляет алгебраический тип данных, а в сочетании `type alias` — прозрачный псевдоним типа | `type Shape = Circle Float \| Empty` |
@@ -484,7 +485,8 @@ literal     = string | ["-"] number
 param       = name | "(" name ":" kind ")"
 deriving    = "deriving" Con { "," Con }
 kind_decl   = "kind" Con { name } "=" ["|"] member { "|" member }
-member      = Con { kind }               // каждое поле — кинд: `Fork (Tree k) (Tree k)`
+member      = Con { kind_atom }          // Fork (Tree k) (Tree k)
+kind_atom   = name | Con { "." Con } | "(" kind { "," kind } ")"
 kind_sig    = "type" Con ":" ["forall" name { name } "."] kind
             // кинд `type`, `type alias` или `type let` Con этого модуля
 type_let    = "type" "let" ["rec"] Con { atom_pattern } "=" index_block
@@ -599,8 +601,7 @@ class Collection c a | c -> a =
   empty : c
 
 instance Show Shape =
-  let show shape =
-    match shape with
+  let show = fun
     | Circle _ _ -> "circle"
     | _ -> "other"
 
@@ -660,7 +661,7 @@ type        = "forall" name { name } "." type
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
-effects     = "{" [row] [";" [row]] "}"     // written `->{` with no space
+effects     = "{" ( "mut" name | [row] [";" [row]] ) "}"     // written `->{` with no space
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
 union       = app { op app }                   // `+`: объединение строк или захватов, либо сумма
             // остальные операторы таблицы операторов, кроме `orelse`, — над
@@ -670,8 +671,9 @@ capture     = atom { "^" (name | "(" type ")" | "{" … "}") }
 atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | "(" type "," type { "," type } ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
-            | "{" { attr } field ":" type { (";" | line break) { attr } field ":" type } ["|" union] "}"
+            | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [union { "," union }] ["|" union] "}"
+slot        = { attr } ["mut" | "atomic"] field ":" type
 ```
 
 - `a -> b` — чистая функция. `a ->{r; e} b` — эффектная функция, которой
@@ -718,14 +720,18 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
   `ElemOrSelf t` остаётся как есть, пока не известно `t`, и равен другому
   типу, только когда вычислился (`FLICK-T101`): вызов никогда не
   разбирается на части, поэтому из `F a ~ F b` ничего не следует об `a` и
-  `b`; функция, собственный тип которой ждёт вызова, проходит проверку, но
-  пока не компилируется (`FLICK-P012`). Функция уровня типов подходит туда,
-  где ожидается функция, но не
-  туда, где объявленный тип сопоставляет свой параметр (`FLICK-T102`). У
-  вычисления есть
-  бюджет шагов (`FLICK-T100`); примитив вне своей области, например деление
-  на ноль, и `type let` другого модуля, который этот компилятор пока не
-  вычисляет, — это `FLICK-T096`.
+  `b`. Функция, собственный тип которой ждёт вызова, например
+  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, компилируется: каждое
+  использование передаёт то, во что вызов вычисляется там. Поле
+  объявленного типа, которое ждёт вызова от параметров типа, пока не
+  компилируется (`FLICK-P012`). Функция уровня типов подходит туда, где
+  ожидается функция, но не туда, где объявленный тип сопоставляет свой
+  параметр (`FLICK-T102`). То же вычисление даёт типы записей из
+  [раздела о примитивах строк](../classes/#примитивы-строк), а `type let`
+  другого модуля вычисляется по телу, которое несёт его интерфейс. У
+  вычисления есть бюджет шагов (`FLICK-T100`); примитив вне своей области,
+  например деление на ноль, или операция, которая отвергает свой аргумент, —
+  это `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No
@@ -779,6 +785,19 @@ save_with :
 # let save_with _ = task { () }
 ```
 
+### Блоки локального состояния
+
+`mut { … }` открывает новую область хранения. В записи `mut heap { … }` имя
+`heap` обозначает эту область в аннотациях типов внутри блока. У каждого
+вложенного блока своя область. Функция может указать в сигнатуре область,
+которую передаёт вызывающий код.
+
+| Сигнатура | Что делает вызов |
+| --- | --- |
+| `answer : Unit -> Int` | Возвращает чистый результат, в том числе вычисленный внутри собственного блока `mut`. |
+| `tick : Unit ->{} Unit` | Выполняет эффектную операцию с пустыми строками сервисов и ошибок. |
+| `increment : Local s Counter ->{mut s} Unit` | Изменяет счётчик в области `s`, переданной вызывающим кодом. |
+
 ## Выражения
 
 ```text
@@ -818,6 +837,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
             | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // голова, которую импорт открывает как `plugin head`, с
                                             // аргументом или телом; `cli` с телом
@@ -954,7 +974,7 @@ type alias Address = { city : String }
 type alias User = { name : String; address : Address }
 
 cities : List User -> List String
-let cities users = List.map .address.city users
+let cities = List.map .address.city _
 
 name_of : User -> String
 let name_of user = user |> .name
@@ -1123,6 +1143,8 @@ let for_sid sid incoming =
 ```
 
 В этом примере `Stream.filter_map` оставляет подходящее сообщение, возвращённое как `Ok msg`. Для списков `List.filter_map` оставляет `Some msg` и отбрасывает `None`. Для одного аргумента запись `(match _ with …)` тоже даёт функцию.
+
+Уже написанную функцию, всё тело которой состоит из `match` по аргументам, можно преобразовать в редакторе действием **Convert match to function clauses**. [Пример преобразования](../editor/#преобразование-match-в-функцию-с-ветвями)
 
 В примере с каналами функция принимает 24 аргумента в несколько этапов. Программа проверяет все 100 ветвей. [Пример с 24 каррированными аргументами](https://github.com/bondiano/flick-lang/blob/main/examples/clause-dispatch/README.ru.md)
 

@@ -8,7 +8,7 @@ effect Emit =
   control emit : Int ->{} Unit
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 /// Nested scopes in the body: the arm abandons them all.
 nested : Unit ->{Host.Console} Int

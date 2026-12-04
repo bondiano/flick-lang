@@ -4,7 +4,8 @@
 use std::fmt::Write;
 
 use super::{Prec, Printer};
-use crate::types::ty::{Fun, Index, Type};
+use crate::types::lang;
+use crate::types::ty::{Builtin, Fun, Index, Type};
 
 impl Printer<'_, '_> {
     pub(super) fn print_index(&self, index: &Index, prec: Prec, out: &mut String) {
@@ -51,6 +52,7 @@ impl Printer<'_, '_> {
                 let args: Vec<&Type> = args.iter().collect();
                 let head = match fun {
                     Fun::Let { name, .. } => name.clone(),
+                    Fun::Builtin(Builtin::Row(op)) => lang::item(*op).label.clone(),
                     Fun::Builtin(builtin) => format!("{builtin:?}"),
                     Fun::Closure { .. } | Fun::Thunk { .. } => "(fun …)".to_owned(),
                 };

@@ -2,11 +2,10 @@
 title: "Your own typed DSL"
 ---
 
-A DSL should turn domain language into an ordinary checked value, not a string
-that bypasses the compiler. This guide builds `validate { positive 42 }`:
-its result is `Result ValidationError Int`. The complete
-[working example](https://github.com/bondiano/flick-lang/tree/main/examples/typed-dsl)
-contains the Rust plugin, a Flick library and its consuming app.
+The expression `validate { positive 42 }` produces a value of type
+`Result ValidationError Int`. The example implements the same compiler plugin
+in Flick and Rust. Both use the same Flick library and application.
+[Working example](https://github.com/bondiano/flick-lang/tree/main/examples/typed-dsl)
 
 ## Start with the result
 
@@ -23,20 +22,24 @@ Int input and must be rejected by the compiler instead.
 
 ## Build and import the plugin
 
-From the repository root:
+Build both components from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm -C runtime build
 pnpm -C packages/effect-ts build
-cargo build -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
-cargo build -p flick --features wasm-plugins
-node examples/typed-dsl/check.mjs
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo build --locked --release -p flick --features wasm-plugins
+cargo build --locked --release -p flick-example-typed-dsl --features guest --target wasm32-wasip2
+target/release/flick --offline --project examples/typed-dsl/plugin/flick build --profile release
+FLICK_BIN="$PWD/target/release/flick" node examples/typed-dsl/check.mjs
 ```
 
-The check script copies the component into the library, checks accepted and
-rejected programs, and executes both domain outcomes. It restores the app's
-source even if a check fails. The compiler must support WASM plugins.
+The script installs each component into its own copy of the consumer. It
+checks the diagnostics and runs the same inputs through both plugins.
+`positive 42` must produce `Ok 42` and `positive 0` must produce
+`Err NotPositive`. The benchmark measures the release components separately.
+[Benchmark and recorded results](https://github.com/bondiano/flick-lang/tree/main/tools/plugin-bench)
 
 The library's `flick.toml` names `plugin = "validation.wasm"` under `[package]`;
 the app depends on `validation = { path = "../library" }`. Its module imports
@@ -54,15 +57,20 @@ is what proves this external plugin really expands and runs.
 
 ## Read syntax, return code
 
-Read `plugin/src/lib.rs` alongside this sequence:
+The Flick implementation in `plugin/flick/src/Validation/Guest.fl` provides
+`metadata`, `expand`, `complete` and `hover` through `Plugin.Author.CompilerPlugin`.
+The generated entry module exports these methods and the inherited defaults
+under their WIT names. The Rust implementation lives in `plugin/src/lib.rs`.
 
-1. `collect` returns empty state: this DSL has no cross-block schema.
+1. `collect` returns empty state because each block can expand independently.
 2. `expand` finds the first body token. Anything other than `positive` reports
    `validation/V001` at that token's span.
-3. `Compiler::parse_expr` parses the expression after that word. It is a hole,
-   not text re-parsed by the plugin; trailing tokens are rejected.
-4. `flick!(b, PositiveDsl.positive #hole)` builds an arena. Generated names are
-   qualified; the user's expression keeps its own origin.
+3. Both guests ask the compiler to parse the expression after the keyword.
+   The returned hole carries the source span of the expression. Extra tokens
+   produce an error.
+4. The Flick guest uses `Plugin.Quote` and the Rust guest uses `flick!` to
+   build a call to `PositiveDsl.positive`. The argument retains its original
+   source span.
 5. Flick resolves and checks that arena. `positive "42"` therefore fails with
    `FLICK-T003`, while `positive 0` checks and returns `Err NotPositive` at runtime.
 

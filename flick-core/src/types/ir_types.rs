@@ -6,28 +6,27 @@ use flick_ir::{Constraint, IrType, Stage, TypeInterner, TypeRef};
 
 use super::Checker;
 use super::env::Form;
-use super::gadt::scheme::is_hidden_captures;
 use super::kinds::Kind;
 use super::lang::{self, Lang};
 use super::options::ModuleLookup;
-use super::ty::{Binder, Fun, Index, Type};
+use super::ty::{Binder, Type};
 use super::typing::passes_dictionary;
 use crate::iface::Namespace;
 use crate::resolve::Interface;
 
+mod calls;
+mod storage;
+
 /// Whether a type parameter or argument of kind `kind` affects value layout.
 ///
 /// Effect, service, error, capture, region, symbol, and constraint parameters
-/// carry no layout information and are omitted from IR types and declarations.
+/// carry no layout information. A `Local` owner has separate region evidence.
 pub(crate) fn is_layout_kind(kind: &Kind) -> bool {
     match kind {
-        // an index of a declared kind keeps its argument, as before indices had data
-        Kind::Type
-        | Kind::Module
-        | Kind::Named { .. }
-        | Kind::App(..)
-        | Kind::Var(_)
-        | Kind::Meta(_) => true,
+        Kind::Type | Kind::Module | Kind::App(..) | Kind::Var(_) | Kind::Meta(_) => true,
+        Kind::Named { module, name } => ![Lang::RowKeys, Lang::RowFieldType, Lang::RowTruth]
+            .iter()
+            .any(|role| lang::is(*role, module, name)),
         Kind::Row(inner) => is_layout_kind(inner),
         Kind::Arrow(_, result) | Kind::Fun(_, result) => is_layout_kind(result),
         Kind::ServiceRow
@@ -96,10 +95,11 @@ pub(super) fn peel_scheme(ty: &Type) -> (Vec<Binder>, Vec<Type>, &Type) {
 pub(super) struct IrTypeLower<'a, 'c> {
     checker: &'a Checker<'c>,
     ir_lookup: Option<ModuleLookup<'a>>,
+    pub(super) storage_regions: HashMap<u32, String>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
     /// Whether a type lowered since this was cleared holds a type-level
-    /// call that waits, which no runtime representation stands for yet.
+    /// call that waits, which only a hidden type parameter stands for.
     pub(super) waiting: bool,
 }
 
@@ -116,6 +116,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         IrTypeLower {
             checker,
             ir_lookup,
+            storage_regions: HashMap::new(),
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
             waiting: false,
@@ -138,13 +139,15 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
     ) -> Option<(Vec<String>, Vec<Constraint>, TypeRef)> {
         let zonked = self.checker.zonk(scheme);
         let (vars, constraints, body) = peel_scheme(&zonked);
-        let type_params: Vec<String> = vars
-            .iter()
-            .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-            .map(|v| v.name.clone())
-            .collect();
         let dict_constraints = self.lower_constraints(&constraints);
         let body_ty = self.convert(body, 0)?;
+        let mut type_params = Self::ir_params(&vars, body, Some(&body_ty));
+        for call in self.checker.hidden_calls(&zonked) {
+            let name = self.call_name(&call, 0);
+            if !type_params.contains(&name) {
+                type_params.push(name);
+            }
+        }
         Some((type_params, dict_constraints, body_ty))
     }
 
@@ -194,33 +197,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         Some(out)
     }
 
-    /// A type-level call: what it reduces to, or, while it waits, an
-    /// application of an opaque head, which [`Self::waiting`] records so
-    /// that the value is refused; index data carries no layout.
-    // shortcut: a value whose type waits on a call is not compiled until #1368 erases calls
-    fn convert_call(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
-        let Type::Index(index) = ty else { return None };
-        let Index::Apply {
-            fun: Fun::Let { module, name },
-            args,
-        } = &**index
-        else {
-            return None;
-        };
-        self.waiting = true;
-        let head = self.interner.var(format!("{module}.{name}"));
-        let args: Vec<TypeRef> = args
-            .iter()
-            .filter(|a| !is_non_layout_type(a))
-            .filter_map(|a| self.convert(a, depth + 1))
-            .collect();
-        if args.is_empty() {
-            return Some(head);
-        }
-        Some(self.interner.intern(IrType::App { head, args }))
-    }
-
-    fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
+    pub(super) fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
         if depth > 64 {
             return None;
         }
@@ -237,11 +214,13 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 let name = self.checker.store.skolem_name(*id).to_owned();
                 Some(self.interner.var(name))
             }
-            Type::Con { module, name } => self.convert_named(module, name, &[], depth),
+            Type::Con { module, name } => self.convert_named(ty, module, name, &[], depth),
             Type::App { .. } => {
                 let (head, args) = ty.spine();
                 match head {
-                    Type::Con { module, name } => self.convert_named(module, name, &args, depth),
+                    Type::Con { module, name } => {
+                        self.convert_named(ty, module, name, &args, depth)
+                    }
                     other => {
                         let ir_head = self.convert(other, depth + 1)?;
                         let mut ir_args = Vec::with_capacity(args.len());
@@ -281,19 +260,16 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                     items.iter().map(|t| self.convert(t, depth + 1)).collect();
                 Some(self.interner.tuple(ir_items?))
             }
-            Type::Record(row) | Type::Row(row) => self.convert_record(row, depth),
+            Type::Record(row) => self.convert_value_record(ty, row, depth),
+            Type::Row(row) => self.convert_record(row, depth),
             Type::Forall {
                 vars,
                 constraints,
                 body,
             } => {
-                let ir_vars: Vec<String> = vars
-                    .iter()
-                    .filter(|v| !is_hidden_captures(v) && is_layout_kind(&v.kind))
-                    .map(|v| v.name.clone())
-                    .collect();
                 let ir_constraints = self.lower_constraints(constraints);
                 let ir_body = self.convert(body, depth + 1)?;
+                let ir_vars = Self::ir_params(vars, body, Some(&ir_body));
                 if ir_vars.is_empty() && ir_constraints.is_empty() {
                     Some(ir_body)
                 } else {
@@ -346,11 +322,22 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
 
     fn convert_named(
         &mut self,
+        ty: &Type,
         module: &str,
         name: &str,
         args: &[&Type],
         depth: u8,
     ) -> Option<TypeRef> {
+        if lang::is(Lang::LocalStorage, module, name) {
+            if let Some(shape) = self.checker.storage_shape(ty) {
+                return self.convert_storage(&shape, depth);
+            }
+            if let [region, payload] = args {
+                let r = self.interner.var(self.storage_region_name(region));
+                let payload = self.convert(payload, depth + 1)?;
+                return Some(self.interner.named("$storage", "Local", vec![r, payload]));
+            }
+        }
         if lang::is(Lang::Errors, module, name)
             && let [row] = args
         {
@@ -365,10 +352,20 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 }
             }
         }
-        let alias = self
-            .checker
-            .env
-            .type_def(module, name)
+        let definition = self.checker.env.type_def(module, name);
+        // a type-level function by its name has no layout; its calls are
+        // `Type::Index`
+        if lang::table().row_operation(module, name).is_some()
+            || definition.is_some_and(|d| matches!(d.form, Form::TypeLet { .. }))
+        {
+            return None;
+        }
+        if definition
+            .is_some_and(|d| matches!(d.form, Form::KindMember) && !is_layout_kind(&d.kind))
+        {
+            return None;
+        }
+        let alias = definition
             .and_then(|def| match &def.form {
                 Form::Alias {
                     params,

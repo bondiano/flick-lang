@@ -3,23 +3,25 @@
 //! package store and pinned in `flick.lock`.
 
 mod download;
+mod plugin;
+
+pub(crate) const PLUGIN_BUILD_STATE: &str = "FLICK_PLUGIN_BUILD_STATE";
 
 #[cfg(feature = "wasm-backends")]
 pub use download::bytes;
 pub use download::hex;
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 use flick_core::project::config::{self, Dependency, Source};
-use flick_core::project::lock::{LOCK_FILE, Lock, Locked, LockedPlugin};
+use flick_core::project::lock::{LOCK_FILE, Lock, Locked};
 use flick_core::project::{self, CONFIG_FILE, store};
 use flick_core::source::SourceMap;
+#[cfg(feature = "wasm-backends")]
 use sha2::{Digest, Sha256};
 
-#[cfg(feature = "wasm-backends")]
 use crate::saved;
 
 /// How far `install` may go to get what the lock lacks.
@@ -46,6 +48,8 @@ pub fn install(
         store::store_dir().ok_or("no cache directory for the package store: set FLICK_STORE")?;
     let mut install = Install {
         old: &old,
+        root,
+        guests: Vec::new(),
         store: &store,
         update,
         options,
@@ -55,12 +59,27 @@ pub fn install(
     };
     install.add(root, dependencies)?;
     let Install {
-        mut lock, fetched, ..
+        mut lock,
+        fetched,
+        guests,
+        ..
     } = install;
-    lock.plugins = plugins(root, dependencies)?;
-    // the backend and template pins are theirs to keep or move
     lock.backends.clone_from(&old.backends);
     lock.templates.clone_from(&old.templates);
+    for (dir, package, name, relative) in guests {
+        let previous = old
+            .plugins
+            .iter()
+            .find(|p| p.name == name && p.component == relative);
+        let mut context = plugin::Context {
+            store: &store,
+            options,
+            lock: &mut lock,
+        };
+        if let Some(pin) = context.prepare(&dir, &package, &name, relative, previous)? {
+            lock.plugins.push(pin);
+        }
+    }
     let empty = lock.packages.is_empty()
         && lock.plugins.is_empty()
         && lock.backends.is_empty()
@@ -81,36 +100,10 @@ pub fn install(
         });
     }
     if changed {
-        fs::write(&lock_path, lock.render())
+        saved::write(&lock_path, lock.render().as_bytes())
             .map_err(|e| format!("cannot write `{}`: {e}", lock_path.display()))?;
     }
     Ok(fetched)
-}
-
-/// The components of the plugins of the path dependencies of the project at
-/// `root` that are built: a fetched one is pinned by the package's checksum,
-/// and one not built yet has nothing to pin.
-fn plugins(root: &Path, dependencies: &[Dependency]) -> Result<Vec<LockedPlugin>, String> {
-    let mut out = Vec::new();
-    for d in dependencies {
-        let Some(dir) = d.path() else { continue };
-        let library = project::normalize(&root.join(dir));
-        let Some(component) = manifest(&library).and_then(|c| c.package?.plugin) else {
-            continue;
-        };
-        let path = project::normalize(&library.join(component));
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("cannot read `{}`: {e}", path.display())),
-        };
-        out.push(LockedPlugin {
-            name: d.name.clone(),
-            component: relative(root, &path),
-            checksum: format!("sha256:{}", hex(&Sha256::digest(&bytes))),
-        });
-    }
-    Ok(out)
 }
 
 /// `path` from `root`, with `/` between its parts.
@@ -320,7 +313,18 @@ fn resolve_git_subdir(
 
 /// The `flick.lock` of the project at `root`; none is an empty one.
 pub fn lock_of(root: &Path) -> Result<Lock, String> {
-    read_lock(&root.join(LOCK_FILE))
+    read_lock(&lock_path(root))
+}
+
+/// During source installation the authoring subprocess consumes the installer's
+/// resolved packages and official toolchain from its private build directory.
+pub(crate) fn lock_path(root: &Path) -> PathBuf {
+    if let Some(state) = env::var_os(PLUGIN_BUILD_STATE)
+        && env::current_dir().is_ok_and(|cwd| cwd == root)
+    {
+        return PathBuf::from(state).join(LOCK_FILE);
+    }
+    root.join(LOCK_FILE)
 }
 
 pub(crate) fn read_lock(path: &Path) -> Result<Lock, String> {
@@ -333,6 +337,8 @@ pub(crate) fn read_lock(path: &Path) -> Result<Lock, String> {
 }
 
 struct Install<'a> {
+    root: &'a Path,
+    guests: Vec<(PathBuf, config::Package, String, String)>,
     old: &'a Lock,
     store: &'a Path,
     update: &'a [String],
@@ -361,6 +367,27 @@ impl Install<'_> {
             // a path library that is not there is the loader's to report
             if let Some(config) = manifest(&library) {
                 self.add(&library, &config.dependencies)?;
+                if let Some(package) = config.package
+                    && let Some(component) = &package.plugin
+                {
+                    if let Some(source) = &package.plugin_source
+                        && source != "."
+                    {
+                        let author = plugin::inside(&library, source)?;
+                        if let Some(config) = manifest(&author) {
+                            self.add(&author, &config.dependencies)?;
+                        }
+                    }
+                    let relative = if dependency.path().is_some() {
+                        relative(self.root, &library.join(component))
+                    } else if package.plugin_source.is_some() || package.plugin_sha256.is_some() {
+                        format!("package+{}/{component}", dependency.name)
+                    } else {
+                        continue;
+                    };
+                    self.guests
+                        .push((library, package, dependency.name.clone(), relative));
+                }
             }
         }
         Ok(())

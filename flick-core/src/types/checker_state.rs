@@ -103,6 +103,7 @@ struct Checker<'a> {
     /// Lexically opened `Module Sig` values, innermost first on lookup.
     opened_modules: Vec<module_contract::Opened>,
     witness_counter: u64,
+    indices: type_let::State,
     annotation_contexts: Vec<Vec<ty::LexicalScope>>,
     named_witnesses: module_contract::NamedWitnesses,
     sites: Vec<effects::Site>,
@@ -166,8 +167,6 @@ struct Checker<'a> {
     /// The kind variables in scope: the parameters of a `kind` declaration,
     /// or what a kind signature quantifies.
     kind_vars: Vec<String>,
-    /// The checked bodies of the module's `type let`s, by name.
-    type_lets: Vec<(String, Arc<ty::Body>)>,
     /// How many calls of type-level functions the type being converted is
     /// an argument of: an argument waits until its call selects it.
     let_args: u32,

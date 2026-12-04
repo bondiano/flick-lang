@@ -258,6 +258,7 @@ fn needs_lhs_parens(node: &Node) -> bool {
         | K::TryExpr
         | K::CatchExpr
         | K::ProvideExpr
+        | K::MutExpr
         | K::ScopeExpr
         | K::WhileExpr
         | K::ForExpr

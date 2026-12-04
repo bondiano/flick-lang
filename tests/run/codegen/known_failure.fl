@@ -18,7 +18,7 @@ broken : Unit -> Square
 let broken () = Square (Int.unsafe_div 1 0)
 
 say : String ->{Host.Console} Unit
-let say line = Platform.stdout_line line
+let say = Platform.stdout_line
 
 released : Unit ->{Host.Console} Int
 let released () = scope {

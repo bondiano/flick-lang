@@ -74,6 +74,7 @@ mod let_lazy;
 #[cfg(test)]
 mod lint_tests;
 mod lints;
+mod local_storage;
 mod makers;
 mod module_contract;
 mod module_signature;
@@ -107,6 +108,7 @@ mod redundant;
 mod regions;
 mod report;
 mod route_template;
+mod row_functions;
 mod rows;
 mod schemas;
 mod sections;
@@ -187,10 +189,8 @@ pub use services::{OpClass, Operation};
 #[cfg(feature = "ide")]
 pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
-pub use ty::{
-    Binder, Body, Ctor, Effects, Elided, Fun, Index, MetaOccurrence, Pat, Row, Scope, ScopeId,
-    Stage, Term, Type, stage_of,
-};
+pub use ty::level::*;
+pub use ty::{Binder, Effects, Elided, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of};
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
     InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
@@ -390,6 +390,7 @@ fn checker_in<'a>(
         contract_types: Vec::new(),
         opened_modules: Vec::new(),
         witness_counter: 0,
+        indices: type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
         sites: Vec::new(),
@@ -415,7 +416,6 @@ fn checker_in<'a>(
         holes: Vec::new(),
         hole_ok: false,
         kind_vars: Vec::new(),
-        type_lets: Vec::new(),
         let_args: 0,
         control_effects: HashSet::new(),
         builtin: builtins::builtin_sources()
@@ -468,6 +468,7 @@ fn run_in_mode(
     let static_parameters = checker.prepare_static_parameters(module);
     let static_results = checker.prepare_static_applications(module);
     checker.module(module.tree);
+    checker.check_pending_indices();
     if checker.mode == BuiltinCheckMode::InterfaceOnly {
         checker.populate_own_variances();
         checker.fill(interface);
@@ -564,59 +565,7 @@ struct Rec {
     uses: Vec<(Type, Span, bool)>,
 }
 
-/// What checking one declaration keeps of its own: a declaration that
-/// another names before its turn is checked from inside that one, and
-/// starts with none of this.
-#[derive(Default)]
-struct ItemCx {
-    mutation: mutation::Frames,
-    locals: Vec<Local>,
-    /// Active expression-hole parameters: `(hole_range, index_in_locals)`.
-    hole_locals: Vec<(Range, usize)>,
-    tyvars: Vec<TyVar>,
-    /// Whether the expression being inferred runs a runtime call at this
-    /// stage; lambdas and `task` bodies are deferred and do not count.
-    runtime: bool,
-    /// The stage being checked: what its runtime calls may need.
-    stage: effects::Stage,
-    /// Row constraints of the declaration being checked.
-    subrows: Vec<effects::SubRow>,
-    /// Open row tails added when widening a closed row that fixed a type
-    /// variable under subsumption, closed to empty when settled.
-    widened_rows: Vec<Type>,
-    operators: Vec<Operator>,
-    regions: regions::State,
-    /// A name was taken on trust: a class constraint left open has no type
-    /// to choose an instance by, and no error of its own.
-    trusted: bool,
-    /// The proof being checked, where its rules are names.
-    proof: Option<Range>,
-    /// The parameters of the class whose law is being checked: applied,
-    /// each is a type the instance of a bundle fills in.
-    law: Vec<u32>,
-    /// Locals applied before their type was known.
-    assumed_pure: Vec<assumed_pure::Assumption>,
-    /// Where the parameters of each local function without a signature are
-    /// bound, by where the function is bound; `None` for a pattern.
-    local_params: HashMap<u32, Vec<Option<u32>>>,
-    /// The argument being checked meets this parameter: where it is bound
-    /// and its type.
-    parameter: Option<(u32, Type)>,
-    /// The variables an operator kept from being generalized, each with
-    /// that operation and its operator.
-    kept_operands: Vec<(u32, Span, &'static str)>,
-    /// The operand of an `await` being typed is a name: a `let lazy` may be
-    /// read there.
-    awaiting: bool,
-    /// What the path to the expression being checked establishes.
-    facts: Vec<proofs::Fact>,
-    /// The facts around each body that runs apart, set aside.
-    held_facts: Vec<Vec<proofs::Fact>>,
-    /// Nesting depth inside postfix `catch` arms, where `resume` is never bound.
-    catch_arm: u32,
-    /// Type-level equalities that wait for an unknown.
-    index: type_let::Obligations,
-}
+include!("item_cx.rs");
 
 include!("checker_state.rs");
 

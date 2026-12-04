@@ -2,8 +2,8 @@ use super::IrTypeLower;
 use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
-use crate::types::unify::test_checker::with_checker;
-use crate::types::{Elided, Kind, Type};
+use crate::types::unify::test_checker::{with_checker, with_source};
+use crate::types::{Effects, Elem, Elided, Kind, Row, Type};
 
 #[test]
 fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
@@ -16,6 +16,19 @@ fn non_layout_kinds_erase_both_the_binder_and_its_constructor_argument() {
             Kind::Region,
             Kind::Symbol,
             Kind::Constraint,
+            Kind::Named {
+                module: "Row".into(),
+                name: "Truth".into(),
+            },
+            Kind::Named {
+                module: "Row".into(),
+                name: "FieldType".into(),
+            },
+            Kind::Named {
+                module: "Row".into(),
+                name: "Keys".into(),
+            },
+            Kind::List(Box::new(Kind::Symbol)),
             Kind::Row(Box::new(Kind::Symbol)),
             Kind::arrow(Kind::Type, Kind::Constraint),
             Kind::Type,
@@ -103,6 +116,74 @@ fn capture_qualifiers_bounds_and_static_constraints_share_the_bare_layout() {
                 Some(&layout),
                 "{qualified:?}"
             );
+        }
+    });
+}
+
+#[test]
+fn substituted_row_functions_lower_to_their_records_and_open_shapes_wait() {
+    let source = "module Probe exposing (..)\n\
+                  type Patch : Type -> Type\n\
+                  type let Patch r = Row.MapTypes Option r\n\
+                  type alias Alias r = Patch r\n";
+    with_source(source, |checker, tree| {
+        checker.module(tree);
+        assert!(checker.diagnostics.is_empty(), "{:?}", checker.diagnostics);
+        let input = Type::Var("r".into());
+        let record = |field| Type::Record(Row::closed(vec![(Elem::named("id"), field)]));
+        let applied = |r| Type::app(Type::con("Probe", "Alias"), r);
+        let int = Type::lang(Lang::Int);
+        let mut lower = IrTypeLower::new(checker);
+        let expected = lower
+            .lower(&record(Type::app(Type::lang(Lang::Option), int.clone())))
+            .expect("a closed record has a layout");
+        assert_eq!(lower.lower(&applied(record(int))), Some(expected));
+        // an open shape waits: a value of it takes the call's answer as a
+        // hidden type parameter, which the call names
+        let open = lower.lower(&applied(input)).map(|t| t.to_string());
+        assert_eq!(open.as_deref(), Some("Row.MapTypes Option r"));
+        assert_eq!(lower.lower(&Type::lang(Lang::RowMapTypes)), None);
+    });
+}
+
+#[test]
+fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
+    with_checker(|checker| {
+        let local = Type::Var("s".into());
+        let int = Type::lang(Lang::Int);
+        let fresh = checker.store.skolem("s");
+        let Type::Skolem(id) = fresh else {
+            unreachable!()
+        };
+        let mut lower = IrTypeLower::new(checker);
+        lower.storage_regions.insert(id, "mut@42".into());
+        let region = |name: &str| Binder {
+            name: name.into(),
+            kind: Kind::Region,
+        };
+        for body in [
+            Type::apps(Type::lang(Lang::LocalStorage), [local.clone(), int.clone()]),
+            Type::Fun {
+                param: Box::new(int.clone()),
+                effects: Some(Box::new(Effects::local(local.clone()))),
+                result: Box::new(int.clone()),
+            },
+        ] {
+            let scheme = Type::Forall {
+                vars: vec![region("p"), region("s")],
+                constraints: vec![],
+                body: Box::new(body),
+            };
+            let (params, _, _) = lower.lower_scheme(&scheme).expect("helper scheme");
+            assert_eq!(params, ["s"]);
+            let args = [
+                (Kind::Region, Type::Var("unused".into())),
+                (Kind::Region, fresh.clone()),
+            ];
+            let lowered = lower
+                .lower_instantiation(&args, || Some(&scheme))
+                .expect("helper call");
+            assert_eq!(lowered, [lower.interner.var("mut@42")]);
         }
     });
 }

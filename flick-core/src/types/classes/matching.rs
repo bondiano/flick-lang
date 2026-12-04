@@ -3,6 +3,11 @@
 //! Both work on canonical types.
 
 use super::has_metas;
+use crate::types::type_let::neutral_call_equality;
+
+pub(super) fn match_neutral(a: &Type, b: &Type) -> Option<Match> {
+    neutral_call_equality(a, b).map(|equal| if equal { Match::Yes } else { Match::Unknown })
+}
 use crate::types::Elem;
 use crate::types::regions::strip_live;
 use crate::types::ty::{Index, Row, Type};
@@ -55,6 +60,7 @@ pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
             _ if p == t => Match::Yes,
             _ => Match::No,
         },
+        _ if let Some(result) = match_neutral(pattern, target) => result,
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
             match_type(h1, h2, subst).and(|| match_type(a1, a2, subst))
         }
@@ -190,6 +196,9 @@ pub fn unify_heads(left: &Type, right: &Type, subst: &mut Subst) -> bool {
             subst.push((x.clone(), t.clone()));
             true
         }
+        // Coherence requires disjoint heads; a blocked calculation does
+        // not prove disjointness and cannot bind its input variables.
+        _ if neutral_call_equality(&a, &b).is_some() => true,
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
             unify_heads(h1, h2, subst) && unify_heads(a1, a2, subst)
         }

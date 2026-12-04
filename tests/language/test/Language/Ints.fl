@@ -25,7 +25,7 @@ neg : Int -> Int
 let neg a = -a
 
 parse_text : String -> Option Int
-let parse_text s = Int.parse s
+let parse_text = Int.parse
 
 concat_str : String -> String -> String
 let concat_str = (++)

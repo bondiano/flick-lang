@@ -29,7 +29,7 @@ let attempt_of m =
 
 /// At most two steps of `schedule`.
 limited : Schedule.Schedule r e i o -> Schedule.Schedule r e i o
-let limited schedule = Schedule.up_to { duration = None; times = Some 2 } schedule
+let limited = Schedule.up_to { duration = None; times = Some 2 } _
 
 /// How many times `schedule` runs a task that counts its runs.
 count : Schedule.Schedule none none Float o ->{Async} Float

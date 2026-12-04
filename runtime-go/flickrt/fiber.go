@@ -203,6 +203,16 @@ func masked(fb *Fiber, mask int, f func() Value) Value {
 // rootFiber is the fiber `main` runs in.
 func rootFiber() *Fiber { return &Fiber{state: newState()} }
 
+// LocalStateContext supplies the synchronous calling convention inside a pure
+// local-state block. Pure globals can enter without a caller; nested helpers
+// share the caller's interruption and service context.
+func LocalStateContext(fb *Fiber) *Fiber {
+	if fb == nil {
+		return rootFiber()
+	}
+	return fb
+}
+
 // LiftStage adapts a function of one stage where one of another is
 // expected: effectful stages (Sync and Runtime) give a task, pure ones a
 // value; `result`, when given, adapts what the function returns.

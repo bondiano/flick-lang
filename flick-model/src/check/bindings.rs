@@ -145,11 +145,12 @@ impl Checker<'_> {
         } else {
             self.level += 1;
             let outer = mem::replace(&mut self.stage, Stage::Pure);
+            let steps = self.storage_steps();
             let t1 = self.infer(e1);
             let inner = mem::replace(&mut self.stage, outer);
             self.level -= 1;
             let t1 = t1?;
-            if inner == Stage::Pure {
+            if inner == Stage::Pure && steps == self.storage_steps() {
                 Ok(self.generalize(&t1))
             } else {
                 // the result of a runtime step is not generalized, by a
@@ -277,7 +278,15 @@ impl Checker<'_> {
     /// inferred, as a `let`, `let rec` and the `fix` its step gives read it;
     /// `rec` is bound at it in `e`.
     fn signed(&mut self, e: &Term, s: &Scheme, rec: Option<&Name>) -> Check<Scheme> {
-        let s = self.local_signature(s);
+        let mut s = self.local_signature(s);
+        if !self.local_blocks.is_empty()
+            && s.vars.is_empty()
+            && matches!(e, Term::App(..) | Term::Apply(..) | Term::Var(_))
+            && self.can_hide_storage(&s.body)
+        {
+            let inferred = self.infer(e)?;
+            s.body = self.retain_storage(s.body, &[inferred]);
+        }
         let (bare, qualifier) = match &s.body {
             Type::Captured(t, c) => ((**t).clone(), c.clone()),
             t => (t.clone(), Caps::default()),
@@ -287,7 +296,11 @@ impl Checker<'_> {
             ..s.clone()
         };
         let checked = self.check_qualified_forall(e, &bare, qualifier, rec.map(|f| (f, &s)), true);
-        checked.map(|()| s)
+        checked?;
+        if !self.local_blocks.is_empty() && matches!(e, Term::Lam(..) | Term::Task(_)) {
+            s.body = Self::qualify_hidden(s.body, &[self.captured_storage(e)]);
+        }
+        Ok(s)
     }
 
     /// A local signature of a function: its own qualifier is inferred, a

@@ -16,6 +16,15 @@ test("flick.tmLanguage.json is valid and every pattern compiles", () => {
   compilePatterns(grammar);
 });
 
+test("atomic marks a record field and stays an ordinary label or binding elsewhere", () => {
+  for (const line of ["type alias R = { atomic hits : Int }", "  atomic hits : Int", "{ x : Int; atomic hits : Int }"]) {
+    assert.ok(scopesFor(line, "atomic").includes("keyword.other.flick"), line);
+  }
+  for (const line of ["let atomic = 1", "{ atomic : Int }", "r.atomic", "{ @tag atomic hits : Int }"]) {
+    assert.ok(!scopesFor(line, "atomic").includes("keyword.other.flick"), line);
+  }
+});
+
 test("contextual effect, sql, and control keywords receive expected TextMate scopes", () => {
   assert.ok(scopesFor("effect Emit a =", "effect").includes("keyword.other.flick"));
   assert.ok(scopesFor("  effect Ask a =", "effect").includes("keyword.other.flick"));
@@ -311,4 +320,11 @@ test("pressing Enter after a clause function head indents its rows", () => {
   assert.match("let zip = fun", pattern);
   assert.match("xs |> List.map (fun", pattern);
   assert.doesNotMatch("let f = config.fun", pattern);
+});
+
+test("local state blocks keep mut reserved while local is an ordinary name", () => {
+  for (const source of ["mut { 42 }", "mut heap { 42 }"]) {
+    assert.ok(scopesFor(source, "mut").includes("keyword.other.flick"));
+  }
+  assert.ok(!scopesFor("let x = local { value = 42 }", "local").includes("keyword.other.flick"));
 });

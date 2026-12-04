@@ -1,0 +1,88 @@
+module Pairs.Record exposing (expand)
+
+import Bytes
+import UInt32
+import Plugin.Bindings as B
+import Plugin.Cursor as C
+import Plugin.Quote as Q
+import Plugin.Source as Source
+import Pairs.State as State
+
+type alias Fields = (List B.Field, Q.Builder)
+
+arguments :
+  B.Block -> List B.Token -> Option UInt32 -> Int -> Fields -> Result (List B.Diagnostic) Fields
+let rec arguments block tokens first depth acc =
+  match tokens with
+  | [] -> Ok acc
+  | [token, ...rest] ->
+    let at = Option.with_default token.span.start first
+    let level =
+      match Source.text_of block token.span with
+      | "(" -> depth + 1
+      | ")" -> depth - 1
+      | _ -> depth
+    if level != 0 then
+      arguments block rest (Some at) level acc
+    else
+      match B.compiler_parse_expr at token.span.end with
+      | Err diag -> Err [diag]
+      | Ok hole ->
+        let (fields, b) = acc
+        let (id, after) = Q.hole hole.span b
+        let field = { label = "arg" ++ Int.to_string (List.length fields); value = id }
+        arguments block rest None level ([field] ++ fields, after)
+
+optional_type : B.Block -> List B.Token -> Result (List B.Diagnostic) (Option B.Span, List B.Token)
+let optional_type block tokens =
+  match C.eat ":" block tokens with
+  | (false, _) -> Ok (None, tokens)
+  | (true, rest) ->
+    Result.map (fun (t, after) -> (Some t, after)) (C.parse B.compiler_parse_type block rest)
+
+value_node : B.Token -> Option B.Span -> B.Span -> Q.Builder -> (B.NodeId, Q.Builder)
+let value_node key annotation value builder =
+  match annotation with
+  | None -> Q.hole value builder
+  | Some t ->
+    let at = { start = key.span.start; end = value.end }
+    let (v, a) = Q.expr at (B.ExprHole value) builder
+    let (ty, b) = Q.ty at (B.TyHole t) a
+    Q.expr at (B.ExprAnnot { expr = v; ty = ty }) b
+
+body : B.Block -> List B.Token -> Fields -> Result (List B.Diagnostic) Fields
+let rec body block tokens (fields, b) =
+  match tokens with
+  | [] -> Ok (fields, b)
+  | [key, ...rest] ->
+    match key.kind_ with
+    | B.TokenKindIdent ->
+      match optional_type block rest with
+      | Err issues -> Err issues
+      | Ok (annotation, remaining) ->
+        match C.eat "=" block remaining with
+        | (false, _) ->
+          let at = (Option.with_default key (List.head remaining)).span
+          Err [Source.error "expected `=`" at]
+        | (true, expr) ->
+          match C.parse B.compiler_parse_expr block expr with
+          | Err issues -> Err issues
+          | Ok (value, after) ->
+            let (id, next) = value_node key annotation value b
+            let field = { label = Source.text_of block key.span; value = id }
+            let (_, tail) = C.eat ";" block after
+            body block tail ([field] ++ fields, next)
+    | _ -> Err [Source.error "expected a name" key.span]
+
+expand : B.Block -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena
+let expand block state =
+  let at = Source.whole block
+  match arguments block (C.arguments block) None 0 ([], Q.empty) with
+  | Err issues -> Err issues
+  | Ok args ->
+    match body block (C.body block) args with
+    | Err issues -> Err issues
+    | Ok (fields, builder) ->
+      let (n, after) = Q.expr at (B.ExprNumber (UInt32.to_float (State.count state))) builder
+      let extra = { label = "blocks"; value = n }
+      Ok (Q.finish (Q.expr at (B.ExprRecord (List.reverse ([extra] ++ fields))) after))

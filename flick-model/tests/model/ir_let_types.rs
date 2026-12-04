@@ -129,7 +129,7 @@ let open_res name =
 wrap_poly : forall a r e. (a ->{r; e} a) -> a ->{r; e} a
 let wrap_poly f x =
   step : a ->{r; e} a
-  let step y = f y
+  let step = f
   step x
 
 nested_scopes : Unit ->{} String
@@ -148,7 +148,7 @@ let nested_scopes () = scope s {
 local_constrained : Int -> String
 let local_constrained n =
   render : Show a => a -> String
-  let render x = show x
+  let render = show _
   render n ++ render true
 
 local_rec_capture : Unit ->{} Unit

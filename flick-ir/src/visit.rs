@@ -157,6 +157,7 @@ impl Expr {
                 f(l);
                 f(r);
             }
+            ExprKind::Storage(storage) => storage.operands.iter().for_each(f),
             ExprKind::Handle(h) => h.each_child(f),
             ExprKind::Lit(_)
             | ExprKind::ReadOwnerEvidence
@@ -304,6 +305,7 @@ impl Expr {
                 f(l);
                 f(r);
             }
+            ExprKind::Storage(storage) => storage.operands.iter_mut().for_each(f),
             ExprKind::Handle(h) => h.each_child_mut(f),
             ExprKind::Lit(_)
             | ExprKind::ReadOwnerEvidence

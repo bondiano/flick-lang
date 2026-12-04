@@ -1,0 +1,125 @@
+/// Byte offsets in plugin diagnostics and syntax nodes refer to UTF-8.
+module Plugin.Source exposing (..)
+
+import Bytes
+import Fln.Lex as Lex
+import Int32
+import Plugin.Bindings as B
+import UInt32
+
+whole_bytes : Bytes.Bytes -> B.Span
+let whole_bytes bytes = {
+  start = 0u32
+  end = UInt32.wrapping_from_int (Bytes.length bytes)
+}
+
+whole : B.Block -> B.Span
+let whole block = whole_bytes (Bytes.encode_utf8 block.text)
+
+/// A checked source range with its WIT byte offsets and the text they select.
+opaque type Span = Span B.Span String
+
+/// Check both ends of a WIT byte range against the same source string.
+checked_span : B.Span -> String -> Option Span
+let checked_span span text =
+  let bytes = Bytes.encode_utf8 text
+  let boundary at =
+    match Bytes.get at bytes with
+    | Some byte -> byte < 128 || byte >= 192
+    | None -> at == Bytes.length bytes
+  match (Int32.from_uint32 span.start, Int32.from_uint32 span.end) with
+  | (Some first, Some last) when first <= last && boundary first && boundary last ->
+    Option.map (Span span) (Option.bind Bytes.decode_utf8 (Bytes.slice first last bytes))
+  | _ -> None
+
+/// The byte offsets to pass back to a WIT hook.
+to_wit : Span -> B.Span
+let to_wit (Span span _) = span
+
+/// Text selected from the source used to construct the span.
+span_text : Span -> String
+let span_text (Span _ text) = text
+
+/// Returns None for an out-of-range span or a split UTF-8 code point.
+slice : B.Span -> String -> Option String
+let slice span text = Option.map span_text (checked_span span text)
+
+text_of : B.Block -> B.Span -> String
+let text_of block span = Option.with_default "" (slice span block.text)
+
+error : String -> B.Span -> B.Diagnostic
+let error message span = {
+  message = message
+  span = span
+  code = None
+  severity = B.SeverityError
+  fixes = []
+}
+
+utf8_width : Int -> Int
+let utf8_width b =
+  if b < 128 then
+    1
+  else if b >= 194 && b <= 223 then
+    2
+  else if b >= 224 && b <= 239 then
+    3
+  else if b >= 240 && b <= 244 then
+    4
+  else
+    0
+
+/// The continuation bytes belonging to this scalar before any encoding error.
+continuations : Bytes.Bytes -> Int -> Int -> Int -> Int -> Int
+let rec continuations bytes at lead width index =
+  if index == width then
+    index
+  else
+    match Bytes.get (at + index) bytes with
+    | None -> index
+    | Some b ->
+      let low =
+        if index == 1 && lead == 224 then 160 else if index == 1 && lead == 240 then 144 else 128
+      let high =
+        if index == 1 && lead == 237 then 159 else if index == 1 && lead == 244 then 143 else 191
+      if b < low || b > high then index else continuations bytes at lead width (index + 1)
+
+decode_at : Bytes.Bytes -> Int -> List String -> String
+let rec decode_at bytes at pieces =
+  match Bytes.get at bytes with
+  | None -> String.join "" (List.reverse pieces)
+  | Some lead ->
+    let width = utf8_width lead
+    let used = if width == 0 then 1 else continuations bytes at lead width 1
+    let piece =
+      if used == width then
+        Option.with_default "�" (Option.bind Bytes.decode_utf8 (Bytes.slice at (at + used) bytes))
+      else
+        "�"
+    decode_at bytes (at + used) ([piece] ++ pieces)
+
+/// Decode file or network bytes, replacing each invalid UTF-8 subsequence.
+decode_lossy : Bytes.Bytes -> String
+let decode_lossy bytes =
+  match Bytes.decode_utf8 bytes with
+  | Some text -> text
+  | None -> decode_at bytes 0 []
+
+/// Read the value of an ordinary, raw, or multiline Flick string token.
+string_value : String -> Option String
+let string_value token =
+  let cursor = Lex.make_cursor token 1 1
+  value : Result Lex.LexError (Lex.Span, String, Lex.Cursor) -> Option String
+  let value parsed =
+    match parsed with
+    | Ok (_, text, after) when after.pos == cursor.len -> Some text
+    | _ -> None
+  match Lex.raw_string_hashes cursor with
+  | Some hashes -> value (Lex.parse_raw_string cursor hashes)
+  | None ->
+    if String.starts_with "\"\"\"" token then
+      value (Lex.parse_multiline_string cursor)
+    else if String.starts_with "\"" token then
+      value (Lex.parse_quoted_string cursor)
+    else
+      None

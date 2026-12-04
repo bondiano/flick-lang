@@ -422,7 +422,7 @@ impl BuildCommand {
         {
             progress.stage("Saving build cache");
             if let Some(before) = &initial_key {
-                cache::store(&p.root, before, &emitted.artifacts);
+                cache::store(&cached::state_root(p), before, &emitted.artifacts);
             }
         }
         Outcome {

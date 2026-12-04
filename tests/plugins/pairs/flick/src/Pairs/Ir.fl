@@ -1,0 +1,152 @@
+/// The Pairs fixture exercises the host's validation of transformed IR.
+module Pairs.Ir exposing (transform)
+
+import Bytes
+import Plugin.Bindings as B
+import Plugin.Ir as Ir
+import Plugin.Ir.Cbor as C
+import Plugin.Source as Source
+
+type Corruption = Clean | Operand | Arguments
+
+type alias Said = {
+  moved : Bool
+  hidden : Bool
+  corrupt : Corruption
+  edits : List Ir.Patch
+}
+
+zero : Said
+let zero = { moved = false; hidden = false; corrupt = Clean; edits = [] }
+
+literal : String -> List Int
+let literal text = C.tagged "Lit" (C.tagged "String" (C.string text))
+
+shout : Ir.Snapshot -> Said -> Ir.Expression -> Said
+let shout snapshot state expr =
+  match Ir.literal_string snapshot expr with
+  | Some "move the package" -> { ...state; moved = true }
+  | Some "hide the exports" -> { ...state; hidden = true }
+  | Some "corrupt int operand" -> { ...state; corrupt = Operand }
+  | Some "wrong type args" -> { ...state; corrupt = Arguments }
+  | Some "hello" -> { ...state; edits = [Ir.replace expr.kind_ (literal "HELLO")] ++ state.edits }
+  | Some "break the IR" -> {
+    ...state
+    edits = [Ir.replace expr.kind_ (C.tagged "Local" (C.string "dangling"))] ++ state.edits
+  }
+  | _ -> state
+
+change_field : Ir.Snapshot -> C.Node -> String -> List Int -> List Ir.Patch
+let change_field snapshot object label value =
+  match C.field label snapshot.bytes object with
+  | Some old -> [Ir.replace old value]
+  | None -> [
+    { first = object.start; last = object.payload; bytes = C.prefix 5 (object.count + 1) },
+    { first = object.end_; last = object.end_; bytes = C.string label ++ value },
+  ]
+
+string_type : Ir.Snapshot -> Option Int
+let string_type snapshot =
+  match snapshot.types with
+  | None -> None
+  | Some types ->
+    step : (Int, Option Int) -> C.Node -> (Int, Option Int)
+    let step (i, found) ty =
+      match (found, C.field "Named" snapshot.bytes ty) with
+      | (None, Some named) ->
+        name : String -> Option String
+        let name key = Option.bind (C.text snapshot.bytes) (C.field key snapshot.bytes named)
+        (
+          i + 1,
+          if name "module" == Some "Prelude" && name "name" == Some "String" then Some i else None,
+        )
+      | _ -> (i + 1, found)
+    let (_, found) = C.fold step (0, None) snapshot.bytes types
+    found
+
+corrupt_operands : Ir.Snapshot -> List Ir.Patch -> Ir.Expression -> List Ir.Patch
+let corrupt_operands snapshot edits expr =
+  let bytes = snapshot.bytes
+  match C.field "App" bytes expr.kind_ with
+  | None -> edits
+  | Some app ->
+    child : String -> Option Ir.Expression
+    let child k = Option.bind (Ir.as_expr snapshot) (C.field k bytes app)
+    match (child "func", child "arg") with
+    | (Some f, Some arg) ->
+      match
+        (
+          C.field "Con" bytes f.kind_,
+          Option.bind (C.field "Int" bytes) (C.field "Lit" bytes arg.kind_),
+        )
+      with
+      | (Some _, Some _) -> [Ir.replace arg.kind_ (literal "oops")] ++ edits
+      | _ -> edits
+    | _ -> edits
+
+corrupt_type_args : Ir.Snapshot -> Int -> List Ir.Patch -> Ir.Expression -> List Ir.Patch
+let corrupt_type_args snapshot id edits expr =
+  let bytes = snapshot.bytes
+  match Option.bind (C.field "type_args" bytes) (C.field "Con" bytes expr.kind_) with
+  | Some args ->
+    if args.count == 0 then
+      edits
+    else
+      [
+        { first = args.start; last = args.payload; bytes = C.prefix 4 (args.count + 1) },
+        { first = args.end_; last = args.end_; bytes = C.prefix 0 id },
+      ]
+        ++ edits
+  | None -> edits
+
+type alias Changes = { edits : List Ir.Patch; new_type : Bool }
+
+visit_module : Ir.Snapshot -> Changes -> Ir.ModuleId -> C.Node -> Changes
+let visit_module snapshot acc _ module_ =
+  let s = Ir.fold_bodies true (shout snapshot) zero snapshot module_
+  let moved = if s.moved then change_field snapshot module_ "package" (C.string "elsewhere") else []
+  let empty_exports = [162] ++ C.string "values" ++ [128] ++ C.string "reexports" ++ [128]
+  let hidden =
+    if s.hidden && Option.is_some (C.field "exports" snapshot.bytes module_) then
+      change_field snapshot module_ "exports" empty_exports
+    else
+      []
+  let edits = s.edits ++ moved ++ hidden ++ acc.edits
+  match s.corrupt with
+  | Clean -> { ...acc; edits = edits }
+  | Operand -> {
+    ...acc
+    edits = Ir.fold_bodies false (corrupt_operands snapshot) edits snapshot module_
+  }
+  | Arguments ->
+    match snapshot.types with
+    | None -> { ...acc; edits = edits }
+    | Some types ->
+      let known = string_type snapshot
+      let id = Option.with_default types.count known
+      {
+        edits = Ir.fold_bodies false (corrupt_type_args snapshot id) edits snapshot module_
+        new_type = acc.new_type || Option.is_none known
+      }
+
+rewrite : Ir.Snapshot -> Result String Bytes.Bytes
+let rewrite snapshot =
+  let changes = Ir.fold_modules (visit_module snapshot) { edits = []; new_type = false } snapshot
+  match (changes.new_type, snapshot.types) with
+  | (true, Some types) ->
+    let named =
+      C.tagged
+        "Named"
+        ([162] ++ C.string "module" ++ C.string "Prelude" ++ C.string "name" ++ C.string "String")
+    let table = [
+      { first = types.start; last = types.payload; bytes = C.prefix 4 (types.count + 1) },
+      { first = types.end_; last = types.end_; bytes = named },
+    ]
+    Ir.encode snapshot (table ++ changes.edits)
+  | _ -> Ir.encode snapshot changes.edits
+
+transform : Bytes.Bytes -> Result (List B.Diagnostic) Bytes.Bytes
+let transform bytes =
+  Result.map_err
+    (fun msg -> [Source.error msg { start = 0u32; end = 0u32 }])
+    (Result.bind rewrite (Ir.decode bytes))

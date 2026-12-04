@@ -1,0 +1,12 @@
+package fixture:bridge@1.2.3;
+
+interface host {
+    record payload { first-name: string, %type: list<u8> }
+    variant outcome { none, got(payload) }
+    query: func(n: u32) -> result<list<outcome>, string>;
+}
+world bridge {
+    import host;
+    use host.{payload, outcome};
+    export mirror: func(value: option<outcome>, raw: payload) -> result<string, list<u8>>;
+}

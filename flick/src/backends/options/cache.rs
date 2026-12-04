@@ -13,7 +13,7 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{BackendTags, Project, store};
 use semver::Version;
 
-use super::{OFFICIAL_GO, OFFICIAL_JS, TargetChoice, descriptor_tags, short_name};
+use super::{OFFICIAL_GO, OFFICIAL_JS, OFFICIAL_WASM, TargetChoice, descriptor_tags, short_name};
 use crate::backends::official;
 use crate::component;
 use crate::saved;
@@ -176,7 +176,11 @@ pub(super) fn all_known_descriptors(project: Option<&Project>) -> Vec<Descriptor
     let mut by_id: BTreeMap<String, Descriptor> = BTreeMap::new();
     let vm_desc = vm::descriptor();
     by_id.insert(vm_desc.identity.id.clone(), vm_desc);
-    for (id, short) in [(OFFICIAL_JS, "js"), (OFFICIAL_GO, "go")] {
+    for (id, short) in [
+        (OFFICIAL_JS, "js"),
+        (OFFICIAL_GO, "go"),
+        (OFFICIAL_WASM, "wasm"),
+    ] {
         let choice = TargetChoice::Official { id, short };
         if let (Some(desc), _) = descriptor_for(&choice, project, false, true) {
             by_id.insert(desc.identity.id.clone(), desc);
@@ -235,7 +239,10 @@ pub(crate) fn project_backend_tags(project: &Project, allow_load: bool) -> Vec<B
     let Some(package) = &project.config.build.backend else {
         return Vec::new();
     };
-    if matches!(package.id.as_str(), OFFICIAL_JS | OFFICIAL_GO) {
+    if matches!(
+        package.id.as_str(),
+        OFFICIAL_JS | OFFICIAL_GO | OFFICIAL_WASM
+    ) {
         return Vec::new();
     }
     let descriptor = read_descriptor(&package.sha256).or_else(|| {

@@ -1,0 +1,17 @@
+module Bridge.Bindings exposing (..)
+
+import Bytes
+
+type alias Payload = {
+  first_name : String
+  type_ : Bytes.Bytes
+}
+
+type Outcome = OutcomeNone | OutcomeGot Payload
+
+host_query : UInt32 ->{} Result String (List Outcome)
+foreign host_query from "wit:fixture:bridge/host@1.2.3" "query"
+
+type alias Exports (r : ServiceRow) = {
+  mirror : Option Outcome -> Payload ->{r} Result Bytes.Bytes String
+}

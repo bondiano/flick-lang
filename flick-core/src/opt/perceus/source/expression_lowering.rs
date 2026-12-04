@@ -233,6 +233,7 @@ impl Lower<'_> {
             ExprKind::Lift(value, _) => self.expr(value, env, block),
             ExprKind::Task(body) => self.task(body, env, block, span),
             ExprKind::Within(owner, call) => self.within(owner, call, env, block, span),
+            ExprKind::Storage(storage) => self.private_storage(storage, env, block, span),
             ExprKind::ReadOwnerEvidence => block.emit(Operation::ReadOwnerEvidence, span),
             ExprKind::WithOwnerEvidence(owner, call) => {
                 let owner = self.expr(owner, env, block)?;

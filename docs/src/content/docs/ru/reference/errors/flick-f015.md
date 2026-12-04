@@ -1,13 +1,13 @@
 ---
 title: "FLICK-F015"
-source_hash: "3bdd5434cb458bc7"
+source_hash: "c7a6babb2633bf25"
 ---
 
 `FuncRef (a -> b)` ссылается на функцию без захвата, которую хост без замыканий принимает как обычный указатель на функцию. Там, где ожидается `FuncRef`, значением должно быть имя функции верхнего уровня, либо лямбда, секция или дырка применения, которые ничего не захватывают. Захваченная локальная переменная, частичное применение, локальная функция, метод класса и функция, которой при её типе нужны словари классов, требуют окружения во время выполнения и отклоняются. Словарь класса, который лямбда или секция берёт у окружающей функции, тоже считается захватом.
 
 ```flick fail F015
 apply : FuncRef (Int -> Int) -> Int -> Int
-let apply r x = FuncRef.fun r x
+let apply = FuncRef.fun
 
 shift : Int -> Int -> Int
 let shift by x = apply (fun n -> n + by) x
@@ -17,7 +17,7 @@ let shift by x = apply (fun n -> n + by) x
 
 ```flick
 apply : FuncRef (Int -> Int -> Int) -> Int -> Int -> Int
-let apply r by x = FuncRef.fun r by x
+let apply = FuncRef.fun
 
 shift : Int -> Int -> Int
 let shift by x = apply (fun step n -> n + step) by x

@@ -191,14 +191,12 @@ impl Relocation<'_> {
             }
             T::Without { row, .. } => self.ty(row),
             T::Index(index) => {
-                // shortcut: the names inside a closure's body stay as written, until #1369 publishes bodies
-                if let types::Index::Apply {
-                    fun: types::Fun::Let { module, name },
-                    ..
-                } = &mut **index
-                {
+                index.rename(&mut types::Rename {
+                    ty: &mut |t| self.ty(t),
+                    name: &mut |module, name| {
                     self.name(module, name);
-                }
+                },
+                });
                 **index = index.map_types(&mut |t| {
                     let mut t = t.clone();
                     self.ty(&mut t);
@@ -288,6 +286,14 @@ impl Relocation<'_> {
                 }
             }
             F::Alias { body, .. } => self.ty(body),
+            F::TypeLet {
+                body: Some(body), ..
+            } => Arc::make_mut(body).rename(&mut types::Rename {
+                ty: &mut |t| self.ty(t),
+                name: &mut |module, name| {
+                    self.name(module, name);
+                },
+            }),
             F::ModuleContract { requirements } => self.requirements(requirements, members),
             F::ModuleSignature { signature } => self.signature(signature, members),
             F::Service { operations, .. } => {
@@ -307,7 +313,14 @@ impl Relocation<'_> {
                     self.ty(ty);
                 }
             }
-            F::Nominal { .. } | F::Error | F::Kind { .. } | F::KindMember | F::TypeLet { .. } => {}
+            F::Kind {
+                member: Some(kind), ..
+            } => self.kind(kind),
+            F::Nominal { .. }
+            | F::Error
+            | F::Kind { member: None, .. }
+            | F::KindMember
+            | F::TypeLet { body: None, .. } => {}
         }
     }
 
@@ -435,7 +448,21 @@ fn relocate_decl_value(value: &mut serde_json::Value, child: &str, parent: &str,
 mod declaration_reference_tests {
     use super::*;
     use crate::iface::Decl;
-    use crate::types::{Abi, Form, Kind, Type, TypeDef};
+    use crate::types::{Abi, Body, Form, Kind, Term, Type, TypeDef};
+
+    /// A body that applies the `type let` `helper` to the type `ty`.
+    fn to_box(module: &str, ty: &str, helper: &str) -> Arc<Body> {
+        let helper = Term::Let {
+            module: module.to_owned(),
+            name: helper.to_owned(),
+        };
+        let boxed = Term::Ty(Type::con(module, ty), Vec::new());
+        let term = Term::App(Arc::new(helper), Arc::new(boxed));
+        Arc::new(Body {
+            params: Vec::new(),
+            term,
+        })
+    }
 
     fn export(name: &str, namespace: Namespace, decl: Decl) -> resolve::Export {
         resolve::Export {
@@ -480,8 +507,17 @@ mod declaration_reference_tests {
             variance: Vec::new(),
             native: None,
         });
+        let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
+        type_function.definition = Some(TypeDef::of(
+            Kind::Type,
+            Form::TypeLet {
+                params: vec![],
+                body: Some(to_box("Parent.Child", "Box", "Helper")),
+                recursive: false,
+            },
+        ));
         let published = Interface {
-            exports: vec![constructor, own, alias],
+            exports: vec![constructor, own, alias, type_function],
             ..Interface::default()
         };
         let mut runtime = published.clone();
@@ -511,6 +547,16 @@ mod declaration_reference_tests {
             panic!("alias")
         };
         assert_eq!(*body, Type::con("Parent", "Child$Box"));
+        let Some(TypeDef {
+            form: Form::TypeLet {
+                body: Some(body), ..
+            },
+            ..
+        }) = &runtime.exports[3].definition
+        else {
+            panic!("type-level function")
+        };
+        assert_eq!(*body, to_box("Parent", "Child$Box", "Child$Helper"));
         let once = runtime.clone();
         to.declaration_references(&mut runtime);
         assert_eq!(runtime, once);

@@ -7,7 +7,7 @@ import State exposing (Locale(..), Model, RunMode(..), SyntaxToken, errors, is_s
 import TestExtract exposing (TestOutcome, TestPreview, find_outcome, inspect, outcomes)
 
 syntax_nodes : List SyntaxToken -> List Ui
-let syntax_nodes tokens = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) tokens
+let syntax_nodes = List.map (Ui.span { class_name = _1.class_name } [Ui.text _1.text]) _
 
 drop_last : List String -> List String
 let rec drop_last xs =

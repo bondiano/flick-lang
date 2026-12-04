@@ -47,7 +47,7 @@ pub(super) fn open_field(interface: &Interface) -> Option<String> {
     })
 }
 use crate::types::{
-    Form, Fun, Index, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef,
+    Form, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef, Visit,
 };
 
 pub(crate) fn export_is_closed(export: &Export) -> bool {
@@ -78,21 +78,12 @@ pub(crate) fn instance_is_closed(instance: &Instance) -> bool {
 fn type_is_closed(ty: &Type) -> bool {
     match ty {
         Type::Con { .. } | Type::Var(_) | Type::Symbol(_) => true,
-        // a closure or a thunk is not written to an interface yet
-        Type::Index(index)
-            if matches!(
-                &**index,
-                Index::Apply {
-                    fun: Fun::Closure { .. } | Fun::Thunk { .. },
-                    ..
-                }
-            ) =>
-        {
-            false
-        }
         Type::Index(index) => {
             let mut closed = true;
-            index.for_each_type(&mut |t| closed &= type_is_closed(t));
+            index.visit(&mut Visit {
+                ty: &mut |t| closed &= type_is_closed(t),
+                name: &mut |_, _| {},
+            });
             closed
         }
         Type::Meta(_) | Type::Skolem(_) | Type::Error => false,
@@ -171,12 +162,16 @@ fn def_is_closed(def: &TypeDef) -> bool {
 
 fn form_is_closed(form: &Form) -> bool {
     match form {
-        Form::Nominal { .. }
-        | Form::Adt { .. }
-        | Form::Error
-        | Form::Kind { .. }
-        | Form::KindMember
-        | Form::TypeLet { .. } => true,
+        Form::Nominal { .. } | Form::Adt { .. } | Form::Error | Form::KindMember => true,
+        Form::Kind { member, .. } => member.as_ref().is_none_or(kind_is_closed),
+        Form::TypeLet { body, .. } => body.as_ref().is_none_or(|body| {
+            let mut closed = true;
+            body.visit(&mut Visit {
+                ty: &mut |t| closed &= type_is_closed(t),
+                name: &mut |_, _| {},
+            });
+            closed
+        }),
         Form::Alias { body, .. } => type_is_closed(body),
         Form::ModuleContract { requirements } => requirements.iter().all(requirement_is_closed),
         Form::ModuleSignature { signature } => signature_is_closed(signature),

@@ -1,3 +1,4 @@
 library/validation.wasm
 **/.flick/
 **/build/
+/plugin/flick/dist/

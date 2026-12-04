@@ -487,6 +487,7 @@ fn calls<'m>(m: &'m Analyzed, path: &[&Node], text: &str) -> Calls<'m> {
             | K::TaskExpr
             | K::LazyExpr
             | K::ProvideExpr
+            | K::MutExpr
             | K::ScopeExpr
             | K::DeferStmt
             | K::ResultExpr

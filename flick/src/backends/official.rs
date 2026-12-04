@@ -1,4 +1,4 @@
-//! The official backends, `flick/js` and `flick/go`: not in the compiler but
+//! The official backends: not in the compiler but
 //! release assets, which a project pins in `flick.lock` and the package store
 //! keeps by digest. A compiler built from a checkout takes that checkout's own
 //! components instead, as it takes its own standard library.
@@ -21,7 +21,8 @@ use crate::{fetch, timings};
 
 pub(super) const JS: &str = "flick/js";
 pub(super) const GO: &str = "flick/go";
-pub(super) const IDS: [&str; 2] = [JS, GO];
+pub(super) const WASM: &str = "flick/wasm";
+pub(super) const IDS: [&str; 3] = [JS, GO, WASM];
 
 /// The index the release workflow keeps of every published component.
 const INDEX: &str =
@@ -330,7 +331,7 @@ pub(crate) fn checkout_root_in(
 }
 
 fn lock_entry(project: &Project, id: &str) -> Option<LockedBackend> {
-    let lock = fetch::read_lock(&project.root.join(LOCK_FILE)).ok()?;
+    let lock = fetch::lock_of(&project.root).ok()?;
     lock.backends.into_iter().find(|b| b.id == id)
 }
 
@@ -415,7 +416,7 @@ fn latest(id: &str) -> Result<LockedBackend, Diagnostic> {
 
 /// Pins `entry` in the `flick.lock` of `project`, beside what it pins.
 fn record(project: &Project, entry: &LockedBackend) -> Result<(), Diagnostic> {
-    let path = project.root.join(LOCK_FILE);
+    let path = fetch::lock_path(&project.root);
     let mut lock = fetch::read_lock(&path).map_err(failure)?;
     lock.backends.retain(|b| b.id != entry.id);
     lock.backends.push(entry.clone());

@@ -20,6 +20,7 @@ fn has_layout_branch(n: &Node) -> bool {
         | K::RecordExpr
         | K::TaskExpr
         | K::LazyExpr
+        | K::MutExpr
         | K::ScopeExpr
         | K::ProvideExpr
         | K::DeferStmt
