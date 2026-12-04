@@ -442,8 +442,9 @@ signature and golden certificates.
   pair of the simulation (`Sim.globA`, `Sim.globC`, beside the pairs of eta), the other side
   waiting, or catching up by the unfolding (`AStar.glob`, `RJ.glob`). So a typed source program
   ends with the literals its copy with `g` inlined ends with (`Tm.inl`, `Typ.inl`, `Ends.inl`),
-  and the inlined copies are related by `eta` of the body. The method of a dictionary is no value
-  of the core, and its expansion is not covered.
+  and the inlined copies are related by `eta` of the body. Not covered: a partial application of
+  a global (`g a`, which unfolds `g` and runs a β-step before it is a value), and the method of a
+  dictionary (a projection, which steps to its field).
 - **T6, the elaboration** (`Formal/Elab/`), with runtime stages `R r e` whose rows take
   variables, constructors whose values carry the dictionaries of their constraints with
   arms on them refined by the most general unifier, and **variance-directed class
