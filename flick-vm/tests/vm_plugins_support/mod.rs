@@ -138,7 +138,10 @@ fn finish(heap: &mut Heap, report: ExecutionReport) -> Result<String, String> {
             heap.finish().expect("no live slots");
             Ok(report.stdout)
         }
-        ProgramOutcome::Fault(error) => Err(error.to_string()),
+        ProgramOutcome::Fault(error) => {
+            heap.finish().expect("a fault leaves no live slots");
+            Err(error.to_string())
+        }
         other => {
             let shown = format!("{other:?}");
             other.release(heap).expect("release the outcome");
@@ -152,7 +155,8 @@ fn finish(heap: &mut Heap, report: ExecutionReport) -> Result<String, String> {
 pub struct Native {
     pub host_greet_signature: &'static str,
     pub pass: fn(&[u8], u32) -> Vec<u8>,
-    pub hot: bool,
+    /// Whether `host_greet` fails, as a trap or the plugin's error does.
+    pub host_fails: bool,
     runs: AtomicU32,
 }
 
@@ -161,7 +165,7 @@ impl Native {
         Self {
             host_greet_signature: fixture::HOST_GREET_SIGNATURE,
             pass,
-            hot: true,
+            host_fails: false,
             runs: AtomicU32::new(0),
         }
     }
@@ -200,6 +204,7 @@ impl PluginHost for Native {
 
     fn invoke_host_function(&self, _: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
         match args {
+            _ if self.host_fails => Err("the host is down".to_owned()),
             [PluginValue::String(name)] => Ok(PluginValue::String(fixture::host_greet(name))),
             _ => Err("host_greet takes a String".to_owned()),
         }
@@ -211,6 +216,6 @@ impl PluginHost for Native {
     }
 
     fn hot_intrinsic_wasm(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.hot.then(|| fixture::HOT_MIX_WASM.to_vec()))
+        Ok(Some(fixture::HOT_MIX_WASM.to_vec()))
     }
 }

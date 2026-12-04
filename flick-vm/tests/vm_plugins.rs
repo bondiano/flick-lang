@@ -212,6 +212,21 @@ fn the_sandbox_denies_any_plugin() {
 }
 
 #[test]
+fn a_failing_host_function_faults_naming_the_plugin_and_leaks_nothing() {
+    let lowered = lower_fixture();
+    let mut host = Native::new(fixture_pass);
+    host.host_fails = true;
+    let plugins = link(Arc::new(host), &lowered).expect("links");
+    for tier in [Tier::Zero, Tier::One, Tier::Two] {
+        let error = run(tier, &lowered, &plugins).expect_err("the host function fails");
+        assert!(
+            error.contains("VM plugin `vm_fixture`: `host_greet` failed: the host is down"),
+            "{tier:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn a_component_that_differs_from_its_pin_is_refused() {
     let (pin, bytes) = component();
     let mut other = pin.clone();
