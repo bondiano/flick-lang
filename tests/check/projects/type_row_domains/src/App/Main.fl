@@ -1,0 +1,59 @@
+// The policies of `App.Policies` through its interface: the same answers,
+// the same waiting, the same obligations as in the module that declares
+// them.
+module App.Main exposing (
+  Needs(..),
+  Answer(..),
+  audited,
+  masked,
+  public,
+  waiting,
+  chosen,
+  wrong,
+  rejected,
+)
+
+import Row exposing (Truth(..))
+import App.Policies exposing (
+  Timeout(..),
+  Missing(..),
+  Log,
+  NeedsAudit,
+  OnTaskErrors,
+  PublicJobs,
+  WithoutMissing,
+  If,
+  Patch,
+)
+
+service Clock =
+  now : Unit ->{} Int
+
+type alias Jobs = { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }
+
+type Needs (r : ServiceRow) = Needs
+
+type Answer (t : Truth) = Answer
+
+audited : Needs (NeedsAudit {; Missing, Timeout}) -> Needs {Log}
+let audited n = n
+
+masked : Needs (NeedsAudit {; -Timeout | e}) -> Needs none
+let masked n = n
+
+waiting : Needs (NeedsAudit {; Missing | e}) -> Needs (NeedsAudit {; Missing | e})
+let waiting n = n
+
+public : PublicJobs Jobs -> { fetch : Eff {Clock} {; Timeout} Int; version : Int }
+let public j = j
+
+chosen : If Yes Int (Patch Int) -> Int
+let chosen n = n
+
+wrong : Needs (NeedsAudit {; Timeout}) -> Needs none
+let wrong n = n
+
+rejected : If No Int (Patch Int) -> Unit
+let rejected _ = ()
+//~ FLICK-T003 @54:15-54:16 expected `Needs none`, found `Needs {Log}`
+//~ FLICK-T096 @56:12-56:33 `Row.MapTypes` requires a visible structural record, found `Int`

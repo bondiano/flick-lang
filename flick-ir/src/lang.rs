@@ -268,4 +268,6 @@ lang_items! {
     SymbolAppend = "symbol_append",
     SymbolUncons = "symbol_uncons",
     SymbolCons = "symbol_cons",
+    ServicesHasName = "services_has_name",
+    ErrorsHasName = "errors_has_name",
 }

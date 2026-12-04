@@ -9,7 +9,7 @@ use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
-use crate::types::type_let::is_call;
+use crate::types::type_let::{is_call, outer_calls};
 
 impl Checker<'_> {
     /// A name or an application `F a b`, with its kind.
@@ -93,10 +93,8 @@ impl Checker<'_> {
         if (call || computed_alias) && self.let_args == 0 {
             // a call that waits here may reject what its unknowns become
             let span = self.span(node);
-            ty.visit(&mut |part| {
-                if is_call(part) {
-                    self.indices.pending.push((part.clone(), span));
-                }
+            outer_calls(&ty, &mut |part| {
+                self.indices.pending.push((part.clone(), span));
             });
         }
         if first_class_module {

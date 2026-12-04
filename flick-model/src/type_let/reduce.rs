@@ -9,6 +9,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use flick_core::types as fc;
 
@@ -68,7 +69,7 @@ impl<'a> Reducer<'a> {
             let Type::Stuck(fun, args) = &t else {
                 return t;
             };
-            if let Some(value) = self.symbol_call(fun, args) {
+            if let Some(value) = self.primitive_call(fun, args) {
                 t = value;
                 continue;
             }
@@ -101,10 +102,10 @@ impl<'a> Reducer<'a> {
         map_type_children(&head, &|x| self.normal(x), &Path::clone)
     }
 
-    /// A primitive on symbols whose arguments are known, run.
-    fn symbol_call(&self, fun: &Path, args: &[Type]) -> Option<Type> {
+    /// A primitive on symbols or rows whose arguments are known, run.
+    fn primitive_call(&self, fun: &Path, args: &[Type]) -> Option<Type> {
         let args: Vec<Type> = args.iter().map(|a| self.head(a)).collect();
-        let value = prims::symbol_call(fun, &args)?;
+        let value = prims::symbol_call(fun, &args).or_else(|| prims::has_name(fun, &args))?;
         let left = self.steps.get().checked_sub(1)?;
         self.steps.set(left);
         Some(value)
@@ -182,6 +183,11 @@ impl<'a> Reducer<'a> {
                 }
             }
             Expr::Op(op, a, b, kind) => self.op(*op, a, b, kind, env)?,
+            Expr::Eff(r, e, a) => {
+                let r = self.row(&self.eval(r, env)?)?;
+                let e = self.row(&self.eval(e, env)?)?;
+                Type::Eff(r, e, Rc::new(self.eval(a, env)?))
+            }
             Expr::Union(a, b) => {
                 let a = self.row(&self.eval(a, env)?)?;
                 let b = self.row(&self.eval(b, env)?)?;
@@ -282,6 +288,7 @@ impl<'a> Reducer<'a> {
             Pat::Zero | Pat::Succ(_) | Pat::Lit(_) | Pat::Tuple(_) => {
                 return self.matches_data(pat, value, env);
             }
+            Pat::Eff(fields) => return self.matches_eff(fields, value, env),
         };
         let mut head = self.force(value)?;
         let mut args = Vec::new();
@@ -299,6 +306,32 @@ impl<'a> Reducer<'a> {
         let mut result = Matched::Yes;
         for (field, arg) in fields.iter().zip(args.iter().rev()) {
             match self.matches(field, arg, env)? {
+                Matched::Apart => return Ok(Matched::Apart),
+                Matched::Unknown => result = Matched::Unknown,
+                Matched::Yes => {}
+            }
+        }
+        Ok(result)
+    }
+
+    /// Whether `Eff r e a` matches `value`: an unknown may still be one, an
+    /// arrow or another type never is.
+    fn matches_eff(
+        &self,
+        fields: &[Pat],
+        value: &Type,
+        env: &mut Vec<Type>,
+    ) -> Result<Matched, Wait> {
+        let (r, e, a) = match self.force(value)? {
+            Type::Var(_) | Type::Stuck(..) => return Ok(Matched::Unknown),
+            Type::Con(p) if &*p.module == GAP => return Ok(Matched::Unknown),
+            Type::Eff(r, e, a) => (r, e, a),
+            _ => return Ok(Matched::Apart),
+        };
+        let parts = [Type::Errors(r), Type::Errors(e), (*a).clone()];
+        let mut result = Matched::Yes;
+        for (field, part) in fields.iter().zip(&parts) {
+            match self.matches(field, part, env)? {
                 Matched::Apart => return Ok(Matched::Apart),
                 Matched::Unknown => result = Matched::Unknown,
                 Matched::Yes => {}

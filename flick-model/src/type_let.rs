@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use flick_core::types::{self as fc, Ctor};
+use flick_core::types::{self as fc, Ctor, lang::Lang};
 
 use crate::check::map_type_children;
 use crate::check::{Inst, substitute as substitute_all};
@@ -53,6 +53,8 @@ pub enum Expr {
     List(Vec<Expr>),
     /// `a + b` of two rows, each computed before they are joined.
     Union(Box<Expr>, Box<Expr>),
+    /// `Eff r e a`, its rows computed, as `Eff r (change e) a` is.
+    Eff(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `Succ n`: the number after `n`, or the rigid `Succ` of a variable.
     Succ(Box<Expr>),
     /// An operator, with what flick-core keeps beside it: the module of the
@@ -74,6 +76,8 @@ pub enum Pat {
     /// A number, a character or a symbol, as the constant it is.
     Lit(Type),
     Tuple(Vec<Pat>),
+    /// `Eff r e a`: its two rows and its result.
+    Eff(Vec<Pat>),
 }
 
 /// The model's body of a `type let`, if each of its forms has one; `lets`
@@ -100,6 +104,11 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
         fc::Term::Ty(fc::Type::Union(a, b), names) => {
             let side = |t: &fc::Type| expr(tr, lets, &fc::Term::Ty(t.clone(), names.clone()));
             Expr::Union(Box::new(side(a)?), Box::new(side(b)?))
+        }
+        fc::Term::Ty(ty, names) if eff_parts(ty).is_some() => {
+            let side = |t: &fc::Type| expr(tr, lets, &fc::Term::Ty(t.clone(), names.clone()));
+            let [r, e, a] = eff_parts(ty)?;
+            Expr::Eff(Box::new(side(r)?), Box::new(side(e)?), Box::new(side(a)?))
         }
         fc::Term::Ty(ty, names) => Expr::Ty(
             tr.ty(ty),
@@ -164,11 +173,30 @@ fn expr(tr: &Types, lets: &HashMap<Path, usize>, term: &fc::Term) -> Option<Expr
                     Expr::Apply(Box::new(Expr::Ty(rigid("Cons"), Vec::new())), args)
                 }
                 fc::Term::Builtin(_) => return None,
+                // `Eff r e a` applied in a body is the model's own form
+                fc::Term::Ty(fc::Type::Con { module, name }, _)
+                    if n == 3 && fc::lang::is(Lang::Eff, module, name) =>
+                {
+                    let [r, e, a]: [Expr; 3] = args.try_into().ok()?;
+                    Expr::Eff(Box::new(r), Box::new(e), Box::new(a))
+                }
                 head => Expr::Apply(go(head)?, args),
             }
         }
         _ => return None,
     })
+}
+
+/// The rows and result of `Eff r e a` written with a row the model computes:
+/// one of a call or of an application of a variable.
+fn eff_parts(ty: &fc::Type) -> Option<[&fc::Type; 3]> {
+    let (head, args) = ty.spine();
+    let fc::Type::Con { module, name } = head else {
+        return None;
+    };
+    let [r, e, a] = args[..] else { return None };
+    let computes = |t: &fc::Type| matches!(t, fc::Type::App { .. } | fc::Type::Index(_));
+    (fc::lang::is(Lang::Eff, module, name) && (computes(r) || computes(e))).then_some([r, e, a])
 }
 
 fn exprs(tr: &Types, lets: &HashMap<Path, usize>, items: &[fc::Term]) -> Option<Vec<Expr>> {
@@ -208,8 +236,12 @@ fn pat(tr: &Types, p: &fc::Pat) -> Option<Pat> {
         }
         _ => return None,
     };
-    // the constructor as the model has it: a form of the core, as `Ref a`
-    // or `Eff r e a`, is no nominal type applied to its fields
+    // `Eff r e a` is a form of the model's own, which takes its rows apart
+    if fc::lang::is(Lang::Eff, module, name) && fields.len() == 3 {
+        return Some(Pat::Eff(fields_of(fields)?));
+    }
+    // the constructor as the model has it: a form of the core, as `Ref a`,
+    // is no nominal type applied to its fields
     let holes: Vec<String> = (0..fields.len()).map(|i| format!("${i}")).collect();
     let written = (holes.iter()).fold(fc::Type::con(module, name), |h, v| {
         fc::Type::app(h, fc::Type::Var(v.clone()))

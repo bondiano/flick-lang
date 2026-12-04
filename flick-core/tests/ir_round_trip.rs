@@ -111,6 +111,7 @@ fn every_example_project_round_trips() {
         "monad-choice",
         "mtl",
         "observability",
+        "row-policies",
         "type-literals",
         "typed-interpreter",
     ];

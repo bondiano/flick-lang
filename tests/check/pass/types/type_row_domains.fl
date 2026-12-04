@@ -1,0 +1,132 @@
+// Row domains: a policy asks whether an error is named and gives a service
+// row, or changes the errors of the tasks of a record. An answer waits
+// while an unknown part of a row may hold the name, and a branch's
+// obligations are checked only when it is selected.
+module App.TypeRowDomains exposing (
+  Needs(..),
+  Answer(..),
+  Audit(..),
+  audited,
+  quiet,
+  masked,
+  waiting,
+  found,
+  absent,
+  by_name,
+  public,
+  public_jobs,
+  arrow,
+  opened,
+  selected,
+  audit_of,
+  with_timeout,
+  without_timeout,
+)
+
+import Row exposing (Truth(..))
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+service Store a =
+  get : Unit ->{} a
+
+type error Missing = Missing String
+
+type error Timeout = Timeout
+
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors = if Errors.HasName {; Timeout} errors then {Log} else none
+
+type WithoutMissing : ErrorRow -> ErrorRow
+type let WithoutMissing e = {; -Missing | e}
+
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+
+type alias Jobs = { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }
+
+type If : forall k. Truth -> k -> k -> k
+type let If b yes no = if b then yes else no
+
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type Needs (r : ServiceRow) = Needs
+
+type Answer (t : Truth) = Answer
+
+type Audit (e : ErrorRow) = Audit
+
+audited : Needs (NeedsAudit {; Missing, Timeout}) -> Needs {Log}
+let audited n = n
+
+quiet : Needs (NeedsAudit {; Missing}) -> Needs none
+let quiet n = n
+
+// a mask says the unknown rest holds no `Timeout`
+masked : Needs (NeedsAudit {; -Timeout | e}) -> Needs none
+let masked n = n
+
+// the unknown rest may hold `Timeout`: the answer waits, and equals itself
+waiting : Needs (NeedsAudit {; Missing | e}) -> Needs (NeedsAudit {; Missing | e})
+let waiting n = n
+
+found : Answer (Services.HasName {Log} {Log | r}) -> Answer Yes
+let found a = a
+
+absent : Answer (Errors.HasName {; Timeout} {; -Timeout | e}) -> Answer No
+let absent a = a
+
+// by the name of the declaration, whatever its arguments
+by_name : Answer (Services.HasName {Store Int} {Store String}) -> Answer Yes
+let by_name a = a
+
+// only the task loses `Missing`; its service and result stay
+public : PublicJobs Jobs -> { fetch : Eff {Clock} {; Timeout} Int; version : Int }
+let public j = j
+
+public_jobs : Jobs -> PublicJobs Jobs
+let public_jobs jobs =
+  let safe = task {
+    try await jobs.fetch with
+    | Missing _ -> 0
+  }
+  { fetch = safe; version = jobs.version }
+
+// an effectful arrow is no `Eff`: it takes the other branch
+arrow : OnTaskErrors WithoutMissing (Unit ->{Clock; Missing} Int) -> Unit ->{Clock; Missing} Int
+let arrow f = f
+
+// an unknown type may still be an `Eff`: the match waits
+opened : OnTaskErrors WithoutMissing t -> OnTaskErrors WithoutMissing t
+let opened x = x
+
+// the branch not selected is never computed
+selected : If Yes Int (Patch Int) -> Int
+let selected n = n
+
+// the same call at two substitutions of its row
+audit_of : Audit e -> Needs (NeedsAudit e) -> Needs (NeedsAudit e)
+let audit_of _ n = n
+
+timeouts : Audit {; Timeout}
+let timeouts = Audit
+
+missing : Audit {; Missing}
+let missing = Audit
+
+with_timeout : Needs {Log} -> Needs {Log}
+let with_timeout n = audit_of timeouts n
+
+without_timeout : Needs none -> Needs none
+let without_timeout n = audit_of missing n

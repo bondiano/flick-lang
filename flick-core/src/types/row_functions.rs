@@ -30,6 +30,9 @@ impl Checker<'_> {
         ) {
             return symbol_function(op, &args, normalize);
         }
+        if let (Lang::ServicesHasName | Lang::ErrorsHasName, [query, row]) = (op, &args[..]) {
+            return self.has_name(op, query, row, normalize);
+        }
         let (param, record) = match (op, &args[..]) {
             (Lang::RowLabels, [record]) => (None, *record),
             (_, [param, record]) => (Some(*param), *record),
@@ -280,4 +283,40 @@ fn joined(a: &str, b: &str, op: &str) -> Result<Type, Stop> {
         )));
     }
     Ok(Type::Symbol(format!("{a}{b}")))
+}
+
+impl Checker<'_> {
+    /// `Services.HasName` and `Errors.HasName`: whether `row` names the one
+    /// element `query` names, by its declaration. An unknown part of the
+    /// row may hold it unless a mask takes it out, so the answer waits.
+    fn has_name(
+        &self,
+        op: Lang,
+        query: &Type,
+        row: &Type,
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<Option<Type>, Stop> {
+        let query = self.store.normalize(&normalize(query)?);
+        if !query.tails.is_empty() {
+            return Ok(None);
+        }
+        let [(label, _)] = &query.entries[..] else {
+            return Err(Stop::Domain(format!(
+                "`{}` asks for one name, and its first row names {}",
+                lang::item(op).label,
+                query.entries.len()
+            )));
+        };
+        let row = self.store.normalize(&normalize(row)?);
+        if row.entries.iter().any(|(l, _)| l == label) {
+            return Ok(Some(Type::lang(Lang::RowYes)));
+        }
+        // each unknown part must have the name taken out
+        let masked = |tail: &Type| matches!(tail, Type::Without { gone, .. } if super::elem::gone_excludes(gone, label));
+        Ok(row
+            .tails
+            .iter()
+            .all(masked)
+            .then(|| Type::lang(Lang::RowNo)))
+    }
 }

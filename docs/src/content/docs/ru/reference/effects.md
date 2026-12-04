@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 7050fe30d2ff0406
+source_hash: f81088d15364a90d
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -146,6 +146,61 @@ let with_log layer work = task {
 `{-Store | s}` — безопасный вход для слоя `Store Int`, а строка, которая
 может содержать `Store String`, по-прежнему даёт `FLICK-E019`. `ErrorRow`
 там, где ожидается `ServiceRow`, — ошибка кинда (`FLICK-T002`).
+
+Политика может спросить строку об имени: `Services.HasName {Log} r` и
+`Errors.HasName {; Timeout} e` дают `Yes`, когда строка содержит
+единственное имя первой строки — по объявлению, а не по аргументам, — и
+`No`, когда строка закрыта без него или маскирует его. Пока неизвестная
+часть строки может содержать имя, ответ откладывается. Первая строка без
+имён или с несколькими именами даёт `FLICK-T096` там, где нужен ответ.
+Ответ ничего не говорит об обработчике: `Services.HasName {Store Int} r`
+равно `Yes` и для `{Store String}`, а к провайдеру по-прежнему применяется
+`FLICK-E019`.
+
+```flick
+# import Row exposing (Truth(..))
+# service Log =
+#   info : String ->{} Unit
+# type error Timeout = Timeout
+#
+type NeedsAudit : ErrorRow -> ServiceRow
+type let NeedsAudit errors =
+  if Errors.HasName {; Timeout} errors then {Log} else none
+```
+
+`NeedsAudit {; Missing, Timeout}` равно `{Log}`, а `NeedsAudit {; Missing}`
+— `none`. `NeedsAudit {; Missing | e}` ждёт, пока станет известна `e`, а
+`NeedsAudit {; -Timeout | e}` равно `none`. `if` использует `Truth` из
+`Row`, поэтому модуль импортирует его: `import Row exposing (Truth(..))`.
+
+`match` разбирает `Eff r e a`, как любой конструктор типа, поэтому
+политика может изменить ошибки задачи, сохранив её сервисы и результат.
+С [`Row.MapTypes`](../classes/#примитивы-строк) она проходит по полям
+записи:
+
+```flick
+# type error Missing = Missing String
+# type WithoutMissing : ErrorRow -> ErrorRow
+# type let WithoutMissing e = {; -Missing | e}
+#
+type OnTaskErrors : (ErrorRow -> ErrorRow) -> Type -> Type
+type let OnTaskErrors change t =
+  match t with
+  | Eff r e a -> Eff r (change e) a
+  | other -> other
+
+type PublicJobs : Type -> Type
+type let PublicJobs = Row.MapTypes (OnTaskErrors WithoutMissing)
+```
+
+`PublicJobs { fetch : Eff {Clock} {; Missing, Timeout} Int; version : Int }`
+равно `{ fetch : Eff {Clock} {; Timeout} Int; version : Int }`. Эффектная
+стрелка не является `Eff` и попадает во вторую ветвь, а неизвестный `t`,
+который ещё может оказаться `Eff`, ждёт. `if` и `match` проверяют только
+выбранную ветвь: `If Yes Int (Patch Int)` равно `Int`, а `Patch Int`,
+который не является записью, даёт `FLICK-T096` там, где ветвь выбрана, — в
+вызове, которому известно условие. Кинды каждой ветви всё равно
+проверяются там, где она записана.
 
 ## Пустые строки: `none`
 

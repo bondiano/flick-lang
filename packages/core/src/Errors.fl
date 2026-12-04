@@ -1,0 +1,11 @@
+/// Type-level queries of expected-error rows.
+module Errors exposing (HasName)
+
+import Row exposing (Truth)
+
+type HasName : ErrorRow -> ErrorRow -> Truth
+@lang errors_has_name
+/// Whether a row names the one error of the first row, by its declaration:
+/// `Yes` when the row holds it, `No` when it is closed without it or masks
+/// it, and waiting while an unknown part may hold it.
+type HasName

@@ -104,6 +104,22 @@ fn packed_paths(node: &Node, text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Whether a type-level expression in `node` takes the module's `Truth`,
+/// which an `if`, a comparison and `&&` of indices use without naming it.
+fn takes_truth(node: &Node) -> bool {
+    let compares = || {
+        node.child_tokens().any(|t| {
+            matches!(
+                t.kind,
+                K::Lt | K::Le | K::Gt | K::Ge | K::EqEq | K::NotEq | K::AndAnd | K::OrOr
+            )
+        })
+    };
+    node.kind == K::IfType
+        || (node.kind == K::BinaryType && compares())
+        || node.nodes().any(takes_truth)
+}
+
 fn module_expression_paths(node: &Node, text: &str, out: &mut Vec<String>) {
     if node.kind == K::ModulePath {
         out.push(node.text(text).split_whitespace().collect());
@@ -150,6 +166,9 @@ impl Scope<'_> {
                 .flatten()
                 .map(|i| i.name.as_str()),
         );
+        if takes_truth(module.tree) {
+            names.insert("Truth");
+        }
         // `M.S.op` uses the import `M` too: count each prefix of a qualifier
         let mut packed = Vec::new();
         packed_paths(module.tree, module.text, &mut packed);
