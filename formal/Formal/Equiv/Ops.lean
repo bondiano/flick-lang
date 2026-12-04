@@ -60,6 +60,8 @@ theorem Sim.field {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (
       (fun h h' => .inr (hr h h').2)
   | globA hB hE => exact (hvl hB hE).elim (fun h => nomatch h) (fun h => nomatch h)
   | globC hB hE => exact (hvr hB hE).elim (fun h => nomatch h) (fun h => nomatch h)
+  | betaA hB hE => exact (hvl hB hE).elim (fun h => absurd h not_value_beta) (fun h => nomatch h)
+  | betaC hB hE => exact (hvr hB hE).elim (fun h => absurd h not_value_beta) (fun h => nomatch h)
   | etaA hB hE hbe hf hf' hs _ => simp [Tm.field, inert_field (etaA_inert (hl hB hE) hbe hf hf' hs), ORel]
   | etaC hB hE hbe hf hf' hs _ => simp [Tm.field, inert_field (etaC_inert (hr hB hE) hbe hf hf' hs), ORel]
   | _ =>
@@ -87,6 +89,8 @@ theorem Sim.setField {v v₂ w w₂ : Tm} (h : Sim W .top v v₂) (hw : Sim W .t
     simp [Tm.setField, inert_setField (etaC_inert (hr hB hE) hbe hf hf' hs), ORel]
   | globA hB hE => exact nomatch hvl hB hE
   | globC hB hE => exact nomatch hvr hB hE
+  | betaA hB hE => exact absurd (hvl hB hE) not_value_beta
+  | betaC hB hE => exact absurd (hvr hB hE) not_value_beta
   | _ =>
     first | (simp [Tm.setField, ORel]; done) | (cases hx; done) | (subst hx; contradiction)
 
@@ -123,6 +127,8 @@ theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ → (W.B →
       simp [Flick.matchP, ORel]
     | globA hB hE => exact nomatch hvl hB hE
     | globC hB hE => exact nomatch hvr hB hE
+    | betaA hB hE => exact absurd (hvl hB hE) not_value_beta
+    | betaC hB hE => exact absurd (hvr hB hE) not_value_beta
     | _ =>
       clear hl hr hpl hpr hvl hvr
       (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
@@ -135,6 +141,8 @@ theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ → (W.B →
     | etaC hB hE => simpa [PatLam] using hpr hB hE
     | globA hB hE => exact nomatch hvl hB hE
     | globC hB hE => exact nomatch hvr hB hE
+    | betaA hB hE => exact absurd (hvl hB hE) not_value_beta
+    | betaC hB hE => exact absurd (hvr hB hE) not_value_beta
     | _ =>
       clear hl hr hpl hpr hvl hvr
       (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
@@ -157,6 +165,8 @@ theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ → (W.B →
           fun c d hcd => Flick.Elab.All2.app hab hcd
     | globA hB hE => exact nomatch hvl hB hE
     | globC hB hE => exact nomatch hvr hB hE
+    | betaA hB hE => exact absurd (hvl hB hE) not_value_beta
+    | betaC hB hE => exact absurd (hvr hB hE) not_value_beta
     | _ =>
       clear hl hr hpl hpr hvl hvr
       (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
@@ -173,6 +183,8 @@ theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ → (W.B →
       simp [Flick.matchP, ORel]
     | globA hB hE => exact nomatch hvl hB hE
     | globC hB hE => exact nomatch hvr hB hE
+    | betaA hB hE => exact absurd (hvl hB hE) not_value_beta
+    | betaC hB hE => exact absurd (hvr hB hE) not_value_beta
     | _ =>
       clear hl hr hpl hpr hvl hvr
       (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>

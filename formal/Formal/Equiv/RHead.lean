@@ -47,7 +47,7 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | @refMake v _ _ hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (RHead.refMake (Λ := []) (μ := []) hv).not_value
     obtain ⟨hvf', hv'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.notPend)
     refine ⟨W, μ₂, _, _, _, _, RJ.unEta (g := .const .refMake) hv' hk, HSeqP.one (fun _ => .refMake hv'),
       World.le_addL _ _ _ .sym,
       .loc (k := .sym) (.inr ⟨rfl, rfl, rfl⟩), hst.alloc (h₂.mono (World.le_addL _ _ _ _)),
@@ -55,9 +55,9 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | refGet hc hnc =>
     obtain ⟨f', a', rfl, h₁, h₂⟩ := h.inv_app (RHead.refGet (Λ := []) hc hnc).not_value
     obtain ⟨hvf', ha'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.notPend)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .const .refGet) ha' hk
-    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.ne_glob)
+    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.notPend)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · obtain ⟨c, c', hc₁, hc', hcr⟩ := hst.cell _ _ _ hl
       rw [hc] at hc₁; cases hc₁
@@ -77,9 +77,9 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | refGetCell hc hic =>
     obtain ⟨f', a', rfl, h₁, h₂⟩ := h.inv_app (RHead.refGetCell (Λ := []) hc hic).not_value
     obtain ⟨hvf', ha'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.notPend)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .const .refGet) ha' hk
-    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.ne_glob)
+    obtain ⟨l', rfl, hloc⟩ := h₂.inv_loc (fun _ _ => (her _ _ rj.steps).1.2) (fun _ _ => ha'.notPend)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · obtain ⟨c, c', hc₁, hc', hcr⟩ := hst.cell _ _ _ hl
       rw [hc] at hc₁; cases hc₁
@@ -100,12 +100,12 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | @refSet v l _ _ hv hl₀ =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (RHead.refSet (Λ := []) hv hl₀).not_value
     obtain ⟨hvf, hv'⟩ := hav.vals
-    obtain ⟨k₀, c', a', rfl, hk₀, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+    obtain ⟨k₀, c', a', rfl, hk₀, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.notPend)
     have hca := app_value_parts (hval hvf)
-    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
+    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.notPend)
     obtain rfl := etaN_const_app (hval hvf)
     have rj := RJ.unEta (W := W) (μ := μ₂) (g := .app (.const .refSet) a') hv' hk₀
-    obtain ⟨l', rfl, hloc⟩ := h₄.inv_loc (fun _ _ => (her _ _ rj.steps).1.1.2) (fun _ _ => hca.2.ne_glob)
+    obtain ⟨l', rfl, hloc⟩ := h₄.inv_loc (fun _ _ => (her _ _ rj.steps).1.1.2) (fun _ _ => hca.2.notPend)
     rcases hloc with ⟨k, hl⟩ | ⟨hB, hH⟩
     · have hv' := hv'
       have hnj : ∀ n, W.J₁ n → n ≠ l := fun n hn e => hst.not_j₁ hl (e ▸ hn)
@@ -133,7 +133,7 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
     obtain ⟨W₁, μ₁, v', r₁, hv', s₁⟩ := vcu_frame h₁ rfl .task μ₂ hst (F := .await) trivial
       (fun hB => let ⟨a, b⟩ := hcl hB; ⟨closed_frame_inner (F := .await) a, closed_frame_inner (F := .await) b⟩)
     obtain ⟨e₂, rfl, he, -⟩ := (s₁.value_any .task hv' .top).inv_task
-      (fun _ _ => ((her _ _ r₁.steps).1 : (Tm.await v').EtaOk)) (fun _ _ => hv'.ne_glob)
+      (fun _ _ => ((her _ _ r₁.steps).1 : (Tm.await v').EtaOk)) (fun _ _ => hv'.notPend)
     exact HAns.one r₁ (fun _ => .await) he hst
   | lazy =>
     obtain ⟨e', rfl, h₁⟩ := h.inv_lazy
@@ -232,7 +232,7 @@ theorem rhead_sim {Λ Λ' : List Rgn} {μ μ' μ₂ : List Tm} {r r' r₂ : Tm}
   | scopeRun hf =>
     obtain ⟨c', f', rfl, h₁, h₂⟩ := h.inv_app (RHead.scopeRun (Λ := []) (μ := []) hf).not_value
     obtain ⟨hvc, hf'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvc.ne_glob)
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvc.notPend)
     exact HAns.one (RJ.unEta (g := .const .scopeRun) hf' hk) (fun _ => .scopeRun hf')
       (.scope (.app (by decide) (h₂.lower.rename _) (.var (by decide)))) hst
   | hctlRaise hEi hk hw =>

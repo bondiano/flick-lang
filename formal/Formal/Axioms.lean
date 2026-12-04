@@ -282,6 +282,10 @@ prints, and `#guard_msgs` turns the difference into an error.
 #guard_msgs in
 #print axioms Flick.Equiv.eta_glob
 
+/-- info: 'Flick.Equiv.eta_glob_app' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_glob_app
+
 /-- info: 'Flick.Equiv.PSteps.det' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Equiv.PSteps.det

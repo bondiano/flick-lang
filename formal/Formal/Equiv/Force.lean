@@ -56,7 +56,7 @@ theorem force_loc {l : Nat} {e₂ : Tm} (h : Sim W .any (.loc l) e₂)
     h.vcu rfl .loc W μ (World.le.refl _) hst (fun hB => ⟨fun _ hi => hi, hcl hB⟩)
   have rf := r.frame (F := .force) trivial
   obtain ⟨l', rfl, hl⟩ := (s.value_any .loc hv' .top).inv_loc (fun hB hE => (hok (r.le.B.2 hB) (r.le.E.2 hE) _ (.force v') rf.steps : (Tm.force v').EtaOk))
-    (fun _ _ => hv'.ne_glob)
+    (fun _ _ => hv'.notPend)
   exact ⟨W', μ', l', rf, hl⟩
 
 theorem settleCell_running {μ : List Tm} {l : Nat} {e o : Tm} (h : l < μ.length) :

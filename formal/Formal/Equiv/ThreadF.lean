@@ -25,7 +25,7 @@ theorem perform_right {W' : World} {Ef o : Name} {c : OpClass} {v r₂ : Tm} (hv
     ∃ v₂ k, r₂ = .app (etaN k (.const (.perform Ef o c))) v₂ ∧ (0 < k → W'.B ∧ W'.E) ∧ Value v₂ ∧
       Sim W' .top v v₂ := by
   obtain ⟨c₂, v₂, rfl, h₁, h₂⟩ := hs.inv_app (perform_redex hv).1
-  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hav.vals.1.ne_glob)
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hav.vals.1.notPend)
   exact ⟨v₂, k, rfl, hk, hav.vals.2, h₂⟩
 
 theorem armOf_right {W' : World} {al al₂ b : Tm} {o : Name} (h : Sim W' .top al al₂)

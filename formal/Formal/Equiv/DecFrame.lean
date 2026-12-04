@@ -294,6 +294,15 @@ theorem Sim.dec_frame_sz {F : Frame} {x : Tm} (hF : F.ok) {E₀ : List Frame} {r
     | globC _ _ _ _ hv =>
       subst hs
       exact (not_value_plugs hrv (E₀ ++ [F]) (by rw [plug_snoc, ← hxr]; exact hv)).elim
+    | betaC _ _ _ hv =>
+      subst hs
+      exact (not_value_plugs hrv (E₀ ++ [F]) (by rw [plug_snoc, ← hxr]; exact hv)).elim
+    | betaA hB _ ha' _ _ =>
+      cases F <;> simp only [Frame.plug] at hs <;> cases hs
+      · exact (not_value_plugs hrv E₀ (hxr ▸ .lam)).elim
+      · rcases ha' with ⟨j, rfl⟩ | hv
+        · exact ((hcl (hW.B.1 hB)).1 j (.inr rfl)).elim
+        · exact (not_value_plugs hrv E₀ (hxr ▸ hv)).elim
     | _ =>
       cases F <;> simp only [Frame.plug] at hs <;> cases hs
 

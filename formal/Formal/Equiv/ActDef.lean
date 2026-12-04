@@ -85,6 +85,8 @@ inductive Act (W : World) : Tm → Tm → Prop
   | letUnw {p ℓ ℓ' : Nat} {k : Kd} {a a' b₁ b₂ : Tm} : ¬ W.B → W.L ℓ ℓ' k → Sim W .any a a' →
       Act W (.let_ (.unw p ℓ a) b₁) (.let_ (.unw p ℓ' a') b₂)
   | letTodo {b₁ b₂ : Tm} : ¬ W.B → Act W (.let_ .todo b₁) (.let_ .todo b₂)
+  | betaA {b a e' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
+      Sim W .any ((Tm.lam b).subst (inst [a])) e' → Act W (.app (.lam (.lam b)) a) e'
 
 /-- The values the left side applies, caught up on the right: values there too. (At `top` a
 value is related to a value only without the pairs of eta: an expanded constructor makes an
@@ -195,6 +197,7 @@ theorem Act.sim {W' : World} (hW : W.le W') {a b : Tm} (h : Act W a b) : Act W' 
   | o4Alloc1 hB hr hs' hce hpe he hc hnc =>
     exact .o4Alloc1 (hW.B.1 hB) (hW.HR _ _ hr) hs' hce (hW.R ▸ hpe) (he.mono hW) (hc.mono hW) hnc
   | o4Bind hB hc => exact .o4Bind (hW.B.1 hB) (hc.mono hW)
+  | betaA hB hE ha hs => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha (hs.mono hW)
   | o4Settle hB hH hhl hce hct hpt =>
     exact .o4Settle (hW.B.1 hB) (hW.H _ _ hH) (hW.HL _ _ hhl) hce hct (hW.R ▸ hpt)
   | doneF hB hd hv' hc' hn => exact .doneF (hnB hB) (hW.D _ _ _ _ hd) hv' hc' hn

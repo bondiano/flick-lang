@@ -39,8 +39,9 @@ theorem Sim.top_head {x : Pos} {f f' : Tm} (h : Sim W x f f') (hx : x = .top) (h
     cases hf with
     | ctorApp hf' _ _ => exact ih₁ hx hf' hK
     | constApp _ _ => simp [Tm.head] at hK
-  | etaA => simp [Tm.head] at hK
-  | etaC hB hE | globC hB hE => exact (hn hB hE).elim
+  | etaA | etaRA | etaRC => simp [Tm.head] at hK
+  | etaC hB hE | globC hB hE | betaC hB hE => exact (hn hB hE).elim
+  | betaA => exact absurd hf not_value_beta
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
   | dropA | dropB | dropC | forceA | forceC | bornA | bornB | bornS | bornV | dead
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle
@@ -63,9 +64,10 @@ theorem Sim.top_value {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .top) (ha
       cases h₁ with
       | const => exact .constApp hc (ih₂ rfl he)
       | jR hx' => exact (hx' rfl).elim
-      | etaC hB hE | globC hB hE => exact (hn hB hE).elim
-  | etaA hB hE | globC hB hE => exact (hn hB hE).elim
-  | etaC => exact .lam
+      | etaC hB hE | globC hB hE | betaC hB hE => exact (hn hB hE).elim
+  | etaA hB hE | globC hB hE | betaC hB hE => exact (hn hB hE).elim
+  | etaC | etaRA | etaRC => exact .lam
+  | betaA => exact absurd ha not_value_beta
   | rcons _ _ _ ih₁ ih₂ => cases ha with
     | rcons h₁ h₂ => subst hx; exact .rcons (ih₁ rfl h₁) (ih₂ rfl h₂)
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
@@ -175,6 +177,8 @@ theorem armOf_eq {o : Name} {x : Pos} {al al' : Tm} (h : Sim W x al al') (hx : x
     · cases hv <;> simp [Tm.armOf, ORel]
   | globA _ _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
   | globC _ _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | betaA _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
+  | betaC _ _ _ hv => cases hv <;> simp [Tm.armOf, ORel]
   | _ => simp [Tm.armOf, ORel]
 
 theorem FrS.handles {F F' : Frame} (h : FrS W F F') (E o : Name) :

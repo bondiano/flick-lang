@@ -229,7 +229,7 @@ theorem lit_sim {root : Roots} {Λ : List Rgn} {μ : List Tm} {o : Lit} {c₂ : 
   · obtain ⟨W', μ₂', v, r, hv, s⟩ :=
       ht.vcu rfl .lit W μ₂ (World.le.refl _) hst (fun hB => ⟨fun _ hi => hi, hcl₂ hB⟩)
     have := (s.value_any .lit hv .top).inv_lit
-      (fun hB hE => hok (r.le.B.2 hB) (r.le.E.2 hE) _ _ r.ksteps) (fun _ _ => hv.ne_glob)
+      (fun hB hE => hok (r.le.B.2 hB) (r.le.E.2 hE) _ _ r.ksteps) (fun _ _ => hv.notPend)
     subst this
     exact ⟨Λ₂, μ₂', r.ksteps.main Λ₂⟩
   · exact (ht.not_final (.inl .lit)).elim

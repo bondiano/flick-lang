@@ -165,7 +165,7 @@ theorem Act.toSim {a b : Tm} (h : Act W a b) (hB : ¬ W.B) : Sim W .any a b := b
   | letUnw hB' hl ha => exact .letUnw hB' hl ha
   | letTodo hB' => exact .letTodo hB'
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' => exact (hB hB').elim
 
 /-- The left side of a special pair (without `W.B`) steps whenever the right side steps. -/
 theorem Act.moves {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm}
@@ -211,7 +211,7 @@ theorem Act.moves {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : Lis
   | letTodo =>
     exact .inl ⟨_, _, .todo (E := .let_ _ :: E₁) (hE₁.cons' trivial)⟩
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' => exact (hB hB').elim
 
 /-- **A step of a right thread** is answered by the left side, or the right side catches up. -/
 theorem thread_reflect {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm}

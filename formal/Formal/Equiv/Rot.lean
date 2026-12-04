@@ -142,6 +142,58 @@ theorem subst_loc_inst2 (b : Tm) (l : Nat) (v f : Tm) :
       (b.subst (liftS 1 (inst [v, f]))).subst (inst [.loc l]) :=
   subst_loc_subst b l (inst [v, f])
 
+/-- Renaming commutes with the instance of a β-step. -/
+theorem subst_inst_rename (c v : Tm) (ξ : Nat → Nat) :
+    (c.subst (inst [v])).rename ξ = (c.rename (liftR 1 ξ)).subst (inst [v.rename ξ]) := by
+  rw [Tm.rename_subst, Tm.subst_rename]
+  congr 1; funext k
+  cases k with
+  | zero => simp [Function.comp, inst, liftR]
+  | succ i =>
+    have hL : (inst [v] (i + 1)).rename ξ = .var (ξ i) := by
+      simp only [inst, List.length_cons, List.length_nil]
+      rw [dif_neg (by omega), show i + 1 - 1 = i by omega]
+      rfl
+    have hR : inst [v.rename ξ] (liftR 1 ξ (i + 1)) = .var (ξ i) := by
+      have hl : liftR 1 ξ (i + 1) = ξ i + 1 := by
+        simp only [liftR]; rw [if_neg (by omega), show i + 1 - 1 = i by omega]
+      rw [hl]
+      simp only [inst, List.length_cons, List.length_nil]
+      rw [dif_neg (by omega), show ξ i + 1 - 1 = ξ i by omega]
+    exact hL.trans hR.symm
+
+/-- Substitution commutes with the instance of a β-step. -/
+theorem subst_inst_subst (c v : Tm) (σ : Nat → Tm) :
+    (c.subst (inst [v])).subst σ = (c.subst (liftS 1 σ)).subst (inst [v.subst σ]) := by
+  rw [Tm.subst_subst, Tm.subst_subst]
+  congr 1; funext k
+  cases k with
+  | zero => simp [inst, liftS, Tm.subst]
+  | succ i =>
+    simp only [inst, liftS, List.length_cons, List.length_nil]
+    rw [dif_neg (by omega), if_neg (by omega), show i + 1 - 1 = i by omega]
+    simp only [Tm.subst]
+    rw [Tm.subst_rename]
+    exact (Tm.subst_fix _ _ fun j _ => by
+      simp only [Function.comp, inst, List.length_cons, List.length_nil]
+      rw [dif_neg (by omega), show j + 1 - 1 = j by omega]).symm
+
+/-- The body of the λ a β-step of a function of two parameters gives, renamed. -/
+theorem body_inst_rename (b v : Tm) (ξ : Nat → Nat) :
+    (b.subst (liftS 1 (inst [v]))).rename (liftR 1 ξ) =
+      (b.rename (liftR 1 (liftR 1 ξ))).subst (liftS 1 (inst [v.rename ξ])) := by
+  have := subst_inst_rename (.lam b) v ξ
+  simp only [Tm.subst, Tm.rename] at this
+  exact Tm.lam.inj this
+
+/-- The body of the λ a β-step of a function of two parameters gives, substituted. -/
+theorem body_inst_subst (b v : Tm) (σ : Nat → Tm) :
+    (b.subst (liftS 1 (inst [v]))).subst (liftS 1 σ) =
+      (b.subst (liftS 1 (liftS 1 σ))).subst (liftS 1 (inst [v.subst σ])) := by
+  have := subst_inst_subst (.lam b) v σ
+  simp only [Tm.subst] at this
+  exact Tm.lam.inj this
+
 /-! ## Structural term size preserved by renaming and location substitution -/
 
 /-- Structural node count of a term: every leaf has size 1, so substituting a location keeps it. -/

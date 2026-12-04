@@ -59,7 +59,7 @@ theorem pure_val {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (ha : Va
   | doneF hnB | doneR hnB | againF1 hnB | againF2 _ hnB | againF3 hnB
   | againR1 hnB | againR2 _ hnB | againR3 hnB | letRaise hnB | letUnw hnB | letTodo hnB =>
     exact (hnB hB).elim
-  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' => exact (hE hE').elim
+  | etaA _ hE' | etaC _ hE' | globA _ hE' | globC _ hE' | betaA _ hE' | betaC _ hE' | etaRA _ hE' | etaRC _ hE' => exact (hE hE').elim
   | bornS _ _ _ hs => rcases hs with rfl | rfl | rfl | rfl | rfl <;> cases ha
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
   | hloc hB hH => exact ⟨.loc, .hloc hB hH⟩
@@ -84,13 +84,14 @@ theorem pure_phead {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (h
     | succ k => exact (hE (hk (Nat.succ_pos _)).2).elim
   cases hh with
   | @beta v b hv =>
-    obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.beta hv).not_value
+    rcases h.inv_beta (PHead.beta hv).not_value with ⟨f', v', rfl, h₁, h₂⟩ | ⟨-, hE', -⟩
+    case inr => exact (hE hE').elim
     obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ h => (hE h).elim)
     obtain rfl := hno hk
-    rcases hcase with ⟨b', rfl, hb, hn'⟩ | ⟨-, hE', -⟩
+    rcases hcase with ⟨b', rfl, hb, hn'⟩ | ⟨-, hE', -⟩ | ⟨-, hE', -⟩ | ⟨-, hE', -⟩
     · have hv' := h₂.top_value rfl hv hn
       exact ⟨_, .beta hv', hb.subst _ _ (SubR.inst (.cons (h₂.sub hv hv') .nil))⟩
-    · exact (hE hE').elim
+    all_goals exact (hE hE').elim
   | @fix v f hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.fix hv).not_value
     have hv' := h₂.top_value rfl hv hn

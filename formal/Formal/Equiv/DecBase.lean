@@ -118,6 +118,9 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
         (fun i y hy => (hσ i y hy).mono hW) hσn hσv hσv')
     | etaA => exact (hrv .lam).elim
     | globC _ _ _ _ hv => exact (hrv hv).elim
+    | betaC _ _ _ hv => exact (hrv hv).elim
+    | etaRA | etaRC => exact (hrv .lam).elim
+    | betaA hB hE ha _ hs => exact Dec.act rfl (.betaA (hW.B.1 hB) (hW.E.1 hE) ha (hs.mono hW))
     | globA hB hE hg hc hv hv' hn hs =>
       exact .inr (.inl ⟨W', μ, [], _, RJ.refl _ _, .nil, OkE.nil,
         Sim.mono hW (.globA hB hE hg hc hv hv' hn hs), fun _ _ h => by cases h⟩)

@@ -71,7 +71,7 @@ theorem Act.eq_todo {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h : 
       (OkE.nil.cons' (F := .let_ _) trivial) hE ha
     exact ⟨_, _, hEq.symm, rfl, rfl⟩
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact (hB hB').elim
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' => exact (hB hB').elim
 
 theorem FrL.resumesE' {E E₂ : List Frame} (h : FrL W E E₂) {p : Nat}
     (hn : ∀ G ∈ E₂, ¬ G.resumes p) : ∀ G ∈ E, ¬ G.resumes p := by

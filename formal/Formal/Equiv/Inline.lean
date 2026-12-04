@@ -84,6 +84,17 @@ theorem _root_.Flick.Tm.Src.inl (hv : v.Src) : ∀ {e : Tm}, e.Src → (e.inl g 
   intro e
   induction e <;> intro h <;> simp only [Tm.inl, Tm.Src] at h ⊢ <;> (try split) <;> simp_all [Tm.Src]
 
+theorem _root_.Flick.Tm.inl_rename (hv : v.Closed) :
+    ∀ (e : Tm) (ξ : Nat → Nat), (e.rename ξ).inl g v = (e.inl g v).rename ξ := by
+  intro e
+  induction e with
+  | glob h =>
+    intro ξ; simp only [Tm.rename, Tm.inl]
+    split
+    · exact (hv.rename ξ).symm
+    · rfl
+  | _ => intro ξ; simp_all [Tm.rename, Tm.inl]
+
 theorem _root_.Flick.Tm.unguarded_inl (hv : Value v) (A : Tm) : (A.inl g v).unguarded = A.unguarded := by
   induction A with
   | glob h =>

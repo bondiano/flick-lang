@@ -19,7 +19,7 @@ theorem Sim.top_const {x : Pos} {c : Const} {b : Tm} (h : Sim W x (.const c) b) 
   cases h with
   | const => rfl
   | jR hx' => exact (hx' hx).elim
-  | etaC hB hE | globC hB hE => exact (hn hB hE).elim
+  | etaC hB hE | globC hB hE | betaC hB hE => exact (hn hB hE).elim
   | _ => cases hx
 
 /-- **The right side reaches a value** related to a value of the left side. -/
@@ -167,6 +167,18 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
       exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaC (hW.B.1 hB) (hW.E.1 hE) hbe hf hf' (hs.mono hW) hn⟩
     | globC hB hE hg hc _ hv' _ hs =>
       exact ⟨W', μ, _, RJ.glob (hW.R ▸ hg) (hW.B.1 hB) (hW.E.1 hE) hc, hv', hs.mono hW⟩
+    | betaC hB hE hva _ _ _ hs =>
+      subst hx
+      have hcl' := (hcl (hW.B.1 hB)).2
+      have hva' : Value _ := vov_value hva (fun j h => by subst h; exact hcl' j (.inr rfl))
+      exact ⟨W', μ, _, RJ.pureE (.beta hva') (hW.B.1 hB) (hW.E.1 hE) closed_beta, .lam,
+        hs.mono hW⟩
+    | betaA => exact absurd ha not_value_beta
+    | etaRA hB hE hva hf hl hs hn =>
+      exact ⟨W', μ, _, RJ.refl _ _, .lam, .etaRA (hW.B.1 hB) (hW.E.1 hE) hva hf hl (hs.mono hW) hn⟩
+    | etaRC hB hE hva hf hr hs hb hn =>
+      exact ⟨W', μ, _, RJ.refl _ _, .lam,
+        .etaRC (hW.B.1 hB) (hW.E.1 hE) hva hf hr (hs.mono hW) hb hn⟩
     | _ =>
       first
         | (cases ha; done)
@@ -244,8 +256,9 @@ theorem Sim.rcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
       exact ⟨W₁, μ₁', b₁, rj.trans r₁, v₁, s₁⟩
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
-    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
+    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hf).elim
     | globC _ _ _ _ hv₀ => subst hr; cases hv₀
+    | betaC _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.rcu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {v : Tm} (hr : r = .raise v)
@@ -319,8 +332,9 @@ theorem Sim.ucu_sz : ∀ (n : Nat) {W : World} {x : Pos} {r b : Tm}, b.sz ≤ n 
       exact ⟨W₁, μ₁', ℓ', k, a'', rj.trans r₁, hll, s₁⟩
     | doneR _ _ hvd => subst hr; cases hvd
     | bornS _ _ _ hs => subst hr; rcases hs with h | h | h | h | h <;> cases h
-    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
+    | etaC _ _ _ hf => subst hr; exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hf).elim
     | globC _ _ _ _ hv₀ => subst hr; cases hv₀
+    | betaC _ _ _ hv₀ => subst hr; cases hv₀
     | _ => first | cases hr | cases hx | (rename_i h; exact (h rfl).elim)
 
 theorem Sim.ucu {x : Pos} {r b : Tm} (h : Sim W x r b) (hx : x = .any) {p ℓ : Nat} {a : Tm}

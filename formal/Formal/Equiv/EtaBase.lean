@@ -26,7 +26,7 @@ theorem app_value_parts {f a : Tm} (h : Value (.app f a)) : Value f ∧ Value a 
 
 /-- A hypothesis that a term which is no variable and no value is one: absurd. -/
 macro "vov_absurd" : tactic =>
-  `(tactic| (exfalso; exact vov_false' ‹_› (fun h => by cases h) (fun _ h => by cases h)))
+  `(tactic| (exfalso; exact vov_false' ‹_› (fun h => by first | (cases h; done) | exact not_value_beta h) (fun _ h => by cases h)))
 
 /-- `λx. f x`. -/
 abbrev _root_.Flick.Tm.eta (f : Tm) : Tm := .lam (.app (f.rename (· + 1)) (.var 0))
@@ -86,7 +86,7 @@ theorem Sim.const_eta {x : Pos} {a b : Tm} (h : Sim W x a b) {c : Const} (ha : a
   | _ =>
     first
       | (cases ha; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hb).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hb).elim
 
 /-- **A constructor** related to a variable or a value is related to its expansion, some times. -/
 theorem Sim.ctor_eta {x : Pos} {a b : Tm} (h : Sim W x a b) {K : Name} (ha : a = .ctor K)
@@ -101,7 +101,7 @@ theorem Sim.ctor_eta {x : Pos} {a b : Tm} (h : Sim W x a b) {K : Name} (ha : a =
   | _ =>
     first
       | (cases ha; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hb).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hb).elim
 
 /-- **A value with a constructor at its head** related to a variable or a value is related to an
 expansion, some times, of a value with that head. -/
@@ -139,7 +139,7 @@ theorem Sim.ctor_head_eta {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) 
     first
       | (cases ha; done)
       | (simp [Tm.head] at hK; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hb).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hb).elim
 
 /-! ## What typing gives about expansions -/
 
@@ -235,7 +235,7 @@ theorem Sim.var_l {x : Pos} {a b : Tm} (h : Sim W x a b) {j : Nat} (ha : a = .va
   | _ =>
     first
       | (cases ha; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hb).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hb).elim
 
 /-- A variable or a value related to a variable: a variable, or an expansion. -/
 theorem Sim.var_r {x : Pos} {a b : Tm} (h : Sim W x a b) {j : Nat} (hb : b = .var j)
@@ -246,8 +246,8 @@ theorem Sim.var_r {x : Pos} {a b : Tm} (h : Sim W x a b) {j : Nat} (hb : b = .va
   | _ =>
     first
       | (cases hb; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) ha).elim
-      | (subst hb; rename_i h; exact (vov_false (by intro h; cases h) (by intro _ h; cases h) h).elim)
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) ha).elim
+      | (subst hb; rename_i h; exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) h).elim)
 
 /-- **A function-shaped value** whose expansions typing keeps is related only to a function-shaped
 value or a variable. -/
@@ -262,13 +262,14 @@ theorem Sim.fn_r {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hfa : a.
     · exact hs.var_l rfl hb
     · exact ih hvf (hff hvf) ⟨ξ', hξ'⟩ hb
   | etaC => exact .inl trivial
+  | betaA => exact absurd ha not_value_beta
   | bornS _ _ _ hs => rcases hs with rfl | rfl | rfl | rfl | rfl <;> simp [Tm.FnShape] at hfa
   | _ =>
     first
       | (exact .inl trivial)
       | (cases ha; done)
       | (simp [Tm.FnShape] at hfa; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hb).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) hb).elim
 
 /-- **A function-shaped value** whose expansions typing keeps is related only to a function-shaped
 value or a variable, the other way round. -/
@@ -283,12 +284,13 @@ theorem Sim.fn_l {x : Pos} {a b : Tm} (h : Sim W x a b) (hb : Value b) (hfb : b.
     · exact hs.var_r rfl ha
     · exact ih hvf (hff hvf) ⟨ξ', hξ'⟩ ha
   | etaA => exact .inl trivial
+  | betaC => exact absurd hb not_value_beta
   | _ =>
     first
       | (exact .inl trivial)
       | (cases hb; done)
       | (simp [Tm.FnShape] at hfb; done)
-      | exact (vov_false (by intro h; cases h) (by intro _ h; cases h) ha).elim
+      | exact (vov_false (by intro h; first | (cases h; done) | exact not_value_beta h) (by intro _ h; cases h) ha).elim
 
 /-- A function-shaped value or a variable has no field, and only a binding pattern or an
 application or constructor pattern can match it. -/

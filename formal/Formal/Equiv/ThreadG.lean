@@ -83,7 +83,7 @@ theorem resume_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ
   intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨k₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app (kont_redex hu).1
   have hu₂ := hav.vals.2
-  obtain ⟨nk, ℓ₂, kd, rfl, hnk, hl₂⟩ := h₁.inv_kont (fun _ _ => hav.vals.1.ne_glob)
+  obtain ⟨nk, ℓ₂, kd, rfl, hnk, hl₂⟩ := h₁.inv_kont (fun _ _ => hav.vals.1.notPend)
   have hj := hj.trans ((RJ.unEta (g := .kont _ ℓ₂) hu₂ hnk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hfA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂

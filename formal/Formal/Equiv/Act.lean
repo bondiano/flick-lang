@@ -158,6 +158,10 @@ theorem Act.eq_raise {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b v : Tm} {F
   | dead => exact (bad (A := []) OkE.nil todo_redex (fun _ h => by cases h) rfl).elim
   | o4B | o4Alloc1 => exact (bad (A := [.let_ _]) (OkE.nil.cons' trivial) (lazy_redex _) (fun _ h => by cases h) rfl).elim
   | o4Bind => exact (bad (A := []) OkE.nil (let_redex .loc) (fun _ h => by cases h) rfl).elim
+  | betaA _ _ hva =>
+    rcases hva with ⟨j, rfl⟩ | hv'
+    · exact (bad (A := [.appR (.lam (.lam _))]) (OkE.nil.cons' .lam) (var_redex j) (fun _ h => by cases h) rfl).elim
+    · exact (bad (A := []) OkE.nil (PHead.beta hv').redex (fun _ h => by cases h) rfl).elim
   | o4Settle _ hH hhl _ hct hpt => exact .inr ⟨_, _, _, _, rfl, hH, hhl, hpt, hct⟩
   | doneF => exact (bad (A := []) OkE.nil (force_redex _) (fun _ h => by cases h) rfl).elim
   | againF1 _ _ _ hve _ _ _ _ _ | againR1 _ _ _ hve _ _ _ _ _ =>
@@ -213,6 +217,10 @@ theorem Act.eq_unw {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b u : Tm} {p �
   | dead => exact (bad (A := []) OkE.nil todo_redex (fun _ _ _ h => by cases h) rfl).elim
   | o4B | o4Alloc1 => exact (bad (A := [.let_ _]) (OkE.nil.cons' trivial) (lazy_redex _) (fun _ _ _ h => by cases h) rfl).elim
   | o4Bind => exact (bad (A := []) OkE.nil (let_redex .loc) (fun _ _ _ h => by cases h) rfl).elim
+  | betaA _ _ hva =>
+    rcases hva with ⟨j, rfl⟩ | hv'
+    · exact (bad (A := [.appR (.lam (.lam _))]) (OkE.nil.cons' .lam) (var_redex j) (fun _ _ _ h => by cases h) rfl).elim
+    · exact (bad (A := []) OkE.nil (PHead.beta hv').redex (fun _ _ _ h => by cases h) rfl).elim
   | o4Settle _ hH hhl _ hct hpt => exact .inr ⟨_, _, _, _, rfl, hH, hhl, hpt, hct⟩
   | doneF => exact (bad (A := []) OkE.nil (force_redex _) (fun _ _ _ h => by cases h) rfl).elim
   | againF1 _ _ _ hve _ _ _ _ _ | againR1 _ _ _ hve _ _ _ _ _ =>

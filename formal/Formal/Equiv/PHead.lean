@@ -50,19 +50,38 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
       Sim W' .any r' r₂' := by
   cases hh with
   | @beta v b hv =>
-    obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.beta hv).not_value
+    rcases h.inv_beta (PHead.beta hv).not_value with ⟨f', v', rfl, h₁, h₂⟩ |
+      ⟨hB, -, b₀, rfl, -, hs⟩
+    case inr =>
+      -- a redex of a function of two parameters reduced on the left only: the right side waits
+      exact ⟨W, μ, r₂, r₂, RJ.refl _ _, .inr ⟨hB, rfl⟩, hs⟩
     obtain ⟨hvf', hv'⟩ := hav.vals
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_lam (fun _ _ => hvf'.notPend)
     have rj := RJ.unEta (W := W) (μ := μ) (g := g) hv' hk
-    rcases hcase with ⟨b', rfl, hb, hn⟩ | ⟨hB, hE, f₀, rfl, hf₀, hg, hs, hgn⟩
+    rcases hcase with ⟨b', rfl, hb, hn⟩ | ⟨hB, hE, f₀, rfl, hf₀, hg, hs, hgn⟩ |
+      ⟨hB, hE, b₀, a₀, c', rfl, ha₀, rfl, hs, hn⟩ | ⟨hB, hE, b₀, a₀, rfl, ha₀, hs, hb₀, hn₀⟩
     · exact ⟨W, μ, _, _, rj, .inl (.beta hv'),
         hb.subst _ _ (SubR.inst (.cons (h₂.sub hv hv') .nil))⟩
     · rw [eta_beta]
       exact ⟨W, μ, _, _, rj, .inr ⟨hB, rfl⟩, .app (by decide) hs h₂.lower⟩
+    · -- the left expands a redex: it reduces its own redex later, the right side waits
+      rw [eta_beta]
+      exact ⟨W, μ, _, _, rj, .inr ⟨hB, rfl⟩,
+        .app (by decide) (.betaA hB hE ha₀ .lam (.lam hs hn)) h₂.lower⟩
+    · -- the right expands a redex: it steps into it and reduces it, then applies its λ
+      have rj₁ := rj.trans (RJ.pureE (W := W) (μ := μ) (.beta hv') hB hE closed_beta)
+      rw [eta_beta] at rj₁
+      have hcl₁ := rj₁.cl (hcl hB).2
+      have ha₀' : Value a₀ :=
+        vov_value ha₀ (fun j h => by subst h; exact hcl₁ j (.inl (.inr rfl)))
+      have rj₂ := rj₁.trans ((RJ.pureE (W := W) (μ := μ) (.beta ha₀') hB hE closed_beta).frame
+        (F := .appL v') trivial)
+      exact ⟨W, μ, _, _, rj₂, .inl (.beta hv'),
+        hs.subst _ _ (SubR.inst (.cons (h₂.sub hv hv') .nil))⟩
   | @fix v f hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.fix hv).not_value
     obtain ⟨hvf', hv'⟩ := hav.vals
-    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, g, rfl, hk, hcase⟩ := h₁.inv_fix (fun _ _ => hvf'.notPend)
     have rj := RJ.unEta (W := W) (μ := μ) (g := g) hv' hk
     rcases hcase with ⟨f₂, rfl, hf, hn⟩ |
       ⟨l', e, e', b, b', hB, rfl, rfl, hhr, hce, hpe, he, hb, hnb⟩ |
@@ -165,19 +184,19 @@ theorem phead_sim {r r' r₂ : Tm} (hh : PHead r r') (h : Sim W .top r r₂) (ha
   | @intEq a b =>
     obtain ⟨f', b', rfl, h₁, h₂⟩ := h.inv_app PHead.intEq.not_value
     obtain ⟨hvf, hvb⟩ := hav.vals
-    obtain ⟨k, c', a', rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.ne_glob)
+    obtain ⟨k, c', a', rfl, hk, h₃, h₄, hval⟩ := h₁.inv_appV (fun _ _ => hvf.notPend)
     have hca := app_value_parts (hval hvf)
-    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.ne_glob)
+    obtain ⟨m, rfl, -⟩ := h₃.inv_const (fun _ _ => hca.1.notPend)
     obtain rfl := etaN_const_app (hval hvf)
     have rj := RJ.unEta (W := W) (μ := μ) (g := .app (.const .intEq) a') hvb hk
     have hok := (her _ _ rj.steps).1
-    obtain rfl := h₂.inv_lit (fun _ _ => hok.2) (fun _ _ => hvb.ne_glob)
-    obtain rfl := h₄.inv_lit (fun _ _ => hok.1.2) (fun _ _ => hca.2.ne_glob)
+    obtain rfl := h₂.inv_lit (fun _ _ => hok.2) (fun _ _ => hvb.notPend)
+    obtain rfl := h₄.inv_lit (fun _ _ => hok.1.2) (fun _ _ => hca.2.notPend)
     exact ⟨W, μ, _, _, rj, .inl .intEq, .lit⟩
   | @funcRef v hv =>
     obtain ⟨f', v', rfl, h₁, h₂⟩ := h.inv_app (PHead.funcRef hv).not_value
     obtain ⟨hvf', hv'⟩ := hav.vals
-    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.ne_glob)
+    obtain ⟨k, rfl, hk⟩ := h₁.inv_const (fun _ _ => hvf'.notPend)
     exact ⟨W, μ, _, _, RJ.unEta (g := .const .funcRefFun) hv' hk, .inl (.funcRef hv'), h₂.lower⟩
   | @hwithVal v p ℓ E rf al hv =>
     obtain ⟨ℓ', k, al', r', e', rfl, hl, hal, hr, h₁⟩ := h.inv_hwith
