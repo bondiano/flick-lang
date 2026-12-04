@@ -1111,8 +1111,9 @@ and, for a handler the VM certifies, on worker VMs; see
 [HTTP servers on the VM](../../reference/backends/#http-servers-on-the-vm).
 Programs need no edits. What a VM program may notice:
 
-- A listener holds 128 connections, waits 2 s for a request head, 10 s for
-  a body and 2 s between body bytes; past those it answers `503` or `408`.
+- A listener holds 128 connections, waits 2 s for a request head from its
+  first byte, 10 s for a body and 2 s between body bytes; past those it
+  answers `503` or `408`.
 - Closing the scope of a server lets running requests finish within
   `gracefulShutdownTimeout` (20 s by default), as on JS and Go, instead of
   interrupting them at once.

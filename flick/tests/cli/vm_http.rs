@@ -111,10 +111,7 @@ fn command(dir: &Path, target: &str, entry: &str) -> Command {
             cmd.arg(dir.join(format!("dist/js/flick-{entry}.js")));
             cmd
         }
-        "go" => Command::new(dir.join(format!(
-            "dist/go/flick-{entry}{}",
-            env::consts::EXE_SUFFIX
-        ))),
+        "go" => Command::new(dir.join(format!("dist/go/flick-{entry}{}", env::consts::EXE_SUFFIX))),
         _ => {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_flick"));
             cmd.args(["run", "--target", "vm"])

@@ -450,13 +450,14 @@ handler over `repl --attach` moves the server's requests to the owner VM,
 which runs the new code.
 
 A connection persists across HTTP/1.1 requests, pipelined ones answered in
-order, and across HTTP/1.0 requests that send `Connection: keep-alive`.
-The limits of a listener:
+order, and across HTTP/1.0 requests that send `Connection: keep-alive`; an
+idle persistent connection stays open until the server closes. The limits
+of a listener:
 
 | Limit | Value | When it is reached |
 | - | - | - |
 | Live connections | 128 | The next connection is answered `503 Service Unavailable` and closed. |
-| Request head | 2 s from waiting for it | A partial head is answered `408 Request Timeout` and the connection closed; a connection that sent nothing is closed. |
+| Request head | 2 s from its first byte; for the first request, from the connection | A partial head is answered `408 Request Timeout` and the connection closed; a new connection that sent nothing is closed. |
 | Request body | 10 s after its head | `408 Request Timeout`, then the connection closes. |
 | Body inactivity | 2 s between bytes | `408 Request Timeout`, then the connection closes. |
 | Requests waiting for the owner VM | 128 | The next request is answered `503 Service Unavailable`. |

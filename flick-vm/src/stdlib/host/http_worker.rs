@@ -16,8 +16,8 @@ use super::http_parse::{ParsedHttpRequest, head_complete, try_parse_http_request
 use super::http_server::{CallbackVm, OwnerRequest, Reply, Shared, count_worker_request};
 use super::http_values::ResponseParts;
 
-/// A request head must arrive within this time of the connection waiting
-/// for it.
+/// A request head must arrive within this time of its first byte, and the
+/// first request of a connection within this time of the connection.
 pub(crate) const HEAD_TIMEOUT: Duration = Duration::from_secs(2);
 /// A request body must arrive within this time of its head.
 pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,10 +45,11 @@ pub(super) enum NewConn {
 }
 
 enum State {
-    /// Waiting for a request: since then, its head complete since then, and
+    /// Waiting for a request: its head clock started then (an idle
+    /// keep-alive connection waits without one), its head complete then, and
     /// its last bytes then.
     Reading {
-        since: Instant,
+        since: Option<Instant>,
         head: Option<Instant>,
         last: Instant,
     },
@@ -75,9 +76,9 @@ struct Conn {
 }
 
 impl Conn {
-    fn reading(now: Instant) -> State {
+    fn reading(since: Option<Instant>, now: Instant) -> State {
         State::Reading {
-            since: now,
+            since,
             head: None,
             last: now,
         }
@@ -149,7 +150,7 @@ impl Conn {
                 Ok(false) => self.state = State::Writing { keep_alive },
                 Ok(true) if keep_alive && !stopping => {
                     self.out = Vec::new();
-                    self.state = Self::reading(now);
+                    self.state = Self::reading(None, now);
                     // A pipelined request may be buffered already.
                     if !self.buf.is_empty() {
                         self.service(now, stopping, progressed);
@@ -174,7 +175,7 @@ impl Conn {
         &mut self,
         now: Instant,
         stopping: bool,
-        since: Instant,
+        mut since: Option<Instant>,
         mut head: Option<Instant>,
         mut last: Instant,
         progressed: &mut bool,
@@ -183,6 +184,7 @@ impl Conn {
         let eof = self.fill(progressed);
         if self.buf.len() > before {
             last = now;
+            since.get_or_insert(now);
         }
         if head.is_none() && head_complete(&self.buf) {
             head = Some(now);
@@ -194,13 +196,13 @@ impl Conn {
             }
             // Closing cancels a partial request; an idle one just closes.
             Ok(None) if eof || stopping => {}
-            Ok(None) => match head {
-                None if now.duration_since(since) >= HEAD_TIMEOUT => {
+            Ok(None) => match (head, since) {
+                (None, Some(since)) if now.duration_since(since) >= HEAD_TIMEOUT => {
                     if !self.buf.is_empty() {
                         self.fail(REQUEST_TIMEOUT);
                     }
                 }
-                Some(at)
+                (Some(at), _)
                     if now.duration_since(at) >= BODY_TIMEOUT
                         || now.duration_since(last) >= BODY_IDLE_TIMEOUT =>
                 {
@@ -277,7 +279,9 @@ impl Worker {
         while let Ok(conn) = self.new_conns.try_recv() {
             any = true;
             let (stream, remote, counted, state) = match conn {
-                NewConn::Serve(stream, remote) => (stream, remote, true, Conn::reading(now)),
+                NewConn::Serve(stream, remote) => {
+                    (stream, remote, true, Conn::reading(Some(now), now))
+                }
                 NewConn::Rejected(stream) => {
                     (stream, String::new(), false, State::Lingering(now + LINGER))
                 }

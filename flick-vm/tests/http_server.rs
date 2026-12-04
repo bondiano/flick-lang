@@ -6,6 +6,9 @@
 
 mod http_support;
 
+use std::thread;
+use std::time::Duration;
+
 use flick_vm::stdlib::http_counters;
 use http_support::{
     Server, assert_no_threads, assert_refused, closed, connect, exchange, lower, read_reply,
@@ -245,6 +248,13 @@ fn connections_persist_on_http_1_1_and_on_http_1_0_when_asked() {
         assert_eq!(reply.body, format!("ok:{i}"));
         assert_eq!(reply.header("connection"), Some("keep-alive"));
     }
+    // A kept-alive connection may idle longer than a head may take.
+    thread::sleep(Duration::from_millis(2500));
+    send(&mut conn, &get("/echo/idle"));
+    assert_eq!(
+        read_reply(&mut conn, false).expect("after idling").body,
+        "ok:idle"
+    );
     // Two requests in one write answer in order.
     send(
         &mut conn,
