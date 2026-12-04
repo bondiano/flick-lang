@@ -18,9 +18,10 @@ This is an initial 0.x contract and validation library. It explicitly keeps
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
-component by default. The official
-JS and Go emitters live in `backends/js` and `backends/go`, independently of
-`flick-core`, and external backends implement the same world out of tree. The contract probes exercise both `PerModule` and `WholeProgram`
+component by default. The official emitters in `backends/js`, `backends/go`
+and `backends/wasm` consume portable IR independently of `flick-core`.
+The Wasm emitter builds compiler plugins for the `flick:plugin` world.
+External backends implement the same backend world out of tree. The contract probes exercise both `PerModule` and `WholeProgram`
 modes with IR and plain data without `Compilation` or `Settings`. The
 distributed components are checked against their Rust/WIT sources; real
 release-binary tests require component selection for build/run/test. The native
@@ -36,8 +37,8 @@ host's loaded pin before snapshotting any input, even when that input is
 unavailable; a mismatch remains a P013 diagnostic with no reader calls.
 The CLI supports [explicit pinned package selection](registry.md) through
 this world for `build`, `run`, `dev`, `test` and `inspect --emit output`.
-Projects without a pin select the shipped `flick/js` component by default or
-`flick/go` when `[build] target = "go"` / `--target go` is selected.
+Projects without a pin select the shipped `flick/js` component by default.
+Selecting Go uses `flick/go`. A `wasm/*` environment uses `flick/wasm`.
 Each backend declares its own CLI and `[target.<name>]` options in
 `descriptor.options` (`option-descriptor`: `parameter`, `default`,
 `implicit-value`, `choices`, `verbs`), along with target metadata
@@ -266,13 +267,13 @@ that call. Descriptor capabilities and the preflight response must agree.
 Structural IR validation does not establish semantic equivalence; official
 backends also require the language conformance corpus.
 
-`flick check` and the editor call the `check-target` of a pinned backend
-other than `flick/js` and `flick/go` with `command = "check"`, the project's
-modules (without built-in bodies) and its entries. They do so for a project
-with foreign items, and for every project when the descriptor declares the
-capability `flick.check-target` at version `0.1.0` (`CHECK_TARGET_CAPABILITY`
-of `flick-backend`), read from the store's descriptor cache by digest. The
-official components check in-process instead.
+`flick check` and the editor validate JS and Go foreign adapters in-process.
+For Wasm and third-party backends they call `check-target` with
+`command = "check"` when a project has a foreign item, foreign preamble or
+host export. A descriptor declaring `flick.check-target@0.1.0` requests this
+check for every project. The Wasm seed receives the same program construction
+used by the build so it can check reachable standard-library bodies and WIT
+exports. Third-party components receive the project's modules and entries.
 
 ## Output boundary
 

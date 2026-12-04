@@ -11,11 +11,13 @@ rest of the repository. Most run through a recipe of the
 - `rt-exports.mjs` — writes the runtime's RT manifests from
   `runtime/dist` (see [runtime](../runtime/AGENTS.md)).
 - `backend-package/`, `component-build/` — reproducible official backend
-  components (`just check-component <js|go>`,
-  `just update-component <js|go>`); see `backend-package/README.md`.
+  components (`just check-component <js|go|wasm>` and
+  `just update-component <js|go|wasm>`). See `backend-package/README.md`.
 - `perf/`, `bench/`, `bundle-size/` — budgets in `perf/budgets.json`,
   `bench/budgets.json` and `bundle-size/programs.mjs`, held by `just perf`,
   `just bench`, `just bundle-size` and `just ratchet`.
+- `plugin-bench/` compares the Rust and Flick typed-DSL components. Run
+  `just plugin-bench` for the full measurement protocol.
 - `dts-importer/` — `.d.ts` reader for `flick ffi import` and
   `just effect-bump`; a Flick project built with this checkout's compiler.
 - `astro-flick/` (published as `@flick-lang/astro`), `content-mapper/` —

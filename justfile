@@ -201,7 +201,7 @@ e2e-docs: docs-wasm e2e-prepare
 # beside it, and `flick/tests/ignored_tests.rs` holds this recipe to that.
 e2e-tests: e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
-      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts))'
+      -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
 # The cases of tests/run, and the same cases on Flick's own runtime: all of
 # them, or the shard `k/n` of them
@@ -385,7 +385,13 @@ wasm-plugin-tests: wasm-backend-tests
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
-    FLICK_BIN="$PWD/target/e2e/flick" node examples/typed-dsl/check.mjs
+    {{flick}} --offline --project examples/typed-dsl/plugin/flick build --profile release
+    FLICK_BIN="{{flick}}" node examples/typed-dsl/check.mjs
+    node --test tools/plugin-bench/summary.test.mjs
+
+# Measure the release Rust and Flick components against the same validation workload.
+plugin-bench:
+    node tools/plugin-bench/run.mjs
 
 # Build the compiler and VM wasm32 modules the playground and web REPL load,
 # print raw and gzipped sizes for both, and hold both to raw and gzipped byte
