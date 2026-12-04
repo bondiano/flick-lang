@@ -8,14 +8,14 @@ use std::mem;
 use super::Checker;
 use super::env::{Form, Found};
 use super::kinds::Kind;
-use super::ty::{Binder, Row, Scope, Type};
+use super::ty::{Binder, Builtin, Fun, Index, Row, Scope, Type};
 use crate::diagnostics::codes;
 use crate::diagnostics::suggest::closest;
 use crate::iface::Namespace;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
-use crate::types::lang::Lang;
+use crate::types::lang::{self, Lang};
 
 mod applications;
 mod arrows;
@@ -177,15 +177,6 @@ impl Checker<'_> {
                 }
                 (ty, kind)
             }
-            K::FunType => return self.type_closure(node, expected, free),
-            K::ListType if self.symbol_list(expected, &children) => {
-                return children
-                    .iter()
-                    .map(|child| self.ty(child, &Kind::Symbol, free))
-                    .rfold(Type::lang(Lang::RowNil), |tail, item| {
-                        Type::apps(Type::lang(Lang::RowCons), [item, tail])
-                    });
-            }
             K::UnitType => (Type::lang(Lang::Unit), Kind::Type),
             K::HoleType => self.hole(span, expected),
             K::TodoType => self.todo_type(span, expected),
@@ -210,6 +201,10 @@ impl Checker<'_> {
                     place_braces(&mut ty, node, span.file);
                     (ty, expected)
                 }
+            }
+            // `n + 1` where a number is expected is a sum, not a union of rows
+            K::UnionType if matches!(self.kinds.resolve(expected), Kind::Nat | Kind::Int) => {
+                self.other_type(node, expected, free)
             }
             K::UnionType => {
                 let left = self.ty(children[0], expected, free);
@@ -311,7 +306,7 @@ impl Checker<'_> {
                     body: Box::new(body),
                 };
             }
-            _ => return self.other_type(node),
+            _ => self.other_type(node, expected, free),
         };
         if !self.expect_kind(&kind, expected, node) {
             // an ill-kinded type kept in a row would grow that row without end

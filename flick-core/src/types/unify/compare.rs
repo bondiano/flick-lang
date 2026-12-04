@@ -9,6 +9,7 @@ use crate::types::{
     kinds::Kind,
     module_contract,
     ty::{Row, Type},
+    type_let::is_call,
 };
 use std::{borrow::Cow, collections::HashSet};
 
@@ -254,11 +255,7 @@ impl Checker<'_> {
             }
             _ => {}
         }
-        let invalid = |ty: &Type| {
-            matches!(ty, Type::App { .. })
-                && super::super::row_functions::is_row_function(ty.application_head())
-                && self.checked_index_head(ty).is_err()
-        };
+        let invalid = |ty: &Type| is_call(ty) && self.checked_index_head(ty).is_err();
         if invalid(&left) || invalid(&right) {
             return Err(Mismatch::Types(left, right));
         }
@@ -289,15 +286,7 @@ impl Checker<'_> {
             (Type::Skolem(x), Type::Skolem(y)) if x == y => Ok(()),
             (Type::Var(x), Type::Var(y)) | (Type::Symbol(x), Type::Symbol(y)) if x == y => Ok(()),
             (Type::Con { .. }, Type::Con { .. }) if a == b => Ok(()),
-            (Type::App { .. }, Type::App { .. })
-                if self.is_type_computation(&a) || self.is_type_computation(&b) =>
-            {
-                if self.zonk(&a) == self.zonk(&b) {
-                    Ok(())
-                } else {
-                    Err(Mismatch::Types(a, b))
-                }
-            }
+            (Type::Index(x), Type::Index(y)) => self.unify_indices(x, y, (&a, &b)),
             (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
                 // an argument that is no error explains itself better than the application
                 self.unify(h1, h2).map_err(|m| {
@@ -436,11 +425,6 @@ impl Checker<'_> {
         let ((h1, args1), (h2, args2)) = (a.spine(), b.spine());
         if !matches!(h1, Type::Con { .. }) || h1 != h2 || args1.len() != args2.len() {
             return false;
-        }
-        // An open row computation can discard fields, so equal results
-        // supply no equalities between the underlying records.
-        if self.is_type_computation(h1) {
-            return self.zonk(&a) == self.zonk(&b);
         }
         self.inference_trial(|this| {
             args1

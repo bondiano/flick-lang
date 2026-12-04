@@ -129,6 +129,9 @@ impl Checker<'_> {
         {
             return Some((ty.clone(), kind.clone()));
         }
+        if let Some(found) = self.builtin_index(&qualifier, name) {
+            return Some(found);
+        }
         let (module, def) = self.find_type(node, &qualifier, name)?;
         let named = (module.clone(), (*name).to_owned());
         self.typing
@@ -163,11 +166,29 @@ impl Checker<'_> {
                 );
                 return None;
             }
-            Form::TypeLet { body: None, .. } if !self.indices.elaborating => {
-                self.unreduced(node, &format!("`{name}`"));
-                return None;
+            Form::TypeLet { .. } => {
+                let Type::Con { module, .. } = ty else {
+                    return None;
+                };
+                let fun = Fun::Let {
+                    module,
+                    name: name.to_owned(),
+                };
+                return Some((function(fun), self.kinds.instantiate(&def.kind)));
             }
             _ => def.kind,
+        };
+        // the operations of the core library on records, and its lists of labels
+        let ty = match &ty {
+            Type::Con { module, name } => match lang::table().row_operation(module, name) {
+                Some(op) => function(Fun::Builtin(Builtin::Row(op))),
+                None if lang::is(Lang::RowNil, module, name) => {
+                    Type::Index(Box::new(Index::List(Vec::new())))
+                }
+                None if lang::is(Lang::RowCons, module, name) => function(Fun::Builtin(Builtin::Cons)),
+                None => ty,
+            },
+            _ => ty,
         };
         Some((ty, self.kinds.instantiate(&kind)))
     }
@@ -257,4 +278,12 @@ impl Checker<'_> {
         )
         .then_some((entity.module, entity.name))
     }
+}
+
+/// A type-level function before its arguments.
+fn function(fun: Fun) -> Type {
+    Type::Index(Box::new(Index::Apply {
+        fun,
+        args: Vec::new(),
+    }))
 }

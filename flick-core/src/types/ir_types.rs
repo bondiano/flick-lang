@@ -186,12 +186,23 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
         Some(out)
     }
 
+    /// A call has the layout of what it reduces to; an index carries none,
+    /// as a symbol does not, and a call that waits is erased before IR
+    /// (#1368).
+    fn convert_call(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
+        match self.checker.checked_index_head(ty) {
+            Ok(reduced) if !matches!(reduced, Type::Index(_)) => self.convert(&reduced, depth + 1),
+            _ => None,
+        }
+    }
+
     fn convert(&mut self, ty: &Type, depth: u8) -> Option<TypeRef> {
         if depth > 64 {
             return None;
         }
         match ty {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.convert(ty, depth),
+            Type::Index(_) => self.convert_call(ty, depth),
             Type::Error
             | Type::Meta(_)
             | Type::Symbol(_)
@@ -341,16 +352,12 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             }
         }
         let definition = self.checker.env.type_def(module, name);
-        // Substituting an alias parameter may close a previously open row
-        // computation. Only its resulting value type has a runtime layout.
+        // a type-level function by its name has no layout; its calls are
+        // `Type::Index`
         if lang::table().row_operation(module, name).is_some()
             || definition.is_some_and(|d| matches!(d.form, Form::TypeLet { .. }))
         {
-            let reduced = self.checker.checked_index_head(ty).ok()?;
-            if self.checker.is_type_computation(&reduced) {
-                return None;
-            }
-            return self.convert(&reduced, depth + 1);
+            return None;
         }
         if definition
             .is_some_and(|d| matches!(d.form, Form::KindMember) && !is_layout_kind(&d.kind))

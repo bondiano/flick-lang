@@ -189,7 +189,10 @@ pub use services::{OpClass, Operation};
 #[cfg(feature = "ide")]
 pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
-pub use ty::{Binder, Effects, Elided, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of};
+pub use ty::{
+    Binder, Body, Builtin, Effects, Elided, Fun, Index, MetaOccurrence, Rename, Row, Scope,
+    ScopeId, Stage, Term, Type, Visit, stage_of,
+};
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
     InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
@@ -415,6 +418,7 @@ fn checker_in<'a>(
         holes: Vec::new(),
         hole_ok: false,
         kind_vars: Vec::new(),
+        let_args: 0,
         control_effects: HashSet::new(),
         builtin: builtins::builtin_sources()
             .iter()

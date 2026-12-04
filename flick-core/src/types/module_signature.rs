@@ -2,9 +2,10 @@
 
 use crate::types::Elem;
 use std::mem;
+use std::sync::Arc;
 
 use super::{
-    Form, Kind, ModuleNominalKind, ModuleRequirement as R, ModuleSignature, Type, TypeDef,
+    Form, Kind, ModuleNominalKind, ModuleRequirement as R, ModuleSignature, Rename, Type, TypeDef,
     show_type,
 };
 use crate::api_diff::{canonical_type, canonical_type_in};
@@ -94,10 +95,13 @@ pub(in crate::types) fn map_definition_types(
 ) {
     definition.kind = map_kind_types(&definition.kind, f);
     match &mut definition.form {
-        Form::Alias { body, .. }
-        | Form::TypeLet {
+        Form::Alias { body, .. } => *body = f(body),
+        Form::TypeLet {
             body: Some(body), ..
-        } => *body = f(body),
+        } => Arc::make_mut(body).rename(&mut Rename {
+            ty: &mut |t| *t = f(t),
+            name: &mut |_, _| {},
+        }),
         Form::Class {
             supers,
             default_sigs,

@@ -190,6 +190,19 @@ impl Relocation<'_> {
                 self.ty(b);
             }
             T::Without { row, .. } => self.ty(row),
+            T::Index(index) => {
+                index.rename(&mut types::Rename {
+                    ty: &mut |t| self.ty(t),
+                    name: &mut |module, name| {
+                    self.name(module, name);
+                },
+                });
+                **index = index.map_types(&mut |t| {
+                    let mut t = t.clone();
+                    self.ty(&mut t);
+                    t
+                });
+            }
             T::Forall {
                 vars,
                 constraints,
@@ -272,10 +285,15 @@ impl Relocation<'_> {
                     }
                 }
             }
-            F::Alias { body, .. }
-            | F::TypeLet {
+            F::Alias { body, .. } => self.ty(body),
+            F::TypeLet {
                 body: Some(body), ..
-            } => self.ty(body),
+            } => Arc::make_mut(body).rename(&mut types::Rename {
+                ty: &mut |t| self.ty(t),
+                name: &mut |module, name| {
+                    self.name(module, name);
+                },
+            }),
             F::ModuleContract { requirements } => self.requirements(requirements, members),
             F::ModuleSignature { signature } => self.signature(signature, members),
             F::Service { operations, .. } => {
@@ -430,7 +448,21 @@ fn relocate_decl_value(value: &mut serde_json::Value, child: &str, parent: &str,
 mod declaration_reference_tests {
     use super::*;
     use crate::iface::Decl;
-    use crate::types::{Abi, Form, Kind, Type, TypeDef};
+    use crate::types::{Abi, Body, Form, Kind, Term, Type, TypeDef};
+
+    /// A body that applies the `type let` `helper` to the type `ty`.
+    fn to_box(module: &str, ty: &str, helper: &str) -> Arc<Body> {
+        let helper = Term::Let {
+            module: module.to_owned(),
+            name: helper.to_owned(),
+        };
+        let boxed = Term::Ty(Type::con(module, ty), Vec::new());
+        let term = Term::App(Arc::new(helper), Arc::new(boxed));
+        Arc::new(Body {
+            params: Vec::new(),
+            term,
+        })
+    }
 
     fn export(name: &str, namespace: Namespace, decl: Decl) -> resolve::Export {
         resolve::Export {
@@ -480,7 +512,7 @@ mod declaration_reference_tests {
             Kind::Type,
             Form::TypeLet {
                 params: vec![],
-                body: Some(Type::con("Parent.Child", "Box")),
+                body: Some(to_box("Parent.Child", "Box", "Helper")),
                 recursive: false,
             },
         ));
@@ -524,7 +556,7 @@ mod declaration_reference_tests {
         else {
             panic!("type-level function")
         };
-        assert_eq!(*body, Type::con("Parent", "Child$Box"));
+        assert_eq!(*body, to_box("Parent", "Child$Box", "Child$Helper"));
         let once = runtime.clone();
         to.declaration_references(&mut runtime);
         assert_eq!(runtime, once);

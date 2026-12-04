@@ -243,6 +243,20 @@ impl<'a> Types<'a> {
             fc::Type::Row(_) | fc::Type::Union(..) | fc::Type::Without { .. } => {
                 Type::Errors(self.row(t))
             }
+            // a query of a record that waits on what an enclosing
+            // `Record.Lacks` constraint knows
+            fc::Type::Index(index)
+                if let fc::Index::Apply {
+                    fun:
+                        fc::Fun::Builtin(fc::Builtin::Row(op @ (Lang::RowLookup | Lang::RowHasKey))),
+                    args,
+                } = &**index
+                    && let [fc::Type::Symbol(label), record] = args.as_slice()
+                    && let Some(result) =
+                        self.record_query(*op == Lang::RowLookup, label, record) =>
+            {
+                result
+            }
             other => Type::Con(Path::new("?", &format!("{other:?}"))),
         }
     }
@@ -271,12 +285,6 @@ impl<'a> Types<'a> {
         // the forms of the core, by the lang item of their constructor: the
         // library may move or rename what it declares
         let form = |item| head.is_lang(item);
-        if let [fc::Type::Symbol(label), record] = args.as_slice()
-            && (form(Lang::RowLookup) || form(Lang::RowHasKey))
-            && let Some(result) = self.record_query(form(Lang::RowLookup), label, record)
-        {
-            return result;
-        }
         match &args[..] {
             [r, e, a] if form(Lang::Eff) => {
                 return Type::Eff(self.row(r), self.row(e), Rc::new(self.ty(a)));

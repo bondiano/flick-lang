@@ -40,9 +40,7 @@ impl Checker<'_> {
         }
         self.declare_type_lets(decls);
         self.kind_signatures(decls);
-        self.indices.elaborating = true;
-        self.check_type_lets(decls);
-        self.indices.elaborating = false;
+        let type_lets = self.check_type_lets(decls);
         // `@stores`: foreign code puts functions in its values (hidden storage)
         for name in makers::marked(decls, self.text, "stores", K::Con) {
             if let Some(TypeDef {
@@ -122,6 +120,7 @@ impl Checker<'_> {
         for p in &pending {
             self.check_abi(p.node, &p.name);
         }
+        self.close_type_lets(type_lets);
     }
 
     /// Registers the name and kind of a declaration before any body is read.

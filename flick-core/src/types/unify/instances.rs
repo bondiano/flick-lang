@@ -2,7 +2,7 @@
 
 use crate::source::Span;
 use crate::types::kinds::Kind;
-use crate::types::{Checker, Elem, ty::Type, typing::passes_dictionary};
+use crate::types::{Checker, Elem, ty::Type, type_let::is_call, typing::passes_dictionary};
 use std::collections::HashSet;
 
 impl Checker<'_> {
@@ -11,9 +11,7 @@ impl Checker<'_> {
     fn error_elements(&mut self, t: &Type, span: Span) {
         let mut found = Vec::new();
         t.visit(&mut |t| {
-            if matches!(t, Type::App { .. })
-                && super::super::row_functions::is_row_function(t.application_head())
-            {
+            if is_call(t) {
                 self.indices.pending.push((t.clone(), span));
             }
             if let Type::Row(row) = t {

@@ -286,6 +286,10 @@ fn kind(ty: &Type) -> OwnerTypeKind {
             identity: "error".to_owned(),
             atom: None,
         },
+        Type::Index(index) => OwnerTypeKind::Atom {
+            identity: format!("index:{index:?}"),
+            atom: None,
+        },
     }
 }
 

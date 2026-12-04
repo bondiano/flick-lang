@@ -22,6 +22,8 @@ pub enum Type {
     Var(String),
     /// A label at the type level, of kind `Symbol`: `"name"`.
     Symbol(String),
+    /// An index of a kind of data, or a type-level function: [`Index`].
+    Index(Box<Index>),
     App {
         head: Box<Type>,
         arg: Box<Type>,
@@ -404,10 +406,20 @@ impl Type {
         matches!(self, Type::Con { module, name } if lang::is(item, module, name))
     }
 
+    /// `head arg`; a type-level function takes the argument into its call.
     pub fn app(head: Type, arg: Type) -> Type {
-        Type::App {
-            head: Box::new(head),
-            arg: Box::new(arg),
+        match head {
+            Type::Index(index) if matches!(*index, Index::Apply { .. }) => {
+                let Index::Apply { fun, mut args } = *index else {
+                    unreachable!("a call")
+                };
+                args.push(arg);
+                Type::Index(Box::new(Index::Apply { fun, args }))
+            }
+            head => Type::App {
+                head: Box::new(head),
+                arg: Box::new(arg),
+            },
         }
     }
 
@@ -469,6 +481,13 @@ impl Type {
 
 mod elided;
 pub use elided::Elided;
+
+mod index;
+mod index_serde;
+mod index_walk;
+pub use index::{Body, Builtin, Ctor, Fun, Index, Lam, Lit, Op, Pat, Term};
+pub(crate) use index_serde::body_option;
+pub use index_walk::{Rename, Visit};
 
 #[cfg(test)]
 mod tests;

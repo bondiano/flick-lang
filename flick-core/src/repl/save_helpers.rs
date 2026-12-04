@@ -7,7 +7,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
-use crate::types::{Elem, Type};
+use crate::types::{Elem, Fun, Index, Type};
 
 /// Splits a `.fl` file into top-level import and declaration phrases for `:load`,
 /// stripping any leading `module ...` header and grouping each `Signature` with
@@ -72,6 +72,16 @@ pub(super) fn slice_node<'a>(source: &'a str, node: &Node) -> &'a str {
 pub(super) fn collect_external_type_modules(ty: &Type, out: &mut BTreeSet<String>) {
     match ty {
         Type::Con { module, .. } => record_external_module(module, out),
+        Type::Index(index) => {
+            if let Index::Apply {
+                fun: Fun::Let { module, .. },
+                ..
+            } = &**index
+            {
+                record_external_module(module, out);
+            }
+            index.for_each_type(&mut |t| collect_external_type_modules(t, out));
+        }
         Type::App { head, arg } => {
             collect_external_type_modules(head, out);
             collect_external_type_modules(arg, out);

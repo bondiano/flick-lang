@@ -1,0 +1,58 @@
+module App.TypeEval exposing (
+  Truth(..),
+  Verdict(..),
+  Tag(..),
+  wrong,
+  swapped,
+  over,
+  kinded,
+  slow,
+  divided,
+)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+type Tag (n : Nat) = Tag
+
+type Not : Truth -> Truth
+type let Not x = if x then No else Yes
+
+type Compose : forall i j k. (j -> k) -> (i -> j) -> i -> k
+type let Compose f g = fun x -> f (g x)
+
+type Count : Nat -> Nat
+type let rec Count n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Count m
+
+type Free : Truth -> Truth
+type let Free y = (fun x -> fun y -> x) y No
+
+wrong : Verdict (Compose Not Not Yes) -> Verdict No
+let wrong v = v
+
+// a capturing substitution would give `No` here
+swapped : Verdict (Free Yes) -> Verdict No
+let swapped v = v
+
+over : Verdict (Not Yes No) -> Unit
+let over _ = ()
+
+kinded : Verdict (Not 3) -> Unit
+let kinded _ = ()
+
+slow : Tag (Count 1000000) -> Unit
+let slow _ = ()
+
+divided : Tag (1 / 0) -> Unit
+let divided _ = ()
+
+//~ FLICK-T003 @35:15-35:16 expected `Verdict No`, found `Verdict Yes`: `Yes` is not `No`
+//~ FLICK-T003 @39:17-39:18 expected `Verdict No`, found `Verdict Yes`: `Yes` is not `No`
+//~ FLICK-T002 @41:25-41:27 `Not` has kind Truth and takes no more type arguments
+//~ FLICK-T002 @44:23-44:24 `3` is a number, but a Truth is expected here
+//~ FLICK-T100 @47:13-47:26 reducing `Count 1000000` takes more than 100000 steps, or nests too deeply: compute less, or in a tail call
+//~ FLICK-T096 @50:16-50:21 `1 / 0` does not reduce: `1` is divided by zero

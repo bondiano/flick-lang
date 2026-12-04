@@ -681,11 +681,16 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   `Truth`; a `fun` parameter has one kind. The arms of a `match` cover the
   kind (`FLICK-T099`): `0` and `Succ n` cover `Nat`, `[]` and `[x, ...rest]` a
   list.
-- Nonrecursive definitions can apply constructors and type functions, capture a
-  parameter in a `fun`, or partially apply a function. These forms compute the
-  record types in [Row primitives](../classes/#row-primitives). Other index
-  expressions, including recursive definitions and `match`, receive
-  `FLICK-T096` when their result is demanded.
+- Where a type is written, an application of a `type let` reduces to its
+  value: `Compose Not Not Yes` is `Yes`, and `Twice = Compose Not Not` is a
+  function that keeps both. An argument is computed only when the body uses
+  it, so `If Yes 3 (Count 1000000)` is `3`. A `match` tries its arms in
+  order and waits when its subject is not known: `ElemOrSelf t` stays as it
+  is until `t` is. The same reduction computes the record types in
+  [Row primitives](../classes/#row-primitives), and a `type let` of another
+  module reduces from the body its interface carries. A reduction has a
+  budget of steps (`FLICK-T100`); a primitive outside its domain, such as a
+  division by zero, or an operation that rejects its input is `FLICK-T096`.
 
 ```flick
 kind Truth = Yes | No

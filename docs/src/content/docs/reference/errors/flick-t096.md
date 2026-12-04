@@ -2,7 +2,11 @@
 title: "FLICK-T096"
 ---
 
-The checker could not reduce a type-level expression. The diagnostic identifies the operation and its input. For example, `Row.RenameKeys` requires every resulting symbol to be a valid field name.
+The checker could not reduce a type-level expression. The diagnostic
+identifies the operation and its input: a primitive applied outside its
+domain, such as a division by zero or a number past the 64-bit range, or an
+operation that rejects its input. For example, `Row.RenameKeys` requires
+every resulting symbol to be a valid field name.
 
 ```flick fail T096
 type Bad : Type -> Type

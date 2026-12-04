@@ -154,6 +154,7 @@ codes! {
     T097 = Types 97, "a function with a shorter equivalent form";
     T098 = Types 98, "a recursive kind that occurs where it is not strictly positive";
     T099 = Types 99, "a type-level match that does not cover every index";
+    T100 = Types 100, "a type-level computation over its budget";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

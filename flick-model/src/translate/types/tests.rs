@@ -100,11 +100,19 @@ fn lookup_and_has_key_use_only_the_matching_unshadowed_lacks() {
 
     let params = HashMap::new();
     let outer = Types::new(&params);
+    let call = |op, args| {
+        fc::Type::Index(Box::new(fc::Index::Apply {
+            fun: fc::Fun::Builtin(fc::Builtin::Row(op)),
+            args,
+        }))
+    };
     let query = |item, label: &str, record: &fc::Type| {
-        fc::Type::apps(
-            fc::Type::lang(item),
-            [fc::Type::Symbol(label.into()), record.clone()],
-        )
+        let args = vec![fc::Type::Symbol(label.into()), record.clone()];
+        if item == Lang::Lacks {
+            fc::Type::apps(fc::Type::lang(item), args)
+        } else {
+            call(item, args)
+        }
     };
     let record = |name: &str, tail: &str| {
         fc::Type::Record(fc::Row {
@@ -114,9 +122,9 @@ fn lookup_and_has_key_use_only_the_matching_unshadowed_lacks() {
         })
     };
     let computed = |tail: &str| {
-        fc::Type::apps(
-            fc::Type::lang(Lang::RowMapTypes),
-            [
+        call(
+            Lang::RowMapTypes,
+            vec![
                 fc::Type::con("Prelude", "Option"),
                 fc::Type::Var(tail.into()),
             ],

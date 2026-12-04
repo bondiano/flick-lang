@@ -202,6 +202,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
             Type::Con { .. }
             | Type::Var(_)
             | Type::Symbol(_)
+            | Type::Index(_)
             | Type::Meta(_)
             | Type::Skolem(_)
             | Type::Error => Ok(self.identities.ty(ty, &self.bound)),

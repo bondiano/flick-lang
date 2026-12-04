@@ -46,7 +46,9 @@ pub(super) fn open_field(interface: &Interface) -> Option<String> {
         open_field(nested).map(|field| format!("module `{name}`, {field}"))
     })
 }
-use crate::types::{Form, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef};
+use crate::types::{
+    Form, Instance, Kind, ModuleRequirement, ModuleSignature, Row, Type, TypeDef, Visit,
+};
 
 pub(crate) fn export_is_closed(export: &Export) -> bool {
     let closed = export.scheme.as_ref().is_none_or(type_is_closed)
@@ -76,6 +78,14 @@ pub(crate) fn instance_is_closed(instance: &Instance) -> bool {
 fn type_is_closed(ty: &Type) -> bool {
     match ty {
         Type::Con { .. } | Type::Var(_) | Type::Symbol(_) => true,
+        Type::Index(index) => {
+            let mut closed = true;
+            index.visit(&mut Visit {
+                ty: &mut |t| closed &= type_is_closed(t),
+                name: &mut |_, _| {},
+            });
+            closed
+        }
         Type::Meta(_) | Type::Skolem(_) | Type::Error => false,
         Type::App { head, arg } => type_is_closed(head) && type_is_closed(arg),
         Type::Fun {
@@ -151,7 +161,14 @@ fn form_is_closed(form: &Form) -> bool {
     match form {
         Form::Nominal { .. } | Form::Adt { .. } | Form::Error | Form::KindMember => true,
         Form::Kind { member, .. } => member.as_ref().is_none_or(kind_is_closed),
-        Form::TypeLet { body, .. } => body.as_ref().is_none_or(type_is_closed),
+        Form::TypeLet { body, .. } => body.as_ref().is_none_or(|body| {
+            let mut closed = true;
+            body.visit(&mut Visit {
+                ty: &mut |t| closed &= type_is_closed(t),
+                name: &mut |_, _| {},
+            });
+            closed
+        }),
         Form::Alias { body, .. } => type_is_closed(body),
         Form::ModuleContract { requirements } => requirements.iter().all(requirement_is_closed),
         Form::ModuleSignature { signature } => signature_is_closed(signature),

@@ -166,6 +166,7 @@ impl AbiCheck<'_, '_> {
             | Type::Skolem(_)
             | Type::Row(_)
             | Type::Symbol(_)
+            | Type::Index(_)
             | Type::Union(_, _)
             | Type::Without { .. }
             | Type::Meta(_) => {}

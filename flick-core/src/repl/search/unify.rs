@@ -178,7 +178,11 @@ impl Matcher {
                 }
             }
             Type::Forall { body, .. } => self.lower_cand(body, in_capture),
-            Type::Exists { .. } | Type::Meta(_) | Type::Skolem(_) | Type::Error => MType::Any,
+            Type::Exists { .. }
+            | Type::Index(_)
+            | Type::Meta(_)
+            | Type::Skolem(_)
+            | Type::Error => MType::Any,
         }
     }
 
@@ -232,7 +236,11 @@ impl Matcher {
                 }
             }
             Type::Forall { body, .. } => self.lower_query(body),
-            Type::Exists { .. } | Type::Meta(_) | Type::Skolem(_) | Type::Error => MType::Any,
+            Type::Exists { .. }
+            | Type::Index(_)
+            | Type::Meta(_)
+            | Type::Skolem(_)
+            | Type::Error => MType::Any,
         }
     }
 

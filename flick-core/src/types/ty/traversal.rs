@@ -28,6 +28,7 @@ impl Type {
                 result: Box::new(f(result)),
             },
             Type::Tuple(items) => Type::Tuple(items.iter().map(&mut *f).collect()),
+            Type::Index(index) => Type::Index(Box::new(index.map_types(f))),
             Type::Record(r) => Type::Record(row(r, f)),
             Type::Row(r) => Type::Row(row(r, f)),
             Type::Union(a, b) => Type::Union(Box::new(f(a)), Box::new(f(b))),
@@ -106,6 +107,7 @@ impl Type {
                 f(result);
             }
             Type::Tuple(items) => items.iter().for_each(f),
+            Type::Index(index) => index.for_each_type(f),
             Type::Record(r) | Type::Row(r) => row(r, f),
             Type::Without { row, .. } => f(row),
             Type::Union(a, b)

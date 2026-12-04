@@ -1,8 +1,15 @@
-//! Application heads, argument kinds, and type-level reduction.
+//! A named type and the arguments applied to it: kinds of the arguments,
+//! saturated aliases, and `Module Sig`.
 
-use super::{Checker, Free, K, Kind, Node, Type, codes};
+use crate::diagnostics::codes;
+use crate::syntax::cst::Node;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::types::Checker;
+use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
-use crate::types::row_functions::is_row_function;
+use crate::types::kinds::Kind;
+use crate::types::ty::Type;
+use crate::types::type_let::is_call;
 
 impl Checker<'_> {
     /// A name or an application `F a b`, with its kind.
@@ -40,11 +47,14 @@ impl Checker<'_> {
             );
             return (Type::Error, Kind::Type);
         }
-        let expands_index = !self.indices.elaborating
-            && (self.is_type_computation(&head)
-                || matches!(&head, Type::Con {module, name} if self.env.type_def(module,name).is_some_and(|d| {
-                    matches!(&d.form, Form::Alias {body, opaque: false,..} if body.contains(&mut |t| matches!(t,Type::Con {..}) && self.is_type_computation(t)))
-                })));
+        // the arguments of a type-level function wait until it selects them
+        let call = is_call(&head);
+        // an alias over a call expands where it is applied, so that a call
+        // that rejects the arguments is reported there
+        let computed_alias = matches!(&head, Type::Con { module, name }
+            if self.env.type_def(module, name).is_some_and(|d| matches!(&d.form,
+                Form::Alias { body, opaque: false, .. } if body.contains(&mut is_call))));
+        self.let_args += u32::from(call);
         let mut ty = head;
         for arg in args {
             let (param, result) = match self.kinds.resolve(&kind) {
@@ -55,6 +65,7 @@ impl Checker<'_> {
                     (p, r)
                 }
                 other => {
+                    self.let_args -= u32::from(call);
                     let text = self.text_of(head_node);
                     self.error(
                         codes::T002,
@@ -67,32 +78,26 @@ impl Checker<'_> {
             ty = Type::app(ty, self.ty(arg, &param, free));
             kind = result;
         }
-        if self.indices.elaborating
-            && node.kind == K::AppType
-            && is_row_function(ty.application_head())
-        {
-            // Alias skeletons can still be open while a definition is
-            // converted. Check its record domain once declarations are final.
-            self.indices.pending.push((ty.clone(), self.span(node)));
-        }
-        if expands_index {
+        self.let_args -= u32::from(call);
+        if call && self.let_args == 0 {
+            ty = self.reduce_type(&ty, node);
+        } else if computed_alias && self.let_args == 0 {
             match self.checked_index_head(&ty) {
-                Ok(result) => {
-                    let span = self.span(node);
-                    result.visit(&mut |part| {
-                        if matches!(part, Type::App { .. })
-                            && is_row_function(part.application_head())
-                        {
-                            self.indices.pending.push((part.clone(), span));
-                        }
-                    });
-                    ty = result;
-                }
-                Err(message) => {
-                    self.error(codes::T096, self.span(node), message);
+                Ok(expanded) => ty = expanded,
+                Err(why) => {
+                    self.error(codes::T096, self.span(node), why);
                     return (Type::Error, kind);
                 }
             }
+        }
+        if (call || computed_alias) && self.let_args == 0 {
+            // a call that waits here may reject what its unknowns become
+            let span = self.span(node);
+            ty.visit(&mut |part| {
+                if is_call(part) {
+                    self.indices.pending.push((part.clone(), span));
+                }
+            });
         }
         if first_class_module {
             let (_, applied) = ty.spine();

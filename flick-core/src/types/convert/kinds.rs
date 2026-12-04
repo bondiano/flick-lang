@@ -101,18 +101,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Symbol lists can be represented as checked indices in ordinary types.
-    /// A nonempty string literal list also fixes a polymorphic element kind.
-    pub(super) fn symbol_list(&mut self, expected: &Kind, items: &[&Node]) -> bool {
-        let list = Kind::List(Box::new(Kind::Symbol));
-        self.kinds.resolve_deep(expected) == list
-            || (!items.is_empty()
-                && items
-                    .iter()
-                    .all(|n| n.kind == K::NameType && n.has_token(K::String))
-                && self.kinds.unify(expected, &list).is_ok())
-    }
-
     /// The kind a `kind` declaration names, applied to `args`, one for each
     /// of its parameters.
     fn declared_kind(&mut self, node: &Node, args: Vec<Kind>) -> Kind {

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 
 use super::classes::args_of;
 use super::lang::{self, Lang};
-use super::ty::{Row, Type};
+use super::ty::{Index, Row, Type};
+use super::type_let::Stop;
 use super::{Checker, Elem};
 use crate::syntax::kind::SyntaxKind;
 use crate::syntax::lexer::lex;
@@ -14,37 +15,25 @@ use crate::syntax::lexer::lex;
 /// Bound the materialized result of repeated symbol concatenations.
 const MAX_SYMBOL_BYTES: usize = 1024 * 1024;
 
-fn operation(head: &Type) -> Option<Lang> {
-    let Type::Con { module, name } = head else {
-        return None;
-    };
-    lang::table().row_operation(module, name)
-}
-
-pub(super) fn is_row_function(head: &Type) -> bool {
-    operation(head).is_some()
-}
-
 impl Checker<'_> {
+    /// `op` applied to `args`: `None` while it waits for what it reads.
     pub(super) fn reduce_row_function(
         &self,
-        head: &Type,
-        args: &[&Type],
-        normalize: &mut impl FnMut(&Type) -> Result<Type, String>,
-    ) -> Result<Option<Type>, String> {
-        let Some(op) = operation(head) else {
-            return Ok(None);
-        };
+        op: Lang,
+        args: &[Type],
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<Option<Type>, Stop> {
+        let args: Vec<&Type> = args.iter().collect();
         if op == Lang::SymbolAppend {
-            let [prefix, suffix] = args else {
+            let [prefix, suffix] = args[..] else {
                 return Ok(None);
             };
             return Ok(match (normalize(prefix)?, normalize(suffix)?) {
                 (Type::Symbol(mut prefix), Type::Symbol(suffix)) => {
                     if prefix.len().saturating_add(suffix.len()) > MAX_SYMBOL_BYTES {
-                        return Err(format!(
+                        return Err(Stop::Domain(format!(
                             "Symbol.Append exceeds {MAX_SYMBOL_BYTES} UTF-8 bytes"
-                        ));
+                        )));
                     }
                     prefix.push_str(&suffix);
                     Some(Type::Symbol(prefix))
@@ -52,7 +41,7 @@ impl Checker<'_> {
                 _ => None,
             });
         }
-        let (param, record) = match (op, args) {
+        let (param, record) = match (op, &args[..]) {
             (Lang::RowLabels, [record]) => (None, *record),
             (_, [param, record]) => (Some(*param), *record),
             _ => return Ok(None),
@@ -76,14 +65,8 @@ impl Checker<'_> {
             return Ok(None);
         };
         if op == Lang::RowLabels {
-            return Ok(Some(
-                row.field_labels().into_iter().rev().fold(
-                    Type::lang(Lang::RowNil),
-                    |tail, label| {
-                        Type::apps(Type::lang(Lang::RowCons), [Type::Symbol(label), tail])
-                    },
-                ),
-            ));
+            let labels = row.field_labels().into_iter().map(Type::Symbol);
+            return Ok(Some(Type::Index(Box::new(Index::List(labels.collect())))));
         }
         let Some(callback) = param else {
             return Ok(None);
@@ -97,8 +80,8 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, String>,
-    ) -> Result<Option<Type>, String> {
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<Option<Type>, Stop> {
         if let Some(field) = row.and_then(|r| r.get(label)) {
             return Ok(Some(if op == Lang::RowLookup {
                 Type::app(Type::lang(Lang::RowSome), field.clone())
@@ -123,8 +106,8 @@ impl Checker<'_> {
         op: Lang,
         row: Row,
         callback: &Type,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, String>,
-    ) -> Result<Option<Type>, String> {
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<Option<Type>, Stop> {
         let mut entries = Vec::with_capacity(row.entries.len());
         let mut origins = HashMap::new();
         for (label, field) in row.entries {
@@ -145,14 +128,14 @@ impl Checker<'_> {
                         return Ok(None);
                     };
                     if !self.valid_field_name(&name) {
-                        return Err(format!(
+                        return Err(Stop::Domain(format!(
                             "renaming field `{label}` produced invalid record label {name:?}"
-                        ));
+                        )));
                     }
                     if let Some(first) = origins.insert(name.clone(), label.to_string()) {
-                        return Err(format!(
+                        return Err(Stop::Domain(format!(
                             "fields `{first}` and `{label}` both rename to {name:?}"
-                        ));
+                        )));
                     }
                     entries.push((Elem::Named(name), field));
                 }
@@ -168,8 +151,8 @@ impl Checker<'_> {
         &self,
         op: Lang,
         record: &Type,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, String>,
-    ) -> Result<Option<Row>, String> {
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<Option<Row>, Stop> {
         let mut head = Cow::Borrowed(record);
         let mut bound = None;
         while let Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } =
@@ -200,11 +183,11 @@ impl Checker<'_> {
         {
             return Ok(None);
         }
-        Err(format!(
+        Err(Stop::Domain(format!(
             "`{}` requires a visible structural record, found `{}`",
             lang::item(op).label,
             self.show(record)
-        ))
+        )))
     }
 
     fn given_lacks(
@@ -212,8 +195,8 @@ impl Checker<'_> {
         label: &str,
         record: &Type,
         row: Option<&Row>,
-        normalize: &mut impl FnMut(&Type) -> Result<Type, String>,
-    ) -> Result<bool, String> {
+        normalize: &mut impl FnMut(&Type) -> Result<Type, Stop>,
+    ) -> Result<bool, Stop> {
         for constraint in &self.classes.givens {
             let Some(args) = args_of(constraint, Lang::Lacks) else {
                 continue;

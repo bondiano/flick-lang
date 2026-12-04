@@ -137,11 +137,21 @@ let example = consume Phantom { a = 1; b = "two" }
 
 #[test]
 fn equality_of_unknown_label_lists_does_not_bind_the_records() {
-    use crate::types::{Type, lang::Lang, unify::test_checker::with_checker};
+    use crate::types::{
+        Type,
+        lang::Lang,
+        ty::{Builtin, Fun, Index},
+        unify::test_checker::with_checker,
+    };
     with_checker(|checker| {
         let a = checker.fresh();
         let b = checker.fresh();
-        let labels = |r: Type| Type::app(Type::lang(Lang::RowLabels), r);
+        let labels = |r: Type| {
+            Type::Index(Box::new(Index::Apply {
+                fun: Fun::Builtin(Builtin::Row(Lang::RowLabels)),
+                args: vec![r],
+            }))
+        };
         assert!(
             checker
                 .unify(&labels(a.clone()), &labels(b.clone()))
@@ -166,11 +176,21 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
     use crate::types::{
         Kind, Type,
         env::{Form, TypeDef},
-        ty::Binder,
+        ty::{Binder, Body, Fun, Index, Pat, Term},
         unify::test_checker::with_checker,
     };
+    use std::sync::Arc;
     with_checker(|checker| {
         let v = |name: &str| Type::Var(name.to_owned());
+        // `type let Poly a = forall b. a -> b`
+        let template = Type::Forall {
+            vars: vec![Binder {
+                name: "b".to_owned(),
+                kind: Kind::Type,
+            }],
+            constraints: vec![],
+            body: Box::new(Type::pure_fun(v("a"), v("b"))),
+        };
         checker.env.define_type(
             "Poly",
             TypeDef::of(
@@ -178,19 +198,22 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
                 Form::TypeLet {
                     params: vec!["a".to_owned()],
                     recursive: false,
-                    body: Some(Type::Forall {
-                        vars: vec![Binder {
-                            name: "b".to_owned(),
-                            kind: Kind::Type,
-                        }],
-                        constraints: vec![],
-                        body: Box::new(Type::pure_fun(v("a"), v("b"))),
-                    }),
+                    body: Some(Arc::new(Body {
+                        params: vec![Pat::Var],
+                        term: Term::Ty(template, vec![("a".to_owned(), 0)]),
+                    })),
                 },
             ),
         );
+        let call = Type::Index(Box::new(Index::Apply {
+            fun: Fun::Let {
+                module: "Probe".to_owned(),
+                name: "Poly".to_owned(),
+            },
+            args: vec![v("b")],
+        }));
         let reduced = checker
-            .checked_index_head(&Type::app(Type::con("Probe", "Poly"), v("b")))
+            .checked_index_head(&call)
             .expect("type function applies");
         let Type::Forall { vars, body, .. } = reduced else {
             panic!("expected quantifier")

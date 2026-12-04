@@ -1,0 +1,13 @@
+module App.Main exposing (Verdict(..), negated, wrong)
+
+import App.Truths exposing (Truth(..), Not)
+
+type Verdict (v : Truth) = Verdict
+
+// the interface of `App.Truths` carries the body of `Not`, which reduces here
+negated : Verdict (Not Yes) -> Verdict No
+let negated v = v
+
+wrong : Verdict (Not No) -> Verdict No
+let wrong v = v
+//~ FLICK-T003 @12:15-12:16 expected `Verdict No`, found `Verdict Yes`: `Yes` is not `No`

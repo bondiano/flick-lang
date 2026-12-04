@@ -2,6 +2,7 @@ use super::*;
 use crate::iface;
 use crate::ir::tests::{check_text, check_text_with};
 use crate::types::builtins;
+use crate::types::ty::{Builtin, Fun};
 use crate::types::unify::test_checker::with_checker;
 
 #[test]
@@ -15,13 +16,14 @@ fn lookup_preserves_nested_record_capture_bounds() {
         let inner = Type::Var("inner".to_owned());
         let field = Type::pure_fun(Type::lang(Lang::Unit), Type::lang(Lang::Unit));
         let row = Type::Record(Row::closed(vec![(Elem::named("callback"), field.clone())]));
-        let result = checker.checked_index_head(&Type::apps(
-            Type::lang(Lang::RowLookup),
-            [
+        let lookup = Type::Index(Box::new(Index::Apply {
+            fun: Fun::Builtin(Builtin::Row(Lang::RowLookup)),
+            args: vec![
                 Type::Symbol("callback".to_owned()),
                 bounded(bounded(row, inner.clone()), outer.clone()),
             ],
-        ));
+        }));
+        let result = checker.checked_index_head(&lookup);
         assert_eq!(
             result,
             Ok(Type::app(

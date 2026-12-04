@@ -6,24 +6,27 @@
 
 use std::collections::HashMap;
 use std::mem;
+use std::sync::Arc;
 
 use super::Checker;
+use super::convert::Free;
 use super::env::{Form, Found, TypeDef};
 use super::kinds::Kind;
-use super::ty::Type;
+use super::ty::{Body, Builtin, Fun, Index, Type};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Namespace;
 use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use eval::Fuel;
+pub(super) use eval::Stop;
 use index::Elab;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Declaration bodies keep references to functions declared later.
-    pub(super) elaborating: bool,
-    /// Row-domain obligations that may close during inference.
+    /// Calls written or instantiated where they wait: once their unknowns
+    /// are solved, one may reject its input, which is checked at the end.
     pub(super) pending: Vec<(Type, Span)>,
 }
 
@@ -35,14 +38,16 @@ pub(super) fn is_index_expression(kind: K) -> bool {
     )
 }
 
-/// After weak-head reduction a row function is neutral until its argument
-/// closes. Its result tells the solver nothing about its inputs.
-pub(super) fn neutral_row_equality(a: &Type, b: &Type) -> Option<bool> {
-    let neutral = |ty: &Type| {
-        matches!(ty, Type::App { .. })
-            && super::row_functions::is_row_function(ty.application_head())
-    };
-    (neutral(a) || neutral(b)).then(|| a == b)
+/// A call of a type-level function: of a `type let`, a `fun` or an
+/// operation of the core library.
+pub(super) fn is_call(ty: &Type) -> bool {
+    matches!(ty, Type::Index(index) if matches!(**index, Index::Apply { .. }))
+}
+
+/// A call is equal to another type only when it is the same call: what it
+/// returns says nothing of its arguments.
+pub(super) fn neutral_call_equality(a: &Type, b: &Type) -> Option<bool> {
+    (is_call(a) || is_call(b)).then(|| a == b)
 }
 
 impl Checker<'_> {
@@ -263,15 +268,15 @@ impl Checker<'_> {
             .map_or_else(|| self.span(decl), |t| Span::new(self.file, t.start, t.end))
     }
 
-    /// Checks every `type let` body against the kind of its declaration;
-    /// what stays open of a binding without a signature is an error, or
-    /// `Type` after one: an interface holds no open kind.
-    pub(super) fn check_type_lets(&mut self, decls: &[&Node]) {
+    /// Checks every `type let` body against the kind of its declaration
+    /// and keeps it to reduce: before the bodies of the module's types,
+    /// which may apply it. Returns what [`Self::close_type_lets`] needs.
+    pub(super) fn check_type_lets(&mut self, decls: &[&Node]) -> Vec<(String, bool, Span)> {
         let Some(root) = self.root else {
-            return;
+            return Vec::new();
         };
         if !decls.iter().any(|d| d.kind == K::TypeLetDecl) {
-            return;
+            return Vec::new();
         }
         let cyclic = self.cyclic_type_functions(decls);
         // the module's own terms, which a body must not use either
@@ -294,11 +299,12 @@ impl Checker<'_> {
                 terms: terms.clone(),
                 ..Elab::default()
             };
-            let params = decl
+            let mut params = Vec::new();
+            let written = decl
                 .nodes()
                 .filter(|n| n.kind == K::Params)
                 .flat_map(Node::nodes);
-            for param in params {
+            for param in written {
                 let from = match self.kinds.resolve(&kind) {
                     Kind::Arrow(from, to) => {
                         kind = *to;
@@ -315,12 +321,22 @@ impl Checker<'_> {
                         self.kinds.fresh()
                     }
                 };
-                self.index_irrefutable(param, &from, &mut cx);
+                params.push(self.index_irrefutable(param, &from, &mut cx));
             }
-            if let Some(body) = decl.nodes().find(|n| n.kind == K::TypeBlock) {
-                self.index(body, &kind, &mut cx);
-            }
+            let term = match decl.nodes().find(|n| n.kind == K::TypeBlock) {
+                Some(body) => self.index(body, &kind, &mut cx),
+                None => index::reported(),
+            };
             self.settle_indices(&mut cx);
+            // a cycle keeps its calls, which never finish unfolding
+            if !cyclic.contains(&decl.range())
+                && let Some(TypeDef {
+                    form: Form::TypeLet { body, .. },
+                    ..
+                }) = self.env.type_def_mut(&name)
+            {
+                *body = Some(Arc::new(Body { params, term }));
+            }
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
                 && !self.exposes_type(&name)
@@ -328,26 +344,24 @@ impl Checker<'_> {
                     d.kind == K::KindSignature && self.con_token(d).as_deref() == Some(&name)
                 });
             let clean = self.diagnostics.len() == before && !cx.broken;
-            if clean
-                && !cx.symbolic
-                && !cyclic.contains(&decl.range())
-                && cx
-                    .list_elements
-                    .iter()
-                    .all(|element| self.kinds.resolve(element) == Kind::Symbol)
-            {
-                self.compile_type_function(decl);
-            }
-            checked.push((name, inferred && clean, decl));
+            checked.push((name, inferred && clean, self.signature_name_span(decl)));
         }
-        for (name, open_is_error, decl) in checked {
+        checked
+    }
+
+    /// Closes the kind of each `type let` once the module's types are
+    /// converted: what stays open of a binding without a signature is an
+    /// error, and `Type` after it, as an interface holds no open kind.
+    pub(super) fn close_type_lets(&mut self, checked: Vec<(String, bool, Span)>) {
+        let module = self.env.module.clone();
+        for (name, open_is_error, at) in checked {
             let Some(kind) = self.env.type_def(&module, &name).map(|d| d.kind.clone()) else {
                 continue;
             };
             if open_is_error && self.kinds.resolve_deep(&kind).has_meta() {
                 self.error(
                     codes::T094,
-                    self.signature_name_span(decl),
+                    at,
                     format!(
                         "the body of `{name}` does not determine its kind: add `type {name} : …` to the module"
                     ),
@@ -361,15 +375,66 @@ impl Checker<'_> {
     }
 
     /// A type node of no other form: an index expression where a type is
-    /// needed is reported, anything else was reported by the parser.
-    pub(super) fn other_type(&mut self, node: &Node) -> Type {
-        if is_index_expression(node.kind) {
-            let text = self.text_of(node);
-            self.unreduced(node, &format!("`{text}`"));
+    /// expected, checked against its kind and reduced, unless it is the
+    /// argument of a call that may never need it; anything else was
+    /// reported by the parser.
+    pub(super) fn other_type(&mut self, node: &Node, expected: &Kind, free: Free) -> (Type, Kind) {
+        if !is_index_expression(node.kind) && node.kind != K::UnionType {
+            return (Type::Error, expected.clone());
         }
-        Type::Error
+        let mut cx = Elab {
+            free: Some(free),
+            ..Elab::default()
+        };
+        for var in &self.cx.tyvars {
+            cx.locals.push((var.name.clone(), var.kind.clone()));
+            cx.outer.push(var.ty.clone());
+        }
+        let term = self.index(node, expected, &mut cx);
+        self.settle_indices(&mut cx);
+        let thunk = Type::Index(Box::new(Index::Apply {
+            fun: Fun::Thunk {
+                term: Arc::new(term),
+                env: cx.outer,
+            },
+            args: Vec::new(),
+        }));
+        let ty = if self.let_args > 0 {
+            thunk
+        } else {
+            self.reduce_type(&thunk, node)
+        };
+        (ty, expected.clone())
     }
 
+    /// `Succ` and `Cons` where a type is written, unless a type of that name
+    /// is in scope: functions that build a `Nat` and a list.
+    pub(super) fn builtin_index(&mut self, qualifier: &str, name: &str) -> Option<(Type, Kind)> {
+        if !qualifier.is_empty() || !matches!(self.env.find(Namespace::Type, name), Found::Missing)
+        {
+            return None;
+        }
+        let (builtin, kind) = match name {
+            "Succ" => (Builtin::Succ, Kind::arrow(Kind::Nat, Kind::Nat)),
+            "Cons" => {
+                let element = self.kinds.fresh();
+                let list = Kind::List(Box::new(element.clone()));
+                (
+                    Builtin::Cons,
+                    Kind::arrow(element, Kind::arrow(list.clone(), list)),
+                )
+            }
+            _ => return None,
+        };
+        let call = Index::Apply {
+            fun: Fun::Builtin(builtin),
+            args: Vec::new(),
+        };
+        Some((Type::Index(Box::new(call)), kind))
+    }
+
+    /// The error for an application of a `type let` of another module,
+    /// whose body this module does not have.
     /// Prefer the underlying reduction error when comparing computed types.
     pub(super) fn index_mismatch(&self, left: &Type, right: &Type) -> Option<String> {
         [left, right]
@@ -378,35 +443,61 @@ impl Checker<'_> {
             .find_map(|ty| self.checked_index_head(ty).err())
     }
 
+    /// Reduces once more each call that waited where it was written or
+    /// instantiated: one that rejects its input now is reported there.
     pub(super) fn check_pending_indices(&mut self) {
         let mut errors = Vec::new();
         for (ty, span) in mem::take(&mut self.indices.pending) {
-            if let Err(message) = self.checked_index_head(&ty)
-                && !errors
-                    .iter()
-                    .any(|(at, text)| *at == span && text == &message)
-            {
-                errors.push((span, message));
+            let found = match self.index_normal(&self.zonk(&ty)) {
+                Err(Stop::Domain(why)) => (codes::T096, why),
+                Err(Stop::Budget) => (
+                    codes::T100,
+                    format!(
+                        "reducing `{}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                        self.show(&ty),
+                        eval::STEPS
+                    ),
+                ),
+                _ => continue,
+            };
+            if !errors.contains(&(span, found.clone())) {
+                errors.push((span, found));
             }
         }
-        for (span, message) in errors {
-            if !self
-                .diagnostics
-                .iter()
-                .any(|d| d.code == codes::T096 && d.span == Some(span) && d.message == message)
-            {
-                self.error(codes::T096, span, message);
+        for (span, (code, message)) in errors {
+            let known =
+                |d: &Diagnostic| d.code == code && d.span == Some(span) && d.message == message;
+            if !self.diagnostics.iter().any(known) {
+                self.error(code, span, message);
             }
         }
     }
 
-    /// The error for a type-level computation where a type is needed.
-    pub(super) fn unreduced(&mut self, node: &Node, what: &str) {
-        self.error(
-            codes::T096,
-            self.span(node),
-            format!("{what} uses a type-level expression that cannot be reduced here"),
-        );
+    /// The normal form of a type-level computation where a type is needed;
+    /// a computation over its budget or outside a primitive's domain is
+    /// reported.
+    pub(in crate::types) fn reduce_type(&mut self, ty: &Type, node: &Node) -> Type {
+        let mut fuel = Fuel::new(eval::STEPS);
+        let stop = match self.normalize_index(ty, &mut fuel) {
+            Ok(normal) => return normal,
+            Err(Stop::Stuck) => return ty.clone(),
+            Err(stop) => stop,
+        };
+        let text = self.text_of(node);
+        match stop {
+            Stop::Domain(why) => {
+                self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
+            }
+            _ => self.error(
+                codes::T100,
+                self.span(node),
+                format!(
+                    "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                    eval::STEPS
+                ),
+            ),
+        }
+        Type::Error
     }
 }
 
@@ -418,8 +509,10 @@ fn arity(kind: &Kind) -> usize {
     }
 }
 
-mod closure;
+mod compare;
 mod coverage;
+mod cycles;
+mod eval;
 mod index;
 mod kind_decl;
 mod operators;
