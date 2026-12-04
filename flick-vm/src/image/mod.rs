@@ -10,7 +10,7 @@
 pub(crate) mod format;
 mod heap_restore;
 mod heap_restore_extra;
-mod heap_snap;
+pub(crate) mod heap_snap;
 mod heap_snap_extra;
 pub(crate) mod heap_types;
 mod heap_validate;

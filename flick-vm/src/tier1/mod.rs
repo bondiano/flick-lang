@@ -14,6 +14,10 @@
 mod disasm;
 mod disasm_instr;
 mod disasm_view;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_certify;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_worker;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;

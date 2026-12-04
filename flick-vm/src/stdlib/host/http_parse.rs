@@ -9,12 +9,12 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
-pub(super) struct ParsedHttpRequest {
-    pub(super) method: String,
-    pub(super) url: String,
-    pub(super) headers: Vec<(String, String)>,
-    pub(super) body: Vec<u8>,
-    pub(super) keep_alive: bool,
+pub(crate) struct ParsedHttpRequest {
+    pub(crate) method: String,
+    pub(crate) url: String,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) keep_alive: bool,
 }
 
 struct ParsedHeaders {
@@ -166,6 +166,11 @@ pub(super) fn try_parse_http_request(
         body,
         keep_alive,
     }))
+}
+
+/// Whether `buf` holds the whole head of a request.
+pub(super) fn head_complete(buf: &[u8]) -> bool {
+    find_subslice(buf, b"\r\n\r\n").is_some()
 }
 
 fn try_decode_chunked(slice: &[u8]) -> Result<Option<(Vec<u8>, usize)>, &'static str> {
