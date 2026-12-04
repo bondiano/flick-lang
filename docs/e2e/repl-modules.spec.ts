@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+// Each engine gets one page for all its phrases: a cold page instantiates both
+// wasm modules, and the suite runs beside other REPL specs.
+
 const IDENTITY = "type module Identity =\n  identity : forall a. a -> a";
 const WRAPPER = "type module Wrapper =\n  label : String -> String\n  double_apply : forall a. a -> a";
 const MAKE = [
@@ -10,9 +13,14 @@ const MAKE = [
   "  double_apply : a -> a",
   "  let double_apply x = K.identity (K.identity x)",
 ].join("\n");
+const SHAPE = "type Shape = Circle Float | Square Float";
+const AREA =
+  "class Area a =\n  area : a -> Float\n\ninstance Area Shape =\n  let area s =\n    match s with\n    | Circle r -> 3.0 * r * r\n    | Square w -> w * w";
+
+type Engine = "vm" | "js";
 
 /** Opens the REPL on `engine` and returns a submit that yields each new cell. */
-const openRepl = async (page: Page, engine: "vm" | "js") => {
+const openRepl = async (page: Page, engine: Engine) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
@@ -27,69 +35,59 @@ const openRepl = async (page: Page, engine: "vm" | "js") => {
   if (engine === "js") {
     await expect(await run(":backend js")).toContainText("Switched backend to js", { timeout: 30_000 });
   }
-  return run;
+  const added = async (source: string) =>
+    expect(await run(source)).toContainText("Added to the session", { timeout: 20_000 });
+  const value = async (source: string, expected: string) => {
+    const cell = await run(source);
+    await expect(cell.locator(".fr-cell-engine")).toHaveText(engine, { timeout: 30_000 });
+    await expect(cell.locator(".fr-value-code")).toHaveText(expected, { timeout: 20_000 });
+  };
+  return { run, added, value };
 };
 
-const added = async (cell: Locator) =>
-  expect(cell).toContainText("Added to the session", { timeout: 20_000 });
+/** Phrases every engine evaluates alike: a functor applied in a later phrase, and a class with its instance. */
+const sharedPhrases = async (page: Page, engine: Engine) => {
+  const repl = await openRepl(page, engine);
+  const { run, added, value } = repl;
+  for (const phrase of [IDENTITY, WRAPPER, MAKE]) await added(phrase);
+  await added("module Wrapped = Make(Prelude)");
+  await value('Wrapped.label "a"', '"wrapped(a)" : String');
+  await value("Wrapped.double_apply 21", "21 : Int");
+  const type = await run(":t Wrapped.label");
+  await expect(type.locator(".fr-inspect")).toContainText("String -> String", { timeout: 20_000 });
 
-const value = async (cell: Locator, engine: "vm" | "js", expected: string) => {
-  await expect(cell.locator(".fr-cell-engine")).toHaveText(engine, { timeout: 30_000 });
-  await expect(cell.locator(".fr-value-code")).toHaveText(expected, { timeout: 20_000 });
+  await added(SHAPE);
+  await added(AREA);
+  await value("area (Square 2.0)", "4.0 : Float");
+  await value("List.map area [Square 1.0, Square 3.0]", "[1.0, 9.0] : List Float");
+  await expect(page.locator(".fr-transcript")).not.toContainText("Repl.P");
+  return repl;
 };
 
-for (const engine of ["vm", "js"] as const) {
-  test(`a functor declared in one phrase applies in a later one on ${engine}`, async ({ page }) => {
-    const run = await openRepl(page, engine);
-    for (const phrase of [IDENTITY, WRAPPER, MAKE]) await added(await run(phrase));
-    await added(await run("module Wrapped = Make(Prelude)"));
-    await value(await run('Wrapped.label "a"'), engine, '"wrapped(a)" : String');
-    await value(await run("Wrapped.double_apply 21"), engine, "21 : Int");
-    const type = await run(":t Wrapped.label");
-    await expect(type.locator(".fr-inspect")).toContainText("String -> String", { timeout: 20_000 });
-    await expect(page.locator(".fr-transcript")).not.toContainText("Repl.P");
-  });
-}
+test("functors, classes and instances from earlier phrases evaluate on the VM, with errors kept to their phrase", async ({
+  page,
+}) => {
+  const { run, added, value } = await sharedPhrases(page, "vm");
 
-test("an unknown functor reports one error on its name, and the session goes on", async ({ page }) => {
-  const run = await openRepl(page, "vm");
-  for (const phrase of [IDENTITY, WRAPPER, MAKE]) await added(await run(phrase));
-  const failed = await run("module Wrapped = Nope(Prelude)");
+  const failed = await run("module Unknown = Nope(Prelude)");
   await expect(failed.locator(".fr-diag-code")).toHaveText(["error[FLICK-R003]"], { timeout: 20_000 });
   await expect(failed.locator(".fr-diag-msg")).toContainText("unknown module Nope");
   await expect(failed).not.toContainText("Repl.P");
-  await expect(failed).not.toContainText("Wrapped.fl");
-  await added(await run("module Wrapped = Make(Prelude)"));
-  await value(await run('Wrapped.label "b"'), "vm", '"wrapped(b)" : String');
-});
+  await expect(failed).not.toContainText("Unknown.fl");
+  await value('Wrapped.label "b"', '"wrapped(b)" : String');
 
-test("module aliases follow the newest definition", async ({ page }) => {
-  const run = await openRepl(page, "vm");
-  await added(await run("module L = List"));
-  await value(await run("L.reverse [1, 2, 3]"), "vm", "[3, 2, 1] : List Int");
-  await added(await run("module L = Prelude"));
-  await value(await run("L.identity 5"), "vm", "5 : Int");
-});
+  await added("module L = List");
+  await value("L.reverse [1, 2, 3]", "[3, 2, 1] : List Int");
+  await added("module L = Prelude");
+  await value("L.identity 5", "5 : Int");
 
-for (const engine of ["vm", "js"] as const) {
-  test(`types, classes and instances from earlier phrases evaluate together on ${engine}`, async ({ page }) => {
-    const run = await openRepl(page, engine);
-    await added(await run("type Shape = Circle Float | Square Float"));
-    await added(
-      await run(
-        "class Area a =\n  area : a -> Float\n\ninstance Area Shape =\n  let area s =\n    match s with\n    | Circle r -> 3.0 * r * r\n    | Square w -> w * w",
-      ),
-    );
-    await value(await run("area (Square 2.0)"), engine, "4.0 : Float");
-    await value(await run("List.map area [Square 1.0, Square 3.0]"), engine, "[1.0, 9.0] : List Float");
-  });
-}
-
-test("a rejected phrase leaves earlier bindings and the next phrase intact", async ({ page }) => {
-  const run = await openRepl(page, "vm");
-  await added(await run("let base = 40"));
+  await added("let base = 40");
   await expect(await run('base + "two"')).toContainText("FLICK-T", { timeout: 20_000 });
-  await value(await run("base + 2"), "vm", "42 : Int");
-  await added(await run("let base = 1"));
-  await value(await run("base + 2"), "vm", "3 : Int");
+  await value("base + 2", "42 : Int");
+  await added("let base = 1");
+  await value("base + 2", "3 : Int");
+});
+
+test("functors, classes and instances from earlier phrases evaluate on the JS engine", async ({ page }) => {
+  await sharedPhrases(page, "js");
 });
