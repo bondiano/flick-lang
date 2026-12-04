@@ -6,8 +6,8 @@
 //! are initialized once per worker and kept across its requests.
 
 use std::collections::BTreeMap;
-use std::mem;
 use std::sync::Arc;
+use std::{fmt, mem};
 
 use flick_core::ir::memory::{CodeId, Name};
 
@@ -48,7 +48,6 @@ impl Machine<'_, '_> {
     }
 }
 
-#[derive(Debug)]
 struct WorkerFactory {
     image: Arc<Prepared>,
     snapshot: HeapSnapshot,
@@ -86,6 +85,14 @@ impl WorkerFactory {
             respond,
             codes: codes.into_iter().map(|code| (code, code)).collect(),
         })
+    }
+}
+
+// Not derived: the derived form would link the formatting of every
+// instruction and snapshot node into the runtime for a name.
+impl fmt::Debug for WorkerFactory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WorkerFactory")
     }
 }
 
