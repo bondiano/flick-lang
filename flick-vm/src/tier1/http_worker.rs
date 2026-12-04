@@ -137,8 +137,7 @@ impl CallbackVm for WorkerVm {
         remote: &str,
         between: &mut dyn FnMut() -> bool,
     ) -> Option<ResponseParts> {
-        let arguments = self.arguments(request, remote).ok()?;
-        let respond = self.heap.dup(&self.respond).ok()?;
+        let (respond, arguments) = self.inputs(request, remote).ok()?;
         let mut machine = Machine::new(
             &mut self.heap,
             &self.image,
@@ -170,15 +169,31 @@ impl CallbackVm for WorkerVm {
 }
 
 impl WorkerVm {
-    fn arguments(&mut self, request: ParsedHttpRequest, remote: &str) -> Result<Vec<Value>, Error> {
-        let handler = self.heap.dup(&self.handler)?;
-        match request_record(&mut self.heap, 0, remote, request) {
-            Ok(req) => Ok(vec![handler, req]),
-            Err(err) => {
-                self.heap.drop_value(handler)?;
-                Err(err)
+    /// The callback and its arguments, the handler and the request.
+    fn inputs(
+        &mut self,
+        request: ParsedHttpRequest,
+        remote: &str,
+    ) -> Result<(Value, Vec<Value>), Error> {
+        let req = request_record(&mut self.heap, 0, remote, request)?;
+        let mut values = vec![req];
+        for value in [&self.handler, &self.respond] {
+            match self.heap.dup(value) {
+                Ok(dup) => values.push(dup),
+                Err(err) => {
+                    self.heap.drop_values(values)?;
+                    return Err(err);
+                }
             }
         }
+        let respond = values.pop().expect("the callback");
+        values.reverse();
+        if let Err(err) = self.heap.admit_values(&values) {
+            values.push(respond);
+            self.heap.drop_values(values)?;
+            return Err(err);
+        }
+        Ok((respond, values))
     }
 }
 
