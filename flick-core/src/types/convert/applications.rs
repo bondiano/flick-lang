@@ -9,7 +9,7 @@ use crate::types::convert::Free;
 use crate::types::env::{Form, ModuleRequirement, TypeDef};
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
-use crate::types::type_let::{is_call, outer_calls};
+use crate::types::type_let::{Stop, is_call, outer_calls};
 
 impl Checker<'_> {
     /// A name or an application `F a b`, with its kind.
@@ -84,10 +84,9 @@ impl Checker<'_> {
         } else if computed_alias && self.let_args == 0 {
             match self.checked_index_head(&ty) {
                 Ok(expanded) => ty = expanded,
-                Err(why) => {
-                    self.error(codes::T096, self.span(node), why);
-                    return (Type::Error, kind);
-                }
+                // a call that waits is checked again once it is known
+                Err(Stop::Stuck) => {}
+                Err(stop) => return (self.reduction_stopped(stop, node), kind),
             }
         }
         if (call || computed_alias) && self.let_args == 0 {

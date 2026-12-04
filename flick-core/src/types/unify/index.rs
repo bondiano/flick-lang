@@ -91,14 +91,12 @@ impl Checker<'_> {
     }
 
     /// `t` with its aliases expanded and its calls reduced as far as they
-    /// go, or why a call cannot reduce.
-    pub(in crate::types) fn checked_index_head(&self, t: &Type) -> Result<Type, String> {
+    /// go, or why a call stops: outside a primitive's domain, past a limit
+    /// or the budget, or waiting for an unknown.
+    pub(in crate::types) fn checked_index_head(&self, t: &Type) -> Result<Type, Stop> {
         let head = self
             .borrowed_head_observing(t, false, &mut |_, _| true)
             .into_owned();
-        self.index_normal(&head).map_err(|stop| match stop {
-            Stop::Domain(why) | Stop::Limit(why) => why,
-            _ => "type-level computation exceeds the reduction budget".to_owned(),
-        })
+        self.index_normal(&head)
     }
 }

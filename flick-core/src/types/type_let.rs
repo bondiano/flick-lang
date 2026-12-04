@@ -343,14 +343,18 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx, &mut term);
-            // a cycle keeps its calls, which never finish unfolding
+            let body = Body { params, term };
+            let clean = self.diagnostics.len() == before && !cx.broken;
+            // a cycle, or a recursion that may not end, keeps its calls
             if !cyclic.contains(&decl.range())
+                && (!decl.has_token(K::RecKw)
+                    || (clean && self.admits_recursion(decl, &name, &body)))
                 && let Some(TypeDef {
-                    form: Form::TypeLet { body, .. },
+                    form: Form::TypeLet { body: kept, .. },
                     ..
                 }) = self.env.type_def_mut(&name)
             {
-                *body = Some(Arc::new(Body { params, term }));
+                *kept = Some(Arc::new(body));
             }
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
@@ -358,7 +362,6 @@ impl Checker<'_> {
                 && !decls.iter().any(|d| {
                     d.kind == K::KindSignature && self.con_token(d).as_deref() == Some(&name)
                 });
-            let clean = self.diagnostics.len() == before && !cx.broken;
             checked.push((name, inferred && clean, self.signature_name_span(decl)));
         }
         checked
@@ -455,11 +458,15 @@ impl Checker<'_> {
     /// reported.
     pub(in crate::types) fn reduce_type(&mut self, ty: &Type, node: &Node) -> Type {
         let mut fuel = Fuel::new(eval::STEPS);
-        let stop = match self.normalize_index(ty, &mut fuel) {
-            Ok(normal) => return normal,
-            Err(Stop::Stuck) => return ty.clone(),
-            Err(stop) => stop,
-        };
+        match self.normalize_index(ty, &mut fuel) {
+            Ok(normal) => normal,
+            Err(Stop::Stuck) => ty.clone(),
+            Err(stop) => self.reduction_stopped(stop, node),
+        }
+    }
+
+    /// Reports why the computation written at `node` stops short of a value.
+    pub(in crate::types) fn reduction_stopped(&mut self, stop: Stop, node: &Node) -> Type {
         let text = self.text_of(node);
         match stop {
             Stop::Domain(why) => {
@@ -511,6 +518,7 @@ mod operators;
 mod patterns;
 mod pending;
 mod positivity;
+mod termination;
 
 #[cfg(test)]
 #[path = "type_let_tests.rs"]
