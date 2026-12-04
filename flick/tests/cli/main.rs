@@ -75,6 +75,11 @@ pub mod test_each;
 pub mod test_fixtures;
 pub mod test_hooks;
 pub mod test_suite;
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+pub mod upgrade;
 pub mod vm;
 pub mod vm_exe;
 pub mod vm_host;

@@ -54,6 +54,8 @@ pub enum Commands {
     Remove(RemoveArguments),
     /// Update dependencies within their declared ranges.
     Update(PackagesArguments),
+    /// Upgrade Flick installed by install.sh to the latest compiler release.
+    Upgrade,
     /// Show the installed dependencies and their Flick libraries.
     Deps(DepsArguments),
     /// Pack a deterministic Flick source tarball (and any artifact from the selected backend).
