@@ -239,17 +239,64 @@ const ORDERED: [&str; 12] = [
 ];
 
 impl Checker<'_> {
-    /// An operand of an ordering comparison: one of `ORDERED`, `Int` when
-    /// nothing chose it, as flick-core's `settle_operators`.
-    // shortcut: a rigid variable is rejected even under a given `Ord`, which flick-core accepts; the generator makes no such program, check its `Ord` when it does
+    /// An operand of an ordering comparison, as flick-core's
+    /// `settle_operator`: `Int` when nothing chose it, else a type with `Ord`.
     pub(super) fn ordered_operand(&mut self, t: &Type) -> Check<()> {
         match self.zonk(&self.resolve(t)) {
             Type::Var(Var::Meta(_)) => self.unify(t, &prelude("Int")),
-            Type::Con(p) if &*p.module == "Prelude" && ORDERED.contains(&&*p.name) => Ok(()),
+            other if self.ordered(&other) => Ok(()),
             other => error(
                 "Prim",
-                format!("a comparison works on Int, Float, BigInt or String, not on `{other}`"),
+                format!("a comparison works on a type with `Ord`, not on `{other}`"),
             ),
+        }
+    }
+
+    /// `Ord t`: one of `ORDERED`, a closed record or a tuple whose fields
+    /// have it (the compiler's own instance), or an instance of the
+    /// declarations whose context holds.
+    // shortcut: a rigid variable is rejected even under a given `Ord`, which flick-core accepts; the generator makes no such program, check its givens when it does
+    fn ordered(&mut self, t: &Type) -> bool {
+        match self.zonk(&self.resolve(t)) {
+            Type::Con(p) if &*p.module == "Prelude" && ORDERED.contains(&&*p.name) => true,
+            Type::Record(f) if f.tail.is_none() => {
+                let fields: Vec<Type> = f.fields.into_values().collect();
+                fields.iter().all(|t| self.ordered(t))
+            }
+            Type::Tuple(ts) => ts.iter().all(|t| self.ordered(t)),
+            // an unknown inside is no instance to choose: flick-core's FLICK-C002
+            Type::Var(_) => false,
+            other => {
+                let ord = Path::new("Prelude", "Ord");
+                // instances are coherent: at most one matches a known type
+                let heads: Vec<&Scheme> = (self.decls.instances.values())
+                    .filter(|s| matches!(result(&s.body), Type::Dict(c, _) if *c == ord))
+                    .collect();
+                heads.into_iter().any(|s| {
+                    let mut c = self.clone();
+                    let mut body = c.instantiate(s);
+                    let mut context = Vec::new();
+                    while let Type::Fun(premise, _, rest) = body {
+                        context.push(premise);
+                        body = (*rest).clone();
+                    }
+                    let Type::Dict(_, args) = body else {
+                        return false;
+                    };
+                    let holds = args.len() == 1
+                        && c.unify(&args[0], &other).is_ok()
+                        && context.iter().all(|p| match c.zonk(p) {
+                            Type::Dict(class, a) if class == ord && a.len() == 1 => {
+                                c.ordered(&a[0])
+                            }
+                            _ => false,
+                        });
+                    if holds {
+                        *self = c;
+                    }
+                    holds
+                })
+            }
         }
     }
 
@@ -383,5 +430,13 @@ fn prim(p: Prim) -> Scheme {
         Prim::ListConcat => any(binary(list(a.clone()), list(a))),
         Prim::TagOf => any(Type::fun(a, Stage::Pure, prelude("String"))),
         Prim::Atom => mono(Type::fun(prelude("String"), Stage::Pure, prelude("String"))),
+    }
+}
+
+/// What a dictionary's scheme returns after its context.
+fn result(t: &Type) -> &Type {
+    match t {
+        Type::Fun(_, _, rest) => result(rest),
+        t => t,
     }
 }

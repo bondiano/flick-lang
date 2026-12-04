@@ -18,6 +18,8 @@ pub(crate) mod seq;
 mod show;
 mod struct_ops;
 
+pub use struct_ops::structural_dict;
+
 pub(crate) use lazy::settled;
 
 use std::fmt;
@@ -141,6 +143,10 @@ natives! {
     RT, "map2Eff", 3 => map2_eff;
     RT, "fromResult", 1 => from_result;
     RT, "refModify", 2 => ref_modify;
+    RT, "refSame", 2 => |args, _| match args {
+        [Term::Loc(a), Term::Loc(b)] => Ok(Term::bool(a == b)),
+        _ => Err(format!("{args:?}")),
+    };
     RT, "lazyMake", 1 => lazy::lazy_make;
     RT, "lazyMakeLocal", 1 => lazy::lazy_make_local;
     RT, "lazyForce", 1 => lazy::lazy_force;
@@ -157,6 +163,7 @@ natives! {
     STRING, "startsWith", 2 => starts_with;
     MODEL, "structShow", 2 => struct_ops::struct_show;
     MODEL, "structEq", 3 => struct_ops::struct_eq;
+    MODEL, "structCompare", 3 => struct_ops::struct_compare;
     MODEL, "seqListAt", 3 => seq::list_at;
     MODEL, "seqFromStep", 2 => seq::from_step;
     MODEL, "seqRangeStep", 3 => seq::range_step;
@@ -200,34 +207,6 @@ const MODEL: &str = "$model";
 fn model(export: &str) -> Term {
     let n = find(MODEL, export).expect("a native of the model");
     Term::konst(Const::Native(n))
-}
-
-/// The record of the compiler-owned instance of `class` for a record or a
-/// tuple whose fields have the dictionaries `fields`.
-pub fn structural_dict(class: &str, fields: &[Term]) -> Term {
-    let list = Term::List(fields.into());
-    let var = |x: &str| Term::Var(x.into());
-    let (name, body) = match class {
-        "Show" => (
-            "show",
-            Term::lam("$v", Term::apps(model("structShow"), [list, var("$v")])),
-        ),
-        "Eq" => (
-            "eq",
-            Term::lam(
-                "$a",
-                Term::lam(
-                    "$b",
-                    Term::apps(model("structEq"), [list, var("$a"), var("$b")]),
-                ),
-            ),
-        ),
-        other => (
-            "compare",
-            Term::Stuck(format!("the instance `{other}` of a record or tuple").into()),
-        ),
-    };
-    Term::Record(Rc::from([(Rc::from(name), body)]))
 }
 
 /// The native of a foreign binding, if the model has one.

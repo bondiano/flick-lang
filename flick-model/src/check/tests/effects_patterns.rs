@@ -244,10 +244,12 @@ fn eff_as_a_type_constructor() {
     );
 }
 
-/// `<` orders numbers and strings, as flick-core's operators: `λf. f < f`
-/// over a function is rejected, an unknown operand becomes `Int` (found by the model properties).
+/// `<` orders a type with `Ord`, as flick-core's operators: `λf. f < f`
+/// over a function is rejected, an unknown operand becomes `Int`, and a
+/// closed record or a tuple orders by its fields (found by the model
+/// properties, #1657), while an open record has no instance.
 #[test]
-fn comparisons_order_numbers_and_strings_only() {
+fn comparisons_need_ord() {
     let lt = |a: Term, b: Term| Term::apps(Term::prim(Prim::Lt), [a, b]);
     let f = Term::lam("y", int(0));
     rejected_by(infer(&let_("f", f, lt(var("f"), var("f")))), "Prim");
@@ -260,6 +262,21 @@ fn comparisons_order_numbers_and_strings_only() {
         ))
         .is_ok()
     );
+    let record = Term::Record(Rc::from([("a".into(), int(1))]));
+    let pair = Term::Tuple(Rc::from([int(1), Term::Lit(Lit::String("a".into()))]));
+    assert!(infer(&lt(record.clone(), record)).is_ok());
+    assert!(infer(&lt(pair.clone(), pair)).is_ok());
+    let open = Term::lam("r", lt(var("r"), var("r")));
+    let row = Fields {
+        fields: [("a".into(), ty("Int"))].into(),
+        tail: Some(Var::Named("t".into())),
+        excluded: BTreeSet::new(),
+    };
+    let sig = Scheme::new(
+        vec![("t".into(), Kind::Fields)],
+        Type::fun(Type::Record(row), Stage::Pure, ty("Bool")),
+    );
+    rejected_by(check(&open, &sig), "Prim");
 }
 
 #[test]

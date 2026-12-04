@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub use frames::Frame;
-pub use prim::{atom, equal};
+pub use prim::{atom, compare, compare_lits, equal};
 pub use regions::Lambda;
 
 use crate::native::{seq, settled, structural_dict};

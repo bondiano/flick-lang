@@ -175,14 +175,15 @@ Ref.get         : ∀α. Ref α →R⟨none;none⟩ α
 Ref.set         : ∀α. Ref α →P α →R⟨none;none⟩ Unit
 raise           : ∀ε α. Errors ε →R⟨none;ε⟩ α
 FuncRef.fun     : ∀α. FuncRef α →P α
-<, <=, >, >=    : ∀α. α →P α →P Bool                       α ∈ {Int, Float, BigInt, String}
+<, <=, >, >=    : ∀α. α →P α →P Bool                       Ord α
 ```
 
 Where the constants come from:
 
 - `Ref.*`, `from_result`: the types from `builtins/Ref.fl` and `builtins/Prelude.fl` with captures erased.
 - `FuncRef.fun`: the module `FuncRef` of `packages/core`, a binding to the runtime's identity; its step is `FuncRef.fun v →ₚ v` (§3.3).
-- Order comparisons are checked by `settle.rs` `settle_operators` after inference: an unknown `α` becomes `Int`, a rigid one requires `Ord α`, anything else is `FLICK-T003` (see [order comparison on functions](#order-comparison-on-functions)).
+- Order comparisons are checked by `settle.rs` `settle_operators` after inference: an unknown `α` becomes `Int`, a rigid one requires a given `Ord α`; a number or `String` compares as a primitive, where a `NaN` makes every comparison false; any other `α` requires `Ord α`, an instance or the compiler's own for a closed record or a tuple, and is `FLICK-C001` without one, or `FLICK-C002` when a type inside is unknown (see [order comparison on functions](#order-comparison-on-functions) and [order comparison on records](#order-comparison-on-records)).
+- The step of a comparison of such values is that instance's `compare`: records by sorted label, tuples, lists then their lengths, `Unit`, `Bool` and `Option` (`None` first) item by item, where `compare` puts `NaN` after every number. flick-core lowers it to a call of `ord_lt` with the dictionary (`ir/lower/numeric.rs`), which the translation keeps, so only the model's generator writes the constant at such a type, and the model steps it for the instances of `packages/core`.
 
 Constructors:
 
@@ -1097,8 +1098,17 @@ let program () =
   | { a = f } -> f < f
 ```
 
-- Divergence: `flick-core` rejects it (`FLICK-T003` "`<` works on `Int` or `Float` or `BigInt` or `String`, not on `_ -> Int`"), while the reference checker accepted it: §1.5 did not name the comparison types, and `flick-model` gave `<` the type `∀α. α → α → Bool`. The generator produces `<` only over `Int`; the contradiction was found by a mutation that substituted a function variable.
-- Resolution (model): the `<, <=, >, >=` line in §1.5 and a deferred operand check in `flick-model` (`check/constants.rs` `ordered_operand`), like `settle_operators`; test `comparisons_order_numbers_and_strings_only`.
+- Divergence: `flick-core` rejects it (first `FLICK-T003`, now `FLICK-C001`: no instance of `Ord` for a function), while the reference checker accepted it: §1.5 did not name the comparison types, and `flick-model` gave `<` the type `∀α. α → α → Bool`. The generator produces `<` only over `Int`; the contradiction was found by a mutation that substituted a function variable.
+- Resolution (model): the `<, <=, >, >=` line in §1.5 and a deferred operand check in `flick-model` (`check/constants.rs` `ordered_operand`), like `settle_operators`; test `comparisons_need_ord`.
+
+### Order comparison on records
+
+```flick
+let program () = { a = ((), ""); b = 0 } < { a = ((), "x"); b = 0 }
+```
+
+- Divergence: `flick-core` accepts it: since comparisons order any type with `Ord`, a record compares by its compiler-owned instance. The model still allowed only the numbers and `String`, and rejected it (#1657). A mutation of `checkers_agree` found it; `Bool`, `Unit`, `Option` and tuples split the same way.
+- Resolution (model): `ordered_operand` accepts a type with an instance of `Ord`, or a closed record or tuple whose fields have one; the step orders by `compare` (§1.5), and the structural dictionary of `Ord` is `structCompare`, so `tests/run/codegen/record_order` runs on the model. Tests: `flick-model/tests/model/ordering.rs`.
 
 ### A partial constructor application is a value
 
