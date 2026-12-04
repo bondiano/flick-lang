@@ -71,32 +71,33 @@ let outer_fun x = fun p -> p.price /* explicit */ + x
 
 /// `t` with the parameters of its λs and the variables of its `let`s named by the order in
 /// which they are bound.
-fn canon(t: &Term, next: &mut usize) -> Term {
+fn canon(term: &Term, next: &mut usize) -> Term {
     fn fresh(next: &mut usize) -> Name {
         *next += 1;
         Name::from(format!("#{next}"))
     }
-    let go = |t: &Rc<Term>, next: &mut usize| Rc::new(canon(t, next));
-    match t {
-        Term::Lam(x, b) => {
-            let y = fresh(next);
-            let b = subst(b, &[(x.clone(), Term::Var(y.clone()))]);
-            Term::Lam(y, Rc::new(canon(&b, next)))
+    let go = |inner: &Rc<Term>, next: &mut usize| Rc::new(canon(inner, next));
+    match term {
+        Term::Lam(param, body) => {
+            let name = fresh(next);
+            let body = subst(body, &[(param.clone(), Term::Var(name.clone()))]);
+            Term::Lam(name, Rc::new(canon(&body, next)))
         }
-        Term::Let(x, sig, e, b) => {
-            let e = go(e, next);
-            let y = fresh(next);
-            let b = subst(b, &[(x.clone(), Term::Var(y.clone()))]);
-            Term::Let(y, sig.clone(), e, Rc::new(canon(&b, next)))
+        Term::Let(bound, sig, value, body) => {
+            let value = go(value, next);
+            let name = fresh(next);
+            let body = subst(body, &[(bound.clone(), Term::Var(name.clone()))]);
+            Term::Let(name, sig.clone(), value, Rc::new(canon(&body, next)))
         }
-        Term::App(f, a) => Term::App(go(f, next), go(a, next)),
-        Term::Tuple(xs) => Term::Tuple(xs.iter().map(|x| canon(x, next)).collect()),
-        Term::Record(fs) => Term::Record(
-            fs.iter()
-                .map(|(l, x)| (l.clone(), canon(x, next)))
+        Term::App(head, arg) => Term::App(go(head, next), go(arg, next)),
+        Term::Tuple(items) => Term::Tuple(items.iter().map(|item| canon(item, next)).collect()),
+        Term::Record(fields) => Term::Record(
+            fields
+                .iter()
+                .map(|(label, item)| (label.clone(), canon(item, next)))
                 .collect(),
         ),
-        Term::Field(e, l) => Term::Field(go(e, next), l.clone()),
+        Term::Field(record, label) => Term::Field(go(record, next), label.clone()),
         other => other.clone(),
     }
 }
@@ -148,5 +149,8 @@ fn indices_count_parameters_from_the_outside() {
     let Term::Lam(x, body) = &repeated else {
         panic!("one λ: {repeated:?}")
     };
-    assert_eq!(format!("{body:?}").matches(&format!("Var({x:?})")).count(), 2);
+    assert_eq!(
+        format!("{body:?}").matches(&format!("Var({x:?})")).count(),
+        2
+    );
 }
