@@ -14,6 +14,11 @@
 mod disasm;
 mod disasm_instr;
 mod disasm_view;
+mod lean_cert;
+mod lean_cert_instr;
+mod lean_cert_ir;
+#[cfg(test)]
+mod lean_cert_tests;
 mod machine;
 mod machine_arenas;
 mod machine_async_ends;
@@ -80,6 +85,7 @@ pub use disasm_view::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools, DisasmStats, DisasmView,
     inspect_disassembly,
 };
+pub use lean_cert::{TranslationCertificate, render_lean_certificates, translation_certificate};
 pub use machine_sandbox::{
     execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
     execute_sandboxed_program_outcome,

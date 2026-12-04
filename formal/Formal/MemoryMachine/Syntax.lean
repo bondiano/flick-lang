@@ -207,6 +207,10 @@ structure Function where
 structure Program where
   functions : List (CodeId × Function)
   globals : List (Nat × CodeId)
+  /-- Set for the program form of a prepared bytecode image: its call frames
+  start at program counter `0` of the called function instead of in its body
+  block, and its parameter keys are the slots `0 … n-1`. -/
+  bytecode : Bool := false
   deriving Repr, BEq, Inhabited
 
 def Program.getFunction (prog : Program) (code : CodeId) : Option Function :=
