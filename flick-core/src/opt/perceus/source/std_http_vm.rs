@@ -9,6 +9,7 @@
 use flick_ir::{BinOp, Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
+use super::std_http_vm_params::{form_params, query_params, url_params_foreign};
 use super::std_http_vm_resp::{headers_foreign, make_response, response_foreign};
 use super::std_schema_rt::{cat, con_app, rt, str_lit, triple_pat};
 use super::{Code, Env, Expr, ExprKind, Local, Lower, LowerError, Pat, Span, Stmt};
@@ -56,6 +57,7 @@ impl Lower<'_> {
             ("flick:http/HttpServerRequest", _, _, _) => request_foreign(&b, bind, stages)?,
             ("flick:http/HttpServerResponse", _, _, _) => response_foreign(&b, bind, stages)?,
             ("flick:http/Headers", _, _, _) => headers_foreign(&b, bind, stages)?,
+            ("flick:http/UrlParams", _, _, _) => url_params_foreign(&b, bind, stages)?,
             _ => return None,
         };
         Some(self.expr(&expr, &Env::new(), block))
@@ -478,24 +480,27 @@ fn request_foreign(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("flickCookies", 1) => b.lam(&["_r"], b.list(Vec::new())),
         ("flickText", 1) => b.lam(&["r"], b.field(b.loc("r"), "bodyText")),
         ("flickBytes", 1) => b.lam(&["r"], b.field(b.loc("r"), "bodyBytes")),
-        ("flickJson", 1) => b.lam(
-            &["r"],
-            b.match_(
-                b.app(rt(b, "Json.Parse"), b.field(b.loc("r"), "bodyText")),
-                vec![
-                    arm(b.ok_pat("doc"), b.loc("doc")),
-                    arm(
-                        b.err_pat("msg"),
-                        raise_http_server_error(
-                            b,
-                            "RequestParseError",
-                            b.loc("r"),
-                            b.some(b.loc("msg")),
-                        ),
-                    ),
-                ],
-            ),
+        ("flickSearchParams", 1) => b.lam(&["r"], query_params(b, b.field(b.loc("r"), "url"))),
+        ("flickUrlParamsBody", 1) => b.lam(&["r"], form_params(b, b.field(b.loc("r"), "bodyText"))),
+        ("flickJson", 1) => b.lam(&["r"], json_body(b)),
+        ("flickSchemaBodyJson", 2) => b.lam(
+            &["codec", "r"],
+            b.app2(b.global("Codec", "decode"), b.loc("codec"), json_body(b)),
         ),
         _ => return None,
     })
+}
+
+/// The body of the request `r` as JSON, or its `RequestParseError`.
+fn json_body(b: &ExprBuilder) -> Expr {
+    b.match_(
+        b.app(rt(b, "Json.Parse"), b.field(b.loc("r"), "bodyText")),
+        vec![
+            arm(b.ok_pat("doc"), b.loc("doc")),
+            arm(
+                b.err_pat("msg"),
+                raise_http_server_error(b, "RequestParseError", b.loc("r"), b.some(b.loc("msg"))),
+            ),
+        ],
+    )
 }

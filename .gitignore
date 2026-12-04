@@ -10,6 +10,8 @@ node_modules/
 /tests/language/dist/
 /tests/kernel/.flick/
 /tests/kernel/dist/
+/tests/vm-http/.flick/
+/tests/vm-http/dist/
 /tools/dts-importer/.flick/
 /tools/bundle-size/none/.flick/
 /tools/bundle-size/fullstack/.flick/

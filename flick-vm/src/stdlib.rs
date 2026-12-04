@@ -34,7 +34,7 @@ pub use host::{
 pub use host_bridge::HostBridge;
 pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 pub use primitives::{is_metered_primitive, parse_float, parse_number, show_value};
-pub use runtime::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, QUANTUM_VIRTUAL_NS};
+pub use runtime::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, QUANTUM_VIRTUAL_NS, with_host_interrupt};
 
 /// Evaluates a binary IR operation (`+`, `-`, `*`, `/`, `%`, `**`, `==`, `!=`,
 /// `===`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `++`, list `++`) with caller-supplied
