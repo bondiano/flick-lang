@@ -321,6 +321,12 @@ impl Checker<'_> {
     ) -> bool {
         match ty {
             Type::Var(name) if name == parameter => at_ok(sign, positive, flipped),
+            // a type-level call is what it reduces to; one that waits gives
+            // no evidence for the parameters it may hide
+            Type::Index(_) => match self.reduce_head(ty) {
+                Some(reduced) => self.pol_ok(current, parameter, sign, positive, flipped, &reduced),
+                None => !occurs(parameter, ty),
+            },
             Type::Fun {
                 param,
                 effects,

@@ -133,6 +133,26 @@ written: a constraint is not the type of a value, and nothing takes a
 class's application apart to find the class, so `ForFields Printable`
 passes `type let Printable t = Show t`.
 
+## Variance, positivity and regions
+
+A field that is a type-level call has the variance of what it reduces to:
+`Neg a` with `type let Neg a = a -> Unit` places `a` negatively, as the
+field `a -> Unit` does, and `Elems a = List a` lets `a` move as in `List a`.
+A call that waits gives no evidence: every parameter it may hide is
+invariant. A recursive kind uses itself only strictly positively, also
+through the parameter of another kind (`FLICK-T098`). The reference model reads
+the signs of a declared type from its reduced constructor fields, and knows
+the built-in list as covariant before it reads any other type.
+
+The type variables an index expression in a type uses are values of its
+environment, never names inside its body. A closure such as
+`fun _ -> File s` therefore keeps `s` where substitution reaches it and
+where the region checks look: a scope's value whose type holds the closure,
+inside a call that waits or after it reduces to `File s`, cannot leave the
+scope (`FLICK-G002`), while a use inside the scope can. An equality still
+waiting when the definition ends is an error (`FLICK-T101`), never a silent
+success.
+
 ## Comparison with the literature
 
 Kiss, Eisenbach, Field and Peyton Jones, [Higher-order type-level
@@ -166,3 +186,4 @@ unsolved variable.
 | Bodies through interfaces; row operations on the same evaluator, equal at once | `tests/check/projects/{type_lets,row_functions}`, `a_checked_type_function_reduces_across_an_interface`, `equality_of_unknown_label_lists_does_not_bind_the_records` (`flick-core/src/types/type_let_tests.rs`), `tests/check/pass/types/row_functions.fl` |
 | An arrow into `Constraint` takes a `type let` | `tests/check/pass/classes/all_fields.fl` |
 | Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
+| Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl` (implementation only) |

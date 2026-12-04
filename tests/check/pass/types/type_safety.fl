@@ -1,0 +1,40 @@
+module App.TypeSafety exposing (..)
+
+kind Truth = Yes | No
+
+type Verdict (v : Truth) = Verdict
+
+// a reduced nominal head keeps the facts checked of its parameters
+type Elems : Type -> Type
+type let Elems a = List a
+
+type ElemBox a = ElemBox (Elems a)
+
+elems_widen : ElemBox ((Float -> Float)^{c}) -> ElemBox ((Float -> Float)^{c, d})
+let elems_widen x = x
+
+// a known strictly positive constructor may hold the kind it is in
+kind Pos k = Pos k
+
+kind Good = Roll (Pos Good)
+
+type File (s : Region)
+
+type error OpenError = OpenError String
+
+service FileSystem =
+  open_scoped : forall s. String ->{Scope s; OpenError} File s
+
+type Pick : Truth -> (Truth -> Type) -> Type
+type let Pick b f = if b then f b else Unit
+
+service Leaks =
+  hold : forall s b. File s -> Verdict b ->{} Pick b (fun _ -> File s)
+
+// a closure that keeps a region is used inside its scope
+used_inside : Verdict b -> String ->{FileSystem, Leaks; OpenError} Unit
+let used_inside v path = scope {
+  let file = FileSystem.open_scoped path
+  let _ = Leaks.hold file v
+  ()
+}
