@@ -63,8 +63,9 @@ structure RJ (W : World) (μ : List Tm) (b : Tm) (W' : World) (μ' : List Tm) (b
   /-- The left cells, and the ones reserved for a force, stay. -/
   j₁ : ∀ n, W'.J₁ n → W.J₁ n
   o : ∀ n τ, W'.O n τ → W.O n τ
-  /-- They consume forms only one side has: none, or the potential drops. -/
-  pot : (μ' = μ ∧ b' = b) ∨ b'.pot < b.pot
+  /-- They consume forms only one side has: none, or the potential drops; or they reduce the eta
+  expansions of the right side, which only the pairs of eta put there. -/
+  pot : (μ' = μ ∧ b' = b) ∨ b'.pot < b.pot ∨ (W.B ∧ W.E)
   /-- Closedness is preserved. -/
   cl : b.Closed → b'.Closed
 
@@ -75,19 +76,23 @@ theorem RJ.trans {W₁ W₂ : World} {μ μ₁ μ₂ : List Tm} {b b₁ b₂ : T
     (h₂ : RJ W₁ μ₁ b₁ W₂ μ₂ b₂) : RJ W μ b W₂ μ₂ b₂ :=
   ⟨h₁.steps.trans h₂.steps, h₁.le.trans h₂.le, fun _ h => h₂.st _ (h₁.st _ h),
     fun _ h => h₁.j₁ _ (h₂.j₁ _ h), fun _ _ h => h₁.o _ _ (h₂.o _ _ h), by
-      rcases h₁.pot with ⟨rfl, rfl⟩ | p₁ <;> rcases h₂.pot with ⟨rfl, rfl⟩ | p₂
+      rcases h₁.pot with ⟨rfl, rfl⟩ | p₁ | e₁ <;> rcases h₂.pot with ⟨rfl, rfl⟩ | p₂ | e₂
       · exact .inl ⟨rfl, rfl⟩
-      · exact .inr p₂
-      · exact .inr p₁
-      · exact .inr (Nat.lt_trans p₂ p₁),
+      · exact .inr (.inl p₂)
+      · exact .inr (.inr ⟨h₁.le.B.2 e₂.1, h₁.le.E.2 e₂.2⟩)
+      · exact .inr (.inl p₁)
+      · exact .inr (.inl (Nat.lt_trans p₂ p₁))
+      · exact .inr (.inr ⟨h₁.le.B.2 e₂.1, h₁.le.E.2 e₂.2⟩)
+      all_goals exact .inr (.inr e₁),
     fun hc => h₂.cl (h₁.cl hc)⟩
 
 theorem RJ.plug {W' : World} {μ μ' : List Tm} {b b' : Tm} (h : RJ W μ b W' μ' b')
     {E : List Frame} (hE : OkE E) : RJ W μ (Flick.plug E b) W' μ' (Flick.plug E b') :=
   ⟨h.steps.plug hE, h.le, h.st, h.j₁, h.o, by
-    rcases h.pot with ⟨rfl, rfl⟩ | h
+    rcases h.pot with ⟨rfl, rfl⟩ | h | h
     · exact .inl ⟨rfl, rfl⟩
-    · exact .inr (pot_plug_lt E h),
+    · exact .inr (.inl (pot_plug_lt E h))
+    · exact .inr (.inr h),
     fun hc => closed_plug_of hc (h.cl (closed_plug_of.closed_plug_inner_aux hc))⟩
 
 theorem RJ.frame {W' : World} {μ μ' : List Tm} {b b' : Tm} (h : RJ W μ b W' μ' b')
@@ -98,18 +103,18 @@ theorem RJ.head {μ μ' : List Tm} {b b' : Tm} (h : ∀ Λ, RHead Λ μ b Λ μ'
     (hs : ∀ μ₁, StR W μ₁ μ → StR W μ₁ μ') (hp : b'.pot < b.pot) (hcl : b.Closed → b'.Closed) :
     RJ W μ b W μ' b' :=
   ⟨.step ⟨[], b, b', OkE.nil, rfl, rfl, .inr h⟩ .refl, World.le.refl _, hs, fun _ h => h,
-    fun _ _ h => h, .inr hp, hcl⟩
+    fun _ _ h => h, .inr (.inl hp), hcl⟩
 
 theorem RJ.pure {μ : List Tm} {b b' : Tm} (h : PHead b b') (hp : b'.pot < b.pot)
     (hcl : b.Closed → b'.Closed) : RJ W μ b W μ b' :=
   ⟨.step ⟨[], b, b', OkE.nil, rfl, rfl, .inl ⟨h, rfl⟩⟩ .refl, World.le.refl _,
-    fun _ h => h, fun _ h => h, fun _ _ h => h, .inr hp, hcl⟩
+    fun _ h => h, fun _ h => h, fun _ _ h => h, .inr (.inl hp), hcl⟩
 
 /-- A new right cell only the right side has. -/
 theorem RJ.alloc (μ : List Tm) (e : Tm) :
     RJ W μ (.lazy e) (W.addJ₂ μ.length) (μ ++ [.lazy e]) (.loc μ.length) :=
   ⟨.step ⟨[], _, _, OkE.nil, rfl, rfl, .inr fun _ => RHead.lazy⟩ .refl, World.le_addJ₂ _ _,
-    fun _ h => h.allocJ₂ _, fun _ h => h, fun _ _ h => h, .inr (by simp [Tm.pot]),
+    fun _ h => h.allocJ₂ _, fun _ h => h, fun _ _ h => h, .inr (.inl (by simp [Tm.pot])),
     fun _ _ hi => hi⟩
 
 theorem RJ.settleV {μ : List Tm} {n : Nat} {v : Tm} (hn : W.J₂ n) (hv : Value v) :
@@ -149,18 +154,19 @@ theorem RJ.start (μ : List Tm) (e' : Tm) :
   exact ⟨.step ⟨[.force], _, _, OkE.nil.cons' trivial, rfl, rfl, .inr fun _ => RHead.lazy⟩
       (.step ⟨[], _, _, OkE.nil, rfl, rfl, .inr fun _ => .forcePending hc⟩ .refl),
     World.le_addJ₂ _ _, fun _ h => (h.allocJ₂ _).setJ₂ (Or.inr rfl) _, fun _ h => h,
-    fun _ _ h => h, .inr (by simp [Tm.pot]), id⟩
+    fun _ _ h => h, .inr (.inl (by simp [Tm.pot])), id⟩
 
 /-- The right side of O4 forward allocates its hoisted pure cell `l'` and binds it into `fix`. -/
-theorem RJ.o4A (μ : List Tm) {e' b' : Tm} (hB : W.B) (hcl : e'.Closed) (hpe : PureEval W.R e') :
+theorem RJ.o4A (μ : List Tm) {e' b' : Tm} (hB : W.B) (hcl : e'.Closed) (hpe : PureEval W.R e')
+    (hE : ¬ W.E) :
     RJ W μ (.let_ (.lazy e') (.fix (b'.rename rot))) (W.addHR μ.length e') (μ ++ [.lazy e'])
       (.fix (b'.subst (inst [.loc μ.length]))) := by
   have h₁ : RJ W μ (.let_ (.lazy e') (.fix (b'.rename rot))) (W.addHR μ.length e') (μ ++ [.lazy e'])
       (.let_ (.loc μ.length) (.fix (b'.rename rot))) :=
     ⟨.step ⟨[.let_ (.fix (b'.rename rot))], _, _, OkE.nil.cons' trivial, rfl, rfl,
         .inr fun _ => RHead.lazy⟩ .refl,
-      World.le_addHR _ _ _, fun _ h => h.allocHR hB hcl hpe, fun _ h => h, fun _ _ h => h,
-      .inr (by simp [Tm.pot]), fun hc => closed_frame_of (F := .let_ (.fix (b'.rename rot))) hc (fun _ hi => hi)⟩
+      World.le_addHR _ _ _, fun _ h => h.allocHR hB hcl hpe hE, fun _ h => h, fun _ _ h => h,
+      .inr (.inl (by simp [Tm.pot])), fun hc => closed_frame_of (F := .let_ (.fix (b'.rename rot))) hc (fun _ hi => hi)⟩
   refine h₁.trans ?_
   have h₂ := RJ.pure (W := W.addHR μ.length e') (μ := μ ++ [.lazy e'])
     (PHead.let_ (v := .loc μ.length) (b := .fix (b'.rename rot)) .loc)
@@ -182,8 +188,8 @@ theorem RJ.o4AllocR (μ : List Tm) {l : Nat} {e e' c' : Tm}
   have h₁ : RJ W μ (.let_ (.lazy e') c') ((W.addHR μ.length e').addH l μ.length) (μ ++ [.lazy e'])
       (.let_ (.loc μ.length) c') :=
     ⟨.step ⟨[.let_ c'], _, _, OkE.nil.cons' trivial, rfl, rfl, .inr fun _ => RHead.lazy⟩ .refl,
-      hW, fun _ h => (h.allocHR hB hcl hpe).linkH hB hl (.inr ⟨rfl, rfl⟩) (he.mono (World.le_addHR _ _ _)),
-      fun _ h => h, fun _ _ h => h, .inr (by simp [Tm.pot]),
+      hW, fun _ h => (h.allocHR hB hcl hpe ((h.noE · |>.1 l e hl))).linkH hB hl (.inr ⟨rfl, rfl⟩) (he.mono (World.le_addHR _ _ _)),
+      fun _ h => h, fun _ _ h => h, .inr (.inl (by simp [Tm.pot])),
       fun hc => closed_frame_of (F := .let_ c') hc (fun _ hi => hi)⟩
   refine h₁.trans ?_
   exact RJ.pure (PHead.let_ (v := .loc μ.length) (b := c') .loc)

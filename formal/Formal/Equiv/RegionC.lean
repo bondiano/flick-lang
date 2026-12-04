@@ -29,16 +29,18 @@ theorem open_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ :
     {E : List Frame} {p : Nat} {g : Rgn} {t₂ : Tm} (hE : OkE E) (hg : Λ[p]? = some g)
     (hl : g.live = true) (ht : Sim W .any (plug E (.app (.const .open_) (.own p))) t₂)
     (hst : StR W μ μ₂) (hR : W.R = root) (hcl₁ : (plug E (.app (.const .open_) (.own p))).Closed)
-    (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed) (hrg : RgsR W μ τ Λ Λ₂) :
+    (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
+    (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv) (hrg : RgsR W μ τ Λ Λ₂) :
     TRes root W τ Λ₂ μ₂ t₂ μ
       (setRgn Λ p ⟨g.live, g.kids, g.fins ++ [.app (.const .op) (.cap p)]⟩) μ (plug E (.cap p)) := by
   refine focus_cases hE (unary_not_value rfl)
     (fun _ _ h => by cases h; exact ⟨.const, .own⟩) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.open_ hg hl)) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app
-  obtain rfl := h₁.inv_const
-  obtain rfl := h₂.inv_own
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app (unary_not_value rfl)
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  have hj := hj.trans ((RJ.unEta (g := .const .open_) hav.vals.2 hk).plug hE₂)
+  obtain rfl := h₂.inv_own (fun _ _ => ((her _ _ hj.ksteps).plug_inner hE₂).1.2)
   have hrg' := hrg.keep hj.le keepO_refl
   obtain ⟨g₂, hg₂, hr⟩ := hrg'.get hg
   exact TRes.last hj (.rt hE₂ (.open_ hg₂ (hr.live ▸ hl))) (World.le.refl _) (.inl (hfr.plugs .cap))
@@ -50,15 +52,17 @@ theorem op_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : O
     {E : List Frame} {p : Nat} {g : Rgn} {t₂ : Tm} (hE : OkE E) (hg : Λ[p]? = some g)
     (hl : g.live = true) (ht : Sim W .any (plug E (.app (.const .op) (.cap p))) t₂)
     (hst : StR W μ μ₂) (hR : W.R = root) (hcl₁ : (plug E (.app (.const .op) (.cap p))).Closed)
-    (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed) (hrg : RgsR W μ τ Λ Λ₂) :
+    (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
+    (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv) (hrg : RgsR W μ τ Λ Λ₂) :
     TRes root W τ Λ₂ μ₂ t₂ μ Λ μ (plug E (.lit .unit)) := by
   refine focus_cases hE (unary_not_value rfl)
     (fun _ _ h => by cases h; exact ⟨.const, .cap⟩) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.op hg hl)) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app
-  obtain rfl := h₁.inv_const
-  obtain rfl := h₂.inv_cap
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨c₂, o₂, rfl, h₁, h₂⟩ := hs.inv_app (unary_not_value rfl)
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  have hj := hj.trans ((RJ.unEta (g := .const .op) hav.vals.2 hk).plug hE₂)
+  obtain rfl := h₂.inv_cap (fun _ _ => ((her _ _ hj.ksteps).plug_inner hE₂).1.2)
   have hrg' := hrg.keep hj.le keepO_refl
   obtain ⟨g₂, hg₂, hr⟩ := hrg'.get hg
   exact TRes.last hj (.rt hE₂ (.op hg₂ (hr.live ▸ hl))) (World.le.refl _) (.inl (hfr.plugs .lit))
@@ -79,7 +83,7 @@ theorem finRun_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ
     TRes root W τ Λ₂ μ₂ t₂ μ (setRgn Λ p ⟨g.live, g.kids ++ [f], fs⟩) μ (plug E (.inside p w)) := by
   refine focus_cases hE (fun h => by cases h) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.finRun hg hl hw hk hfs)) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨e₂, rfl, h₁⟩ := hs.inv_inside
   obtain ⟨W₁, μ₁, w₂, r₁, hw₂, s₁⟩ := h₁.fcu rfl hw μ₂' (hj.st _ hst)
     (fun _ => ⟨closed_frame_inner (F := .inside p) (plug_closed hcl₁),
@@ -106,7 +110,7 @@ theorem close_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ 
     TRes root W τ Λ₂ μ₂ t₂ μ (setRgn Λ p ⟨false, g.kids, []⟩) μ (plug E w) := by
   refine focus_cases hE (fun h => by cases h) (fun _ _ h => by cases h) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg (.rt hE (.close hg hl hw hk hfs)) ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
   obtain ⟨e₂, rfl, h₁⟩ := hs.inv_inside
   obtain ⟨W₁, μ₁, w₂, r₁, hw₂, s₁⟩ := h₁.fcu rfl hw μ₂' (hj.st _ hst)
     (fun _ => ⟨closed_frame_inner (F := .inside p) (plug_closed hcl₁),

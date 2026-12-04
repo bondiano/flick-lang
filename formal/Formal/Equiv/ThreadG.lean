@@ -40,8 +40,9 @@ theorem kept_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ :
   refine focus_cases (hEi.append' (hE.cons' (F := .hkeep q ℓℓ Ef al) trivial)) (perform_redex hv).1
     (perform_shape hv)
     (fun _ _ _ h => by cases h) id (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg hs₀ ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨v₂, rfl, hv₂, h₂⟩ := perform_right hv hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨v₂, k, rfl, hk, hv₂, h₂⟩ := perform_right hv hs hav
+  have hj := hj.trans ((RJ.unEta (g := .const (.perform _ _ _)) hv₂ hk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂
   cases hG with
@@ -79,10 +80,11 @@ theorem resume_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ
   refine focus_cases (hA.append' (hE.cons' (F := .hctlA p ℓh ℓ false Ef al r _) trivial))
     (kont_redex hu).1 (fun _ _ h => Redex.app (kont_redex hu) h) (fun _ _ _ h => by cases h) id
     (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg hs₀ ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨k₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app
-  obtain ⟨ℓ₂, kd, rfl, hl₂⟩ := h₁.inv_kont
-  have hu₂ := h₂.top_value rfl hu
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨k₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app (kont_redex hu).1
+  have hu₂ := hav.vals.2
+  obtain ⟨nk, ℓ₂, kd, rfl, hnk, hl₂⟩ := h₁.inv_kont
+  have hj := hj.trans ((RJ.unEta (g := .kont _ ℓ₂) hu₂ hnk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hfA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂
   have hst' := hj.st _ hst

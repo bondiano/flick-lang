@@ -45,6 +45,7 @@ theorem StR.allocO {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) (c : Tm) (τ 
     intro l l' hH
     obtain ⟨hB, e, e', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB, e, e', hl, hr, hs.mono (World.le_addO _ _ _)⟩
+  noE := h.noE
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd
@@ -80,6 +81,7 @@ theorem StR.allocJ₂ {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) (c : Tm) :
     intro l l' hH
     obtain ⟨hB, e, e', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB, e, e', hl, hr, hs.mono (World.le_addJ₂ _ _)⟩
+  noE := h.noE
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd
@@ -119,6 +121,7 @@ theorem StR.set {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l l' : Nat} {k 
     have hne : a' ≠ l' := fun he => hnl l k (he ▸ hl)
     exact ⟨hB, hu, hnl, hnj, hcl, hpe, d', by rw [List.getElem?_set_ne (Ne.symm hne)]; exact hd', hst⟩
   hrel := h.hrel
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd
@@ -149,6 +152,7 @@ theorem StR.markDone {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l l' : Nat
     intro a a' hH
     obtain ⟨hB, e, e', hl₀, hr₀, hs₀⟩ := h.hrel a a' hH
     exact ⟨hB, e, e', hl₀, hr₀, hs₀.mono (World.le_addD _ _ _ _ _)⟩
+  noE := h.noE
   done := by
     rintro a a' x x' (hd | ⟨rfl, rfl, rfl, rfl⟩)
     · obtain ⟨ha, hv₀, hv₀', hcv₀, hcv₀', hnv₀', h₁', h₂', hvv₀⟩ := h.done a a' x x' hd
@@ -176,6 +180,7 @@ theorem StR.setJ₁ {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {n : Nat} (h
     exact ⟨hB, hu, hnl, hnj, hcl, hpe, d, by rw [List.getElem?_set_ne (Ne.symm hne)]; exact hd, hst⟩
   hr := h.hr
   hrel := h.hrel
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd
@@ -203,6 +208,7 @@ theorem StR.setJ₂ {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {n : Nat} (h
     have hne : a' ≠ n := fun he => hnj (he ▸ hn)
     exact ⟨hB, hu, hnl, hnj, hcl, hpe, d', by rw [List.getElem?_set_ne (Ne.symm hne)]; exact hd', hst⟩
   hrel := h.hrel
+  noE := h.noE
   done := by
     intro a a' v v' hd
     obtain ⟨ha, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done a a' v v' hd
@@ -250,6 +256,7 @@ theorem running_iff {c c' : Tm} (h : Sim W .top c c') :
     cases h with
     | force _ => exact ⟨_, rfl⟩
     | jR hx' => exact (hx' hx.symm).elim
+    | etaC _ _ _ hf => exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf).elim
     | _ => cases hx
   · rintro ⟨e', rfl⟩
     generalize hx : Pos.top = x at h
@@ -257,6 +264,7 @@ theorem running_iff {c c' : Tm} (h : Sim W .top c c') :
     | force _ => exact ⟨_, rfl⟩
     | jL hx' => exact (hx' hx.symm).elim
     | dead => cases hx
+    | etaA _ _ _ _ hf' => exact (vov_false (by intro h; cases h) (by intro _ h; cases h) hf').elim
     | _ => first | cases hx | rename_i h; exact (h rfl).elim
 
 end Flick.Equiv

@@ -38,89 +38,129 @@ theorem All2.mem_right {α β : Type} {R : α → β → Prop} {P : β → Prop}
   | _, _, .cons r h, hp => .cons ⟨r, hp _ (List.mem_cons_self ..)⟩
       (All2.mem_right h fun b hb => hp b (List.mem_cons_of_mem _ hb))
 
-theorem Sim.field {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (l : Label) :
-    ORel (Sim W .top) (r.field l) (r₂.field l) := by
-  induction r generalizing r₂ x with
-  | rcons l' e rest _ ihr =>
-    cases h with
-    | rcons _ h₁ h₂ =>
-      subst hx
-      simp only [Tm.field]
-      split
-      · exact h₁
-      · exact ihr h₂ rfl
-    | jR hx' => exact absurd hx hx'
-    | _ => cases hx
-  | drec c r ih =>
-    cases h with
-    | drec h _ => simp only [Tm.field]; exact ih h rfl
-    | jR hx' => exact absurd hx hx'
-    | _ => cases hx
+theorem Sim.field {x : Pos} {r r₂ : Tm} (h : Sim W x r r₂) (hx : x = .top) (hl : W.B → W.E → r.EtaOk)
+    (hr : W.B → W.E → r₂.EtaOk) (l : Label) : ORel (Sim W .top) (r.field l) (r₂.field l) := by
+  induction h with
+  | rcons _ h₁ _ _ ihr =>
+    subst hx
+    simp only [Tm.field]
+    split
+    · exact h₁
+    · exact ihr rfl (fun h h' => (hl h h').2) (fun h h' => (hr h h').2)
+  | drec _ _ ih => simp only [Tm.field]; exact ih rfl hl hr
+  | etaA hB hE hbe hf hf' hs _ => simp [Tm.field, inert_field (etaA_inert (hl hB hE) hbe hf hf' hs), ORel]
+  | etaC hB hE hbe hf hf' hs _ => simp [Tm.field, inert_field (etaC_inert (hr hB hE) hbe hf hf' hs), ORel]
   | _ =>
-    cases h <;> first | (simp [Tm.field, ORel]; done) | (cases hx; done) | (subst hx; contradiction)
+    first | (simp [Tm.field, ORel]; done) | (cases hx; done) | (subst hx; contradiction)
 
-theorem Sim.setField {v v₂ w w₂ : Tm} (h : Sim W .top v v₂) (hw : Sim W .top w w₂) (l : Label) :
+theorem Sim.setField {v v₂ w w₂ : Tm} (h : Sim W .top v v₂) (hw : Sim W .top w w₂)
+    (hl : W.B → W.E → v.EtaOk) (hr : W.B → W.E → v₂.EtaOk) (l : Label) :
     ORel (Sim W .top) (v.setField l w) (v₂.setField l w₂) := by
-  induction v generalizing v₂ with
-  | rcons l' e r _ ihr =>
-    generalize hx : Pos.top = x at h
-    cases h with
-    | rcons hp h₁ h₂ =>
-      subst hx
-      simp only [Tm.setField]
-      split
-      · exact .rcons hp hw h₂
-      · have := ihr h₂
-        revert this
-        cases (_ : Tm).setField l w <;> cases (_ : Tm).setField l w₂ <;>
-          simp [ORel] <;> exact fun h => .rcons hp h₁ h
-    | jR hx' => exact absurd hx.symm hx'
-    | _ => cases hx
+  generalize hx : Pos.top = x at h
+  induction h with
+  | rcons hp h₁ _ _ ihr =>
+    subst hx
+    simp only [Tm.setField]
+    split
+    · exact .rcons hp hw ‹_›
+    · have := ihr (fun h h' => (hl h h').2) (fun h h' => (hr h h').2) rfl
+      revert this
+      cases (_ : Tm).setField l w <;> cases (_ : Tm).setField l w₂ <;>
+        simp [ORel] <;> exact fun h => .rcons hp h₁ h
+  | etaA hB hE hbe hf hf' hs _ =>
+    simp [Tm.setField, inert_setField (etaA_inert (hl hB hE) hbe hf hf' hs), ORel]
+  | etaC hB hE hbe hf hf' hs _ =>
+    simp [Tm.setField, inert_setField (etaC_inert (hr hB hE) hbe hf hf' hs), ORel]
   | _ =>
-    generalize hx : Pos.top = x at h
-    cases h <;> first | (simp [Tm.setField, ORel]; done) | (cases hx; done) |
-      (subst hx; contradiction)
+    first | (simp [Tm.setField, ORel]; done) | (cases hx; done) | (subst hx; contradiction)
 
 theorem ORel.app {α β : Type} {R : α → β → Prop} {o : Option (List α)} {o' : Option (List β)}
     (h : ORel (All2 R) o o') {f : List α → Option (List α)} {g : List β → Option (List β)}
     (hf : ∀ a b, All2 R a b → ORel (All2 R) (f a) (g b)) : ORel (All2 R) (o.bind f) (o'.bind g) :=
   Flick.Elab.ORel.bind h hf
 
-theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ →
-    ORel (All2 (Sim W .top)) (Flick.matchP p v) (Flick.matchP p v₂) := by
+/-- `bind` of related options, the continuation knowing what it binds. -/
+theorem ORel.bind' {α β γ δ : Type} {R : α → β → Prop} {R' : γ → δ → Prop} {o : Option α}
+    {o' : Option β} (h : ORel R o o') {f : α → Option γ} {g : β → Option δ}
+    (hf : ∀ a b, o = some a → o' = some b → R a b → ORel R' (f a) (g b)) :
+    ORel R' (o.bind f) (o'.bind g) := by
+  cases o <;> cases o' <;> simp_all [ORel]
+
+/-- **Related values match alike** where typing keeps their expansions and lets no pattern read a
+λ as data (`Tm.EtaOk`, `PatLam`). -/
+theorem Sim.matchP {p : Pat} : ∀ {v v₂ : Tm}, Sim W .top v v₂ → (W.B → W.E → v.EtaOk) → (W.B → W.E → v₂.EtaOk) →
+    (W.B → W.E → PatLam p v) → (W.B → W.E → PatLam p v₂) → ORel (All2 (Sim W .top)) (Flick.matchP p v) (Flick.matchP p v₂) := by
   induction p with
-  | wild => intro v v₂ _; exact .nil
-  | var => intro v v₂ h; exact .cons h .nil
+  | wild => intro v v₂ _ _ _ _ _; exact .nil
+  | var => intro v v₂ h _ _ _ _; exact .cons h .nil
   | lit l =>
-    intro v v₂ h
+    intro v v₂ h hl hr hpl hpr
     generalize hx : Pos.top = x at h
-    cases h <;> (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
-      simp only [Flick.matchP] <;> (try split) <;> simp [ORel] <;> exact .nil
+    cases h with
+    | etaA hB hE hbe hf hf' hs _ =>
+      rw [inert_matchP (etaA_inert (hl hB hE) hbe hf hf' hs) (by simp) (by simp) (by simp) (by simp) (by simp)]
+      simp [Flick.matchP, ORel]
+    | etaC hB hE hbe hf hf' hs _ =>
+      rw [inert_matchP (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp) (by simp) (by simp) (by simp) (by simp)]
+      simp [Flick.matchP, ORel]
+    | _ =>
+      clear hl hr hpl hpr
+      (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
+        simp only [Flick.matchP] <;> (try split) <;> simp [ORel] <;> exact .nil
   | ctor K =>
-    intro v v₂ h
+    intro v v₂ h hl hr hpl hpr
     generalize hx : Pos.top = x at h
-    cases h <;> (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
-      simp only [Flick.matchP] <;> (try split) <;> simp [ORel] <;> exact .nil
+    cases h with
+    | etaA hB hE => simpa [PatLam] using hpl hB hE
+    | etaC hB hE => simpa [PatLam] using hpr hB hE
+    | _ =>
+      clear hl hr hpl hpr
+      (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
+        simp only [Flick.matchP] <;> (try split) <;> simp [ORel] <;> exact .nil
   | app p q ihp ihq =>
-    intro v v₂ h
+    intro v v₂ h hl hr hpl hpr
     generalize hx : Pos.top = x at h
-    cases h <;> (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
-      simp only [Flick.matchP] <;> try trivial
-    rename_i h₁ h₂
-    exact Flick.Elab.ORel.bind (ihp h₁) fun a b hab =>
-      Flick.Elab.ORel.bind (ihq h₂) fun c d hcd => Flick.Elab.All2.app hab hcd
+    cases h with
+    | etaA hB hE => simpa [PatLam] using hpl hB hE
+    | etaC hB hE => simpa [PatLam] using hpr hB hE
+    | app _ h₁ h₂ =>
+      subst hx
+      simp only [Flick.matchP]
+      exact ORel.bind' (ihp h₁ (fun h h' => (hl h h').1) (fun h h' => (hr h h').1) (fun h h' => (hpl h h').1)
+        (fun h h' => (hpr h h').1)) fun a b ha hb hab =>
+        Flick.Elab.ORel.bind (ihq h₂ (fun h h' => (hl h h').2) (fun h h' => (hr h h').2)
+          (fun h h' => (hpl h h').2 _ ha) (fun h h' => (hpr h h').2 _ hb)) fun c d hcd =>
+          Flick.Elab.All2.app hab hcd
+    | _ =>
+      clear hl hr hpl hpr
+      (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
+        simp only [Flick.matchP] <;> try trivial
   | rany =>
-    intro v v₂ h
+    intro v v₂ h hl hr hpl hpr
     generalize hx : Pos.top = x at h
-    cases h <;> (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
-      simp [Flick.matchP, ORel] <;> exact .nil
+    cases h with
+    | etaA hB hE hbe hf hf' hs _ =>
+      rw [inert_matchP (etaA_inert (hl hB hE) hbe hf hf' hs) (by simp) (by simp) (by simp) (by simp) (by simp)]
+      simp [Flick.matchP, ORel]
+    | etaC hB hE hbe hf hf' hs _ =>
+      rw [inert_matchP (etaC_inert (hr hB hE) hbe hf hf' hs) (by simp) (by simp) (by simp) (by simp) (by simp)]
+      simp [Flick.matchP, ORel]
+    | _ =>
+      clear hl hr hpl hpr
+      (try (cases hx; done)) <;> (try (subst hx; contradiction)) <;> (try subst hx) <;>
+        simp [Flick.matchP, ORel] <;> exact .nil
   | rfield l p r ihp ihr =>
-    intro v v₂ h
+    intro v v₂ h hl hr hpl hpr
     simp only [Flick.matchP]
-    exact Flick.Elab.ORel.bind (h.field rfl l) fun a b hab =>
-      Flick.Elab.ORel.bind (ihp hab) fun c d hcd =>
-        Flick.Elab.ORel.bind (ihr h) fun e f hef => Flick.Elab.All2.app hcd hef
-  | or p q ihp ihq => intro v v₂ h; exact Flick.Elab.ORel.or (ihp h) (ihq h)
+    exact ORel.bind' (h.field rfl hl hr l) fun a b ha hb hab =>
+      Flick.Elab.ORel.bind (ihp hab (fun h h' => (hl h h').field ha) (fun h h' => (hr h h').field hb)
+        (fun h h' => (hpl h h').1 _ ha) (fun h h' => (hpr h h').1 _ hb)) fun c d hcd =>
+          Flick.Elab.ORel.bind (ihr h hl hr (fun h h' => (hpl h h').2) (fun h h' => (hpr h h').2))
+            fun e f hef => Flick.Elab.All2.app hcd hef
+  | or p q ihp ihq =>
+    intro v v₂ h hl hr hpl hpr
+    exact Flick.Elab.ORel.or (ihp h hl hr (fun h h' => (hpl h h').1) (fun h h' => (hpr h h').1))
+      (ihq h hl hr (fun h h' => (hpl h h').2) (fun h h' => (hpr h h').2))
 
 theorem All2.mem_left {α β : Type} {R : α → β → Prop} {P : α → Prop} :
     ∀ {l : List α} {l' : List β}, All2 R l l' → (∀ a ∈ l, P a) → All2 (fun a b => R a b ∧ P a) l l'
@@ -130,10 +170,11 @@ theorem All2.mem_left {α β : Type} {R : α → β → Prop} {P : α → Prop} 
 
 /-- Matched values as related substitutions. -/
 theorem Sim.matchP_sub {p : Pat} {v v₂ : Tm} (h : Sim W .top v v₂) (hv₂ : Value v₂)
+    (hl : W.B → W.E → v.EtaOk) (hr : W.B → W.E → v₂.EtaOk) (hpl : W.B → W.E → PatLam p v) (hpr : W.B → W.E → PatLam p v₂)
     {δ : List Tm} (hm : Flick.matchP p v = some δ)
     (hδv : ∀ w ∈ δ, Value w) (hδ₂v : ∀ δ₂, Flick.matchP p v₂ = some δ₂ → ∀ w ∈ δ₂, Value w) :
     ∃ δ₂, Flick.matchP p v₂ = some δ₂ ∧ SubR W (inst δ) (inst δ₂) := by
-  obtain ⟨δ₂, h₂, hδ⟩ := (Sim.matchP (p := p) h).some_left hm
+  obtain ⟨δ₂, h₂, hδ⟩ := (Sim.matchP (p := p) h hl hr hpl hpr).some_left hm
   have hn := h.value_noIns hv₂
   have h₁ := All2.mem_right hδ (P := fun b => b.NoIns ∧ Value b) fun b hb =>
     ⟨fun hi => hn (matchP_has p h₂ b hb hi), hδ₂v δ₂ h₂ b hb⟩

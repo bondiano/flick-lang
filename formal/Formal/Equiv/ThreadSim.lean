@@ -21,6 +21,7 @@ theorem sim_case {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : Lis
     (hst : StR W μ μ₂) (hR : W.R = root) (hcl₁ : t.Closed) (hcl₁' : t'.Closed)
     (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
     (hmvl : t.MatchVals) (hmvr : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.MatchVals)
+    (hel : t.EtaInv) (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv)
     (hcell : ∀ (l : Nat) (c : Tm), μ[l]? = some c → c.IsCell → ∃ c', μ'[l]? = some c' ∧ c'.IsCell)
     (hrun : ∀ m, 0 < t.settleCount m → Running μ m)
     (hdone₁ : ∀ (i : Nat) (o : Tm), μ[i]? = some (.done o) → DoneCell o)
@@ -32,22 +33,22 @@ theorem sim_case {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : Lis
     fun _ _ hk => hzr _ _ _ ⟨_, _, hk, .inl ⟨rfl, rfl, rfl⟩⟩
   cases hs with
   | pure hE hh =>
-    exact .inr ⟨rfl, pure_sim hE hh ht hst hR hroot.2 hcl₁ hcl₁' hcl₂ hmvl hmvr hrun hdone₁ hdone₂ hzl hzk⟩
+    exact .inr ⟨rfl, pure_sim hE hh ht hst hR hroot.2 hcl₁ hcl₁' hcl₂ hmvl hmvr hel her hrun hdone₁ hdone₂ hzl hzk⟩
   | rt hE hh =>
     rename_i e e'
     by_cases hreg : e.Reg
     · refine .inl ?_
       cases hh with
       | scope => exact scope_sim hE ht hst hR hcl₁ hcl₂ hrg
-      | open_ hg hl => exact open_sim hE hg hl ht hst hR hcl₁ hcl₂ hrg
-      | op hg hl => exact op_sim hE hg hl ht hst hR hcl₁ hcl₂ hrg
+      | open_ hg hl => exact open_sim hE hg hl ht hst hR hcl₁ hcl₂ her hrg
+      | op hg hl => exact op_sim hE hg hl ht hst hR hcl₁ hcl₂ her hrg
       | finRun hg hl hw hk hfs => exact finRun_sim hE hg hl hw hk hfs ht hst hR hcl₁ hcl₂ hrg hpos
       | close hg hl hw hk hfs => exact close_sim hE hg hl hw hk hfs ht hst hR hcl₁ hcl₂ hrg hpos
       | hdl => exact hdl_sim hE ht hst hR hcl₁ hcl₂ hrg
       | _ => simp [Tm.Reg] at hreg
-    · exact .inr (rt_sim hE hh hreg ht hst hR hroot.2 hcl₁ hcl₁' hcl₂ hmvl hmvr hcell hrun hdone₁ hdone₂ hzl hzk)
-  | addFin hE hg hl hv => exact .inl <| addFin_sim hE hg hl hv ht hst hR hcl₁ hcl₂ hrg
-  | spawn hE hg hl hv => exact .inl <| spawn_sim hE hg hl hv ht hst hR hcl₁ hcl₂ hrg
+    · exact .inr (rt_sim hE hh hreg ht hst hR hroot.2 hcl₁ hcl₁' hcl₂ hmvl hmvr hel her hcell hrun hdone₁ hdone₂ hzl hzk)
+  | addFin hE hg hl hv => exact .inl <| addFin_sim hE hg hl hv ht hst hR hcl₁ hcl₂ her hrg
+  | spawn hE hg hl hv => exact .inl <| spawn_sim hE hg hl hv ht hst hR hcl₁ hcl₂ her hrg
   | performRoot hE hh hr hf hv => exact .inl <| root_sim hroot hE hh hr hf hv ht hst hR hcl₁ hcl₂ hrg
   | raise hE hF hnt hni hnc hv => exact .inl <| raise_sim hE hF hnt hni hnc hv ht hst hR hcl₁ hcl₂ hrg
   | unw hE hF hni hnc hnh => exact .inl <| unw_sim hE hF hni hnc hnh ht hst hR hcl₁ hcl₂ hrg
@@ -67,6 +68,7 @@ theorem thread_sim {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : L
     (hst : StR W μ μ₂) (hR : W.R = root) (hcl₁ : t.Closed) (hcl₁' : t'.Closed)
     (hcl₂ : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.Closed)
     (hmvl : t.MatchVals) (hmvr : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.MatchVals)
+    (hel : t.EtaInv) (her : ∀ μ'' t'', KSteps root μ₂ t₂ μ'' t'' → t''.EtaInv)
     (hcell : ∀ (l : Nat) (c : Tm), μ[l]? = some c → c.IsCell → ∃ c', μ'[l]? = some c' ∧ c'.IsCell)
     (hrun : ∀ m, 0 < t.settleCount m → Running μ m)
     (hdone₁ : ∀ (i : Nat) (o : Tm), μ[i]? = some (.done o) → DoneCell o)
@@ -75,7 +77,7 @@ theorem thread_sim {root : Roots} (hroot : root.Src) {l : Lbl} {Λ Λ' Λ₂ : L
     (hzl : ¬ t'.LzTop .any) (hzr : ∀ Λ' μ'' t'', TAns root Λ₂ μ₂ t₂ Λ' μ'' t'' → ¬ t''.LzTop .any) :
     TRes root W τ Λ₂ μ₂ t₂ μ Λ' μ' t' ∨ (Λ' = Λ ∧ KAns root W τ μ₂ t₂ μ μ' t t') := by
   rcases ht with ht | hos
-  · exact sim_case hroot ht hst hR hcl₁ hcl₁' hcl₂ hmvl hmvr hcell hrun hdone₁ hdone₂ hrg hpos hs hzl hzr
+  · exact sim_case hroot ht hst hR hcl₁ hcl₁' hcl₂ hmvl hmvr hel her hcell hrun hdone₁ hdone₂ hrg hpos hs hzl hzr
   · exact .inr (oneshot_sim hos hst hs)
 
 /-- An answer of at least one step: steps that keep the regions, then one more, or at least one

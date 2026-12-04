@@ -41,7 +41,8 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
         h₂.vcu rfl ha W₁ μ₁' (hW.trans r₁.le) (r₁.st _ hst) hcl₂
       exact .inr (.inl ⟨W₂, μ₂, [], .app f₁ a₁, (r₁.frame (F := .appL a') trivial).trans
         (r₂.frame (F := .appR f₁) v₁), .nil, OkE.nil,
-        .app (by decide) ((s₁.mono r₂.le).value_any hf v₁ .top) (s₂.value_any ha v₂ .top)⟩)
+        .app (by decide) ((s₁.mono r₂.le).value_any hf v₁ .top) (s₂.value_any ha v₂ .top),
+        fun _ _ h => by cases h; exact ⟨_, _, rfl, v₁, v₂⟩⟩)
     | rcons => exact (hrc _ _ _ rfl).elim
     | acons | aconsD | aguard => exact (hal trivial).elim
     | appK | appV | rconsK | rconsV | updK | updV => cases hx
@@ -97,8 +98,9 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
     | dead hB hn => exact Dec.act rfl (.dead (hW.B.1 hB) hn)
     | o4A | o4Fix1 | o4Fix2 => exact (hrv .fix).elim
     | hloc => exact (hrv .loc).elim
-    | o4B hB hbr hf' hpe hpe' he hb hne hnb =>
-      exact Dec.act rfl (.o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne hnb)
+    | o4B hB hbr hf' hpe hpe' he hb hne hnb hE =>
+      exact Dec.act rfl (.o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne hnb
+        (fun h => hE (hW.E.2 h)))
     | o4Alloc1 hB hhr hs' hce hpe he hc hnc =>
       exact Dec.act rfl (.o4Alloc1 (hW.B.1 hB) (hW.HR _ _ hhr) hs' hce (hW.R ▸ hpe) (he.mono hW) (hc.mono hW) hnc)
     | o4Bind hB hc => exact Dec.act rfl (.o4Bind (hW.B.1 hB) (hc.mono hW))
@@ -114,12 +116,17 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
     | againR3 hB hd hv hv' hcv hcv' hnv' hvv hc hσ hσn hσv hσv' =>
       exact Dec.act rfl (.againR3 (hnB hB) (hW.D _ _ _ _ hd) hv hv' hcv hcv' hnv' (hvv.mono hW) hc
         (fun i y hy => (hσ i y hy).mono hW) hσn hσv hσv')
+    | etaA => exact (hrv .lam).elim
+    | etaC hB _ _ hf =>
+      rcases hf with ⟨j, rfl⟩ | hv
+      · exact ((hcl (hW.B.1 hB)).1 j rfl).elim
+      · exact (hrv hv).elim
     | _ =>
       subst hx
       first
         | exact (hrv (by constructor)).elim
         | exact .inr (.inl ⟨W', μ, [], _, RJ.refl _ _, .nil, OkE.nil,
-            Sim.mono hW (by constructor <;> first | assumption | decide)⟩)
+            Sim.mono hW (by constructor <;> first | assumption | decide), fun _ _ h => by cases h⟩)
 
 theorem Sim.dec_base {x : Pos} {r t : Tm} (h : Sim W x r t) (hx : x = .any) (hrv : ¬ Value r)
     (hr : ∀ f a, r = .app f a → Value f ∧ Value a) (hrc : ∀ l e a, r ≠ .rcons l e a)

@@ -15,7 +15,7 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   | app {x f f' a a'} : x ≠ .park → Sim W x f f' → Sim W x a a' → Sim W x (.app f a) (.app f' a')
   | appK {f f' a a'} : f.Spine → Sim W .park f f' → Sim W .any a a' →
       Sim W .park (.app f a) (.app f' a')
-  | appV {f f' a a'} : Value f → Sim W .top f f' → Sim W .park a a' →
+  | appV {f f' a a'} : Value f → Value f' → Sim W .top f f' → Sim W .park a a' →
       Sim W .park (.app f a) (.app f' a')
   | let_ {x e e' b b'} : Sim W x.fr e e' → Sim W .any b b' → Sim W x (.let_ e b) (.let_ e' b')
   | letrec {x f f' b b'} : Sim W .any f f' → f'.NoIns → Sim W .any b b' →
@@ -30,14 +30,14 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
       Sim W x (.rcons l e r) (.rcons l e' r')
   | rconsK {l e e' r r'} : e.Spine → Sim W .park e e' → Sim W .any r r' →
       Sim W .park (.rcons l e r) (.rcons l e' r')
-  | rconsV {l e e' r r'} : Value e → Sim W .top e e' → Sim W .park r r' →
+  | rconsV {l e e' r r'} : Value e → Value e' → Sim W .top e e' → Sim W .park r r' →
       Sim W .park (.rcons l e r) (.rcons l e' r')
   | proj {x e e' l} : Sim W x.fr e e' → Sim W x (.proj e l) (.proj e' l)
   | update {x e e' l a a'} : x ≠ .park → Sim W .any e e' → Sim W .any a a' →
       Sim W x (.update e l a) (.update e' l a')
   | updK {e e' l a a'} : e.Spine → Sim W .park e e' → Sim W .any a a' →
       Sim W .park (.update e l a) (.update e' l a')
-  | updV {e e' l a a'} : Value e → Sim W .top e e' → Sim W .park a a' →
+  | updV {e e' l a a'} : Value e → Value e' → Sim W .top e e' → Sim W .park a a' →
       Sim W .park (.update e l a) (.update e' l a')
   | match_ {x e e' al al'} : Sim W x.fr e e' → Sim W .top al al' →
       Sim W x (.match_ e al) (.match_ e' al')
@@ -120,12 +120,12 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
   /-- O4: unhoisted pure lazy inside `fix` against hoisted `let l = lazy e' in fix`. -/
   | o4A {e e' b b' f br} : W.B → f = .let_ (.lazy (e.rename (· + 2))) b → br = b'.rename rot →
       PureOpen W.R e → PureOpen W.R e' → Sim W .any e e' → Sim W .any b b' →
-      e'.NoIns → b'.NoIns →
+      e'.NoIns → b'.NoIns → ¬ W.E →
       Sim W .any (.fix f) (.let_ (.lazy e') (.fix br))
   /-- O4 the other way round. -/
   | o4B {e e' b b' br f'} : W.B → br = b.rename rot → f' = .let_ (.lazy (e'.rename (· + 2))) b' →
       PureOpen W.R e → PureOpen W.R e' → Sim W .any e e' → Sim W .any b b' →
-      e'.NoIns → b'.NoIns →
+      e'.NoIns → b'.NoIns → ¬ W.E →
       Sim W .any (.let_ (.lazy e) (.fix br)) (.fix f')
   /-- O4 forward, once the hoisted right cell `l'` is allocated. -/
   | o4Fix1 {x l' e e' b b' f f'} : W.B → W.HR l' e' →
@@ -212,5 +212,14 @@ inductive Sim (W : World) : Pos → Tm → Tm → Prop
       Sim W .any (.let_ (.unw p ℓ a) b₁) (.let_ (.unw p ℓ' a') b₂)
   /-- O2a: dead `let` whose scrutinee hit a defect (bodies are never entered). -/
   | letTodo {b₁ b₂ : Tm} : ¬ W.B → Sim W .any (.let_ .todo b₁) (.let_ .todo b₂)
+  /-- Eta: `λx. f x` and `f`, for a head `f` that is a variable or a value, on both sides,
+  anywhere: the heads are related where a term runs. -/
+  | etaA {x : Pos} {f f' b : Tm} : W.B → W.E → b = .app (f.rename (· + 1)) (.var 0) →
+      ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
+      Sim W x (.lam b) f'
+  /-- Eta the other way round: `f` and `λx. f x`. -/
+  | etaC {x : Pos} {f f' b' : Tm} : W.B → W.E → b' = .app (f'.rename (· + 1)) (.var 0) →
+      ((∃ j, f = .var j) ∨ Value f) → ((∃ j, f' = .var j) ∨ Value f') → Sim W .any f f' → f'.NoIns →
+      Sim W x f (.lam b')
 
 end Flick.Equiv

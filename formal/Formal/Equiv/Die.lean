@@ -121,7 +121,7 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
       rcases ht.dec todo_redex.1 (fun _ _ h => by cases h) (fun _ _ _ h => by cases h)
           (fun h => h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
           _ _ rfl hE μ₂ hst (fun h => (hB h).elim) with
-        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, hfr, hE₂, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs, -⟩ |
         ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
       · obtain ⟨b₁, b₂, rfl, -, rfl⟩ := hact.eq_todo (hj.st _ hst) (fun h => hB (hj.le.B.2 h))
           (fun F hF => hE F (List.mem_append_left _ hF)) rfl
@@ -136,16 +136,20 @@ theorem die_sim {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {μ μ₂ : List 
           (fun _ _ h => Redex.app (Flick.Elab.kont_redex hu) h) (fun _ _ _ h => by cases h)
           (fun h => h) (fun _ _ h => by cases h) (fun _ _ h => by cases h)
           _ _ rfl hE μ₂ hst (fun h => (hB h).elim) with
-        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, -, -, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs⟩ |
+        ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, -, -, hact⟩ | ⟨W', μ', E₂, r₂, hj, hfr, hE₂, hs, hav⟩ |
         ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
       · rcases hact.simple (hj.st _ hst) kont_not_value rfl with hsm | ⟨l₀, l', e, t, _, hH, -⟩
         · simp [Tm.ActFocus] at hsm
         · exact (hB (hj.le.B.2 ((hj.st _ hst).hrel l₀ l' hH).1)).elim
       · have hrel := hfr.plugs hs.lower
-        obtain ⟨f₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app
-        obtain ⟨ℓ', k, rfl, hl⟩ := h₁.inv_kont
+        obtain ⟨f₂, u₂, rfl, h₁, h₂⟩ := hs.inv_app (Flick.Elab.kont_redex hu).1
+        obtain ⟨nk, ℓ', k, rfl, hnk, hl⟩ := h₁.inv_kont
+        obtain rfl : nk = 0 := by
+          cases nk with
+          | zero => rfl
+          | succ => exact (hB (hj.le.B.2 (hnk (Nat.succ_pos _)).1)).elim
         exact ⟨_, _, _, _, hj,
-          .resumeDie hE₂ (h₂.top_value rfl hu) fun hr => hnr (hfr.resumable (hj.st _ hst).bij hl hr),
+          .resumeDie hE₂ hav.vals.2 fun hr => hnr (hfr.resumable (hj.st _ hst).bij hl hr),
           hrel⟩
       · cases h'
   · exfalso

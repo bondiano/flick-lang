@@ -52,7 +52,7 @@ theorem act_sim_againF1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
   · cases hh with
     | forcePending hc₀ =>
       rename_i l₀ d
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl
@@ -73,7 +73,7 @@ theorem act_sim_againF1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
       · exact (hnB hB').elim
     | forceDone hc₀ =>
       rename_i o l₀
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl
@@ -104,7 +104,7 @@ theorem act_sim_againF1 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
       · exact (hnB hB').elim
     | forceRunning hc₀ hnl hnd =>
       rename_i l₀ c₀'
-      rcases (he .top (by decide)).inv_loc with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
+      rcases (he .top (by decide)).inv_loc (fun h => (hnB h).elim) with ⟨l', rfl, ⟨k, hl⟩ | ⟨hB', -⟩⟩
       · cases k with
         | born _ _ =>
           obtain ⟨_, _, _, _, hi⟩ := hst.cell _ _ _ hl

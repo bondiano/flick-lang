@@ -60,7 +60,7 @@ theorem everySim {S : Sig} {root : Roots} (hroot : root.Src) : EverySim root (Ru
         ⟨e₂, p₂, hns₂, hs₂.trans (.step s hc)⟩⟩, .inl ⟨l', c, s, hc⟩⟩
     · exact ⟨W', _, ⟨hr', hR', hB', ⟨e₁, p₁, hns₁, hs₁.trans (.step hs .refl)⟩,
         ⟨e₂, p₂, hns₂, hs₂⟩⟩, .inr ⟨rfl, hd hB⟩⟩
-  lit := fun ⟨hr, _, hB, _⟩ => lit_sim hr (fun h => (hB h).elim)
+  lit := fun ⟨hr, _, hB, _⟩ => lit_sim hr (fun h => (hB h).elim) (fun h => (hB h).elim)
   dies := fun ⟨hr, _, hB, _⟩ => dies_sim hr hB
   stuck := fun ⟨hr, _, hB, ⟨_, p₁, _, hs₁⟩, _⟩ hs =>
     stuck_sim _ (Nat.lt_succ_self _) hr hB (p₁.typed hs₁) hs

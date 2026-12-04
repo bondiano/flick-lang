@@ -119,9 +119,10 @@ theorem stuck_sim {S : Sig} {root : Roots} :
             | cfg => exact (hns _ _ (.kid hg (hR.live ▸ hl₂) hk h')).elim
             | die =>
               obtain ⟨W', μ₂', k₂', l'', rj, hd, hs'⟩ := die_sim (Λ₂ := Λ₂) htk hst hB h'
-              rcases rj.pot with ⟨rfl, rfl⟩ | hlt
+              rcases rj.pot with ⟨rfl, rfl⟩ | hlt | hlt
               · exact (hd.die_excl h).elim
               · exact kid rj hlt (.inl hs')
+              · exact (hB hlt.1).elim
           · exact (moves (.inr hm)).elim
         · exact kid rj hlt ht'
     · exact mstep hd

@@ -18,13 +18,15 @@ theorem perform_shape {Ef o : Name} {c : OpClass} {v : Tm} (hv : Value v) :
     (∀ f a, Tm.app (.const (.perform Ef o c)) v = .app f a → Value f ∧ Value a) :=
   fun _ _ h => Redex.app (perform_redex hv) h
 
-/-- The right side of an operation, caught up. -/
+/-- The right side of an operation, caught up: an expansion, some times, of the operation, applied. -/
 theorem perform_right {W' : World} {Ef o : Name} {c : OpClass} {v r₂ : Tm} (hv : Value v)
-    (hs : Sim W' .top (.app (.const (.perform Ef o c)) v) r₂) :
-    ∃ v₂, r₂ = .app (.const (.perform Ef o c)) v₂ ∧ Value v₂ ∧ Sim W' .top v v₂ := by
-  obtain ⟨c₂, v₂, rfl, h₁, h₂⟩ := hs.inv_app
-  obtain rfl := h₁.inv_const
-  exact ⟨v₂, rfl, h₂.top_value rfl hv, h₂⟩
+    (hs : Sim W' .top (.app (.const (.perform Ef o c)) v) r₂)
+    (hav : AppV (.app (.const (.perform Ef o c)) v) r₂) :
+    ∃ v₂ k, r₂ = .app (etaN k (.const (.perform Ef o c))) v₂ ∧ (0 < k → W'.B ∧ W'.E) ∧ Value v₂ ∧
+      Sim W' .top v v₂ := by
+  obtain ⟨c₂, v₂, rfl, h₁, h₂⟩ := hs.inv_app (perform_redex hv).1
+  obtain ⟨k, rfl, hk⟩ := h₁.inv_const
+  exact ⟨v₂, k, rfl, hk, hav.vals.2, h₂⟩
 
 theorem armOf_right {W' : World} {al al₂ b : Tm} {o : Name} (h : Sim W' .top al al₂)
     (ha : al.armOf o = some b) : ∃ b₂, al₂.armOf o = some b₂ ∧ ArmR W' b b₂ :=
@@ -50,8 +52,9 @@ theorem abort_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ 
   refine focus_cases (hEi.append' (hE.cons' (F := .hwith pp ℓℓ Ef al r) trivial)) (perform_redex hv).1
     (perform_shape hv)
     (fun _ _ _ h => by cases h) id (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg hs₀ ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨v₂, rfl, hv₂, h₂⟩ := perform_right hv hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨v₂, k, rfl, hk, hv₂, h₂⟩ := perform_right hv hs hav
+  have hj := hj.trans ((RJ.unEta (g := .const (.perform _ _ _)) hv₂ hk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂
   cases hG with
@@ -90,8 +93,9 @@ theorem tail_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ :
   refine focus_cases (hEi.append' (hE.cons' (F := .hwith pp ℓℓ Ef al r) trivial)) (perform_redex hv).1
     (perform_shape hv)
     (fun _ _ _ h => by cases h) id (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg hs₀ ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨v₂, rfl, hv₂, h₂⟩ := perform_right hv hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨v₂, k, rfl, hk, hv₂, h₂⟩ := perform_right hv hs hav
+  have hj := hj.trans ((RJ.unEta (g := .const (.perform _ _ _)) hv₂ hk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂
   cases hG with
@@ -132,8 +136,9 @@ theorem ctl_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : 
   refine focus_cases (hEi.append' (hE.cons' (F := .hwith pp ℓℓ Ef al r) trivial)) (perform_redex hv).1
     (perform_shape hv)
     (fun _ _ _ h => by cases h) id (fun _ _ h => by cases h) ht hst hR hcl₁ hcl₂ hrg hs₀ ?_
-  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs
-  obtain ⟨v₂, rfl, hv₂, h₂⟩ := perform_right hv hs
+  intro W' μ₂' E₂ r₂ hj hfr hE₂ hs hav
+  obtain ⟨v₂, k, rfl, hk, hv₂, h₂⟩ := perform_right hv hs hav
+  have hj := hj.trans ((RJ.unEta (g := .const (.perform _ _ _)) hv₂ hk).plug hE₂)
   obtain ⟨A₂, G₂, B₂, rfl, hA, hG, hB, hA₂, hB₂, -⟩ :=
     split_at (fun _ h => by cases h) (fun _ h => by cases h) hfr hE₂
   cases hG with

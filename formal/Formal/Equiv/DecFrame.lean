@@ -140,8 +140,9 @@ theorem Sim.dec_frame_sz {F : Frame} {x : Tm} (hF : F.ok) {E₀ : List Frame} {r
     | bornS hB hl hc hst' => exact act hs (.bornS (hW.B.1 hB) (hW.L _ _ _ hl) hc hst')
     | bornV hB hl hc hc' hn => exact act hs (.bornV (hW.B.1 hB) (hW.L _ _ _ hl) hc hc' hn)
     | dead hB hn => exact act hs (.dead (hW.B.1 hB) hn)
-    | o4B hB hbr hf' hpe hpe' he hb hne hnb =>
-      exact act hs (.o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne hnb)
+    | o4B hB hbr hf' hpe hpe' he hb hne hnb hE =>
+      exact act hs (.o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne hnb
+        (fun h => hE (hW.E.2 h)))
     | o4Alloc1 hB hr hs' hce hpe he hc hnc =>
       exact act hs (.o4Alloc1 (hW.B.1 hB) (hW.HR _ _ hr) hs' hce (hW.R ▸ hpe) (he.mono hW) (hc.mono hW) hnc)
     | o4Bind hB hc => exact act hs (.o4Bind (hW.B.1 hB) (hc.mono hW))
@@ -286,6 +287,10 @@ theorem Sim.dec_frame_sz {F : Frame} {x : Tm} (hF : F.ok) {E₀ : List Frame} {r
       exact Dec.frame (F' := .settle _) (fun _ hW' => (FrS.settle hl).mono (hW.trans hW')) trivial
         (ih W' μ _ (h₁.mono hW) hst fun hB => let ⟨a, b⟩ := hcl hB;
           ⟨closed_frame_inner (F := .settle _) a, closed_frame_inner (F := .settle _) b⟩)
+    | etaC _ _ _ hf =>
+      subst hs
+      exact (vov_false (fun hv => not_value_plugs hrv (E₀ ++ [F]) (by rw [plug_snoc, ← hxr]; exact hv))
+        (fun j h => by cases F <;> simp [Frame.plug] at h) hf).elim
     | _ =>
       cases F <;> simp only [Frame.plug] at hs <;> cases hs
 

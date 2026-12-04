@@ -51,7 +51,7 @@ theorem raise_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ 
       (fun _ _ h => by cases h) (fun _ _ h => by cases h)
       _ _ rfl (hE.cons' hF) μ₂ hst (fun _ => ⟨hcl₁, hcl₂ _ _ .refl⟩) with
     ⟨W', μ₂', E₀, E₁, a, b, E₂, hj, hEq, ha, hfr, hE₂, hact⟩ |
-    ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
+    ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs, -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
   · have hE₀ : OkE E₀ := fun G hG => (hE.cons' hF) G (hEq ▸ List.mem_append_left _ hG)
     rcases hact.eq_raise (hj.st _ hst) hv hnc hE₀ hEq ha with
       ⟨v', b₁, b₂, rfl, rfl, rfl, rfl, hv', hvv⟩ | ⟨l₀, l', e, t, rfl, hH, hhl, hpt, hct⟩
@@ -100,7 +100,7 @@ theorem unw_sim {root : Roots} {Λ Λ₂ : List Rgn} {μ μ₂ : List Tm} {τ : 
       (fun _ _ h => by cases h) (fun _ _ h => by cases h)
       _ _ rfl (hE.cons' hF) μ₂ hst (fun _ => ⟨hcl₁, hcl₂ _ _ .refl⟩) with
     ⟨W', μ₂', E₀, E₁, a₀, b₀, E₂, hj, hEq, ha, hfr, hE₂, hact⟩ |
-    ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
+    ⟨W', μ₂', E₂, r₂, hj, hfr, hE₂, hs, -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
   · have hE₀ : OkE E₀ := fun G hG => (hE.cons' hF) G (hEq ▸ List.mem_append_left _ hG)
     rcases hact.eq_unw (hj.st _ hst) hnc hE₀ hEq ha with
       ⟨ℓ', k, u', b₁, b₂, rfl, rfl, rfl, rfl, hl, hu⟩ | ⟨l₀, l', e, t, rfl, hH, hhl, hpt, hct⟩

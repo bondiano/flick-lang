@@ -24,8 +24,9 @@ def CfgR (W : World) (c₁ c₂ : Cfg) : Prop :=
   ThR W c₁.mem none c₁.main c₂.main ∧ StR W c₁.mem c₂.mem ∧ RgsR W c₁.mem none c₁.rgs c₂.rgs
 
 /-- The threads of a configuration are closed, have no lazy cell where a pattern reads, every
-pattern match binds only values, settle frames match running cells (`CfgSettle`), and every done
-cell holds a closed value, a raised value, or `todo` (`DoneCell`). -/
+pattern match binds only values, settle frames match running cells (`CfgSettle`), every done
+cell holds a closed value, a raised value, or `todo` (`DoneCell`), and the threads keep what
+typing says of eta (`Tm.EtaInv`). -/
 structure CfgClosed (c : Cfg) : Prop where
   main_closed : c.main.Closed
   main_noLz : ¬ c.main.LzTop .any
@@ -34,6 +35,9 @@ structure CfgClosed (c : Cfg) : Prop where
     ∀ k ∈ g.kids, k.Closed ∧ ¬ k.LzTop .any ∧ k.MatchVals
   settle : CfgSettle c
   done : ∀ (i : Nat) (o : Tm), c.mem[i]? = some (.done o) → DoneCell o
+  /-- What typing gives the threads about eta (`Tm.EtaInv`). -/
+  main_eta : c.main.EtaInv
+  kids_eta : ∀ (p : Nat) (g : Rgn), c.rgs[p]? = some g → ∀ k ∈ g.kids, k.EtaInv
 
 /-- The threads of every configuration a run from `c` reaches are closed, and lazy cells stay
 lazy cells across every step. -/
