@@ -1,0 +1,78 @@
+// Service rows computed by `type let`: a client of a layer of `Log` names
+// what it needs through a policy. `provide` builds the layer, then runs the
+// body, in that order, and a failure to build the layer is the client's.
+module Language.TypeServices exposing (tests)
+
+service Log =
+  line : String ->{} Unit
+
+service Config =
+  mode : Unit ->{} String
+
+type error BuildFailed = BuildFailed String
+  deriving Show
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type LogNeeds : ServiceRow -> ServiceRow -> ServiceRow
+type let LogNeeds inputs body = JoinServices inputs (WithoutLog body)
+
+/// Lines in the order they were noted.
+type alias Notes = Ref (List String)
+
+note : Notes -> String ->{} Unit
+let note notes text = Ref.set notes (Ref.get notes ++ [text])
+
+with_log : Layer ri el {Log} -> Eff rb eb a -> Eff (LogNeeds ri rb) (el + eb) a
+let with_log layer work = task { provide layer { await work } }
+
+/// A layer of `Log` that reads `Config` when it is built.
+logger : Notes -> Layer {Config} none {Log}
+let logger notes =
+  Layer.effect
+    Log
+    (task {
+      note notes ("built " ++ Config.mode ())
+      { line = note notes }
+    })
+
+broken : Layer none {BuildFailed} {Log}
+let broken = Layer.effect Log (task { Fail.fail (BuildFailed "no log") })
+
+config : Layer none none {Config}
+let config = Layer.succeed Config { mode = fun () -> "test" }
+
+tests : List Test.Test
+let tests = [
+  Test.effect_test
+    "the layer is built before the body runs"
+    (task {
+      let notes = Ref.make []
+      let work : Eff {Log, Config} none Int = task {
+        Log.line ("body " ++ Config.mode ())
+        7
+      }
+      // `LogNeeds {Config} {Log, Config}` is `{Config}`
+      let client : Eff {Config} none Int = with_log (logger notes) work
+      let result = provide config { await client }
+      Test.check (Test.equal (7, ["built test", "body test"]) (result, Ref.get notes))
+    }),
+  Test.effect_test
+    "a layer that fails to build fails the client"
+    (task {
+      let notes = Ref.make []
+      let work : Eff {Log} none String = task {
+        note notes "body"
+        "ran"
+      }
+      let client : Eff none {BuildFailed} String = with_log broken work
+      let outcome =
+        try await client with
+        | BuildFailed why -> why
+      Test.check (Test.equal ("no log", []) (outcome, Ref.get notes))
+    }),
+]

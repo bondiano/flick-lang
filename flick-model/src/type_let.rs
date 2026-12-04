@@ -10,17 +10,19 @@
 mod prims;
 mod reduce;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use flick_core::types::{self as fc, Ctor};
 
+use crate::check::map_type_children;
 use crate::check::{Inst, substitute as substitute_all};
 use crate::decls::Decls;
 use crate::syntax::{Name, Path};
 use crate::translate::types::Types;
 use crate::translate::types::index::{INDEX, number};
-use crate::types::{Type, Var};
+use crate::types::{Row, Stage, Type, Var};
 pub(crate) use reduce::Reducer;
 
 /// A body: a pattern for each parameter, then the expression.
@@ -228,6 +230,32 @@ pub fn substitute(t: &Type, map: &[(Name, Type)]) -> Type {
     };
     let map = map.iter().map(|(n, t)| (n.clone(), inst(t))).collect();
     substitute_all(t, &map)
+}
+
+/// Whether `t` holds a row with the variable `n`, where only a row fits.
+pub(crate) fn row_var(t: &Type, n: &Name) -> bool {
+    let named = Var::Named(n.clone());
+    let rows: Vec<&Row> = match t {
+        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => vec![r],
+        Type::Eff(r, e, _) | Type::EffOf(r, e) | Type::Fun(_, Stage::Runtime(r, e), _) => {
+            vec![r, e]
+        }
+        Type::Layer(i, e, o) => vec![i, e, o],
+        _ => Vec::new(),
+    };
+    if rows.iter().any(|r| r.vars.contains(&named)) {
+        return true;
+    }
+    let found = Cell::new(false);
+    map_type_children(
+        t,
+        &|c| {
+            found.set(found.get() || row_var(c, n));
+            c.clone()
+        },
+        &Path::clone,
+    );
+    found.get()
 }
 
 /// `t` with each call of a `type let` in it reduced by the bodies of

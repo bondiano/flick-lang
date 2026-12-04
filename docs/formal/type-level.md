@@ -174,6 +174,16 @@ else waits. This is less complete than compatibility, never unsound, and
 needs no infinitary unification, since an arm never matches against an
 unsolved variable.
 
+## Rows
+
+A `type let` over `ServiceRow` or `ErrorRow` builds a row from its
+parameters: `left + right` is a union, `{-S | r}` a mask. Substituting a
+known row reduces both as the checker of values does, by nominal name, so
+order and repetition do not change the answer, and a mask on a row
+variable stays until the variable is known. The reference model substitutes
+a row only for a row variable: a call that waits there leaves the whole
+template waiting, rather than a row without it.
+
 ## Numbers and symbols
 
 A number of `Nat` or `Int` is an exact integer of at most 128 bits. `+`,
@@ -214,4 +224,5 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Applicable and matchable arrows | `tests/check/fail/types/type_conversion.fl` (implementation only) |
 | Variance and region escape through calls and closures | `tests/check/{pass,fail}/types/type_safety.fl` (implementation only) |
 | Exact numbers, the 128-bit limit, Euclidean `/` and `%`, `Nat` subtraction, Unicode scalars of symbols | `tests/check/{pass,fail}/types/type_literals.fl`, `the_model_computes_numbers_and_symbols_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Formal/TypeLiterals.lean`, `tests/run/codegen/type_literals.fl` on JS, Go and the model, `docs/e2e/type-literals.spec.ts` in the browser compiler |
+| Service rows computed by `type let`: union, mask on an open row, a call as a whole arrow row, `FLICK-E002`/`E019`/`T002` after reduction | `tests/check/{pass,fail}/types/type_services.fl`, `the_model_computes_service_rows_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeServices` (layer build before body, on JS and Go) |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

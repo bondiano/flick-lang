@@ -147,6 +147,18 @@ impl Checker<'_> {
         kind
     }
 
+    /// Whether `item` applies a `type let` that computes a row of `kind`,
+    /// which stands for a whole row, as a row variable does.
+    pub(super) fn computes_row(&self, item: &Node, kind: &Kind) -> bool {
+        self.declared(item).is_some_and(|def| {
+            let mut result = self.kinds.resolve(&def.kind);
+            while let Kind::Arrow(_, r) | Kind::Fun(_, r) = result {
+                result = self.kinds.resolve(&r);
+            }
+            matches!(def.form, Form::TypeLet { .. }) && result == *kind
+        })
+    }
+
     /// The declaration of the name `item` is or applies, without a diagnostic.
     fn declared(&self, item: &Node) -> Option<&TypeDef> {
         let head = if item.kind == K::AppType {

@@ -8,15 +8,15 @@
 //! stack; a reduction past its budget of steps waits too.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use flick_core::types as fc;
 
-use super::{Body, Expr, Pat, apply, prims, substitute};
+use super::{Body, Expr, Pat, apply, prims, row_var, substitute};
 use crate::check::map_type_children;
-use crate::syntax::Path;
+use crate::syntax::{Name, Path};
 use crate::translate::types::index::{GAP, INDEX};
-use crate::types::Type;
+use crate::types::{Row, Type};
 
 /// The calls one reduction may run, as flick-core allows.
 const STEPS: u32 = 100_000;
@@ -115,7 +115,10 @@ impl<'a> Reducer<'a> {
         Ok(match e {
             Expr::Var(i) => local(i),
             Expr::Ty(t, names) => {
-                let map: Vec<_> = names.iter().map(|(n, i)| (n.clone(), local(i))).collect();
+                let mut map = Vec::new();
+                for (n, i) in names {
+                    map.push((n.clone(), self.row_value(t, n, local(i))?));
+                }
                 substitute(t, &map)
             }
             Expr::If(condition, yes, no) => {
@@ -207,6 +210,24 @@ impl<'a> Reducer<'a> {
             fc::Op::Ge => truth(x >= y),
             _ => prims::constant(&prims::arithmetic(op, &x, &y, kind == "Nat").ok_or(Wait)?),
         })
+    }
+
+    /// What the name `n` of the template `t` stands for: a row where `t`
+    /// holds `n` as a row variable, which a call that waits is not yet, so
+    /// the template waits for it.
+    fn row_value(&self, t: &Type, n: &Name, value: Type) -> Result<Type, Wait> {
+        if matches!(value, Type::Errors(_)) || !row_var(t, n) {
+            return Ok(value);
+        }
+        match self.force(&value)? {
+            row @ Type::Errors(_) => Ok(row),
+            Type::Var(v) => {
+                let mut row = Row::default();
+                row.add_var(&v, &BTreeSet::new());
+                Ok(Type::Errors(row))
+            }
+            _ => Err(Wait),
+        }
     }
 
     /// `t` at its head, needed outside tail position.

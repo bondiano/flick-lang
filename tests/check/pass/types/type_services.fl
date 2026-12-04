@@ -1,0 +1,92 @@
+// Service rows computed by `type let`: unions and masks of nominal
+// services, reduced where a type is written, which the checker of values
+// then holds the body to.
+module App.TypeServices exposing (
+  Needs(..),
+  production,
+  reordered,
+  absent,
+  opened,
+  with_log,
+  ints,
+  apart,
+  named,
+  quiet,
+  config_needs,
+  job,
+)
+
+service Log =
+  line : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+service Config =
+  get : String ->{} String
+
+service Store a =
+  get : Unit ->{} a
+
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type LogNeeds : ServiceRow -> ServiceRow -> ServiceRow
+type let LogNeeds inputs body = JoinServices inputs (WithoutLog body)
+
+type ProductionNeeds : ServiceRow -> ServiceRow
+type let ProductionNeeds = LogNeeds {Config}
+
+// the whole service `Store` out of an unknown row, or one instance named
+type WithoutStore : ServiceRow -> ServiceRow
+type let WithoutStore r = {-Store | r}
+
+type WithStoreInt : ServiceRow -> ServiceRow
+type let WithStoreInt r = {Store Int | r}
+
+type Job : ServiceRow -> Type
+type let Job r = Unit ->{r} Unit
+
+// a type that only carries a row, to compare computed rows
+type Needs (r : ServiceRow) = Needs
+
+production : Needs (ProductionNeeds {Log, Clock, Config}) -> Needs {Clock, Config}
+let production n = n
+
+// order and a repeated service do not change the answer
+reordered : Needs (ProductionNeeds {Config, Log, Clock, Log}) -> Needs {Config, Clock}
+let reordered n = n
+
+// a mask on a row without `Log` leaves it as it is
+absent : Needs (WithoutLog {Clock}) -> Needs {Clock}
+let absent n = n
+
+// on an unknown row the mask stays: it does not choose `r = none`
+opened : Needs (WithoutLog r) -> Needs {-Log | r}
+let opened n = n
+
+with_log : Layer ri el {Log} -> Eff rb eb a -> Eff (LogNeeds ri rb) (el + eb) a
+let with_log layer work = task { provide layer { await work } }
+
+ints : Layer none none {Store Int}
+let ints = Layer.succeed Store { get = fun () -> 42 }
+
+apart : Layer none none {Store Int} -> Eff (WithoutStore s) none a ->{s} a
+let apart layer t = provide layer { await t }
+
+named : Layer none none {Store Int} -> Eff (WithStoreInt s) none a ->{s} a
+let named layer t = provide layer { await t }
+
+// a computed row stands for the whole row of an arrow
+quiet : Unit ->{ProductionNeeds {Log, Config}} String
+let quiet () = Config.get "mode"
+
+config_needs : Eff (ProductionNeeds {Log}) none String
+let config_needs = task { Config.get "mode" }
+
+// `Job none` runs with no services, which is not a pure function
+job : Job none
+let job () = ()

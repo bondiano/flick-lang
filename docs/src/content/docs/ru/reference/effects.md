@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: d6e342f694f2294c
+source_hash: 8d52e87fbb37ffc8
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -107,6 +107,45 @@ let log_all = each (fun n -> Log.info "number")
 Чистую функцию тоже можно передать вместо эффектной: компилятор
 преобразует её в эффектную. Обратного преобразования нет:
 эффектная функция никогда не считается чистой.
+
+### Строки, вычисленные `type let`
+
+[`type let`](../syntax/#типы-строки-и-кинды) над `ServiceRow` задаёт общую
+для сигнатур политику строк: `left + right` объединяет две строки, а
+`{-Log | r}` убирает из строки `Log`. Вызов вычисляется там, где записан
+тип, и проверка значений затем сверяет тело с полученной строкой. Вызов
+заменяет целую строку, в том числе в стрелке: `->{ProductionNeeds r}`.
+
+```flick
+# service Log =
+#   info : String ->{} Unit
+# service Config =
+#   mode : Unit ->{} String
+#
+type JoinServices : ServiceRow -> ServiceRow -> ServiceRow
+type let JoinServices left right = left + right
+
+type WithoutLog : ServiceRow -> ServiceRow
+type let WithoutLog r = {-Log | r}
+
+type LogNeeds : ServiceRow -> ServiceRow -> ServiceRow
+type let LogNeeds inputs body = JoinServices inputs (WithoutLog body)
+
+with_log : Layer ri el {Log} -> Eff rb eb a -> Eff (LogNeeds ri rb) (el + eb) a
+let with_log layer work = task {
+  provide layer { await work }
+}
+```
+
+`LogNeeds {Config} {Log, Config}` равно `{Config}`: входы слоя и то, что
+кроме `Log` нужно телу, каждое один раз, в любом порядке. На переменной
+строки маска остаётся, `WithoutLog r` равно `{-Log | r}`, пока `r`
+неизвестна; `r = none` никогда не выбирается. Политика вычисляет только
+сигнатуру: без `provide` тело выше по-прежнему требует `Log`
+(`FLICK-E002`). Маска на переменной убирает сервис по имени, поэтому
+`{-Store | s}` — безопасный вход для слоя `Store Int`, а строка, которая
+может содержать `Store String`, по-прежнему даёт `FLICK-E019`. `ErrorRow`
+там, где ожидается `ServiceRow`, — ошибка кинда (`FLICK-T002`).
 
 ## Пустые строки: `none`
 
