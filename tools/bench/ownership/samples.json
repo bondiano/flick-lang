@@ -1,0 +1,1916 @@
+{
+  "metadata": {
+    "revision": "feaee23e3d18d307241784e07732398282abaa3c",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "node": "v24.18.0",
+    "go": "go version go1.27.4 darwin/arm64",
+    "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "flick": "flick 0.2.0",
+    "compilerSha256": "e03f1445c6b46b6bfbbace1be16a0b246c62d0618a5a8933c3b86b4626773172",
+    "backendSha256": {
+      "go": "c6bf4dc47fb235674d21e1d7ff6a257b93e99e9843532466ed1e7a0de7e23543",
+      "wasm": "7489c0765ab60e5db62dcf590c0c88dc8e3f06966ea9a8c3919961c858c2cb24"
+    },
+    "pairs": 9,
+    "collectedAt": "2026-12-04T05:27:46.496965+00:00",
+    "processor": "Apple M4 Max",
+    "memoryBytes": 68719476736
+  },
+  "js": [
+    {
+      "pair": 1,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1154.52473125
+    },
+    {
+      "pair": 1,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.27735
+    },
+    {
+      "pair": 1,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1.98645
+    },
+    {
+      "pair": 1,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.97864375
+    },
+    {
+      "pair": 1,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.0953
+    },
+    {
+      "pair": 2,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.10495625
+    },
+    {
+      "pair": 2,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.69193125
+    },
+    {
+      "pair": 2,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.4427125
+    },
+    {
+      "pair": 2,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.16355
+    },
+    {
+      "pair": 2,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1177.5078125
+    },
+    {
+      "pair": 3,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1173.99401875
+    },
+    {
+      "pair": 3,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.26953125
+    },
+    {
+      "pair": 3,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.12214375
+    },
+    {
+      "pair": 3,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 11.59556875
+    },
+    {
+      "pair": 3,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.24296875
+    },
+    {
+      "pair": 4,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.13803125
+    },
+    {
+      "pair": 4,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 12.03359375
+    },
+    {
+      "pair": 4,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1.93905
+    },
+    {
+      "pair": 4,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 8.88514375
+    },
+    {
+      "pair": 4,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1175.372925
+    },
+    {
+      "pair": 5,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1165.21926875
+    },
+    {
+      "pair": 5,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.8869875
+    },
+    {
+      "pair": 5,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.3599
+    },
+    {
+      "pair": 5,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 10.99999375
+    },
+    {
+      "pair": 5,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.29193125
+    },
+    {
+      "pair": 6,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.118225
+    },
+    {
+      "pair": 6,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.8791625
+    },
+    {
+      "pair": 6,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.16354375
+    },
+    {
+      "pair": 6,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.08125
+    },
+    {
+      "pair": 6,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1155.39584375
+    },
+    {
+      "pair": 7,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1170.43151875
+    },
+    {
+      "pair": 7,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.02890625
+    },
+    {
+      "pair": 7,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.131775
+    },
+    {
+      "pair": 7,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.9500125
+    },
+    {
+      "pair": 7,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.14895625
+    },
+    {
+      "pair": 8,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.0771
+    },
+    {
+      "pair": 8,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.97135625
+    },
+    {
+      "pair": 8,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.88984375
+    },
+    {
+      "pair": 8,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.66561875
+    },
+    {
+      "pair": 8,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1161.53593125
+    },
+    {
+      "pair": 9,
+      "mode": "overlay",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 1168.631775
+    },
+    {
+      "pair": 9,
+      "mode": "shape-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 8.9197875
+    },
+    {
+      "pair": 9,
+      "mode": "owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 2.17995
+    },
+    {
+      "pair": 9,
+      "mode": "shared-copy",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 9.6632875
+    },
+    {
+      "pair": 9,
+      "mode": "shared-owned",
+      "node": "v24.18.0",
+      "steps": 20000,
+      "rounds": 8,
+      "nsPerUpdate": 4.1265625
+    }
+  ],
+  "go": [
+    {
+      "pair": 1,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 4033410.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 1,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 786729.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 1,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3136417.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 1,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2091417.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 2,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2050556.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 2,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3175934.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 2,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 783809.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 2,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 2987521.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 3,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3065795.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 3,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 777938.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 3,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3184746.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 3,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2114438.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 4,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2068104.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 4,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3222840.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 4,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 804188.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 4,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3152493.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 5,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3096451.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 5,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 774021.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 5,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3209358.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 5,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2096042.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 6,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2078799.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 6,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3158747.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 6,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 798576.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 6,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3027417.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 7,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3011927.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 7,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 781635.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 7,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3175118.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 7,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2091809.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 8,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2090302.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    },
+    {
+      "pair": 8,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3115847.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 8,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 780000.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 8,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3107392.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 9,
+      "mode": "persistent",
+      "inserts": 10000,
+      "nsPerMap": 3147642.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 9,
+      "mode": "owned",
+      "inserts": 10000,
+      "nsPerMap": 777917.0,
+      "bytesPerMap": 1559216,
+      "allocsPerMap": 32386
+    },
+    {
+      "pair": 9,
+      "mode": "shared-persistent",
+      "inserts": 10000,
+      "nsPerMap": 3205819.0,
+      "bytesPerMap": 9140984,
+      "allocsPerMap": 102329
+    },
+    {
+      "pair": 9,
+      "mode": "shared-owned",
+      "inserts": 10000,
+      "nsPerMap": 2159458.0,
+      "bytesPerMap": 5726680,
+      "allocsPerMap": 69873
+    }
+  ],
+  "goProgram": {
+    "output": [
+      16668333,
+      5000,
+      31250000
+    ],
+    "gogc": "400",
+    "compilerSha256": "e03f1445c6b46b6bfbbace1be16a0b246c62d0618a5a8933c3b86b4626773172",
+    "samples": [
+      {
+        "pair": 1,
+        "mode": "persistent",
+        "wallNs": 16301291
+      },
+      {
+        "pair": 1,
+        "mode": "fresh",
+        "wallNs": 12098208
+      },
+      {
+        "pair": 2,
+        "mode": "fresh",
+        "wallNs": 10927625
+      },
+      {
+        "pair": 2,
+        "mode": "persistent",
+        "wallNs": 12057042
+      },
+      {
+        "pair": 3,
+        "mode": "persistent",
+        "wallNs": 11672333
+      },
+      {
+        "pair": 3,
+        "mode": "fresh",
+        "wallNs": 9456417
+      },
+      {
+        "pair": 4,
+        "mode": "fresh",
+        "wallNs": 9225000
+      },
+      {
+        "pair": 4,
+        "mode": "persistent",
+        "wallNs": 10445166
+      },
+      {
+        "pair": 5,
+        "mode": "persistent",
+        "wallNs": 10631166
+      },
+      {
+        "pair": 5,
+        "mode": "fresh",
+        "wallNs": 9100125
+      },
+      {
+        "pair": 6,
+        "mode": "fresh",
+        "wallNs": 8555167
+      },
+      {
+        "pair": 6,
+        "mode": "persistent",
+        "wallNs": 9917167
+      },
+      {
+        "pair": 7,
+        "mode": "persistent",
+        "wallNs": 9710875
+      },
+      {
+        "pair": 7,
+        "mode": "fresh",
+        "wallNs": 8920125
+      },
+      {
+        "pair": 8,
+        "mode": "fresh",
+        "wallNs": 9266917
+      },
+      {
+        "pair": 8,
+        "mode": "persistent",
+        "wallNs": 10737834
+      },
+      {
+        "pair": 9,
+        "mode": "persistent",
+        "wallNs": 10558250
+      },
+      {
+        "pair": 9,
+        "mode": "fresh",
+        "wallNs": 9093042
+      }
+    ]
+  },
+  "wasm": {
+    "backend": "wasm/node",
+    "node": "v24.18.0",
+    "v8": "13.6.233.17-node.50",
+    "compiler": "flick 0.2.0",
+    "backendSha256": "7489c0765ab60e5db62dcf590c0c88dc8e3f06966ea9a8c3919961c858c2cb24",
+    "moduleSha256": "4417c5facdf0db4b64549cad5754c3a2adac4d2ae9e436e5dc41610769ac7411",
+    "iterations": 200000,
+    "samples": 3,
+    "staticWorkPerUpdate": {
+      "current": {
+        "allocations": 2,
+        "fieldCopyBytes": 32,
+        "arenaBytes": 40
+      },
+      "copy": {
+        "allocations": 1,
+        "fieldCopyBytes": 32,
+        "arenaBytes": 32
+      },
+      "owned": {
+        "allocations": 0,
+        "fieldCopyBytes": 0,
+        "arenaBytes": 0
+      }
+    },
+    "sharedArenaBytes": {
+      "current": 8000000,
+      "copy": 6400008,
+      "owned": 40
+    },
+    "processes": 9,
+    "rows": [
+      {
+        "process": 1,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1697833,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 1,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1674542,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 1,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1457833,
+        "arenaBytes": 0
+      },
+      {
+        "process": 1,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1726375,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 1,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1456959,
+        "arenaBytes": 0
+      },
+      {
+        "process": 1,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1613208,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 1,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1356000,
+        "arenaBytes": 0
+      },
+      {
+        "process": 1,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1636542,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 1,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1731125,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 2,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1821750,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 2,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 2076708,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 2,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1503166,
+        "arenaBytes": 0
+      },
+      {
+        "process": 2,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 2065000,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 2,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1505042,
+        "arenaBytes": 0
+      },
+      {
+        "process": 2,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1703250,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 2,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1411625,
+        "arenaBytes": 0
+      },
+      {
+        "process": 2,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1634625,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 2,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1640958,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 3,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1762083,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 3,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1722834,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 3,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1502291,
+        "arenaBytes": 0
+      },
+      {
+        "process": 3,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1738542,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 3,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1326333,
+        "arenaBytes": 0
+      },
+      {
+        "process": 3,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1614208,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 3,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1345667,
+        "arenaBytes": 0
+      },
+      {
+        "process": 3,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1688166,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 3,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1653334,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 4,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1747208,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 4,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 2128875,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 4,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1501959,
+        "arenaBytes": 0
+      },
+      {
+        "process": 4,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1942875,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 4,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1450625,
+        "arenaBytes": 0
+      },
+      {
+        "process": 4,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1606792,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 4,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1374208,
+        "arenaBytes": 0
+      },
+      {
+        "process": 4,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1643625,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 4,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1703333,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 5,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1751458,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 5,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1721666,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 5,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1502417,
+        "arenaBytes": 0
+      },
+      {
+        "process": 5,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1701209,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 5,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1438375,
+        "arenaBytes": 0
+      },
+      {
+        "process": 5,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1636333,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 5,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1417250,
+        "arenaBytes": 0
+      },
+      {
+        "process": 5,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1662417,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 5,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1652667,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 6,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1777167,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 6,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1771333,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 6,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1528125,
+        "arenaBytes": 0
+      },
+      {
+        "process": 6,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1826417,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 6,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1432875,
+        "arenaBytes": 0
+      },
+      {
+        "process": 6,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1728375,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 6,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1464000,
+        "arenaBytes": 0
+      },
+      {
+        "process": 6,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1725708,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 6,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1706375,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 7,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1742208,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 7,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1706541,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 7,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1500125,
+        "arenaBytes": 0
+      },
+      {
+        "process": 7,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1788625,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 7,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1398667,
+        "arenaBytes": 0
+      },
+      {
+        "process": 7,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1581334,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 7,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1418041,
+        "arenaBytes": 0
+      },
+      {
+        "process": 7,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1607084,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 7,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1642833,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 8,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1807791,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 8,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1769667,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 8,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1527250,
+        "arenaBytes": 0
+      },
+      {
+        "process": 8,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1777667,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 8,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1406375,
+        "arenaBytes": 0
+      },
+      {
+        "process": 8,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1652792,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 8,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1454709,
+        "arenaBytes": 0
+      },
+      {
+        "process": 8,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1655208,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 8,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1738625,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 9,
+        "sample": 1,
+        "variant": "current",
+        "ns": 1837666,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 9,
+        "sample": 1,
+        "variant": "copy",
+        "ns": 1829750,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 9,
+        "sample": 1,
+        "variant": "owned",
+        "ns": 1506250,
+        "arenaBytes": 0
+      },
+      {
+        "process": 9,
+        "sample": 2,
+        "variant": "copy",
+        "ns": 1764042,
+        "arenaBytes": 6400000
+      },
+      {
+        "process": 9,
+        "sample": 2,
+        "variant": "owned",
+        "ns": 1503500,
+        "arenaBytes": 0
+      },
+      {
+        "process": 9,
+        "sample": 2,
+        "variant": "current",
+        "ns": 1732250,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 9,
+        "sample": 3,
+        "variant": "owned",
+        "ns": 1409208,
+        "arenaBytes": 0
+      },
+      {
+        "process": 9,
+        "sample": 3,
+        "variant": "current",
+        "ns": 1650584,
+        "arenaBytes": 8000000
+      },
+      {
+        "process": 9,
+        "sample": 3,
+        "variant": "copy",
+        "ns": 1762541,
+        "arenaBytes": 6400000
+      }
+    ]
+  },
+  "vm": [
+    {
+      "pair": 1,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 63012459,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 1,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 13490875,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 1,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 10935250,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 1,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 10162084,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 2,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 11975708,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 2,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 40945708,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 2,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9093458,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 2,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9301625,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 3,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 41529166,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 3,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 13587250,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 3,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9172166,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 3,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9101083,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 4,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 12560375,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 4,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 42032042,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 4,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9150333,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 4,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9155958,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 5,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 41351458,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 5,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 13326750,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 5,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9339375,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 5,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9339625,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 6,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 13005208,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 6,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 40653291,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 6,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 8997334,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 6,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9122583,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 7,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 42434417,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 7,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 12269500,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 7,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9341042,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 7,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 8931042,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 8,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 12432292,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 8,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 42863084,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 8,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9320958,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 8,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9302250,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 9,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 1000000,
+      "dups": 1000000,
+      "elapsedNs": 40781333,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 9,
+      "allocations": 0,
+      "checksum": 5000000,
+      "drops": 0,
+      "dups": 0,
+      "elapsedNs": 11903791,
+      "iterations": 1000000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 0,
+      "scope": "local",
+      "target": "vm"
+    },
+    {
+      "pair": 9,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 8918792,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "baseline",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    },
+    {
+      "pair": 9,
+      "allocations": 80000,
+      "checksum": 100000,
+      "drops": 120000,
+      "dups": 40000,
+      "elapsedNs": 9965708,
+      "iterations": 20000,
+      "kernel": "named-boxed-projection",
+      "liveAtExit": 0,
+      "mode": "candidate",
+      "reuseFallbacks": 20000,
+      "scope": "shared",
+      "target": "vm"
+    }
+  ]
+}
