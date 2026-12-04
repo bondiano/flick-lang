@@ -2,6 +2,8 @@
 
 The runner compares the Rust and Flick implementations of the `validate` block in [the typed DSL example](../../examples/typed-dsl/README.md). Both components implement the same plugin world and run on the production compiler host. The benchmark measures latency, guest fuel, release build times and component size.
 
+The [4 December 2026 baseline](results/typed-dsl-2026-12-04/README.md) includes median and p95 timings, guest fuel, release component sizes and the raw observations.
+
 ## Run
 
 Use the repository's pinned Rust and Node toolchains. Install the example dependencies, build the release host with plugin support, and build both guests. From the repository root:
@@ -20,7 +22,7 @@ node tools/plugin-bench/run.mjs --quick
 node tools/plugin-bench/run.mjs --out target/plugin-bench/full
 ```
 
-Choose an empty results directory. By default the runner creates a timestamped directory under `target/plugin-bench/`. Run a published baseline on an otherwise idle machine from the measured commit. The runner verifies the example's output, diagnostics and editor behavior before timing, then checks that the compiler, official backend components and both guest binaries retain their initial SHA-256 through the run. Its scratch workspace is removed at exit.
+Choose an empty results directory. After building the release inputs, `just plugin-bench` runs the full protocol in a timestamped directory under `target/plugin-bench/`. Run a published baseline on an otherwise idle machine from the measured commit. The runner verifies the example's output, diagnostics and editor behavior before timing, then checks that the compiler, official backend components and both guest binaries retain their initial SHA-256 through the run. Its scratch workspace is removed at exit.
 
 | Pairs or invocations per guest | Full | Quick | Option |
 | --- | ---: | ---: | --- |

@@ -28,6 +28,14 @@ expression, diagnostic codes and UTF-8 byte ranges, completions and hover.
 To check two other builds, pass their paths to `check.mjs` in Rust, Flick order.
 `just wasm-plugins` includes the example in CI.
 
+To try the Flick guest directly in the example app, install the component at
+the path declared in the library manifest. The app prints `Ok 42`.
+
+```sh
+cp examples/typed-dsl/plugin/flick/dist/component.wasm examples/typed-dsl/library/validation.wasm
+target/debug/flick --offline --project examples/typed-dsl/app run
+```
+
 ## Edit the Flick plugin
 
 [Guest.fl](plugin/flick/src/Validation/Guest.fl) implements four methods of
@@ -47,4 +55,5 @@ cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin 
 The [English guide](../../docs/src/content/docs/handbook/typed-dsl.md) and
 [Russian guide](../../docs/src/content/docs/ru/handbook/typed-dsl.md) explain
 how the library exports the `validate` head. The [benchmark](../../tools/plugin-bench/README.md)
-compares both components on the same host.
+compares both components on the same host. The [recorded baseline](../../tools/plugin-bench/results/typed-dsl-2026-12-04/README.md)
+contains the timings, fuel counts and component sizes.
