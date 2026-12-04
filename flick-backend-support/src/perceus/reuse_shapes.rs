@@ -5,7 +5,7 @@ use crate::ir::{Pat, Rep};
 
 /// Static knowledge of a heap cell's optional [`CellLayout`] descriptor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LayoutKnowledge {
+pub enum LayoutKnowledge {
     /// Layout descriptor not known statically; defer compatibility check to runtime.
     Unknown,
     /// Exact layout descriptor known statically from construction/reuse site.
@@ -16,7 +16,7 @@ pub(crate) enum LayoutKnowledge {
 /// unproductive `DropReuse` operations and to match capacities and cell layouts
 /// accurately. Runtime uniqueness and layout checks remain mandatory for soundness.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CandidateShape {
+pub enum CandidateShape {
     /// Statically known non-reusable (immediate, string, closure, task, `$match`, etc.).
     Never,
     /// Tagged constructor/tuple/list with exact physical field count (`ordinary + dicts`)
@@ -127,7 +127,7 @@ pub(crate) fn pattern_shape(pat: &Pat) -> CandidateShape {
 /// Computes the combined scrutinee shape across all arms of a `match` expression,
 /// allowing wildcard fallback arms to dynamically reuse ADT/record scrutinees
 /// without emitting speculative `DropReuse` on scalar/literal matches.
-pub(crate) fn arms_scrutinee_shape<'a>(pats: impl IntoIterator<Item = &'a Pat>) -> CandidateShape {
+pub fn arms_scrutinee_shape<'a>(pats: impl IntoIterator<Item = &'a Pat>) -> CandidateShape {
     let mut acc: Option<CandidateShape> = None;
     for pat in pats {
         let shape = pattern_shape(pat);
