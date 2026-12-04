@@ -20,8 +20,8 @@ vm-plugin-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
 
 [features]
 # the plugin as a WebAssembly component
-guest = ["flick-plugin/vm-guest"]
+guest = ["dep:flick-plugin", "flick-plugin/vm-guest"]
 
 [dependencies]
 ciborium = "0.2.2"
-flick-plugin = { path = "../../../../flick-plugin" }
+flick-plugin = { path = "../../../../flick-plugin", optional = true }

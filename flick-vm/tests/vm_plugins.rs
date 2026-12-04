@@ -12,6 +12,7 @@ use flick_backend::{
 };
 use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
+use flick_vm::tier1::DisasmScope;
 use flick_vm::{tier1, tier2};
 use vm_plugins_support::{
     EXPECTED_PREPARED, EXPECTED_TIER0, Native, Tier, component, fixture_pass, link, lower_fixture,
@@ -63,6 +64,15 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
     prepared
         .validate_region_wasm()
         .expect("the spliced region is valid wasm");
+    let listing = prepared.tier1().disassemble("App.Main", DisasmScope::All);
+    assert!(
+        listing.contains("intrinsic vm_fixture.hot_mix("),
+        "{listing}"
+    );
+    assert!(
+        listing.contains("host_fn vm_fixture.host_greet("),
+        "{listing}"
+    );
     assert_eq!(
         run(Tier::Two, &lowered, &tier2).as_deref(),
         Ok(EXPECTED_PREPARED)
