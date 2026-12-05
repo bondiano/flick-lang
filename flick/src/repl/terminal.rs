@@ -2,14 +2,19 @@
 
 use std::env;
 use std::io::{self, IsTerminal as _, Stdout, Write};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size,
 };
-use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span, Text};
+use ratatui::{Terminal, TerminalOptions, Viewport};
+use tachyonfx::{EffectRenderer as _, Interpolation, fx};
 
 use super::engine::ReplEngine;
 use super::output::current_terminal_width;
@@ -67,62 +72,174 @@ pub(super) fn write_welcome(
         .ok()
         .filter(|&(columns, _)| columns > 0)
         .map_or_else(current_terminal_width, |(columns, _)| usize::from(columns));
-    render_welcome(stdout, engine.backend_name(), color, width)?;
+    let lines = welcome_lines(engine.backend_name(), color, width);
+    // the banner settles in while the standard library loads behind it
+    if color && animate_welcome(&lines).is_ok() {
+        return Ok(());
+    }
+    write_lines(stdout, &lines)?;
     stdout.flush()
 }
 
-fn render_welcome(
-    stdout: &mut impl Write,
-    backend: &str,
-    color: bool,
-    width: usize,
-) -> io::Result<()> {
+const VIOLET: (u8, u8, u8) = (183, 165, 255);
+const AMBER: Color = Color::Rgb(255, 194, 14);
+const COBALT: (u8, u8, u8) = (91, 157, 255);
+/// How long the banner takes to settle, and the pause between its frames.
+const SETTLE_MS: u32 = 200;
+const FRAME: Duration = Duration::from_millis(16);
+
+/// The welcome banner: the wordmark, the session's backend, and a rail of
+/// what to try first. Without color it is plain text.
+fn welcome_lines(backend: &str, color: bool, width: usize) -> Vec<Line<'static>> {
     const RAIL_WIDTH: usize = 32;
     const COMPACT_WIDTH: usize = 23;
 
-    let (violet, amber, cobalt, reset) = if color {
-        (
-            "\x1b[38;2;183;165;255m",
-            "\x1b[38;2;255;194;14m",
-            "\x1b[38;2;91;157;255m",
-            "\x1b[0m",
-        )
-    } else {
-        ("", "", "", "")
-    };
+    let paint = |style: Style| if color { style } else { Style::default() };
+    let rgb = |(r, g, b): (u8, u8, u8)| Color::Rgb(r, g, b);
+    let dim = paint(Style::default().add_modifier(Modifier::DIM));
+    let key = paint(Style::default().fg(AMBER));
     let version = env!("CARGO_PKG_VERSION");
-    let title = format!("  FLICK  {version} · {backend}");
-    if title.chars().count() > width {
-        writeln!(stdout, "\n  {violet}FLICK{reset}  {version}\n  {backend}\n")?;
-    } else {
-        writeln!(stdout, "\n  {violet}FLICK{reset}  {version} · {backend}\n")?;
+    let mut wordmark = vec![Span::raw("  ")];
+    for (idx, letter) in "FLICK".chars().enumerate() {
+        let shade = gradient(VIOLET, COBALT, idx, 4);
+        let style = Style::default().add_modifier(Modifier::BOLD).fg(rgb(shade));
+        wordmark.push(Span::styled(letter.to_string(), paint(style)));
     }
+    let title = format!("  FLICK  {version} · {backend}");
+    let mut lines = vec![Line::default()];
+    if title.chars().count() > width {
+        wordmark.extend([Span::raw("  "), Span::styled(version, dim)]);
+        lines.extend([
+            Line::from(wordmark),
+            Line::from(vec![Span::raw("  "), Span::styled(backend.to_owned(), key)]),
+        ]);
+    } else {
+        wordmark.extend([
+            Span::raw("  "),
+            Span::styled(version, dim),
+            Span::styled(" · ", dim),
+            Span::styled(backend.to_owned(), key),
+        ]);
+        lines.push(Line::from(wordmark));
+    }
+    lines.push(Line::default());
 
     for (track, accent, label, keys) in [
-        ("    ╭────●", violet, "Explore", ":ls  :doc"),
-        ("●───┼────●", amber, "Run", "Enter"),
-        ("    ╰────●", cobalt, "Inspect", ":bc  :tui"),
+        ("    ╭────●", rgb(VIOLET), "Explore", ":ls  :doc"),
+        ("●───┼────●", AMBER, "Run", "Enter"),
+        ("    ╰────●", rgb(COBALT), "Inspect", ":bc  :tui"),
     ] {
+        let accent = paint(Style::default().fg(accent));
+        let keys = Span::styled(keys, key);
         match width {
-            RAIL_WIDTH.. => {
-                writeln!(stdout, "  {accent}{track}{reset}  {label:<7}  {keys}")?;
-            }
-            COMPACT_WIDTH.. => {
-                writeln!(stdout, "  {accent}●{reset}  {label:<7}  {keys}")?;
-            }
-            _ => writeln!(stdout, "  {accent}●{reset}  {label}\n     {keys}")?,
+            RAIL_WIDTH.. => lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(track, accent),
+                Span::raw(format!("  {label:<7}  ")),
+                keys,
+            ])),
+            COMPACT_WIDTH.. => lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled("●", accent),
+                Span::raw(format!("  {label:<7}  ")),
+                keys,
+            ])),
+            _ => lines.extend([
+                Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled("●", accent),
+                    Span::raw(format!("  {label}")),
+                ]),
+                Line::from(vec![Span::raw("     "), keys]),
+            ]),
         }
     }
-    writeln!(stdout, "\n  :? help · :q quit\n")
+    lines.extend([
+        Line::default(),
+        Line::from(vec![
+            Span::raw("  "),
+            Span::styled(":?", key),
+            Span::styled(" help · ", dim),
+            Span::styled(":q", key),
+            Span::styled(" quit", dim),
+        ]),
+        Line::default(),
+    ]);
+    lines
+}
+
+/// Step `step` of `steps` between two colors.
+fn gradient(from: (u8, u8, u8), to: (u8, u8, u8), step: usize, steps: usize) -> (u8, u8, u8) {
+    let mix = |a: u8, b: u8| {
+        let (a, b) = (i64::from(a), i64::from(b));
+        let step = i64::try_from(step).unwrap_or(0);
+        let steps = i64::try_from(steps.max(1)).unwrap_or(1);
+        u8::try_from(a + (b - a) * step / steps).unwrap_or(u8::MAX)
+    };
+    (mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2))
+}
+
+fn write_lines(stdout: &mut impl Write, lines: &[Line<'_>]) -> io::Result<()> {
+    for line in lines {
+        for span in &line.spans {
+            stdout.write_all(span.content.as_bytes())?;
+        }
+        writeln!(stdout)?;
+    }
+    Ok(())
+}
+
+/// Draws the banner below the cursor as it settles, then leaves it in the
+/// scrollback with the cursor on the line after it. Keys typed meanwhile
+/// stay unread for the prompt; raw mode keeps them from echoing.
+fn animate_welcome(lines: &[Line<'static>]) -> io::Result<()> {
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let options = TerminalOptions {
+        viewport: Viewport::Inline(height),
+    };
+    enable_raw_mode()?;
+    let shown = Terminal::with_options(CrosstermBackend::new(io::stdout()), options)
+        .and_then(|mut terminal| settle(&mut terminal, lines));
+    let raw = disable_raw_mode();
+    shown.and(raw)
+}
+
+fn settle(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    lines: &[Line<'static>],
+) -> io::Result<()> {
+    let text = Text::from(lines.to_vec());
+    let mut effect = fx::coalesce((SETTLE_MS, Interpolation::QuadOut));
+    let mut last = Instant::now();
+    loop {
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(last);
+        last = now;
+        terminal.draw(|frame| {
+            let area = frame.area();
+            frame.render_widget(&text, area);
+            frame.render_effect(&mut effect, area, elapsed);
+        })?;
+        if effect.done() {
+            break;
+        }
+        thread::sleep(FRAME);
+    }
+    let bottom = terminal.get_frame().area().bottom();
+    terminal.set_cursor_position((0, bottom.saturating_sub(1)))?;
+    terminal.show_cursor()?;
+    let mut out = io::stdout();
+    write!(out, "\r\n")?;
+    out.flush()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::render_welcome;
+    use super::{welcome_lines, write_lines};
 
     fn welcome(width: usize) -> String {
         let mut output = Vec::new();
-        render_welcome(&mut output, "vm", false, width).expect("render welcome");
+        write_lines(&mut output, &welcome_lines("vm", false, width)).expect("render welcome");
         String::from_utf8(output).expect("UTF-8 welcome")
     }
 

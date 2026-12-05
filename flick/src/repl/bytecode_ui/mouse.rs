@@ -10,11 +10,13 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::state::{Explorer, Focus};
+use super::model::{Focus, Mode};
+use super::update::Msg;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Scope,
+    Mode(Mode),
     Focus(Focus),
     Function(usize),
     Instruction {
@@ -23,7 +25,7 @@ pub(super) enum Action {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pane {
     Code(Focus),
     Pools,
@@ -69,38 +71,25 @@ impl MouseMap {
         );
     }
 
-    pub(super) fn input(&self, event: MouseEvent, explorer: &mut Explorer<'_>) -> bool {
+    /// The message of a click or a wheel turn over a region of the frame.
+    pub(super) fn message(&self, event: MouseEvent) -> Option<Msg> {
         let position = Position::new(event.column, event.row);
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                let Some(&(_, action)) = self
-                    .clicks
-                    .iter()
-                    .rev()
-                    .find(|(area, _)| area.contains(position))
-                else {
-                    return false;
-                };
-                explorer.click(action);
-            }
+            MouseEventKind::Down(MouseButton::Left) => (self.clicks.iter().rev())
+                .find(|(area, _)| area.contains(position))
+                .map(|&(_, action)| Msg::Click(action)),
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                let Some(&(_, pane)) = self
-                    .scrolls
-                    .iter()
-                    .find(|(area, _)| area.contains(position))
-                else {
-                    return false;
-                };
                 let rows = if event.kind == MouseEventKind::ScrollDown {
                     3
                 } else {
                     -3
                 };
-                explorer.scroll(pane, rows);
+                (self.scrolls.iter())
+                    .find(|(area, _)| area.contains(position))
+                    .map(|&(_, pane)| Msg::Scroll(pane, rows))
             }
-            _ => return false,
+            _ => None,
         }
-        true
     }
 }
 

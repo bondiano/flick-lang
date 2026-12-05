@@ -44,6 +44,8 @@ flick-vm = { path = "../flick-vm", default-features = false, features = ["native
 fln = { workspace = true }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 reedline = "=0.53.0"
+# the transitions of the bytecode inspector and the welcome banner
+tachyonfx = { version = "0.25.2", default-features = false, features = ["std-duration"] }
 wasmtime = { workspace = true, optional = true }
 serde_json = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }

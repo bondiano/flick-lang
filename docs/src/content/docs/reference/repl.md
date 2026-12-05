@@ -19,6 +19,10 @@ flick repl --eval '1 + 2' --eval 'it * 10'
 printf '1 + 2\nit * 10\n' | flick repl
 ```
 
+In a terminal, the prompt appears at once and the standard library loads
+in the background while you type. After each phrase, the right side of the
+prompt shows the backend and how long the phrase took.
+
 ### Options
 
 | Option | Behavior |
@@ -251,7 +255,13 @@ entry point.
   profile, and `t` switches between the inspector and raw disassembly.
 - `p` opens the image pools, `m` opens metrics, and `/` searches functions.
   `e` returns the `:bc` command to the REPL editor so you can change and
-  submit it. `q` or Esc returns to the previous screen.
+  submit it. `q` or Esc returns to the previous screen. The tabs in the top
+  line switch views on a click.
+- In a terminal at least 120 columns wide, a third pane details the selected
+  instruction: what its family does, its operands, where Enter goes, and its
+  frame.
+- With color, the inspector settles in briefly when it opens, changes view,
+  or follows a reference. `--color never` and `NO_COLOR` turn this off.
 
 `:debug <expr>` or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
 and registers. The debugger can read live session bindings. Its result
