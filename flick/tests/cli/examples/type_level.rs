@@ -74,3 +74,22 @@ fn the_type_recursion_example_prints_its_labels() {
 fn the_type_recursion_example_prints_its_labels_on_go() {
     prints_expected("type-recursion", "go");
 }
+
+#[test]
+fn the_type_library_example_checks_and_is_formatted() {
+    let dir = common::example("type-library", "examples/type-library-check");
+    success(&dir, &["check", "--warnings-as-errors"]);
+    success(&dir, &["fmt", "--check"]);
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_library_example_prints_its_labels() {
+    prints_expected("type-library", "js");
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn the_type_library_example_prints_its_labels_on_go() {
+    prints_expected("type-library", "go");
+}

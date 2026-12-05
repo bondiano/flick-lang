@@ -1,0 +1,125 @@
+/// The type-level library of core, used from a program: each signature holds
+/// only because the call reduces to the index it names. The program then
+/// prints values labelled with those indices.
+module App.Main exposing (main)
+
+import Platform
+import Row exposing (Truth(..), Not, And, Xor, Compose)
+import Result exposing (Outcome(..))
+import List exposing (NatError(..))
+
+/// A value labelled with a truth.
+type Checked (v : Truth) = Checked String
+
+/// A value labelled with numbers.
+type Numbers (ns : List Nat) = Numbers String
+
+/// A value labelled with a grid of numbers.
+type Grid (rows : List (List Nat)) = Grid String
+
+/// A value labelled with what parsing a report gives.
+type Parsed (r : Outcome NatError (List Nat)) = Parsed String
+
+/// The cells of a board of four in a row, by column from the bottom.
+kind Cell = Empty | Red | Yellow
+
+type Board (columns : List (List Cell)) = Board String
+
+/// A piece in the lowest empty cell of a column.
+type Fill : Cell -> List Cell -> List Cell
+type let rec Fill piece column =
+  match column with
+  | [] -> []
+  | [c, ...rest] ->
+    match c with
+    | Empty -> Cons piece rest
+    | _ -> Cons c (Fill piece rest)
+
+/// A placement policy: a piece dropped into column `col`.
+type DropAt : Cell -> Nat -> List (List Cell) -> List (List Cell)
+type let DropAt piece col board =
+  List.MapIndexed (fun i -> fun column -> if i == col then Fill piece column else column) board
+
+/// The first `n` moves of `moves`, each placed by `policy`: any policy of
+/// the same kind plays the same game.
+type Step :
+  Nat ->
+  (Nat -> List (List Cell) -> List (List Cell)) ->
+  List Nat ->
+  List (List Cell) ->
+  List (List Cell)
+type let rec Step n policy moves board =
+  match n with
+  | 0 -> board
+  | Succ m ->
+    match moves with
+    | [] -> board
+    | [col, ...rest] -> Step m policy rest (policy col board)
+
+text_of_checked : Checked v -> String
+let text_of_checked c =
+  match c with
+  | Checked text -> text
+
+text_of_numbers : Numbers ns -> String
+let text_of_numbers n =
+  match n with
+  | Numbers text -> text
+
+text_of_grid : Grid rows -> String
+let text_of_grid g =
+  match g with
+  | Grid text -> text
+
+text_of_parsed : Parsed r -> String
+let text_of_parsed p =
+  match p with
+  | Parsed text -> text
+
+text_of_board : Board columns -> String
+let text_of_board b =
+  match b with
+  | Board text -> text
+
+// `And No` never computes its second argument; `Xor Yes Yes` is `No`
+logic : Checked (And (Xor Yes Yes) (Not No)) -> Checked No
+let logic c = c
+
+// a closure that keeps both functions it composes
+composed : Numbers (List.Map (Compose List.Length List.Chars) ["ab", "", "ёж"]) -> Numbers [2, 0, 2]
+let composed n = n
+
+// a report with an empty line: one result per line, the first error for all
+report :
+  Parsed (Result.Traverse List.ParseNat (List.ParseLines (List.Chars "12\n\n7\n"))) ->
+  Parsed (Err EmptyLine)
+let report p = p
+
+clean_report :
+  Parsed (Result.Traverse List.ParseNat (List.ParseLines (List.Chars "12\n7\n"))) ->
+  Parsed (Ok [12, 7])
+let clean_report p = p
+
+transposed : Grid (List.Transpose [[1, 2, 3], [4, 5, 6]]) -> Grid [[1, 4], [2, 5], [3, 6]]
+let transposed g = g
+
+united : Numbers (List.Union [3, 1, 3] [1, 2]) -> Numbers [3, 1, 2]
+let united n = n
+
+// four moves of red into a board of three columns two cells high
+played :
+  Board (Step 4 (DropAt Red) [0, 0, 2, 1] [[Empty, Empty], [Empty, Empty], [Empty, Empty]]) ->
+  Board [[Red, Red], [Red, Empty], [Red, Empty]]
+let played b = b
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (text_of_checked (logic (Checked "Xor Yes Yes and Not No: No")))
+  Platform.stdout_line (text_of_numbers (composed (Numbers "scalars of ab, empty, ёж: 2 0 2")))
+  Platform.stdout_line
+    (text_of_parsed (report (Parsed "a report with an empty line: Err EmptyLine")))
+  Platform.stdout_line (text_of_parsed (clean_report (Parsed "a clean report: Ok [12, 7]")))
+  Platform.stdout_line (text_of_grid (transposed (Grid "2x3 transposed: [[1, 4], [2, 5], [3, 6]]")))
+  Platform.stdout_line
+    (text_of_numbers (united (Numbers "union of [3, 1, 3] and [1, 2]: [3, 1, 2]")))
+  Platform.stdout_line (text_of_board (played (Board "four red moves: columns RR, R., R.")))

@@ -1,0 +1,7 @@
+Xor Yes Yes and Not No: No
+scalars of ab, empty, ёж: 2 0 2
+a report with an empty line: Err EmptyLine
+a clean report: Ok [12, 7]
+2x3 transposed: [[1, 4], [2, 5], [3, 6]]
+union of [3, 1, 3] and [1, 2]: [3, 1, 2]
+four red moves: columns RR, R., R.
