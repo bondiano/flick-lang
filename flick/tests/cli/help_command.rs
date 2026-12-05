@@ -4,7 +4,7 @@ use common::{flick, stdout};
 
 #[test]
 fn version() {
-    insta::assert_snapshot!(stdout(&["--version"]), @"flick 0.2.0");
+    insta::assert_snapshot!(stdout(&["--version"]), @"flick 0.3.0");
 }
 
 #[test]

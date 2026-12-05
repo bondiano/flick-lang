@@ -1,6 +1,6 @@
 ---
 title: "Бэкенды"
-source_hash: 799437906da165dc
+source_hash: 08ae23aba5a357af
 ---
 
 Генерация кода в Flick выполняется через WebAssembly-компоненты, реализующие контракт `flick:backend@0.1.0`, а не через жёстко встроенный в CLI код таргетов. Команды `flick build`, `flick run`, `flick dev`, `flick test`, `flick pack` и `flick inspect` выбирают, проверяют и запускают компонент бэкенда проекта до записи или запуска любых артефактов.
@@ -69,9 +69,9 @@ component = "backends/example.wasm"
 ```toml
 [[backend]]
 id = "flick/js"
-version = "0.2.0"
+version = "0.3.0"
 sha256 = "<64 lowercase hex digits>"
-url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.2.0/component.wasm"
+url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.3.0/component.wasm"
 ```
 
 3. Последующие запуски `build`, `run`, `dev`, `test` и `inspect` берут закреплённый хеш из `flick.lock` и загружают `<store>/backends/<sha256>.wasm` без обращений к сети.
@@ -198,9 +198,9 @@ world backend {
 
 | Потребитель или адаптер | Роль | Путь поставки | Режимы генерации | Окружения |
 | - | - | - | - | - |
-| `flick/js@0.2.0` | Официальный JS/TS-компонент | Wasmtime-хост CLI (по умолчанию) и изолированный браузерный воркер (`backend.worker.ts`) | `whole-program` (`per-module` для `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
-| `flick/go@0.2.0` | Официальный Go-компонент | Wasmtime-хост CLI (по умолчанию для `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
-| `flick/wasm@0.1.0` | Генератор WebAssembly | Компонент в Wasmtime CLI | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
+| `flick/js@0.3.0` | Официальный JS/TS-компонент | Wasmtime-хост CLI (по умолчанию) и изолированный браузерный воркер (`backend.worker.ts`) | `whole-program` (`per-module` для `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
+| `flick/go@0.3.0` | Официальный Go-компонент | Wasmtime-хост CLI (по умолчанию для `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
+| `flick/wasm@0.3.0` | Генератор WebAssembly | Компонент в Wasmtime CLI | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | Внешний Lua-компонент ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Явное закрепление `[build.backend]` или `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, собственный `[host]` |
 | Сторонний компонент (`[build.backend]`) | Внешний бэкенд | Wasmtime-хост CLI (только `inputs.read`, закреплённый SHA-256) | `per-module` и/или `whole-program` по `describe` | Любая пара `<backend>/<host>` из `describe` |
 | Нативный Rust `flick_backend::Backend` | Адаптер разработки и parity | Только внутрипроцессные тесты Rust (никогда не используется как скрытый откат в релизе) | Совпадает с контрактом компонента | Наборы разработки и проверки эквивалентности |
@@ -370,7 +370,7 @@ schema-version = 1
 [package]
 name = "openresty"
 version = "0.1.0"
-flick = ">=0.2, <0.3"
+flick = ">=0.3, <0.4"
 when = "lua && luajit"
 
 [package.abi]

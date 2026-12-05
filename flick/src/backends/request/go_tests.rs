@@ -33,14 +33,14 @@ fn go_descriptor() -> Descriptor {
     Descriptor {
         identity: BackendId {
             id: "flick/go".into(),
-            version: "0.2.0".into(),
+            version: "0.3.0".into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
         ir: range("0.21.0", "0.22.0"),
-        language: range("0.2.0", "0.3.0"),
+        language: range("0.3.0", "0.4.0"),
         runtime_abis: vec![NamedRange {
             name: "flickrt".into(),
-            versions: range("0.2.0", "0.3.0"),
+            versions: range("0.3.0", "0.4.0"),
         }],
         environments: vec![Environment {
             backend: "go".into(),
