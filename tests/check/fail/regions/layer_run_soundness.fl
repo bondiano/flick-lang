@@ -94,3 +94,7 @@ let installs_partial make_within path = scope {
 //~ FLICK-E019 @71:12-71:13 `s` may hold `Store` at other arguments
 //~ FLICK-G002 @77:13-77:51 this uses region `s`
 //~ FLICK-G002 @85:13-85:44 this uses region `s`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @25:47-25:63

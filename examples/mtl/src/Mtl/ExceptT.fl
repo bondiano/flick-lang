@@ -67,7 +67,7 @@ instance MonadWriter m w => MonadWriter (ExceptT e m) w =
     let adapt = fun
       | Err problem ->
         unchanged : (w -> w)^c
-        let unchanged output = output
+        let unchanged = identity
         (Err problem, unchanged)
       | Ok (value, modify) -> (Ok value, modify)
     ExceptT (pass (map adapt action))

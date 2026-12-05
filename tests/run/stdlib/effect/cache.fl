@@ -87,8 +87,8 @@ let scoped () =
         capacity = 2
         timeToLive = None
       }
-    let a = ScopedCache.use "a" cache (fun v -> v)
-    let b = ScopedCache.use "b" cache (fun v -> v)
+    let a = ScopedCache.use "a" cache identity
+    let b = ScopedCache.use "b" cache identity
     ScopedCache.invalidate "a" cache
     ScopedCache.set "c" "plain" cache
     say
@@ -97,11 +97,11 @@ let scoped () =
     say
       ("values: "
         ++ show (
-          ScopedCache.use_option "c" cache (fun v -> v),
-          ScopedCache.use_success "c" cache (fun v -> v),
+          ScopedCache.use_option "c" cache identity,
+          ScopedCache.use_success "c" cache identity,
         ))
     ScopedCache.refresh "b" cache
-    let r = ScopedCache.use "b" cache (fun v -> v)
+    let r = ScopedCache.use "b" cache identity
     let gone = ScopedCache.invalidate_when "c" (== "plain") cache
     say ("refresh: " ++ r ++ " " ++ show gone)
     ScopedCache.invalidate_all cache
@@ -111,16 +111,16 @@ let scoped () =
         capacity = 1
         timeToLive = Some (fun _ _ -> Duration.infinity)
       }
-    say (ScopedCache.use "x" timed (fun v -> v))
+    say (ScopedCache.use "x" timed identity)
   }
   say "scoped cache closed"
   scope s {
     let ref = ScopedRef.from_acquire (task { acquire "first" })
-    say ("scoped ref: " ++ ScopedRef.use ref (fun v -> v))
+    say ("scoped ref: " ++ ScopedRef.use ref identity)
     ScopedRef.set (task { acquire "second" }) ref
-    say ("scoped ref: " ++ ScopedRef.use ref (fun v -> v))
+    say ("scoped ref: " ++ ScopedRef.use ref identity)
     let plain = ScopedRef.make (fun () -> 7)
-    say ("make: " ++ show (ScopedRef.use plain (fun v -> v)))
+    say ("make: " ++ show (ScopedRef.use plain identity))
   }
   say "scoped ref closed"
 
@@ -222,16 +222,16 @@ let resources () =
           else
             acquire ("version " ++ show (Ref.get version))
         })
-    say ("resource: " ++ Resource.use res (fun v -> v))
+    say ("resource: " ++ Resource.use res identity)
     Resource.refresh res
-    say ("resource: " ++ Resource.use res (fun v -> v))
+    say ("resource: " ++ Resource.use res identity)
     let failed =
       try
         Resource.refresh res
         "refreshed"
       with
       | Missing why -> "refresh failed: " ++ why
-    say (failed ++ ", still " ++ Resource.use res (fun v -> v))
+    say (failed ++ ", still " ++ Resource.use res identity)
   }
 
 main : Unit ->{Async; AppError} Unit

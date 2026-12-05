@@ -30,7 +30,7 @@ let answer () =
   let mapper = map_list (prefix ++)
   show (mapper ["a", "b"]) ++ "|" ++ show (equal_list (fun _ _ -> true) [1, 2] [8, 9])
     ++ "|" ++ render (compare_list (fun _ _ -> GT) [1] [2])
-    ++ "|" ++ show (hash_list (fun x -> x) [1, 2, 3])
+    ++ "|" ++ show (hash_list identity [1, 2, 3])
 
 type Token = Token Bool String
 instance Eq Token =
@@ -71,7 +71,7 @@ let boundary () =
     ++ "|" ++ render (compare_list trap_order [] [])
     ++ "|" ++ render (compare_list (fun _ _ -> EQ) [8] [1, 2])
     ++ "|" ++ render (compare_list (fun _ _ -> EQ) [8, 9] [1])
-    ++ "|" ++ show (hash_list (fun x -> x) [2147483647, 2147483647, -2147483648])
+    ++ "|" ++ show (hash_list identity [2147483647, 2147483647, -2147483648])
 cold : Unit -> String
 let cold () =
   let mapper = map_list trap_int

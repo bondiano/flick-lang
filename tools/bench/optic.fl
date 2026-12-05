@@ -19,7 +19,7 @@ corner_x : Optic.Lens Shape Int
 let corner_x = corner |> Optic.compose_lens x_of
 
 even : Optic.Prism Int Int
-let even = Optic.make_prism (if _1 % 2 == 0 then Ok _1 else Err "odd") (fun n -> n)
+let even = Optic.make_prism (if _1 % 2 == 0 then Ok _1 else Err "odd") identity
 
 even_x : Optic.Optional Shape Int
 let even_x = Optic.lens_optional corner_x |> Optic.compose (Optic.prism_optional even)

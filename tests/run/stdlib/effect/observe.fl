@@ -185,7 +185,7 @@ let tracked t =
           (task {
             Effect.track_successes
               wins
-              (fun n -> n)
+              identity
               (task {
                 Effect.track_errors
                   error_count

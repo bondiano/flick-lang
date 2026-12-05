@@ -39,7 +39,7 @@ let digit_json =
     (Check.between { minimum = 0; maximum = 9; exclusiveMinimum = false; exclusiveMaximum = false })
 
 digits : Arbitrary.Arbitrary Float
-let digits = Arbitrary.map (fun n -> n) (Arbitrary.from_schema (Codec.to_schema digit_json))
+let digits = Arbitrary.map identity (Arbitrary.from_schema (Codec.to_schema digit_json))
 
 describe : Show a => Arbitrary.CheckResult e a -> String
 let describe result =

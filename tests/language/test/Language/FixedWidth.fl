@@ -18,10 +18,10 @@ import UInt64
 import UInt8
 
 as_int : Int -> Int
-let as_int x = x
+let as_int = identity
 
 as_u8 : UInt8 -> UInt8
-let as_u8 x = x
+let as_u8 = identity
 
 is_err : Result a b -> Bool
 let is_err r =

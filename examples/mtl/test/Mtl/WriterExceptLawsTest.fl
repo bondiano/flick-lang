@@ -47,7 +47,7 @@ let writer_laws = [
     (fun (value, f, g) ->
       let action = make_writer value
       Test.all [
-        Test.equal (run_writer action) (run_writer (map (fun x -> x) action)),
+        Test.equal (run_writer action) (run_writer (map identity action)),
         Test.equal (run_writer (map (fun x -> g (f x)) action)) (run_writer (map g (map f action))),
       ]
     ),
@@ -59,9 +59,7 @@ let writer_laws = [
       let u = make_writer (f, prefix)
       let v = make_writer (g, middle)
       Test.all [
-        Test.equal
-          (run_writer action)
-          (run_writer (map2 (fun h x -> h x) (pure (fun x -> x)) action)),
+        Test.equal (run_writer action) (run_writer (map2 (fun h x -> h x) (pure identity) action)),
         Test.equal
           (run_writer
             (map2
@@ -125,7 +123,7 @@ let except_laws = [
     (fun (value, f, g) ->
       let action = ExceptT.from_result value
       Test.all [
-        Test.equal (run_except action) (run_except (map (fun x -> x) action)),
+        Test.equal (run_except action) (run_except (map identity action)),
         Test.equal (run_except (map (fun x -> g (f x)) action)) (run_except (map g (map f action))),
       ]
     ),
@@ -143,9 +141,7 @@ let except_laws = [
         | Ok x -> x
         | Err _ -> 3
       Test.all [
-        Test.equal
-          (run_except action)
-          (run_except (map2 (fun h x -> h x) (pure (fun x -> x)) action)),
+        Test.equal (run_except action) (run_except (map2 (fun h x -> h x) (pure identity) action)),
         Test.equal
           (run_except
             (map2

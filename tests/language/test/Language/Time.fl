@@ -88,7 +88,7 @@ let tests = [
       (task {
         let caught = Effect.catch_defect ("caught " ++) (task { Effect.die "broken" })
         let failed : Exit {Flaky} String =
-          Effect.exit (task { Effect.catch_defect (fun d -> d) (task { Fail.fail (Flaky 1) }) })
+          Effect.exit (task { Effect.catch_defect identity (task { Fail.fail (Flaky 1) }) })
         Test.check (Test.equal ("caught broken", true) (caught, Exit.has_fails failed))
       }),
     Test.test "Cause.find_defect finds the text of a defect among failures" (fun () ->

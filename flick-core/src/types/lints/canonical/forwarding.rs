@@ -13,15 +13,17 @@
 use std::iter;
 
 use super::super::super::Checker;
-use super::super::super::env::Form;
+use super::super::super::bindings::signature_name;
+use super::super::super::env::{Form, Found};
 use super::super::super::holes::{app_hole, has_hole};
 use super::super::super::kinds::Kind;
+use super::super::super::lang;
 use super::super::super::pipes::composition;
 use super::super::super::sugar_lints::unparen;
 use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
 use super::super::single;
-use super::{Family, Function};
+use super::{Family, Function, walk};
 use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -113,6 +115,107 @@ impl Checker<'_> {
             out.push((text, Family::ApplicationHole));
         }
         out
+    }
+
+    /// `fun x -> x` as `identity`, where that name is the Prelude's.
+    pub(super) fn identity_form(&self, f: &Function) -> Option<(String, Family)> {
+        let body = unparen(f.body);
+        let lifted = |at: &(u32, u32)| {
+            self.typing.lifts.contains_key(at) || self.typing.coercions.contains_key(at)
+        };
+        let alone = f.uses == [vec![body.range()]];
+        let typed = !f.declaration || self.signed_alike(body);
+        let unlifted = !lifted(&f.body.range()) && !lifted(&body.range());
+        (alone && typed && unlifted && self.prelude_identity(body))
+            .then(|| ("identity".to_owned(), Family::Reference))
+    }
+
+    /// Whether the declaration whose body is `body` is signed `t -> t` as
+    /// written, or not signed, with no `~` parameter: at `String -> UserId`
+    /// or `ElemOrSelf (List Int) -> Int` its parameter is returned through
+    /// an equality that `identity` is checked against apart.
+    fn signed_alike(&self, body: &Node) -> bool {
+        let Some((decl, block)) = self
+            .top_node(body)
+            .and_then(|top| declaration(top, None, body))
+        else {
+            return false;
+        };
+        let name = decl.nodes().next().map_or("", |n| self.source_of(n).trim());
+        let Some(block) = block else {
+            let plain_param = match self.signed_type(name) {
+                None => true,
+                Some(Type::Forall { body, .. }) => fun_param(&body).is_some_and(plain),
+                Some(t) => fun_param(&t).is_some_and(plain),
+            };
+            let sig = self.signature_span(name).map(|span| {
+                self.root
+                    .and_then(|r| r.nodes().find(|n| n.range() == (span.start, span.end)))
+            });
+            let suspended = self.typing.suspended.iter().any(|(n, _)| n == name);
+            return plain_param
+                && !suspended
+                && sig.is_none_or(|s| s.is_some_and(|s| self.written_alike(s)));
+        };
+        // a local signature stands just before its declaration
+        let sig = (block.nodes())
+            .take_while(|n| n.range() != decl.range())
+            .find(|n| n.kind == K::Signature && signature_name(n, self.text) == Some(name));
+        sig.is_none_or(|s| self.written_alike(s))
+    }
+
+    /// Whether the signature `sig` is written `t -> t`, whatever the effects
+    /// between: a computed index such as `Label (Rebuild "a") -> Label "a"`
+    /// is the type-level equality its declaration shows.
+    fn written_alike(&self, sig: &Node) -> bool {
+        let typed = |n: &&Node| matches!(n.kind, K::ArrowType | K::ForallType | K::ConstrainedType);
+        let mut ty = sig.nodes().find(typed);
+        while let Some(t) = ty.filter(|t| t.kind != K::ArrowType) {
+            ty = t.nodes().find(typed);
+        }
+        let text = |n: &Node| self.source_of(n).split_whitespace().collect::<String>();
+        let parts: Vec<&Node> = ty.map_or_else(Vec::new, |a| {
+            a.nodes().filter(|n| n.kind != K::EffectAnnot).collect()
+        });
+        matches!(parts[..], [param, result] if text(param) == text(result))
+    }
+
+    /// The top-level declaration around `at`.
+    fn top_node(&self, at: &Node) -> Option<&Node> {
+        let (start, end) = at.range();
+        self.root?
+            .nodes()
+            .find(|n| n.range().0 <= start && end <= n.range().1)
+    }
+
+    /// Whether `identity` written in place of `at` is the Prelude's: the
+    /// module binds no other, and the declaration around `at` neither binds
+    /// the name nor uses another, so it is no recursion either.
+    pub(in crate::types::lints) fn prelude_identity(&self, at: &Node) -> bool {
+        let prelude = |module: &str, name: &str| module == lang::prelude() && name == "identity";
+        let Found::Entity(entity) = self.env.find(Namespace::Value, "identity") else {
+            return false;
+        };
+        if !prelude(&entity.module, &entity.name) || !self.env.value(&entity).is_some_and(plain) {
+            return false;
+        }
+        let Some(decl) = self.top_node(at) else {
+            return false;
+        };
+        let mut uses = Vec::new();
+        walk(decl, &mut |n| {
+            if n.kind == K::NameExpr
+                && matches!(self.typing.names.get(&n.range()),
+                    Some(Ref::Value { module, name }) if prelude(module, name))
+            {
+                uses.push(n.range());
+            }
+        });
+        !decl.tokens().into_iter().any(|t| {
+            t.kind == K::Ident
+                && t.text(self.text) == "identity"
+                && !uses.iter().any(|&(s, e)| s <= t.start && t.end <= e)
+        })
     }
 
     /// Whether evaluating `head` applied to `applied` runs nothing: each
@@ -254,6 +357,38 @@ impl Checker<'_> {
         } else {
             format!("({value} {text} _{path})")
         })
+    }
+}
+
+/// The declaration under `node` whose body is `body`, and the block it
+/// stands in, `None` at the top level.
+fn declaration<'n>(
+    node: &'n Node,
+    block: Option<&'n Node>,
+    body: &Node,
+) -> Option<(&'n Node, Option<&'n Node>)> {
+    let own = (node.nodes().find(|n| n.kind == K::Block))
+        .and_then(single)
+        .is_some_and(|b| unparen(b).range() == body.range());
+    if node.kind == K::LetDecl && own {
+        return Some((node, block));
+    }
+    let (start, end) = body.range();
+    let inner = node
+        .nodes()
+        .find(|n| n.range().0 <= start && end <= n.range().1)?;
+    declaration(
+        inner,
+        (node.kind == K::Block).then_some(node).or(block),
+        body,
+    )
+}
+
+/// The parameter of the function type `t`.
+fn fun_param(t: &Type) -> Option<&Type> {
+    match t {
+        Type::Fun { param, .. } => Some(param),
+        _ => None,
     }
 }
 

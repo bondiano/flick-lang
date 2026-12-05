@@ -23,7 +23,7 @@ x_of : Optic.Lens Point Float
 let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
 
 positive : Optic.Prism Float Float
-let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") (fun n -> n)
+let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") identity
 
 halves : Optic.Prism Float Float
 let halves = Optic.make_prism (fun n -> if n % 2 == 0 then Ok (n / 2) else Err "odd") (* 2)

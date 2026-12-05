@@ -59,3 +59,7 @@ let flip x = x
 //~ FLICK-T002 @34:12-34:26 `Two` takes 2 parameter(s), but its kind signature has 1 arrow(s)
 //~ FLICK-T002 @40:8-40:15 `Not Yes` has kind Truth, but a Type is expected here
 //~ FLICK-T002 @43:15-43:16 `3` is a number, but a Type is expected here
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @47:1-47:15

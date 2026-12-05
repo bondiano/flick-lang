@@ -10,7 +10,7 @@ fn parentheses_stay_only_where_the_code_around_needs_them() {
          scaled : Float -> Float -> Float\nlet scaled a b = (a + b) * 2\n\
          apply : (Float -> Float) -> Float -> Float -> Float\nlet apply f a b = f (a + b)\n\
          choose : (Float -> Float) -> Float\nlet choose f = f 1\n\
-         pick : Bool -> Float\nlet pick c = choose (if c then (+ 1) else (fun x -> x))\n",
+         pick : Bool -> Float\nlet pick c = choose (if c then (+ 1) else identity)\n",
     );
     assert!(
         js.contains("export const plain = ($section) => ($section$1) => $section + $section$1;"),
@@ -20,7 +20,7 @@ fn parentheses_stay_only_where_the_code_around_needs_them() {
     assert!(js.contains("f(a + b)"), "{js}");
     // an arrow before `:` keeps the parentheses of its body
     assert!(
-        js.contains("choose(c ? ($section) => ($section + 1) : (x) => x)"),
+        js.contains("choose(c ? ($section) => ($section + 1) : Prelude.identity)"),
         "{js}"
     );
 }

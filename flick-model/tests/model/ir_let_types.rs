@@ -37,7 +37,7 @@ fn lowered_operand_before_with_owner_evidence_checks_rank_two_record_field() {
     let source = r#"module App.Main exposing (main)
 
 acquire : String ->{Scope s} String
-let acquire name = name
+let acquire = identity
 
 main : Unit ->{Async; RcMap.ExceededCapacity} Unit
 let main () =
@@ -64,7 +64,7 @@ fn lowered_operand_with_effectful_sibling_field_and_pipe_checks_rank_two_field()
     let source = r#"module App.Main exposing (main)
 
 acquire : String ->{Scope s} String
-let acquire name = name
+let acquire = identity
 
 next_cap : Unit ->{} Int
 let next_cap () = 4
@@ -165,7 +165,7 @@ let local_rec_capture () = scope s {
 
 inline_rank2 : Unit -> (Int, String)
 let inline_rank2 () =
-  let box : { id : forall a. a -> a } = { id = fun x -> x }
+  let box : { id : forall a. a -> a } = { id = identity }
   (box.id 1, box.id "ok")
 "#;
     let errors = check_source(source);

@@ -1,6 +1,6 @@
 ---
 title: "Generalization and monads"
-source_hash: 2241a2827ff181f7
+source_hash: f88f0dbe78f4eac4
 ---
 
 ## Generalization in the presence of Ref
@@ -42,8 +42,7 @@ A `let mut` variable is state of one function, not a cell: an assignment is not 
 
 ```flick
 make_identity : Unit -> (a -> a)
-let make_identity () =
-  fun value -> value
+let make_identity () = identity
 
 identity_again : forall a. a -> a
 let identity_again =

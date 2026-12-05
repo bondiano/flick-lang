@@ -130,7 +130,7 @@ poly_observe : a -> String
 let poly_observe x = observe x
 
 poly_id : a -> a
-let poly_id x = x
+let poly_id x = /* a generic function of this module */ x
 
 describe2 : Option (Option Int) -> String
 let describe2 o =

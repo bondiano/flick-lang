@@ -68,8 +68,7 @@ let main () =
   line (
     "map_effect_par unbounded",
     [
-      Stream.run_sum
-        (Stream.map_effect_par { concurrency = None; unordered = true } (fun n -> n) nums),
+      Stream.run_sum (Stream.map_effect_par { concurrency = None; unordered = true } identity nums),
     ],
   )
   line ("map_chunks_effect", (Stream.run_collect (Stream.map_chunks_effect grow chunked)))

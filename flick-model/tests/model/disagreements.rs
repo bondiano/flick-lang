@@ -137,7 +137,7 @@ fn scope_ignores_vacuous_value_bound_from_rcmap_get() {
         r#"module App.Main exposing (main)
 
 acquire : String ->{Scope s} String
-let acquire name = name
+let acquire = identity
 
 main : Unit ->{Async; RcMap.ExceededCapacity} Unit
 let main () =

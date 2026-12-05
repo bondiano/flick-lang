@@ -204,7 +204,7 @@ let tests = [
     "fallback forms: polymorphic recursion, higher-rank, packed modules, GADTs, open rows, and polymorphic foreigns"
     (fun () ->
       let d = nested_depth (Nest (Nest (Nest (Flat [[[10], [20]]]))))
-      let (n, s) = apply_both (fun x -> x) (17, "kept")
+      let (n, s) = apply_both identity (17, "kept")
       let hr_shown = format_both (show _) 12 (Some true)
       let boxed_out =
         run_boxed (pack IntBoxed as Boxed) ++ " | " ++ run_boxed (pack PairBoxed as Boxed)
@@ -233,7 +233,7 @@ let tests = [
     "dictionary precedence: distinct local dictionaries at Int and unpack override"
     (fun () ->
       let (hashed, starred, canonical) = run_dict_precedence ()
-      let exact_sz = set_size_with (==) (fun a -> a) [1, 11, 21, 2]
+      let exact_sz = set_size_with (==) identity [1, 11, 21, 2]
       let mod10_sz = set_size_with (fun a b -> a % 10 == b % 10) (% 10) [1, 11, 21, 2]
       let canon_sz =
         HashSet.size (List.fold_left (HashSet.insert _2 _1) HashSet.empty [1, 11, 21, 2])

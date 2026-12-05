@@ -238,7 +238,7 @@ of a function whose body opens that `scope`. Otherwise it is `FLICK-G003`:
 # report : Failure e ->{} Unit
 # let report _ = ()
 # greeter : Layer none none {Greeter}
-# let greeter = Layer.succeed Greeter { greet = fun name -> name }
+# let greeter = Layer.succeed Greeter { greet = identity }
 #
 leaked : Unit ->{} Unit
 let leaked () = scope outer {
@@ -280,7 +280,7 @@ is `FLICK-G003`:
 # service Box =
 #   value : Unit ->{} String
 # greeter : Layer none none {Greeter}
-# let greeter = Layer.succeed Greeter { greet = fun name -> name }
+# let greeter = Layer.succeed Greeter { greet = identity }
 #
 box : Layer {Greeter} none {Box}
 let box =

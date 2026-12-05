@@ -41,7 +41,7 @@ let transfers () =
   }
   let read = task { reads_constant cell 200 }
   let oks = parallel_all 8 [move, move, read, move, read]
-  say ("no reader saw a transfer half done: " ++ show (List.all (fun ok -> ok) oks))
+  say ("no reader saw a transfer half done: " ++ show (List.all identity oks))
   say ("after the transfers: " ++ show (Ref.get cell))
 
 take_moves : Ref (Int, Int) -> Int ->{Async} Unit

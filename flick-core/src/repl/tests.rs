@@ -96,7 +96,7 @@ fn an_expression_binds_it() {
     assert_eq!(type_of(&session, "it"), "Int");
     accept(&mut session, "it * 2");
     assert_eq!(type_of(&session, "it"), "Int");
-    accept(&mut session, "fun y -> y");
+    accept(&mut session, "identity");
     assert_eq!(type_of(&session, "it"), "a -> a");
 }
 

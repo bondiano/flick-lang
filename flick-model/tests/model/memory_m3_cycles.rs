@@ -215,7 +215,7 @@ module App.Main exposing (main)
 type Env = Env { tag : String; step : Ref (Int ->{} Int) }
 
 init_fn : Int ->{} Int
-let init_fn n = n
+let init_fn = identity
 
 main : Unit ->{Host.Console} Unit
 let main () =

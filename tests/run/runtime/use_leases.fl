@@ -27,7 +27,7 @@ let leases () =
       use v <- ScopedRef.use ref
       ScopedRef.set (task { acquire "ref 2" }) ref
       say ("still using " ++ v)
-    say ("now " ++ ScopedRef.use ref (fun v -> v))
+    say ("now " ++ ScopedRef.use ref identity)
     let version = Ref.make 0
     let res : Resource.Resource s none String =
       Resource.manual
@@ -39,7 +39,7 @@ let leases () =
       use v <- Resource.use res
       Resource.refresh res
       say ("still using " ++ v)
-    say ("now " ++ Resource.use res (fun v -> v))
+    say ("now " ++ Resource.use res identity)
     let cache : ScopedCache.ScopedCache s String none String =
       ScopedCache.make {
         lookup = fun (key : String) -> acquire ("entry " ++ key)
@@ -50,7 +50,7 @@ let leases () =
       use v <- ScopedCache.use "a" cache
       ScopedCache.invalidate "a" cache
       say ("still using " ++ v)
-    say ("now " ++ ScopedCache.use "a" cache (fun v -> v))
+    say ("now " ++ ScopedCache.use "a" cache identity)
     say "closing"
   }
   say "closed"
