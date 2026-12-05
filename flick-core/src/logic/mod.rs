@@ -7,6 +7,7 @@ mod cert;
 mod check;
 #[cfg(feature = "contracts")]
 pub mod contract;
+pub mod conversion;
 mod defs;
 mod eval;
 #[cfg(test)]
@@ -21,6 +22,7 @@ mod trace;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
@@ -202,6 +204,8 @@ impl Equation {
 pub enum Goal {
     Equal(Equation),
     SameType(Ty, Ty),
+    /// `same_type A B` over computed types, with its conversion evidence.
+    Convert(Arc<conversion::Conversion>),
 }
 
 /// What a proof declaration states: for all values of its parameters, and

@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::logic::conversion::Step;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::lang;
@@ -35,15 +36,27 @@ pub(in crate::types) enum Stop {
     Stuck,
 }
 
-/// What reducing may still spend.
+/// What reducing may still spend, and the steps it took when they are kept
+/// as the conversion evidence of a proof.
 pub(in crate::types) struct Fuel {
     steps: u32,
     depth: u32,
+    pub(in crate::types) trace: Option<Vec<Step>>,
 }
 
 impl Fuel {
     pub(in crate::types) fn new(steps: u32) -> Self {
-        Fuel { steps, depth: 0 }
+        Fuel {
+            steps,
+            depth: 0,
+            trace: None,
+        }
+    }
+
+    fn note(&mut self, step: impl FnOnce() -> Step) {
+        if let Some(trace) = &mut self.trace {
+            trace.push(step());
+        }
     }
 
     fn step(&mut self) -> Result<(), Stop> {
@@ -208,6 +221,10 @@ impl Checker<'_> {
         match fun {
             Fun::Let { module, name } => {
                 let body = self.let_body(module, name).ok_or(Stop::Stuck)?;
+                fuel.note(|| Step::Call {
+                    module: module.clone(),
+                    name: name.clone(),
+                });
                 let mut env = Vec::new();
                 for (pat, arg) in body.params.iter().zip(args) {
                     self.index_bind(pat, arg.clone(), &mut env, fuel)?;
@@ -227,8 +244,10 @@ impl Checker<'_> {
             }
             Fun::Builtin(Builtin::Row(op)) => {
                 let mut normal = |t: &Type| self.index_unfolded(t, fuel);
-                self.reduce_row_function(*op, args, &mut normal)?
-                    .ok_or(Stop::Stuck)
+                let value = self.reduce_row_function(*op, args, &mut normal)?;
+                let value = value.ok_or(Stop::Stuck)?;
+                fuel.note(|| Step::Prim(*op, value.clone()));
+                Ok(value)
             }
         }
     }
@@ -265,16 +284,14 @@ impl Checker<'_> {
             Term::App(f, arg) => Type::app(self.index_eval(f, env, fuel)?, suspend(arg, env)),
             Term::If(condition, yes, no) => {
                 let condition = self.index_eval(condition, env, fuel)?;
-                match truth(&self.index_forced(condition, fuel)?) {
-                    Some(true) => self.index_eval(yes, env, fuel)?,
-                    Some(false) => self.index_eval(no, env, fuel)?,
-                    None => return Err(Stop::Stuck),
-                }
+                let taken = truth(&self.index_forced(condition, fuel)?).ok_or(Stop::Stuck)?;
+                fuel.note(|| Step::Branch(taken));
+                self.index_eval(if taken { yes } else { no }, env, fuel)?
             }
             Term::Match(subject, arms) => {
                 let mut subject = self.index_eval(subject, env, fuel)?;
                 let mut forced = false;
-                for (pat, body) in arms {
+                for (i, (pat, body)) in arms.iter().enumerate() {
                     // computed once, by the first arm that takes it apart:
                     // each later arm would compute it again
                     if !forced && matches!(pat, Pat::Con(..)) {
@@ -283,7 +300,10 @@ impl Checker<'_> {
                     }
                     let mut bound = env.to_vec();
                     match self.index_matches(pat, subject.clone(), &mut bound, fuel)? {
-                        Matched::Yes => return self.index_eval(body, &bound, fuel),
+                        Matched::Yes => {
+                            fuel.note(|| Step::Arm(i));
+                            return self.index_eval(body, &bound, fuel);
+                        }
                         Matched::Apart => {}
                         Matched::Unknown => return Err(Stop::Stuck),
                     }
@@ -295,7 +315,11 @@ impl Checker<'_> {
                 self.index_bind(pat, suspend(value, env), &mut bound, fuel)?;
                 self.index_eval(rest, &bound, fuel)?
             }
-            Term::Op(op, a, b, kind) => self.index_op(*op, a, b, kind, env, fuel)?,
+            Term::Op(op, a, b, kind) => {
+                let value = self.index_op(*op, a, b, kind, env, fuel)?;
+                fuel.note(|| Step::Op(*op, value.clone()));
+                value
+            }
             // the forms `at_hand` takes
             _ => unreachable!("a value at hand"),
         })

@@ -37,6 +37,7 @@ pub fn show_goal(goal: &Goal) -> String {
     match goal {
         Goal::Equal(eq) => show_equation(eq),
         Goal::SameType(a, b) => same_type(a, b),
+        Goal::Convert(c) => format!("same_type ({}) ({})", c.shown[0], c.shown[1]),
     }
 }
 
