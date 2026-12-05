@@ -414,7 +414,7 @@ impl Checker<'_> {
         let thunk = Type::Index(Box::new(Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(term),
-                env: cx.outer,
+                env: cx.outer.into(),
             },
             args: Vec::new(),
         }));

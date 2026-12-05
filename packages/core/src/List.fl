@@ -122,6 +122,15 @@ module List exposing (
   All,
   Find,
   Length,
+  Filter,
+  Chunks,
+  Rectangular,
+  Transpose,
+  Contains,
+  Dedup,
+  Union,
+  Intersection,
+  Difference,
 )
 
 import List.Core exposing (..)
@@ -257,3 +266,73 @@ type let rec Find p xs =
 /// How many items there are.
 type Length : forall k. List k -> Nat
 type let Length xs = FoldLeft (fun n -> fun _ -> n + 1) 0 xs
+
+/// The items `p` holds of, in order.
+type Filter : forall k. (k -> Truth) -> List k -> List k
+type let rec Filter p xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> if p x then Cons x (Filter p rest) else Filter p rest
+
+/// The items in groups of `size`, in order, in one pass: `group` holds the
+/// items of the current one in reverse, and `left` how many it still takes.
+type ChunksFrom : forall k. Nat -> Nat -> List k -> List k -> List (List k)
+type let rec ChunksFrom size left group xs =
+  match xs with
+  | [] ->
+    match group with
+    | [] -> []
+    | _ -> [Reverse group]
+  | [x, ...rest] ->
+    match left with
+    | Succ 0 -> Cons (Reverse (Cons x group)) (ChunksFrom size size [] rest)
+    | Succ m -> ChunksFrom size m (Cons x group) rest
+    | 0 -> ChunksFrom size size [] rest
+
+/// The items in groups of `n`, in order; the last group keeps what is left,
+/// and `n` of `0` gives no groups.
+type Chunks : forall k. Nat -> List k -> List (List k)
+type let Chunks n xs =
+  match n with
+  | 0 -> []
+  | _ -> ChunksFrom n n [] xs
+
+/// Whether every row has as many items as the first: the shape a grid must
+/// have before `Transpose` takes it apart.
+type Rectangular : forall k. List (List k) -> Truth
+type let Rectangular rows =
+  match rows with
+  | [] -> Yes
+  | [first, ..._] -> All (fun row -> Length row == Length first) rows
+
+/// The columns of a grid, as rows. A grid whose rows differ in length is
+/// cut to its shortest row, as `ZipWith` is: test it with `Rectangular`.
+type Transpose : forall k. List (List k) -> List (List k)
+type let Transpose rows =
+  match rows with
+  | [] -> []
+  | [first, ..._] -> FoldRight (ZipWith Cons) rows (Repeat (Length first) [])
+
+// Lists as finite sets, compared by structure: a comparison the checker
+// cannot tell yet, as of an unknown, waits.
+
+/// Whether `x` is an item.
+type Contains : forall k. k -> List k -> Truth
+type let Contains x xs = Any (fun y -> y == x) xs
+
+/// The items without their repeats, in the order they first appear.
+type Dedup : forall k. List k -> List k
+type let Dedup xs =
+  Reverse (FoldLeft (fun seen -> fun x -> if Contains x seen then seen else Cons x seen) [] xs)
+
+/// The items of either list, each once.
+type Union : forall k. List k -> List k -> List k
+type let Union xs ys = Dedup (Append xs ys)
+
+/// The items of `xs` that are in `ys`, each once.
+type Intersection : forall k. List k -> List k -> List k
+type let Intersection xs ys = Dedup (Filter (fun x -> Contains x ys) xs)
+
+/// The items of `xs` that are not in `ys`, each once.
+type Difference : forall k. List k -> List k -> List k
+type let Difference xs ys = Dedup (Filter (fun x -> if Contains x ys then No else Yes) xs)
