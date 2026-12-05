@@ -374,7 +374,7 @@ fn take_apart(ctor: &Ctor, arity: usize, value: &Type) -> Taken {
             Index::Cons(head, tail) => parts(vec![(**head).clone(), (**tail).clone()]),
             _ => Taken::Apart,
         },
-        (Ctor::Tuple(_), Type::Tuple(items)) => parts(items.clone()),
+        (Ctor::Tuple(_), Type::Tuple(items)) if items.len() == arity => parts(items.clone()),
         (Ctor::Lit(lit), _) => match (lit, value) {
             (Lit::Symbol(s), Type::Symbol(v)) if s == v => parts(Vec::new()),
             (Lit::Int(n), Type::Index(i)) if **i == Index::Int(*n) => parts(Vec::new()),
@@ -416,7 +416,11 @@ fn applied(fun: Fun) -> Type {
 /// The value of a term that computes nothing: a name, a literal, a type
 /// or a function.
 fn at_hand(term: &Term, env: &[Type]) -> Option<Type> {
-    let local = |i: &u32| env[env.len() - 1 - *i as usize].clone();
+    // a name no binder holds, as a forged interface may give, stays unknown
+    let local = |i: &u32| {
+        let at = env.len().checked_sub(1 + *i as usize);
+        at.map_or(Type::Error, |k| env[k].clone())
+    };
     Some(match term {
         Term::Var(i) => local(i),
         Term::Let { module, name } => applied(Fun::Let {
