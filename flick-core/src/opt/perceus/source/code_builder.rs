@@ -9,6 +9,15 @@ use super::LowerError;
 pub(super) struct SpannedBlock {
     pub(super) block: Block,
     pub(super) spans: Vec<MemorySpan>,
+    /// Source binders of parameters and of `emit`s, numbered as `spans`.
+    pub(super) names: Vec<(NameSite, String)>,
+}
+
+/// What a source binder names: a parameter, or the value of an `emit`.
+#[derive(Clone, Copy)]
+pub(super) enum NameSite {
+    Param(Local),
+    Emit(usize),
 }
 
 /// A lowered memory-IR function paired with pre-order source spans for each `emit`.
@@ -24,6 +33,7 @@ pub(super) struct Code {
     pub(super) next: Local,
     pub(super) instructions: Vec<Instruction>,
     pub(super) spans: Vec<MemorySpan>,
+    names: Vec<(NameSite, String)>,
 }
 
 impl Code {
@@ -38,7 +48,23 @@ impl Code {
             next,
             instructions: Vec::new(),
             spans: Vec::new(),
+            names: Vec::new(),
         }
+    }
+
+    /// Records that source binder `name` denotes `local`, when this builder
+    /// defines it. A local of a predecessor block keeps the name it has there.
+    pub(super) fn name(&mut self, local: Local, name: &str) {
+        let site = if self.params.contains(&local) {
+            NameSite::Param(local)
+        } else if let Some(emit) = self.instructions.iter().rposition(
+            |instruction| matches!(instruction, Instruction::Let { binding, .. } if *binding == local),
+        ) {
+            NameSite::Emit(emit)
+        } else {
+            return;
+        };
+        self.names.push((site, name.to_owned()));
     }
 
     pub(super) fn emit(&mut self, value: Operation, span: Span) -> Result<Local, LowerError> {
@@ -62,6 +88,7 @@ impl Code {
                     exit: Exit::Return(value),
                 },
                 spans: self.spans,
+                names: self.names,
             },
         }
     }
@@ -72,6 +99,15 @@ impl Code {
         then_: SpannedBlock,
         else_: SpannedBlock,
     ) -> SpannedBlock {
+        let then_base = self.spans.len();
+        let else_base = then_base + then_.spans.len();
+        for (offset, names) in [(then_base, then_.names), (else_base, else_.names)] {
+            self.names
+                .extend(names.into_iter().map(|(site, name)| match site {
+                    NameSite::Emit(emit) => (NameSite::Emit(offset + emit), name),
+                    param @ NameSite::Param(_) => (param, name),
+                }));
+        }
         self.spans.extend(then_.spans);
         self.spans.extend(else_.spans);
         SpannedBlock {
@@ -84,6 +120,7 @@ impl Code {
                 },
             },
             spans: self.spans,
+            names: self.names,
         }
     }
 
@@ -95,6 +132,7 @@ impl Code {
             next: self.next,
             instructions: vec![],
             spans: vec![],
+            names: vec![],
         }
     }
 }

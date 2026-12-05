@@ -63,6 +63,7 @@ fn program(body: Function) -> (Name, Program) {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (name, program)
 }

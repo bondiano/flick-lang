@@ -93,6 +93,7 @@ fn program(kind: Intrinsic) -> Program {
             .map(|(i, function)| (u32::try_from(i).expect("small code ID"), function))
             .collect(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

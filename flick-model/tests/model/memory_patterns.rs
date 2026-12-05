@@ -47,6 +47,7 @@ fn program(body: Function) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn run(heap: &mut Heap, program: &Program, input: Value, fuel: u64) -> Result<Value, Error> {

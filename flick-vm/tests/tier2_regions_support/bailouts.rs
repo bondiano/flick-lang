@@ -98,6 +98,7 @@ fn build_synthetic_guard_mismatch_program() -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )

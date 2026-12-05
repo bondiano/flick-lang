@@ -160,6 +160,7 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         session.eval_declarations(
@@ -202,6 +203,7 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     assert_eq!(
@@ -278,6 +280,7 @@ fn swap_with_new_helper_global_and_dictionary_pool_invalidates_tier1_and_matches
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     let report = session
@@ -407,6 +410,7 @@ fn tier1_cached_entry_reprepares_when_ref_receives_new_closure_code() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(&base, "App", &[Name::new("App", "slot")], None, None);
 
@@ -463,6 +467,7 @@ fn tier1_cached_entry_reprepares_when_ref_receives_new_closure_code() {
             initializer: 1,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         session.eval_phrase_on_tier(ExecutionTier::Tier0, &set_prog, &Name::new("Set", "go")),

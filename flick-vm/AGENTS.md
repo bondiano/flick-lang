@@ -8,7 +8,7 @@ reference-counted tier-0 executor (`tier0`) specified in
 ## Layout
 
 - `src/lib.rs` — crate entry exporting `pub mod attach` (`native-host`),
-  `pub mod image`, `pub mod quickbin`, `pub mod record_shapes`,
+  `pub mod debug`, `pub mod image`, `pub mod quickbin`, `pub mod record_shapes`,
   `pub mod runner`, `pub mod sandbox`, `pub mod session`, `pub mod stdlib`,
   `pub mod tier0`, `pub mod tier1`, and `pub mod tier2`.
 - `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
@@ -17,6 +17,12 @@ reference-counted tier-0 executor (`tier0`) specified in
 - `src/attach/` — opt-in authenticated REPL attach listener (`server.rs`,
   `auth.rs`, `config.rs`), `Content-Length` + CBOR wire protocol (`wire.rs`),
   and safe-point evaluation/hot-swap execution (`handler.rs`, `runner.rs`).
+- `src/debug.rs`, `src/debug/` — tier-neutral debugger core: breakpoint and
+  step types, the stop decision a tier's step loop consults before each
+  instruction while a debugger is attached (`run.rs`), and frame snapshots
+  (`frames.rs`). Tier 0 reads it in `tier0/program/debugger.rs`, tier 1 in
+  `tier1/machine_debug.rs` and `tier1/stepper_loop.rs`; `session/debug.rs` is
+  the `VmSession` API, and `tests/debugger.rs` covers every tier.
 - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
@@ -95,6 +101,9 @@ reference-counted tier-0 executor (`tier0`) specified in
 - Changes to ownership, scope-close, arena, or reuse semantics must keep
   [docs/formal/memory.md](../docs/formal/memory.md) and the Lean proofs in
   `formal/Formal/Memory*.lean` aligned.
+- A debugger must not change what a program does: a stop pauses before an
+  instruction, which then runs paying its fuel and quantum once, and a step
+  loop without an attached debugger checks nothing per instruction.
 
 ## Checks
 

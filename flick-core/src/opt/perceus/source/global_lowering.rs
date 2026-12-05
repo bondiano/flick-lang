@@ -35,20 +35,21 @@ impl Lower<'_> {
         }
         .map_err(|error| LowerError::Ownership { code, error })?;
         let mut instr_idx = 0usize;
-        let mut emit_idx = 0usize;
+        let mut emits = Vec::with_capacity(spanned.body.spans.len());
         record_block_op_spans(
             code,
             &function.body,
             &spanned.body.spans,
             &mut instr_idx,
-            &mut emit_idx,
+            &mut emits,
             &mut self.program.op_spans,
         );
         debug_assert_eq!(
-            emit_idx,
+            emits.len(),
             spanned.body.spans.len(),
             "span count mismatch for memory code {code}"
         );
+        self.record_debug_names(code, &spanned.body.names, &emits);
         self.program.functions.insert(code, function);
         Ok(())
     }
@@ -78,6 +79,9 @@ impl Lower<'_> {
             initializer: code,
         });
         let mut block = Code::new(vec![]);
+        let entry = matches!(&item.kind, ItemKind::Value { dicts, body, .. }
+            if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));
+        let saved_owner = self.enter_debug_owner(name, entry);
         let prev_in_fallback = self.current_in_fallback;
         self.current_in_fallback = self.aggregates.is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
@@ -108,8 +112,10 @@ impl Lower<'_> {
             }
         };
         self.current_in_fallback = prev_in_fallback;
-        let value = value_result?;
-        self.finish(code, &block.finish(value))
+        let finished = value_result.and_then(|value| self.finish(code, &block.finish(value)));
+        self.mark_function(code, DebugFunctionKind::Initializer, None, None);
+        self.leave_debug_owner(saved_owner);
+        finished
     }
 
     fn global_destructure(
@@ -269,12 +275,14 @@ impl Lower<'_> {
     }
 }
 
+/// Records the span of each `emit` at its pre-order instruction index after
+/// ownership insertion, and that index in `emits`.
 fn record_block_op_spans(
     code: CodeId,
     block: &Block,
     spans: &[MemorySpan],
     instr_idx: &mut usize,
-    emit_idx: &mut usize,
+    emits: &mut Vec<usize>,
     out: &mut BTreeMap<(CodeId, usize), MemorySpan>,
 ) {
     for instruction in &block.instructions {
@@ -282,15 +290,15 @@ fn record_block_op_spans(
         *instr_idx += 1;
         if let Instruction::Let { value, .. } = instruction
             && !matches!(value, Operation::DropReuse(_))
-            && let Some(&span) = spans.get(*emit_idx)
+            && let Some(&span) = spans.get(emits.len())
         {
             out.insert((code, current), span);
-            *emit_idx += 1;
+            emits.push(current);
         }
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        record_block_op_spans(code, then_, spans, instr_idx, emit_idx, out);
-        record_block_op_spans(code, else_, spans, instr_idx, emit_idx, out);
+        record_block_op_spans(code, then_, spans, instr_idx, emits, out);
+        record_block_op_spans(code, else_, spans, instr_idx, emits, out);
     }
 }
 

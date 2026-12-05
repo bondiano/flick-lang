@@ -62,6 +62,7 @@ pub(super) fn make_int_program(module: &str, name: &str, n: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -107,6 +108,7 @@ pub(super) fn make_infinite_loop_program(module: &str, name: &str) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -141,6 +143,7 @@ pub(super) fn make_env_program(module: &str, name: &str) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

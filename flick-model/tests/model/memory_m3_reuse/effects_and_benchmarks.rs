@@ -293,6 +293,7 @@ fn reuse_token_escape_is_rejected_without_leaks_across_all_fuel_prefixes() {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         for shared in [false, true] {
             let mut saw_escape = false;

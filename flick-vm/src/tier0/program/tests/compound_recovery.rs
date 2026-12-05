@@ -45,6 +45,7 @@ fn compound_first_fail_reaches_recovery_selection_before_final_reporting() {
         ]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     let original = heap
@@ -152,6 +153,7 @@ fn compound_miss_keeps_identity_order_interrupt_metadata_and_all_prefix_roots() 
             functions: BTreeMap::from([(0, caller), (1, selector)]),
             globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
         };
         let mut complete = false;
         for fuel in 0..1000 {

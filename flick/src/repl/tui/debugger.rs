@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use flick_vm::debug::DebugValue;
 use flick_vm::session::DebugSnapshot;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -92,9 +93,10 @@ impl Debugger {
             Pane::Bytecode => self
                 .bytecode_scroll
                 .input(key, self.snapshot.instructions.len().saturating_sub(1)),
-            Pane::Registers => self
-                .register_scroll
-                .input(key, self.snapshot.registers.len().saturating_sub(1)),
+            Pane::Registers => {
+                let rows = self.values().len() + self.snapshot.registers.len();
+                self.register_scroll.input(key, rows.saturating_sub(1));
+            }
             Pane::Output => {
                 let max_row = self.output().lines().count().saturating_sub(1);
                 self.output_scroll.input(key, max_row);
@@ -310,19 +312,25 @@ impl Debugger {
         )
     }
 
+    /// The source values of the selected frame, `name = value : Type`.
+    fn values(&self) -> Vec<String> {
+        (self.snapshot.frames.get(self.snapshot.selected_frame))
+            .map_or_default(|frame| frame.locals.iter().map(DebugValue::describe).collect())
+    }
+
     fn registers(&self) -> Text<'static> {
-        if self.snapshot.registers.is_empty() {
+        let values = self.values();
+        if values.is_empty() && self.snapshot.registers.is_empty() {
             return Text::raw("No live registers.");
         }
-        Text::from(
-            self.snapshot
-                .registers
-                .iter()
-                .map(|(slot, value)| {
-                    Line::raw(format!("r{slot:<4} {}", layout::terminal_text(value)))
-                })
-                .collect::<Vec<_>>(),
-        )
+        let values = values
+            .iter()
+            .map(|value| Line::raw(layout::terminal_text(value)));
+        let registers =
+            self.snapshot.registers.iter().map(|(slot, value)| {
+                Line::raw(format!("r{slot:<4} {}", layout::terminal_text(value)))
+            });
+        Text::from(values.chain(registers).collect::<Vec<_>>())
     }
 
     fn output(&self) -> String {

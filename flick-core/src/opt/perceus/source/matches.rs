@@ -157,6 +157,7 @@ impl Lower<'_> {
             .zip(params.iter().copied().skip(1))
             .collect();
         let mut block = Code::new(params.clone());
+        Lower::name_env(&outer, &mut block);
         let matched = block.emit(
             Operation::Match {
                 object: 0,
@@ -185,7 +186,11 @@ impl Lower<'_> {
                 },
                 span,
             )?;
+            success.name(value, name);
             inside.insert(name.clone(), value);
+        }
+        for (name, ty) in &arm.binder_types {
+            self.debug_types.insert(name.clone(), ty.clone());
         }
         let yes = self.guarded_arm(arm, &inside, &outer, success, suffix, span)?;
         let mut no = block.successor();

@@ -1,0 +1,12 @@
+// The VM's bytecode dispatch on tier 1: calls that are not tail calls, a
+// tail-call loop, and the arithmetic and comparisons between them.
+module App.Main exposing (main)
+
+fib : Int -> Int
+let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+count : Int -> Int -> Int
+let rec count i acc = if i == 0 then acc else count (i - 1) (acc + i % 7)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (fib 22 + count 500000 0))

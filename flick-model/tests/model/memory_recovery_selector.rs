@@ -89,6 +89,7 @@ fn ordinary_selector() -> Program {
         ]
         .into(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 include!("memory_recovery_selector/sealed_results.rs");

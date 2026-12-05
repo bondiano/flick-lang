@@ -36,6 +36,7 @@ fn exact_new_arity_and_consuming_ownership_are_validated_even_in_unselected_code
             globals: vec![],
             functions: BTreeMap::from([(17, function(kind, vec![]))]),
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             memory::validate_program(&program),

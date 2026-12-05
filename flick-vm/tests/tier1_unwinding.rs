@@ -393,6 +393,7 @@ fn finalizers_run_once_in_lifo_order_across_success_failure_abort_and_discontinu
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let expected = "\
 ok:body
@@ -587,6 +588,7 @@ fn scope_add_close_finalizer_exit_and_console_handler_ir_match_tier0() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     let mut heap0 = Heap::new();

@@ -189,6 +189,7 @@ fn running_handle_render_program(v1_delta: i32) -> Program {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -335,6 +336,7 @@ fn tier1_pinned_static_closure_survives_hot_swap_and_escapes_to_heap() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(&base, "Ui", &[Name::new("Ui", "f")], None, None);
 

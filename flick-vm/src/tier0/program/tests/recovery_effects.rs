@@ -171,6 +171,7 @@ pub fn selection_effects(handler_errors: bool, abort: bool, arm_fails: bool) -> 
         ]
         .into(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

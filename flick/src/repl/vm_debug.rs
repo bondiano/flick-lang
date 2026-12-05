@@ -3,7 +3,7 @@
 use std::slice;
 
 use flick_core::ir::memory::Name;
-use flick_vm::session::{StepEvalOutcome, StepTaskId};
+use flick_vm::session::{ExecutionTier, StepEvalOutcome, StepTaskId};
 
 use super::output::map_vm_outcome;
 use super::tui::{DebugAction, DebugReply, DebugState};
@@ -59,7 +59,7 @@ impl VmReplEngine {
         let lowered = lower::lower(&checked.compilation, slice::from_ref(&entry), false)?;
         let id = self
             .vm
-            .start_debug_eval(&lowered.program, &entry)
+            .start_debug_eval(&lowered.program, &entry, ExecutionTier::Tier1)
             .map_err(|error| error.to_string())?;
         self.debug_task = Some(DebugTask {
             id,

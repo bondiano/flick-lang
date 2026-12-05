@@ -40,6 +40,7 @@ fn single_op_program(ops: Vec<Instruction>, ret: u32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -309,6 +310,7 @@ fn flag_only_match_allocates_zero_heap_cells() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let prepared = tier1::prepare(&program, &main_name()).expect("prepares");
     assert!(prepared.stats().fused_match_flag > 0);

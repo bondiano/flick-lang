@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::iface::{self, Interface};
-use flick_core::ir::memory::{self, CodeId, Name, Program};
+use flick_core::ir::memory::{self, CodeId, DebugInfo, Name, Program};
 
 use super::format::{cbor_encode, sha256_bytes};
 use super::heap_snap::HeapSnapper;
@@ -203,11 +203,13 @@ fn snapshot_selected_globals(
 /// Builds a cold (uninitialized-heap) standalone [`VmImage`] from compiled
 /// memory IR and closed module interfaces (used by `flick build --target vm`).
 pub fn build_static_image(
-    program: Program,
+    mut program: Program,
     raw_interfaces: Vec<Interface>,
     entry: Option<Name>,
     root_layer: Option<Name>,
 ) -> Result<VmImage, ImageError> {
+    // Debugger names stay out of images, so they never change image bytes.
+    program.debug = DebugInfo::default();
     memory::validate_program(&program)
         .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
 
