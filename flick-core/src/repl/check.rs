@@ -122,7 +122,9 @@ impl Session {
             0,
             u32::try_from(self.sources.get(input).text.len()).unwrap_or(0),
         );
-        let mut placed = Vec::new();
+        let phrase = self.sources.get(module).path.trim_end_matches(".fl");
+        let phrase = phrase.replace('/', ".");
+        let mut placed: Vec<Diagnostic> = Vec::new();
         for mut d in diagnostics {
             match d.span {
                 Some(span) if span.file == module => match layout.place(span, input) {
@@ -130,6 +132,20 @@ impl Session {
                     None if d.severity == Severity::Error => d.span = Some(whole),
                     None => continue,
                 },
+                // the loader writes the phrase's modules out as sources of their
+                // own; an error there fails the phrase, once per message
+                Some(span)
+                    if d.severity == Severity::Error
+                        && member_source(&self.sources.get(span.file).path, &phrase) =>
+                {
+                    if placed
+                        .iter()
+                        .any(|p| p.code == d.code && p.message == d.message)
+                    {
+                        continue;
+                    }
+                    d.span = Some(whole);
+                }
                 Some(_) => continue,
                 None => {}
             }
@@ -441,4 +457,14 @@ impl Session {
             prev_lost_only_modules: self.lost_only_modules.clone(),
         });
     }
+}
+
+/// Whether `path` names a source the loader wrote for a module that the
+/// phrase module `phrase` declares, such as `<module Repl.P4.Make>`.
+fn member_source(path: &str, phrase: &str) -> bool {
+    ["<module ", "<parameterized module "].iter().any(|head| {
+        (path.strip_prefix(head))
+            .and_then(|rest| rest.strip_prefix(phrase))
+            .is_some_and(|rest| rest.starts_with('.'))
+    })
 }
