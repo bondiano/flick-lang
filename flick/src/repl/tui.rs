@@ -135,23 +135,34 @@ fn event_loop(
     let _ = &engine;
     let mut motion = inspector::Motion::new(state.color);
     let mut drawn = inspector::Drawn::default();
+    #[cfg(feature = "vm")]
+    let mut stepping = debugger::Motion::new(state.color);
+    #[cfg(feature = "vm")]
+    let mut stepped = debugger::Drawn::default();
     let mut redraw = true;
     loop {
         if interrupt.swap(false, Ordering::AcqRel) {
             return Ok(None);
         }
-        if redraw || screen.running() || motion.running() {
+        #[cfg(feature = "vm")]
+        let moving = motion.running() || stepping.running();
+        #[cfg(not(feature = "vm"))]
+        let moving = motion.running();
+        if redraw || screen.running() || moving {
             terminal.draw(|frame| match screen {
                 Screen::Inspector(model) => {
                     drawn = inspector::draw(frame, model, state.color);
                     motion.render(frame, model, &drawn, Instant::now());
                 }
                 #[cfg(feature = "vm")]
-                Screen::Debugger(debugger) => debugger.draw(frame, state.color),
+                Screen::Debugger(model) => {
+                    stepped = debugger::draw(frame, model, state.color);
+                    stepping.render(frame, model, &stepped, Instant::now());
+                }
             })?;
         }
         redraw = false;
-        let wait = if screen.running() || motion.running() {
+        let wait = if screen.running() || moving {
             ACTIVE_POLL
         } else {
             IDLE_POLL
@@ -182,23 +193,33 @@ fn event_loop(
                     }
                 }
                 #[cfg(feature = "vm")]
-                Screen::Debugger(debugger) => match event {
-                    Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        debugger.input(key, engine);
+                Screen::Debugger(model) => {
+                    if let Some(msg) = debugger::message(&event, &stepped) {
+                        stepping.before(model);
                         redraw = true;
+                        step(model, msg, engine);
                     }
-                    Event::Resize(_, _) => redraw = true,
-                    _ => {}
-                },
+                }
             }
         }
         #[cfg(feature = "vm")]
-        if let Screen::Debugger(debugger) = screen
-            && debugger.running
+        if let Screen::Debugger(model) = screen
+            && model.running
         {
-            debugger.tick(engine);
+            stepping.before(model);
+            step(model, debugger::Msg::Tick, engine);
             redraw = true;
         }
+    }
+}
+
+/// Updates the debugger with `msg`, asks the VM what the update names, and
+/// gives the debugger the VM's reply.
+#[cfg(feature = "vm")]
+fn step(model: &mut Debugger, msg: debugger::Msg, engine: &mut dyn ReplEngine) {
+    if let Some(debugger::Command::Debug(action)) = debugger::update(model, msg) {
+        let reply = engine.debug_action(action);
+        debugger::update(model, debugger::Msg::Reply(Box::new(reply)));
     }
 }
 

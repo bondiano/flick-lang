@@ -1,18 +1,21 @@
-//! Event and rendering model for the live tier-1 bytecode debugger.
+//! The stepped tier-1 debugger of `:debug` and `:tui <expr>`, in the Elm
+//! architecture: [`message`] maps a terminal event, [`update`] alone changes
+//! the [`Debugger`] and names what the VM is asked next, and the runtime
+//! feeds the VM's reply back as [`Msg::Reply`]. `debugger_view` draws it.
 
-use std::fmt::Write as _;
-
-use crossterm::event::{KeyCode, KeyEvent};
-use flick_vm::debug::DebugValue;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
+use flick_vm::debug::{DebugValue, StopReason};
 use flick_vm::session::DebugSnapshot;
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::Paragraph;
+use ratatui::layout::Position;
 
-use super::kit::{self, Palette, chips, header};
+use super::kit;
 use super::{Scroll, response_text, scroll_delta};
 use crate::repl::engine::{EngineResponse, ReplEngine};
+
+#[path = "debugger_view.rs"]
+mod view;
+
+pub(super) use view::{Drawn, Motion, draw};
 
 const CONTINUE_STEPS: usize = 512;
 
@@ -33,32 +36,83 @@ pub(crate) enum DebugState {
     Closed,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Pane {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pane {
     Bytecode,
     Stack,
     Registers,
     Output,
 }
 
+impl Pane {
+    pub(super) const ALL: [Self; 4] = [Self::Bytecode, Self::Stack, Self::Registers, Self::Output];
+
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Bytecode => "Bytecode",
+            Self::Stack => "Stack",
+            Self::Registers => "Registers",
+            Self::Output => "Output",
+        }
+    }
+}
+
+/// How the evaluation ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Finished,
+    Failed,
+}
+
 pub(super) struct Debugger {
-    expr: String,
-    snapshot: DebugSnapshot,
-    outcome: Option<(String, &'static str)>,
+    pub(super) expr: String,
+    pub(super) snapshot: DebugSnapshot,
+    pub(super) outcome: Option<(String, Outcome)>,
     pub(super) running: bool,
-    focus: Pane,
-    bytecode_scroll: Scroll,
-    register_scroll: Scroll,
-    output_scroll: Scroll,
+    pub(super) focus: Pane,
+    pub(super) bytecode_scroll: Scroll,
+    pub(super) register_scroll: Scroll,
+    pub(super) output_scroll: Scroll,
+}
+
+/// What happened, in the debugger's terms.
+#[derive(Debug)]
+pub(super) enum Msg {
+    Step,
+    /// Run on, or pause a run.
+    Toggle,
+    Focus(Pane),
+    /// The next pane, or the one before with `back`.
+    Cycle {
+        back: bool,
+    },
+    /// A cursor key for the pane in focus: scrolling, or a frame of the stack.
+    Move(KeyCode),
+    /// The runtime's beat while the evaluation runs.
+    Tick,
+    /// What the VM answered an action.
+    Reply(Box<DebugReply>),
+    Resize,
+}
+
+/// What the runtime asks the VM next; its reply comes back as [`Msg::Reply`].
+#[derive(Debug)]
+pub(super) enum Command {
+    Debug(DebugAction),
 }
 
 impl Debugger {
+    /// Starts `expr` paused before its first instruction.
     pub(super) fn start(engine: &mut dyn ReplEngine, expr: &str) -> Result<Self, String> {
         let DebugState::Paused(snapshot) =
             engine.debug_action(DebugAction::Start(expr.to_owned()))?
         else {
             return Err("the VM could not pause before its first instruction".to_owned());
         };
+        Ok(Self::paused(expr, snapshot))
+    }
+
+    pub(super) fn paused(expr: &str, snapshot: DebugSnapshot) -> Self {
         let mut debugger = Self {
             expr: kit::terminal_text(expr),
             snapshot,
@@ -70,263 +124,22 @@ impl Debugger {
             output_scroll: Scroll::default(),
         };
         debugger.follow_pc();
-        Ok(debugger)
+        debugger
     }
 
-    pub(super) fn tick(&mut self, engine: &mut dyn ReplEngine) {
-        self.update(engine.debug_action(DebugAction::Advance(CONTINUE_STEPS)));
+    /// The row of the selected frame's next instruction among those shown.
+    pub(super) fn current_row(&self) -> Option<usize> {
+        let frame = self.snapshot.frames.get(self.snapshot.selected_frame)?;
+        (self.snapshot.instructions.iter()).position(|(pc, _)| *pc == frame.next_pc)
     }
 
-    pub(super) fn input(&mut self, key: KeyEvent, engine: &mut dyn ReplEngine) {
-        match key.code {
-            KeyCode::Char('c') if self.outcome.is_none() => self.running = !self.running,
-            KeyCode::Char('s' | ' ') if self.outcome.is_none() => {
-                self.running = false;
-                self.update(engine.debug_action(DebugAction::Advance(1)));
-            }
-            KeyCode::Tab | KeyCode::BackTab => self.focus = next_pane(self.focus, key.code),
-            key => self.scroll(key, engine),
-        }
-    }
-
-    fn scroll(&mut self, key: KeyCode, engine: &mut dyn ReplEngine) {
-        match self.focus {
-            Pane::Bytecode => self
-                .bytecode_scroll
-                .input(key, self.snapshot.instructions.len().saturating_sub(1)),
-            Pane::Registers => {
-                let rows = self.values().len() + self.snapshot.registers.len();
-                self.register_scroll.input(key, rows.saturating_sub(1));
-            }
-            Pane::Output => {
-                let max_row = self.output().lines().count().saturating_sub(1);
-                self.output_scroll.input(key, max_row);
-            }
-            Pane::Stack if self.outcome.is_none() => {
-                self.running = false;
-                let last = self.snapshot.frames.len().saturating_sub(1);
-                let current = self.snapshot.selected_frame;
-                let selected = match key {
-                    KeyCode::Home => 0,
-                    KeyCode::End => last,
-                    key => scroll_delta(key)
-                        .map_or(current, |delta| {
-                            current.saturating_add_signed(delta as isize)
-                        })
-                        .min(last),
-                };
-                if selected != current {
-                    self.update(engine.debug_action(DebugAction::Inspect(selected)));
-                }
-            }
-            Pane::Stack => {}
-        }
-    }
-
-    fn update(&mut self, reply: DebugReply) {
-        match reply {
-            Ok(DebugState::Paused(snapshot)) => {
-                self.snapshot = snapshot;
-                self.follow_pc();
-            }
-            Ok(DebugState::Finished(response)) => {
-                let status = if matches!(response, EngineResponse::Output { .. }) {
-                    "Finished"
-                } else {
-                    "Failed"
-                };
-                self.outcome = Some((response_text(response), status));
-                self.running = false;
-                self.focus = Pane::Output;
-                self.output_scroll = Scroll::default();
-            }
-            Ok(DebugState::Closed) => self.running = false,
-            Err(error) => {
-                self.outcome = Some((error, "Failed"));
-                self.running = false;
-                self.focus = Pane::Output;
-            }
-        }
-    }
-
-    fn follow_pc(&mut self) {
-        self.register_scroll = Scroll::default();
-        self.bytecode_scroll = Scroll::default();
-        if let Some(frame) = self.snapshot.frames.get(self.snapshot.selected_frame)
-            && let Some(row) = self
-                .snapshot
-                .instructions
-                .iter()
-                .position(|(pc, _)| *pc == frame.next_pc)
-        {
-            self.bytecode_scroll.row = u16::try_from(row.saturating_sub(2)).unwrap_or(u16::MAX);
-        }
-    }
-
-    pub(super) fn draw(&self, frame: &mut Frame<'_>, color: bool) {
-        let palette = Palette::new(color);
-        let status = self.outcome.as_ref().map_or_else(
-            || {
-                let state = if self.running { "Running" } else { "Paused" };
-                let mut status = format!("{state} · tier 1 · fiber {}", self.snapshot.fiber);
-                if let Some(fuel) = self.snapshot.fuel {
-                    let _ = write!(status, " · fuel {fuel}");
-                }
-                status
-            },
-            |(_, status)| (*status).to_owned(),
-        );
-        let controls = if self.outcome.is_none() {
-            "s/Space step  c run/pause  Tab focus  ↑↓ move  q return to REPL"
-        } else {
-            "Tab focus  ↑↓ scroll  PgUp/PgDn  q return to REPL"
-        };
-        let area = screen(frame, &status, controls, palette);
-        let [expression, panels] =
-            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        frame.render_widget(
-            Line::raw(format!(
-                "  {}",
-                self.expr.lines().next().unwrap_or_default()
-            )),
-            expression,
-        );
-
-        if panels.width >= 85 {
-            self.draw_wide(frame, panels, palette);
-        } else {
-            self.draw_narrow(frame, panels, palette);
-        }
-    }
-
-    fn draw_wide(&self, frame: &mut Frame<'_>, area: Rect, palette: Palette) {
-        let [top, output] =
-            Layout::vertical([Constraint::Percentage(77), Constraint::Min(3)]).areas(area);
-        let [bytecode, side] =
-            Layout::horizontal([Constraint::Percentage(63), Constraint::Min(0)]).areas(top);
-        let [stack, registers] =
-            Layout::vertical([Constraint::Percentage(45), Constraint::Min(0)]).areas(side);
-        self.draw_pane(frame, bytecode, Pane::Bytecode, palette);
-        self.draw_pane(frame, stack, Pane::Stack, palette);
-        self.draw_pane(frame, registers, Pane::Registers, palette);
-        self.draw_pane(frame, output, Pane::Output, palette);
-    }
-
-    fn draw_narrow(&self, frame: &mut Frame<'_>, area: Rect, palette: Palette) {
-        let [top, view] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        let label = match self.focus {
-            Pane::Bytecode => "[Bytecode]   Stack    Registers    Output",
-            Pane::Stack => " Bytecode   [Stack]   Registers    Output",
-            Pane::Registers => " Bytecode    Stack   [Registers]   Output",
-            Pane::Output => " Bytecode    Stack    Registers   [Output]",
-        };
-        frame.render_widget(Line::raw(label), top);
-        self.draw_pane(frame, view, self.focus, palette);
-    }
-
-    fn draw_pane(&self, frame: &mut Frame<'_>, area: Rect, pane: Pane, palette: Palette) {
-        let selected = self.snapshot.selected_frame;
-        let (title, text, scroll) = match pane {
-            Pane::Bytecode => (
-                "Bytecode",
-                self.instructions(palette),
-                self.bytecode_scroll.offset(),
-            ),
-            Pane::Stack => ("Stack", self.stack(area.height, palette), (0, 0)),
-            Pane::Registers => ("Registers", self.registers(), self.register_scroll.offset()),
-            Pane::Output => (
-                "Output",
-                Text::raw(self.output()),
-                self.output_scroll.offset(),
-            ),
-        };
-        let title = if pane == Pane::Stack {
-            format!("{title} · {}", self.snapshot.total_frames)
-        } else if pane == Pane::Bytecode {
-            self.snapshot.frames.get(selected).map_or_else(
-                || title.to_owned(),
-                |frame| format!("{title} · {}", frame.function),
-            )
-        } else {
-            title.to_owned()
-        };
-        let inner = kit::pane(frame, area, &title, self.focus == pane, palette);
-        frame.render_widget(Paragraph::new(text).scroll(scroll), inner);
-    }
-
-    fn instructions(&self, palette: Palette) -> Text<'static> {
-        let current_pc = self
-            .snapshot
-            .frames
-            .get(self.snapshot.selected_frame)
-            .map(|frame| frame.next_pc);
-        Text::from(
-            self.snapshot
-                .instructions
-                .iter()
-                .map(|(pc, op)| {
-                    let prefix = if Some(*pc) == current_pc { '▶' } else { ' ' };
-                    let line = Line::raw(format!("{prefix} {pc:04}  {}", kit::terminal_text(op)));
-                    if Some(*pc) == current_pc {
-                        line.style(palette.amber)
-                    } else {
-                        line
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    fn stack(&self, height: u16, palette: Palette) -> Text<'static> {
-        let visible = usize::from(height.saturating_sub(2)).max(1);
-        let offset = (self.snapshot.selected_frame + 1).saturating_sub(visible);
-        Text::from(
-            self.snapshot
-                .frames
-                .iter()
-                .enumerate()
-                .skip(offset)
-                .take(visible)
-                .map(|(idx, frame)| {
-                    let selected = idx == self.snapshot.selected_frame;
-                    let mark = if selected { '▶' } else { ' ' };
-                    let line = Line::raw(format!(
-                        "{mark} {idx:>2} {} @{pc:04}",
-                        kit::terminal_text(&frame.function),
-                        pc = frame.next_pc
-                    ));
-                    if selected {
-                        line.style(palette.amber)
-                    } else {
-                        line
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    /// The source values of the selected frame, `name = value : Type`.
-    fn values(&self) -> Vec<String> {
+    /// The source values of the selected frame.
+    pub(super) fn values(&self) -> &[DebugValue] {
         (self.snapshot.frames.get(self.snapshot.selected_frame))
-            .map_or_default(|frame| frame.locals.iter().map(DebugValue::describe).collect())
+            .map_or(&[], |frame| frame.locals.as_slice())
     }
 
-    fn registers(&self) -> Text<'static> {
-        let values = self.values();
-        if values.is_empty() && self.snapshot.registers.is_empty() {
-            return Text::raw("No live registers.");
-        }
-        let values = values
-            .iter()
-            .map(|value| Line::raw(kit::terminal_text(value)));
-        let registers =
-            self.snapshot.registers.iter().map(|(slot, value)| {
-                Line::raw(format!("r{slot:<4} {}", kit::terminal_text(value)))
-            });
-        Text::from(values.chain(registers).collect::<Vec<_>>())
-    }
-
-    fn output(&self) -> String {
+    pub(super) fn output(&self) -> String {
         if let Some((output, _)) = &self.outcome {
             return kit::terminal_text(output);
         }
@@ -344,28 +157,144 @@ impl Debugger {
         };
         kit::terminal_text(&output)
     }
-}
 
-/// The header with the debugger's status, the key chips below, and the
-/// area between them.
-fn screen(frame: &mut Frame<'_>, status: &str, controls: &str, palette: Palette) -> Rect {
-    let [top, body, bottom] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-    let status = vec![Span::styled(kit::terminal_text(status), palette.amber)];
-    header(frame, top, "Debugger", &[], 0, status, palette);
-    frame.render_widget(Line::from(chips(controls, palette)), bottom);
-    body
-}
+    /// Why the evaluation stopped where it is, and what a finished step
+    /// out returned.
+    pub(super) fn stop(&self) -> Option<String> {
+        let reason = self.snapshot.stop.as_ref().map(|stop| match stop {
+            StopReason::Breakpoint(id) => format!("breakpoint {id}"),
+            StopReason::Step => "step".to_owned(),
+            StopReason::Failure { defect: true } => "defect raised".to_owned(),
+            StopReason::Failure { defect: false } => "error raised".to_owned(),
+        });
+        let returned = (self.snapshot.returned.as_ref()).map(|value| format!("returned {value}"));
+        let parts: Vec<String> = reason.into_iter().chain(returned).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
 
-fn next_pane(pane: Pane, key: KeyCode) -> Pane {
-    match (pane, key) {
-        (Pane::Bytecode, KeyCode::Tab) | (Pane::Registers, KeyCode::BackTab) => Pane::Stack,
-        (Pane::Stack, KeyCode::Tab) | (Pane::Output, KeyCode::BackTab) => Pane::Registers,
-        (Pane::Registers, KeyCode::Tab) | (Pane::Bytecode, KeyCode::BackTab) => Pane::Output,
-        _ => Pane::Bytecode,
+    fn follow_pc(&mut self) {
+        self.register_scroll = Scroll::default();
+        self.bytecode_scroll = Scroll::default();
+        if let Some(row) = self.current_row() {
+            self.bytecode_scroll.row = u16::try_from(row.saturating_sub(2)).unwrap_or(u16::MAX);
+        }
+    }
+
+    fn apply(&mut self, reply: DebugReply) {
+        match reply {
+            Ok(DebugState::Paused(snapshot)) => {
+                self.snapshot = snapshot;
+                self.follow_pc();
+            }
+            Ok(DebugState::Finished(response)) => {
+                let outcome = if matches!(response, EngineResponse::Output { .. }) {
+                    Outcome::Finished
+                } else {
+                    Outcome::Failed
+                };
+                self.finish(response_text(response), outcome);
+            }
+            Ok(DebugState::Closed) => self.running = false,
+            Err(error) => self.finish(error, Outcome::Failed),
+        }
+    }
+
+    fn finish(&mut self, output: String, outcome: Outcome) {
+        self.outcome = Some((output, outcome));
+        self.running = false;
+        self.focus = Pane::Output;
+        self.output_scroll = Scroll::default();
     }
 }
+
+pub(super) fn update(model: &mut Debugger, msg: Msg) -> Option<Command> {
+    let live = model.outcome.is_none();
+    match msg {
+        Msg::Step if live => {
+            model.running = false;
+            return Some(Command::Debug(DebugAction::Advance(1)));
+        }
+        Msg::Toggle if live => model.running = !model.running,
+        Msg::Tick if model.running => {
+            return Some(Command::Debug(DebugAction::Advance(CONTINUE_STEPS)));
+        }
+        Msg::Focus(pane) => model.focus = pane,
+        Msg::Cycle { back } => {
+            let panes = Pane::ALL;
+            let at = panes
+                .iter()
+                .position(|&pane| pane == model.focus)
+                .unwrap_or(0);
+            let step = if back { panes.len() - 1 } else { 1 };
+            model.focus = panes[(at + step) % panes.len()];
+        }
+        Msg::Move(key) => return move_in(model, key),
+        Msg::Reply(reply) => model.apply(*reply),
+        Msg::Step | Msg::Toggle | Msg::Tick | Msg::Resize => {}
+    }
+    None
+}
+
+fn move_in(model: &mut Debugger, key: KeyCode) -> Option<Command> {
+    match model.focus {
+        Pane::Bytecode => {
+            let last = model.snapshot.instructions.len().saturating_sub(1);
+            model.bytecode_scroll.input(key, last);
+        }
+        Pane::Registers => {
+            let rows = model.values().len() + model.snapshot.registers.len();
+            model.register_scroll.input(key, rows.saturating_sub(1));
+        }
+        Pane::Output => {
+            let last = model.output().lines().count().saturating_sub(1);
+            model.output_scroll.input(key, last);
+        }
+        Pane::Stack if model.outcome.is_none() => {
+            model.running = false;
+            let last = model.snapshot.frames.len().saturating_sub(1);
+            let current = model.snapshot.selected_frame;
+            let selected = match key {
+                KeyCode::Home => 0,
+                KeyCode::End => last,
+                key => scroll_delta(key)
+                    .map_or(current, |delta| {
+                        current.saturating_add_signed(delta as isize)
+                    })
+                    .min(last),
+            };
+            if selected != current {
+                return Some(Command::Debug(DebugAction::Inspect(selected)));
+            }
+        }
+        Pane::Stack => {}
+    }
+    None
+}
+
+/// The message of `event`: keys (leaving is the runtime's), a click on a
+/// pane's tab, resizes.
+pub(super) fn message(event: &Event, drawn: &Drawn) -> Option<Msg> {
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => Some(key_message(*key)),
+        Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+            let at = Position::new(mouse.column, mouse.row);
+            drawn.pane_at(at).map(Msg::Focus)
+        }
+        Event::Resize(_, _) => Some(Msg::Resize),
+        _ => None,
+    }
+}
+
+fn key_message(key: KeyEvent) -> Msg {
+    match key.code {
+        KeyCode::Char('s' | ' ') => Msg::Step,
+        KeyCode::Char('c') => Msg::Toggle,
+        KeyCode::Tab => Msg::Cycle { back: false },
+        KeyCode::BackTab => Msg::Cycle { back: true },
+        code => Msg::Move(code),
+    }
+}
+
+#[cfg(test)]
+#[path = "debugger_tests.rs"]
+mod tests;
