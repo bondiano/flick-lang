@@ -203,9 +203,9 @@ impl Checker<'_> {
         let (actual, expected) = (&actual, &expected);
         let mismatch = mismatch.reason();
         if let Mismatch::Types(left, right) = mismatch
-            && let Some(message) = self.index_mismatch(left, right)
+            && let Some((code, message)) = self.index_mismatch(left, right)
         {
-            self.error(codes::T096, span, message);
+            self.error(code, span, message);
             return;
         }
         let reported = self.diagnostics.len();

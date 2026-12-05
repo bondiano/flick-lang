@@ -5,8 +5,8 @@ epic #1350): how an application of a type-level function reduces, when two
 types that contain one are equal, and what unification, GADT refinement and
 class search may conclude from such an equality. The checker
 (`flick-core/src/types/type_let/`) and the reference model (`flick-model`)
-implement these rules independently. No Lean theorem covers reduction yet:
-higher-order index reduction and the checked conversion boundary are #1374,
+implement these rules independently. No Lean theorem covers reduction or
+the termination of recursion yet: higher-order index reduction and the checked conversion boundary are #1374,
 and the Lean fragment of [core.md](core.md) has neither kinds nor type-level
 lambdas, so its existing theorems are unaffected.
 
@@ -21,14 +21,47 @@ others). `F a₁ … aₙ` with fewer arguments than `F` takes is a value. With 
 many it is a call, which either reduces or waits.
 
 The interface of a module carries the checked body of each of its `type
-let`s, so a call of one from another module reduces as it does at home. A
-cycle of `type let`s without `rec` is reported (`FLICK-T096`) and keeps its
-calls.
+let`s, so a call of one from another module reduces as it does at home.
 
 Arguments are passed unevaluated: a call's argument is computed only when
 the body uses it, so `If Yes 3 (Count 1000000)` is `3` without counting.
 Binders are de Bruijn indices, so substitution never captures and terms equal
 up to the names of their binders are equal.
+
+## Recursion
+
+A `type let rec` may call itself. The checker keeps its body only when the
+recursion is structural on one parameter
+(`flick-core/src/types/type_let/termination.rs`):
+
+- each mention of the function in its own body is the head of a call with
+  all its parameters, written directly or through a local `let` bound to
+  the function. Any other mention, such as an argument of another function,
+  a part of a value or a partial application, is `FLICK-T104`;
+- one parameter `p`, the same for every call, receives at each call a name
+  bound strictly inside `p`. Such a name is bound by a constructor pattern
+  of a `match` or a `let` on `p` or on such a part: `Succ m`,
+  `[x, ...rest]`, the fields of a member of a kind or of a tuple, or the
+  arguments of a rigid type constructor. The rest of `Some (c, rest)` in a
+  `match` on the primitive `Symbol.Uncons` applied to `p` or such a part is
+  one too; the primitive is recognized by its lang item, so a function of
+  the module with the same kind gives no such rest. Without such a
+  parameter the body is `FLICK-T103`;
+- a cycle through two or more declarations of the module is refused: a
+  `type let` on it without `rec` is `FLICK-T096`, one with `rec`
+  `FLICK-T104`.
+
+The other parameters may grow, as the accumulator of `FoldLeft` does.
+Index data are finite trees and a `Nat` counts its `Succ`s, so the chosen
+argument shrinks in the subterm order at each call and reduction ends. The
+budget of steps stays a guard of resources, separate from admission: a
+recursion that ends but runs long is `FLICK-T100`. A refused body is not
+stored, so its calls wait. An admitted function is a value like any other
+to its callers, as in `Map (Map Not)`.
+
+An explicit measure, a lexicographic order or mutual recursion would need
+evidence, checked on its own, that it decreases. That is where the rule
+extends; it is not taken yet.
 
 ## Reduction
 
@@ -50,6 +83,11 @@ Reduction has a budget of steps and of nesting outside tail position. A call
 in tail position runs in place. Four outcomes are kept apart: a value, a
 call that waits, a primitive applied outside its domain (`FLICK-T096`), and
 an exhausted budget (`FLICK-T100`). None of them is a proof of inequality.
+A call that reduces to another value than the one expected is a mismatch
+(`FLICK-T003`); an equality that still waits at the end of its definition
+is `FLICK-T101`. No reduction is cached, so a reduction that waits, runs
+out of budget or is cancelled never stands for a normal form; checking the
+conversion evidence of `same_type` is #1373.
 
 ## Conversion
 
@@ -100,6 +138,11 @@ reaches the model is a translation gap. A waiting call of an operation of
 the core library on records is `Stuck` too, with no body: equal only to
 itself, as in the checker. A query of a field of an open record answers in
 the model from the `Record.Lacks` constraints around it.
+
+The model checks the recursion rule on its own terms
+(`flick-model/src/type_let/admit.rs`) and keeps no body it refuses. Its
+first-order fragment has no local `let` or `fun` and no computed argument,
+so recursion through a local alias is checked by flick-core alone.
 
 ## Compiling
 
@@ -245,4 +288,5 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Service rows computed by `type let`: union, mask on an open row, a call as a whole arrow row, `FLICK-E002`/`E019`/`T002` after reduction | `tests/check/{pass,fail}/types/type_services.fl`, `the_model_computes_service_rows_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeServices` (layer build before body, on JS and Go) |
 | Expected-error rows: mask, then the handler's errors; guards and payload patterns keep the tag; nominal tags across modules; a partially applied policy | `tests/check/{pass,fail}/types/type_errors.fl`, `tests/check/projects/type_error_rows`, `the_model_applies_a_partially_applied_policy_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeErrorRows` (fallback calls on JS and Go) |
 | Name queries of rows, `Eff` taken apart and rebuilt, obligations of an unselected branch, the same answers through an interface | `tests/check/{pass,fail}/types/type_row_domains.fl`, `tests/check/projects/type_row_domains` (source and import), `the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `examples/row-policies` |
+| Structural recursion: folds with a growing accumulator, the rest of `Symbol.Uncons`, a ray of moving coordinates; refused loops, local aliases, callbacks, forged rests and cycles | `tests/check/{pass,fail}/types/type_rec.fl`, `flick-core/src/types/type_let/termination_tests.rs`, `type_let::admit` tests and `the_model_admits_the_recursion_flick_core_admits` (`flick-model/tests/model/type_rec.rs`), `examples/type-recursion` |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

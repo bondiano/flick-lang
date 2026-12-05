@@ -1,0 +1,95 @@
+module App.TypeRec exposing (..)
+
+import Row exposing (Some, None)
+
+kind Truth = Yes | No
+
+kind Cell = Empty | Red | Yellow
+
+type Tag (n : Nat) = Tag
+
+type Named (s : Symbol) = Named
+
+type Chars (cs : List Char) = Chars
+
+type Cells (cs : List Cell) = Cells
+
+type Add : Nat -> Nat -> Nat
+type let Add a b = a + b
+
+// the accumulator grows while the list gets shorter
+type FoldLeft : forall a b. (b -> a -> b) -> b -> List a -> b
+type let rec FoldLeft step acc xs =
+  match xs with
+  | [] -> acc
+  | [x, ...rest] -> FoldLeft step (step acc x) rest
+
+six : Tag (FoldLeft Add 0 [1, 2, 3]) -> Tag 6
+let six t = t
+
+// `Symbol.Uncons` certifies that the rest is one scalar shorter
+type SymbolChars : Symbol -> List Char
+type let rec SymbolChars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (SymbolChars rest)
+
+scalars : Chars (SymbolChars "🙂ё") -> Chars ['🙂', 'ё']
+let scalars c = c
+
+nothing : Chars (SymbolChars "") -> Chars []
+let nothing c = c
+
+// an unknown symbol waits until a use supplies it
+chars_of : Named s -> Chars (SymbolChars s)
+let chars_of _ = Chars
+
+named_ab : Named "ab"
+let named_ab = Named
+
+ab : Chars ['a', 'b']
+let ab = chars_of named_ab
+
+type Step : Int -> Int -> Int
+type let Step a d = a + d
+
+type Nth : forall k. k -> List k -> Int -> k
+type let rec Nth default xs i =
+  match xs with
+  | [] -> default
+  | [x, ...rest] -> if i == 0 then x else Nth default rest (Step i (-1))
+
+type At : List (List Cell) -> Int -> Int -> Cell
+type let At board x y = Nth Empty (Nth [] board y) x
+
+// the length gets shorter while the coordinates move along the ray
+type Ray : List (List Cell) -> Int -> Int -> Int -> Int -> Nat -> List Cell
+type let rec Ray board x y dx dy n =
+  match n with
+  | 0 -> []
+  | Succ m -> Cons (At board x y) (Ray board (Step x dx) (Step y dy) dx dy m)
+
+type Board : List (List Cell)
+type let Board = [[Red, Empty, Empty], [Yellow, Red, Empty], [Yellow, Yellow, Red]]
+
+diagonal : Cells (Ray Board 0 0 1 1 3) -> Cells [Red, Red, Red]
+let diagonal c = c
+
+// off the board on the fourth step
+past_the_edge : Cells (Ray Board 2 0 (-1) 1 4) -> Cells [Empty, Red, Yellow, Empty]
+let past_the_edge c = c
+
+// a checked function is passed on by its callers
+type Map : forall k l. (k -> l) -> List k -> List l
+type let rec Map f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f x) (Map f rest)
+
+type Sums : List (List Nat) -> List Nat
+type let Sums = Map (FoldLeft Add 0)
+
+type Lengths (ns : List Nat) = Lengths
+
+sums : Lengths (Sums [[1, 2], [], [3, 4, 5]]) -> Lengths [3, 0, 12]
+let sums l = l
