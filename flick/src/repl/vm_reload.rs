@@ -2,6 +2,7 @@
 //! [`VmReplEngine`].
 
 use std::collections::BTreeSet;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -259,6 +260,7 @@ impl VmReplEngine {
 
         let count = fresh.session.loaded_module_names().len();
         fresh.project_state.replay_notices.clone_from(&notices);
+        fresh.debugger = mem::take(&mut self.debugger).carried();
         *self = fresh;
         ReloadOutcome::FullReloaded {
             summary: format!("full reload complete ({count} module(s) loaded)"),

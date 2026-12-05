@@ -242,7 +242,8 @@ let prompt_area model m = ui {
     div { class_name = "fr-prompt-row" }
       Ui.with_host
         { ...Ui.host; aria_hidden = Some true }
-        span { class_name = "fr-prompt-glyph" } (text "λ>")
+        span { class_name = "fr-prompt-glyph" }
+          text (if m.paused_at == "" then "λ>" else "λ[" ++ m.paused_at ++ "]>")
       div { class_name = if m.editor_open then "fr-editor fr-editor-open" else "fr-editor" }
         Ui.with_host { ...Ui.host; id = Some "fr-cm" } (div { class_name = "fr-cm" })
         keyed

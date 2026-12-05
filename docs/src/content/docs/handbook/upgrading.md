@@ -83,6 +83,7 @@ change needs.
 | [The VM serves HTTP from worker threads](#the-vm-serves-http-from-worker-threads) | no | `FLICK-P012` |
 | [Plugins extend the VM](#plugins-extend-the-vm) | no | `FLICK-P012` |
 | [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
+| [Breakpoints and stepping in the REPL](#breakpoints-and-stepping-in-the-repl) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1168,3 +1169,17 @@ result; without one, a run checks nothing per instruction. `:debug` and
 `:tui` show the values of the selected frame. VM images leave the names out,
 so their bytes are unchanged. `VmSession::start_debug_eval` takes the tier
 to run on. Existing Flick sources require no edits.
+
+## Breakpoints and stepping in the REPL
+
+The REPL debugs phrases on the VM backend, in the terminal and in the
+browser: `:break` (a function, a file line, an operation or `error`),
+`:breaks`, `:delete`, `:continue`, `:step`, `:next`, `:finish`, `:stack
+[--handlers]`, `:frame`, `:locals` and `:abort`. A stop prints the frame's
+values, the prompt shows where the phrase stopped (`flick[Repl.P1.fact:1]> `),
+and a phrase at a stop reads the selected frame's values. Breakpoints stay
+across `:reload` while their code exists; the REPL names those it drops. The
+other backends answer `debugging needs :backend vm`. While no breakpoint is
+set, phrases run as before. See [Breakpoints and
+stepping](../../reference/repl/#breakpoints-and-stepping). Existing Flick
+sources require no edits.

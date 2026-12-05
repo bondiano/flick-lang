@@ -13,6 +13,7 @@ use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
 use super::bytecode::BytecodeView;
 use super::compare::{CompareConfig, ComparePlan, run_compare};
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::debug_command::DebugCommand;
 use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
     ReplEngine, StructuredDiag, WatchReloadHandle,
@@ -168,7 +169,8 @@ impl ReplEngine for SwitchingReplEngine {
         self.combined_notices.clear();
         let name = name.trim();
         match self.open_and_restore(name, "switched backend to", false) {
-            Ok((fresh, summary, warnings)) => {
+            Ok((fresh, summary, mut warnings)) => {
+                warnings.extend(dropped_breakpoints(self.active_mut()));
                 let _ = self.active_mut().shutdown();
                 self.active = fresh;
                 name.clone_into(&mut self.active_name);
@@ -189,9 +191,11 @@ impl ReplEngine for SwitchingReplEngine {
     fn restart(&mut self) -> EngineResponse {
         self.combined_notices.clear();
         let name = self.active_name.clone();
+        let dropped = dropped_breakpoints(self.active_mut());
         let _ = self.active_mut().shutdown();
         match self.open_and_restore(&name, "restarted", true) {
-            Ok((fresh, summary, warnings)) => {
+            Ok((fresh, summary, mut warnings)) => {
+                warnings.extend(dropped);
                 self.active = fresh;
                 self.sync_handles();
                 self.combined_notices = warnings;
@@ -354,7 +358,28 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().debug_action(action)
     }
 
+    fn debugger(&mut self, command: DebugCommand, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        // A resumed phrase that finishes commits, as an evaluated one does.
+        self.run_tracked(|engine| engine.debugger(command, interrupt))
+    }
+
+    fn debug_location(&self) -> Option<String> {
+        self.active_ref().debug_location()
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.active_mut().shutdown()
+    }
+}
+
+/// The notice for the breakpoints an engine that is replaced drops: a new
+/// engine starts without any.
+fn dropped_breakpoints(engine: &mut dyn ReplEngine) -> Option<String> {
+    let listed = engine.debugger(DebugCommand::Breaks, Arc::new(AtomicBool::new(false)));
+    match listed {
+        EngineResponse::Output {
+            result: Some(list), ..
+        } if list != "no breakpoints" => Some(format!("dropped the breakpoints:\n{list}")),
+        _ => None,
     }
 }

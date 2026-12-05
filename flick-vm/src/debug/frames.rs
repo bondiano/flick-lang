@@ -57,10 +57,12 @@ pub struct DebugFrame {
     pub locals: Vec<DebugValue>,
     /// The handler installed around this frame, if any.
     pub handlers: Vec<DebugHandler>,
+    /// The type of what the function returns, as `IrType` displays it.
+    pub result: Option<String>,
 }
 
 /// Borrow-free view of a selected frame in a paused evaluation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DebugSnapshot {
     pub fiber: usize,
     /// Remaining instruction budget, if the VM has a fuel limit.
@@ -77,6 +79,8 @@ pub struct DebugSnapshot {
     /// Why the evaluation is paused, when a debugger stop paused it.
     pub stop: Option<StopReason>,
     pub continuations: Vec<DebugContinuation>,
+    /// After a step out, what the frame it left returned, in Flick syntax.
+    pub returned: Option<String>,
 }
 
 /// Source names of frames, read from a program's [`DebugInfo`].
@@ -84,7 +88,12 @@ pub(crate) struct FrameNames<'a> {
     pub(crate) debug: &'a DebugInfo,
 }
 
-impl FrameNames<'_> {
+impl<'a> FrameNames<'a> {
+    /// The type of what `code` returns.
+    pub(crate) fn result(&self, code: CodeId) -> Option<String> {
+        self.debug.functions.get(&code)?.result.clone()
+    }
+
     /// The global a code belongs to and whether it is a helper.
     pub(crate) fn function(&self, code: CodeId) -> Option<(String, bool)> {
         self.debug.functions.get(&code).map(|function| {
@@ -95,7 +104,11 @@ impl FrameNames<'_> {
         })
     }
 
-    pub(crate) fn local(&self, code: CodeId, site: DebugSite) -> Option<(&str, Option<&str>)> {
+    pub(crate) fn local(
+        &self,
+        code: CodeId,
+        site: DebugSite,
+    ) -> Option<(&'a str, Option<&'a str>)> {
         self.debug
             .locals
             .get(&(code, site))

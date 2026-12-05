@@ -171,6 +171,13 @@ export type ReplEvalOutcome =
       readonly message: string;
       readonly stdout: string;
       readonly stderr: string;
+    }
+  | {
+      /** What a debugger command or stop prints. */
+      readonly kind: "debugger";
+      readonly text: string;
+      readonly stdout: string;
+      readonly stderr: string;
     };
 
 export interface DocLink {
@@ -357,6 +364,8 @@ export interface SwitchBackendReport {
   readonly replayedDeclarations: number;
   readonly restoredLetBang: ReadonlyArray<string>;
   readonly lostLetBang: ReadonlyArray<string>;
+  /** The VM has breakpoints, which phrases on this other backend run past. */
+  readonly inactiveBreakpoints?: boolean | undefined;
 }
 
 export interface SubmitResult {
@@ -364,6 +373,8 @@ export interface SubmitResult {
   readonly compiled?: CompiledPhrasePayload | undefined;
   readonly warnings: ReadonlyArray<unknown>;
   readonly taintedLost?: boolean | undefined;
+  /** Where a paused phrase stopped, `Module.fn:42`; `null` once none is. */
+  readonly debugLocation?: string | null | undefined;
 }
 
 export interface VmInitResult {
@@ -399,6 +410,8 @@ export interface RestoredLostBindingInfo {
 export interface LoadReplImageResult {
   readonly loadedModules: ReadonlyArray<string>;
   readonly restoredValues: number;
+  /** Breakpoints of the session the image replaced, which it dropped. */
+  readonly droppedBreakpoints?: number | undefined;
   readonly phrases: ReadonlyArray<RestoredPhraseInfo>;
   readonly lostBindings: ReadonlyArray<RestoredLostBindingInfo>;
 }
@@ -423,6 +436,11 @@ export type VmWorkerOperation =
       readonly evaluate?: boolean | undefined;
       readonly width?: number | undefined;
       readonly limits?: PrintLimits | undefined;
+    }
+  | {
+      readonly action: "debug";
+      readonly input: string;
+      readonly width?: number | undefined;
     }
   | {
       readonly action: "submit_handle";

@@ -6,6 +6,7 @@
 //! and background jobs (`:bg`, `:jobs`, `:kill`).
 
 mod debug;
+mod debug_frame;
 mod eval;
 pub mod format;
 mod hotswap;

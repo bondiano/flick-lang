@@ -10,6 +10,8 @@
 mod analysis;
 mod check;
 mod commands;
+pub mod debug_command;
+mod debug_lookup;
 mod doc_render;
 mod errors;
 mod fix;
@@ -49,6 +51,7 @@ pub use analysis::HandlerStyle;
 use analysis::inspect_task;
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
+pub use debug_lookup::DebugSource;
 pub use doc_render::render_doc_markdown;
 use errors::collect_def_spans;
 pub use errors::{collapse_repeated_notes, render_diagnostics};

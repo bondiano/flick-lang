@@ -24,6 +24,7 @@ mod completer_paths;
 pub mod config;
 #[cfg(test)]
 mod conformance_tests;
+pub(crate) use flick_core::repl::debug_command;
 mod dispatch;
 mod dispatch_inspect;
 pub mod editor;
@@ -60,11 +61,19 @@ mod view_highlight;
 #[cfg(test)]
 mod view_tests;
 #[cfg(feature = "vm")]
+mod vm_breakpoints;
+#[cfg(all(test, feature = "vm"))]
+mod vm_breakpoints_tests;
+#[cfg(feature = "vm")]
 mod vm_debug;
+#[cfg(feature = "vm")]
+mod vm_debug_stops;
 #[cfg(feature = "vm")]
 pub mod vm_engine;
 #[cfg(feature = "vm")]
 mod vm_engine_compare;
+#[cfg(feature = "vm")]
+mod vm_engine_effects;
 mod vm_errors;
 #[cfg(feature = "vm")]
 mod vm_image;

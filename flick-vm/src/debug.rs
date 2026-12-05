@@ -6,6 +6,8 @@
 //! run without breakpoints, stepping or break-on-failure attaches none.
 
 mod frames;
+pub mod repl;
+pub mod report;
 mod run;
 
 use std::iter;
@@ -37,7 +39,7 @@ pub enum BreakpointSpec {
         line: u32,
     },
     /// Before a `perform` of operation `op` of `effect`, such as
-    /// `Host.Console` and `stdout_line`.
+    /// `Host.Console` and `stdout_line`; `Console` names it too.
     Operation { effect: String, op: String },
 }
 

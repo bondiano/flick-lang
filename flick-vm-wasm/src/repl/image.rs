@@ -6,6 +6,7 @@
 //! globals without re-running effects.
 
 use std::io::Cursor;
+use std::mem;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -103,12 +104,16 @@ impl ReplVmSession {
         self.active = None;
         let _ = self.inner.shutdown();
         self.inner = fresh;
+        // The image starts a new session, whose functions are not the ones
+        // the breakpoints named.
+        let dropped = mem::take(&mut self.debugger).breakpoint_count();
 
         let repl_meta_b64 = image.repl_meta().map(|slice| BASE64.encode(slice));
         Ok(json!({
             "loadedModules": report.loaded_modules,
             "restoredValues": report.restored_values,
             "replMetaB64": repl_meta_b64,
+            "droppedBreakpoints": dropped,
         }))
     }
 }

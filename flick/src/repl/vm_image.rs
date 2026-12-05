@@ -222,6 +222,10 @@ impl VmReplEngine {
             summary.push_str("; lost: ");
             summary.push_str(&lost_names.join(", "));
         }
+        if let Some(dropped) = self.drop_breakpoints() {
+            summary.push('\n');
+            summary.push_str(&dropped);
+        }
         EngineResponse::Output {
             stdout: String::new(),
             result: Some(summary),

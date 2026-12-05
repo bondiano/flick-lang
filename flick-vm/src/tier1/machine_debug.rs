@@ -7,6 +7,7 @@ use crate::tier0::Error;
 
 use super::machine::Machine;
 use super::opcode::Instr;
+use super::stepper_debug::value_preview;
 
 impl Machine<'_, '_> {
     /// Whether the attached debugger stops before the top frame's next
@@ -36,6 +37,19 @@ impl Machine<'_, '_> {
             depth: self.frames.len(),
             operation,
         };
+        if run.wants_return() {
+            match function.instructions.get(pc) {
+                Some(Instr::Return { value }) => {
+                    let reg = self
+                        .registers
+                        .get(frame.base + value)
+                        .and_then(Option::as_ref);
+                    run.set_returned(reg.map(|reg| value_preview(self.heap, reg)));
+                }
+                Some(Instr::ReturnUnit) => run.set_returned(Some("()".to_owned())),
+                _ => {}
+            }
+        }
         let image = self.image;
         let frames = &self.frames;
         let stop = run.before(&site, |depth| {

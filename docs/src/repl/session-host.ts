@@ -130,6 +130,8 @@ export class ReplSessionHost {
   private vmInitialized = false;
   private jsInitialized = false;
   private activeEval = false;
+  /** Where a paused phrase stopped, `Module.fn:42`, for the prompt. */
+  private pausedAt: string | null = null;
   private isStorageAvailable = true;
   private cachedBuildInfo: CompilerBuildInfo = {
     compilerVersion: "0.1.0",
@@ -293,6 +295,9 @@ export class ReplSessionHost {
       if (report.lostLetBang.length > 0) {
         parts.push(`lost non-data bindings: ${report.lostLetBang.join(", ")}`);
       }
+      if (report.inactiveBreakpoints === true) {
+        parts.push("breakpoints stop phrases only on the vm backend");
+      }
       return { kind: "declaration", label: parts.join("; "), stdout: "", stderr: "" };
     }
     if (/^:handle\s+/.test(trimmed)) {
@@ -313,6 +318,7 @@ export class ReplSessionHost {
           width,
           limits,
         });
+        this.pausedAt = res.debugLocation ?? null;
         if (res.compiled !== undefined) {
           if (res.outcome.kind === "declaration") {
             this.recordHistory("declaration", input, "vm", res.compiled.index);
@@ -350,6 +356,33 @@ export class ReplSessionHost {
         this.recordExpressionPhrase(input, compiledRes.compiled.index);
       }
       return jsOutcome;
+    } finally {
+      this.activeEval = false;
+    }
+  }
+
+  /** Where a paused phrase stopped, `Module.fn:42`; `null` when none is. */
+  get debugLocation(): string | null {
+    return this.pausedAt;
+  }
+
+  /**
+   * Runs a debugger command (`:break`, `:continue`, `:stack`, ...) on the VM.
+   * Another engine has no debugger and says so rather than ignore it.
+   */
+  async debug(input: string, width = 80): Promise<ReplEvalOutcome> {
+    await this.ensureVm();
+    if (this.currentBackend !== "vm") {
+      return { kind: "fault", message: "debugging needs :backend vm", stdout: "", stderr: "" };
+    }
+    this.activeEval = true;
+    try {
+      const res = await this.vmClient.request<SubmitResult>({ action: "debug", input, width });
+      this.pausedAt = res.debugLocation ?? null;
+      if (res.compiled !== undefined && res.outcome.kind === "value") {
+        this.recordExpressionPhrase(res.compiled.source, res.compiled.index);
+      }
+      return res.outcome;
     } finally {
       this.activeEval = false;
     }
@@ -418,8 +451,13 @@ export class ReplSessionHost {
     await this.ensureVm();
     if (target === "js") await this.ensureJs();
     this.currentBackend = target;
-    await this.vmClient.request({ action: "switch_backend", backend: target });
-    return this.syncEntriesToTarget(target);
+    if (target !== "vm") this.pausedAt = null;
+    const switched = await this.vmClient.request<{ readonly debugging?: boolean } | undefined>({
+      action: "switch_backend",
+      backend: target,
+    });
+    const report = await this.syncEntriesToTarget(target);
+    return { ...report, inactiveBreakpoints: target !== "vm" && switched?.debugging === true };
   }
 
   private async syncEntriesToTarget(target: ReplBackend): Promise<SwitchBackendReport> {
@@ -607,9 +645,15 @@ export class ReplSessionHost {
         ? `; потеряны: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
         : `; lost: ${loaded.lostBindings.map((l) => `${l.name} (:rerun ${l.phraseId})`).join(", ")}`
       : "";
+    const dropped = loaded.droppedBreakpoints ?? 0;
+    const droppedSuffix = dropped > 0
+      ? locale === "ru"
+        ? `; удалены точки останова: ${dropped}`
+        : `; dropped ${dropped} breakpoint(s)`
+      : "";
     const message = locale === "ru"
-      ? `Загружен образ «${name}» (модулей: ${loaded.loadedModules.length}, значений: ${loaded.restoredValues})${lostSuffix}.`
-      : `Loaded image "${name}" (${loaded.loadedModules.length} module(s), ${loaded.restoredValues} restored value(s))${lostSuffix}.`;
+      ? `Загружен образ «${name}» (модулей: ${loaded.loadedModules.length}, значений: ${loaded.restoredValues})${lostSuffix}${droppedSuffix}.`
+      : `Loaded image "${name}" (${loaded.loadedModules.length} module(s), ${loaded.restoredValues} restored value(s))${lostSuffix}${droppedSuffix}.`;
 
     return { ok: true, message, backend: "vm", storageAvailable: true };
   }
@@ -900,6 +944,7 @@ export class ReplSessionHost {
       this.vmClient.terminate();
       this.vmInitialized = false;
       this.vmAppliedIds.clear();
+      this.pausedAt = null;
       if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
       await this.ensureVm();
       const report = await this.syncEntriesToTarget("vm");
@@ -1151,6 +1196,7 @@ export class ReplSessionHost {
     this.historySeq = 0;
     this.vmAppliedIds.clear();
     this.jsAppliedIds.clear();
+    this.pausedAt = null;
     if (this.vmInitialized && this.vmClient.alive) {
       await this.vmClient.request({ action: "reset", config: this.config });
     }

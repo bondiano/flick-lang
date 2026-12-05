@@ -13,6 +13,7 @@ use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit, SessionPhraseK
 use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::debug_command::DebugCommand;
 use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
     StructuredDiag, WatchReloadHandle,
@@ -309,6 +310,29 @@ where
 
     fn active_module(&self) -> Option<String> {
         self.call_query(|reply| WorkerRequest::ActiveModule { reply })
+            .flatten()
+    }
+
+    fn debugger(&mut self, command: DebugCommand, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::Debugger {
+            command,
+            interrupt: Arc::clone(&interrupt),
+            reply: reply_tx,
+        };
+        let response = self.send_with_timeout(":debugger", req, &reply_rx, Some(&interrupt));
+        // A paused phrase commits when the debugger lets it finish.
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
+    }
+
+    fn debug_location(&self) -> Option<String> {
+        self.call_query(|reply| WorkerRequest::DebugLocation { reply })
             .flatten()
     }
 

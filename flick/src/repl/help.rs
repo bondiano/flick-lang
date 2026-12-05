@@ -35,6 +35,18 @@ Inspecting and debugging code
   :fix / :fix!           Preview or immediately apply safe fixes for the last error
   :output                Show full stdout from the last truncated phrase
 
+Breakpoints (VM backend)
+  :break <Module.fn|fn>  Stop on entry to a function
+  :break <file.fl>:<n>   Stop on a line of a loaded file
+  :break op <Effect.op>  Stop before a perform of an operation
+  :break error           Stop on a raised error or defect, before finalizers
+  :breaks / :delete <n>  List breakpoints or remove one
+  :continue / :abort     Run on, or end the phrase running its finalizers
+  :step / :next          Go to the next line, into or over calls
+  :finish                Run until the function returns and print the result
+  :stack [--handlers]    List frames, with the operations their handlers handle
+  :frame <n> / :locals   Select a frame or print its values
+
 Running and measuring
   :handle <expr>         Install a session-wide effect handler
   :provide <expr>        Install a session-wide service layer

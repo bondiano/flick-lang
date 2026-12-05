@@ -194,3 +194,15 @@ fn timeout_interrupts_worker_and_preserves_finalizer_stdout() {
     );
     worker.shutdown().expect("clean shutdown");
 }
+
+#[test]
+fn engines_without_a_debugger_refuse_its_commands() {
+    use crate::repl::debug_command::{BreakTarget, DebugCommand, NEEDS_VM};
+    let mut engine = MockEngine::default();
+    let command = DebugCommand::Break(BreakTarget::Function("fact".to_owned()));
+    let response = engine.debugger(command, Arc::new(AtomicBool::new(false)));
+    assert!(
+        matches!(response, EngineResponse::Error { ref message, .. } if message == NEEDS_VM),
+        "{response:?}"
+    );
+}
