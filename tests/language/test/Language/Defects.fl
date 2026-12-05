@@ -4,7 +4,7 @@
 module Language.Defects exposing (tests)
 
 same : a -> a
-let same x = x
+let same = identity
 
 /// The message of the defect `t` stops with, or what it gives instead.
 defect_of : Eff none e String ->{} String

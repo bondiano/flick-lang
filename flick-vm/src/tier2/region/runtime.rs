@@ -17,6 +17,7 @@ use wasmtime::{
 use super::RegionEntryMeta;
 use super::emit::encode_and_validate_region_module;
 use super::facts::RegionFacts;
+use super::hot::HotSet;
 use super::layout::{
     BAILOUT_ARENA_LIMIT, BAILOUT_CELL_IDENTITY, BAILOUT_TRAP, BAILOUT_UNREPRESENTABLE,
     HOOK_FORCE_ARENA_LIMIT, HOOK_FORCE_TRAP, RegionTables, val_initializing, val_uninit,
@@ -112,8 +113,9 @@ pub(crate) struct CompiledRegionArtifacts {
 )]
 pub(crate) fn build_and_instantiate(
     bytecode: &Tier1Prepared,
+    hot: &HotSet,
 ) -> Result<CompiledRegionArtifacts, String> {
-    let plan = RegionPlan::analyze(bytecode);
+    let plan = RegionPlan::analyze(bytecode, hot);
     if plan.entries.is_empty() {
         return Ok(CompiledRegionArtifacts {
             wasm_bytes: Vec::new(),

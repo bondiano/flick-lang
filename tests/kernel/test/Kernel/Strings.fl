@@ -7,7 +7,7 @@
 module Kernel.Strings exposing (tests)
 
 same : a -> a
-let same x = x
+let same = identity
 
 /// "a", U+1F30D EARTH GLOBE EUROPE-AFRICA, "b": four units.
 earth : String

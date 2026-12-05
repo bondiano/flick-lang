@@ -13,7 +13,11 @@ const HEAD: &str =
     "module App.Main exposing (..)\n\ntype alias Item = { price : Float; name : String }\n\n";
 
 fn run(body: &str, level: ShortFunctions) -> Vec<Diagnostic> {
-    let source = format!("{HEAD}{body}");
+    reports(&format!("{HEAD}{body}"), level)
+}
+
+/// The reports on the whole module `source` at `level`.
+pub(super) fn reports(source: &str, level: ShortFunctions) -> Vec<Diagnostic> {
     let mut sources = SourceMap::default();
     let mut project = library(&mut sources);
     project.config.thresholds = Thresholds {
@@ -21,7 +25,7 @@ fn run(body: &str, level: ShortFunctions) -> Vec<Diagnostic> {
         ..Thresholds::default()
     };
     check(
-        &host(&source),
+        &host(source),
         &mut sources,
         Some(&project),
         &[PathBuf::from("/p/src/App/Main.fl")],
@@ -30,7 +34,13 @@ fn run(body: &str, level: ShortFunctions) -> Vec<Diagnostic> {
 
 /// `body` after the fixes of its T097 reports.
 fn fixed(body: &str) -> String {
-    let diagnostics = run(body, ShortFunctions::Require);
+    fix(&format!("{HEAD}{body}"))[HEAD.len()..].to_owned()
+}
+
+/// The module `source` after the safe fixes of its T097 reports, each an
+/// error under `require`.
+pub(super) fn fix(source: &str) -> String {
+    let diagnostics = reports(source, ShortFunctions::Require);
     let mut edits: Vec<_> = diagnostics
         .iter()
         .filter(|d| d.code == codes::T097)
@@ -38,14 +48,14 @@ fn fixed(body: &str) -> String {
         .flat_map(|d| d.fixes.iter().filter(|f| f.safe).flat_map(|f| &f.edits))
         .collect();
     edits.sort_by_key(|e| e.span.start);
-    let mut out = format!("{HEAD}{body}");
+    let mut out = source.to_owned();
     for edit in edits.iter().rev() {
         out.replace_range(
             edit.span.start as usize..edit.span.end as usize,
             &edit.replacement,
         );
     }
-    out[HEAD.len()..].to_owned()
+    out
 }
 
 #[test]
@@ -134,10 +144,9 @@ fn what_would_change_a_binding_an_owner_or_a_comment_is_kept() {
         "f : Int -> Int\nlet f = (_ - 10)\n",
         "f : Int -> Int\nlet f = fun x -> Int.abs (x + 1)\n",
         "f : (Int, Int) -> Int\nlet f = fun (a, b) -> a + b\n",
-        "f : Int -> Int\nlet f = fun x -> (fun x -> x) x + 1\n",
+        "f : Int -> Int\nlet f = fun x -> (fun x -> Int.abs x + 1) x + 1\n",
         "f : Int -> Int\nlet f = fun x -> x /* why */ + 1\n",
         "f : Int -> Int\nlet f = fun x -> 1\n",
-        "f : Int -> Int\nlet f = fun x -> x\n",
         "f : Int -> Lazy Int\nlet f = fun x -> lazy (x + 1)\n",
     ] {
         let reports = run(kept, ShortFunctions::Require);

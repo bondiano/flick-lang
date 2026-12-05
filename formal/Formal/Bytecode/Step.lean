@@ -21,6 +21,10 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
+/-- A dictionary entry reading slot `s`, a getter when `getter` is set. -/
+def _root_.Flick.MemoryMachine.DictEntry.ofSlot (s : Nat) (getter : Bool) : DictEntry :=
+  if getter then .getter s else .val s
+
 /-- The frame `f` moved to program counter `target` of its function. -/
 def jump (f : Frame) (target : Nat) : Frame :=
   { f with pc := f.pc.map fun (code, _) => (code, target) }
@@ -232,8 +236,8 @@ def stepInstr (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BIns
   | .call dst code args => stepOp bp.shell s f rest dst (.call code args)
   | .global dst name => stepOp bp.shell s f rest dst (.global name)
   | .dictionary dst entries =>
-      stepOp bp.shell s f rest dst (.dictionary (entries.map fun (k, slot, getter) =>
-        (k, if getter then .getter slot else .val slot)))
+      stepOp bp.shell s f rest dst
+        (.dictionary (entries.map fun e => (e.1, DictEntry.ofSlot e.2.1 e.2.2)))
   | .method dst dict label => stepOp bp.shell s f rest dst (.method dict label)
   | .structure_ dst obj expected => stepOp bp.shell s f rest dst (.structure_ obj expected)
   | .varMake dst src => stepOp bp.shell s f rest dst (.varMake src)

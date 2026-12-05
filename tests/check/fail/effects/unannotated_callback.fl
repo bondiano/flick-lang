@@ -40,3 +40,7 @@ let apply_local () =
   apply_it say
 
 //~ FLICK-T003 @40:12-40:15 expected `Unit -> _`, found `Unit ->{Log} Unit`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @39:8-39:20

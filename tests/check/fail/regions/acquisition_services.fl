@@ -232,3 +232,7 @@ let scoped_cache_not_given () =
 //~ FLICK-G003 @184:8-184:24 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-G003 @198:8-198:29 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-G003 @211:6-211:22 the service comes from the caller
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @10:47-10:63

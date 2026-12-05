@@ -600,6 +600,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             sandbox: SandboxRuntime::default(),
             trace: None,
             debug: None,
+            plugins: None,
         }
     }
 }

@@ -51,3 +51,7 @@ let compared () =
   same 1 2 && same "a" "b"
 //~ FLICK-T003 @51:20-51:23 expected `Int`, found `String`
 //~ FLICK-T003 @51:24-51:27 expected `Int`, found `String`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @20:28-20:38

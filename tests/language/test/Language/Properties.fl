@@ -244,7 +244,7 @@ let tests = [
       (Gen.pair (Gen.int (-1000) 1000) (Gen.int 1 50))
       (fun (a, b) -> Test.equal a (a / b * b + a % b)),
     Test.property "strings join back" (Gen.list 5 (Gen.string 8)) (fun parts ->
-      Test.equal (String.join "" parts) (String.join "" (List.map (fun p -> p) parts))
+      Test.equal (String.join "" parts) (String.join "" (List.map identity parts))
     ),
     Test.property "split and join" (Gen.string 20) (fun s ->
       Test.equal s (String.join "," (String.split "," s))

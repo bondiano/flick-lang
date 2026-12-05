@@ -20,7 +20,7 @@ service Db =
 
 main : Unit ->{} Unit
 let main () =
-  provide Db ({ query = fun key -> key }) {
+  provide Db ({ query = identity }) {
     ignore (Db.query "x")
   }
 "#;

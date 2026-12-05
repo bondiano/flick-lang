@@ -162,6 +162,10 @@ pub(super) fn verify_control_and_call_instr(
         Instr::Cli { dst, op, args } => {
             check_fixed_arity_op(loc, *dst, op.arity(), args, &format!("cli op {op:?}"))
         }
+        #[cfg(feature = "vm-plugins")]
+        Instr::Plugin { dst, args, .. } => {
+            check_fixed_arity_op(loc, *dst, args.len(), args, "plugin call")
+        }
         Instr::Closure {
             dst,
             code,

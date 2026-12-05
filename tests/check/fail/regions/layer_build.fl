@@ -76,3 +76,7 @@ let not_an_input =
 //~ FLICK-G003 @53:21-53:32 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-G003 @60:23-60:42 the `provide` that builds `Greeter` releases it earlier
 //~ FLICK-E002 @67:3-70:4 does not allow service `Other`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @17:47-17:63

@@ -17,7 +17,7 @@ ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =
 a1b4b4d4111482b2  03b-records-and-instances:118  import Sdk exposing (ExternalId)
 1336bb8a8a86841e  03c-generalization-and-monads:12  invalid : Unit ->{} String
 8e5624e4a3c33f25  03c-generalization-and-monads:26  make_empty : forall a. Unit ->{} Ref (Option a)
-ac73e7b4530d3617  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)
+622d0debb0fed381  03c-generalization-and-monads:47  make_identity : Unit -> (a -> a)
 ce831b060f823d82  03c-generalization-and-monads:59  fresh_cell : forall a. Eff none none (Ref (Option a))
 659dd5e1c7324273  03c-generalization-and-monads:74  capture_cell : Ref (Option a) -> Eff none none (Ref (Option a))
 7644f905482ebdd8  04-higher-order:55  pair_optional : Option a -> Option b -> Option (a, b)

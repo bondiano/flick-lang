@@ -349,3 +349,7 @@ let leaked_record_field_compose () = scope outer {
 // `short-functions` reports (FLICK-T097).
 //~ FLICK-T097 @140:3-140:29
 //~ FLICK-T097 @154:3-154:25
+//~ FLICK-T097 @27:47-27:63
+//~ FLICK-T097 @125:15-125:27
+//~ FLICK-T097 @257:36-257:48
+//~ FLICK-T097 @308:15-308:27

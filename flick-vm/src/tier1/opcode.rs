@@ -11,7 +11,11 @@ use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
 use flick_core::types::OpClass;
 
+#[cfg(feature = "vm-plugins")]
+use crate::plugins::PluginError;
 use crate::tier0::Value;
+#[cfg(feature = "vm-plugins")]
+use serde::{Deserialize, Serialize};
 
 /// Maximum argument count for in-place static tail-call frame reuse.
 pub(crate) const MAX_TAIL_ARGS: usize = 8;
@@ -30,6 +34,7 @@ pub struct PreparedStats {
 
 /// Interned effect operation descriptor for fast handler lookup and caching.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) struct PreparedOp {
     pub(crate) effect: String,
     pub(crate) op: String,
@@ -38,6 +43,7 @@ pub(crate) struct PreparedOp {
 
 /// Compiled operation entry installed by [`Instr::Handle`].
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) struct CompiledHandlerOp {
     pub(crate) op_id: usize,
     pub(crate) class: OpClass,
@@ -48,6 +54,7 @@ pub(crate) struct CompiledHandlerOp {
 
 /// A validated, bytecode-compiled tier-1 VM image rooted at one entry global.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub struct Prepared {
     pub(crate) functions: Vec<CompiledFunction>,
     pub(crate) record_read_sites: usize,
@@ -101,12 +108,16 @@ impl Prepared {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) struct CompiledFunction {
     pub(crate) params: Vec<usize>,
     pub(crate) slots: usize,
     pub(crate) instructions: Vec<Instr>,
     pub(crate) spans: Vec<Option<MemorySpan>>,
-    /// Debugger metadata, which no instruction reads.
+    /// Debugger metadata, which no instruction reads. A plugin's pass may
+    /// renumber registers, so it neither sees nor returns any: the functions
+    /// a pass returns show no names.
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub(crate) debug: FunctionDebug,
 }
 
@@ -123,6 +134,7 @@ pub(crate) struct FunctionDebug {
 
 /// Copyable immediate scalar values stored directly in bytecode instructions.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) enum Immediate {
     Unit,
     Bool(bool),
@@ -159,6 +171,7 @@ impl Immediate {
 
 /// Source operand for fused arithmetic, comparison, and in-place cell updates.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) enum ValueSource {
     Slot(usize),
     Cell(usize),
@@ -167,6 +180,7 @@ pub(crate) enum ValueSource {
 
 /// Register-machine bytecode instruction for tier 1.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
 pub(crate) enum Instr {
     Literal {
         dst: usize,
@@ -243,6 +257,16 @@ pub(crate) enum Instr {
     Cli {
         dst: usize,
         op: CliIntrinsic,
+        args: Vec<usize>,
+    },
+    /// A call of a VM plugin's function: its intrinsic `name` when
+    /// `intrinsic`, else its host function.
+    #[cfg(feature = "vm-plugins")]
+    Plugin {
+        dst: usize,
+        plugin: String,
+        name: String,
+        intrinsic: bool,
         args: Vec<usize>,
     },
     Construct {
@@ -652,6 +676,9 @@ pub enum PrepareError {
         operation: String,
         span: Option<MemorySpan>,
     },
+    /// A VM plugin refused or broke the preparation, as a pass does.
+    #[cfg(feature = "vm-plugins")]
+    Plugin(PluginError),
 }
 
 impl PrepareError {
@@ -661,6 +688,8 @@ impl PrepareError {
         match self {
             Self::Unsupported { span, .. } => *span,
             Self::Invalid(_) | Self::UnknownEntry(_) => None,
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin(_) => None,
         }
     }
 
@@ -670,6 +699,8 @@ impl PrepareError {
         match self {
             Self::Unsupported { operation, .. } => Some(operation),
             Self::Invalid(_) | Self::UnknownEntry(_) => None,
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin(_) => None,
         }
     }
 }
@@ -697,6 +728,8 @@ impl fmt::Display for PrepareError {
                 f,
                 "tier 1 VM does not support operation `{operation}` in memory code {code}"
             ),
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin(error) => write!(f, "{error}"),
         }
     }
 }
@@ -705,6 +738,8 @@ impl error::Error for PrepareError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             Self::Invalid(error) => Some(error),
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin(error) => Some(error),
             Self::UnknownEntry(_) | Self::Unsupported { .. } => None,
         }
     }

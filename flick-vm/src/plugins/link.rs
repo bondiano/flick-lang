@@ -1,0 +1,188 @@
+//! Linking plugins to a program, before anything runs: each `foreign …
+//! from "plugin:<id>" "<name>"` must name a loaded plugin and a function of
+//! it of the binding's kind, and the binding, which carries the function's
+//! name, must have the declared signature in the program's interfaces.
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use flick_core::iface::{Interface, Namespace};
+use flick_core::ir::ForeignMode;
+use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program};
+use flick_core::types::show_type;
+
+use super::value_abi::{from_plugin, to_plugin};
+use super::{PluginError, Plugins, plugin_of};
+use crate::tier0::{Error, Heap, Value};
+
+/// Plugins linked to one program; the tiers run it with them.
+#[derive(Debug, Clone)]
+pub struct Linked(pub(crate) Arc<Plugins>);
+
+impl Linked {
+    /// The loaded plugins, for their counters.
+    #[must_use]
+    pub fn plugins(&self) -> &Plugins {
+        &self.0
+    }
+
+    /// Calls a function of `plugin` across the component boundary with
+    /// copies of `args`, which stay the caller's.
+    pub(crate) fn call(
+        &self,
+        heap: &mut Heap,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[Value],
+    ) -> Result<Value, Error> {
+        let loaded = self
+            .0
+            .find(plugin)
+            .ok_or_else(|| Error::Plugin(format!("`{plugin}` is not loaded")))?;
+        // a pass may write calls the link never saw: only declared ones cross
+        let declared = if intrinsic {
+            &loaded.descriptor.intrinsics
+        } else {
+            &loaded.descriptor.host_functions
+        };
+        if !declared.iter().any(|f| f.name == name) {
+            return Err(Error::Plugin(format!("`{plugin}` declares no `{name}`")));
+        }
+        let args = args
+            .iter()
+            .map(|arg| to_plugin(heap, arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.0.boundary_calls.fetch_add(1, Ordering::Relaxed);
+        let result = if intrinsic {
+            loaded.host.invoke_intrinsic(name, &args)
+        } else {
+            loaded.host.invoke_host_function(name, &args)
+        };
+        let value = result
+            .map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))?;
+        from_plugin(heap, value)
+    }
+}
+
+impl Plugins {
+    /// Links these plugins to `program`, whose modules' interfaces are
+    /// `interfaces`.
+    ///
+    /// # Errors
+    /// The first binding that names an unknown plugin or function, or whose
+    /// type differs from the plugin's signature, named.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(clippy::arc_with_non_send_sync, reason = "wasm32 runs one thread")
+    )]
+    pub fn link(self, program: &Program, interfaces: &[Interface]) -> Result<Linked, PluginError> {
+        let mut specs = Vec::new();
+        for function in program.functions.values() {
+            foreign_calls(&function.body, &mut specs);
+        }
+        for spec in specs {
+            if let Some(plugin) = plugin_of(spec.from.as_deref()) {
+                self.check(plugin, spec, interfaces)?;
+            }
+        }
+        Ok(Linked(Arc::new(self)))
+    }
+
+    fn check(
+        &self,
+        plugin: &str,
+        spec: &ForeignCallSpec,
+        interfaces: &[Interface],
+    ) -> Result<(), PluginError> {
+        let binding = format!("{}.{}", spec.module, spec.name);
+        let unbound = |reason: String| PluginError::Unbound {
+            plugin: plugin.to_owned(),
+            binding: binding.clone(),
+            reason,
+        };
+        if spec.dicts != 0 || spec.has_catch {
+            return Err(unbound(
+                "takes a class dictionary or a `catch`, which no plugin function does".to_owned(),
+            ));
+        }
+        let loaded = self
+            .find(plugin)
+            .ok_or_else(|| unbound("names a plugin that is not loaded".to_owned()))?;
+        let (kind, functions) = if spec.mode == ForeignMode::Pure {
+            ("intrinsic", &loaded.descriptor.intrinsics)
+        } else {
+            ("host function", &loaded.descriptor.host_functions)
+        };
+        let declared = functions
+            .iter()
+            .find(|f| f.name == spec.name)
+            .ok_or_else(|| unbound(format!("names no {kind} `{}` of the plugin", spec.name)))?;
+        let scheme = interfaces
+            .iter()
+            .find(|i| i.module == spec.module)
+            .and_then(|i| i.find(Namespace::Value, &spec.name))
+            .and_then(|export| export.scheme.as_ref())
+            .ok_or_else(|| {
+                unbound(format!(
+                    "is not exported by `{}`, so its type is not checked against the {kind}",
+                    spec.module
+                ))
+            })?;
+        let program = show_type(scheme);
+        if same_signature(&program, &declared.signature) {
+            Ok(())
+        } else {
+            Err(PluginError::Signature {
+                plugin: plugin.to_owned(),
+                binding,
+                declared: declared.signature.clone(),
+                program,
+            })
+        }
+    }
+}
+
+/// Types as the compiler shows them, ignoring spacing; an empty row,
+/// `->{}`, is a plain arrow, as a host function's has no effect a plugin
+/// could declare.
+fn same_signature(program: &str, declared: &str) -> bool {
+    let normal = |s: &str| {
+        s.replace("->{}", "->")
+            .split_whitespace()
+            .collect::<String>()
+    };
+    normal(program) == normal(declared)
+}
+
+fn foreign_calls<'a>(block: &'a Block, out: &mut Vec<&'a ForeignCallSpec>) {
+    for instruction in &block.instructions {
+        if let Instruction::Let {
+            value: Operation::ForeignCall { spec, .. },
+            ..
+        } = instruction
+        {
+            out.push(spec);
+        }
+    }
+    if let Exit::Branch { then_, else_, .. } = &block.exit {
+        foreign_calls(then_, out);
+        foreign_calls(else_, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_signature;
+
+    #[test]
+    fn signatures_compare_without_spacing_or_an_empty_row() {
+        assert!(same_signature("String ->{} String", "String -> String"));
+        assert!(same_signature("Int -> Int -> Int", "Int->Int ->  Int"));
+        assert!(!same_signature("Int -> Int", "Int -> String"));
+        assert!(!same_signature(
+            "String ->{Async} String",
+            "String -> String"
+        ));
+    }
+}

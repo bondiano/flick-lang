@@ -12,7 +12,7 @@ program does, and is an error there.
 kind Truth = Yes | No
 
 flip : Int -> Int
-let flip x = x
+let flip = identity
 
 type Not : Truth -> Truth
 type let Not x = flip x

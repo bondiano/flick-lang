@@ -31,7 +31,7 @@ let outcome t =
 ended : Eff none {Boom} String ->{} String
 let ended t =
   let exit = Effect.exit t
-  Exit.match_ (fun v -> v) (fun f -> "failed " ++ flags f) exit
+  Exit.match_ identity (fun f -> "failed " ++ flags f) exit
 
 /// Passes a failure that holds a defect, with its text.
 defects : Failure {Boom} -> Result (Failure {Boom}) String

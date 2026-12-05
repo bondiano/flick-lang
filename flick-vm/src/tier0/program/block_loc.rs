@@ -379,6 +379,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             sandbox: s.sandbox,
             debug: s.debug,
             trace: None,
+            plugins: None,
         };
         (machine, s.phase, s.rollback_module, s.prev_alloc_module)
     }

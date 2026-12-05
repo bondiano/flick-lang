@@ -58,6 +58,17 @@ fn format_basic_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
             format!("host_service r{dst}, {op:?}({})", fmt_regs(args))
         }
         Instr::Cli { dst, op, args } => format!("cli r{dst}, {op:?}({})", fmt_regs(args)),
+        #[cfg(feature = "vm-plugins")]
+        Instr::Plugin {
+            dst,
+            plugin,
+            name,
+            intrinsic,
+            args,
+        } => {
+            let kind = if *intrinsic { "intrinsic" } else { "host_fn" };
+            format!("plugin r{dst}, {kind} {plugin}.{name}({})", fmt_regs(args))
+        }
         Instr::Global { dst, global } => {
             let name = prepared.global_names.get(*global).map_or_else(
                 || format!("g{global}"),

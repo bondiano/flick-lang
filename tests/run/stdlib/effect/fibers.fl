@@ -18,7 +18,7 @@ flags : Failure e -> String
 let flags f = show (Cause.has_fails f, Cause.has_dies f, Cause.has_interrupts f)
 
 ended : Exit {Boom} String -> String
-let ended = Exit.match_ (fun v -> v) (fun f -> "failed " ++ flags f) _
+let ended = Exit.match_ identity (fun f -> "failed " ++ flags f) _
 
 ms1 : Duration.Duration
 let ms1 = Result.with_default Duration.zero (Duration.millis 1)

@@ -155,7 +155,10 @@ let wrong : Int = "no"
     // is checked but left as written
     let expected = page
         .replace("#\nlet kinds : List Kind =", "#\nlet kinds =")
-        .replace("  do {\n    y <- o\n    pure y\n  }\n", "  o\n");
+        .replace(
+            "let firsts o =\n  do {\n    y <- o\n    pure y\n  }\n",
+            "let firsts = identity\n",
+        );
     assert_eq!(fixed, expected, "{out:?}");
     // the error left in the last block, at its line and column of the page
     assert_eq!(out.status.code(), Some(1));

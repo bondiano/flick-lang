@@ -1,6 +1,6 @@
 ---
 title: "GADT"
-source_hash: c667e60b60eea1dc
+source_hash: e8e9aba3cbf41075
 ---
 
 В обобщённом алгебраическом типе данных каждый конструктор сам говорит, какой
@@ -166,7 +166,7 @@ type Equ a b =
 
 coerce : Equ a b -> a -> b
 let coerce = fun
-  | Refl -> fun x -> x
+  | Refl -> identity
 ```
 
 Сопоставление с `Refl` говорит ветви, что `a` и `b` — один тип, поэтому вход уже

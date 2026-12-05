@@ -167,7 +167,7 @@ let main () =
   let g2 = Result.with_default g1 (Result.map (fun (_, g) -> g) (Graph.add_edge 0 1 2 g1))
   let g3 = Graph.map_nodes String.to_upper g2
   let d =
-    match Graph.dijkstra { source = 0; target = 1; cost = fun w -> w } g3 with
+    match Graph.dijkstra { source = 0; target = 1; cost = identity } g3 with
     | Ok (Some p) -> show p.distance
     | _ -> "err"
   let c =

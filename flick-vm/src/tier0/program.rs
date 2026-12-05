@@ -536,7 +536,18 @@ struct Machine<'p, 'h> {
     trace: Option<TraceRecorder>,
     /// The debugger of a stepped run, consulted only by its slice loop.
     debug: Option<Box<DebugRun>>,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    plugins: Option<LinkedPlugins>,
 }
+
+#[cfg(feature = "vm-plugins")]
+pub(crate) use crate::plugins::Linked as LinkedPlugins;
+/// A build without VM plugins links none to a run.
+#[cfg(not(feature = "vm-plugins"))]
+pub(crate) type LinkedPlugins = ();
 
 include!("program/async_state.rs");
 include!("program/debugger.rs");
@@ -595,6 +606,8 @@ include!("program/hotswap_step.rs");
 include!("program/attach_step.rs");
 include!("program/image_hooks.rs");
 include!("program/sandbox_hooks.rs");
+#[cfg(feature = "vm-plugins")]
+include!("program/plugin_calls.rs");
 
 #[cfg(test)]
 mod tests {

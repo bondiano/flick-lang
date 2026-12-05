@@ -80,6 +80,7 @@ change needs.
 | [`String.capitalize` and `String.uncapitalize` case the first code point](#stringcapitalize-and-stringuncapitalize-case-the-first-code-point) | no | — |
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
 | [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
+| [Plugins extend the VM](#plugins-extend-the-vm) | no | `FLICK-P012` |
 | [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
@@ -1103,6 +1104,17 @@ Existing Flick sources require no edits.
 ## Attach an authenticated REPL to a running VM process
 
 `flick run --target vm --attach [addr]` (and the `flick_vm::attach` embedding API) optionally opens a single-session authenticated `flick-attach/0.1` REPL listener over shared `Content-Length` framing. Attach is off by default across all profiles (no release default opens a socket). The default transport is an owner-only `0600` Unix domain socket verifying peer UID; TCP requires an explicit `host:port` and a 256-bit token generated at startup into an owner-only `0600` file (`--attach-token-file <path>`). `flick repl --attach [addr]` inspects loaded modules and globals with their types, prints live values, compiles phrases locally against process-reported interfaces, sends verified bytecode executed as a safe-point task under sandbox capabilities and fuel limits (`Ctrl-C` cancels only the attach task, never the process), and hot-swaps definitions and server callbacks in place while logging connections, refusals, and swapped bindings without tokens or values. Existing Flick sources require no edits.
+
+## Plugins extend the VM
+
+A plugin of the VM adds intrinsics, host functions and preparation passes
+to `--target vm` (see [Plugins of the VM](../../reference/plugins/#plugins-of-the-vm)).
+A `foreign` declaration whose `from` is `"plugin:<id>"` now binds such a
+plugin: the VM's lowering accepts it, where before it refused the binding,
+and tier 1 refuses its call with `FLICK-P012` unless the plugin is linked.
+`flick run`, `flick test` and the REPL do not load VM plugins yet, so a
+program that calls one runs only where an embedder links it. Existing Flick
+sources require no edits; a binding with another `from` is unchanged.
 
 ## The VM debugger stops on breakpoints and failures
 

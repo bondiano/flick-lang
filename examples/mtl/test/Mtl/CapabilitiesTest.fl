@@ -33,7 +33,7 @@ let reader_probe = do {
   after <- ask
   projected <- reader (* 2)
   mapped <- map (* 2) ask
-  unchanged <- local (fun n -> n) ask
+  unchanged <- local identity ask
   nested <- local (+ 10) (local (* 2) ask)
   composed <- local (fun n -> (n + 10) * 2) ask
   pure [before, inside, after, projected, mapped, unchanged, nested, composed]

@@ -40,7 +40,7 @@ let unwrap_poly o =
   Some x
 
 poly_id : a -> a
-let poly_id x = x
+let poly_id = identity
 
 poly_show : Show a => a -> String
 let poly_show = show

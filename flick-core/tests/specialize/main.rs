@@ -165,7 +165,7 @@ let each_shown f = f 42 ++ ":" ++ f true
 
 run : Unit -> (Int, String, String)
 let run () =
-  let (n, s) = apply_pair (fun x -> x) (7, "ok")
+  let (n, s) = apply_pair identity (7, "ok")
   let shown = each_shown (show _)
   (n, s, shown)
 "#;

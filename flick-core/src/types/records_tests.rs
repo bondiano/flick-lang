@@ -136,7 +136,10 @@ let make () =
   { id = fun x -> x; ...empty }
 ",
     ] {
-        let diagnostics = check(text);
+        // the `fun` is what the field's `forall` checks; T097 would write it `identity`
+        let diagnostics: Vec<_> = (check(text).into_iter())
+            .filter(|d| d.code != codes::T097)
+            .collect();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 }

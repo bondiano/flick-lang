@@ -371,13 +371,14 @@ impl Checker<'_> {
             out.push(("not".to_owned(), Family::Operator));
         }
         out.extend(self.forwarding_forms(f));
+        out.extend(self.identity_form(f));
         let placeable = |anonymous: bool| {
             f.uses
                 .iter()
                 .flatten()
                 .all(|&range| Self::placeable(body, range, anonymous))
         };
-        // a hole alone is no section: `fun x -> x` is `identity`
+        // a hole alone is no section: `fun x -> x` is `identity`, above
         let bare = f.uses.iter().flatten().any(|&r| r == body.range());
         // a section reads as one expression of at most two parameters
         let short = !self.source_of(body).contains('\n') && f.uses.len() <= 2;

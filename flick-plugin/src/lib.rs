@@ -22,6 +22,8 @@ mod literal;
 mod metadata;
 mod reach;
 mod splice;
+#[cfg(feature = "vm-guest")]
+pub mod vm_guest;
 mod wit;
 mod wit_arena;
 mod wit_calls;
