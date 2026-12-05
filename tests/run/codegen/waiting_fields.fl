@@ -1,0 +1,42 @@
+module Main exposing (main)
+
+import Platform
+
+// the element type of a list, or the type itself
+type ElemOrSelf : Type -> Type
+type let ElemOrSelf t =
+  match t with
+  | List a -> a
+  | other -> other
+
+// a field that waits on a call over the type's parameter: each use passes
+// what the call reduces to there
+type Holder t = Holder (ElemOrSelf t)
+
+// a type holding one waits on what it waits on
+type Pair t = Pair (Holder t) t
+
+unhold : Holder t -> ElemOrSelf t
+let unhold h =
+  match h with
+  | Holder x -> x
+
+first : Pair t -> ElemOrSelf t
+let first p =
+  match p with
+  | Pair h _ -> unhold h
+
+numbers : Holder (List Int)
+let numbers = Holder 42
+
+word : Holder String
+let word = Holder "plain"
+
+paired : Pair (List String)
+let paired = Pair (Holder "inner") ["outer"]
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (unhold numbers + 1))
+  Platform.stdout_line (unhold word)
+  Platform.stdout_line (first paired)

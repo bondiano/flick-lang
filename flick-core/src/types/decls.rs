@@ -123,6 +123,8 @@ impl Checker<'_> {
         // type's body, and a type that applies a `type let` reduces when compared
         let type_lets = self.check_type_lets(decls);
         self.reduce_declared_types();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.populate_waits();
         self.close_type_lets(type_lets);
     }
 
@@ -213,10 +215,8 @@ impl Checker<'_> {
         self.env.define_type(
             &name,
             TypeDef {
-                kind,
-                form,
-                variance: Vec::new(),
                 native: super::ffi::type_native_condition(decl, self.text),
+                ..TypeDef::of(kind, form)
             },
         );
         if decl.kind == K::ServiceDecl {
@@ -244,6 +244,7 @@ impl Checker<'_> {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
     }

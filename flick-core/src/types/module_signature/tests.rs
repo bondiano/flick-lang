@@ -191,6 +191,7 @@ fn nominal_row_source(owner: &str) -> Interface {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 })),
             },
         ],

@@ -322,6 +322,7 @@ fn canonical(e: &Export) -> Export {
             form,
             variance: d.variance.clone(),
             native: d.native.clone(),
+            waits: Vec::new(),
         }
     });
     Export {

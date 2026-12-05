@@ -127,6 +127,7 @@ impl ModuleSignature {
                         }),
                         variance: Vec::new(),
                         native: None,
+                        waits: Vec::new(),
                     }),
                     None,
                 ),

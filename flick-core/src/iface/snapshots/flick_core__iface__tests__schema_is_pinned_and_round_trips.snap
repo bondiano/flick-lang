@@ -3,7 +3,7 @@ source: flick-core/src/iface/tests.rs
 expression: json
 ---
 {
-  "iface-version": 43,
+  "iface-version": 44,
   "compiler": "0.3.0",
   "module": "App.Shapes",
   "exports": [

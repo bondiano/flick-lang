@@ -260,6 +260,7 @@ fn collect(parts: Vec<Part<'_>>) -> BTreeSet<Entity> {
             },
             Part::Definition(def) => {
                 pending.push(Part::Kind(&def.kind));
+                pending.extend(def.waits.iter().map(Part::Type));
                 match &def.form {
                     Form::Alias {
                         body,

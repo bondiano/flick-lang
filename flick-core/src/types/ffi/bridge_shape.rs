@@ -190,6 +190,7 @@ mod tests {
                         },
                         variance: Vec::new(),
                         native: None,
+                        waits: Vec::new(),
                     },
                 );
             }
@@ -228,6 +229,7 @@ mod tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             assert_eq!(
@@ -261,6 +263,7 @@ mod tests {
                         },
                         variance: Vec::new(),
                         native: None,
+                        waits: Vec::new(),
                     },
                 );
                 body = Type::con("Probe", &name);

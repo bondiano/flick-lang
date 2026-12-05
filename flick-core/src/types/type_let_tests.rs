@@ -343,22 +343,6 @@ fn a_call_that_waits_is_a_hidden_type_parameter_of_its_function() {
     );
 }
 
-/// A declared type takes no hidden parameter, so a field that waits on a
-/// call over the type's parameters is refused.
-#[test]
-fn a_field_that_waits_on_a_call_is_refused() {
-    let src = format!(
-        "module App.Kinds exposing (Holder(..))\n{ELEM_OR_SELF}\
-         type Holder t = Holder (ElemOrSelf t)\n"
-    );
-    let found = diagnostics(&src);
-    let [refused] = found.as_slice() else {
-        panic!("one refusal: {found:?}")
-    };
-    assert!(refused.starts_with("FLICK-P012"), "{refused}");
-    assert!(refused.contains("`Holder`"), "{refused}");
-}
-
 /// Each type-level primitive of the core library is declared with a kind
 /// of as many arrows as the evaluator gives it arguments: its lang item is
 /// its identity, its declaration its kind.

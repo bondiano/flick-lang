@@ -317,6 +317,7 @@ mod tests {
                 form: Form::NOMINAL,
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
             owner_path: vec!["Nested".into()],
         });
@@ -451,6 +452,7 @@ mod tests {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         });
         assert!(!export_is_closed(&open_service));
         assert!(serde_json::to_value(&open_service).is_err());
