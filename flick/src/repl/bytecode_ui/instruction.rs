@@ -4,7 +4,7 @@ use flick_vm::tier1::{DisasmFunction, DisasmInstr};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::view::{Palette, clean, select};
+use crate::repl::tui::kit::{Palette, clean, select};
 
 pub(super) struct InstructionLine {
     pub(super) line: Line<'static>,
@@ -28,7 +28,7 @@ pub(super) fn instruction_line(
             Span::styled(row, palette.amber),
             Span::styled(index, palette.cobalt),
             Span::styled(format!("{:04}  ", instr.pc), palette.dim),
-            Span::styled(format!("{:<15}", instr.opcode), palette.opcode(instr)),
+            Span::styled(format!("{:<15}", instr.opcode), opcode(palette, instr)),
         ]),
         links: Vec::new(),
     };
@@ -163,4 +163,19 @@ fn quoted_width(text: &str, quote: char) -> usize {
         }
     }
     text.len()
+}
+
+/// Fused instructions, then reuse, then control transfer and effects stand out.
+fn opcode(palette: Palette, instr: &DisasmInstr) -> Style {
+    if instr.fused.is_some() {
+        palette.violet
+    } else if instr.perceus == Some("reuse") {
+        palette.green
+    } else {
+        match instr.family {
+            "ctrl" | "call" => palette.cobalt,
+            "eff" => palette.rose,
+            _ => Style::default(),
+        }
+    }
 }

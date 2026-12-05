@@ -13,6 +13,7 @@ use crossterm::event;
 use super::bytecode::BytecodeView;
 use super::pager;
 use super::terminal::Screen;
+use super::tui::kit::with_mouse;
 use super::view::{CodeViewOptions, ViewProfile, ViewScope};
 
 mod input;
@@ -51,7 +52,7 @@ pub(super) fn run_on_screen(
     interrupt: &AtomicBool,
     recompile: impl FnMut(&str, CodeViewOptions) -> Result<BytecodeView, String>,
 ) -> io::Result<Exit> {
-    mouse::with_capture(|| event_loop(screen, view, color, interrupt, recompile))
+    with_mouse(|| event_loop(screen, view, color, interrupt, recompile))
 }
 
 fn event_loop(

@@ -7,7 +7,8 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::model::Model;
-use super::view::{Palette, draw_rows, pane};
+use super::view::draw_rows;
+use crate::repl::tui::kit::{Palette, pane};
 use crate::repl::view::ViewScope;
 
 pub(super) fn metrics(frame: &mut Frame<'_>, area: Rect, model: &mut Model<'_>, palette: Palette) {

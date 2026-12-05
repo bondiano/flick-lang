@@ -239,6 +239,7 @@ List.map : (a -> b)^c -> List a -> List b
 ## Terminal inspector and debugger
 
 `:tui` opens tabs for session phrases, visible symbols, bytecode, and jobs.
+`Tab` or a click on a tab switches them, and the mouse wheel scrolls.
 In the Bytecode tab, press Enter to open the last `:bc` report or inspect the
 latest session phrase. The bytecode inspector works the same way from either
 entry point.

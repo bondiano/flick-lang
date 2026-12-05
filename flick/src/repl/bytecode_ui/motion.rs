@@ -1,21 +1,16 @@
-//! Short transitions of the inspector, drawn with tachyonfx over the frame
-//! the view made. Only with color: without it, nothing moves.
-//!
-//! Text in the terminal's own color is revealed character by character, so
-//! light and dark themes look the same; color fades touch only rows that
-//! bring their own colors, the selected row and the notice.
+//! Which transition answers which change of the inspector: the screen
+//! settles in when it opens, a new view or profile settles into the body,
+//! a new function fades its colored tokens in, a followed reference sweeps
+//! the row it lands on, and a notice flashes.
 
 use std::mem;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ratatui::Frame;
-use ratatui::buffer::Cell;
-use ratatui::layout::Rect;
-use ratatui::style::Color;
-use tachyonfx::{CellFilter, Effect, EffectManager, Interpolation, Motion as Sweep, fx};
 
 use super::model::{Mode, Model};
-use super::view::{AMBER, Areas};
+use super::view::Areas;
+use crate::repl::tui::kit::{Transitions, fade_colored, flash, reveal, sweep};
 
 // EffectManager's derived Default asks its key for one
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,7 +24,7 @@ enum Slot {
 
 /// What a transition answers: the parts of the model the user sees change.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Glance {
+struct Glance {
     mode: Mode,
     pool_tab: usize,
     release: bool,
@@ -52,32 +47,28 @@ impl Glance {
 }
 
 pub(super) struct Motion {
-    effects: EffectManager<Slot>,
-    enabled: bool,
+    transitions: Transitions<Slot>,
     opening: bool,
     before: Option<Glance>,
-    last_frame: Option<Instant>,
 }
 
 impl Motion {
     pub(super) fn new(enabled: bool) -> Self {
         Self {
-            effects: EffectManager::default(),
-            enabled,
+            transitions: Transitions::new(enabled),
             opening: enabled,
             before: None,
-            last_frame: None,
         }
     }
 
     /// Whether the next frames still move, so the loop draws them unasked.
     pub(super) fn running(&self) -> bool {
-        self.effects.is_running() || self.opening || self.before.is_some()
+        self.transitions.running() || self.opening || self.before.is_some()
     }
 
     /// Remembers the model before an update; the next frame animates what changed.
     pub(super) fn before(&mut self, model: &Model<'_>) {
-        if self.enabled && self.before.is_none() {
+        if self.transitions.enabled() && self.before.is_none() {
             self.before = Some(Glance::of(model));
         }
     }
@@ -90,27 +81,13 @@ impl Motion {
         areas: &Areas,
         now: Instant,
     ) {
-        if !self.enabled {
-            return;
-        }
         if mem::take(&mut self.opening) {
-            self.play(
-                Slot::Body,
-                fx::coalesce((280, Interpolation::QuadOut)),
-                frame.area(),
-            );
+            self.transitions.play(Slot::Body, reveal(280), frame.area());
         }
         if let Some(before) = self.before.take() {
             self.react(&before, &Glance::of(model), areas);
         }
-        // a transition starts at its first frame, however long the inspector sat still
-        let elapsed = self
-            .last_frame
-            .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
-        let area = frame.area();
-        self.effects
-            .process_effects(elapsed, frame.buffer_mut(), area);
-        self.last_frame = self.effects.is_running().then_some(now);
+        self.transitions.render(frame, now);
     }
 
     fn react(&mut self, before: &Glance, after: &Glance, areas: &Areas) {
@@ -118,43 +95,19 @@ impl Motion {
             || before.pool_tab != after.pool_tab
             || before.release != after.release
         {
-            self.play(
-                Slot::Body,
-                fx::coalesce((200, Interpolation::QuadOut)),
-                areas.body,
-            );
+            self.transitions.play(Slot::Body, reveal(200), areas.body);
         } else if after.mode == Mode::Code && before.function != after.function {
-            let fade = fx::fade_from_fg(Color::Rgb(90, 90, 110), (180, Interpolation::QuadOut))
-                .with_filter(own_colors());
-            self.play(Slot::Code, fade, areas.code);
+            self.transitions
+                .play(Slot::Code, fade_colored(180), areas.code);
         }
         if before.history != after.history
             && let Some(row) = areas.selected
         {
-            let sweep = fx::sweep_in(
-                Sweep::LeftToRight,
-                12,
-                0,
-                AMBER,
-                (300, Interpolation::QuadOut),
-            );
-            self.play(Slot::Target, sweep, row);
+            self.transitions.play(Slot::Target, sweep(300), row);
         }
         if after.notice.is_some() && before.notice != after.notice {
-            let flash = fx::fade_from_fg(Color::Rgb(255, 245, 210), (320, Interpolation::QuadOut))
-                .with_filter(own_colors());
-            self.play(Slot::Notice, flash, areas.notice);
+            self.transitions
+                .play(Slot::Notice, flash(320), areas.notice);
         }
     }
-
-    fn play(&mut self, slot: Slot, effect: Effect, area: Rect) {
-        let effect = self.effects.unique(slot, effect.with_area(area));
-        self.effects.add_effect(effect);
-    }
-}
-
-/// Cells that set their own text color: fading the terminal's default
-/// color would assume a dark theme.
-fn own_colors() -> CellFilter {
-    CellFilter::eval_cell(|cell: &Cell| cell.fg != Color::Reset)
 }
