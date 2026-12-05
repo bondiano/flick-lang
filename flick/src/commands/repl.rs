@@ -98,6 +98,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     if interactive {
+        #[cfg(feature = "vm")]
         if target == "vm" {
             repl::worker::prewarm_builtins();
         }
