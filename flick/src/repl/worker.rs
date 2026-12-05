@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use flick_core::build;
 use flick_core::repl::PrintOptions;
 
 use super::config::format_duration;
@@ -22,6 +23,19 @@ use super::worker_loop::{WorkerRequest, WorkerTxSlot, worker_main};
 
 /// Stack size for the dedicated REPL worker thread (16 MiB).
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// Loads the lowered standard library on a background thread, so the first
+/// phrase finds it ready instead of reading or lowering it while the user
+/// waits. It is a process-wide `OnceLock`: a phrase that comes first waits
+/// for the load in progress instead of starting its own.
+pub fn prewarm_builtins() {
+    let _ = thread::Builder::new()
+        .name("flick-std-prewarm".to_owned())
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(|| {
+            build::builtin_declarations();
+        });
+}
 
 /// Grace period after signaling `interrupt` on a timeout so `Scope` finalizers
 /// can finish cleanly before detaching a stuck worker.

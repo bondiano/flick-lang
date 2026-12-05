@@ -281,6 +281,11 @@ perf:
     cargo build --release -p flick -p flick-vm
     node tools/perf/index.mjs target/release/flick
 
+# The first function call of a fresh REPL, on a warm and on an empty cache; fails past 500 ms warm
+repl-bench:
+    cargo build --release -p flick
+    node tools/perf/repl.mjs target/release/flick
+
 # Budgets go down: those of justfile (`wasm`), tools/perf, tools/bench and tools/bundle-size against a base ref; a looser one needs a `reason` beside it
 ratchet base="origin/main":
     node tools/perf/ratchet.mjs {{base}}

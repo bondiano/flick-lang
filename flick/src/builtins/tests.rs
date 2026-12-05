@@ -9,6 +9,7 @@ fn the_builtin_ir_cache_keeps_source_text_and_identities() {
     let read: CachedModules = ciborium::from_reader(&bytes[..]).expect("cache reads");
     let restored = read.checked().expect("all spans retain their source text");
     assert_eq!(restored.modules, bundle.modules);
+    assert_eq!(restored.declarations, bundle.declarations);
     assert_eq!(restored.sources.len(), bundle.sources.len());
     for (a, b) in restored.sources.iter().zip(&bundle.sources) {
         assert_eq!(a.name, b.name);
@@ -36,5 +37,12 @@ fn a_builtin_cache_cannot_drop_its_lowering_source() {
     assert!(
         cached.checked().is_none(),
         "out-of-bounds spans invalidate cached lowering"
+    );
+
+    let mut cached = CachedModules::new(build::builtin_bundle_of(false));
+    cached.declarations.pop();
+    assert!(
+        cached.checked().is_none(),
+        "every module keeps its declarations"
     );
 }

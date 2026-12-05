@@ -30,6 +30,9 @@ pub struct BuiltinModules {
     /// modules lower the clauses the default environment selects, and a
     /// build selects again ([`BuiltinModules::module_for`]).
     pub alternatives: Vec<Vec<ir::NativeAlternative>>,
+    /// What checking each module declared, as many as `modules`: the
+    /// counted lowering of a phrase reads them beside its own.
+    pub declarations: Vec<Arc<Interface>>,
 }
 
 impl BuiltinModules {
@@ -136,10 +139,7 @@ pub fn builtin_bundle_of(stages_by_class: bool) -> &'static BuiltinModules {
         if let Some(kept) = store.and_then(|store| (store.load)(stages_by_class)) {
             return kept;
         }
-        let (modules, declarations) = lower_builtins(stages_by_class);
-        if !stages_by_class {
-            let _ = DECLARATIONS.set(declarations);
-        }
+        let modules = lower_builtins(stages_by_class);
         if let Some(store) = store {
             (store.save)(stages_by_class, &modules);
         }
@@ -186,8 +186,6 @@ pub fn keep_builtin_modules(store: BuiltinStore) -> bool {
     BUILTIN_STORE.set(store).is_ok()
 }
 
-static DECLARATIONS: OnceLock<Vec<Arc<Interface>>> = OnceLock::new();
-
 /// The laws of the built-in classes, lowered. Only a proof reads them, so
 /// they are checked again when one first does, apart from the bundle a host
 /// keeps.
@@ -209,18 +207,17 @@ pub fn builtin_laws(stages_by_class: bool) -> &'static [ir::Proven] {
 }
 
 pub fn builtin_declarations() -> &'static [Arc<Interface>] {
-    builtin_modules_of(false);
-    DECLARATIONS.get_or_init(|| lower_builtins(false).1)
+    &builtin_bundle_of(false).declarations
 }
 
 #[cfg(target_arch = "wasm32")]
-fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>) {
+fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
     let mut bundle = BuiltinModules {
         modules: vec![],
         sources: vec![],
         alternatives: vec![],
+        declarations: vec![],
     };
-    let mut declarations = Vec::new();
     for idx in 0..types::builtin_sources().len() {
         let lowered = builtin_module_at(idx, stages_by_class).expect("built-in index checked");
         let file = FileId::new(u32::try_from(idx).expect("built-in source count fits u32"));
@@ -232,19 +229,19 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
             text: lowered.source.text.clone(),
         });
         bundle.alternatives.push(Vec::new());
-        declarations.push(lowered.declarations.clone());
+        bundle.declarations.push(lowered.declarations.clone());
     }
-    (bundle, declarations)
+    bundle
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>) {
+fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
     let mut bundle = BuiltinModules {
         modules: vec![],
         sources: vec![],
         alternatives: vec![],
+        declarations: vec![],
     };
-    let mut declarations = Vec::new();
     let ((), elapsed) = timed(|| {
         let interfaces = types::check_each(
             types::builtin_sources(),
@@ -289,7 +286,7 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
                 }
                 #[cfg(target_arch = "wasm32")]
                 let decl = typing.declarations.clone();
-                declarations.push(decl);
+                bundle.declarations.push(decl);
             },
         );
         for (module, interface) in bundle.modules.iter_mut().zip(&interfaces) {
@@ -303,7 +300,7 @@ fn lower_builtins(stages_by_class: bool) -> (BuiltinModules, Vec<Arc<Interface>>
         micros = micros(elapsed),
         "built-in modules lowered"
     );
-    (bundle, declarations)
+    bundle
 }
 
 #[cfg(test)]

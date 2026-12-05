@@ -5,7 +5,7 @@
 
 use std::num::NonZero;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use std::{fs, thread};
 
@@ -183,6 +183,7 @@ struct CachedModules {
     program: Program,
     sources: Vec<String>,
     alternatives: Vec<Vec<ir::NativeAlternative>>,
+    declarations: Vec<Interface>,
 }
 
 impl CachedModules {
@@ -197,14 +198,21 @@ impl CachedModules {
             },
             sources: bundle.sources.iter().map(|s| s.text.clone()).collect(),
             alternatives: bundle.alternatives.clone(),
+            declarations: bundle
+                .declarations
+                .iter()
+                .map(|d| Interface::clone(d))
+                .collect(),
         }
     }
 
     fn checked(mut self) -> Option<BuiltinModules> {
+        let declared = self.declarations.iter().map(|d| &d.module);
         if self.program.ir_version != flick_ir::VERSION
             || self.program.compiler != toolchain::COMPILER
             || self.program.files.len() != self.sources.len()
             || self.alternatives.len() != self.program.modules.len()
+            || !declared.eq(self.program.modules.iter().map(|m| &m.name))
         {
             return None;
         }
@@ -222,6 +230,7 @@ impl CachedModules {
         }
         Some(BuiltinModules {
             alternatives: self.alternatives,
+            declarations: self.declarations.into_iter().map(Arc::new).collect(),
             modules: self.program.modules,
             sources: self
                 .program
