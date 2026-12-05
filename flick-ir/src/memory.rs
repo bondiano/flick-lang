@@ -24,6 +24,8 @@ mod handlers;
 pub use handlers::{HandlerEffect, HandlerOperation};
 mod intrinsics;
 pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic};
+mod debug_info;
+pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
 
 pub type Local = u32;
 pub type CodeId = u32;
@@ -101,6 +103,9 @@ pub struct Program {
         with = "op_spans_serde"
     )]
     pub op_spans: BTreeMap<(CodeId, usize), MemorySpan>,
+    /// Optional source names for a debugger; see [`DebugInfo`].
+    #[serde(default, skip_serializing_if = "DebugInfo::is_empty")]
+    pub debug: DebugInfo,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

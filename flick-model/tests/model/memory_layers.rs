@@ -45,6 +45,7 @@ fn program(functions: Vec<Function>) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn closure(binding: Local, code: u32) -> Instruction {

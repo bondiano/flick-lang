@@ -33,6 +33,7 @@ fn both_string_predicates_consume_exactly_two_owned_tokens() {
             functions: BTreeMap::from([(3, valid)]),
             globals: vec![],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(memory::validate_program(&program), Ok(()));
 
@@ -47,6 +48,7 @@ fn both_string_predicates_consume_exactly_two_owned_tokens() {
             functions: BTreeMap::from([(3, invalid)]),
             globals: vec![],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             memory::validate_program(&program),

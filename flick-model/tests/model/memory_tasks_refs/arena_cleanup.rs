@@ -331,6 +331,7 @@ fn direct_task_main_is_awaited_once() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     let ran = execute_main_program(&mut heap, &p, &Name::new("Main", "main"), 100)

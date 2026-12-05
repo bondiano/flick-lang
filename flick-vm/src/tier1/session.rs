@@ -165,6 +165,7 @@ pub(crate) fn extend_prepared(
     let mut lowering = Lowering {
         record_read_sites: Slots {
             count: prepared.record_read_sites,
+            ..Slots::default()
         },
         program,
         initializers,

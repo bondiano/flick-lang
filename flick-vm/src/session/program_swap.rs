@@ -297,6 +297,9 @@ impl SessionProgram {
         self.program
             .op_spans
             .retain(|&(code, _), _| !remove_set.contains(&code));
+        self.program
+            .debug
+            .retain_codes(|code| !remove_set.contains(&code));
     }
 
     fn update_global_initializers(

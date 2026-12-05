@@ -8,29 +8,30 @@
 
 use std::collections::BTreeSet;
 use std::mem;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
 
+use crate::debug::DebugRun;
 use crate::stdlib::ConsoleSink;
-use crate::tier0::causes::StepFailure;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use crate::tier0::{ClosureParts, Value};
+use crate::tier0::ClosureParts;
+use crate::tier0::Value;
 use crate::tier0::{
     Error, ExecutionReport, Heap, HostMode, LanguageExit, ProgramOutcome, SessionPersistentState,
 };
 
-use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
-use super::machine_fibers::FiberOutcome;
-use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
+use super::machine::{GlobalState, Machine};
+use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared};
 use super::session::{extend_prepared, load_persistent_into_machine, save_persistent_from_machine};
 use super::stepper_pins::collect_pinned_codes;
 use super::stepper_state::Tier1State;
+use crate::tier2::native::CompiledLoopTable;
+use crate::tier2::region::CompiledRegionModule;
+use crate::tier2::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 
 fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
     machine
@@ -63,27 +64,41 @@ pub(crate) struct SuspendedTier1 {
     execution: usize,
     initializing_globals: Vec<Name>,
     pub(super) state: Tier1State,
+    /// The debugger attached to this computation, if any.
+    pub(crate) debug: Option<Box<DebugRun>>,
+    /// Native loops and regions of a tier-2 computation.
+    pub(crate) native: Option<NativeCode>,
+    /// What its native code did so far.
+    pub(crate) native_counters: ExecutionCounters,
+}
+
+/// The compiled native code a stepped tier-2 computation enters.
+pub(crate) struct NativeCode {
+    pub(crate) loops: Arc<CompiledLoopTable>,
+    pub(crate) regions: Arc<CompiledRegionModule>,
 }
 
 impl SuspendedTier1 {
-    /// Starts a new steppable tier-1 computation rooted at `entry`.
+    /// Starts a new steppable tier-1 computation of `entry`, applied to
+    /// `arguments` when there are any.
+    #[expect(clippy::too_many_arguments, reason = "stepped task setup inputs")]
     pub(crate) fn start(
         heap: &mut Heap,
         image: Prepared,
         execution: usize,
         persistent: &mut SessionPersistentState,
         entry: &Name,
+        arguments: Vec<Value>,
         fuel: u64,
         host_mode: HostMode,
     ) -> Result<Self, Error> {
-        let entry_id = image
-            .global_names
-            .iter()
-            .position(|n| n == entry)
-            .ok_or_else(|| Error::UnknownGlobal(entry.clone()))?;
+        let Some(entry_id) = image.global_names.iter().position(|n| n == entry) else {
+            heap.drop_values(arguments)?;
+            return Err(Error::UnknownGlobal(entry.clone()));
+        };
         let (state, initializing_globals) = {
             let mut machine =
-                Machine::new(heap, &image, Vec::new(), fuel, host_mode, Vec::new(), false);
+                Machine::new(heap, &image, arguments, fuel, host_mode, Vec::new(), false);
             machine.execution = execution;
             load_persistent_into_machine(&mut machine, persistent);
             if let Err(err) = machine.start_global_top(entry_id) {
@@ -100,6 +115,9 @@ impl SuspendedTier1 {
             execution,
             initializing_globals,
             state,
+            debug: None,
+            native: None,
+            native_counters: ExecutionCounters::default(),
         })
     }
 
@@ -147,6 +165,9 @@ impl SuspendedTier1 {
             execution,
             initializing_globals,
             state,
+            debug: None,
+            native: None,
+            native_counters: ExecutionCounters::default(),
         })
     }
 
@@ -183,6 +204,15 @@ impl SuspendedTier1 {
         machine.execution = self.execution;
         state.restore(&mut machine);
         machine.console_sink = console_sink;
+        machine.debug = self.debug.take();
+        machine.tier2 = self.native.as_ref().map(|native| {
+            Tier2Runtime::new(
+                &native.loops,
+                &native.regions,
+                BailoutHook::None,
+                RegionBailoutHook::None,
+            )
+        });
         load_persistent_into_machine(&mut machine, persistent);
         for name in mem::take(&mut self.initializing_globals) {
             if let Some(idx) = image.global_names.iter().position(|n| n == &name)
@@ -192,6 +222,10 @@ impl SuspendedTier1 {
             }
         }
         let res = machine.run_steps(max_steps);
+        self.debug = machine.debug.take();
+        if let Some(runtime) = machine.tier2.take() {
+            self.native_counters.merge(&runtime.counters);
+        }
         match res {
             Ok(StepLoopExit::Paused(steps_taken)) => {
                 self.initializing_globals = take_initializing_globals(&machine);
@@ -270,6 +304,8 @@ impl SuspendedTier1 {
     }
 
     pub(crate) fn commit_hot_swap(&mut self, extended: Prepared) {
+        // Native code was compiled for the old image; bytecode runs the rest.
+        self.native = None;
         self.image = extended;
         self.state.handler_cache.clear();
         self.state.handler_epoch = self.state.next_handler_epoch;
@@ -300,152 +336,5 @@ impl SuspendedTier1 {
         state.restore(&mut machine);
         machine.globals.fill_with(|| GlobalState::Empty);
         machine.cleanup()
-    }
-}
-
-impl Machine<'_, '_> {
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
-        let image = self.image;
-        let mut steps_taken = 0usize;
-        if let Some(active_finished) = self.idle_yield.take() {
-            self.schedule_next(active_finished)?;
-            if self.idle_yield.is_some() {
-                return Ok(StepLoopExit::Idle);
-            }
-        }
-        loop {
-            if self.idle_yield.is_some() {
-                return Ok(StepLoopExit::Idle);
-            }
-            if self
-                .external_interrupt
-                .as_ref()
-                .is_some_and(|flag| flag.load(Ordering::Relaxed))
-            {
-                self.interrupt_active_fiber()?;
-            }
-            if let Some(owner) = self.pending_resume_close.take() {
-                self.resume_owner_close(owner)?;
-                continue;
-            }
-            if let Some(res) = self.pending_provide_result.take() {
-                match res {
-                    PendingProvideResult::Ready(pid, ctx) => {
-                        self.complete_dynamic_provide_ok(pid, ctx)?;
-                    }
-                    PendingProvideResult::Failed(pid, cause) => {
-                        self.complete_dynamic_provide_err(pid, cause)?;
-                    }
-                }
-                continue;
-            }
-            if let Some((layer, memo_id, sub_owner)) = self.pending_layer_build.take() {
-                self.begin_build_layer(layer, memo_id, sub_owner, false, LayerBuildTarget::Top)?;
-                continue;
-            }
-            if self.failure.is_some() && !self.failure_elected {
-                self.prepare_failure()?;
-            }
-            self.drain_dropped_continuations();
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_some()
-                && self.frames.is_empty()
-            {
-                let cause = self.failure.take().expect("failure root");
-                if self.active_fiber != 1 {
-                    self.complete_child_fiber(FiberOutcome::Failure(cause))?;
-                    continue;
-                }
-                let final_cause = self
-                    .combine_root_defects(Some(cause))?
-                    .expect("root failure");
-                return Ok(StepLoopExit::Finished(LanguageExit::Failure(final_cause)));
-            }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.frames.is_empty()
-                && self.arguments.is_empty()
-                && self.top.is_some()
-            {
-                if self.active_fiber != 1 {
-                    let reg = self.top.take().expect("child fiber return");
-                    let val = self.materialize_reg(reg);
-                    self.complete_child_fiber(FiberOutcome::Success(val))?;
-                    continue;
-                }
-                if self.main_stage != MainStage::Done {
-                    self.advance_main()?;
-                    continue;
-                }
-                let reg = self.top.take().expect("completed top value");
-                let value = self.materialize_reg(reg);
-                if !self.root_defects.is_empty() {
-                    self.heap.drop_value(value)?;
-                    let cause = self.combine_root_defects(None)?.expect("root defects");
-                    return Ok(StepLoopExit::Finished(LanguageExit::Failure(cause)));
-                }
-                return Ok(StepLoopExit::Finished(LanguageExit::Success(value)));
-            }
-            if self.discard.is_none()
-                && self.ready.is_none()
-                && self.failure.is_none()
-                && self.frames.is_empty()
-                && self.top.is_none()
-            {
-                return Err(Error::UnsupportedOperation(
-                    "deadlock: no runnable fibers remain",
-                ));
-            }
-            if steps_taken >= max_steps {
-                return Ok(StepLoopExit::Paused(steps_taken));
-            }
-            if self.fuel == 0 {
-                return Err(Error::OutOfFuel);
-            }
-            self.fuel -= 1;
-            steps_taken += 1;
-            self.maybe_quantum_preempt()?;
-            if self.pending_resume_close.is_some()
-                || self.pending_provide_result.is_some()
-                || self.pending_layer_build.is_some()
-            {
-                continue;
-            }
-            if self.discard.is_some() {
-                self.discard_step()?;
-            } else if let Some(id) = self.ready.take() {
-                self.invoke_step(id)?;
-            } else if self.failure.is_some() {
-                self.unwind_frame()?;
-            } else if let Some(callee) = self.top.take() {
-                let arg = self
-                    .arguments
-                    .pop_front()
-                    .expect("top application has an argument");
-                self.apply_reg(callee, RegVal::Value(arg), End::Top, false)?;
-            } else if !self.frames.is_empty() {
-                let (code, pc) = {
-                    let frame = self.frames.last_mut().expect("running frame");
-                    let at = frame.pc;
-                    frame.pc += 1;
-                    (frame.code, at)
-                };
-                let instr = &image.functions[code].instructions[pc];
-                if let Err(error) = self.step_at(code, pc, instr) {
-                    match StepFailure::classify(error) {
-                        StepFailure::Language(spec) => {
-                            let span = image
-                                .span(code, pc)
-                                .or_else(|| self.last_defect_span.take());
-                            self.last_defect_span = None;
-                            self.raise_defect(spec.with_span(span))?;
-                        }
-                        StepFailure::Evaluator(err) => return Err(err),
-                    }
-                }
-            }
-        }
     }
 }

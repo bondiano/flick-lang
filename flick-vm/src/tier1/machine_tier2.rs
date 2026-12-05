@@ -193,6 +193,9 @@ impl Machine<'_, '_> {
         code: usize,
         args: &[usize],
     ) -> Result<bool, Error> {
+        if self.debug_blocks_native() {
+            return Ok(false);
+        }
         let (compiled, hook) = {
             let Some(t2) = self.tier2.as_ref() else {
                 return Ok(false);

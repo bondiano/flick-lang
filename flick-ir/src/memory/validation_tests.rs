@@ -110,6 +110,7 @@ fn forwarding_program() -> Program {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -162,6 +163,7 @@ fn program_validation_rejects_an_intrinsic_with_wrong_consuming_arity() {
         functions: BTreeMap::from([(0, function)]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         validate_program(&program),
@@ -289,6 +291,7 @@ fn selected_owner_helpers_validate_their_consumed_arity() {
         ]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(validate_program(&program), Ok(()));
     program
@@ -387,6 +390,7 @@ fn stage2_control_var_loop_and_generator_operations_validate_arity_and_tokens() 
         functions: BTreeMap::from([(0, main), (1, helper_one), (2, helper_two)]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(validate_program(&program), Ok(()));
     program.functions.get_mut(&2).expect("gen").params.push(2);
@@ -438,6 +442,7 @@ fn validates_foreign_call_arity_and_ownership() {
         functions: BTreeMap::from([(0, valid)]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(validate_program(&program), Ok(()));
 
@@ -458,6 +463,7 @@ fn validates_foreign_call_arity_and_ownership() {
         functions: BTreeMap::from([(0, bad_arity)]),
         globals: vec![],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         validate_program(&bad_program),

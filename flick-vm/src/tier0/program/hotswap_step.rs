@@ -82,6 +82,22 @@ impl SuspendedTier0 {
             .as_deref()
             .map_or_default(SuspendedSessionEval::pinned_codes)
     }
+
+    /// Where the task keeps its debugger, while it has frames.
+    pub(crate) fn debug_slot(&mut self) -> Option<&mut Option<Box<DebugRun>>> {
+        self.state.as_deref_mut().map(|state| &mut state.debug)
+    }
+
+    pub(crate) fn debug_snapshot(
+        &self,
+        heap: &Heap,
+        program: &Program,
+        frame: usize,
+        limited_fuel: bool,
+    ) -> Option<DebugSnapshot> {
+        let state = self.state.as_deref()?;
+        Some(state.debug_snapshot(heap, program, frame, limited_fuel))
+    }
 }
 
 fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
@@ -135,7 +151,8 @@ pub(crate) fn execute_session_apply_unary(
     }
 }
 
-/// Starts a new steppable tier-0 execution rooted at `entry`.
+/// Starts a new steppable tier-0 execution of `entry`, applied to
+/// `arguments` when there are any.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_tier0_step(
     heap: &mut Heap,
@@ -143,14 +160,16 @@ pub(crate) fn start_tier0_step(
     execution: usize,
     persistent: &mut SessionPersistentState,
     entry: &Name,
+    arguments: Vec<Value>,
     fuel: u64,
     host_mode: HostMode,
     sandbox: &SandboxConfig,
 ) -> Result<SuspendedTier0, Error> {
     if !program.globals.iter().any(|g| &g.name == entry) {
+        heap.drop_values(arguments)?;
         return Err(Error::UnknownGlobal(entry.clone()));
     }
-    let mut machine = Machine::new(heap, program, execution, Vec::new(), fuel, MainStage::Done);
+    let mut machine = Machine::new(heap, program, execution, arguments, fuel, MainStage::Done);
     machine.host_mode = host_mode;
     machine.configure_sandbox(sandbox);
     machine.load_persistent(persistent);

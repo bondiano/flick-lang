@@ -135,6 +135,7 @@ fn global_initializer_cycles_fail_without_leaking_execution_roots() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut heap = Heap::new();
     assert!(matches!(

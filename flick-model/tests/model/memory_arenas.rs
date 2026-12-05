@@ -41,6 +41,7 @@ fn program(bodies: Vec<Function>) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn scope_program(after: Vec<Instruction>, result: u32, read_inside: bool) -> Program {

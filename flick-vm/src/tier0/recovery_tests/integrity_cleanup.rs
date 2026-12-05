@@ -404,6 +404,7 @@ fn guard_failure_with_same_payload_is_fresh_d_not_a_miss_on_original_c() {
             ),
         )]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let mut complete = false;
     for fuel in 0..1000 {

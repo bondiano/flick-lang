@@ -101,6 +101,7 @@ fn arith_seed_program() -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         Name::new("Fuzz.Arith", "main"),
     )
@@ -207,6 +208,7 @@ fn effect_seed_program() -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         Name::new("Fuzz.Eff", "main"),
     )

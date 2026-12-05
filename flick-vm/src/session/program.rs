@@ -108,6 +108,7 @@ impl SessionProgram {
                 self.program.op_spans.insert((new_code, idx), span);
             }
         }
+        self.program.debug.extend(incoming.debug.remapped(&id_map));
         for global in &incoming.globals {
             if self.known_globals.insert(global.name.clone()) {
                 let initializer = id_map
@@ -190,6 +191,7 @@ impl SessionProgram {
                     self.program.functions.remove(id);
                     self.code_owner.remove(id);
                     self.program.op_spans.retain(|&(c, _), _| c != *id);
+                    self.program.debug.retain_codes(|c| c != *id);
                     false
                 }
             });
@@ -288,6 +290,7 @@ impl SessionProgram {
                 functions,
                 globals,
                 op_spans,
+                ..Default::default()
             },
             live_to_image,
             image_owners,

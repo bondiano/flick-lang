@@ -35,6 +35,7 @@ fn array_normalization_consumes_exactly_one_token_even_in_unselected_code() {
             globals: vec![],
             functions: [(17, function(args))].into(),
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             memory::validate_program(&program),

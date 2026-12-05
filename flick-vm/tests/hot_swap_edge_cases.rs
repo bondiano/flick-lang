@@ -73,6 +73,7 @@ fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         session.eval_declarations(&init, "App", &[], None, None),
@@ -108,6 +109,7 @@ fn mid_initialization_swap_on_tier1_preserves_new_global_with_zero_leaks() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     session
         .swap_definitions(SwapDefinitionsRequest::new(
@@ -195,6 +197,7 @@ fn two_version_ref_migration_preserves_suspended_tier1_reader() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(&prog, "App", &[Name::new("App", "counter")], None, None);
     session
@@ -321,6 +324,7 @@ fn direct_value_state_cell_duplicate_batch_and_transitive_impure_migration_check
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(
         &base,
@@ -466,6 +470,7 @@ fn multi_target_atomic_refusal_and_duplicate_target_rejection() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let _ = session.eval_declarations(
         &base,
@@ -503,6 +508,7 @@ fn multi_target_atomic_refusal_and_duplicate_target_rejection() {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
 
     // Target 1 (`M.a`) is compatible, Target 2 (`M.b`: Int -> Bool) is incompatible:

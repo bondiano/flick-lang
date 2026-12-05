@@ -38,6 +38,7 @@ fn int_program(module: &str, name: &str, value: i32) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -168,6 +169,7 @@ fn looping_task_with_finalizer_program(module: &str, name: &str, message: &str) 
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -219,6 +221,7 @@ fn persistent_globals_are_not_reevaluated_and_shutdown_is_leak_free() {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let out = session.eval_phrase(&p2, &Name::new("Repl.P2", "it"), None, false, None);
     assert_eq!(

@@ -82,6 +82,7 @@ change needs.
 | [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
 | [The VM serves HTTP from worker threads](#the-vm-serves-http-from-worker-threads) | no | `FLICK-P012` |
 | [Plugins extend the VM](#plugins-extend-the-vm) | no | `FLICK-P012` |
+| [The VM debugger stops on breakpoints and failures](#the-vm-debugger-stops-on-breakpoints-and-failures) | no | — |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1142,3 +1143,28 @@ and tier 1 refuses its call with `FLICK-P012` unless the plugin is linked.
 `flick run`, `flick test` and the REPL do not load VM plugins yet, so a
 program that calls one runs only where an embedder links it. Existing Flick
 sources require no edits; a binding with another `from` is unchanged.
+
+## The VM debugger stops on breakpoints and failures
+
+Lowering to the VM's memory IR now keeps, beside the code as it keeps spans,
+the source name and checked type of each parameter, `let` and pattern binder
+and captured variable, and the global each function belongs to
+(`Program::debug`). `flick_vm::session::VmSession` uses them to debug a
+stepped evaluation on tiers 0, 1 and 2:
+
+- Breakpoints on entry to a function (`Main.fact`), on a source line, on a
+  `perform` of an effect operation, and on any raised typed error or defect
+  before a scope finalizer runs for it. A line with no code stops on the
+  nearest later line that has some.
+- Stepping into, over and out of functions. A generated branch or match
+  helper counts as part of its function, and stepping over a `perform`
+  stops in the handler arm that runs the operation.
+- Frames with their function, source span, values under their source names
+  and types (`n = 3 : Int`), the handler around them, and the continuations
+  that `perform` captured.
+
+While a breakpoint is set, a native region runs as bytecode, with the same
+result; without one, a run checks nothing per instruction. `:debug` and
+`:tui` show the values of the selected frame. VM images leave the names out,
+so their bytes are unchanged. `VmSession::start_debug_eval` takes the tier
+to run on. Existing Flick sources require no edits.

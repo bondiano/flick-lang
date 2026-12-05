@@ -150,6 +150,7 @@ fn state_cells_program(init_counter: i32) -> Program {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -212,6 +213,7 @@ fn migrate_diverging_program() -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

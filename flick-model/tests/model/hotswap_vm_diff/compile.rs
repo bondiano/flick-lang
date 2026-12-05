@@ -476,6 +476,7 @@ pub(super) fn compile_module(module: &ModuleDef) -> Program {
         functions: c.functions,
         globals,
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -489,6 +490,7 @@ pub(super) fn compile_single_global(name: Name, term: &Term) -> Program {
             initializer: init,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -524,6 +526,7 @@ pub(super) fn compile_entry(entry: &Term) -> Program {
             initializer: init,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
