@@ -211,7 +211,7 @@ let bad_map value = show (Int.unsafe_div 1 0) ++ value
 bad_flat : String -> Eff none {Stop} String
 let bad_flat value = if Int.unsafe_div 1 0 == 0 then task { value } else task { value ++ "!" }
 bad_first : String -> String -> String
-let bad_first _ = if Int.unsafe_div 1 0 == 0 then fun right -> right else (++ "!")
+let bad_first _ = if Int.unsafe_div 1 0 == 0 then identity else (++ "!")
 map_input : String ->{; Stop} String
 let map_input seed = await (map_eff bad_map (input seed "L" true))
 map_callback : String ->{; Stop} String
@@ -255,7 +255,7 @@ let cold seed =
   Host.raw_stdout_line "constructed"
   seed
 factory_map : Unit -> (String -> String)
-let factory_map () = if Int.unsafe_div 1 0 == 0 then bad_map else fun value -> value
+let factory_map () = if Int.unsafe_div 1 0 == 0 then bad_map else identity
 factory_flat : Unit -> (String -> Eff none {Stop} String)
 let factory_flat () = if Int.unsafe_div 1 0 == 0 then bad_flat else fun value -> task { value }
 factory_pair : Unit -> (String -> String -> String)

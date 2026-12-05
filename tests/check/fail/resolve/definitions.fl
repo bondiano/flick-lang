@@ -40,3 +40,7 @@ let trim s = s
 
 class Show a =
   show : a -> String
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @38:1-38:15

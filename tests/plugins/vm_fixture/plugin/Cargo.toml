@@ -1,0 +1,27 @@
+[package]
+name = "flick-test-vm-fixture"
+description = "A VM plugin the VM's tests link: one intrinsic, one host function and one pass"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# The range of `flick:vm-plugin` the pinned component speaks.
+[package.metadata.flick]
+vm-plugin-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
+
+[features]
+# the plugin as a WebAssembly component
+guest = ["dep:flick-plugin", "flick-plugin/vm-guest"]
+
+[dependencies]
+ciborium = "0.2.2"
+flick-plugin = { path = "../../../../flick-plugin", optional = true }

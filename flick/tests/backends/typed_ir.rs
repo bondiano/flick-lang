@@ -53,7 +53,7 @@ let use_all () =
   (s, t, shown, applied, boxed)
 
 helper_id : a -> a
-let helper_id x = x
+let helper_id x = /* a private function the release rewrite inlines */ x
 
 rewritten : Unit -> (Int, String)
 let rewritten () =

@@ -1,0 +1,164 @@
+//! VM plugins in the browser build: each plugin is a JS object over a
+//! component jco transpiled, as `tools/vm-wasm/plugin_bridge.mjs` makes
+//! one, with values as JSON in the form of [`PluginValue`].
+
+use std::sync::Arc;
+
+use flick_vm::plugins::{Descriptor, PluginHost, PluginValue, Plugins};
+use flick_vm::sandbox::verify_image_bytes;
+use flick_vm::tier0::{self, Heap, ProgramOutcome};
+use flick_vm::tier1;
+use serde_json::json;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+
+use crate::config::parse_session_config;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `{ describe(): string, invoke(intrinsic, name, args): string,
+    /// runPass(name, bytecode): Uint8Array }`; a call throws the plugin's error.
+    pub type JsVmPlugin;
+
+    #[wasm_bindgen(method, catch)]
+    fn describe(this: &JsVmPlugin) -> Result<String, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn invoke(
+        this: &JsVmPlugin,
+        intrinsic: bool,
+        name: &str,
+        args: &str,
+    ) -> Result<String, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = runPass)]
+    fn run_pass(this: &JsVmPlugin, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, JsValue>;
+}
+
+struct JsPlugin(JsVmPlugin);
+
+fn message(error: &JsValue) -> String {
+    error.as_string().unwrap_or_else(|| format!("{error:?}"))
+}
+
+impl JsPlugin {
+    fn invoke(
+        &self,
+        intrinsic: bool,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, String> {
+        let args = serde_json::to_string(args).map_err(|e| e.to_string())?;
+        let result = self
+            .0
+            .invoke(intrinsic, name, &args)
+            .map_err(|e| message(&e))?;
+        serde_json::from_str(&result).map_err(|e| e.to_string())
+    }
+}
+
+impl PluginHost for JsPlugin {
+    fn describe(&self) -> Result<Descriptor, String> {
+        let text = self.0.describe().map_err(|e| message(&e))?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    }
+
+    fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
+        self.invoke(true, name, args)
+    }
+
+    fn invoke_host_function(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, String> {
+        self.invoke(false, name, args)
+    }
+
+    fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {
+        self.0.run_pass(name, bytecode).map_err(|e| message(&e))
+    }
+
+    // a browser build has no native regions to take core wasm in
+    fn hot_intrinsic_wasm(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+}
+
+/// Runs `main` of the `.fvm` image `image` on tier 0 or 1 with `plugins`,
+/// under the sandbox of `config_json`, which must grant `plugins`. Returns
+/// `{ "ok": true, "stdout": … }` or `{ "ok": false, "message": … }`.
+#[wasm_bindgen]
+#[allow(clippy::needless_pass_by_value)]
+pub fn run_image_with_plugins(
+    image: &[u8],
+    tier: u8,
+    plugins: Box<[JsValue]>,
+    config_json: Option<String>,
+) -> String {
+    run(image, tier, plugins, config_json.as_deref())
+        .unwrap_or_else(|message| json!({ "ok": false, "message": message }).to_string())
+}
+
+fn run(
+    image: &[u8],
+    tier: u8,
+    hosts: Box<[JsValue]>,
+    config: Option<&str>,
+) -> Result<String, String> {
+    let config = parse_session_config(config)?;
+    let image = verify_image_bytes(image).map_err(|e| e.to_string())?;
+    let entry = image.entry().ok_or("the image names no entry")?.clone();
+    let mut loaded = Plugins::new();
+    for host in hosts {
+        let host = Arc::new(JsPlugin(host.unchecked_into()));
+        loaded
+            .load(host, config.sandbox.capabilities)
+            .map_err(|e| e.to_string())?;
+    }
+    let interfaces: Vec<_> = image
+        .interfaces()
+        .iter()
+        .map(|m| m.interface.clone())
+        .collect();
+    let linked = loaded
+        .link(image.program(), &interfaces)
+        .map_err(|e| e.to_string())?;
+    let (program, root) = (image.program(), image.root_layer());
+    let mut heap = Heap::new();
+    let report = match tier {
+        0 => tier0::execute_main_with_plugins(
+            &mut heap,
+            program,
+            &entry,
+            root,
+            config.host_mode,
+            &config.sandbox,
+            &linked,
+        ),
+        _ => tier1::execute_main_with_plugins(
+            &mut heap,
+            program,
+            &entry,
+            root,
+            config.host_mode,
+            &config.sandbox,
+            &linked,
+        )
+        .map_err(|e| e.to_string())?,
+    };
+    let stdout = report.stdout;
+    let fault = match report.outcome {
+        ProgramOutcome::Fault(error) => Some(error.to_string()),
+        outcome => {
+            let ok = matches!(outcome, ProgramOutcome::Returned(_));
+            outcome.release(&mut heap).map_err(|e| e.to_string())?;
+            (!ok).then(|| "main failed".to_owned())
+        }
+    };
+    Ok(match fault {
+        None => json!({ "ok": true, "stdout": stdout }),
+        Some(message) => json!({ "ok": false, "message": message, "stdout": stdout }),
+    }
+    .to_string())
+}

@@ -78,6 +78,10 @@ def takeFields (T : Tokens) (fields : List (Nat × Local)) :
   let (ss, T) ← takeToks T (fields.map Prod.snd)
   pure ((fields.map Prod.fst).zip ss, T)
 
+/-- The handler operation `o` with its function in slot `s`. -/
+def _root_.Flick.MemoryMachine.HandlerOp.withFn (o : HandlerOp) (s : Nat) : HandlerOp :=
+  { o with fnLocal := s }
+
 /-- `.ok` when the program has function `code`, as validation requires. -/
 def needCode (p : Program) (code : CodeId) : Except Error Unit :=
   if (p.getFunction code).isSome then .ok () else .error .invalid
@@ -213,17 +217,15 @@ def transOp (p : Program) (op : MemOp) (dst : Nat) (T : Tokens) (site : Nat) :
       let (fs, T) ← takeToks T (ops.map HandlerOp.fnLocal)
       let (r, T) ← takeOpt T ret
       let (e, T) ← takeOpt T errors
-      pure (.handle dst b (ops.zipWith (fun o s => { o with fnLocal := s }) fs) r e, T, site)
+      pure (.handle dst b (ops.zipWith HandlerOp.withFn fs) r e, T, site)
   | .perform effect name dicts args => do
       let (ds, T) ← takeToks T dicts
       let (as, T) ← takeToks T args
       pure (.perform dst effect name ds as, T, site)
   | .serviceTag key => .ok (.serviceTag dst key, T, site)
   | .dictionary entries => do
-      let (ss, T) ← takeToks T (entries.map fun (_, e) => match e with | .val l => l | .getter l => l)
-      let built := (entries.zip ss).map fun ((k, e), s) =>
-        (k, s, match e with | .val _ => false | .getter _ => true)
-      pure (.dictionary dst built, T, site)
+      let (ss, T) ← takeToks T (entries.map fun e => e.2.local)
+      pure (.dictionary dst ((entries.zip ss).map fun es => (es.1.1, es.2, es.1.2.isGetter)), T, site)
   | .method dict label => do
       let s ← peekTok T dict
       pure (.method dst s label, T, site)

@@ -52,6 +52,26 @@ impl Checker<'_> {
         };
         match (self.known_bool(then_value), self.known_bool(else_value)) {
             (Some(true), Some(false)) => {
+                // `(if _ then true else false)`: the hole alone is no
+                // function (FLICK-S024), the section is `identity`
+                let hole = matches!(unparen(condition).kind, K::HoleExpr | K::PlaceholderExpr);
+                if let Some(section) = self.root.filter(|_| hole).and_then(|r| section_of(r, node))
+                {
+                    self.lint(
+                        codes::T040,
+                        "this `if` returns its condition".to_owned(),
+                        at,
+                        |this| {
+                            if this.prelude_identity(section) {
+                                let edit = this.replace(section, "identity");
+                                ("write `identity`", vec![edit], true)
+                            } else {
+                                ("write `identity`", Vec::new(), false)
+                            }
+                        },
+                    );
+                    return;
+                }
                 self.lint(
                     codes::T040,
                     "this `if` returns its condition".to_owned(),
@@ -264,3 +284,18 @@ impl Checker<'_> {
 #[cfg(test)]
 #[path = "conditions_tests.rs"]
 mod tests;
+
+/// The section under `root` whose whole body is `node`.
+fn section_of<'n>(root: &'n Node, node: &Node) -> Option<&'n Node> {
+    let (start, end) = node.range();
+    let mut at = root;
+    loop {
+        if at.kind == K::SectionExpr && at.nodes().next().is_some_and(|b| b.range() == node.range())
+        {
+            return Some(at);
+        }
+        at = at
+            .nodes()
+            .find(|c| c.range().0 <= start && end <= c.range().1)?;
+    }
+}

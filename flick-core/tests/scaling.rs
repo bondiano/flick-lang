@@ -482,7 +482,7 @@ fn the_deepest_nesting_the_parser_accepts_checks_on_a_test_stack() {
     assert_eq!(typed, none);
     let untyped = checked_on_a_test_stack(format!("let x = {}1", "fun a -> ".repeat(199)));
     assert!(!untyped.contains(&"FLICK-S007".to_owned()), "{untyped:?}");
-    let f = "f : Int -> Int\nlet f a = a\n";
+    let f = "f : Int -> Int\nlet f = identity\n";
     let applied = format!("{f}x : Int\nlet x = {}1", "f <| ".repeat(199));
     assert_eq!(checked_on_a_test_stack(applied), none);
     // `<|` nests to the right, so a longer chain is too deep to parse, and
@@ -499,7 +499,7 @@ fn long_operator_chains_check_on_a_test_stack() {
     let _alone = alone();
     let none = Vec::<String>::new();
     // a chain of binary operators nests as deep as it is long
-    let f = "f : Int -> Int\nlet f a = a\n";
+    let f = "f : Int -> Int\nlet f = identity\n";
     let sum = format!("x : Int\nlet x = 1{}", " + 1".repeat(5000));
     assert_eq!(checked_on_a_test_stack(sum), none);
     let piped = format!("{f}x : Int\nlet x = 1{}", " |> f".repeat(5000));
@@ -512,7 +512,7 @@ fn long_operator_chains_check_on_a_test_stack() {
 fn long_operator_chains_in_functions_check_on_a_test_stack() {
     let _alone = alone();
     let none = Vec::<String>::new();
-    let f = "f : Int -> Int\nlet f a = a\n";
+    let f = "f : Int -> Int\nlet f = identity\n";
     for (signature, expression) in [
         ("Unit -> Int", format!("1{}", " + 1".repeat(5000))),
         ("Unit -> Int", format!("1{}", " |> f".repeat(5000))),

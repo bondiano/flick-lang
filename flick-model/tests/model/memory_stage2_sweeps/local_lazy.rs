@@ -116,8 +116,8 @@ let outcomes () =
     Host.raw_stdout_line ("die:" ++ show n)
     Effect.die "local-defect"
   })
-  let d1 = Effect.catch_defect (fun msg -> msg) (task { await die_cell })
-  let d2 = Effect.catch_defect (fun msg -> msg) (task { await die_cell })
+  let d1 = Effect.catch_defect identity (task { await die_cell })
+  let d2 = Effect.catch_defect identity (task { await die_cell })
 
   let int_runs = Ref.make 0
   let int_cell = lazy_make_local (task {
@@ -187,7 +187,7 @@ let catch_defect_compound_reset () =
     else
       "ok"
   })
-  let a = Effect.catch_defect (fun msg -> msg) (task { await l })
+  let a = Effect.catch_defect identity (task { await l })
   let b = await l
   let c = await l
   a ++ "," ++ b ++ "," ++ c

@@ -4,7 +4,7 @@ module App.Main exposing (main)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
-  let same x = x
+  let same = identity
   let get = .value
   let twice f x = f (f x)
   let add = (+)

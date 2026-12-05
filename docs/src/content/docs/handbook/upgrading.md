@@ -81,6 +81,7 @@ change needs.
 | [Standalone VM runtime (`flick-vm`) and `--exe` executables](#standalone-vm-runtime-flick-vm-and---exe-executables) | no | `FLICK-P012`, `FLICK-P013`, `FLICK-P058` |
 | [Attach an authenticated REPL to a running VM process](#attach-an-authenticated-repl-to-a-running-vm-process) | no | — |
 | [The VM serves HTTP from worker threads](#the-vm-serves-http-from-worker-threads) | no | `FLICK-P012` |
+| [Plugins extend the VM](#plugins-extend-the-vm) | no | `FLICK-P012` |
 
 `flick check --fix page.md` rewrites the `flick` code blocks of a Markdown
 page, each checked on its own.
@@ -1130,3 +1131,14 @@ The VM's HTTP server sits behind `flick`'s `http` Cargo feature, which the
 default build enables; the `vm` feature no longer turns it on. A `flick`
 built with `vm` and without `http` reports `FLICK-P012` at each call of
 `Http.Server.serve` before the program runs.
+
+## Plugins extend the VM
+
+A plugin of the VM adds intrinsics, host functions and preparation passes
+to `--target vm` (see [Plugins of the VM](../../reference/plugins/#plugins-of-the-vm)).
+A `foreign` declaration whose `from` is `"plugin:<id>"` now binds such a
+plugin: the VM's lowering accepts it, where before it refused the binding,
+and tier 1 refuses its call with `FLICK-P012` unless the plugin is linked.
+`flick run`, `flick test` and the REPL do not load VM plugins yet, so a
+program that calls one runs only where an embedder links it. Existing Flick
+sources require no edits; a binding with another `from` is unchanged.

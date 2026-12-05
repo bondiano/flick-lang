@@ -40,3 +40,7 @@ let awaited_inside () = scope s {
 //~ FLICK-G003 @25:31-25:42
 //~ FLICK-G003 @31:51-31:56
 //~ FLICK-G003 @36:21-36:32
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @12:47-12:63

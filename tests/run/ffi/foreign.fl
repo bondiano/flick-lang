@@ -142,7 +142,7 @@ let main () =
     try read_text "missing" with
     | FsError reason -> reason
   Platform.stdout_line missing
-  let http = Layer.succeed Http { get = fun url -> url }
+  let http = Layer.succeed Http { get = identity }
   Platform.stdout_line (user_name http)
   Platform.stdout_line (show (lookup "known", lookup "other"))
   Platform.stdout_line (greet "ada" None ++ "; " ++ greet "bob" (Some "hi"))

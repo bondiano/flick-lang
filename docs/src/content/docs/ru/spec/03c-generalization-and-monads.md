@@ -45,8 +45,7 @@ let use_separate_cells () =
 
 ```flick
 make_identity : Unit -> (a -> a)
-let make_identity () =
-  fun value -> value
+let make_identity () = identity
 
 identity_again : forall a. a -> a
 let identity_again =

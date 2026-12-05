@@ -17,6 +17,8 @@ pub(crate) mod native;
 pub(crate) mod period;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(crate) mod plan;
+#[cfg(feature = "vm-plugins")]
+mod plugins;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub(crate) mod ref_globals;
 pub mod region;
@@ -40,6 +42,8 @@ use crate::tier1::{self, PrepareError, Prepared as Tier1Prepared, PreparedStats}
 pub use hooks::{
     BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
 };
+#[cfg(feature = "vm-plugins")]
+pub use plugins::{execute_main_with_plugins, prepare_with_plugins};
 pub use region::{NativeRegionCache, RegionId};
 pub use tests_runner::{
     discover_prepared_tests, execute_prepared_tests_with_options, execute_tests_program_with_host,
@@ -542,6 +546,7 @@ pub fn execute_sandboxed_main_program_outcome_with_sink(
         true,
         Some(console_sink),
         sandbox,
+        None,
     ))
 }
 

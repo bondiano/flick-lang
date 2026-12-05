@@ -45,26 +45,24 @@ let triple ga gb gc = Gen.map (fun ((a, b), c) -> (a, b, c)) (Gen.pair (Gen.pair
 functor_laws : List Test.Test
 let functor_laws = [
   Test.property "map id is id (Option)" options (fun value ->
-    Test.equal value (map (fun x -> x) value)
+    Test.equal value (map identity value)
   ),
   Test.property "map composes (Option)" (triple options functions functions) (fun (value, f, g) ->
     Test.equal (map (fun x -> g (f x)) value) (map g (map f value))
   ),
-  Test.property "map id is id (List)" lists (fun values ->
-    Test.equal values (map (fun x -> x) values)
-  ),
+  Test.property "map id is id (List)" lists (fun values -> Test.equal values (map identity values)),
   Test.property "map composes (List)" (triple lists functions functions) (fun (values, f, g) ->
     Test.equal (map (fun x -> g (f x)) values) (map g (map f values))
   ),
   Test.property "map id is id (Result)" results (fun value ->
-    Test.equal value (map (fun x -> x) value)
+    Test.equal value (map identity value)
   ),
   Test.property "map composes (Result)" (triple results functions functions) (fun (value, f, g) ->
     Test.equal (map (fun x -> g (f x)) value) (map g (map f value))
   ),
   Test.property "map id is id (Seq)" lists (fun values ->
     let sequence = Seq.of_list values
-    Test.equal values (Seq.to_list (map (fun x -> x) sequence))
+    Test.equal values (Seq.to_list (map identity sequence))
   ),
   Test.property "map composes (Seq)" (triple lists functions functions) (fun (values, f, g) ->
     let sequence = Seq.of_list values
@@ -73,7 +71,7 @@ let functor_laws = [
       (Seq.to_list (map g (map f sequence)))
   ),
   Test.property "map id is id (Validation)" validations (fun value ->
-    Test.equal (Validation.to_result value) (Validation.to_result (map (fun x -> x) value))
+    Test.equal (Validation.to_result value) (Validation.to_result (map identity value))
   ),
   Test.property
     "map composes (Validation)"

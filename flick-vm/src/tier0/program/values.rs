@@ -63,6 +63,10 @@ impl Machine<'_, '_> {
             Operation::Field { object, field } | Operation::FieldSlot { object, field, .. } => {
                 self.field_operation(binding, *object, field)?;
             }
+            #[cfg(feature = "vm-plugins")]
+            Operation::ForeignCall { spec, args } if plugin_of(spec.from.as_deref()).is_some() => {
+                self.plugin_call(binding, spec, args)?;
+            }
             Operation::ForeignCall { spec, args } => {
                 self.foreign_call(binding, spec, args)?;
             }

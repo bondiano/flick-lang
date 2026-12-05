@@ -33,6 +33,8 @@ use super::machine_unwind::Discard;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
 
+pub(crate) use crate::tier0::program::LinkedPlugins;
+
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
     pub(super) image: &'p Prepared,
@@ -131,6 +133,11 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) record_reads: ReadCaches,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(super) plugins: Option<LinkedPlugins>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -251,6 +258,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             instrumentation: None,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            plugins: None,
         }
     }
 }

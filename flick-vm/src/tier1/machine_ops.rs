@@ -167,6 +167,14 @@ impl Machine<'_, '_> {
                 self.finish_primitive(*dst, res)?;
             }
             Instr::Cli { dst, op, args } => self.exec_cli(*dst, *op, args)?,
+            #[cfg(feature = "vm-plugins")]
+            Instr::Plugin {
+                dst,
+                plugin,
+                name,
+                intrinsic,
+                args,
+            } => self.exec_plugin(*dst, plugin, name, *intrinsic, args)?,
             Instr::Construct {
                 dst,
                 tag,

@@ -599,6 +599,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             idle_yield: None,
             sandbox: SandboxRuntime::default(),
             trace: None,
+            plugins: None,
         }
     }
 }

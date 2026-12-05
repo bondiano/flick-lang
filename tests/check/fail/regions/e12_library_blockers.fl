@@ -96,3 +96,7 @@ let scope_run_outer_acquire path = scope outer {
 //~ FLICK-G003 @70:35-70:46 the child holds region `outer`, which may end before its owner `s`
 //~ FLICK-G003 @75:35-75:46 this keeps work that uses `Greeter` until `s` closes
 //~ FLICK-T008 @83:13-83:26 expected `Scope s`, found `Scope outer`
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @24:47-24:63

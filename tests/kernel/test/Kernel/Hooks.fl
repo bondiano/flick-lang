@@ -7,7 +7,7 @@
 module Kernel.Hooks exposing (tests)
 
 same : a -> a
-let same x = x
+let same = identity
 
 nan : Unit -> Float
 let nan () = same 0.0 / 0.0

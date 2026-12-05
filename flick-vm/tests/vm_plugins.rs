@@ -1,0 +1,308 @@
+//! VM plugins end to end: the pinned fixture component on every tier, link
+//! checks, pass safety, hot intrinsics in native regions and the sandbox.
+#![cfg(feature = "vm-plugins")]
+
+mod vm_plugins_support;
+
+use std::sync::Arc;
+
+use flick_backend::{
+    BackendId, Descriptor as BackendDescriptor, Environment, Mode, Profile, VersionRange,
+    validate_value_abi,
+};
+use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
+use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
+use flick_vm::tier1::DisasmScope;
+use flick_vm::{tier1, tier2};
+use vm_plugins_support::{
+    EXPECTED_PREPARED, EXPECTED_TIER0, Native, Tier, component, fixture_pass, link, lower_fixture,
+    run, run_in, wasmtime_fixture,
+};
+
+#[test]
+fn the_fixture_changes_results_on_each_tier() {
+    let lowered = lower_fixture();
+    let plugins = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    // tier 0 prepares no bytecode, so the pass does not run there
+    assert_eq!(
+        run(Tier::Zero, &lowered, &plugins).as_deref(),
+        Ok(EXPECTED_TIER0)
+    );
+    assert_eq!(
+        run(Tier::One, &lowered, &plugins).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+    assert_eq!(
+        run(Tier::Two, &lowered, &plugins).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+}
+
+#[test]
+fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
+    let lowered = lower_fixture();
+    let tier1 = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    assert_eq!(
+        run(Tier::One, &lowered, &tier1).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+    // two calls of hot_mix and one of host_greet cross into the component
+    assert_eq!(tier1.plugins().boundary_calls(), 3);
+
+    let tier2 = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    let prepared = tier2::prepare_with_plugins(
+        &lowered.program,
+        &lowered.entry,
+        lowered.root.as_ref(),
+        &tier2,
+    )
+    .expect("tier 2 prepares the fixture");
+    assert!(
+        prepared.compiled_regions() > 0,
+        "mix_twice compiles to a region"
+    );
+    prepared
+        .validate_region_wasm()
+        .expect("the spliced region is valid wasm");
+    let listing = prepared.tier1().disassemble("App.Main", DisasmScope::All);
+    assert!(
+        listing.contains("intrinsic vm_fixture.hot_mix("),
+        "{listing}"
+    );
+    assert!(
+        listing.contains("host_fn vm_fixture.host_greet("),
+        "{listing}"
+    );
+    assert_eq!(
+        run(Tier::Two, &lowered, &tier2).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+    // the region computes hot_mix itself: only host_greet crosses
+    assert_eq!(tier2.plugins().boundary_calls(), 1);
+}
+
+#[test]
+fn a_host_function_of_another_type_fails_to_link_naming_the_binding() {
+    let lowered = lower_fixture();
+    let mut host = Native::new(fixture_pass);
+    host.host_greet_signature = "Int -> String";
+    let error = link(Arc::new(host), &lowered).expect_err("the types differ");
+    assert_eq!(
+        error,
+        PluginError::Signature {
+            plugin: "vm_fixture".to_owned(),
+            binding: "VmFixture.host_greet".to_owned(),
+            declared: "Int -> String".to_owned(),
+            program: "String ->{} String".to_owned(),
+        }
+    );
+    assert!(
+        error.to_string().contains("`VmFixture.host_greet`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn without_linked_plugins_tier1_refuses_a_plugin_call() {
+    let lowered = lower_fixture();
+    let root = lowered.root.as_ref().expect("Host.live");
+    let refused = tier1::prepare_rooted(&lowered.program, &lowered.entry, root)
+        .expect_err("no plugins are linked");
+    assert!(refused.to_string().contains("ForeignCall("), "{refused}");
+}
+
+#[test]
+fn a_plugin_missing_a_function_fails_to_link() {
+    let lowered = lower_fixture();
+    let error = Plugins::new()
+        .link(&lowered.program, &lowered.interfaces)
+        .expect_err("no plugin is loaded");
+    assert!(
+        matches!(&error, PluginError::Unbound { plugin, .. } if plugin == "vm_fixture"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_pass_returning_invalid_bytecode_is_refused_naming_the_plugin() {
+    let lowered = lower_fixture();
+    let plugins = link(
+        Arc::new(Native::new(|_, _| b"not bytecode".to_vec())),
+        &lowered,
+    )
+    .expect("the plugin links");
+    let error = run(Tier::One, &lowered, &plugins).expect_err("the pass is refused");
+    assert!(
+        error.contains("VM plugin `vm_fixture`: pass `mark_prepared` returned invalid bytecode"),
+        "{error}"
+    );
+    // the bytes decode, but every register is out of range
+    let out_of_range = |bytecode: &[u8], _| {
+        let mut value: ciborium::Value = ciborium::from_reader(bytecode).expect("CBOR");
+        shrink_slots(&mut value);
+        let mut out = Vec::new();
+        ciborium::into_writer(&value, &mut out).expect("CBOR");
+        out
+    };
+    let plugins = link(Arc::new(Native::new(out_of_range)), &lowered).expect("the plugin links");
+    let error = run(Tier::Two, &lowered, &plugins).expect_err("the verifier refuses it");
+    assert!(
+        error.contains("pass `mark_prepared` returned invalid bytecode"),
+        "{error}"
+    );
+}
+
+/// Gives every function no registers, which any instruction then exceeds.
+fn shrink_slots(value: &mut ciborium::Value) {
+    match value {
+        ciborium::Value::Map(entries) => {
+            for (key, value) in entries {
+                if key.as_text() == Some("slots") {
+                    *value = ciborium::Value::Integer(0.into());
+                } else {
+                    shrink_slots(value);
+                }
+            }
+        }
+        ciborium::Value::Array(items) => items.iter_mut().for_each(shrink_slots),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_pass_differing_between_runs_is_refused_naming_the_plugin() {
+    let lowered = lower_fixture();
+    let flaky = |bytecode: &[u8], run| {
+        let mut out = fixture_pass(bytecode, run);
+        if run % 2 == 1 {
+            out.push(0);
+        }
+        out
+    };
+    let plugins = link(Arc::new(Native::new(flaky)), &lowered).expect("the plugin links");
+    let error = run(Tier::One, &lowered, &plugins).expect_err("the pass is refused");
+    assert!(
+        error.contains(
+            "VM plugin `vm_fixture`: pass `mark_prepared` returned different bytecode on two runs"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_sandbox_denies_any_plugin() {
+    let without = CapabilitySet::all().deny(Capability::Plugins);
+    let error = Plugins::new()
+        .load(wasmtime_fixture(), without)
+        .expect_err("plugins are denied");
+    assert_eq!(error, PluginError::Denied);
+
+    // a linked program run in a sandbox without the capability calls none
+    let lowered = lower_fixture();
+    let plugins = link(Arc::new(Native::new(fixture_pass)), &lowered).expect("links");
+    let sandbox = SandboxConfig::unrestricted().with_capabilities(without);
+    for tier in [Tier::Zero, Tier::One, Tier::Two] {
+        let error = run_in(tier, &lowered, &plugins, &sandbox).expect_err("denied");
+        assert!(
+            error.contains("capability `plugins` denied"),
+            "{tier:?}: {error}"
+        );
+    }
+    assert_eq!(plugins.plugins().boundary_calls(), 0);
+}
+
+#[test]
+fn a_failing_host_function_faults_naming_the_plugin_and_leaks_nothing() {
+    let lowered = lower_fixture();
+    let mut host = Native::new(fixture_pass);
+    host.host_fails = true;
+    let plugins = link(Arc::new(host), &lowered).expect("links");
+    for tier in [Tier::Zero, Tier::One, Tier::Two] {
+        let error = run(tier, &lowered, &plugins).expect_err("the host function fails");
+        assert!(
+            error.contains("VM plugin `vm_fixture`: `host_greet` failed: the host is down"),
+            "{tier:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_component_that_differs_from_its_pin_is_refused() {
+    let (pin, bytes) = component();
+    let mut other = pin.clone();
+    other.sha256 = "0".repeat(64);
+    let refused = WasmtimePlugin::load(&other, &bytes)
+        .err()
+        .expect("another digest");
+    assert!(
+        refused.to_string().contains("does not match its pin"),
+        "{refused}"
+    );
+
+    let mut newer = pin.clone();
+    newer.vm_plugin_api.minimum = "0.2.0".to_owned();
+    newer.vm_plugin_api.maximum_exclusive = "0.3.0".to_owned();
+    assert!(
+        WasmtimePlugin::load(&newer, &bytes).is_err(),
+        "another interface"
+    );
+
+    let mut renamed: ComponentPin = pin;
+    renamed.identity.id = "other".to_owned();
+    assert!(
+        WasmtimePlugin::load(&renamed, &bytes).is_err(),
+        "another identity"
+    );
+}
+
+#[test]
+fn an_intrinsic_of_a_type_outside_the_value_abi_is_refused_on_load() {
+    let mut host = Native::new(fixture_pass);
+    host.host_greet_signature = "List Int -> String";
+    let error = Plugins::new()
+        .load(Arc::new(host), CapabilitySet::all())
+        .expect_err("lists do not cross");
+    assert!(
+        error.to_string().contains("`List` is not in the value ABI"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_value_abi_is_a_valid_table() {
+    let range = |minimum: &str, maximum: &str| VersionRange {
+        minimum: minimum.to_owned(),
+        maximum_exclusive: maximum.to_owned(),
+    };
+    let descriptor = BackendDescriptor {
+        identity: BackendId {
+            id: "flick/vm".to_owned(),
+            version: "0.2.0".to_owned(),
+        },
+        backend_api: range("0.1.0", "0.2.0"),
+        ir: range("0.21.0", "0.22.0"),
+        language: range("0.2.0", "0.3.0"),
+        runtime_abis: Vec::new(),
+        environments: vec![Environment {
+            backend: "vm".to_owned(),
+            platform: "native".to_owned(),
+        }],
+        tags: Vec::new(),
+        axes: Vec::new(),
+        profiles: vec![Profile::Debug],
+        modes: vec![Mode::WholeProgram],
+        capabilities: Vec::new(),
+        options: Vec::new(),
+        launch_runtimes: Vec::new(),
+        host_tools: Vec::new(),
+        projections: Vec::new(),
+        stages_by_class_option: None,
+        foreign_extension: None,
+        foreign_suffixes: Vec::new(),
+        handled_services: Vec::new(),
+        foreign_adapters: Vec::new(),
+        type_form_attributes: Vec::new(),
+        value_abi: Some(value_abi()),
+    };
+    validate_value_abi(&descriptor).expect("the plugin value ABI validates");
+}

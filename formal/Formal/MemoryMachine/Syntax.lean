@@ -56,6 +56,15 @@ inductive DictEntry where
   | getter (localId : Local)
   deriving DecidableEq, Repr, BEq, Inhabited
 
+/-- The local a dictionary entry consumes. -/
+def DictEntry.local : DictEntry → Local
+  | .val l | .getter l => l
+
+/-- Whether a dictionary entry is a getter. -/
+def DictEntry.isGetter : DictEntry → Bool
+  | .val _ => false
+  | .getter _ => true
+
 /-- Handler operation metadata, matching `flick_ir::memory::HandlerOperation`. -/
 structure HandlerOp where
   effect : Nat

@@ -79,9 +79,7 @@ let laws = [
       mapped : ReaderT Float Identity Float
       let mapped = map (_ * 3 + 1) ask
       Test.all [
-        Test.equal
-          (run_reader environment action)
-          (run_reader environment (local (fun n -> n) action)),
+        Test.equal (run_reader environment action) (run_reader environment (local identity action)),
         Test.equal (run_reader environment composed) (run_reader environment nested),
         Test.equal (run_reader environment mapped) (run_reader environment action),
       ]

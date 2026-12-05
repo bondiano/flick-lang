@@ -26,6 +26,7 @@ lint:
     cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
     cargo machete
     node tools/style/no-iife.mjs
 
@@ -113,7 +114,7 @@ feature-check:
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
-    for feature in native-host record-shapes http ffi native-regions; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host record-shapes http ffi native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
@@ -248,6 +249,13 @@ vm-cases: e2e-compiler
 vm-wasm: e2e-compiler wasm
     node tools/vm-wasm/index.mjs
 
+# The fixture VM plugin in the wasm32 VM through jco, on tiers 0 and 1
+vm-wasm-plugins wasm-bindgen="wasm-bindgen": e2e-compiler
+    pnpm install --frozen-lockfile
+    node --test tools/vm-wasm/plugin_bridge.test.mjs
+    cargo build -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins
+    node tools/vm-wasm/plugins_check.mjs {{flick}} "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/flick_vm_wasm.wasm" {{wasm-bindgen}}
+
 # Bundle the tracked programs (release) with rolldown and hold them to their gzip budgets
 bundle-size: e2e-compiler
     node tools/bundle-size/index.mjs "{{flick}}"
@@ -380,6 +388,8 @@ fuzz iterations="1000000":
 wasm-plugins: wasm-plugin-tests wasm-default-backend
 
 wasm-plugin-tests: wasm-backend-tests
+    just check-component vm-fixture
+    cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings

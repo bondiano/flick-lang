@@ -92,6 +92,7 @@ pub(crate) fn prepare_session(
         loops: Interner::default(),
         operations: Interner::default(),
         fuse: true,
+        plugins: false,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
@@ -174,6 +175,7 @@ pub(crate) fn extend_prepared(
         loops: interner_from_vec(prepared.loops.clone()),
         operations: interner_from_vec(op_pairs),
         fuse: true,
+        plugins: false,
     };
 
     for name in &prepared.global_names {

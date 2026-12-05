@@ -7,7 +7,7 @@ service Greeter =
   greet : String ->{} String
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> name }
+let greeter = Layer.succeed Greeter { greet = identity }
 
 released : Unit ->{Async} Unit
 let released () = provide greeter {

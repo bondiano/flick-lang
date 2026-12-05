@@ -1,0 +1,32 @@
+import Formal.Bytecode
+
+/-!
+# The axioms of the bytecode theorems
+
+Imported by `Formal.Axioms` so `lake build --wfail` verifies every
+`#guard_msgs` pin.
+-/
+
+/-- info: 'Flick.Bytecode.translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.translate_correct
+
+/-- info: 'Flick.Bytecode.run_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.run_forward
+
+/-- info: 'Flick.Bytecode.run_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.run_backward
+
+/-- info: 'Flick.Bytecode.step_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.step_rel
+
+/-- info: 'Flick.Bytecode.stepOp_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.stepOp_rel
+
+/-- info: 'Flick.Bytecode.start_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.start_rel

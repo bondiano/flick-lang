@@ -39,7 +39,7 @@ swap : (Int, String) -> (String, Int)
 let swap (a, b) = (b, a)
 
 poly_id : a -> a
-let poly_id x = x
+let poly_id = identity
 
 poly_swap : (a, b) -> (b, a)
 let poly_swap (a, b) = (b, a)

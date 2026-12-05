@@ -209,10 +209,22 @@ signature and golden certificates.
   machine with both VM tiers: a resumed continuation returns to the
   resumer's binding, `LoopExit` and `?` on `None` leave every frame up to
   their loop or function boundary, and a scope closed while discarding resumes
-  that discard. `Formal/Axioms.lean` pins
+  that discard. `Bytecode/Sim/*.lean` proves the translation correct
+  (`translate_correct`): when `translate` succeeds, a program started by
+  calling a function runs on the memory machine and on its bytecode with the
+  same host-call traces and halts with the same outcome. The proof is a
+  lock-step simulation (`step_rel`): one memory step and one bytecode step take
+  related states to related states, where the relation (`StateRel`) equates
+  everything but frames, continuations and fibers, and relates each frame to a
+  bytecode frame at the translation of the rest of its block with every local
+  in the slot the translation chose. `stepOp_rel` covers each of the 50 memory
+  operations, and `run_forward`/`run_backward` carry the simulation over runs
+  in both directions. Fused instructions are modelled but not covered by the
+  theorem; the theorem is about the model of `prepare` that the certificates
+  check, not about `prepare` itself. `Formal/Axioms.lean` pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
-  `MemoryArena`, `MemoryScopes`, `MemorySoundness`, and `MemoryMachine`
-  theorems using `#guard_msgs` (standard Lean axioms `propext`,
+  `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`, and
+  `Bytecode` theorems using `#guard_msgs` (standard Lean axioms `propext`,
   `Classical.choice`, `Quot.sound` only; zero `sorry`).
   **Implementation-proof boundary:** these are abstract model theorems; they do
   NOT certify the Rust compiler (`flick-core`), the Rust tier-0 VM (`flick-vm`),

@@ -35,6 +35,18 @@ pub(crate) struct EmitContext<'a> {
     pub(crate) func_index_by_code: &'a BTreeMap<usize, u32>,
     pub(crate) global_slot_by_idx: &'a BTreeMap<usize, u32>,
     pub(crate) apply_type_idx: u32,
+    /// The function of each hot intrinsic: `(plugin, intrinsic, index)`.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(crate) hot: Vec<(String, String, u32)>,
+    /// The global holding the budget of the hot intrinsic called last.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(crate) hot_budget: u32,
 }
 
 pub(crate) fn encode_and_validate_region_module(
@@ -163,6 +175,20 @@ fn encode_module(
         entry_fn_base + u32::try_from(plan.entries.len()).expect("reset idx fits u32");
     functions.function(reset_type_idx);
 
+    // The functions of hot intrinsics follow the region's own, their types
+    // the region's types.
+    let hot_budget =
+        GL_CACHE_BASE + u32::try_from(plan.referenced_globals.len()).expect("global idx fits u32");
+    let mut hot_bases = Vec::with_capacity(plan.hot.len());
+    let mut hot = Vec::with_capacity(plan.hot.len());
+    let mut bases = (next_type_idx, reset_fn_idx + 1);
+    for (plugin, name, function) in &plan.hot {
+        hot_bases.push(bases);
+        hot.push((plugin.clone(), name.clone(), function.entry(bases.1)));
+        let (types, functions) = function.counts();
+        bases = (bases.0 + types, bases.1 + functions);
+    }
+
     // Closure indirect call table.
     let mut tables_sec = TableSection::new();
     let table_len = u64::try_from(plan.closure_targets.len().max(1)).expect("table len fits u64");
@@ -270,6 +296,17 @@ fn encode_module(
         );
     }
 
+    if !plan.hot.is_empty() {
+        globals.global(
+            GlobalType {
+                val_type: ValType::I64,
+                mutable: true,
+                shared: false,
+            },
+            &ConstExpr::i64_const(0),
+        );
+    }
+
     let mut exports = ExportSection::new();
     exports.export("memory", ExportKind::Memory, 0);
     exports.export("__arena_alloc", ExportKind::Func, FN_ARENA_ALLOC);
@@ -312,6 +349,8 @@ fn encode_module(
             func_index_by_code: &func_index_by_code,
             global_slot_by_idx: &global_slot_by_idx,
             apply_type_idx,
+            hot,
+            hot_budget,
         };
         for &code in &pure_codes {
             let func = emit_function_body(&mut ctx, code);
@@ -325,6 +364,9 @@ fn encode_module(
         code_sec.function(&wrapper);
     }
     code_sec.function(&build_reset_state(plan.referenced_globals.len()));
+    for ((_, _, function), bases) in plan.hot.iter().zip(hot_bases) {
+        function.splice(&mut types, &mut functions, &mut code_sec, bases, hot_budget);
+    }
 
     let mut data_sec = DataSection::new();
     if !static_data.is_empty() {

@@ -12,7 +12,7 @@ user_id : PureCodec BigInt UserId
 let user_id = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)
 
 label : PureCodec String String
-let label = Sql.codec Ok (fun s -> s)
+let label = Sql.codec Ok identity
 
 type alias IdCodec = PureCodec BigInt UserId
 
@@ -23,7 +23,7 @@ aliased : IdCodec
 let aliased = hidden
 
 same : forall a. PureCodec a a
-let same = Sql.codec Ok (fun x -> x)
+let same = Sql.codec Ok identity
 
 sql table Accounts "accounts" {
   id : bigint primary key generated always as BigInt

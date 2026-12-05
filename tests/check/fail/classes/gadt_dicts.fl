@@ -21,3 +21,7 @@ let in_let s =
 unboxed type One =
   | Show a => One a : One
 //~ FLICK-T056 @21:1-22:26 `unboxed type` names the JS form of its
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @11:33-11:45

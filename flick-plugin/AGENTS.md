@@ -11,6 +11,9 @@ WASM components build it with the `guest` feature.
 - `src/wit*.rs` — conversions to and from the bindings; `wit_conversions!`
   serves the guest and the host alike.
 - `src/guest.rs` — component glue (`export!`), compiled only with `guest`.
+- `wit/vm/` and `src/vm_guest.rs` — the separate `flick:vm-plugin` world of
+  VM plugins and its bindings, compiled only with `vm-guest`; the VM hosts
+  it (`flick-vm/src/plugins/`).
 - `macros/` — `flick!`: Flick written in Rust tokens, built through
   `Builder` calls.
 - The host is elsewhere: `flick-core/src/plugin/` (expansion, rendering,
