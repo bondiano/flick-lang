@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::config;
+use super::debug_command;
 #[cfg(feature = "vm")]
 use super::dispatch_inspect::browse_bytecode;
 use super::dispatch_inspect::{display_page, inspect_command, open_inspector, page_inspection};
@@ -222,8 +223,38 @@ where
         | ":compare" | ":time" | ":alloc" | ":profile" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
-        other => {
-            writeln!(stderr, "unknown command `{other}` (try `:help`)")?;
+        other => dispatch_debug_command(engine, other, rest, state, stdout, stderr, interrupt),
+    }
+}
+
+/// A debugger command, or else an unknown one.
+fn dispatch_debug_command<E, WOut, WErr>(
+    engine: &mut E,
+    cmd: &str,
+    rest: &str,
+    state: &mut DispatchState,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    match debug_command::parse(cmd, rest) {
+        Some(Ok(command)) => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.debugger(command, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
+            finish_response(outcome, None, state, stdout, stderr)
+        }
+        Some(Err(usage)) => {
+            writeln!(stderr, "{usage}")?;
+            Ok(record_error(state))
+        }
+        None => {
+            writeln!(stderr, "unknown command `{cmd}` (try `:help`)")?;
             Ok(record_error(state))
         }
     }

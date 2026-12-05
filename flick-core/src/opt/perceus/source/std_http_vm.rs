@@ -9,9 +9,10 @@
 use flick_ir::{BinOp, Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
+use super::std_http_vm_params::{form_params, query_params, url_params_foreign};
 use super::std_http_vm_resp::{headers_foreign, make_response, response_foreign};
 use super::std_schema_rt::{cat, con_app, rt, str_lit, triple_pat};
-use super::{Code, Env, Expr, ExprKind, Local, Lower, LowerError, Pat, Span};
+use super::{Code, Env, Expr, ExprKind, Local, Lower, LowerError, Pat, Span, Stmt};
 
 impl Lower<'_> {
     pub(super) fn std_http_vm_foreign(
@@ -56,6 +57,7 @@ impl Lower<'_> {
             ("flick:http/HttpServerRequest", _, _, _) => request_foreign(&b, bind, stages)?,
             ("flick:http/HttpServerResponse", _, _, _) => response_foreign(&b, bind, stages)?,
             ("flick:http/Headers", _, _, _) => headers_foreign(&b, bind, stages)?,
+            ("flick:http/UrlParams", _, _, _) => url_params_foreign(&b, bind, stages)?,
             _ => return None,
         };
         Some(self.expr(&expr, &Env::new(), block))
@@ -118,18 +120,17 @@ fn etag_layer(b: &ExprBuilder, strong: bool) -> Expr {
     b.lam(&["tag"], b.app2(rt(b, "Layer.Succeed"), b.loc("tag"), svc))
 }
 
-fn http_handle_req_task(b: &ExprBuilder) -> Expr {
-    b.task(b.block(
+/// The callback of every request: the handler's exit as a response, with
+/// the body of a `HEAD` answer left out. The owner and the workers run this
+/// one closure, so a request answers alike wherever it runs.
+fn http_respond(b: &ExprBuilder) -> Expr {
+    let is_head = b.bin(
+        BinOp::Eq,
+        b.app(rt(b, "Show"), b.field(b.loc("req"), "method")),
+        str_lit(b, "HEAD"),
+    );
+    let body = b.block(
         vec![
-            b.let_("cid", b.field(b.loc("req"), "connId")),
-            b.let_(
-                "is_head",
-                b.bin(
-                    BinOp::Eq,
-                    b.app(rt(b, "Show"), b.field(b.loc("req"), "method")),
-                    str_lit(b, "HEAD"),
-                ),
-            ),
             b.let_(
                 "ex",
                 b.app(
@@ -138,19 +139,43 @@ fn http_handle_req_task(b: &ExprBuilder) -> Expr {
                 ),
             ),
             b.let_(
-                "resp0",
+                "resp",
                 b.app(
                     b.global("Http.ServerResponse", "exit_response"),
                     b.loc("ex"),
                 ),
             ),
+        ],
+        b.if_(
+            is_head,
+            overlay(b, b.loc("resp"), vec![("omitBody", b.bool_(true))]),
+            b.loc("resp"),
+        ),
+    );
+    b.lam(&["handler"], b.lam(&["req"], body))
+}
+
+fn sleep_millis(b: &ExprBuilder) -> Expr {
+    b.match_(
+        b.app(rt(b, "Duration.Millis"), b.float(1.0)),
+        vec![
+            arm(
+                b.ok_pat("wd"),
+                b.app(rt(b, "Async.EffectSleep"), b.loc("wd")),
+            ),
+            arm(Pat::Wild, b.unit()),
+        ],
+    )
+}
+
+/// Serves one request the owner took from the listener's inbox on a fiber
+/// of the server's own scope, with the handler the host holds now.
+fn http_spawn_request(b: &ExprBuilder, supervisor: Expr) -> Expr {
+    let serve_one = b.task(b.block(
+        vec![
             b.let_(
                 "resp",
-                b.if_(
-                    b.loc("is_head"),
-                    overlay(b, b.loc("resp0"), vec![("omitBody", b.bool_(true))]),
-                    b.loc("resp0"),
-                ),
+                b.app2(b.loc("respond"), b.loc("handler"), b.loc("req")),
             ),
             b.let_(
                 "_sent",
@@ -158,19 +183,14 @@ fn http_handle_req_task(b: &ExprBuilder) -> Expr {
                     b,
                     b.app2(
                         rt(b, "HostService.HttpRespond"),
-                        b.loc("cid"),
+                        b.field(b.loc("req"), "connId"),
                         b.loc("resp"),
                     ),
                 ),
             ),
         ],
         b.unit(),
-    ))
-}
-
-/// Serves one accepted request on a fiber of the server's scope, with the
-/// handler the host holds now.
-fn http_spawn_request(b: &ExprBuilder, supervisor: Expr) -> Expr {
+    ));
     b.block(
         vec![
             b.let_(
@@ -181,9 +201,9 @@ fn http_spawn_request(b: &ExprBuilder, supervisor: Expr) -> Expr {
                 "_rf",
                 b.app3(
                     rt(b, "Async.FiberSpawn"),
-                    b.loc("owner"),
+                    b.loc("srv_owner"),
                     supervisor,
-                    http_handle_req_task(b),
+                    serve_one,
                 ),
             ),
         ],
@@ -191,43 +211,60 @@ fn http_spawn_request(b: &ExprBuilder, supervisor: Expr) -> Expr {
     )
 }
 
+/// The host owns the listener, its sockets and its workers; Flick code
+/// owns the requests that run on this VM. Those run on fibers of a scope
+/// of the server, not of the caller's, so closing the caller's scope first
+/// stops the listener and lets them finish within the grace period before
+/// that scope interrupts what is left.
 fn http_serve(b: &ExprBuilder) -> Expr {
     // The host holds the handler, so a hot swap of its binding reaches the
     // requests that arrive after it.
-    let acquire = b.task(unwrap_res(
-        b,
-        b.app3(
-            rt(b, "HostService.HttpBind"),
-            b.field(b.loc("opts"), "host"),
-            b.field(b.loc("opts"), "port"),
-            b.loc("app"),
+    let acquire = b.task(b.match_(
+        unwrap_res(
+            b,
+            b.app3(
+                rt(b, "HostService.HttpBind"),
+                b.loc("opts"),
+                b.loc("app"),
+                b.loc("respond"),
+            ),
         ),
+        vec![arm(
+            triple_pat(b, "sid", "bhost", "bport"),
+            b.tuple(vec![
+                b.loc("sid"),
+                b.loc("bhost"),
+                b.loc("bport"),
+                b.app(rt(b, "Layer.OwnerNew"), b.unit()),
+            ]),
+        )],
     ));
+    // `HttpClose` answers `false` while requests this VM took are running
+    // and the grace period lasts; sleeping lets their fibers finish.
+    let drain = b.loop_ctrl(
+        "http_close",
+        b.if_(
+            b.app(rt(b, "HostService.HttpClose"), b.loc("sid")),
+            b.break_("http_close", b.unit()),
+            sleep_millis(b),
+        ),
+    );
     let release = b.lam(
         &["acq"],
         b.match_(
             b.loc("acq"),
             vec![arm(
-                triple_pat(b, "sid", "_", "_"),
-                b.app(rt(b, "HostService.HttpClose"), b.loc("sid")),
+                b.tup_pat(&["sid", "_", "_", "own"]),
+                b.block(
+                    vec![Stmt::Expr(drain)],
+                    b.app2(rt(b, "Layer.OwnerClose"), b.loc("own"), b.none()),
+                ),
             )],
         ),
     );
     let noop_sup = b.lam(&["_cause"], b.unit());
 
-    let sleep_step = b.match_(
-        b.app(rt(b, "Duration.Millis"), b.float(1.0)),
-        vec![
-            arm(
-                b.ok_pat("wd"),
-                b.app(rt(b, "Async.EffectSleep"), b.loc("wd")),
-            ),
-            arm(Pat::Wild, b.unit()),
-        ],
-    );
-
     let spawn_req = http_spawn_request(b, noop_sup.clone());
-
     let poll_once = unwrap_res(b, b.app(rt(b, "HostService.HttpAccept"), b.loc("srv_id")));
     let loop_body = b.match_(
         poll_once,
@@ -238,33 +275,29 @@ fn http_serve(b: &ExprBuilder) -> Expr {
                     b.loc("inner"),
                     vec![
                         arm(b.some_pat("req"), spawn_req),
-                        arm(Pat::Wild, sleep_step),
+                        arm(Pat::Wild, sleep_millis(b)),
                     ],
                 ),
             ),
             arm(Pat::Wild, b.break_("http_accept", b.unit())),
         ],
     );
-
     let accept_task = b.task(b.loop_ctrl("http_accept", loop_body));
 
     let started = b.match_(
         b.loc("bound"),
         vec![arm(
-            triple_pat(b, "srv_id", "bhost", "bport"),
+            b.tup_pat(&["srv_id", "bhost", "bport", "srv_owner"]),
             b.block(
-                vec![
-                    b.let_("owner", b.app(rt(b, "ScopeCurrent"), b.unit())),
-                    b.let_(
-                        "_af",
-                        b.app3(
-                            rt(b, "Async.FiberSpawn"),
-                            b.loc("owner"),
-                            noop_sup,
-                            accept_task,
-                        ),
+                vec![b.let_(
+                    "_af",
+                    b.app3(
+                        rt(b, "Async.FiberSpawn"),
+                        b.loc("srv_owner"),
+                        noop_sup,
+                        accept_task,
                     ),
-                ],
+                )],
                 rec(
                     b,
                     vec![
@@ -280,7 +313,10 @@ fn http_serve(b: &ExprBuilder) -> Expr {
     b.lam(
         &["opts", "app"],
         b.block(
-            vec![b.let_("bound", b.app2(rt(b, "AcquireRelease"), acquire, release))],
+            vec![
+                b.let_("respond", http_respond(b)),
+                b.let_("bound", b.app2(rt(b, "AcquireRelease"), acquire, release)),
+            ],
             started,
         ),
     )
@@ -444,24 +480,27 @@ fn request_foreign(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
         ("flickCookies", 1) => b.lam(&["_r"], b.list(Vec::new())),
         ("flickText", 1) => b.lam(&["r"], b.field(b.loc("r"), "bodyText")),
         ("flickBytes", 1) => b.lam(&["r"], b.field(b.loc("r"), "bodyBytes")),
-        ("flickJson", 1) => b.lam(
-            &["r"],
-            b.match_(
-                b.app(rt(b, "Json.Parse"), b.field(b.loc("r"), "bodyText")),
-                vec![
-                    arm(b.ok_pat("doc"), b.loc("doc")),
-                    arm(
-                        b.err_pat("msg"),
-                        raise_http_server_error(
-                            b,
-                            "RequestParseError",
-                            b.loc("r"),
-                            b.some(b.loc("msg")),
-                        ),
-                    ),
-                ],
-            ),
+        ("flickSearchParams", 1) => b.lam(&["r"], query_params(b, b.field(b.loc("r"), "url"))),
+        ("flickUrlParamsBody", 1) => b.lam(&["r"], form_params(b, b.field(b.loc("r"), "bodyText"))),
+        ("flickJson", 1) => b.lam(&["r"], json_body(b)),
+        ("flickSchemaBodyJson", 2) => b.lam(
+            &["codec", "r"],
+            b.app2(b.global("Codec", "decode"), b.loc("codec"), json_body(b)),
         ),
         _ => return None,
     })
+}
+
+/// The body of the request `r` as JSON, or its `RequestParseError`.
+fn json_body(b: &ExprBuilder) -> Expr {
+    b.match_(
+        b.app(rt(b, "Json.Parse"), b.field(b.loc("r"), "bodyText")),
+        vec![
+            arm(b.ok_pat("doc"), b.loc("doc")),
+            arm(
+                b.err_pat("msg"),
+                raise_http_server_error(b, "RequestParseError", b.loc("r"), b.some(b.loc("msg"))),
+            ),
+        ],
+    )
 }

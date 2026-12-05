@@ -263,6 +263,60 @@ Use `Tab` / `Shift+Tab` to switch panes and the arrows or Page Up / Page Down
 to navigate. In the debugger, `s` or Space steps one instruction and `c` runs
 or pauses. `q`, Esc, or Ctrl+C returns to the prompt.
 
+Each stack frame names the global its function belongs to, such as
+`Repl.P1.fact`. The Registers pane starts with the values of the selected
+frame under their source names and types, such as `n = 3 : Int`.
+
+## Breakpoints and stepping
+
+On the VM backend, a breakpoint stops a phrase where it is set, and the REPL
+reads input in the paused frame. The prompt shows where the phrase stopped,
+`flick[Repl.P1.fact:1]> `.
+
+```text
+flick> let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+flick> :break fact
+breakpoint 1 at Repl.P1.fact
+flick> fact 3
+stopped at breakpoint 1 in Repl.P1.fact (<repl:1>:1)
+  n = 3 : Int
+flick[Repl.P1.fact:1]> :continue
+stopped at breakpoint 1 in Repl.P1.fact (<repl:1>:1)
+  n = 2 : Int
+flick[Repl.P1.fact:1]> n * 10
+20 : Int
+```
+
+- `:break Module.fn` (or a function in scope, `:break fact`) stops on entry
+  to the function. `:break file.fl:42` stops before the first instruction of
+  line 42 of a loaded file, or of the nearest later line with code.
+  `:break op Effect.op` stops before a `perform` of the operation, and
+  `:break error` on a raised typed error or defect, before any `Scope`
+  finalizer runs for it.
+- `:breaks` lists the breakpoints and `:delete N` removes one.
+- `:step` stops at the next line, in this function or one it calls. `:next`
+  stops at the next line of this function or a caller and steps over calls;
+  over a `perform`, it stops in the handler arm. `:finish` runs until the
+  function returns and prints what it returned with its type. `:continue`
+  runs to the next stop or the end.
+- `:stack` lists the frames, and `:stack --handlers` adds the operations each
+  frame's handler handles. `:frame N` selects a frame and `:locals` prints its
+  values with their types.
+- A phrase at a stop sees the selected frame's values. They are read-only: it
+  gets copies.
+- `:abort` ends the phrase and runs its `Scope` finalizers once.
+
+While a phrase is paused, it holds the session: commands that change it,
+such as `:handle`, `:load`, `:reload`, `:time` or `:image`, answer
+`a phrase is paused`, and a phrase at a stop cannot read a value the paused
+phrase is still computing, such as its own `it`.
+
+A breakpoint stays across `:reload` while its function or line still exists,
+and the REPL names each breakpoint it drops, as well as those that loading
+an image, switching the backend or restarting drops. While no breakpoint is set,
+phrases run as before. The other backends answer these commands with
+`debugging needs :backend vm` and never run past a breakpoint unannounced.
+
 ## Projects, live reload, hot-swap, persistence, and profiling
 
 Running `flick repl` inside a project (or with `--project <path>`) automatically
@@ -370,7 +424,11 @@ documentation comments as formatted Markdown with highlighted code blocks and
 clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:k`/`:kind`, `:i`/`:info`, `:browse`/`:b`, `:ls`, `:search [--all]`,
 `:ir [--opt] [--all]`, `:alloc [--check-leaks]` (VM backend), `:time [--runs N]`,
-`:fix`/`:fix!`, `:handle`, `:provide`, and `:backend [vm|js]`.
+`:fix`/`:fix!`, `:handle`, `:provide`, and `:backend [vm|js]`. On the VM
+backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
+commands, except `:break file.fl:42`, as it loads no files. Its compiler keeps
+no types in the code it lowers, so the browser shows values without their
+types (`n = 3`) and checks a phrase at a stop with inferred types.
 
 #### Browser images, reload persistence, and share links
 
@@ -454,6 +512,17 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:bc [flags] <phrase>` | `:bytecode` | Browse prepared VM bytecode (`--all`, `--debug`, `--release`). |
 | `:tui [expr]` | — | Open the terminal inspector. |
 | `:debug <expr>` | — | Step through a VM expression in the terminal inspector. |
+| `:break <target>` | — | Stop at `Module.fn`, `file.fl:42`, `op Effect.op` or `error` (VM backend). |
+| `:breaks` | — | List the breakpoints. |
+| `:delete <n>` | — | Delete breakpoint `<n>`. |
+| `:continue` | — | Run the paused phrase to its next stop. |
+| `:step` | — | Step the paused phrase to the next line, into calls. |
+| `:next` | — | Step the paused phrase to the next line, over calls. |
+| `:finish` | — | Run the paused phrase until its function returns, and print the result. |
+| `:stack [--handlers]` | — | List the paused phrase's frames and, with `--handlers`, their handlers. |
+| `:frame <n>` | — | Select frame `<n>` and print its values. |
+| `:locals` | — | Print the selected frame's values. |
+| `:abort` | — | End the paused phrase, running its finalizers. |
 | `:fix` | — | Preview safe fixes for the last failed phrase and prompt to apply. |
 | `:fix!` | — | Apply safe fixes for the last failed phrase immediately. |
 | `:handle <expr>` | — | Install a session-wide effect handler. |

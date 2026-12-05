@@ -18,6 +18,7 @@ mod core_records;
 mod core_records_ops;
 mod core_scalars;
 mod core_strings;
+mod debug_names;
 mod derived;
 mod dictionaries;
 mod eff_combinators;
@@ -81,6 +82,7 @@ mod std_hash_map_ops;
 mod std_hash_set;
 mod std_host_vm;
 mod std_http_vm;
+mod std_http_vm_params;
 mod std_http_vm_resp;
 mod std_json_decimal_regexp;
 mod std_layer;
@@ -154,8 +156,8 @@ use flick_ir::{Constructor, Dict, Foreign, InstanceInfo, Shape, TypeRef};
 
 use crate::iface::Interface;
 use crate::ir::memory::{
-    self, Block, CodeId, Exit, Function, Global, HostPrimitive, Instruction, Intrinsic, Local,
-    MemorySpan, Name, Operation, Program, ValueRep,
+    self, Block, CodeId, DebugFunctionKind, Exit, Function, Global, HostPrimitive, Instruction,
+    Intrinsic, Local, MemorySpan, Name, Operation, Program, ValueRep,
 };
 use crate::ir::{
     Arm, BinOp, Expr, ExprKind, ExprLang, Item, ItemKind, Lit, Module, Param, Pat, Stage, Stmt,
@@ -550,6 +552,9 @@ fn lower_in<'a>(
         iterable_loops: BTreeMap::new(),
         active_for_loop: None,
         in_for_each_body: BTreeSet::new(),
+        debug_owner: None,
+        debug_types: BTreeMap::new(),
+        debug_entry: false,
     };
     for root in roots {
         lower.global(root, None)?;
@@ -585,12 +590,19 @@ struct Lower<'a> {
     iterable_loops: BTreeMap<String, String>,
     active_for_loop: Option<String>,
     in_for_each_body: BTreeSet<String>,
+    /// The global whose body is being lowered, for debugger names.
+    debug_owner: Option<Name>,
+    /// Checker types of the unique local names of `debug_owner`.
+    debug_types: BTreeMap<String, TypeRef>,
+    /// Whether the next lambda is the function `debug_owner` binds.
+    debug_entry: bool,
 }
 
 use code_builder::{Code, SpannedBlock, SpannedFunction};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");
+include!("source/lambda_lowering.rs");
 include!("source/record_overlay.rs");
 include!("source/owner_lowering.rs");
 include!("source/constructor_lowering.rs");

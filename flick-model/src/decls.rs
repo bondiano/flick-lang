@@ -244,9 +244,14 @@ impl Decls {
                                 .insert(path, tr.module_contract(requirements));
                         }
                         Form::TypeLet {
-                            body: Some(body), ..
+                            body: Some(body),
+                            recursive,
+                            ..
                         } => {
-                            if let Some(body) = type_let::body(&tr, &self.type_let_params, body) {
+                            // a recursion the model cannot see end keeps its calls
+                            if let Some(body) = type_let::body(&tr, &self.type_let_params, body)
+                                && (!recursive || type_let::admits(&body, &path))
+                            {
                                 self.type_lets.insert(path, body);
                             }
                         }

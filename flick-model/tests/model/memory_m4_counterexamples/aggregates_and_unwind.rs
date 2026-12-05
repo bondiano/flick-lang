@@ -521,6 +521,7 @@ fn m4_boundary_non_reusable_storage_kinds_fall_back_cleanly() {
                 ),
             ]),
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         memory::validate_program(&program).expect("valid IR");
         let stats = run_program_expect_string(&program, &entry, "fresh-cell", label);

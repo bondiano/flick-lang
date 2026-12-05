@@ -1,0 +1,12 @@
+/// A symbol taken apart into its Unicode scalars. `Symbol.Uncons` gives the
+/// first scalar and a rest one scalar shorter, which is what lets the
+/// recursion end.
+module App.Symbols exposing (SymbolChars)
+
+import Row exposing (Some, None)
+
+type SymbolChars : Symbol -> List Char
+type let rec SymbolChars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (SymbolChars rest)

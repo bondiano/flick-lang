@@ -57,6 +57,7 @@ fn program(mut bodies: Vec<Function>) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 fn run(heap: &mut Heap, p: &Program, args: Vec<Value>, fuel: u64) -> Result<Executed, Error> {

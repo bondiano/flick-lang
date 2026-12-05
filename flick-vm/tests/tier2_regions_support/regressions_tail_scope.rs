@@ -289,6 +289,7 @@ fn build_self_tail_lazy_global_and_var_cell_program() -> (Program, Name) {
             },
         ],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }
@@ -488,6 +489,7 @@ fn build_scope_unsafe_div_zero_program(tail_call_into_pure: bool) -> (Program, N
                 initializer: ENTRY,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )

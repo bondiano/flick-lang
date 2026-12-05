@@ -1,13 +1,18 @@
 //! Read-only debugger snapshots of a suspended bytecode machine.
 
-use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::memory::DebugInfo;
 
+use crate::debug::{
+    DebugContinuation, DebugFrame, DebugHandler, DebugSnapshot, DebugValue, FrameNames, StopReason,
+    next_span, preview,
+};
 use crate::session::render_value;
 use crate::tier0::{Data, Heap, Value};
 
 use super::disasm::collect_global_owners;
 use super::disasm_instr::format_instr;
-use super::machine::RegVal;
+use super::machine::{End, Frame, RegVal};
+use super::opcode::Instr;
 use super::stepper::SuspendedTier1;
 
 const MAX_FRAMES: usize = 256;
@@ -16,51 +21,26 @@ const INSTRUCTION_CONTEXT: usize = 128;
 const MAX_PREVIEW_CHARS: usize = 120;
 const MAX_OUTPUT_CHARS: usize = 8192;
 
-/// A suspended call frame, from innermost to outermost in the call stack.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DebugFrame {
-    pub function: String,
-    pub next_pc: usize,
-    pub span: Option<MemorySpan>,
-}
-
-/// Borrow-free view of a selected frame in a paused tier-1 evaluation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DebugSnapshot {
-    pub fiber: usize,
-    /// Remaining instruction budget, if the VM has a fuel limit.
-    pub fuel: Option<u64>,
-    pub frames: Vec<DebugFrame>,
-    pub total_frames: usize,
-    pub selected_frame: usize,
-    /// Available bytecode around the selected frame's next instruction.
-    pub instructions: Vec<(usize, String)>,
-    pub registers: Vec<(usize, String)>,
-    pub stdout: String,
-    pub stderr: String,
-}
-
 impl SuspendedTier1 {
     pub(crate) fn debug_snapshot(
         &self,
         heap: &Heap,
+        debug: &DebugInfo,
         selected_frame: usize,
         limited_fuel: bool,
     ) -> DebugSnapshot {
+        let names = FrameNames { debug };
         let owners = collect_global_owners(&self.image);
-        let frames: Vec<_> = self
-            .state
-            .frames
-            .iter()
-            .rev()
-            .take(MAX_FRAMES)
-            .map(|frame| DebugFrame {
-                function: owners.get(&frame.code).map_or_else(
-                    || format!("f{}", frame.code),
-                    |name| format!("{}.{}", name.module, name.name),
-                ),
-                next_pc: frame.pc,
-                span: self.image.span(frame.code, frame.pc),
+        let stop = self.debug.as_deref().and_then(|run| run.stop().cloned());
+        let raised = matches!(stop, Some(StopReason::Failure { .. }));
+        let total = self.state.frames.len();
+        let frames: Vec<_> = (self.state.frames.iter().rev().take(MAX_FRAMES))
+            .enumerate()
+            .map(|(depth, frame)| {
+                let label = owners
+                    .get(&frame.code)
+                    .map(|name| format!("{}.{}", name.module, name.name));
+                self.debug_frame(heap, &names, frame, label, depth > 0 || raised)
             })
             .collect();
         let selected_frame = selected_frame.min(frames.len().saturating_sub(1));
@@ -92,17 +72,119 @@ impl SuspendedTier1 {
                     .collect();
                 (instructions, registers)
             });
+        let continuations = self
+            .state
+            .continuations
+            .values()
+            .filter_map(|slot| {
+                let frames = &slot.continuation.as_ref()?.frames.frames;
+                // The suspended top frame is just past its `perform`.
+                let operation = frames.last().and_then(|frame| {
+                    let pc = frame.pc.checked_sub(1)?;
+                    match self.image.functions[frame.code].instructions.get(pc)? {
+                        Instr::Perform { op_id, .. } => self.image.operations.get(*op_id),
+                        _ => None,
+                    }
+                });
+                Some(DebugContinuation {
+                    operation: operation.map(|op| format!("{}.{}", op.effect, op.op)),
+                    perform: slot.perform_span,
+                    frames: frames.len(),
+                })
+            })
+            .collect();
         DebugSnapshot {
             fiber: self.state.active_fiber,
             fuel: limited_fuel.then_some(self.state.fuel),
             frames,
-            total_frames: self.state.frames.len(),
+            total_frames: total,
             selected_frame,
             instructions,
             registers,
             stdout: preview(&self.state.stdout, MAX_OUTPUT_CHARS),
             stderr: preview(&self.state.stderr, MAX_OUTPUT_CHARS),
+            returned: (self.debug.as_deref()).and_then(|run| run.returned().map(str::to_owned)),
+            stop,
+            continuations,
         }
+    }
+
+    /// The view of one frame; `past` when it is past its next instruction,
+    /// as a caller is past its call and a raising frame past the raise.
+    fn debug_frame(
+        &self,
+        heap: &Heap,
+        names: &FrameNames<'_>,
+        frame: &Frame,
+        owner: Option<String>,
+        past: bool,
+    ) -> DebugFrame {
+        let function = &self.image.functions[frame.code];
+        let ir_code = self.image.ir_codes[frame.code];
+        let (label, helper) = names.function(ir_code).unwrap_or_else(|| {
+            let label = owner.unwrap_or_else(|| format!("f{}", frame.code));
+            (label, function.debug.helper)
+        });
+        let at = if past {
+            frame.pc.saturating_sub(1)
+        } else {
+            frame.pc
+        };
+        let locals = function
+            .debug
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(order, &(slot, site))| {
+                let reg = self.state.registers.get(frame.base + slot)?.as_ref()?;
+                let (name, ty) = names.local(ir_code, site)?;
+                Some((
+                    order,
+                    DebugValue {
+                        name: name.to_owned(),
+                        ty: ty.map(str::to_owned),
+                        value: value_preview(heap, reg),
+                    },
+                ))
+            })
+            .collect();
+        let handlers = match &frame.end {
+            End::Handle { activation, .. } => self
+                .state
+                .activations
+                .get(activation)
+                .map(|activation| DebugHandler {
+                    operations: activation
+                        .operations
+                        .iter()
+                        .filter_map(|op| self.image.operations.get(op.op_id))
+                        .map(|op| format!("{}.{}", op.effect, op.op))
+                        .collect(),
+                })
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        };
+        DebugFrame {
+            function: label,
+            next_pc: frame.pc,
+            span: next_span(&function.spans, at),
+            helper,
+            locals: FrameNames::dedup(locals),
+            handlers,
+            result: names.result(ir_code),
+        }
+    }
+}
+
+/// A named value in full Flick syntax, shortened, unlike a raw register.
+pub(super) fn value_preview(heap: &Heap, reg: &RegVal) -> String {
+    match reg {
+        RegVal::Value(value) => render_value(heap, value).map_or_else(
+            |_| register_preview(heap, reg),
+            |text| preview(&text, MAX_PREVIEW_CHARS),
+        ),
+        RegVal::StaticClosure(_) => register_preview(heap, reg),
     }
 }
 
@@ -136,12 +218,5 @@ fn register_preview(heap: &Heap, reg: &RegVal) -> String {
         RegVal::Value(value) => {
             render_value(heap, value).unwrap_or_else(|_| "<unavailable>".to_owned())
         }
-    }
-}
-
-fn preview(text: &str, max_chars: usize) -> String {
-    match text.char_indices().nth(max_chars) {
-        Some((offset, _)) => format!("{}…", &text[..offset]),
-        None => text.to_owned(),
     }
 }

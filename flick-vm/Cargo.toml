@@ -1,7 +1,7 @@
 [package]
 name = "flick-vm"
 description = "Reference counted virtual machine for Flick's ownership IR"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -45,7 +45,7 @@ wasmparser = { version = "=0.262.0", default-features = false, features = ["vali
 wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
-rustix = { version = "1.1.6", features = ["fs", "net", "process"], optional = true }
+rustix = { version = "1.1.6", features = ["event", "fs", "net", "process"], optional = true }
 
 [dev-dependencies]
 flick-core = { path = "../flick-core", default-features = false, features = ["embedded-std"] }

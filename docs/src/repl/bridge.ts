@@ -744,6 +744,13 @@ const mapOutcome = (source: string, outcome: ReplEvalOutcome): CellOutputRecord 
         stdout: outcome.stdout,
         stderr: outcome.stderr,
       });
+    case "debugger":
+      return emptyOutput({
+        tag: "inspect",
+        formatted: outcome.text,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+      });
   }
 };
 
@@ -753,6 +760,16 @@ export const evalPhrase = async (input: string): Promise<CellOutputRecord> => {
   const outcome = await getHost().submit(input, 80);
   return mapOutcome(input, outcome);
 };
+
+export const debugCommand = async (input: string): Promise<CellOutputRecord> => {
+  bufferedStdout = "";
+  bufferedStderr = "";
+  const outcome = await getHost().debug(input, 80);
+  return mapOutcome(input, outcome);
+};
+
+/** Where a paused phrase stopped, `Module.fn:42`, or `""`. */
+export const debugLocation = (): string => host?.debugLocation ?? "";
 
 export const inspectQuery = async (command: string, arg: string): Promise<CellOutputRecord> => {
   const cmd = command as InspectCommand;
@@ -898,6 +915,7 @@ export const switchEngine = async (
   readonly replayed: number;
   readonly restored: ReadonlyArray<string>;
   readonly lost: ReadonlyArray<string>;
+  readonly breakpoints: boolean;
 }> => {
   const backend: ReplBackend = target === "js" ? "js" : "vm";
   const report = await getHost().switchBackend(backend);
@@ -906,6 +924,7 @@ export const switchEngine = async (
     replayed: report.replayedDeclarations,
     restored: report.restoredLetBang,
     lost: report.lostLetBang,
+    breakpoints: report.inactiveBreakpoints ?? false,
   };
 };
 

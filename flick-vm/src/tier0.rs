@@ -89,6 +89,17 @@ pub struct ObjectId {
     generation: usize,
 }
 
+#[cfg(test)]
+impl ObjectId {
+    pub(crate) const fn for_tests(index: usize) -> Self {
+        Self {
+            heap: 0,
+            index,
+            generation: 0,
+        }
+    }
+}
+
 /// An owned reference issued only by the counted heap. The private payload
 /// prevents reconstructing ownership from a diagnostic [`ObjectId`]. This
 /// type intentionally implements neither `Clone` nor `Copy`.

@@ -87,6 +87,7 @@ fn program(kind: Intrinsic) -> Program {
         .map(|(i, f)| (u32::try_from(i).expect("small"), f))
         .collect(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

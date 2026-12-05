@@ -4,6 +4,7 @@
 
 use flick_core::ir::memory::{Name, Program};
 use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
+use flick_core::types::Type;
 
 use super::format::{extract_string, extract_value};
 use super::{EvalOutcome, VmSession};
@@ -79,6 +80,20 @@ impl VmSession {
         show_fn: Option<&Name>,
         limits: &PrintLimits,
     ) -> ReplStepOutcome {
+        let ctx = TypePrintContext::default();
+        self.step_repl_phrase_typed(fuel, show_fn, None, &ctx, limits)
+    }
+
+    /// [`Self::step_repl_phrase`] extracting the value under its checked
+    /// type, as [`Self::eval_phrase_printable`] does.
+    pub fn step_repl_phrase_typed(
+        &mut self,
+        fuel: u64,
+        show_fn: Option<&Name>,
+        value_type: Option<&Type>,
+        ctx: &TypePrintContext,
+        limits: &PrintLimits,
+    ) -> ReplStepOutcome {
         let rollback_module = self
             .active_eval
             .as_ref()
@@ -145,8 +160,7 @@ impl VmSession {
                         }
                     };
                 }
-                let ctx = TypePrintContext::default();
-                let view = extract_value(&self.heap, &value, None, &ctx, limits);
+                let view = extract_value(&self.heap, &value, value_type, ctx, limits);
                 let drop_res = self.heap.drop_value(value);
                 match (view, drop_res) {
                     (Ok(view), Ok(())) => ReplStepOutcome::Value {

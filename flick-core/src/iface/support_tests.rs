@@ -271,16 +271,17 @@ fn support_closure_is_required_only_and_hides_opaque_representations() {
 }
 
 #[test]
-fn exported_type_function_retains_the_private_kind_of_its_list_elements() {
+fn exported_type_function_retains_its_private_helper() {
+    // a private kind in its kind would be T105; a private helper travels
     let interface = provider(
-        "module Probe exposing (Keep)\nkind Hidden = Marker\nkind Unused = Extra\ntype Keep : List Hidden -> List Hidden\ntype let Keep xs = xs\n",
+        "module Probe exposing (Hidden(..), Keep)\nkind Hidden = Marker\nkind Unused = Extra\ntype Pick : List Hidden -> List Hidden\ntype let Pick xs = xs\ntype Keep : List Hidden -> List Hidden\ntype let Keep xs = Pick xs\n",
     );
     let names: Vec<_> = interface
         .support_types
         .iter()
         .map(|s| s.entity.name.as_str())
         .collect();
-    assert_eq!(names, ["Hidden"]);
+    assert_eq!(names, ["Pick"]);
     assert_eq!(
         read(
             write(&interface).expect("publishable interface").as_bytes(),
@@ -309,6 +310,7 @@ fn support_projection_closure_handles_cycles_and_drops_unused_records() {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         },
         owner_path: vec![],
     };
@@ -388,6 +390,7 @@ fn parameterized_projection_keeps_only_required_type_support() {
             form: Form::NOMINAL,
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         },
         owner_path: vec![],
     };

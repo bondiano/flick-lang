@@ -191,6 +191,7 @@ pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::level::*;
 pub use ty::{Binder, Effects, Elided, MetaOccurrence, Row, Scope, ScopeId, Stage, Type, stage_of};
+pub(crate) use type_let::termination::admits as admits_recursion;
 pub use typing::{
     Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
     InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
@@ -513,6 +514,7 @@ fn run_in_mode(
         static_parameters,
         &static_results,
     );
+    checker.check_exposed_type_lets(interface);
     if !checker
         .diagnostics
         .iter()

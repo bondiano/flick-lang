@@ -129,6 +129,7 @@ fn program() -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 
@@ -280,6 +281,7 @@ fn handler_program(class: OpClass) -> Program {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     }
 }
 

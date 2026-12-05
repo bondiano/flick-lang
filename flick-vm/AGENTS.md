@@ -8,7 +8,7 @@ reference-counted tier-0 executor (`tier0`) specified in
 ## Layout
 
 - `src/lib.rs` — crate entry exporting `pub mod attach` (`native-host`),
-  `pub mod image`, `pub mod quickbin`, `pub mod record_shapes`,
+  `pub mod debug`, `pub mod image`, `pub mod quickbin`, `pub mod record_shapes`,
   `pub mod runner`, `pub mod sandbox`, `pub mod session`, `pub mod stdlib`,
   `pub mod tier0`, `pub mod tier1`, and `pub mod tier2`.
 - `src/bin/flick-vm.rs`, `src/quickbin.rs`, `src/quickbin_stamp.rs`,
@@ -17,13 +17,28 @@ reference-counted tier-0 executor (`tier0`) specified in
 - `src/attach/` — opt-in authenticated REPL attach listener (`server.rs`,
   `auth.rs`, `config.rs`), `Content-Length` + CBOR wire protocol (`wire.rs`),
   and safe-point evaluation/hot-swap execution (`handler.rs`, `runner.rs`).
+- `src/debug.rs`, `src/debug/` — tier-neutral debugger core: breakpoint and
+  step types, the stop decision a tier's step loop consults before each
+  instruction while a debugger is attached (`run.rs`), and frame snapshots
+  (`frames.rs`). Tier 0 reads it in `tier0/program/debugger.rs`, tier 1 in
+  `tier1/machine_debug.rs` and `tier1/stepper_loop.rs`; `session/debug.rs` is
+  the `VmSession` API, and `tests/debugger.rs` covers every tier.
 - `src/stdlib.rs`, `src/stdlib/` — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
   `Unmetered`), pure primitives (`primitives/`), shared CLI command/parser/help/
   completion/runner engine (`cli.rs`, `cli/`), Stage 4 cooperative runtime
-  helpers (`runtime/{context,coop,layers}.rs`), Stage 5 host modes (`host.rs`),
-  and the persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`).
+  helpers (`runtime/{context,coop,layers}.rs`), host interruption
+  (`runtime/interrupt.rs`), Stage 5 host modes (`host.rs`), and the
+  persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`).
+- `src/stdlib/host/http*.rs` — the `http` feature's HTTP server: host
+  operations (`http.rs`), listener, acceptor and inbox (`http_server.rs`),
+  worker threads with connection framing and limits (`http_worker.rs`),
+  readiness waits (`http_net.rs`), request records and responses
+  (`http_values.rs`), parser and router (`http_parse.rs`, `http_route.rs`).
+  `src/tier1/http_certify.rs` decides which callbacks a worker VM may run;
+  `src/tier1/http_worker.rs` snapshots them at `HttpBind` and runs them in
+  instruction batches on a worker's private heap.
 - `src/tier0.rs`, `src/tier0/` — reference counted heap, pattern matcher, and
   program/fiber/scope/layer executor. Re-exports `HostBridge`, `HostMode`, and
   deterministic host constants from `stdlib` for API compatibility.
@@ -52,6 +67,9 @@ reference-counted tier-0 executor (`tier0`) specified in
   pinned fixture of `tests/plugins/vm_fixture` on every tier.
 - `tests/kernel_primitives.rs` — direct primitive-kernel boundary tests against
   `flick_vm::stdlib` and its accounting/host hooks.
+- `tests/http_server.rs`, `tests/http_limits.rs`, `tests/http_support/` —
+  the HTTP server over loopback: the fixture of `tests/vm-http`, worker and
+  owner parity, keep-alive, limits, draining, cancellation and interruption.
 - `tests/tier1_numeric.rs` — numeric-policy boundary tests, unsupported-operation
   `PrepareError` span tests, intra-block fusion, tail-call frame reuse, and
   zero-leak checks for `tier1`.
@@ -71,6 +89,8 @@ reference-counted tier-0 executor (`tier0`) specified in
   `crate::stdlib` through its `Accounting`/`VmHooks` adapters.
 - `tier0` executes explicit `dup`/`drop`/`reuse` instructions as written.
   `Heap::finish` checks for zero live slots and never sweeps leaks.
+- A new tier-1 instruction stays off HTTP worker VMs until
+  `tier1/http_certify.rs` lists it as worker-safe.
 - `tier1` must never silently fall back to `tier0`; any reachable unsupported
   operation must fail `tier1::prepare` with `PrepareError::Unsupported` naming
   the operation and its source span. Keep one `translate_*` function per IR
@@ -81,6 +101,9 @@ reference-counted tier-0 executor (`tier0`) specified in
 - Changes to ownership, scope-close, arena, or reuse semantics must keep
   [docs/formal/memory.md](../docs/formal/memory.md) and the Lean proofs in
   `formal/Formal/Memory*.lean` aligned.
+- A debugger must not change what a program does: a stop pauses before an
+  instruction, which then runs paying its fuel and quantum once, and a step
+  loop without an attached debugger checks nothing per instruction.
 
 ## Checks
 

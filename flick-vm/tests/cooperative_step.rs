@@ -169,6 +169,7 @@ fn infinite_loop_in_scope(module: &str) -> (Program, Name) {
                 initializer: ENTRY,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )
@@ -200,6 +201,7 @@ fn add_program(module: &str, name: &str, a: i32, b: i32) -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )
@@ -366,6 +368,7 @@ fn host_cb_program(module: &str, name: &str) -> (Program, Name) {
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (prog, entry)
 }

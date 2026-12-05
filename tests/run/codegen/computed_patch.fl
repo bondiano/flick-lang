@@ -1,0 +1,28 @@
+module Main exposing (main)
+
+import Platform
+
+// every field of a record made optional
+type Patch : Type -> Type
+type let Patch = Row.MapTypes Option
+
+type alias Written = { id : Option Int; name : Option String }
+
+// the computed record and the written one read the same field
+computed_id : Patch { id : Int; name : String } -> Option Int
+let computed_id patch = patch.id
+
+written_id : Written -> Option Int
+let written_id patch = patch.id
+
+// an open record keeps its tail and its lookup by label
+open_id : { id : Option Int | r } -> Option Int
+let open_id record = record.id
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  // built in another label order than the type's
+  let built = { name = Some "n"; id = Some 42 }
+  Platform.stdout_line (show (computed_id built))
+  Platform.stdout_line (show (written_id built))
+  Platform.stdout_line (show (open_id { id = Some 42; extra = 1 }))

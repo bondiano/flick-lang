@@ -1,4 +1,5 @@
-/// Type-level operations on the visible fields of structural records.
+/// Type-level operations: `Truth` and its logic, function composition, and
+/// the visible fields of structural records.
 module Row exposing (..)
 
 @lang row_truth
@@ -48,3 +49,27 @@ type Overlay : Type -> Type -> Type
 @lang row_overlay
 /// Combine two records, using the right field type when labels coincide.
 type Overlay
+
+/// `Yes` for `No`, `No` for `Yes`.
+type Not : Truth -> Truth
+type let Not t = if t then No else Yes
+
+/// `Yes` when both are; the second is not computed after a `No`.
+type And : Truth -> Truth -> Truth
+type let And a b = if a then b else No
+
+/// `Yes` when either is; the second is not computed after a `Yes`.
+type Or : Truth -> Truth -> Truth
+type let Or a b = if a then Yes else b
+
+/// `Yes` when exactly one is.
+type Xor : Truth -> Truth -> Truth
+type let Xor a b = if a then Not b else b
+
+/// `yes` for `Yes`, `no` for `No`; the other is not computed.
+type If : forall k. Truth -> k -> k -> k
+type let If c yes no = if c then yes else no
+
+/// `f` after `g`: a function that keeps both.
+type Compose : forall i j k. (j -> k) -> (i -> j) -> i -> k
+type let Compose f g = fun x -> f (g x)

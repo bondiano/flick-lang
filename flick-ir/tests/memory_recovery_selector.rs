@@ -70,6 +70,7 @@ fn invalid_selected_closure_arity_is_rejected_even_in_unselected_code() {
             globals: vec![],
             functions: [(7, selector), (8, target)].into(),
             op_spans: BTreeMap::new(),
+            ..Default::default()
         };
         assert_eq!(
             memory::validate_program(&program),
@@ -175,6 +176,7 @@ fn invalid_arity_in_a_dead_branch_is_still_rejected_before_execution() {
         globals: vec![],
         functions: [(7, function), (8, target)].into(),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     assert_eq!(
         memory::validate_program(&program),

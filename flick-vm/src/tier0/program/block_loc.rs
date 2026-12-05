@@ -161,6 +161,7 @@ pub(crate) struct SuspendedSessionEval {
     yield_on_idle: bool,
     idle_yield: Option<bool>,
     sandbox: SandboxRuntime,
+    pub(crate) debug: Option<Box<DebugRun>>,
     phase: EvalCompletionPhase,
     pub(crate) rollback_module: Option<String>,
     prev_alloc_module: Option<u32>,
@@ -277,6 +278,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             yield_on_idle: self.yield_on_idle,
             idle_yield: self.idle_yield,
             sandbox: self.sandbox,
+            debug: self.debug,
             phase,
             rollback_module,
             prev_alloc_module,
@@ -375,6 +377,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             yield_on_idle: s.yield_on_idle,
             idle_yield: s.idle_yield,
             sandbox: s.sandbox,
+            debug: s.debug,
             trace: None,
             plugins: None,
         };

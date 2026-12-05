@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use flick_core::ir::memory::Name;
 use flick_core::repl::{PrintLimits, TypePrintContext};
+use flick_vm::debug::StepMode;
 use flick_vm::session::{HandlerKind, PrintableEvalOutcome, ReplStepOutcome};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -95,6 +96,9 @@ impl ReplVmSession {
                     req.await_task,
                 ) {
                     Ok(()) => {
+                        if self.debugging() {
+                            self.inner.debug_active_eval(StepMode::Continue);
+                        }
                         self.active = Some(ActiveReplEval::Expression {
                             show_fn,
                             type_descriptor: req.type_descriptor,
@@ -193,8 +197,9 @@ impl ReplVmSession {
     /// and running LIFO finalizers cleanly while preserving the live heap.
     pub fn abandon(&mut self) -> String {
         self.active = None;
-        let outcome = self.inner.abandon();
-        encode_eval_outcome(&outcome).to_string()
+        let mut outcome = encode_eval_outcome(&self.inner.abandon());
+        self.debugger.finish(&mut outcome);
+        outcome.to_string()
     }
 
     /// Installs a session-wide `:handle` closure wrapping subsequent phrases.
@@ -364,28 +369,36 @@ impl ReplVmSession {
                     type_descriptor,
                     limits,
                 });
-                json!({ "status": "yielded", "fuelUsed": fuel_used }).to_string()
+                let stop = self.inner.active_stop().cloned();
+                let snapshot = stop
+                    .as_ref()
+                    .and_then(|_| self.inner.active_debug_snapshot(0));
+                match (stop, snapshot) {
+                    (Some(stop), Some(snapshot)) => {
+                        let stdout = self.inner.active_stdout().unwrap_or_default();
+                        self.debugger.stop(&stop, &snapshot, stdout).to_string()
+                    }
+                    _ => json!({ "status": "yielded", "fuelUsed": fuel_used }).to_string(),
+                }
             }
             ReplStepOutcome::Value { value, stdout } => {
                 let masked = apply_type_descriptor(value, type_descriptor.as_ref());
-                json!({
-                    "status": "completed",
-                    "outcome": {
-                        "kind": "value",
-                        "wireValue": encode_wire_value(&masked),
-                        "stdout": stdout,
-                    },
-                })
-                .to_string()
+                let mut outcome = json!({
+                    "kind": "value",
+                    "wireValue": encode_wire_value(&masked),
+                    "stdout": stdout,
+                });
+                self.debugger.finish(&mut outcome);
+                json!({ "status": "completed", "outcome": outcome }).to_string()
             }
             ReplStepOutcome::LetBang { .. } => {
                 fault_step_json("unexpected let_bang outcome for expression phrase")
             }
-            ReplStepOutcome::Other(outcome) => json!({
-                "status": "completed",
-                "outcome": encode_eval_outcome(&outcome),
-            })
-            .to_string(),
+            ReplStepOutcome::Other(outcome) => {
+                let mut outcome = encode_eval_outcome(&outcome);
+                self.debugger.finish(&mut outcome);
+                json!({ "status": "completed", "outcome": outcome }).to_string()
+            }
         }
     }
 

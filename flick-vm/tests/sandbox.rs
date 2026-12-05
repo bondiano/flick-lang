@@ -46,6 +46,7 @@ fn int_phrase(module: &str, name: &str, n: i32) -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )
@@ -126,6 +127,7 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::from([((1, 3), span)]),
+            ..Default::default()
         },
         entry,
     )
@@ -224,6 +226,7 @@ fn static_capabilities_cover_all_eight_capabilities() {
                     initializer: 0,
                 }],
                 op_spans: BTreeMap::from([((0, 0), span)]),
+                ..Default::default()
             },
             entry,
         )

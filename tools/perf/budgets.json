@@ -10,6 +10,7 @@
   "lsp.hover_after_interface_edit.p95": {"budget": 400, "tolerance": 0.5},
   "load.json.go.rps": {"budget": 8500, "tolerance": 0.25},
   "load.json.go.binary": {"budget": 10000000, "tolerance": 0.05},
+  "vm.dispatch": {"budget": 450, "tolerance": 0.5, "reason": "a hosted runner is slower than the reference machine; tier 1 of the release flick-vm runtime running tools/perf/vm-dispatch.fl with no debugger attached: medians of 332-341 ms before the VM debugger core (#996) and 335-339 ms with it, on an AMD Ryzen 9 9950X3D"},
   "vm.runtime.binary": {"budget": 23000000, "tolerance": 0.05, "reason": "standalone release flick-vm runtime binary (#994) with Tier 0/1/2 VM (including Cranelift native-regions from #982), stdlib/CLI/HTTP host primitives, sandbox verifier, and CBOR image codec, containing no compiler frontend, checker, embedded std, or backend components (21,750,728 bytes with native-regions, 11,342,368 bytes without native-regions on x86_64-unknown-linux-gnu)"},
   "load.ssr.rps": {"budget": 5200, "tolerance": 0.25, "runners": {
     "AMD EPYC 7763": {"budget": 3300, "reason": "nightlies on this CPU measure 3292-3340 req/s for the code that measures 5740 on a Xeon 6975P (11-13 to 11-17)"},

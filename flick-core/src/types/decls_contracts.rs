@@ -287,6 +287,7 @@ impl Checker<'_> {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 })),
                 methods,
             });
@@ -319,6 +320,7 @@ impl Checker<'_> {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 })),
                 methods: Vec::new(),
             });

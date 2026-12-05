@@ -43,13 +43,15 @@ pub enum Fun {
     /// A `fun` with the values of the names around it.
     Closure {
         lam: Arc<Lam>,
-        env: Vec<Type>,
+        /// Shared, so that a closure kept in another's values is not copied.
+        env: Arc<[Type]>,
     },
     /// An expression evaluated when it is needed: the argument of a call
     /// until the call's body selects it.
     Thunk {
         term: Arc<Term>,
-        env: Vec<Type>,
+        /// Shared, so that a thunk kept in another's values is not copied.
+        env: Arc<[Type]>,
     },
     Builtin(Builtin),
 }
@@ -204,11 +206,11 @@ impl Index {
                 let fun = match fun {
                     Fun::Closure { lam, env } => Fun::Closure {
                         lam: lam.clone(),
-                        env: all(env),
+                        env: all(env).into(),
                     },
                     Fun::Thunk { term, env } => Fun::Thunk {
                         term: term.clone(),
-                        env: all(env),
+                        env: all(env).into(),
                     },
                     other => other.clone(),
                 };

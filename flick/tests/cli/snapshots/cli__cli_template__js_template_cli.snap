@@ -100,11 +100,11 @@ short-functions = "require"
 === package.json ===
 {
   "dependencies": {
-    "@flick-lang/effect-ts": "0.2.0",
-    "@flick-lang/runtime": "0.2.0"
+    "@flick-lang/effect-ts": "0.3.0",
+    "@flick-lang/runtime": "0.3.0"
   },
   "flick": {
-    "compiler": "0.2.0"
+    "compiler": "0.3.0"
   },
   "name": "demo",
   "packageManager": "pnpm@12.16.1",

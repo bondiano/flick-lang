@@ -6,6 +6,7 @@
 //! and background jobs (`:bg`, `:jobs`, `:kill`).
 
 mod debug;
+mod debug_frame;
 mod eval;
 pub mod format;
 mod hotswap;
@@ -35,8 +36,10 @@ use flick_core::ir::memory::{MemorySpan, Name};
 use flick_core::repl::PrintableValue;
 use flick_core::types::Type;
 
+pub use crate::debug::{DebugFrame, DebugSnapshot};
 pub use crate::tier1::{DEFAULT_SAMPLE_INTERVAL, ProfileData, ProfileFrame, Tier1Metrics};
-pub use crate::tier1::{DebugFrame, DebugSnapshot};
+pub use debug::DebugOutcome;
+use debug::Debugger;
 pub use format::{extract_value, render_value};
 pub use hotswap_types::{
     ExecutionTier, HotSwapError, MigratedCellReport, MigrationBatchRequest, RegionInvalidator,
@@ -179,6 +182,7 @@ pub struct VmSession {
     pub(crate) program_args: Vec<String>,
     pub(crate) host_callbacks: Option<Box<dyn HostCallbacks>>,
     active_eval: Option<Box<SuspendedSessionEval>>,
+    debugger: Debugger,
     pub(crate) fuel: u64,
     pub(crate) sandbox: SandboxConfig,
     shutdown_done: bool,
@@ -242,6 +246,7 @@ impl VmSession {
             program_args: Vec::new(),
             host_callbacks: None,
             active_eval: None,
+            debugger: Debugger::default(),
             fuel,
             sandbox,
             shutdown_done: false,

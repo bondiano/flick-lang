@@ -277,6 +277,7 @@ impl Relocation<'_> {
     fn definition_view(&self, definition: &mut types::TypeDef, members: bool) {
         use types::Form as F;
         self.kind(&mut definition.kind);
+        definition.waits.iter_mut().for_each(|w| self.ty(w));
         match &mut definition.form {
             F::Adt { constructors, .. } => {
                 if members {
@@ -495,6 +496,7 @@ mod declaration_reference_tests {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         });
         let mut alias = export("Alias", Namespace::Type, Decl::Alias);
         alias.definition = Some(TypeDef {
@@ -506,6 +508,7 @@ mod declaration_reference_tests {
             },
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         });
         let mut type_function = export("ToBox", Namespace::Type, Decl::TypeLet);
         type_function.definition = Some(TypeDef::of(

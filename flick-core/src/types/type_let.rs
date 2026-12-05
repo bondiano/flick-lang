@@ -19,7 +19,6 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use eval::Fuel;
 pub(super) use eval::Stop;
 use index::Elab;
 pub(super) use obligations::{Obligations, row_call, waits};
@@ -88,6 +87,7 @@ impl Checker<'_> {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             self.env.declare(Namespace::Type, &name);
@@ -343,14 +343,18 @@ impl Checker<'_> {
                 None => index::reported(),
             };
             self.settle_indices(&mut cx, &mut term);
-            // a cycle keeps its calls, which never finish unfolding
+            let body = Body { params, term };
+            let clean = self.diagnostics.len() == before && !cx.broken;
+            // a cycle, or a recursion that may not end, keeps its calls
             if !cyclic.contains(&decl.range())
+                && (!decl.has_token(K::RecKw)
+                    || (clean && self.admits_recursion(decl, &name, &body)))
                 && let Some(TypeDef {
-                    form: Form::TypeLet { body, .. },
+                    form: Form::TypeLet { body: kept, .. },
                     ..
                 }) = self.env.type_def_mut(&name)
             {
-                *body = Some(Arc::new(Body { params, term }));
+                *kept = Some(Arc::new(body));
             }
             // one with a signature, or one that needs one, was reported with the signatures
             let inferred = !decl.has_token(K::RecKw)
@@ -358,7 +362,6 @@ impl Checker<'_> {
                 && !decls.iter().any(|d| {
                     d.kind == K::KindSignature && self.con_token(d).as_deref() == Some(&name)
                 });
-            let clean = self.diagnostics.len() == before && !cx.broken;
             checked.push((name, inferred && clean, self.signature_name_span(decl)));
         }
         checked
@@ -410,7 +413,7 @@ impl Checker<'_> {
         let thunk = Type::Index(Box::new(Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(term),
-                env: cx.outer,
+                env: cx.outer.into(),
             },
             args: Vec::new(),
         }));
@@ -447,38 +450,6 @@ impl Checker<'_> {
         };
         Some((Type::Index(Box::new(call)), kind))
     }
-
-    /// The error for an application of a `type let` of another module,
-    /// whose body this module does not have.
-    /// The normal form of a type-level computation where a type is needed;
-    /// a computation over its budget or outside a primitive's domain is
-    /// reported.
-    pub(in crate::types) fn reduce_type(&mut self, ty: &Type, node: &Node) -> Type {
-        let mut fuel = Fuel::new(eval::STEPS);
-        let stop = match self.normalize_index(ty, &mut fuel) {
-            Ok(normal) => return normal,
-            Err(Stop::Stuck) => return ty.clone(),
-            Err(stop) => stop,
-        };
-        let text = self.text_of(node);
-        match stop {
-            Stop::Domain(why) => {
-                self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
-            }
-            Stop::Limit(why) => {
-                self.error(codes::T100, self.span(node), format!("reducing `{text}` stops: {why}"));
-            }
-            _ => self.error(
-                codes::T100,
-                self.span(node),
-                format!(
-                    "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
-                    eval::STEPS
-                ),
-            ),
-        }
-        Type::Error
-    }
 }
 
 /// Whether the declaration a kind signature of `name` describes is a
@@ -502,6 +473,7 @@ mod coverage;
 mod cycles;
 mod declared;
 mod eval;
+mod exposed;
 #[cfg(not(target_arch = "wasm32"))]
 mod hidden;
 mod index;
@@ -511,6 +483,7 @@ mod operators;
 mod patterns;
 mod pending;
 mod positivity;
+pub(crate) mod termination;
 
 #[cfg(test)]
 #[path = "type_let_tests.rs"]

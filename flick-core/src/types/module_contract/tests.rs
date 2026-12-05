@@ -28,6 +28,7 @@ fn contract(manifest: Option<Type>) -> TypeDef {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     }
 }
 
@@ -73,6 +74,7 @@ fn actual(key_type: Type) -> Interface {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 }),
                 None,
             ),
@@ -141,6 +143,7 @@ fn manifest_class_requires_nominal_identity() {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     };
     let actual = Interface {
         module: "Keys".into(),

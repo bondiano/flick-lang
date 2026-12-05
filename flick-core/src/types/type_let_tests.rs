@@ -343,22 +343,6 @@ fn a_call_that_waits_is_a_hidden_type_parameter_of_its_function() {
     );
 }
 
-/// A declared type takes no hidden parameter, so a field that waits on a
-/// call over the type's parameters is refused.
-#[test]
-fn a_field_that_waits_on_a_call_is_refused() {
-    let src = format!(
-        "module App.Kinds exposing (Holder(..))\n{ELEM_OR_SELF}\
-         type Holder t = Holder (ElemOrSelf t)\n"
-    );
-    let found = diagnostics(&src);
-    let [refused] = found.as_slice() else {
-        panic!("one refusal: {found:?}")
-    };
-    assert!(refused.starts_with("FLICK-P012"), "{refused}");
-    assert!(refused.contains("`Holder`"), "{refused}");
-}
-
 /// Each type-level primitive of the core library is declared with a kind
 /// of as many arrows as the evaluator gives it arguments: its lang item is
 /// its identity, its declaration its kind.
@@ -381,4 +365,43 @@ fn each_primitive_is_declared_with_its_arity() {
         let kind = &export.definition.as_ref().expect("defined").kind;
         assert_eq!(arrows(kind), arity, "{} : {kind}", item.label);
     }
+}
+
+/// An exposed `type let` names only what its module exposes, in its kind
+/// and in what it reduces to, and reduces outside its module as inside; a
+/// private helper it calls travels with it.
+#[test]
+fn an_exposed_type_let_needs_nothing_its_module_hides() {
+    let refused = |src: &str, why: &str| {
+        let found = diagnostics(src);
+        let [t105] = found.as_slice() else {
+            panic!("one refusal: {found:?}")
+        };
+        assert!(
+            t105.starts_with("FLICK-T105") && t105.contains(why),
+            "{t105}"
+        );
+    };
+    refused(
+        "module App.Kinds exposing (Keep)\nkind Hidden = Marker\n\
+         type Keep : Hidden\ntype let Keep = Marker\n",
+        "the private `Hidden`",
+    );
+    refused(
+        "module App.Kinds exposing (Expose)\ntype Secret = Secret Int\n\
+         type Expose : Type\ntype let Expose = Secret\n",
+        "the private `Secret`",
+    );
+    refused(
+        "module App.Kinds exposing (Truth(..), Secret, Flag)\nkind Truth = Yes | No\n\
+         opaque type alias Secret = List Int\n\
+         type IsList : Type -> Truth\n\
+         type let IsList t =\n  match t with\n  | List _ -> Yes\n  | _ -> No\n\
+         type Flag : Truth\ntype let Flag = IsList Secret\n",
+        "sees through an opaque alias",
+    );
+    let helper = "module App.Kinds exposing (Truth(..), Flag)\nkind Truth = Yes | No\n\
+                  type Helper : Truth -> Truth\ntype let Helper t = if t then No else Yes\n\
+                  type Flag : Truth\ntype let Flag = Helper Yes\n";
+    assert_eq!(diagnostics(helper), Vec::<String>::new());
 }

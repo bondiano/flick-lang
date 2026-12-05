@@ -306,6 +306,7 @@ fn read_tuple_fields(count: u32, field: &str, slot: Option<usize>) -> tier1::Pre
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     tier1::prepare(&program, &entry).expect("prepare tuple projection")
 }

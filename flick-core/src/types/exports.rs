@@ -169,6 +169,7 @@ impl Checker<'_> {
         };
         let mut d = d.clone();
         d.variance = variance;
+        d.waits = d.waits.iter().map(|w| self.exported(w)).collect();
         d.form = match d.form {
             // an opaque enum keeps what its values are: its literals
             Form::Adt {

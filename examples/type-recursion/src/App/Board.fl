@@ -1,0 +1,35 @@
+/// A board of a game of four in a row, read along a ray: the coordinates
+/// move at each step while the number of cells left gets smaller.
+module App.Board exposing (Cell(..), Board, Ray)
+
+kind Truth = Yes | No
+
+kind Cell = Empty | Red | Yellow
+
+type Step : Int -> Int -> Int
+type let Step a d = a + d
+
+/// The item at `i`, or `default` past either end.
+type Nth : forall k. k -> List k -> Int -> k
+type let rec Nth default xs i =
+  match xs with
+  | [] -> default
+  | [x, ...rest] -> if i == 0 then x else Nth default rest (Step i (-1))
+
+type At : List (List Cell) -> Int -> Int -> Cell
+type let At board x y = Nth Empty (Nth [] board y) x
+
+/// `n` cells from `(x, y)`, each `(dx, dy)` after the one before.
+type Ray : List (List Cell) -> Int -> Int -> Int -> Int -> Nat -> List Cell
+type let rec Ray board x y dx dy n =
+  match n with
+  | 0 -> []
+  | Succ m -> Cons (At board x y) (Ray board (Step x dx) (Step y dy) dx dy m)
+
+type Board : List (List Cell)
+type let Board = [
+  [Red, Yellow, Empty, Empty],
+  [Yellow, Red, Empty, Empty],
+  [Yellow, Yellow, Red, Empty],
+  [Red, Yellow, Yellow, Red],
+]

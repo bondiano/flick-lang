@@ -299,6 +299,7 @@ mod transaction_tests {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 },
             );
             let variable = checker.fresh();

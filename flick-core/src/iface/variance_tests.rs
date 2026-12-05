@@ -384,6 +384,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             }),
             blocked: None,
             at: None,
@@ -430,6 +431,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         },
         variance: vec![Variance::Contravariant, Variance::Covariant],
         native: None,
+        waits: Vec::new(),
     };
     let bad_kind = TypeDef {
         kind: Kind::Named {
@@ -443,6 +445,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         },
         variance: vec![Variance::Covariant],
         native: None,
+        waits: Vec::new(),
     };
     let anon_nominal = ModuleRequirement::Nominal {
         name: "C".into(),

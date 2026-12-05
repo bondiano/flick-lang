@@ -12,6 +12,7 @@ fn support_learning_is_types_only_idempotent_and_conflict_atomic() {
         form: Form::NOMINAL,
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     };
     let entity = Entity {
         module: "Provider".into(),
@@ -84,6 +85,7 @@ fn alias_only_discovery_learns_external_types_and_real_service_companions_only()
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             }),
         )],
         ..Interface::default()
@@ -103,6 +105,7 @@ fn alias_only_discovery_learns_external_types_and_real_service_companions_only()
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 }),
             ),
             export("External", "notImported", None),
@@ -153,6 +156,7 @@ fn same_tree_support_cannot_override_a_child_public_definition() {
         },
         variance: Vec::new(),
         native: None,
+        waits: Vec::new(),
     };
     let mut parent = Interface {
         module: "Provider".into(),
@@ -228,6 +232,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                 form: Form::NOMINAL,
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
             owner_path: vec!["Child".into()],
         }],
@@ -252,6 +257,7 @@ fn support_cannot_override_a_child_services_generated_implementation() {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 }),
                 blocked: None,
                 at: None,
@@ -313,6 +319,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
             owner_path: vec!["Child".into()],
         }],
@@ -337,6 +344,7 @@ fn support_service_cannot_override_a_child_public_implementation() {
                     },
                     variance: Vec::new(),
                     native: None,
+                    waits: Vec::new(),
                 }),
                 blocked: None,
                 at: None,

@@ -51,6 +51,7 @@ impl Checker<'_> {
                         },
                         variance: Vec::new(),
                         native: None,
+                        waits: Vec::new(),
                     };
                     for (head, dictionary) in
                         module_local_dictionaries(&contract, &abstract_interface)

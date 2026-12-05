@@ -93,6 +93,8 @@ include!("checking_tests_broken.rs");
 include!("checking_tests_contracts.rs");
 #[cfg(all(feature = "ide", feature = "native-project"))]
 include!("checking_tests_packages.rs");
+#[cfg(all(feature = "ide", feature = "native-project"))]
+include!("checking_tests_type_lets.rs");
 #[cfg(feature = "ide")]
 mod checking_tests_provider_roles {
     include!("checking_tests_provider_roles.rs");

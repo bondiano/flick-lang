@@ -200,6 +200,25 @@ If the body uses a private callback, its checked definition travels in
 `support_types`. Importers can then compute a record shape using the
 interface alone. Rebuild packages that supply version 37 or older interfaces.
 
+Schema 44 adds an optional `waits` to the definition of a data type, an
+error type or an opaque alias: the type-level calls its fields or its body
+wait on, over the positional parameters `$0`, `$1`, …. Each is one more,
+hidden, type parameter of the type in the IR, so an importer of an abstract
+type still passes the answer of each call where it uses the type. Rebuild
+packages that supply version 43 or older interfaces.
+
+A reader trusts the bodies of type-level functions only once they could
+have come from the checker. Every binder a body names is in scope, and every
+constructor pattern has as many fields as its constructor. A parameter's
+pattern fits the kind the declaration gives it. What a body names in a
+module the interface describes travels with it, and operators carry the
+markers the checker writes. A `recursive` body still calls itself on a
+smaller argument (`FLICK-T103`). Otherwise the interface is refused before
+any body is evaluated. The provider makes sure that an exposed `type let`
+names, in its kind and in what it reduces to, only what its module exposes,
+and that it reduces outside the module as inside (`FLICK-T105`); a private
+helper it calls travels in `support_types`.
+
 Transparent aliases are expanded in every exported type, so an importer never
 needs the alias of a module it does not import. An opaque type is `nominal`
 outside its module: importers cannot see its representation.

@@ -267,7 +267,11 @@ impl AcceptedMeta {
     }
 }
 
-fn type_descriptor_json(ty: &Type, err_type: Option<&Type>, ctx: &TypePrintContext) -> Value {
+pub(super) fn type_descriptor_json(
+    ty: &Type,
+    err_type: Option<&Type>,
+    ctx: &TypePrintContext,
+) -> Value {
     json!({
         "display": show_type(ty),
         "opaque_name": ctx.opaque_type_name(ty),

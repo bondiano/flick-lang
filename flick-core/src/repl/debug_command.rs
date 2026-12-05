@@ -1,0 +1,149 @@
+//! A REPL's debugger commands, parsed apart from any engine so the
+//! terminal and the browser REPL, and a later editor protocol, read the
+//! same ones.
+
+/// Where `:break` stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BreakTarget {
+    /// `:break Module.fn`, or a function in scope by its name.
+    Function(String),
+    /// `:break file.fl:42`.
+    Line { file: String, line: u32 },
+    /// `:break op Effect.op`.
+    Operation { effect: String, op: String },
+    /// `:break error`: any raised typed error or defect.
+    Error,
+}
+
+/// How a paused phrase goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resume {
+    Continue,
+    /// `:step`, into calls.
+    Step,
+    /// `:next`, over calls.
+    Next,
+    /// `:finish`, out of the function.
+    Finish,
+}
+
+/// One debugger command; an engine without a debugger refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugCommand {
+    Break(BreakTarget),
+    Breaks,
+    Delete(u32),
+    Resume(Resume),
+    Stack { handlers: bool },
+    Frame(usize),
+    Locals,
+    Abort,
+}
+
+/// The message an engine without a debugger answers with.
+pub const NEEDS_VM: &str = "debugging needs :backend vm";
+
+/// Parses `cmd rest` as a debugger command; `None` when `cmd` is another one.
+pub fn parse(cmd: &str, rest: &str) -> Option<Result<DebugCommand, String>> {
+    let rest = rest.trim();
+    let none = |command: DebugCommand| {
+        if rest.is_empty() {
+            Ok(command)
+        } else {
+            Err(format!("usage: {cmd}"))
+        }
+    };
+    Some(match cmd {
+        ":break" => parse_target(rest).map(DebugCommand::Break),
+        ":breaks" => none(DebugCommand::Breaks),
+        ":delete" => (rest.parse().map(DebugCommand::Delete))
+            .map_err(|_| "usage: :delete <breakpoint>".to_owned()),
+        ":continue" => none(DebugCommand::Resume(Resume::Continue)),
+        ":step" => none(DebugCommand::Resume(Resume::Step)),
+        ":next" => none(DebugCommand::Resume(Resume::Next)),
+        ":finish" => none(DebugCommand::Resume(Resume::Finish)),
+        ":stack" => match rest {
+            "" => Ok(DebugCommand::Stack { handlers: false }),
+            "--handlers" => Ok(DebugCommand::Stack { handlers: true }),
+            _ => Err("usage: :stack [--handlers]".to_owned()),
+        },
+        ":frame" => {
+            (rest.parse().map(DebugCommand::Frame)).map_err(|_| "usage: :frame <n>".to_owned())
+        }
+        ":locals" => none(DebugCommand::Locals),
+        ":abort" => none(DebugCommand::Abort),
+        _ => return None,
+    })
+}
+
+fn parse_target(rest: &str) -> Result<BreakTarget, String> {
+    const USAGE: &str = "usage: :break <Module.fn> | :break <file.fl>:<line> | :break op <Effect.op> | :break error";
+    if rest == "error" {
+        return Ok(BreakTarget::Error);
+    }
+    if let Some(operation) = rest.strip_prefix("op ") {
+        let (effect, op) = operation.trim().rsplit_once('.').ok_or(USAGE)?;
+        return Ok(BreakTarget::Operation {
+            effect: effect.to_owned(),
+            op: op.to_owned(),
+        });
+    }
+    if let Some((file, line)) = rest.rsplit_once(':')
+        && let Ok(line) = line.parse()
+    {
+        return Ok(BreakTarget::Line {
+            file: file.to_owned(),
+            line,
+        });
+    }
+    if rest.is_empty() || rest.contains(char::is_whitespace) {
+        return Err(USAGE.to_owned());
+    }
+    Ok(BreakTarget::Function(rest.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_every_debugger_command() {
+        let parsed = |input: &str| {
+            let (cmd, rest) = input.split_once(' ').unwrap_or((input, ""));
+            parse(cmd, rest).expect("a debugger command")
+        };
+        assert_eq!(
+            parsed(":break fact"),
+            Ok(DebugCommand::Break(BreakTarget::Function(
+                "fact".to_owned()
+            )))
+        );
+        assert_eq!(
+            parsed(":break src/Main.fl:42"),
+            Ok(DebugCommand::Break(BreakTarget::Line {
+                file: "src/Main.fl".to_owned(),
+                line: 42
+            }))
+        );
+        assert_eq!(
+            parsed(":break op Host.Console.stdout_line"),
+            Ok(DebugCommand::Break(BreakTarget::Operation {
+                effect: "Host.Console".to_owned(),
+                op: "stdout_line".to_owned()
+            }))
+        );
+        assert_eq!(
+            parsed(":break error"),
+            Ok(DebugCommand::Break(BreakTarget::Error))
+        );
+        assert_eq!(parsed(":delete 2"), Ok(DebugCommand::Delete(2)));
+        assert_eq!(
+            parsed(":stack --handlers"),
+            Ok(DebugCommand::Stack { handlers: true })
+        );
+        assert_eq!(parsed(":finish"), Ok(DebugCommand::Resume(Resume::Finish)));
+        assert!(parsed(":frame x").is_err());
+        assert!(parsed(":break").is_err());
+        assert!(parse(":type", "x").is_none());
+    }
+}

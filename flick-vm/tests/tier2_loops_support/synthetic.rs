@@ -146,6 +146,7 @@ pub fn build_synthetic_var_loop_program(
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }
@@ -241,6 +242,7 @@ pub fn build_ignored_heap_loop_program() -> (Program, Name) {
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }
@@ -363,6 +365,7 @@ pub fn build_synthetic_ref_same_program() -> (Program, Name) {
         }],
         functions: BTreeMap::from([(0, main_fn), (1, helper)]),
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     (program, entry)
 }

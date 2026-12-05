@@ -1,7 +1,7 @@
 [package]
 name = "flick"
 description = "CLI for the Flick language"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -12,15 +12,16 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["wasm-backends", "vm"]
+default = ["wasm-backends", "vm", "http"]
 # Direct Rust emission is an explicit development/parity option.
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
 wasm-backends = ["flick-backend-support/specialize", "dep:wasmtime", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
-vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "http", "ffi", "native-regions"]
-# Optional VM capability sub-features forwarded to flick-vm
+vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
+# Optional VM capability sub-features forwarded to flick-vm; a `vm` without
+# `http` rejects HTTP servers at the target check
 native-regions = ["flick-vm?/native-regions"]
 http = ["flick-vm?/http"]
 ffi = ["flick-vm?/ffi"]

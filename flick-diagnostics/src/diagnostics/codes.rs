@@ -157,6 +157,9 @@ codes! {
     T100 = Types 100, "a type-level computation over its budget";
     T101 = Types 101, "a type-level equality the checker cannot decide";
     T102 = Types 102, "a type-level function where a type constructor is needed";
+    T103 = Types 103, "a type-level recursion with no smaller argument";
+    T104 = Types 104, "a type-level recursion other than a direct call";
+    T105 = Types 105, "an exported type let leaking private types";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

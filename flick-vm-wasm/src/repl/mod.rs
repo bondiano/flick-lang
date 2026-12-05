@@ -9,6 +9,7 @@
 //! explicit `Show` overrides), and exposes `.fvm` image save/load hooks.
 
 mod config;
+mod debug;
 mod eval;
 mod image;
 
@@ -36,6 +37,7 @@ use crate::config::{
 use crate::host::JsHostCallbacks;
 
 use config::parse_repl_config;
+use debug::WebDebugger;
 use eval::ActiveReplEval;
 
 /// Live browser REPL VM session holding one persistent [`flick_vm::session::VmSession`].
@@ -46,6 +48,7 @@ pub struct ReplVmSession {
     sandbox: SandboxConfig,
     program_args: Vec<String>,
     active: Option<ActiveReplEval>,
+    debugger: WebDebugger,
     last_save: SaveSummary,
     #[cfg(target_arch = "wasm32")]
     host_js: Option<JsValue>,
@@ -67,6 +70,7 @@ impl ReplVmSession {
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
             active: None,
+            debugger: WebDebugger::default(),
             last_save: SaveSummary::default(),
             #[cfg(target_arch = "wasm32")]
             host_js: None,
@@ -174,6 +178,7 @@ impl ReplVmSession {
     /// sandbox limits, capabilities, program args, and JS host callbacks.
     pub fn reset(&mut self) {
         self.active = None;
+        self.debugger = WebDebugger::default();
         let _ = self.inner.shutdown();
         self.inner = self.fresh_inner();
     }
@@ -287,6 +292,7 @@ impl ReplVmSession {
             sandbox: resolved.sandbox,
             program_args: resolved.program_args,
             active: None,
+            debugger: WebDebugger::default(),
             last_save: SaveSummary::default(),
         })
     }

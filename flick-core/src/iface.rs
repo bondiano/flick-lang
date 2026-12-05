@@ -18,7 +18,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 43;
+pub const IFACE_VERSION: u32 = 44;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,6 +187,7 @@ pub struct LocalScheme {
 }
 
 pub(crate) mod closed;
+pub(crate) mod equations;
 pub(crate) mod support;
 
 /// What a module exposes to its importers.

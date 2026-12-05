@@ -42,6 +42,7 @@ fn int_phrase(module: &str, name: &str, n: i32) -> (Program, Name) {
                 initializer: 0,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )
@@ -162,6 +163,7 @@ fn wrap_in_scope_with_lifo_finalizers(
                 initializer: ENTRY,
             }],
             op_spans: BTreeMap::new(),
+            ..Default::default()
         },
         entry,
     )
@@ -438,6 +440,7 @@ fn dynamic_capability_revocation_unwinds_lifo_finalizers_and_leaves_session_inta
             initializer: 0,
         }],
         op_spans: BTreeMap::new(),
+        ..Default::default()
     };
     let out = session.eval_phrase(&caller_prog, &caller_entry, None, false, None);
     assert!(

@@ -1,0 +1,17 @@
+// FFI metadata checks a computed type as the type it reduces to
+module App.Computed exposing (..)
+
+kind Nullability = NonNull | Nullable
+
+// the type of a column read with its nullability
+type ReadField : Nullability -> Type -> Type
+type let ReadField n t =
+  match n with
+  | NonNull -> t
+  | Nullable -> Option t
+
+// `ReadField NonNull String` is `String`, which `nullable` cannot return
+first : List String -> ReadField NonNull String
+foreign pure first from "./first.js" "first"
+  nullable
+//~ FLICK-F001 @15:1-16:11 `nullable` makes the result an `Option a`

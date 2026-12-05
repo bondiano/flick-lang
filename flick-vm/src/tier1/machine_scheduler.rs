@@ -2,6 +2,7 @@
 //! and async root cleanup for tier 1.
 
 use std::mem;
+use std::sync::atomic::Ordering;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::{
     thread,
@@ -88,12 +89,16 @@ impl Machine<'_, '_> {
             } else if self.fire_next_timer()? {
                 continue;
             }
-            if active_finished
+            let stalled = active_finished
                 || self
                     .fiber_table
                     .get(&self.active_fiber)
-                    .is_some_and(|r| r.parked.is_some())
-            {
+                    .is_some_and(|r| r.parked.is_some());
+            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+            if stalled && self.await_host_interrupt()? {
+                continue;
+            }
+            if stalled {
                 return Err(Error::UnsupportedOperation(
                     "deadlock: no runnable fibers remain",
                 ));
@@ -138,7 +143,7 @@ impl Machine<'_, '_> {
         {
             return Ok(());
         }
-        if self.check_active_interrupt()? {
+        if self.check_active_interrupt()? || self.deliver_host_interrupt()? {
             return Ok(());
         }
         if self.prevent_scheduler_yield_active() {
@@ -165,6 +170,35 @@ impl Machine<'_, '_> {
             self.schedule_next(false)?;
         }
         Ok(())
+    }
+
+    /// Interrupts the main fiber when the embedder raised the host
+    /// interruption flag; only the main fiber, so the scopes it closes
+    /// decide what their other fibers get to finish.
+    fn deliver_host_interrupt(&mut self) -> Result<bool, Error> {
+        if !self
+            .host_interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, Ordering::AcqRel))
+        {
+            return Ok(false);
+        }
+        self.request_interrupt(1, 0)?;
+        self.check_active_interrupt()?;
+        Ok(true)
+    }
+
+    /// With nothing left to run, a program its embedder can still interrupt
+    /// waits for that, as `Effect.never` waits for `SIGINT` on JS and Go.
+    #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+    fn await_host_interrupt(&mut self) -> Result<bool, Error> {
+        if self.host_interrupt.is_none() {
+            return Ok(false);
+        }
+        while !self.deliver_host_interrupt()? {
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(true)
     }
 
     pub(super) fn register_timer(&mut self, delay_ns: u64, action: TimerAction) -> usize {
@@ -229,6 +263,9 @@ impl Machine<'_, '_> {
             if self.test_wall_deadline.is_some_and(|d| Instant::now() >= d) {
                 self.test_wall_deadline = None;
                 self.interrupt_active_fiber()?;
+                return Ok(!self.run_queue.is_empty());
+            }
+            if self.deliver_host_interrupt()? {
                 return Ok(!self.run_queue.is_empty());
             }
             if self.sandbox.abort.is_none()

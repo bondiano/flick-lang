@@ -1,0 +1,9 @@
+// Serves the routes until a request to `/close`, and ends.
+module App.Main exposing (main)
+
+import App.Routes
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  try provide Http.Server.layer_services { App.Routes.serve_until_closed () } with
+  | Http.ServerError.ServeError message -> App.fail message

@@ -74,6 +74,18 @@ pub(super) struct SandboxRuntime {
     pub(super) saved_heap_limit: SavedHeapLimit,
 }
 
+impl SandboxRuntime {
+    /// Whether the run bounds its fuel, stack, wall time or heap: work
+    /// moved to another VM would escape those bounds.
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub(super) fn bounds_work(&self) -> bool {
+        self.fuel_limited
+            || self.max_stack_depth.is_some()
+            || self.wall_deadline.is_some()
+            || matches!(self.saved_heap_limit, SavedHeapLimit::Restore(_))
+    }
+}
+
 impl Default for SandboxRuntime {
     fn default() -> Self {
         Self {

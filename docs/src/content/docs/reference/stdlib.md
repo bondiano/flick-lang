@@ -127,6 +127,46 @@ For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
 Every export of the pinned Effect is wrapped or decided in a manifest that
 a linter checks, see [Effect coverage](../runtime/#effect-coverage).
 
+## Type-level functions
+
+Core gives type-level programs a library of ordinary `type let`s, which
+reduce wherever a type is written (see [Type-level functions](../syntax/)).
+Each recursion in it passes a smaller part of one argument at every call,
+and an argument is computed only when the body uses it.
+
+- `Row`: `Not`, `And`, `Or`, `Xor` and `If` over `Truth`, and `Compose`.
+  `And No t` is `No` even with `t` unknown.
+- `List`:
+  - folds and maps: `Map`, `FoldLeft`, `FoldRight`, `MapIndexed`, `FlatMap`;
+  - shapes: `Reverse`, `Repeat`, `Drop`, `Append`, `Concat`, `Length`;
+  - search: `Filter`, `Find`, `Any` and `All` (`Any` and `All` stop at the
+    first item that decides);
+  - `ZipWith`, which stops at the shorter list;
+  - grids: `Chunks` (`Chunks 0` gives `[]`, and the last group keeps what is
+    left), `Rectangular`, and `Transpose`, which cuts a ragged grid to its
+    shortest row;
+  - finite sets compared by structure: `Contains`, `Dedup`, `Union`,
+    `Intersection`, `Difference`. A comparison with an unknown item waits.
+- `List` for text:
+  - `Chars` splits a symbol into its Unicode scalars;
+  - `ParseNat` gives the exact value of a line of ASCII digits, or
+    `Err EmptyLine` or `Err (NotADigit c)`;
+  - `SplitOn` keeps every segment;
+  - `ParseLines` keeps an empty line inside a report and drops the one after
+    its final line feed.
+- `Result`: the kind `Outcome e a = Ok a | Err e`, with `Map`, and
+  `Traverse`, which gives the first error from the left.
+
+```flick
+import Result exposing (Outcome(..))
+import List exposing (NatError(..))
+
+type Parsed (r : Outcome NatError (List Nat)) = Parsed
+
+first_error : Parsed (Result.Traverse List.ParseNat [['1'], [], ['2']]) -> Parsed (Err EmptyLine)
+let first_error p = p
+```
+
 ## Numbers
 
 `Ord Float` is a total order: `-Infinity` < finite numbers < `Infinity` <

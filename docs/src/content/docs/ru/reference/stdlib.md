@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: cabef96653f92bec
+source_hash: 6c17aa263130925e
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -131,6 +131,48 @@ source_hash: cabef96653f92bec
 У каждого экспорта закреплённой версии Effect есть обёртка или другое
 явно записанное решение в манифесте. Это проверяет линтер;
 см. [покрытие Effect](../runtime/#покрытие-effect).
+
+## Функции уровня типов
+
+Core даёт программам уровня типов библиотеку обычных `type let`, которые
+вычисляются везде, где записан тип (см. [функции уровня типов](../syntax/)).
+Каждая рекурсия в ней передаёт при каждом вызове меньшую часть одного
+аргумента, а аргумент вычисляется, только когда тело его использует.
+
+- `Row`: `Not`, `And`, `Or`, `Xor` и `If` над `Truth`, а также `Compose`.
+  `And No t` — это `No`, даже когда `t` неизвестно.
+- `List`:
+  - свёртки и отображения: `Map`, `FoldLeft`, `FoldRight`, `MapIndexed`,
+    `FlatMap`;
+  - форма списка: `Reverse`, `Repeat`, `Drop`, `Append`, `Concat`, `Length`;
+  - поиск: `Filter`, `Find`, `Any` и `All` (`Any` и `All` останавливаются
+    на первом решающем элементе);
+  - `ZipWith`, который останавливается на коротком списке;
+  - сетки: `Chunks` (`Chunks 0` даёт `[]`, последняя группа хранит
+    остаток), `Rectangular` и `Transpose`, который обрезает неровную сетку
+    по самой короткой строке;
+  - конечные множества со структурным сравнением: `Contains`, `Dedup`,
+    `Union`, `Intersection`, `Difference`. Сравнение с неизвестным
+    элементом ждёт.
+- `List` для текста:
+  - `Chars` разбивает символ на скаляры Unicode;
+  - `ParseNat` даёт точное значение строки из цифр ASCII либо
+    `Err EmptyLine` или `Err (NotADigit c)`;
+  - `SplitOn` сохраняет каждый сегмент;
+  - `ParseLines` сохраняет пустую строку внутри отчёта и отбрасывает строку
+    после завершающего перевода строки.
+- `Result`: вид `Outcome e a = Ok a | Err e` с `Map` и `Traverse`, который
+  возвращает первую ошибку слева.
+
+```flick
+import Result exposing (Outcome(..))
+import List exposing (NatError(..))
+
+type Parsed (r : Outcome NatError (List Nat)) = Parsed
+
+first_error : Parsed (Result.Traverse List.ParseNat [['1'], [], ['2']]) -> Parsed (Err EmptyLine)
+let first_error p = p
+```
 
 ## Числа
 
