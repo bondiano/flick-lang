@@ -24,6 +24,7 @@ pub mod manifest;
 pub mod markdown;
 pub mod numeric;
 pub mod opt;
+mod parallel;
 pub mod plugin;
 pub mod project;
 #[cfg(feature = "ide")]

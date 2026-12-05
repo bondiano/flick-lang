@@ -1,0 +1,49 @@
+//! Work spread over the available cores, its results in the order of its
+//! items. wasm32 has no threads, so everything runs in turn there.
+
+/// `f` of each item, in order, spread over the available cores.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parallel<T: Send>(items: &[usize], f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    use std::panic;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    // the checker recurses deeply, like on the main thread
+    const STACK: usize = 8 << 20;
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(items.len());
+    if workers <= 1 {
+        return items.iter().map(|&i| f(i)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut results: Vec<(usize, T)> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                thread::Builder::new()
+                    .stack_size(STACK)
+                    .spawn_scoped(scope, || {
+                        let mut done = Vec::new();
+                        loop {
+                            let k = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&i) = items.get(k) else {
+                                return done;
+                            };
+                            done.push((k, f(i)));
+                        }
+                    })
+                    .expect("spawn a checker thread")
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| panic::resume_unwind(e)))
+            .collect()
+    });
+    results.sort_unstable_by_key(|(k, _)| *k);
+    results.into_iter().map(|(_, t)| t).collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn parallel<T>(items: &[usize], f: impl Fn(usize) -> T) -> Vec<T> {
+    items.iter().map(|&i| f(i)).collect()
+}

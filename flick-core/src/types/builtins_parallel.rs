@@ -1,0 +1,76 @@
+//! Checks every built-in module on the available cores once their
+//! interfaces are known: a module needs only the interfaces of the ones
+//! before it, so its check waits for no other.
+
+use super::lazy::check_builtin_step;
+use super::{ALLOWED, builtin_sources};
+use crate::diagnostics::Diagnostic;
+use crate::iface::Interface;
+use crate::parallel::parallel;
+use crate::resolve::Module;
+use crate::types::env::Builtins;
+use crate::types::{BuiltinCheckMode, NativeOverrideEnv, Typing};
+
+/// Modules a thread checks in turn: it learns the interfaces before the
+/// first of them once, then adds each one it passes.
+const CHUNK: usize = 4;
+
+/// A built-in module checked in full against the interfaces before it.
+pub struct Checked<R> {
+    /// What `each` made of the module and its typing.
+    pub value: R,
+    /// The interface this check found.
+    pub interface: Interface,
+    /// What the check said, apart from the warnings a built-in module may have.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Checks each built-in module in full against `interfaces`, those of the
+/// modules before it, and gives the checks in the order of the modules.
+pub fn check_after<R: Send>(
+    interfaces: &'static [Interface],
+    stages_by_class: bool,
+    skip_ir_types: bool,
+    each: &(dyn Fn(&Module, &Typing) -> R + Sync),
+) -> Vec<Checked<R>> {
+    let modules = builtin_sources();
+    assert_eq!(
+        modules.len(),
+        interfaces.len(),
+        "an interface for each built-in module"
+    );
+    let starts: Vec<usize> = (0..modules.len()).step_by(CHUNK).collect();
+    let chunks = parallel(&starts, |start| {
+        let mut known = Builtins::borrowing(&interfaces[..start]);
+        (start..modules.len().min(start + CHUNK))
+            .map(|i| {
+                let (name, text) = modules[i];
+                let mut made = None;
+                let interface = check_builtin_step(
+                    name,
+                    text,
+                    modules,
+                    &interfaces[..i],
+                    &known,
+                    stages_by_class,
+                    skip_ir_types,
+                    true,
+                    BuiltinCheckMode::Full,
+                    NativeOverrideEnv::builtins(),
+                    &mut |module, typing, mut diagnostics| {
+                        diagnostics.retain(|d| !ALLOWED.contains(&d.code));
+                        made = Some((each(module, typing), diagnostics));
+                    },
+                );
+                known.add_borrowed(&interfaces[i]);
+                let (value, diagnostics) = made.expect("a built-in check finishes");
+                Checked {
+                    value,
+                    interface,
+                    diagnostics,
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    chunks.into_iter().flatten().collect()
+}

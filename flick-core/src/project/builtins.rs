@@ -234,65 +234,85 @@ fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
     bundle
 }
 
+/// What lowering one built-in module makes, before its spans name its place
+/// in the bundle.
+#[cfg(not(target_arch = "wasm32"))]
+struct Lowered {
+    file: FileId,
+    source: BuiltinSource,
+    module: ir::Module,
+    alternatives: Vec<ir::NativeAlternative>,
+    declarations: Arc<Interface>,
+}
+
+/// Checks each built-in module against the interfaces before it, on the
+/// available cores, and lowers it.
 #[cfg(not(target_arch = "wasm32"))]
 fn lower_builtins(stages_by_class: bool) -> BuiltinModules {
-    let mut bundle = BuiltinModules {
-        modules: vec![],
-        sources: vec![],
-        alternatives: vec![],
-        declarations: vec![],
-    };
-    let ((), elapsed) = timed(|| {
-        let interfaces = types::check_each(
-            types::builtin_sources(),
-            stages_by_class,
-            |module, typing| {
-                let file = FileId::new(
-                    u32::try_from(bundle.sources.len()).expect("built-in source count fits u32"),
-                );
-                #[cfg(not(target_arch = "wasm32"))]
-                let (mut lowered, local_schemes) =
-                    ir::lower_with_local_schemes(module, typing).expect("built-in modules compile");
-                #[cfg(target_arch = "wasm32")]
-                let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
-                let mut relocate = |span: &mut flick_ir::Span| {
-                    assert_eq!(
-                        span.file, module.file,
-                        "a built-in check has one source file"
-                    );
-                    span.file = file;
-                };
-                lowered.each_span_mut(&mut relocate);
-                // the browser compiler builds for the default environment alone
-                #[cfg(not(target_arch = "wasm32"))]
-                let mut alternatives =
-                    ir::native_alternatives(module, typing).expect("built-in modules compile");
-                #[cfg(target_arch = "wasm32")]
-                let mut alternatives: Vec<ir::NativeAlternative> = Vec::new();
-                for alternative in &mut alternatives {
-                    alternative.each_span_mut(&mut relocate);
-                }
-                bundle.alternatives.push(alternatives);
-                bundle.sources.push(BuiltinSource {
+    let (bundle, elapsed) = timed(|| {
+        let interfaces = types::builtins_of(stages_by_class);
+        let checked = types::check_after(interfaces, stages_by_class, false, &|module, typing| {
+            let (module_ir, local_schemes) =
+                ir::lower_with_local_schemes(module, typing).expect("built-in modules compile");
+            let mut declarations = typing.declarations.clone();
+            if !local_schemes.is_empty() {
+                Arc::make_mut(&mut declarations).local_schemes = local_schemes;
+            }
+            Lowered {
+                file: module.file,
+                source: BuiltinSource {
                     name: format!("<builtin>/{}.fl", module.name),
                     text: module.text.to_owned(),
-                });
-                bundle.modules.push(lowered);
-                #[cfg(not(target_arch = "wasm32"))]
-                let mut decl = typing.declarations.clone();
-                #[cfg(not(target_arch = "wasm32"))]
-                if !local_schemes.is_empty() {
-                    Arc::make_mut(&mut decl).local_schemes = local_schemes;
-                }
-                #[cfg(target_arch = "wasm32")]
-                let decl = typing.declarations.clone();
-                bundle.declarations.push(decl);
-            },
-        );
-        for (module, interface) in bundle.modules.iter_mut().zip(&interfaces) {
-            assert_eq!(module.name, interface.module, "a module and its interface");
-            ir::fill_exports(module, interface);
+                },
+                module: module_ir,
+                alternatives: ir::native_alternatives(module, typing)
+                    .expect("built-in modules compile"),
+                declarations,
+            }
+        });
+        let mut bundle = BuiltinModules {
+            modules: Vec::with_capacity(checked.len()),
+            sources: Vec::with_capacity(checked.len()),
+            alternatives: Vec::with_capacity(checked.len()),
+            declarations: Vec::with_capacity(checked.len()),
+        };
+        for (i, checked) in checked.into_iter().enumerate() {
+            let Lowered {
+                file: checked_in,
+                source,
+                mut module,
+                mut alternatives,
+                declarations,
+            } = checked.value;
+            assert!(
+                checked.diagnostics.is_empty(),
+                "built-in module {} does not check: {:?}",
+                module.name,
+                checked.diagnostics
+            );
+            let file = FileId::new(u32::try_from(i).expect("built-in source count fits u32"));
+            let mut relocate = |span: &mut flick_ir::Span| {
+                assert_eq!(
+                    span.file, checked_in,
+                    "a built-in check has one source file"
+                );
+                span.file = file;
+            };
+            module.each_span_mut(&mut relocate);
+            for alternative in &mut alternatives {
+                alternative.each_span_mut(&mut relocate);
+            }
+            assert_eq!(
+                module.name, checked.interface.module,
+                "a module and its interface"
+            );
+            ir::fill_exports(&mut module, &checked.interface);
+            bundle.modules.push(module);
+            bundle.sources.push(source);
+            bundle.alternatives.push(alternatives);
+            bundle.declarations.push(declarations);
         }
+        bundle
     });
     debug!(
         modules = bundle.modules.len(),
