@@ -43,6 +43,8 @@ import Bridge exposing (
   cell_editor_text,
   clear_autosave_and_hash,
   copy_text,
+  debug_command,
+  debug_location,
   editor_text,
   eval_phrase,
   focus_editor,
@@ -256,6 +258,7 @@ append_cell : Atom.Writable Model -> String -> CellOutput ->{Atom.Write} Unit
 let append_cell model input output =
   let m = Atom.current model
   let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
+  let paused_at = debug_location ()
   update model (fun cur -> {
     ...cur
     cells = cur.cells ++ [cell]
@@ -263,6 +266,7 @@ let append_cell model input output =
     in_flight = ""
     live_stdout = ""
     live_stderr = ""
+    paused_at = paused_at
   })
   if (PeerIO.peer_status ()).role == "host" then PeerIO.publish cell
   scroll_transcript ()
@@ -677,6 +681,23 @@ let run_inspect model raw command arg =
   append_cell model raw output
   update model ({ ..._; running = false })
 
+run_debug : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+let run_debug model raw =
+  update model (fun cur -> {
+    ...cur
+    running = true
+    in_flight = raw
+    live_stdout = ""
+    live_stderr = ""
+    status_note = ""
+  })
+  scroll_transcript ()
+  let output =
+    try debug_command raw with
+    | JsError err -> info_output "fault" err.message
+  append_cell model raw output
+  update model ({ ..._; running = false })
+
 run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
 let run_fix_preview model raw =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
@@ -927,6 +948,17 @@ let web_repl_commands = [
   ":provide",
   ":image",
   ":rerun",
+  ":break",
+  ":breaks",
+  ":delete",
+  ":continue",
+  ":step",
+  ":next",
+  ":finish",
+  ":stack",
+  ":frame",
+  ":locals",
+  ":abort",
   ":backend",
   ":reset",
   ":clear",
@@ -1096,6 +1128,8 @@ let dispatch_query_or_tool model locale trimmed cmd rest =
       | ":time" -> run_time model locale trimmed rest
       | ":image" -> run_image model locale trimmed rest
       | ":rerun" -> run_rerun model locale trimmed rest
+      | ":break" | ":breaks" | ":delete" | ":continue" | ":step" | ":next" | ":finish" | ":stack" | ":frame" | ":locals" | ":abort" ->
+        run_debug model trimmed
       | _ -> report_unknown_command model locale trimmed cmd
 
 dispatch_colon_command : Atom.Writable Model -> Model -> String ->{Atom.Write, Async} Unit

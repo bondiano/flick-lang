@@ -103,6 +103,7 @@ impl SuspendedTier1 {
             registers,
             stdout: preview(&self.state.stdout, MAX_OUTPUT_CHARS),
             stderr: preview(&self.state.stderr, MAX_OUTPUT_CHARS),
+            returned: (self.debug.as_deref()).and_then(|run| run.returned().map(str::to_owned)),
             stop,
             continuations,
         }
@@ -171,12 +172,13 @@ impl SuspendedTier1 {
             helper,
             locals: FrameNames::dedup(locals),
             handlers,
+            result: names.result(ir_code),
         }
     }
 }
 
 /// A named value in full Flick syntax, shortened, unlike a raw register.
-fn value_preview(heap: &Heap, reg: &RegVal) -> String {
+pub(super) fn value_preview(heap: &Heap, reg: &RegVal) -> String {
     match reg {
         RegVal::Value(value) => render_value(heap, value).map_or_else(
             |_| register_preview(heap, reg),

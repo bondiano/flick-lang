@@ -9,6 +9,7 @@
 //! and `reset`.
 
 mod compile;
+mod debug;
 mod js_emit;
 #[cfg(test)]
 mod measure_tests;

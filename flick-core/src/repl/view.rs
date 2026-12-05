@@ -13,7 +13,7 @@ use crate::iface::Namespace;
 use crate::project::{Compilation, ModuleCache, TargetOverride};
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
-use crate::types::show_signature;
+use crate::types::{Type, show_signature};
 
 /// Synthetic module name used for all REPL code-view compilations.
 pub const VIEW_MODULE: &str = "Repl.View";
@@ -32,6 +32,8 @@ pub struct CheckedView {
     pub is_task: bool,
     /// Formatted phrase type or value-binding signatures for display headers.
     pub signature: Option<String>,
+    /// The checked type of an expression phrase's `it`.
+    pub value_type: Option<Type>,
     /// Virtual input file id for rendering placed diagnostics.
     pub input: FileId,
 }
@@ -112,6 +114,7 @@ impl Session {
             entry_names,
             is_task,
             signature,
+            value_type,
             input: file,
         })
     }

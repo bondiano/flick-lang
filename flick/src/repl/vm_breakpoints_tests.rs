@@ -1,0 +1,267 @@
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use crate::repl::debug_command::{BreakTarget, DebugCommand, Resume, parse};
+use crate::repl::engine::{EngineResponse, ReplEngine};
+use crate::repl::vm_engine::VmReplEngine;
+
+fn no_interrupt() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}
+
+/// The result line of a phrase or command that succeeds.
+fn ok(engine: &mut VmReplEngine, input: &str) -> String {
+    let response = match input.strip_prefix(':') {
+        Some(_) => {
+            let (cmd, rest) = input.split_once(' ').unwrap_or((input, ""));
+            let command = parse(cmd, rest)
+                .expect("a debugger command")
+                .expect("valid");
+            engine.debugger(command, no_interrupt())
+        }
+        None => engine.eval(input, no_interrupt()),
+    };
+    match response {
+        EngineResponse::Output { result, .. } => result.unwrap_or_default(),
+        other => panic!("`{input}` failed: {other:?}"),
+    }
+}
+
+const FACT: &str = "let rec fact n = if n <= 1 then 1 else n * fact (n - 1)";
+
+#[test]
+fn a_function_breakpoint_stops_each_call_with_typed_values() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, FACT);
+    assert_eq!(
+        ok(&mut engine, ":break fact"),
+        "breakpoint 1 at Repl.P1.fact"
+    );
+    let stop = ok(&mut engine, "fact 3");
+    assert!(
+        stop.starts_with("stopped at breakpoint 1 in Repl.P1.fact"),
+        "{stop}"
+    );
+    assert!(stop.ends_with("\n  n = 3 : Int"), "{stop}");
+    assert_eq!(engine.debug_location().as_deref(), Some("Repl.P1.fact:1"));
+    let stop = ok(&mut engine, ":continue");
+    assert!(stop.ends_with("\n  n = 2 : Int"), "{stop}");
+    assert_eq!(
+        ok(&mut engine, "n * 10"),
+        "20 : Int",
+        "a phrase sees the frame"
+    );
+    let stack = ok(&mut engine, ":stack");
+    assert_eq!(stack.lines().count(), 2, "{stack}");
+    assert_eq!(
+        ok(&mut engine, ":frame 1").lines().nth(1),
+        Some("  n = 3 : Int")
+    );
+    assert_eq!(
+        ok(&mut engine, "n"),
+        "3 : Int",
+        "a phrase sees the selected frame"
+    );
+    assert_eq!(ok(&mut engine, ":breaks"), "1  at Repl.P1.fact");
+    ok(&mut engine, ":delete 1");
+    assert_eq!(ok(&mut engine, ":continue"), "6 : Int");
+    assert_eq!(engine.debug_location(), None);
+    assert_eq!(
+        ok(&mut engine, "fact 4"),
+        "24 : Int",
+        "no breakpoint, no debugger"
+    );
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn next_steps_over_a_call_step_enters_it_and_finish_prints_the_result() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, FACT);
+    ok(&mut engine, "let twice n = fact n + fact n");
+    ok(&mut engine, ":break twice");
+    ok(&mut engine, "twice 3");
+    let next = ok(&mut engine, ":next");
+    assert!(next.starts_with("stopped in Repl.P2.twice"), "{next}");
+    let step = ok(&mut engine, ":step");
+    assert!(step.starts_with("stopped in Repl.P1.fact"), "{step}");
+    assert!(step.ends_with("n = 3 : Int"), "{step}");
+    let finish = ok(&mut engine, ":finish");
+    assert!(finish.starts_with("stopped in Repl.P2.twice"), "{finish}");
+    assert!(finish.contains("\nreturned 6 : Int\n"), "{finish}");
+    assert_eq!(ok(&mut engine, ":finish"), "12 : Int");
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn break_error_stops_inside_a_handler_and_the_stack_lists_it() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "effect Ask =\n  ask : Unit ->{} Int");
+    ok(&mut engine, "type error Oops = Oops Int");
+    ok(
+        &mut engine,
+        "let check () = if Ask.ask () > 0 then Fail.fail (Oops 1) else 0",
+    );
+    ok(
+        &mut engine,
+        "let run_check () = try check () with | Ask.ask () -> 42",
+    );
+    assert_eq!(
+        ok(&mut engine, ":break error"),
+        "breakpoint 1 on a raised error or defect"
+    );
+    let stop = ok(&mut engine, "run_check ()");
+    assert!(stop.starts_with("stopped on a raised error"), "{stop}");
+    assert!(stop.contains("under handlers of Repl.P1.Ask.ask"), "{stop}");
+    assert!(
+        engine.debug_location().is_some(),
+        "the prompt shows the stop"
+    );
+    let stack = ok(&mut engine, ":stack --handlers");
+    assert!(
+        stack.contains("Repl.P4.run_check") && stack.contains("handles Repl.P1.Ask.ask"),
+        "{stack}"
+    );
+    assert!(matches!(
+        engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt()),
+        EngineResponse::TypedError { .. }
+    ));
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn abort_inside_a_scope_runs_its_finalizers_exactly_once() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let! log = Ref.make []");
+    ok(&mut engine, FACT);
+    ok(
+        &mut engine,
+        "guarded : Ref (List String) ->{} Int\nlet guarded l = scope {\n  Scope.add_finalizer (task { Ref.set l (Ref.get l ++ [\"finalized\"]) })\n  fact 3\n}",
+    );
+    ok(&mut engine, ":break fact");
+    assert!(ok(&mut engine, "guarded log").contains("n = 3 : Int"));
+    let before = ok(&mut engine, "Ref.get log");
+    assert!(
+        before.starts_with("[] : List"),
+        "not finalized yet: {before}"
+    );
+    // Stepping is on, yet the finalizers run through without a stop.
+    assert!(ok(&mut engine, ":step").starts_with("stopped in Repl.P2.fact"));
+    assert!(matches!(
+        engine.debugger(DebugCommand::Abort, no_interrupt()),
+        EngineResponse::Interrupted { .. }
+    ));
+    assert_eq!(engine.debug_location(), None);
+    let after = ok(&mut engine, "Ref.get log");
+    assert!(after.starts_with("[\"finalized\"] : List"), "once: {after}");
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn a_line_breakpoint_and_an_operation_breakpoint_stop() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, FACT);
+    ok(&mut engine, ":break op Console.stdout_line");
+    let stop = ok(&mut engine, "Host.Console.stdout_line (show (fact 2))");
+    assert!(stop.starts_with("stopped at breakpoint 1"), "{stop}");
+    assert!(matches!(
+        engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt()),
+        EngineResponse::Output { ref stdout, .. } if stdout == "2\n"
+    ));
+    let missing = engine.debugger(
+        DebugCommand::Break(BreakTarget::Line {
+            file: "Missing.fl".to_owned(),
+            line: 3,
+        }),
+        no_interrupt(),
+    );
+    assert!(matches!(missing, EngineResponse::Error { .. }));
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn breakpoints_survive_a_reload_or_are_reported_dropped() {
+    use std::{env, fs, process};
+
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::engine::{ReloadMode, ReloadOutcome};
+    use crate::repl::vm_project::ProjectContext;
+
+    let dir = env::temp_dir().join(format!("flick-repl-breaks-{}", process::id()));
+    fs::create_dir_all(&dir).expect("a temp dir");
+    let file = dir.join("Calc.fl");
+    let source = "module Calc exposing (sum_to)\n\nsum_to : Int -> Int\nlet rec sum_to n =\n  if n <= 0 then 0\n  else n + sum_to (n - 1)\n";
+    fs::write(&file, source).expect("write Calc.fl");
+    let project = ProjectContext {
+        start_dir: dir.clone(),
+        explicit_project: None,
+    };
+    let mut engine = VmReplEngine::with_project(PrintOptions::plain(), project);
+    let loaded = engine.load_file(&file.to_string_lossy());
+    assert!(
+        matches!(loaded, EngineResponse::Output { .. }),
+        "{loaded:?}"
+    );
+    assert_eq!(
+        ok(&mut engine, ":break Calc.fl:5"),
+        "breakpoint 1 at Calc.fl:5"
+    );
+    assert_eq!(
+        ok(&mut engine, ":break Calc.sum_to"),
+        "breakpoint 2 at Calc.sum_to"
+    );
+    let stop = ok(&mut engine, "Calc.sum_to 2");
+    assert!(stop.starts_with("stopped at breakpoint 2"), "{stop}");
+    let stop = ok(&mut engine, ":continue");
+    assert!(
+        stop.starts_with("stopped at breakpoint 1 in Calc.sum_to (") && stop.contains("Calc.fl:5)"),
+        "{stop}"
+    );
+    assert!(matches!(
+        engine.debugger(DebugCommand::Abort, no_interrupt()),
+        EngineResponse::Interrupted { .. }
+    ));
+
+    // The same lines in a changed body: both stay.
+    let changed = source.replace("else n + sum_to (n - 1)", "else sum_to (n - 1) + n");
+    fs::write(&file, changed).expect("rewrite");
+    let outcome = engine.reload(ReloadMode::HotSwap);
+    assert!(
+        matches!(outcome, ReloadOutcome::HotSwapped { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        ok(&mut engine, ":breaks"),
+        "1  at Calc.fl:5\n2  at Calc.sum_to"
+    );
+
+    // Neither the line nor the function exists any more.
+    fs::write(
+        &file,
+        "module Calc exposing (one)\n\none : Int\nlet one = 1\n",
+    )
+    .expect("rewrite");
+    let outcome = match engine.reload(ReloadMode::HotSwap) {
+        ReloadOutcome::NeedsConfirmation { .. } => engine.reload(ReloadMode::ForceFull),
+        other => other,
+    };
+    let ReloadOutcome::FullReloaded { notices, .. } = outcome else {
+        panic!("a full reload: {outcome:?}");
+    };
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("dropped breakpoint 1 at Calc.fl:5")),
+        "{notices:?}"
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("dropped breakpoint 2 at Calc.sum_to")),
+        "{notices:?}"
+    );
+    assert_eq!(ok(&mut engine, ":breaks"), "no breakpoints");
+    engine.shutdown().expect("no leaked VM roots");
+    let _ = fs::remove_dir_all(&dir);
+}

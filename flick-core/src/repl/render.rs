@@ -189,6 +189,12 @@ fn offset(n: usize) -> u32 {
 }
 
 impl Layout {
+    /// The runs of the text copied from the input, as (module offset, input
+    /// offset, length).
+    pub(super) fn runs(&self) -> &[(u32, u32, u32)] {
+        &self.runs
+    }
+
     pub(super) fn generated(&mut self, text: &str) {
         self.text.push_str(text);
     }

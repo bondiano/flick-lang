@@ -13,6 +13,7 @@ use flick_core::repl::{PrintOptions, ReplCompletion, SearchLimit};
 use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::debug_command::DebugCommand;
 use super::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
 };
@@ -132,6 +133,14 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     ActiveModule {
+        reply: Sender<Result<Option<String>, String>>,
+    },
+    Debugger {
+        command: DebugCommand,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    DebugLocation {
         reply: Sender<Result<Option<String>, String>>,
     },
     TrackedWatchPaths {
@@ -283,6 +292,11 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::DebugLocation { reply } => {
+                if send_guarded(&reply, || engine.debug_location()) {
+                    return;
+                }
+            }
             WorkerRequest::TrackedWatchPaths { reply } => {
                 if send_guarded(&reply, || engine.tracked_watch_paths()) {
                     return;
@@ -384,6 +398,14 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.eval(&input, interrupt))),
+        ),
+        WorkerRequest::Debugger {
+            command,
+            interrupt,
+            reply,
+        } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.debugger(command, interrupt))),
         ),
         WorkerRequest::Handle {
             expr,
@@ -512,6 +534,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
         | WorkerRequest::ActiveModule { .. }
+        | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }
         | WorkerRequest::TakeStartupNotice { .. }
         | WorkerRequest::TakeLastCommitted { .. }

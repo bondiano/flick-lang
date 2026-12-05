@@ -83,6 +83,9 @@ impl VmReplEngine {
         input: &str,
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
+        if self.debugging() {
+            return self.eval_debugged(plan, input, &interrupt);
+        }
         let entry = MemoryName::new(&plan.module, "it");
         let show_entry = plan
             .show_fn

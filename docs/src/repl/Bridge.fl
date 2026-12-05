@@ -20,6 +20,8 @@ module Bridge exposing (
   copy_text,
   take_live_streams,
   eval_phrase,
+  debug_command,
+  debug_location,
   inspect_query,
   ir_query,
   bytecode_query,
@@ -132,6 +134,16 @@ eval_phrase : String ->{Async; JsError} CellOutput
 foreign eval_phrase from "./bridge.ts" "evalPhrase"
   arity 1
   catch JsError.from_js
+
+debug_command : String ->{Async; JsError} CellOutput
+foreign debug_command from "./bridge.ts" "debugCommand"
+  arity 1
+  catch JsError.from_js
+
+/// Where a debugger stop paused a phrase, `Module.fn:42`, or `""`.
+debug_location : Unit ->{} String
+foreign debug_location from "./bridge.ts" "debugLocation"
+  arity 0
 
 inspect_query : String -> String ->{Async; JsError} CellOutput
 foreign inspect_query from "./bridge.ts" "inspectQuery"

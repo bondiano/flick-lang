@@ -16,6 +16,7 @@ use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit
 use super::bytecode::BytecodeView;
 use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::debug_command::{DebugCommand, NEEDS_VM};
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
 
@@ -501,6 +502,19 @@ pub trait ReplEngine {
             "stepping requires the vm backend (active backend: {})",
             self.backend_name()
         ))
+    }
+
+    /// Runs a debugger command, which only the VM engine has.
+    fn debugger(&mut self, _command: DebugCommand, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: NEEDS_VM.to_owned(),
+        }
+    }
+
+    /// Where a paused phrase stopped, `Module.fn:42`, for the prompt.
+    fn debug_location(&self) -> Option<String> {
+        None
     }
 
     /// Stops any running background jobs and verifies clean teardown.

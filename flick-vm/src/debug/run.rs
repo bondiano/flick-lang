@@ -85,6 +85,8 @@ pub(crate) struct DebugRun {
     failure_seen: Option<ObjectId>,
     stop: Option<StopReason>,
     stop_depth: Option<usize>,
+    /// What the frame a `StepMode::Out` leaves returned.
+    returned: Option<String>,
 }
 
 impl DebugRun {
@@ -102,6 +104,7 @@ impl DebugRun {
 
     /// Continues after the last stop in `mode`.
     pub(crate) fn resume(&mut self, mode: StepMode) {
+        self.returned = None;
         self.mode = mode;
         self.origin = self.stop_depth.unwrap_or(usize::MAX);
         self.resume = matches!(
@@ -118,6 +121,21 @@ impl DebugRun {
 
     pub(crate) fn take_resume(&mut self) -> bool {
         mem::take(&mut self.resume)
+    }
+
+    /// Whether a return should be recorded: stepping out reports the value
+    /// the frame it leaves returns, the last return before the stop.
+    pub(crate) fn wants_return(&self) -> bool {
+        self.mode == StepMode::Out
+    }
+
+    pub(crate) fn set_returned(&mut self, text: Option<String>) {
+        self.returned = text;
+    }
+
+    /// The value the frame a `StepMode::Out` left returned, in Flick syntax.
+    pub(crate) fn returned(&self) -> Option<&str> {
+        self.returned.as_deref()
     }
 
     /// The stop the last batch of steps ended on, if any.
@@ -258,9 +276,14 @@ impl DebugRun {
                 .filter(|span| entering && span.file == *file && codes.contains(&site.code))
                 .is_some_and(|span| (*start..*end).contains(&span.start))
                 .then_some(*id),
+            // `Console` names `Host.Console` too: an effect by its last segments.
             Armed::Operation { id, effect, op } => site
                 .operation
-                .is_some_and(|(e, o)| e == effect && o == op)
+                .is_some_and(|(e, o)| {
+                    o == op
+                        && e.strip_suffix(effect.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+                })
                 .then_some(*id),
         })
     }

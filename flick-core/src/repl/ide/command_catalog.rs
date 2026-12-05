@@ -130,6 +130,35 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
         "re-run a recorded phrase by number (e.g. to recreate a lost `let!` binding)",
     ),
     (
+        ":break",
+        "stop at a function, a file line, an operation or a raised failure (VM)",
+    ),
+    (":breaks", "list the breakpoints"),
+    (":delete", "delete a breakpoint by number"),
+    (":continue", "run the paused phrase on to its next stop"),
+    (
+        ":step",
+        "step the paused phrase to the next line, into calls",
+    ),
+    (
+        ":next",
+        "step the paused phrase to the next line, over calls",
+    ),
+    (
+        ":finish",
+        "run the paused phrase until its function returns",
+    ),
+    (
+        ":stack",
+        "list the paused phrase's frames (`--handlers` with their handlers)",
+    ),
+    (
+        ":frame",
+        "select a frame of the paused phrase and show its values",
+    ),
+    (":locals", "show the selected frame's values"),
+    (":abort", "end the paused phrase, running its finalizers"),
+    (
         ":time",
         "measure wall time (and VM dispatch/frame counts or replay build/run split)",
     ),

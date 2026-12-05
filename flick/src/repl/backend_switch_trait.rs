@@ -13,6 +13,7 @@ use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
 use super::bytecode::BytecodeView;
 use super::compare::{CompareConfig, ComparePlan, run_compare};
 use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::debug_command::DebugCommand;
 use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
     ReplEngine, StructuredDiag, WatchReloadHandle,
@@ -352,6 +353,14 @@ impl ReplEngine for SwitchingReplEngine {
     #[cfg(feature = "vm")]
     fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
         self.active_mut().debug_action(action)
+    }
+
+    fn debugger(&mut self, command: DebugCommand, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.active_mut().debugger(command, interrupt)
+    }
+
+    fn debug_location(&self) -> Option<String> {
+        self.active_ref().debug_location()
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

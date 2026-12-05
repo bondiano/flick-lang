@@ -117,14 +117,25 @@ interface VmOutcomeJson {
   readonly limit?: string;
   readonly message?: string;
   readonly stdout?: string;
+  /** A debugger stop's report and where it stopped (`kind: "stopped"`). */
+  readonly report?: string;
+  readonly location?: string | null;
 }
 
 interface VmStepJson {
-  readonly status: "yielded" | "completed" | "faulted";
+  readonly status: "yielded" | "completed" | "faulted" | "stopped";
   readonly fuelUsed?: number;
   readonly outcome?: VmOutcomeJson;
   readonly message?: string;
   readonly stdout?: string;
+  readonly report?: string;
+  readonly location?: string | null;
+}
+
+/** The expression phrase a debugger stop paused, until it ends. */
+interface PausedPhrase {
+  readonly raw: RawSubmitOk;
+  readonly compiled: CompiledPhrasePayload;
 }
 
 let wasmLoaded = false;
@@ -132,6 +143,7 @@ let compiler: ReplSession | undefined;
 let vm: ReplVmSession | undefined;
 let interruptView: Int32Array | undefined;
 let interruptRequested = false;
+let paused: PausedPhrase | undefined;
 
 const post = (event: VmWorkerEvent): void => {
   postMessage(event);
@@ -316,6 +328,11 @@ const runCooperativeVm = async (
   if (!started.ok) {
     return started.outcome ?? { kind: "fault", message: "failed to start VM evaluation" };
   }
+  return stepCooperativeVm(session);
+};
+
+/** Steps the active phrase to its outcome or, with breakpoints set, a stop. */
+const stepCooperativeVm = async (session: ReplVmSession): Promise<VmOutcomeJson> => {
   while (true) {
     if (isInterruptFlagSet()) {
       clearInterruptFlag();
@@ -328,6 +345,14 @@ const runCooperativeVm = async (
     }
     if (stepped.status === "completed" && stepped.outcome !== undefined) {
       return stepped.outcome;
+    }
+    if (stepped.status === "stopped") {
+      return {
+        kind: "stopped",
+        report: stepped.report ?? "",
+        location: stepped.location ?? null,
+        stdout: stepped.stdout ?? "",
+      };
     }
     return {
       kind: "fault",
@@ -345,6 +370,9 @@ const handleSubmit = async (
 ): Promise<SubmitResult> => {
   if (compiler === undefined || vm === undefined) {
     throw new Error("VM worker not initialized");
+  }
+  if (paused !== undefined) {
+    return evalInFrame(compiler, vm, input, width, limits);
   }
   const raw = JSON.parse(compiler.submit(input)) as RawSubmit;
   if (!raw.ok) {
@@ -385,6 +413,9 @@ const handleSubmit = async (
       },
     });
   } else if (raw.phrase.expression) {
+    if (vm.debugging()) {
+      vm.debug_set_sources(compiler.debug_sources());
+    }
     vmOutcome = await runCooperativeVm(vm, cbor, {
       kind: "expression",
       module: raw.vm.module,
@@ -406,14 +437,148 @@ const handleSubmit = async (
     ) as VmOutcomeJson;
   }
 
+  return finishPhrase(compiler, vmOutcome, raw, compiled, width);
+};
+
+/**
+ * What a run of a phrase ends in: a debugger stop, which leaves it paused
+ * and uncommitted, or its outcome, which commits it unless it failed.
+ */
+const finishPhrase = (
+  session: ReplSession,
+  vmOutcome: VmOutcomeJson,
+  raw: RawSubmitOk,
+  compiled: CompiledPhrasePayload,
+  width: number,
+): SubmitResult => {
+  if (vmOutcome.kind === "stopped") {
+    paused = { raw, compiled };
+    return {
+      outcome: debuggerOutcome(vmOutcome.report ?? "", vmOutcome.stdout ?? ""),
+      warnings: raw.diagnostics,
+      debugLocation: vmOutcome.location ?? null,
+    };
+  }
+  paused = undefined;
   const { mapped, failed } = mapVmOutcome(vmOutcome, raw, width);
   if (failed) {
-    compiler.drop_last();
+    session.drop_last();
   }
   return {
     outcome: mapped,
     compiled: failed ? undefined : compiled,
     warnings: raw.diagnostics,
+    debugLocation: null,
+  };
+};
+
+const debuggerOutcome = (text: string, stdout = ""): ReplEvalOutcome => ({
+  kind: "debugger",
+  text,
+  stdout,
+  stderr: "",
+});
+
+const debuggerFault = (message: string): SubmitResult => ({
+  outcome: { kind: "fault", message, stdout: "", stderr: "" },
+  warnings: [],
+  debugLocation: vm?.debug_location() ?? null,
+});
+
+interface DebugAnswer {
+  readonly ok: boolean;
+  readonly text?: string;
+  readonly message?: string;
+  readonly resume?: boolean;
+  readonly abort?: boolean;
+}
+
+/**
+ * Runs a debugger command: the compiler resolves what it names, the VM
+ * runs it, and a resume runs the paused phrase on to its next stop or end.
+ */
+const handleDebug = async (input: string, width: number): Promise<SubmitResult> => {
+  if (compiler === undefined || vm === undefined) {
+    throw new Error("VM worker not initialized");
+  }
+  const parsed = JSON.parse(compiler.debug_command(input)) as {
+    readonly ok: boolean;
+    readonly input?: string;
+    readonly message?: string;
+  } | null;
+  if (parsed === null) return debuggerFault(`not a debugger command: ${input}`);
+  if (!parsed.ok || parsed.input === undefined) {
+    return debuggerFault(parsed.message ?? "invalid debugger command");
+  }
+  const answer = JSON.parse(vm.debug_command(parsed.input)) as DebugAnswer;
+  if (!answer.ok) return debuggerFault(answer.message ?? "debugger command failed");
+  if (answer.abort === true) {
+    const outcome = JSON.parse(vm.abandon()) as VmOutcomeJson;
+    if (paused !== undefined) compiler.drop_last();
+    paused = undefined;
+    return {
+      outcome: { kind: "interrupted", stdout: outcome.stdout ?? "", stderr: "" },
+      warnings: [],
+      debugLocation: null,
+    };
+  }
+  if (answer.resume === true && paused !== undefined) {
+    clearInterruptFlag();
+    const { raw, compiled } = paused;
+    const vmOutcome = await stepCooperativeVm(vm);
+    return finishPhrase(compiler, vmOutcome, raw, compiled, width);
+  }
+  return {
+    outcome: debuggerOutcome(answer.text ?? ""),
+    warnings: [],
+    debugLocation: vm.debug_location() ?? null,
+  };
+};
+
+/**
+ * A phrase at a stop: checked as a function of the selected frame's
+ * values, which the VM applies it to copies of, so they stay read-only.
+ */
+const evalInFrame = (
+  session: ReplSession,
+  machine: ReplVmSession,
+  input: string,
+  width: number,
+  limits?: PrintLimits,
+): SubmitResult => {
+  const frame = JSON.parse(machine.debug_frame_function(input)) as {
+    readonly ok: boolean;
+    readonly source?: string;
+    readonly names?: ReadonlyArray<string>;
+    readonly message?: string;
+  };
+  if (!frame.ok || frame.source === undefined) {
+    return debuggerFault(frame.message ?? "no phrase is paused");
+  }
+  const checked = JSON.parse(session.compile_in_frame(frame.source)) as {
+    readonly ok: boolean;
+    readonly message?: string;
+    readonly vm?: { readonly entry: MemoryName; readonly memory_ir_cbor_b64: string };
+    readonly display_type?: string | null;
+    readonly type_descriptor?: TypeDescriptor | null;
+  };
+  if (!checked.ok || checked.vm === undefined) {
+    return debuggerFault(checked.message ?? "the phrase does not check in this frame");
+  }
+  const request = {
+    entry: checked.vm.entry,
+    names: frame.names ?? [],
+    type_descriptor: checked.type_descriptor ?? null,
+    limits: limits ?? null,
+  };
+  const outcome = JSON.parse(
+    machine.debug_eval_in_frame(checked.vm.memory_ir_cbor_b64, JSON.stringify(request)),
+  ) as VmOutcomeJson;
+  const shown = { phrase: { display_type: checked.display_type ?? null } } as unknown as RawSubmitOk;
+  return {
+    outcome: mapVmOutcome(outcome, shown, width).mapped,
+    warnings: [],
+    debugLocation: machine.debug_location() ?? null,
   };
 };
 
@@ -764,6 +929,9 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     case "submit":
       await ensureInit();
       return handleSubmit(req.input, req.evaluate ?? true, req.width ?? 80, req.limits);
+    case "debug":
+      await ensureInit();
+      return handleDebug(req.input, req.width ?? 80);
     case "submit_handle":
       await ensureInit();
       return handleCommand("handle", req.expr, req.evaluate ?? true);
@@ -890,6 +1058,7 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       return { dropped: compiler!.drop_last() };
     case "reset":
       await ensureInit(req.config);
+      paused = undefined;
       compiler!.reset();
       vm!.reset();
       return { reset: true };
@@ -954,6 +1123,12 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       await ensureInit();
       return { source: compiler!.phrase_source(req.phraseId) ?? null };
     case "switch_backend":
+      // The VM's paused phrase ends: other engines cannot run it on.
+      if (req.backend !== "vm" && paused !== undefined && vm !== undefined) {
+        vm.abandon();
+        compiler?.drop_last();
+        paused = undefined;
+      }
       return { backend: req.backend };
   }
 };

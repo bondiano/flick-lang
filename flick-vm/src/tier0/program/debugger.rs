@@ -86,6 +86,13 @@ impl Machine<'_, '_> {
             depth: self.frames.len(),
             operation,
         };
+        if instruction.is_none()
+            && run.wants_return()
+            && let Some(Exit::Return(local)) = block.map(|block| &block.exit)
+            && let Ok(value) = frame.locals.peek(*local)
+        {
+            run.set_returned(render_value(self.heap, value).ok());
+        }
         let frames = &self.frames;
         let stop = run.before(&site, |depth| {
             program.debug.is_helper(frames[depth].block.code)
@@ -118,6 +125,40 @@ impl Machine<'_, '_> {
     }
 }
 
+/// The values a frame binds to source names, with their types, in binding
+/// order: the parameters, then the `Let`s on the path to its next instruction.
+fn named_values<'f>(
+    program: &'f Program,
+    frame: &'f Frame,
+) -> Vec<(&'f str, Option<&'f str>, &'f Value)> {
+    let names = FrameNames {
+        debug: &program.debug,
+    };
+    let code = frame.block.code;
+    let mut sites = Vec::new();
+    if let Some(function) = program.functions.get(&code) {
+        sites.extend(function.params.iter().map(|&p| (p, DebugSite::Param(p))));
+    }
+    let mut path = Vec::new();
+    frame.block.walk(program, |block, base| path.push((block, base)));
+    let last = path.len().saturating_sub(1);
+    for (step, &(block, base)) in path.iter().enumerate() {
+        let len = block.instructions.len();
+        let bound = if step == last { frame.at.min(len) } else { len };
+        for (index, instruction) in block.instructions[..bound].iter().enumerate() {
+            if let Instruction::Let { binding, .. } = instruction {
+                sites.push((*binding, DebugSite::Let(base + index)));
+            }
+        }
+    }
+    (sites.into_iter())
+        .filter_map(move |(local, site)| {
+            let (name, ty) = names.local(code, site)?;
+            Some((name, ty, frame.locals.peek(local).ok()?))
+        })
+        .collect()
+}
+
 const MAX_DEBUG_FRAMES: usize = 256;
 const MAX_VALUE_CHARS: usize = 120;
 const MAX_OUTPUT_CHARS: usize = 8192;
@@ -136,30 +177,14 @@ fn debug_frame(
     };
     let code = frame.block.code;
     let at = if past { frame.at.saturating_sub(1) } else { frame.at };
-    let mut sites = Vec::new();
-    if let Some(function) = program.functions.get(&code) {
-        sites.extend(function.params.iter().map(|&p| (p, DebugSite::Param(p))));
-    }
     let mut path = Vec::new();
     frame.block.walk(program, |block, base| path.push((block, base)));
-    let last = path.len().saturating_sub(1);
-    for (step, &(block, base)) in path.iter().enumerate() {
-        let len = block.instructions.len();
-        let bound = if step == last { frame.at.min(len) } else { len };
-        for (index, instruction) in block.instructions[..bound].iter().enumerate() {
-            if let Instruction::Let { binding, .. } = instruction {
-                sites.push((*binding, DebugSite::Let(base + index)));
-            }
-        }
-    }
     let span = path.last().and_then(|&(block, base)| {
         (at..preorder_len(block).max(at + 1))
             .find_map(|i| program.op_spans.get(&(code, base + i)).copied())
     });
-    let locals = (sites.into_iter().enumerate())
-        .filter_map(|(order, (local, site))| {
-            let (name, ty) = names.local(code, site)?;
-            let value = frame.locals.peek(local).ok()?;
+    let locals = (named_values(program, frame).into_iter().enumerate())
+        .map(|(order, (name, ty, value))| {
             let text = render_value(heap, value).map_or_else(
                 |_| "<unavailable>".to_owned(),
                 |t| preview(&t, MAX_VALUE_CHARS),
@@ -169,7 +194,7 @@ fn debug_frame(
                 ty: ty.map(str::to_owned),
                 value: text,
             };
-            Some((order, value))
+            (order, value)
         })
         .collect();
     let handlers = match &frame.destination {
@@ -193,6 +218,7 @@ fn debug_frame(
         helper,
         locals: FrameNames::dedup(locals),
         handlers,
+        result: names.result(code),
     }
 }
 
@@ -221,6 +247,47 @@ fn debug_continuation(program: &Program, continuation: &CapturedContinuation) ->
 }
 
 impl SuspendedSessionEval {
+    /// Lends this paused evaluation's globals, cells and lazies, which it took
+    /// from `persistent` when it started, back to it, so an evaluation in
+    /// between sees them; [`Self::reclaim_persistent`] takes them back.
+    pub(crate) fn lend_persistent(&mut self, persistent: &mut SessionPersistentState) {
+        for (name, value) in mem::take(&mut self.globals) {
+            match value {
+                Some(value) => {
+                    persistent.globals.insert(name, value);
+                }
+                // A global still initializing stays with the evaluation.
+                None => {
+                    self.globals.insert(name, None);
+                }
+            }
+        }
+        persistent.cells = mem::take(&mut self.cells);
+        persistent.lazies = mem::take(&mut self.lazies);
+    }
+
+    pub(crate) fn reclaim_persistent(&mut self, persistent: &mut SessionPersistentState) {
+        for (name, value) in mem::take(&mut persistent.globals) {
+            self.globals.insert(name, Some(value));
+        }
+        self.cells = mem::take(&mut persistent.cells);
+        self.lazies = mem::take(&mut persistent.lazies);
+    }
+
+    /// The value `name` has in frame `frame` (innermost first), the one bound
+    /// last when several are.
+    pub(crate) fn frame_value<'s>(
+        &'s self,
+        program: &'s Program,
+        frame: usize,
+        name: &str,
+    ) -> Option<&'s Value> {
+        let frame = self.frames.iter().rev().nth(frame)?;
+        (named_values(program, frame).into_iter())
+            .rev()
+            .find_map(|(bound, _, value)| (bound == name).then_some(value))
+    }
+
     /// Reads the frames of this paused evaluation without stepping it.
     pub(crate) fn debug_snapshot(
         &self,
@@ -250,6 +317,7 @@ impl SuspendedSessionEval {
             registers: Vec::new(),
             stdout: preview(&self.stdout, MAX_OUTPUT_CHARS),
             stderr: preview(&self.stderr, MAX_OUTPUT_CHARS),
+            returned: (self.debug.as_deref()).and_then(|run| run.returned().map(str::to_owned)),
             stop,
             continuations,
         }

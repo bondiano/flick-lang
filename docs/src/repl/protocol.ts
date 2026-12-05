@@ -171,6 +171,13 @@ export type ReplEvalOutcome =
       readonly message: string;
       readonly stdout: string;
       readonly stderr: string;
+    }
+  | {
+      /** What a debugger command or stop prints. */
+      readonly kind: "debugger";
+      readonly text: string;
+      readonly stdout: string;
+      readonly stderr: string;
     };
 
 export interface DocLink {
@@ -364,6 +371,8 @@ export interface SubmitResult {
   readonly compiled?: CompiledPhrasePayload | undefined;
   readonly warnings: ReadonlyArray<unknown>;
   readonly taintedLost?: boolean | undefined;
+  /** Where a paused phrase stopped, `Module.fn:42`; `null` once none is. */
+  readonly debugLocation?: string | null | undefined;
 }
 
 export interface VmInitResult {
@@ -423,6 +432,11 @@ export type VmWorkerOperation =
       readonly evaluate?: boolean | undefined;
       readonly width?: number | undefined;
       readonly limits?: PrintLimits | undefined;
+    }
+  | {
+      readonly action: "debug";
+      readonly input: string;
+      readonly width?: number | undefined;
     }
   | {
       readonly action: "submit_handle";

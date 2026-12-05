@@ -137,7 +137,7 @@ where
                     interrupt,
                 )?;
                 if let Ok(mut slot) = active_module.lock() {
-                    *slot = engine.active_module();
+                    *slot = engine.debug_location().or_else(|| engine.active_module());
                 }
                 redef_active.store(
                     state.settings.redef_mode == RedefMode::Hotswap,
