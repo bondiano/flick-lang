@@ -66,7 +66,7 @@ expression: "serde_json::to_string_pretty(&request).expect(\"JSON\")"
     },
     "host_package": null,
     "ir_version": "0.21.0",
-    "language_version": "0.2.0",
+    "language_version": "0.3.0",
     "mode": "WholeProgram",
     "options": [],
     "profile": "Debug",
@@ -74,7 +74,7 @@ expression: "serde_json::to_string_pretty(&request).expect(\"JSON\")"
     "runtime_abis": [
       {
         "name": "flickrt",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       {
         "name": "flick.kernel",
