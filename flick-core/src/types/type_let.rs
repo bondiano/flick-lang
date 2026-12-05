@@ -19,7 +19,6 @@ use crate::resolve::{ItemKind, declarations, module_syntax};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use eval::Fuel;
 pub(super) use eval::Stop;
 use index::Elab;
 pub(super) use obligations::{Obligations, row_call, waits};
@@ -451,42 +450,6 @@ impl Checker<'_> {
         };
         Some((Type::Index(Box::new(call)), kind))
     }
-
-    /// The error for an application of a `type let` of another module,
-    /// whose body this module does not have.
-    /// The normal form of a type-level computation where a type is needed;
-    /// a computation over its budget or outside a primitive's domain is
-    /// reported.
-    pub(in crate::types) fn reduce_type(&mut self, ty: &Type, node: &Node) -> Type {
-        let mut fuel = Fuel::new(eval::STEPS);
-        match self.normalize_index(ty, &mut fuel) {
-            Ok(normal) => normal,
-            Err(Stop::Stuck) => ty.clone(),
-            Err(stop) => self.reduction_stopped(stop, node),
-        }
-    }
-
-    /// Reports why the computation written at `node` stops short of a value.
-    pub(in crate::types) fn reduction_stopped(&mut self, stop: Stop, node: &Node) -> Type {
-        let text = self.text_of(node);
-        match stop {
-            Stop::Domain(why) => {
-                self.error(codes::T096, self.span(node), format!("`{text}` does not reduce: {why}"));
-            }
-            Stop::Limit(why) => {
-                self.error(codes::T100, self.span(node), format!("reducing `{text}` stops: {why}"));
-            }
-            _ => self.error(
-                codes::T100,
-                self.span(node),
-                format!(
-                    "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
-                    eval::STEPS
-                ),
-            ),
-        }
-        Type::Error
-    }
 }
 
 /// Whether the declaration a kind signature of `name` describes is a
@@ -510,6 +473,7 @@ mod coverage;
 mod cycles;
 mod declared;
 mod eval;
+mod exposed;
 #[cfg(not(target_arch = "wasm32"))]
 mod hidden;
 mod index;
@@ -519,7 +483,7 @@ mod operators;
 mod patterns;
 mod pending;
 mod positivity;
-mod termination;
+pub(crate) mod termination;
 
 #[cfg(test)]
 #[path = "type_let_tests.rs"]
