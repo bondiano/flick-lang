@@ -156,7 +156,7 @@ pub(crate) fn descriptor() -> Descriptor {
         },
         backend_api: range("0.1.0", "0.2.0"),
         ir: range("0.21.0", "0.22.0"),
-        language: range("0.2.0", "0.3.0"),
+        language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
             backend: "vm".into(),

@@ -272,8 +272,8 @@ runtime = "${runtime}"
           private: true,
           type: "module",
           dependencies: {
-            "@flick-lang/runtime": "0.2.0",
-            "@flick-lang/effect-ts": "0.2.0",
+            "@flick-lang/runtime": "0.3.0",
+            "@flick-lang/effect-ts": "0.3.0",
           },
         },
         null,
