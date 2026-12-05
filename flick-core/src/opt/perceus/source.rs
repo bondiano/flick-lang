@@ -81,8 +81,11 @@ mod std_hash_map_ops;
 mod std_hash_set;
 mod std_host_vm;
 mod std_http_vm;
+#[cfg(not(target_arch = "wasm32"))]
 mod std_http_vm_params;
 mod std_http_vm_resp;
+#[cfg(not(target_arch = "wasm32"))]
+mod std_http_vm_serve;
 mod std_json_decimal_regexp;
 mod std_layer;
 mod std_layer_map;
