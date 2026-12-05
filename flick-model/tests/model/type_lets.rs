@@ -239,7 +239,7 @@ fn a_type_level_form_the_model_lacks_is_a_translation_gap() {
     let thunk = fc::Type::Index(Box::new(fc::Index::Apply {
         fun: fc::Fun::Thunk {
             term: Arc::new(fc::Term::Var(0)),
-            env: Vec::new(),
+            env: Vec::new().into(),
         },
         args: Vec::new(),
     }));

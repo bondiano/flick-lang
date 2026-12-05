@@ -23,6 +23,9 @@ module Result exposing (
   succeed_some,
   transpose_option,
   transpose_map_option,
+  Outcome(..),
+  Map,
+  Traverse,
 )
 
 /// `Ok (f x)` for `Ok x`.
@@ -147,3 +150,26 @@ transpose_map_option : (a -> Result e b)^c -> Option a -> Result e (Option b)
 foreign pure transpose_map_option from "flick:Result" "transposeMapOption"
   arity 1
   retention call
+
+/// A result at the type level: `Ok a` or `Err e`.
+kind Outcome e a = Ok a | Err e
+
+/// `Ok (f a)` for `Ok a`.
+type Map : forall e a b. (a -> b) -> Outcome e a -> Outcome e b
+type let Map f r =
+  match r with
+  | Ok a -> Ok (f a)
+  | Err e -> Err e
+
+/// `Ok` of what `f` gives for each item, or the first `Err` it gives.
+type Traverse : forall e a b. (a -> Outcome e b) -> List a -> Outcome e (List b)
+type let rec Traverse f xs =
+  match xs with
+  | [] -> Ok []
+  | [x, ...rest] ->
+    match f x with
+    | Err e -> Err e
+    | Ok y ->
+      match Traverse f rest with
+      | Err e -> Err e
+      | Ok ys -> Ok (Cons y ys)

@@ -75,7 +75,10 @@ reduced only as far as the pattern needs, with three outcomes:
   waits; the whole call waits.
 
 An earlier arm is therefore skipped only when it is provably apart from the
-scrutinee. `ElemOrSelf t` with `t` unknown waits, and after `t := List Int`
+scrutinee. The scrutinee is computed once, by the first arm that takes it
+apart, and the later arms see that value: a body whose arms each look at
+what a recursive call gives stays linear in the depth of the recursion. The
+values a closure or a pending argument keeps are shared, not copied. `ElemOrSelf t` with `t` unknown waits, and after `t := List Int`
 it reduces to `Int`; it never takes the `other` arm early. `if` selects on
 `Yes` and `No` the same way.
 
@@ -307,4 +310,5 @@ Euclidean, and `Nat` subtraction and a zero divisor are undefined.
 | Expected-error rows: mask, then the handler's errors; guards and payload patterns keep the tag; nominal tags across modules; a partially applied policy | `tests/check/{pass,fail}/types/type_errors.fl`, `tests/check/projects/type_error_rows`, `the_model_applies_a_partially_applied_policy_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `Language.TypeErrorRows` (fallback calls on JS and Go) |
 | Name queries of rows, `Eff` taken apart and rebuilt, obligations of an unselected branch, the same answers through an interface | `tests/check/{pass,fail}/types/type_row_domains.fl`, `tests/check/projects/type_row_domains` (source and import), `the_model_asks_rows_for_names_and_changes_tasks_as_flick_core_does` (`flick-model/tests/model/type_lets.rs`), `examples/row-policies` |
 | Structural recursion: folds with a growing accumulator, the rest of `Symbol.Uncons`, a ray of moving coordinates; refused loops, local aliases, callbacks, forged rests and cycles | `tests/check/{pass,fail}/types/type_rec.fl`, `flick-core/src/types/type_let/termination_tests.rs`, `type_let::admit` tests and `the_model_admits_the_recursion_flick_core_admits` (`flick-model/tests/model/type_rec.rs`), `examples/type-recursion` |
+| Equations an interface carries: binders, constructor arities, parameter kinds, carried names, operator markers and recursion, refused before evaluation; T105 for an exposed `type let` naming a private kind or type or opening an opaque alias; source and artifact-only consumers agree, a changed private helper changes the consumer's answer and the provider's fingerprint | `flick-core/src/iface/equations_tests.rs`, `an_exposed_type_let_needs_nothing_its_module_hides` (`flick-core/src/types/type_let_tests.rs`), `flick-core/src/project/load/checking_tests_type_lets.rs`, `flick/tests/cli/type_let_packages.rs` (`check`, `build`, `prove`) |
 | A primitive's identity in an interface and its declared kind | `only_a_primitive_reads_back_as_a_builtin` (`flick-core/src/types/ty/index_serde.rs`), `each_primitive_is_declared_with_its_arity` (`flick-core/src/types/type_let_tests.rs`) |

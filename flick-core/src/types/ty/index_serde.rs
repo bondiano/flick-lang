@@ -40,8 +40,10 @@ fn index(i: &Index) -> Type {
         Index::Apply { fun, args } => {
             let fun = match fun {
                 Fun::Let { module, name: n } => form("Let", [name(module, n)]),
-                Fun::Closure { lam: l, env } => form("Closure", [lam(l), Type::Tuple(env.clone())]),
-                Fun::Thunk { term: t, env } => form("Thunk", [term(t), Type::Tuple(env.clone())]),
+                Fun::Closure { lam: l, env } => {
+                    form("Closure", [lam(l), Type::Tuple(env.to_vec())])
+                }
+                Fun::Thunk { term: t, env } => form("Thunk", [term(t), Type::Tuple(env.to_vec())]),
                 Fun::Builtin(b) => form("Builtin", [builtin(*b)]),
             };
             form("Apply", [fun, Type::Tuple(args.clone())])
@@ -75,11 +77,11 @@ fn read_index(t: &Type) -> Option<Index> {
                 }
                 ("Closure", [l, e]) => Fun::Closure {
                     lam: Arc::new(read_lam(l)?),
-                    env: env(e)?,
+                    env: env(e)?.into(),
                 },
                 ("Thunk", [t, e]) => Fun::Thunk {
                     term: Arc::new(read_term(t)?),
-                    env: env(e)?,
+                    env: env(e)?.into(),
                 },
                 ("Builtin", [b]) => Fun::Builtin(read_builtin(symbol(b)?)?),
                 _ => return None,
@@ -472,14 +474,14 @@ mod tests {
                     pat: Pat::Var,
                     body: written.term.clone(),
                 }),
-                env: vec![Type::Index(Box::new(Index::Char('x')))],
+                env: vec![Type::Index(Box::new(Index::Char('x')))].into(),
             },
             args: vec![],
         };
         let thunk = Index::Apply {
             fun: Fun::Thunk {
                 term: Arc::new(Term::Var(0)),
-                env: vec![Type::Symbol("k".into())],
+                env: vec![Type::Symbol("k".into())].into(),
             },
             args: vec![Type::Index(Box::new(Index::Int(i128::MAX)))],
         };

@@ -1,0 +1,11 @@
+module App.TypeLibrary exposing (..)
+
+import Row exposing (Truth(..))
+
+type Verdict (v : Truth) = Verdict
+
+// a comparison with an unknown item waits: it is not `No`
+undecided : Verdict (List.Contains n [1]) -> Verdict No
+let undecided v = v
+
+//~ FLICK-T101 @9:19-9:20 whether `Any (fun …) (fun …)` is `No` waits for a type that stays unknown

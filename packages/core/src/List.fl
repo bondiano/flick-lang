@@ -107,12 +107,44 @@ module List exposing (
   match_,
   match_left,
   match_right,
+  Map,
+  FoldLeft,
+  FoldRight,
+  Reverse,
+  Repeat,
+  Drop,
+  ZipWith,
+  Append,
+  Concat,
+  FlatMap,
+  MapIndexed,
+  Any,
+  All,
+  Find,
+  Length,
+  Filter,
+  Chunks,
+  Rectangular,
+  Transpose,
+  Contains,
+  Dedup,
+  Union,
+  Intersection,
+  Difference,
+  Chars,
+  NatError(..),
+  Digit,
+  ParseNat,
+  SplitOn,
+  ParseLines,
 )
 
 import List.Core exposing (..)
 import List.Slice exposing (..)
 import List.Search exposing (..)
 import List.Transform exposing (..)
+import Row exposing (Truth(..), Some, None)
+import Result exposing (Outcome(..))
 
 @lang list_map
 /// Applies a pure function to each element.
@@ -135,3 +167,251 @@ let map f xs =
 map_effect : (a ->{r; e} b)^c -> List a ->{r; e} List b
 foreign effect map_effect from "flick:rt" "listMapEffect"
   retention call
+
+// Type-level functions on lists of indices. Each recursion takes the tail
+// of its list, or the predecessor of its count, at every call.
+
+/// `f` applied to each item.
+type Map : forall k l. (k -> l) -> List k -> List l
+type let rec Map f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f x) (Map f rest)
+
+/// The items combined from the left, starting with `acc`.
+type FoldLeft : forall a b. (b -> a -> b) -> b -> List a -> b
+type let rec FoldLeft step acc xs =
+  match xs with
+  | [] -> acc
+  | [x, ...rest] -> FoldLeft step (step acc x) rest
+
+/// The items combined from the right, ending with `acc`.
+type FoldRight : forall a b. (a -> b -> b) -> List a -> b -> b
+type let rec FoldRight step xs acc =
+  match xs with
+  | [] -> acc
+  | [x, ...rest] -> step x (FoldRight step rest acc)
+
+/// The items in the other order.
+type Reverse : forall k. List k -> List k
+type let Reverse xs = FoldLeft (fun acc -> fun x -> Cons x acc) [] xs
+
+/// `n` copies of `x`.
+type Repeat : forall k. Nat -> k -> List k
+type let rec Repeat n x =
+  match n with
+  | 0 -> []
+  | Succ m -> Cons x (Repeat m x)
+
+/// The items after the first `n`; none when there are fewer.
+type Drop : forall k. Nat -> List k -> List k
+type let rec Drop n xs =
+  match n with
+  | 0 -> xs
+  | Succ m ->
+    match xs with
+    | [] -> []
+    | [_, ...rest] -> Drop m rest
+
+/// `f` of the items at the same place, as long as the shorter list.
+type ZipWith : forall a b c. (a -> b -> c) -> List a -> List b -> List c
+type let rec ZipWith f xs ys =
+  match xs with
+  | [] -> []
+  | [x, ...xr] ->
+    match ys with
+    | [] -> []
+    | [y, ...yr] -> Cons (f x y) (ZipWith f xr yr)
+
+/// The items of `xs`, then those of `ys`.
+type Append : forall k. List k -> List k -> List k
+type let rec Append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> Cons x (Append rest ys)
+
+/// The items of each list, in order.
+type Concat : forall k. List (List k) -> List k
+type let Concat xss = FoldRight Append xss []
+
+/// The lists `f` gives for each item, joined.
+type FlatMap : forall k l. (k -> List l) -> List k -> List l
+type let FlatMap f xs = Concat (Map f xs)
+
+/// `f` applied to the place of each item, from `i`, and the item.
+type MapIndexedFrom : forall k l. (Nat -> k -> l) -> Nat -> List k -> List l
+type let rec MapIndexedFrom f i xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f i x) (MapIndexedFrom f (i + 1) rest)
+
+/// `f` applied to the place of each item, from `0`, and the item.
+type MapIndexed : forall k l. (Nat -> k -> l) -> List k -> List l
+type let MapIndexed f xs = MapIndexedFrom f 0 xs
+
+/// `Yes` when `p` holds of an item; the items after it are not tested.
+type Any : forall k. (k -> Truth) -> List k -> Truth
+type let rec Any p xs =
+  match xs with
+  | [] -> No
+  | [x, ...rest] -> if p x then Yes else Any p rest
+
+/// `Yes` when `p` holds of every item; the items after a `No` are not tested.
+type All : forall k. (k -> Truth) -> List k -> Truth
+type let rec All p xs =
+  match xs with
+  | [] -> Yes
+  | [x, ...rest] -> if p x then All p rest else No
+
+/// The first item `p` holds of.
+type Find : forall k. (k -> Truth) -> List k -> Option k
+type let rec Find p xs =
+  match xs with
+  | [] -> None
+  | [x, ...rest] -> if p x then Some x else Find p rest
+
+/// How many items there are.
+type Length : forall k. List k -> Nat
+type let Length xs = FoldLeft (fun n -> fun _ -> n + 1) 0 xs
+
+/// The items `p` holds of, in order.
+type Filter : forall k. (k -> Truth) -> List k -> List k
+type let rec Filter p xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> if p x then Cons x (Filter p rest) else Filter p rest
+
+/// The items in groups of `size`, in order, in one pass: `group` holds the
+/// items of the current one in reverse, and `left` how many it still takes.
+type ChunksFrom : forall k. Nat -> Nat -> List k -> List k -> List (List k)
+type let rec ChunksFrom size left group xs =
+  match xs with
+  | [] ->
+    match group with
+    | [] -> []
+    | _ -> [Reverse group]
+  | [x, ...rest] ->
+    match left with
+    | Succ 0 -> Cons (Reverse (Cons x group)) (ChunksFrom size size [] rest)
+    | Succ m -> ChunksFrom size m (Cons x group) rest
+    | 0 -> ChunksFrom size size [] rest
+
+/// The items in groups of `n`, in order; the last group keeps what is left,
+/// and `n` of `0` gives no groups.
+type Chunks : forall k. Nat -> List k -> List (List k)
+type let Chunks n xs =
+  match n with
+  | 0 -> []
+  | _ -> ChunksFrom n n [] xs
+
+/// Whether every row has as many items as the first: the shape a grid must
+/// have before `Transpose` takes it apart.
+type Rectangular : forall k. List (List k) -> Truth
+type let Rectangular rows =
+  match rows with
+  | [] -> Yes
+  | [first, ..._] -> All (fun row -> Length row == Length first) rows
+
+/// The columns of a grid, as rows. A grid whose rows differ in length is
+/// cut to its shortest row, as `ZipWith` is: test it with `Rectangular`.
+type Transpose : forall k. List (List k) -> List (List k)
+type let Transpose rows =
+  match rows with
+  | [] -> []
+  | [first, ..._] -> FoldRight (ZipWith Cons) rows (Repeat (Length first) [])
+
+// Lists as finite sets, compared by structure: a comparison the checker
+// cannot tell yet, as of an unknown, waits.
+
+/// Whether `x` is an item.
+type Contains : forall k. k -> List k -> Truth
+type let Contains x xs = Any (fun y -> y == x) xs
+
+/// The items without their repeats, in the order they first appear.
+type Dedup : forall k. List k -> List k
+type let Dedup xs =
+  Reverse (FoldLeft (fun seen -> fun x -> if Contains x seen then seen else Cons x seen) [] xs)
+
+/// The items of either list, each once.
+type Union : forall k. List k -> List k -> List k
+type let Union xs ys = Dedup (Append xs ys)
+
+/// The items of `xs` that are in `ys`, each once.
+type Intersection : forall k. List k -> List k -> List k
+type let Intersection xs ys = Dedup (Filter (fun x -> Contains x ys) xs)
+
+/// The items of `xs` that are not in `ys`, each once.
+type Difference : forall k. List k -> List k -> List k
+type let Difference xs ys = Dedup (Filter (fun x -> if Contains x ys then No else Yes) xs)
+
+// Parsing text given as a list of characters, as `Chars` gives it.
+
+/// The Unicode scalars of a symbol, in order: `Chars "🙂ё"` is
+/// `['🙂', 'ё']`. Each call takes the rest `Symbol.Uncons` gives, one
+/// scalar shorter.
+type Chars : Symbol -> List Char
+type let rec Chars s =
+  match Symbol.Uncons s with
+  | None -> []
+  | Some (c, rest) -> Cons c (Chars rest)
+
+/// Why a line is not a natural number.
+kind NatError = EmptyLine | NotADigit Char
+
+/// The value of an ASCII decimal digit.
+type Digit : Char -> Option Nat
+type let Digit c =
+  match c with
+  | '0' -> Some 0
+  | '1' -> Some 1
+  | '2' -> Some 2
+  | '3' -> Some 3
+  | '4' -> Some 4
+  | '5' -> Some 5
+  | '6' -> Some 6
+  | '7' -> Some 7
+  | '8' -> Some 8
+  | '9' -> Some 9
+  | _ -> None
+
+/// The digits after `acc`, each one more decimal place.
+type ParseNatFrom : Nat -> List Char -> Outcome NatError Nat
+type let rec ParseNatFrom acc cs =
+  match cs with
+  | [] -> Ok acc
+  | [c, ...rest] ->
+    match Digit c with
+    | None -> Err (NotADigit c)
+    | Some d -> ParseNatFrom (10 * acc + d) rest
+
+/// A line of ASCII digits as its exact value, past 64 bits too; an empty
+/// line, or one with another character, is an `Err`.
+type ParseNat : List Char -> Outcome NatError Nat
+type let ParseNat cs =
+  match cs with
+  | [] -> Err EmptyLine
+  | _ -> ParseNatFrom 0 cs
+
+/// The segments between the separators, `current` the one so far, reversed.
+type SplitFrom : Char -> List Char -> List Char -> List (List Char)
+type let rec SplitFrom sep current cs =
+  match cs with
+  | [] -> [Reverse current]
+  | [c, ...rest] ->
+    if c == sep then
+      Cons (Reverse current) (SplitFrom sep [] rest)
+    else
+      SplitFrom sep (Cons c current) rest
+
+/// The segments between the separators, each kept: a separator at the end
+/// gives a last, empty segment, and no characters give one empty segment.
+type SplitOn : Char -> List Char -> List (List Char)
+type let SplitOn sep cs = SplitFrom sep [] cs
+
+/// The lines of a report: an empty line inside is kept, and the empty
+/// line after a final line feed is not a line.
+type ParseLines : List Char -> List (List Char)
+type let ParseLines cs =
+  match Reverse (SplitOn '\n' cs) with
+  | [[], ...rest] -> Reverse rest
+  | lines -> Reverse lines
