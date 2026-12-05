@@ -1,4 +1,5 @@
 use super::IrTypeLower;
+use crate::ir::tests::lower_text;
 use crate::types::env::{Form, TypeDef};
 use crate::types::lang::Lang;
 use crate::types::ty::Binder;
@@ -186,4 +187,58 @@ fn local_helper_retains_its_owner_at_declaration_and_instantiation() {
             assert_eq!(lowered, [lower.interner.var("mut@42")]);
         }
     });
+}
+
+/// The value types of a module's items and the type of each expression in
+/// them, in order: its typed IR without spans and local names.
+fn typed_shapes(module: &flick_ir::Module) -> Vec<String> {
+    fn walk(e: &flick_ir::Expr, out: &mut Vec<String>) {
+        out.push(e.ty.as_ref().map_or_else(String::new, ToString::to_string));
+        e.each_child(&mut |child| walk(child, out));
+    }
+    let mut out = Vec::new();
+    for item in &module.items {
+        if let flick_ir::ItemKind::Value {
+            name,
+            type_params,
+            ty,
+            ..
+        } = &item.kind
+        {
+            let ty = ty.as_ref().map_or_else(String::new, ToString::to_string);
+            out.push(format!("{name} {type_params:?} {ty}"));
+        }
+        item.each_body(&mut |body| walk(body, &mut out));
+    }
+    out.extend(module.types.iter().map(|d| format!("{d:?}")));
+    out
+}
+
+/// A record computed by `Patch` and the same record written by hand give
+/// the same typed IR: no type-level function, closure or traversal of the
+/// schema is left in it. An open record keeps its tail, and a computed
+/// record that differs gives another IR.
+#[test]
+fn a_computed_record_lowers_as_the_written_one() {
+    let shapes = |data: &str| {
+        let source = format!(
+            "module App.Patch exposing (read, open_read)\n\
+             type Patch : Type -> Type\n\
+             type let Patch = Row.MapTypes Option\n\
+             type alias Data = {data}\n\
+             read : Data -> Option Int\n\
+             let read d = d.id\n\
+             open_read : {{ id : Option Int | r }} -> Option Int\n\
+             let open_read d = d.id\n"
+        );
+        let module = lower_text("App.Patch", &source).expect("compiles");
+        typed_shapes(&module)
+    };
+    let written = shapes("{ id : Option Int; name : Option String }");
+    assert_eq!(shapes("Patch { id : Int; name : String }"), written);
+    assert!(
+        written.iter().any(|s| s.contains("| r")),
+        "the open record keeps its tail: {written:?}"
+    );
+    assert_ne!(shapes("Patch { id : Int; name : Int }"), written);
 }

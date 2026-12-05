@@ -68,9 +68,9 @@ Official backends (`flick/js`, `flick/go` and `flick/wasm`) run as separately pi
 ```toml
 [[backend]]
 id = "flick/js"
-version = "0.2.0"
+version = "0.3.0"
 sha256 = "<64 lowercase hex digits>"
-url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.2.0/component.wasm"
+url = "https://github.com/bondiano/flick-lang/releases/download/backend-js-v0.3.0/component.wasm"
 ```
 
 3. Subsequent `build`, `run`, `dev`, `test` and `inspect` invocations read the pinned digest from `flick.lock` and load `<store>/backends/<sha256>.wasm` without touching the network.
@@ -197,9 +197,9 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 
 | Consumer or adapter | Role | Delivery path | Supported modes | Environments |
 | - | - | - | - | - |
-| `flick/js@0.2.0` | Official JS/TS component | CLI Wasmtime host (default) & isolated browser worker (`backend.worker.ts`) | `whole-program` (`per-module` for `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
-| `flick/go@0.2.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
-| `flick/wasm@0.1.0` | WebAssembly generator | Component in the CLI Wasmtime host | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
+| `flick/js@0.3.0` | Official JS/TS component | CLI Wasmtime host (default) & isolated browser worker (`backend.worker.ts`) | `whole-program` (`per-module` for `inspect`) | `js/node`, `js/browser`, `js/bun`, `js/cloudflare` |
+| `flick/go@0.3.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
+| `flick/wasm@0.3.0` | WebAssembly generator | Component in the CLI Wasmtime host | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
 | Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
@@ -369,7 +369,7 @@ schema-version = 1
 [package]
 name = "openresty"
 version = "0.1.0"
-flick = ">=0.2, <0.3"
+flick = ">=0.3, <0.4"
 when = "lua && luajit"
 
 [package.abi]

@@ -74,11 +74,24 @@ impl Checker<'_> {
         }
         for (at, entity, args) in &pending_cons {
             let scheme = self.env.value(entity);
-            if let Some(type_args) = lower.lower_instantiation(args, || scheme) {
+            if let Some(mut type_args) = lower.lower_instantiation(args, || scheme) {
+                if let Some(scheme) = scheme {
+                    let (vars, _, body) = peel_scheme(scheme);
+                    // the answers its type's hidden parameters take here
+                    let subst: Vec<(String, Type)> = (vars.iter().zip(args))
+                        .map(|(v, (_, ty))| (v.name.clone(), ty.clone()))
+                        .collect();
+                    let built_here = built(body).substitute(&subst);
+                    let answers = self.waits_of(&built_here).unwrap_or_default();
+                    for answer in answers {
+                        type_args.extend(lower.lower(&answer));
+                    }
+                }
                 typing.ir_type_args.entry(*at).or_insert(type_args.clone());
                 if let Some(scheme) = scheme {
                     let (vars, _, body) = peel_scheme(scheme);
-                    let layout_vars = lower.scheme_params(&vars, body);
+                    let mut layout_vars = lower.scheme_params(&vars, body);
+                    layout_vars.extend(lower.hidden_names(built(body)));
                     let raw_fields = fun_params(body);
                     let decl_fields: Option<Vec<TypeRef>> =
                         raw_fields.iter().map(|f| lower.lower(f)).collect();
@@ -125,16 +138,18 @@ impl Checker<'_> {
         self.refuse_waiting(waiting);
     }
 
-    /// P012 for each type declaration whose fields wait on a type-level call
-    /// over its parameters: a declared type takes no hidden parameter.
-    // shortcut: a field type that waits is refused, until #1368 erases calls before the IR
+    /// P012 for each type declaration whose fields or body wait on a
+    /// type-level call that no hidden parameter of it answers: one over a
+    /// GADT index or an existential, or a type that takes such parameters
+    /// applied to fewer arguments than it takes.
+    // shortcut: those calls are refused; a constructor's own hidden parameters would answer them
     fn refuse_waiting(&mut self, waiting: Vec<((u32, u32), String)>) {
         for ((start, end), shown) in waiting {
             self.error(
                 codes::P012,
                 Span::new(self.file, start, end),
                 format!(
-                    "a field of `{shown}` waits on a type-level call over the type's parameters, which this compiler cannot compile yet: write a type that reduces"
+                    "a field or the body of `{shown}` waits on a type-level call that no parameter of `{shown}` answers, which this compiler cannot compile yet: write a type that reduces"
                 ),
             );
         }
@@ -234,14 +249,12 @@ impl Checker<'_> {
                 continue;
             }
             let foreign_forms = self.collect_foreign_type_forms(&attrs);
-            lower.waiting = false;
+            lower.waiting.clear();
+            lower.unanswered = false;
             let kinds = kind_params(&def.kind);
             let written_names = decl_param_names(root, self.text, &name);
-            let params: Vec<String> = kinds
-                .iter()
-                .enumerate()
-                .filter(|(_, k)| is_layout_kind(k))
-                .map(|(i, _)| {
+            let names: Vec<String> = (0..kinds.len())
+                .map(|i| {
                     written_names
                         .as_ref()
                         .and_then(|ns| ns.get(i))
@@ -249,6 +262,12 @@ impl Checker<'_> {
                         .unwrap_or_else(|| format!("a{i}"))
                 })
                 .collect();
+            let mut params: Vec<String> = (names.iter().zip(&kinds))
+                .filter(|(_, k)| is_layout_kind(k))
+                .map(|(n, _)| n.clone())
+                .collect();
+            let written = Type::apps(Type::con(module, &name), names.into_iter().map(Type::Var));
+            params.extend(lower.hidden_names(&written));
             let error = matches!(def.form, Form::Error);
             let alias = match &def.form {
                 Form::Alias {
@@ -283,7 +302,7 @@ impl Checker<'_> {
                     .insert(name.clone(), cdecl.fields.clone());
                 constructors.push(cdecl);
             }
-            if lower.waiting {
+            if lower.unanswered || lower.waiting.iter().any(|n| !params.contains(n)) {
                 waiting.push((decl.range(), name.clone()));
             }
             typing.ir_type_decls.push(TypeDecl {
@@ -353,7 +372,9 @@ impl Checker<'_> {
         let entity = self.env.entity(Namespace::Constructor, ctor_name);
         let scheme = self.env.value(&entity)?;
         let (vars, raw_constraints, body) = peel_scheme(scheme);
-        let type_params = lower.scheme_params(&vars, body);
+        let hidden = lower.hidden_names(built(body));
+        let mut type_params = lower.scheme_params(&vars, body);
+        type_params.extend(hidden.iter().cloned());
         let constraints = lower.lower_constraints(&raw_constraints);
         let raw_fields = fun_params(body);
         let fields: Vec<TypeRef> = raw_fields
@@ -365,12 +386,14 @@ impl Checker<'_> {
             res_head,
             Type::Con { module, name } if *module == self.env.module && name == type_name
         ) {
-            res_args
-                .iter()
-                .enumerate()
+            let written: Option<Vec<TypeRef>> = (res_args.iter().enumerate())
                 .filter(|(i, _)| decl_kinds.get(*i).is_none_or(|k| is_layout_kind(k)))
                 .map(|(_, a)| lower.lower(a))
-                .collect()
+                .collect();
+            written.map(|mut args| {
+                args.extend(hidden.iter().map(|h| lower.interner.var(h)));
+                args
+            })
         } else {
             None
         };

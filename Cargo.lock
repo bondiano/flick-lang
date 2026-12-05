@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "flick"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anstyle",
  "ciborium",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-go"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ciborium",
  "flick-backend",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-js"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ciborium",
  "flick-backend",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "flick-backend-wasm"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "flick-backend",
  "flick-backend-support",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "flick-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "ciborium",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "flick-vm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "ciborium",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "flick-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ciborium",
  "flick-backend",

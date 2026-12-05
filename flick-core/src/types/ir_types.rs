@@ -1,6 +1,6 @@
 //! Lowering checker [`Type`]s into interned [`flick_ir::IrType`]s.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use flick_ir::{Constraint, IrType, Stage, TypeInterner, TypeRef};
 
@@ -99,9 +99,12 @@ pub(super) struct IrTypeLower<'a, 'c> {
     pub(super) storage_regions: HashMap<u32, String>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
-    /// Whether a type lowered since this was cleared holds a type-level
-    /// call that waits, which only a hidden type parameter stands for.
-    pub(super) waiting: bool,
+    /// The hidden type parameters the types lowered since this was cleared
+    /// name: the type-level calls in them that wait.
+    pub(super) waiting: BTreeSet<String>,
+    /// Whether one of those types is a declared type with hidden
+    /// parameters applied to fewer arguments than it takes.
+    pub(super) unanswered: bool,
 }
 
 impl<'a, 'c> IrTypeLower<'a, 'c> {
@@ -120,7 +123,8 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             storage_regions: HashMap::new(),
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
-            waiting: false,
+            waiting: BTreeSet::new(),
+            unanswered: false,
         }
     }
 
@@ -386,7 +390,16 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             let expanded = Type::apps(expanded, args[params.len()..].iter().map(|a| (*a).clone()));
             return self.convert(&expanded, depth + 1);
         }
-        let ir_args = self.filter_con_args(module, name, args, depth)?;
+        let mut ir_args = self.filter_con_args(module, name, args, depth)?;
+        // the answers of the calls its fields wait on: its hidden parameters
+        match self.checker.waits_of(ty) {
+            Some(calls) => {
+                for call in calls {
+                    ir_args.push(self.convert(&call, depth + 1)?);
+                }
+            }
+            None => self.unanswered = true,
+        }
         Some(self.interner.named(module, name, ir_args))
     }
 

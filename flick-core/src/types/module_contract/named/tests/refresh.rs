@@ -22,6 +22,7 @@ fn current_actual_form_and_checker_issue_are_required() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         assert!(
@@ -39,6 +40,7 @@ fn current_actual_form_and_checker_issue_are_required() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         assert!(
@@ -63,6 +65,7 @@ fn aliases_remain_live_without_bumping_the_raw_contract_revision() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         define(checker, vec![member("F", Some(Type::con("Probe", "A")))]);
@@ -84,6 +87,7 @@ fn aliases_remain_live_without_bumping_the_raw_contract_revision() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         let current = checker
@@ -194,6 +198,7 @@ fn failed_full_preflight_changes_no_owned_slot_marker_or_revision() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             })),
             methods: Vec::new(),
         };
@@ -288,6 +293,7 @@ fn alpha_equal_source_carriers_are_repaired_even_when_the_raw_revision_is_equal(
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         define(checker, vec![member("F", Some(body()))]);
@@ -327,6 +333,7 @@ fn equal_semantic_owned_definitions_do_not_replace_exact_issued_carriers() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         define(checker, vec![member("F", Some(existential))]);
@@ -385,6 +392,7 @@ fn refresh_never_installs_fixed_foreign_declarations_and_rejects_extra_owned_slo
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             })),
             methods: Vec::new(),
         };
@@ -414,6 +422,7 @@ fn refresh_never_installs_fixed_foreign_declarations_and_rejects_extra_owned_slo
                 form: Form::NOMINAL,
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             },
         );
         checker.env.module = module;

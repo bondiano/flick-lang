@@ -173,7 +173,7 @@ fn library_options() -> [OptionDescriptor; 3] {
 /// primitive kernel.
 fn runtime_abis() -> Vec<NamedRange> {
     [
-        ("flickrt", "0.2.0", "0.3.0"),
+        ("flickrt", "0.3.0", "0.4.0"),
         ("flick.kernel", "0.1.0", "0.2.0"),
     ]
     .into_iter()
@@ -289,11 +289,11 @@ impl Backend for Javascript {
         Descriptor {
             identity: BackendId {
                 id: "flick/js".into(),
-                version: "0.2.0".into(),
+                version: "0.3.0".into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
             ir: range("0.21.0", "0.22.0"),
-            language: range("0.2.0", "0.3.0"),
+            language: range("0.3.0", "0.4.0"),
             runtime_abis: runtime_abis(),
             environments: ["node", "browser", "bun", "cloudflare"]
                 .into_iter()

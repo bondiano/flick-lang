@@ -2,8 +2,8 @@ schema-version = 1
 
 [package]
 name = "std"
-version = "0.2.0"
-flick = ">=0.2, <0.3"
+version = "0.3.0"
+flick = ">=0.3, <0.4"
 
 [project]
 kind = "lib"

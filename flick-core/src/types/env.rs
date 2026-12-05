@@ -39,6 +39,11 @@ pub struct TypeDef {
     /// type is the backend's own, and its values are not Flick data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native: Option<String>,
+    /// The type-level calls over its parameters `$0`, `$1`, … that its
+    /// fields or its opaque body wait on: in the IR each is one more type
+    /// parameter of the type, which a use passes the answer of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<Type>,
 }
 
 /// How typing reads a type with `@native when …`: as the type without
@@ -57,6 +62,7 @@ impl TypeDef {
             form,
             variance: Vec::new(),
             native: None,
+            waits: Vec::new(),
         }
     }
 

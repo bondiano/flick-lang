@@ -25,6 +25,7 @@ pub mod cli_run;
 pub mod cli_run_client;
 pub mod cli_template;
 pub mod cli_toolchain;
+pub mod computed_types;
 pub mod content_mapper;
 pub mod control_handlers;
 pub mod diff_command;

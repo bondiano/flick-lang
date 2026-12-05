@@ -14,6 +14,7 @@ fn header_kinds_use_the_canonical_real_service_implementation_entity() {
                 },
                 variance: Vec::new(),
                 native: None,
+                waits: Vec::new(),
             })),
             methods: Vec::new(),
         }],

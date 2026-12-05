@@ -14,6 +14,13 @@ module App.TypeConversion exposing (
   described,
   boxed,
   listed,
+  Holder(..),
+  Pair(..),
+  Wrapped,
+  held,
+  unheld,
+  paired,
+  wrap,
 )
 
 kind Truth = Yes | No
@@ -106,3 +113,29 @@ let boxed _ = ()
 
 listed : List a -> List a
 let listed xs = xs
+
+// a field that waits on a call over the type's parameters: the type takes
+// the call's answer as one more parameter, which each use passes
+type Holder t = Holder (ElemOrSelf t)
+
+// a type that holds one waits on what it waits on
+type Pair t = Pair (Holder t) t
+
+opaque type alias Wrapped t = ElemOrSelf t
+
+held : Holder (List Int)
+let held = Holder 5
+
+unhold : Holder t -> ElemOrSelf t
+let unhold h =
+  match h with
+  | Holder x -> x
+
+unheld : Int
+let unheld = unhold held
+
+paired : Pair String
+let paired = Pair (Holder "a") "b"
+
+wrap : ElemOrSelf t -> Wrapped t
+let wrap x = x
