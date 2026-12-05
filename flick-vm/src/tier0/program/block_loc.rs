@@ -376,6 +376,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             idle_yield: s.idle_yield,
             sandbox: s.sandbox,
             trace: None,
+            plugins: None,
         };
         (machine, s.phase, s.rollback_module, s.prev_alloc_module)
     }

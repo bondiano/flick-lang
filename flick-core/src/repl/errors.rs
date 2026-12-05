@@ -99,7 +99,25 @@ pub(super) fn collect_def_spans(
         let key = (Space::of(decl.namespace), decl.name);
         spans.entry(key).or_insert(decl.span);
     }
+    for (name, span) in declared_modules(tree, input, file) {
+        spans.entry((Space::Module, name)).or_insert(span);
+    }
     spans
+}
+
+/// The modules a phrase declares at its top level, by their local names.
+pub(super) fn declared_modules(tree: &Node, input: &str, file: FileId) -> Vec<(String, Span)> {
+    (tree.nodes())
+        .filter(|n| matches!(n.kind, K::InlineModuleDecl | K::ModuleApplyDecl))
+        .filter_map(|n| match n.child_tokens().find(|t| t.kind == K::Con) {
+            Some(t) => Some((t.text(input).to_owned(), Span::new(file, t.start, t.end))),
+            None => (n.nodes().find(|p| p.kind == K::ModulePath)).map(|p| {
+                let (start, end) = p.range();
+                let name = p.text(input).split_whitespace().collect();
+                (name, Span::new(file, start, end))
+            }),
+        })
+        .collect()
 }
 
 impl Session {

@@ -14,6 +14,8 @@ workspace = true
 [features]
 # the glue of a plugin built as a WebAssembly component
 guest = ["dep:wit-bindgen", "commands"]
+# the glue of a VM plugin (`wit/vm`), a component that imports nothing
+vm-guest = ["dep:wit-bindgen"]
 # the commands a plugin adds to `flick`; not in the compiler the browser runs
 commands = ["dep:flick-backend"]
 

@@ -53,13 +53,20 @@ theorem KSteps.trans {root : Roots} {μ μ₁ μ' : List Tm} {t t₁ t' : Tm}
   | step s _ ih => exact .step s (ih h₂)
 
 theorem AStar.ksteps {root : Roots} {μ μ' : List Tm} {t t' : Tm}
-    (h : AStar μ t μ' t') : KSteps root μ t μ' t' := by
+    (h : AStar root μ t μ' t') : KSteps root μ t μ' t' := by
   induction h with
   | refl => exact .refl
   | step s _ ih => exact .step (fun Λ => s.step Λ) ih
+  | glob hE hg _ ih => exact .step (fun _ => ⟨_, .glob hE hg⟩) ih
 
+theorem AStar.ksR {root root' : Roots} {μ μ' : List Tm} {t t' : Tm} (h : AStar root' μ t μ' t')
+    (hR : root' = root := by assumption) : KSteps root μ t μ' t' :=
+  hR ▸ h.ksteps
+
+/-- The steps of a catch-up, at the root of its world. -/
 theorem RJ.ksteps {root : Roots} {W' : World} {μ μ' : List Tm} {t t' : Tm}
-    (h : RJ W μ t W' μ' t') : KSteps root μ t μ' t' := h.steps.ksteps
+    (h : RJ W μ t W' μ' t') (hR : W.R = root := by assumption) : KSteps root μ t μ' t' :=
+  hR ▸ h.steps.ksteps
 
 theorem PStep.plug {root : Roots} {a b : Tm} (h : PStep root a b) {E : List Frame} (hE : OkE E) :
     PStep root (Flick.plug E a) (Flick.plug E b) := by

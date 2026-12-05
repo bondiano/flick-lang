@@ -9,6 +9,7 @@ use std::time::Instant;
 use flick_core::ir::memory::MemorySpan;
 
 use crate::stdlib::primitives::IsaacRng;
+use crate::stdlib::runtime::interrupt;
 use crate::stdlib::{ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 use crate::tier0::{CauseToken, Heap, HostMode, ObjectId, Value, program as tier0_program};
 
@@ -31,6 +32,8 @@ use super::machine_tier2::Tier2Runtime;
 use super::machine_unwind::Discard;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
+
+pub(crate) use crate::tier0::program::LinkedPlugins;
 
 pub(super) struct Machine<'p, 'h> {
     pub(super) heap: &'h mut Heap,
@@ -122,12 +125,19 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
+    /// Raised by the embedder to interrupt the main fiber once per raise.
+    pub(super) host_interrupt: Option<Arc<AtomicBool>>,
     pub(super) yield_on_idle: bool,
     pub(super) idle_yield: Option<bool>,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
     pub(super) tier2: Option<Tier2Runtime<'p>>,
     pub(super) sandbox: SandboxRuntime,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(super) plugins: Option<LinkedPlugins>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
@@ -242,11 +252,13 @@ impl<'p, 'h> Machine<'p, 'h> {
             test_wall_deadline: None,
             runtime_fibers_started: 0,
             external_interrupt: None,
+            host_interrupt: interrupt::host_interrupt(),
             yield_on_idle: false,
             idle_yield: None,
             instrumentation: None,
             tier2: None,
             sandbox: SandboxRuntime::default(),
+            plugins: None,
         }
     }
 }

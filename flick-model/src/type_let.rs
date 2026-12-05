@@ -7,6 +7,7 @@
 //! is not kept: the calls of its `type let` wait for good. [`reduce`] runs
 //! the calls of a type.
 
+mod admit;
 mod prims;
 mod reduce;
 
@@ -23,6 +24,7 @@ use crate::syntax::{Name, Path};
 use crate::translate::types::Types;
 use crate::translate::types::index::{INDEX, number};
 use crate::types::{Row, Stage, Type, Var};
+pub use admit::admits;
 pub(crate) use reduce::Reducer;
 
 /// A body: a pattern for each parameter, then the expression.

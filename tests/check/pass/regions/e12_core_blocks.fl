@@ -30,7 +30,7 @@ report : Failure e ->{} Unit
 let report _ = ()
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> name }
+let greeter = Layer.succeed Greeter { greet = identity }
 
 other : Layer none none {Other}
 let other = Layer.succeed Other { ping = fun () -> () }

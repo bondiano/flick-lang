@@ -1,0 +1,100 @@
+// The routes of the HTTP server the VM, JS and Go answer alike: a JSON
+// body decoded by a schema, path, header and query parameters, a form, a
+// typed failure, and a request that releases the scope of the server.
+module App.Routes exposing (..)
+
+import Http.Router exposing (RouteContext)
+import Http.ServerRequest exposing (ServerRequest)
+import Http.ServerResponse exposing (ServerResponse)
+
+type alias Item = { label : String; size : Float }
+  deriving Schema
+
+type error Boom = Boom
+
+item : Codec none none Json Item
+let item = Codec.general (Codec.json Item.schema)
+
+ok : Http.ServerResponse.Options
+let ok = Http.ServerResponse.defaults
+
+millis : Float -> Duration.Duration
+let millis value = Result.with_default Duration.zero (Duration.millis value)
+
+options : Http.Server.ServeOptions
+let options = { host = "127.0.0.1"; port = 0; gracefulShutdownTimeout = Some (millis 1000) }
+
+create :
+  ServerRequest ->{Async; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError}
+  ServerResponse
+let create request =
+  let decoded = Http.ServerRequest.schema_body_json item request
+  Effect.sleep (millis 10)
+  Http.ServerResponse.schema_json item { ...decoded; size = decoded.size + 1 } {
+    ...ok
+    status = Some 201
+  }
+
+info : ServerRequest ->{RouteContext} ServerResponse
+let info request =
+  let id = Option.with_default "?" (Http.Router.param "id")
+  let header =
+    Option.with_default "?" (Http.Headers.get "X-Request-Id" (Http.ServerRequest.headers request))
+  let query =
+    Option.with_default
+      "?"
+      (Http.UrlParams.get_first "search" (Http.ServerRequest.search_params request))
+  Http.ServerResponse.text (id ++ " | " ++ header ++ " | " ++ query) ok
+  |> Http.ServerResponse.set_header "X-Flick-VM" "on"
+
+form : ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse
+let form request =
+  let fields = Http.ServerRequest.url_params_body request
+  let message = Option.with_default "?" (Http.UrlParams.get_first "message" fields)
+  Http.ServerResponse.text message ok
+
+boom : ServerRequest ->{; Boom} ServerResponse
+let boom _ = Fail.fail Boom
+
+done : Deferred.Deferred none Unit -> ServerRequest ->{Async} ServerResponse
+let done gate _ =
+  let _ = Deferred.succeed () gate
+  Http.ServerResponse.text "scope released" ok
+
+app :
+  Deferred.Deferred none Unit ->{}
+  (ServerRequest ->{Async; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError, Boom}
+    ServerResponse)
+let app gate =
+  Http.Router.router Http.Router.config [
+    Http.Router.route (Some Http.Method.GET) "/inspect/:id" info,
+    Http.Router.route (Some Http.Method.POST) "/item" create,
+    Http.Router.route (Some Http.Method.POST) "/form" form,
+    Http.Router.route (Some Http.Method.GET) "/boom" boom,
+    Http.Router.route (Some Http.Method.POST) "/close" (done gate),
+  ]
+
+announce : Http.Server.Server s ->{Host.Console} Unit
+let announce server =
+  Platform.stdout_line ("listening on " ++ Http.Server.format_address (Http.Server.address server))
+
+/// Serves until a request to `/close`, then closes the scope of the server.
+serve_until_closed :
+  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError}
+  Unit
+let serve_until_closed () = scope s {
+  let gate : Deferred.Deferred none Unit = Deferred.make ()
+  announce (Http.Server.serve options (app gate))
+  Deferred.await_ gate
+}
+
+/// Fails its scope once a request to `/close` arrives.
+fail_after_serving :
+  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Boom}
+  Unit
+let fail_after_serving () = scope s {
+  let gate : Deferred.Deferred none Unit = Deferred.make ()
+  announce (Http.Server.serve options (app gate))
+  Deferred.await_ gate
+  Fail.fail Boom
+}

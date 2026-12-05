@@ -36,7 +36,7 @@ let literal _ =
 // known; what that type holds is compared once it is (found by the model properties)
 pick : Bool ->{} Int -> Int
 let pick c =
-  let r = await (if c then task { { a = fun x -> x } } else task { { a = fun y -> y } })
+  let r = await (if c then task { { a = identity } } else task { { a = identity } })
   r.a
 
 empty : Bool ->{} { b : Option Int }

@@ -141,6 +141,93 @@ def beginCloseOwner (s : State) (oid : OwnerId) (exit : ExitPath)
     (resume : CloseResume) : State :=
   { s with mode := .closing oid exit [] resume }
 
+/-- Unwind `cause` into `dest`, the destination of the frame just popped;
+`s1` is the state after releasing that frame. -/
+def unwindInto (prog : Program) (s1 : State) (cause : Cause) : Dest → RuleName × State
+  | .catch_ handler binding =>
+      match cause with
+      | .fail payload =>
+          match handler with
+          | .obj cid =>
+              match s1.heap.get cid with
+              | some ⟨_, .closure code _⟩ =>
+                  match prog.getFunction code with
+                  | some fn =>
+                      -- The handler takes itself and the payload.
+                      if fn.params.length == 2 then
+                        let fNew := prog.enterFrame code fn (fn.params.zip [handler, payload])
+                          (.bind binding) s1.currentEvidence
+                        (.unwind_catch, { s1 with mode := .running, frames := fNew :: s1.frames })
+                      else (.unwind_frame, s1.enterUnwind cause)
+                  | none => (.unwind_frame, s1.enterUnwind cause)
+              | _ => (.unwind_frame, s1.enterUnwind cause)
+          | _ =>
+              let s2 := deliverToFrame s1 (some binding) payload
+              (.unwind_catch, s2)
+      | _ =>
+          let h' := s1.heap.dropVal dropFuelConst handler
+          (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
+  | .catchDefect handler binding =>
+      match cause with
+      | .die _ =>
+          let h' := s1.heap.dropVal dropFuelConst handler
+          let s2 := deliverToFrame { s1 with heap := h' } (some binding) .unit
+          (.unwind_catch_defect, s2)
+      | _ =>
+          let h' := s1.heap.dropVal dropFuelConst handler
+          (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
+  | .captureExit binding =>
+      let (h', exitObj) := s1.heap.alloc (.exitVal false .unit)
+      let s2 := deliverToFrame { s1 with heap := h' } (some binding) exitObj
+      (.unwind_capture_exit, s2)
+  | .handle actId binding =>
+      match s1.getAct actId with
+      | some act =>
+          let s2 := { s1.removeAct actId with currentOwner := act.owner }
+          match act.errFn, cause with
+          | some errFn, .fail payload =>
+              let h' := s2.heap.dropVal dropFuelConst errFn
+              let s3 := deliverToFrame { s2 with heap := h' } (some binding) payload
+              (.unwind_handler_error, s3)
+          | _, _ =>
+              (.unwind_frame, s2.enterUnwind cause)
+      | none =>
+          (.unwind_frame, s1.enterUnwind cause)
+  | .discontinue contId _ =>
+      match s1.getCont contId with
+      | some (.live capFrames _ _) =>
+          let s2 := s1.setCont contId .discontinued
+          (.unwind_discontinue,
+            { s2 with mode := .discarding capFrames .abortDiscontinue (.resumeUnwind cause) })
+      | _ =>
+          (.unwind_frame, s1.enterUnwind cause)
+  | .closeScope oid prev _ =>
+      let exitPath := match cause with
+        | .interrupt _ => .cancellation
+        | _ => .raiseUnwind
+      (.unwind_scope, beginCloseOwner s1 oid exitPath (.continueUnwind prev cause))
+  | .layerRun oid prev _ =>
+      let exitPath := match cause with
+        | .interrupt _ => .cancellation
+        | _ => .raiseUnwind
+      (.unwind_scope, beginCloseOwner s1 oid exitPath (.continueUnwind prev cause))
+  | .restoreOwner prev _ =>
+      (.unwind_frame, { s1 with currentOwner := prev, mode := .unwinding cause })
+  | .restoreEvidence prevEv _ =>
+      (.unwind_frame, { s1 with currentEvidence := prevEv, mode := .unwinding cause })
+  | .initGlobal name _ =>
+      (.unwind_frame, { s1.setGlobal name none with mode := .unwinding cause })
+  | .lazyComplete lid _ =>
+      (.unwind_frame, { s1.setLazy ⟨lid, .doneFail cause⟩ with mode := .unwinding cause })
+  | .loop_ _ _ savedArgs _ =>
+      let h' := s1.heap.dropVals dropFuelConst savedArgs
+      (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
+  | .genStrict items _ =>
+      let h' := s1.heap.dropVals dropFuelConst items
+      (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
+  | .top | .bind _ | .fnBoundary _ | .modifyCell _ _ =>
+      (.unwind_frame, s1.enterUnwind cause)
+
 /-- Single operational step of exception/defect/interrupt unwinding. -/
 def stepUnwinding (prog : Program) (s : State) (cause : Cause) : RuleName × State :=
   match s.frames with
@@ -148,150 +235,73 @@ def stepUnwinding (prog : Program) (s : State) (cause : Cause) : RuleName × Sta
       (.unwind_halt, s.halt (.raised cause))
   | frame :: rest =>
       let s0 := releaseFrameResources { s with frames := rest } frame
-      let s1 := { s0 with currentEvidence := rest.head?.bind Frame.evidence }
-      match frame.dest with
-      | .catch_ handler binding =>
-          match cause with
-          | .fail payload =>
-              match handler with
-              | .obj cid =>
-                  match s1.heap.get cid with
-                  | some ⟨_, .closure code _⟩ =>
-                      match prog.getFunction code with
-                      | some fn =>
-                          match fn.params with
-                          | [pSelf, pArg] =>
-                              let fNew := prog.enterFrame code fn
-                                [(pSelf, handler), (pArg, payload)] (.bind binding)
-                                s1.currentEvidence
-                              (.unwind_catch, { s1 with mode := .running, frames := fNew :: s1.frames })
-                          | _ => (.unwind_frame, s1.enterUnwind cause)
-                      | none => (.unwind_frame, s1.enterUnwind cause)
-                  | _ => (.unwind_frame, s1.enterUnwind cause)
-              | _ =>
-                  let s2 := deliverToFrame s1 (some binding) payload
-                  (.unwind_catch, s2)
-          | _ =>
-              let h' := s1.heap.dropVal dropFuelConst handler
-              (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
-      | .catchDefect handler binding =>
-          match cause with
-          | .die _ =>
-              let h' := s1.heap.dropVal dropFuelConst handler
-              let s2 := deliverToFrame { s1 with heap := h' } (some binding) .unit
-              (.unwind_catch_defect, s2)
-          | _ =>
-              let h' := s1.heap.dropVal dropFuelConst handler
-              (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
-      | .captureExit binding =>
-          let (h', exitObj) := s1.heap.alloc (.exitVal false .unit)
-          let s2 := deliverToFrame { s1 with heap := h' } (some binding) exitObj
-          (.unwind_capture_exit, s2)
-      | .handle actId binding =>
-          match s1.getAct actId with
-          | some act =>
-              let s2 := { s1.removeAct actId with currentOwner := act.owner }
-              match act.errFn, cause with
-              | some errFn, .fail payload =>
-                  let h' := s2.heap.dropVal dropFuelConst errFn
-                  let s3 := deliverToFrame { s2 with heap := h' } (some binding) payload
-                  (.unwind_handler_error, s3)
-              | _, _ =>
-                  (.unwind_frame, s2.enterUnwind cause)
-          | none =>
-              (.unwind_frame, s1.enterUnwind cause)
-      | .discontinue contId _ =>
-          match s1.getCont contId with
-          | some (.live capFrames _ _) =>
-              let s2 := s1.setCont contId .discontinued
-              (.unwind_discontinue,
-                { s2 with mode := .discarding capFrames .abortDiscontinue (.resumeUnwind cause) })
-          | _ =>
-              (.unwind_frame, s1.enterUnwind cause)
-      | .closeScope oid prev _ =>
-          let exitPath := match cause with
-            | .interrupt _ => .cancellation
-            | _ => .raiseUnwind
-          (.unwind_scope, beginCloseOwner s1 oid exitPath (.continueUnwind prev cause))
-      | .layerRun oid prev _ =>
-          let exitPath := match cause with
-            | .interrupt _ => .cancellation
-            | _ => .raiseUnwind
-          (.unwind_scope, beginCloseOwner s1 oid exitPath (.continueUnwind prev cause))
-      | .restoreOwner prev _ =>
-          (.unwind_frame, { s1 with currentOwner := prev, mode := .unwinding cause })
-      | .restoreEvidence prevEv _ =>
-          (.unwind_frame, { s1 with currentEvidence := prevEv, mode := .unwinding cause })
-      | .initGlobal name _ =>
-          (.unwind_frame, { s1.setGlobal name none with mode := .unwinding cause })
-      | .lazyComplete lid _ =>
-          (.unwind_frame, { s1.setLazy ⟨lid, .doneFail cause⟩ with mode := .unwinding cause })
-      | .loop_ _ _ savedArgs _ =>
-          let h' := s1.heap.dropVals dropFuelConst savedArgs
-          (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
-      | .genStrict items _ =>
-          let h' := s1.heap.dropVals dropFuelConst items
-          (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
-      | .top | .bind _ | .fnBoundary _ | .modifyCell _ _ =>
-          (.unwind_frame, s1.enterUnwind cause)
+      unwindInto prog { s0 with currentEvidence := rest.head?.bind Frame.evidence } cause frame.dest
+
+/-- Finish a discard whose frames are all gone. -/
+def discardDone (prog : Program) (s : State) : DiscardResume → RuleName × State
+  | .deliverVal binding val =>
+      (.discard_done, deliverToFrame s (some binding) val)
+  | .returnNone binding =>
+      let (h', noneVal) := s.heap.alloc (.tagged 0 0 [] none)
+      (.discard_done, deliverToFrame { s with heap := h' } (some binding) noneVal)
+  | .resumeUnwind cause =>
+      (.discard_done, s.enterUnwind cause)
+  | .invokeAbort fnVal args binding =>
+      let h' := s.heap.dropVals dropFuelConst (fnVal :: args)
+      (.discard_done, deliverToFrame { s with heap := h' } (some binding) .unit)
+  | .invokeControl fnVal args contId binding =>
+      let h' := s.heap.dropVals dropFuelConst (fnVal :: args)
+      let s1 := { s with heap := h' }
+      match s1.getCont contId with
+      | some (.live capFrames _ _) =>
+          let s2 := s1.setCont contId .discontinued
+          (.control_discontinue,
+            { s2 with mode := .discarding capFrames .abortDiscontinue (.deliverVal binding .unit) })
+      | _ =>
+          (.discard_done, deliverToFrame s1 (some binding) .unit)
+  | .loopContinue id code args binding =>
+      -- The next iteration's frame and its loop destination each own the arguments.
+      let h' := args.foldl (fun acc v => acc.dupVal dropFuelConst v) s.heap
+      match pushCallFrame prog { s with heap := h' } code args
+          (.loop_ id code args binding) with
+      | some sNext => (.discard_done, sNext)
+      | none => (.discard_done, { s with heap := h' }.halt (.fault .invalidCode))
+
+/-- `s` without handler activation `actId`, back under the activation's owner. -/
+def State.leaveAct (s : State) (actId : ActId) : State :=
+  match s.getAct actId with
+  | some act => { s.removeAct actId with currentOwner := act.owner }
+  | none => s
+
+/-- Discard a frame with destination `dest`; `s0` is the state after releasing
+it and `rest` the frames still to discard. -/
+def discardFrame (s0 : State) (rest : List Frame) (exit : ExitPath) (resume : DiscardResume) :
+    Dest → RuleName × State
+  | .closeScope oid prev _ =>
+      (.discard_scope,
+        beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
+  | .layerRun oid prev _ =>
+      (.discard_scope,
+        beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
+  | .handle actId _ =>
+      (.discard_frame, { s0.leaveAct actId with mode := .discarding rest exit resume })
+  | .loop_ _ _ savedArgs _ =>
+      let h' := s0.heap.dropVals dropFuelConst savedArgs
+      (.discard_frame, { s0 with heap := h', mode := .discarding rest exit resume })
+  | .discontinue contId _ =>
+      let extra := match s0.getCont contId with
+        | some (.live capFrames _ _) => capFrames
+        | _ => []
+      let s1 := s0.setCont contId .discontinued
+      (.discard_frame, { s1 with mode := .discarding (extra ++ rest) exit resume })
+  | _ =>
+      (.discard_frame, { s0 with mode := .discarding rest exit resume })
 
 /-- Single operational step of abort/discontinue/loopExit/unwrapOption discarding. -/
 def stepDiscarding (prog : Program) (s : State) (frames : List Frame) (exit : ExitPath)
     (resume : DiscardResume) : RuleName × State :=
   match frames with
-  | [] =>
-      match resume with
-      | .deliverVal binding val =>
-          (.discard_done, deliverToFrame s (some binding) val)
-      | .returnNone binding =>
-          let (h', noneVal) := s.heap.alloc (.tagged 0 0 [] none)
-          (.discard_done, deliverToFrame { s with heap := h' } (some binding) noneVal)
-      | .resumeUnwind cause =>
-          (.discard_done, s.enterUnwind cause)
-      | .invokeAbort fnVal args binding =>
-          let h' := s.heap.dropVals dropFuelConst (fnVal :: args)
-          (.discard_done, deliverToFrame { s with heap := h' } (some binding) .unit)
-      | .invokeControl fnVal args contId binding =>
-          let h' := s.heap.dropVals dropFuelConst (fnVal :: args)
-          let s1 := { s with heap := h' }
-          match s1.getCont contId with
-          | some (.live capFrames _ _) =>
-              let s2 := s1.setCont contId .discontinued
-              (.control_discontinue,
-                { s2 with mode := .discarding capFrames .abortDiscontinue (.deliverVal binding .unit) })
-          | _ =>
-              (.discard_done, deliverToFrame s1 (some binding) .unit)
-      | .loopContinue id code args binding =>
-          -- The next iteration's frame and its loop destination each own the arguments.
-          let h' := args.foldl (fun acc v => acc.dupVal dropFuelConst v) s.heap
-          match pushCallFrame prog { s with heap := h' } code args
-              (.loop_ id code args binding) with
-          | some sNext => (.discard_done, sNext)
-          | none => (.discard_done, { s with heap := h' }.halt (.fault .invalidCode))
-  | frame :: rest =>
-      let s0 := releaseFrameResources s frame
-      match frame.dest with
-      | .closeScope oid prev _ =>
-          (.discard_scope,
-            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
-      | .layerRun oid prev _ =>
-          (.discard_scope,
-            beginCloseOwner s0 oid exit (.continueDiscard prev rest exit resume))
-      | .handle actId _ =>
-          let s1 := match s0.getAct actId with
-            | some act => { s0.removeAct actId with currentOwner := act.owner }
-            | none => s0
-          (.discard_frame, { s1 with mode := .discarding rest exit resume })
-      | .loop_ _ _ savedArgs _ =>
-          let h' := s0.heap.dropVals dropFuelConst savedArgs
-          (.discard_frame, { s0 with heap := h', mode := .discarding rest exit resume })
-      | .discontinue contId _ =>
-          let extra := match s0.getCont contId with
-            | some (.live capFrames _ _) => capFrames
-            | _ => []
-          let s1 := s0.setCont contId .discontinued
-          (.discard_frame, { s1 with mode := .discarding (extra ++ rest) exit resume })
-      | _ =>
-          (.discard_frame, { s0 with mode := .discarding rest exit resume })
+  | [] => discardDone prog s resume
+  | frame :: rest => discardFrame (releaseFrameResources s frame) rest exit resume frame.dest
 
 end Flick.MemoryMachine

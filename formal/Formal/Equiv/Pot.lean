@@ -118,7 +118,7 @@ theorem Act.not_force {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h 
     · obtain ⟨-, h⟩ := decomp_eq (E := [.let_ _]) (force_val_redex hv) (force_redex n)
         (OkE.nil.cons' (F := .let_ _) trivial) hE ha
       cases h
-      obtain ⟨l', -, ⟨k, hl⟩ | ⟨hB', -⟩⟩ := (he .top (by decide)).inv_loc
+      obtain ⟨l', -, ⟨k, hl⟩ | ⟨hB', -⟩⟩ := (he .top (by decide)).inv_loc (fun h => (hB h).elim) (fun h => (hB h).elim)
       · exact hst.not_j₁ hl hn
       · exact hB hB'
   | againF2 _ _ hfn _ _ _ _ _ _ | againR2 _ _ hfn _ _ _ _ _ _ =>
@@ -149,7 +149,7 @@ theorem Act.not_force {μ μ₂ : List Tm} (hst : StR W μ μ₂) {a b : Tm} (h 
       (OkE.nil.cons' trivial) hE ha
     cases h
   | bornA hB' | bornB hB' | bornS hB' | bornV hB' | dead hB'
-  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' => exact hB hB'
+  | o4B hB' | o4Alloc1 hB' | o4Bind hB' | o4Settle hB' | betaA hB' | projA hB' => exact hB hB'
 
 /-- **A thread related by `Sim` forces no left cell at its next step**: the focus of a force of a
 related cell is related by a congruence, and a related location is no left cell. -/
@@ -162,11 +162,12 @@ theorem Sim.no_force {μ μ₂ : List Tm} {t t₂ : Tm} (h : Sim W .any t t₂) 
       (fun h => h) (fun _ _ h => by cases h) (fun _ _ h => by cases h) _ _ rfl hE μ₂ hst
       (fun h => (hB h).elim) with
     ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, rfl, -, -, hact⟩ |
-    ⟨W', μ', E₂, r₂, hj, -, -, hs⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
+    ⟨W', μ', E₂, r₂, hj, -, -, hs, -⟩ | ⟨_, _, _, _, _, _, _, _, _, h', _, _⟩
   · exact hact.not_force (hj.st _ hst) (fun h => hB (hj.le.B.2 h))
       (fun F hF => hE F (List.mem_append_left _ hF)) rfl (hj.le.J₁ _ hn)
   · obtain ⟨e₂, rfl, he⟩ := hs.inv_force
     obtain ⟨W'', μ'', l', r, hl⟩ := force_loc he μ' (hj.st _ hst) (fun h => (hB (hj.le.B.2 h)).elim)
+      (fun h => (hB (hj.le.B.2 h)).elim)
     rcases hl with ⟨k, hl⟩ | ⟨hB', -⟩
     · exact (r.st _ (hj.st _ hst)).not_j₁ hl (r.le.J₁ _ (hj.le.J₁ _ hn))
     · exact hB (hj.le.B.2 (r.le.B.2 hB'))

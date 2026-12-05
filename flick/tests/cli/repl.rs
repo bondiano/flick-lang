@@ -395,7 +395,7 @@ fn repl_prints_typed_values_show_overrides_opaque_types_truncation_and_cycles() 
 [1, 2, 3]
 { name = \"a\"; age = 3 }
 Some (Ok 1)
-fun x -> x
+identity
 type Secret = Secret String
 instance Show Secret =
   let show _ = \"<redacted>\"
@@ -406,7 +406,7 @@ instance Show a => Show (Box a) =
   let show (Box x) = \"Box<\" ++ show x ++ \">\"
 
 Box 42
-Box (fun x -> x)
+Box identity
 type Point = Point Int Int deriving Show
 Point 3 4
 show (Point 3 4)

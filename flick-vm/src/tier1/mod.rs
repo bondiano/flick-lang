@@ -14,6 +14,10 @@
 mod disasm;
 mod disasm_instr;
 mod disasm_view;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_certify;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod http_worker;
 mod lean_cert;
 mod lean_cert_instr;
 mod lean_cert_ir;
@@ -45,6 +49,8 @@ mod machine_layers_merge;
 mod machine_lazy;
 mod machine_manual_scope;
 mod machine_ops;
+#[cfg(feature = "vm-plugins")]
+mod machine_plugins;
 mod machine_race;
 mod machine_record_fields;
 mod machine_recovery;
@@ -86,6 +92,10 @@ pub use disasm_view::{
     inspect_disassembly,
 };
 pub use lean_cert::{TranslationCertificate, render_lean_certificates, translation_certificate};
+#[cfg(feature = "vm-plugins")]
+pub(crate) use machine_plugins::denied;
+#[cfg(feature = "vm-plugins")]
+pub use machine_plugins::{execute_main_with_plugins, prepare_with_plugins};
 pub use machine_sandbox::{
     execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
     execute_sandboxed_program_outcome,

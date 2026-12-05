@@ -26,6 +26,7 @@ lint:
     cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
     cargo machete
     node tools/style/no-iife.mjs
 
@@ -113,7 +114,7 @@ feature-check:
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
-    for feature in native-host record-shapes http ffi native-regions; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host record-shapes http ffi native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
@@ -248,6 +249,13 @@ vm-cases: e2e-compiler
 vm-wasm: e2e-compiler wasm
     node tools/vm-wasm/index.mjs
 
+# The fixture VM plugin in the wasm32 VM through jco, on tiers 0 and 1
+vm-wasm-plugins wasm-bindgen="wasm-bindgen": e2e-compiler
+    pnpm install --frozen-lockfile
+    node --test tools/vm-wasm/plugin_bridge.test.mjs
+    cargo build -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins
+    node tools/vm-wasm/plugins_check.mjs {{flick}} "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug/flick_vm_wasm.wasm" {{wasm-bindgen}}
+
 # Bundle the tracked programs (release) with rolldown and hold them to their gzip budgets
 bundle-size: e2e-compiler
     node tools/bundle-size/index.mjs "{{flick}}"
@@ -305,17 +313,19 @@ load-ssr-browser pages="500" tabs="8" port="3919": load-ssr-build
 # Build the HTTP + JSON load server of tools/load/json for the JS and the go target
 load-json-build:
     cargo build -p flick
-    cd tools/load/json && ../../../target/debug/flick build --out-dir dist/js && ../../../target/debug/flick build --target go --out-dir dist/go
+    cd tools/load/json && ../../../target/debug/flick build --out-dir dist/js && ../../../target/debug/flick build --target go --out-dir dist/go && ../../../target/debug/flick build --target vm --out-dir dist/vm
 
-# Closed-loop HTTP load on the JSON server built for `target` (js or go), then its startup time and size;
+# Closed-loop HTTP load on the JSON server built for `target` (js, go or vm: the image on a release `flick`), once it answers, then its startup time and size;
 # the server and the client run on separate CPUs (`taskset` lists), so the client does not take the server's
 load-json target="go" soak="30" port="3920" workers="8" server_cpus="0-7" client_cpus="8-31": load-json-build
-    if [ "{{target}}" = go ]; then server="taskset -c {{server_cpus}} tools/load/json/dist/go/flick-server"; else server="taskset -c {{server_cpus}} node tools/load/json/dist/js/flick-server.js"; fi; \
-      PORT={{port}} $server & pid=$!; sleep 2; \
+    if [ "{{target}}" = vm ]; then cargo build --release -p flick; fi
+    if [ "{{target}}" = go ]; then server="taskset -c {{server_cpus}} tools/load/json/dist/go/flick-server"; elif [ "{{target}}" = vm ]; then server="taskset -c {{server_cpus}} target/release/flick run --target vm tools/load/json/dist/vm/server.fvm"; else server="taskset -c {{server_cpus}} node tools/load/json/dist/js/flick-server.js"; fi; \
+      PORT={{port}} $server & pid=$!; \
+      node --input-type=module -e 'const end = Date.now() + 30000; while (Date.now() < end) { try { if ((await fetch("http://127.0.0.1:{{port}}/item/x")).ok) process.exit(0); } catch {} await new Promise((r) => setTimeout(r, 50)); } process.exit(1);' || { kill $pid; exit 1; }; \
       taskset -c {{client_cpus}} node tools/load/index.mjs --url "http://127.0.0.1:{{port}}/item/{id}" --expect '"item {id}"' --soak {{soak}} --workers {{workers}} --pid $pid; \
-      status=$?; kill $pid; \
+      status=$?; kill $pid; wait $pid 2>/dev/null; \
       node tools/load/startup.mjs --url "http://127.0.0.1:{{port}}/item/x" -- $server; \
-      if [ "{{target}}" = go ]; then du -b tools/load/json/dist/go/flick-server; else du -sb tools/load/json/dist/js; fi; \
+      if [ "{{target}}" = go ]; then du -b tools/load/json/dist/go/flick-server; elif [ "{{target}}" = vm ]; then du -b tools/load/json/dist/vm/server.fvm; else du -sb tools/load/json/dist/js; fi; \
       exit $status
 
 # Time the programs of tools/bench, built in release, on Node and as Go executables: the median of `runs`
@@ -378,6 +388,8 @@ fuzz iterations="1000000":
 wasm-plugins: wasm-plugin-tests wasm-default-backend
 
 wasm-plugin-tests: wasm-backend-tests
+    just check-component vm-fixture
+    cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings

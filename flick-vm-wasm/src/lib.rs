@@ -11,6 +11,8 @@ mod config;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod disasm_tests;
 mod host;
+#[cfg(all(feature = "vm-plugins", target_arch = "wasm32"))]
+mod plugins;
 mod repl;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repl_image_tests;
@@ -20,6 +22,8 @@ mod repl_measure_tests;
 mod repl_tests;
 mod wire;
 
+#[cfg(all(feature = "vm-plugins", target_arch = "wasm32"))]
+pub use plugins::run_image_with_plugins;
 pub use repl::ReplVmSession;
 
 use flick_core::ir::memory::Name;

@@ -87,7 +87,7 @@ instance MonadWriter m w => MonadWriter (MaybeT m) w =
     let adapt = fun
       | None ->
         unchanged : (w -> w)^c
-        let unchanged output = output
+        let unchanged = identity
         (None, unchanged)
       | Some (value, update) -> (Some value, update)
     MaybeT (pass (map adapt action))

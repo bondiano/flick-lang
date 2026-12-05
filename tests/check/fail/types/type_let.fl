@@ -48,6 +48,7 @@ let flip x = x
 
 //~ FLICK-T094 @11:10-11:15 `Shown` is exported, so it needs its kind written: add `type Shown : …
 //~ FLICK-T094 @13:14-13:18 `Loop` is recursive, so it needs its kind written: add `type Loop : …`
+//~ FLICK-T103 @13:23-13:27 `Loop` calls itself here without a smaller argument: pass a part a `ma
 //~ FLICK-T095 @15:20-15:24 `flip` is a term, and a type-level expression uses only type-level nam
 //~ FLICK-T095 @17:19-17:23 `Some` is a constructor of a term type: a type-level expression builds
 //~ FLICK-T001 @19:17-19:18 unknown type-level variable `y`: bind it as a parameter or with `let`
@@ -59,3 +60,7 @@ let flip x = x
 //~ FLICK-T002 @34:12-34:26 `Two` takes 2 parameter(s), but its kind signature has 1 arrow(s)
 //~ FLICK-T002 @40:8-40:15 `Not Yes` has kind Truth, but a Type is expected here
 //~ FLICK-T002 @43:15-43:16 `3` is a number, but a Type is expected here
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @47:1-47:15

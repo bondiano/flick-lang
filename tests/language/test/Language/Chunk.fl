@@ -120,7 +120,7 @@ let tests = [
         (
           Chunk.to_list (Chunk.remove 2 small),
           Option.map Chunk.to_list (Chunk.modify 3 (* 10) small),
-          Chunk.modify 9 (fun n -> n) small,
+          Chunk.modify 9 identity small,
           Option.map Chunk.to_list (Chunk.replace 0 99 small),
         ),
         Chunk.to_list (Chunk.reverse small),

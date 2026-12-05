@@ -16,7 +16,7 @@ use crate::tier2::native::CompiledLoopTable;
 use crate::tier2::region::CompiledRegionModule;
 use crate::tier2::{BailoutHook, RegionBailoutHook};
 
-use super::machine::Machine;
+use super::machine::{LinkedPlugins, Machine};
 use super::machine_tier2::Tier2Runtime;
 use super::opcode::{PrepareError, Prepared};
 use super::prepare::{prepare, prepare_rooted};
@@ -72,6 +72,18 @@ pub(super) struct SandboxRuntime {
     pub(super) step_counter: u64,
     pub(super) abort: Option<SandboxAbort>,
     pub(super) saved_heap_limit: SavedHeapLimit,
+}
+
+impl SandboxRuntime {
+    /// Whether the run bounds its fuel, stack, wall time or heap: work
+    /// moved to another VM would escape those bounds.
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub(super) fn bounds_work(&self) -> bool {
+        self.fuel_limited
+            || self.max_stack_depth.is_some()
+            || self.wall_deadline.is_some()
+            || matches!(self.saved_heap_limit, SavedHeapLimit::Restore(_))
+    }
 }
 
 impl Default for SandboxRuntime {
@@ -132,6 +144,7 @@ pub fn execute_sandboxed_program_outcome(
         false,
         None,
         sandbox,
+        None,
     ))
 }
 
@@ -220,6 +233,7 @@ fn execute_sandboxed_main_program_outcome_opt_sink(
         true,
         console_sink,
         sandbox,
+        None,
     ))
 }
 
@@ -238,6 +252,7 @@ pub(crate) fn execute_prepared_sandboxed_tier2(
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: &SandboxConfig,
+    plugins: Option<&LinkedPlugins>,
 ) -> ExecutionReport {
     execute_prepared_sandboxed(
         heap,
@@ -254,6 +269,7 @@ pub(crate) fn execute_prepared_sandboxed_tier2(
         main_protocol,
         console_sink,
         sandbox,
+        plugins,
     )
 }
 
@@ -261,7 +277,7 @@ pub(crate) fn execute_prepared_sandboxed_tier2(
     clippy::too_many_arguments,
     reason = "internal sandboxed execution entrypoint"
 )]
-fn execute_prepared_sandboxed<'p>(
+pub(super) fn execute_prepared_sandboxed<'p>(
     heap: &mut Heap,
     image: &'p Prepared,
     tier2: Option<Tier2Runtime<'p>>,
@@ -271,6 +287,7 @@ fn execute_prepared_sandboxed<'p>(
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: &SandboxConfig,
+    plugins: Option<&LinkedPlugins>,
 ) -> ExecutionReport {
     if let Err(err) = verify_bytecode(image) {
         let _ = heap.drop_values(arguments);
@@ -307,6 +324,12 @@ fn execute_prepared_sandboxed<'p>(
     );
     machine.console_sink = console_sink;
     machine.tier2 = tier2;
+    #[cfg(feature = "vm-plugins")]
+    {
+        machine.plugins = plugins.cloned();
+    }
+    #[cfg(not(feature = "vm-plugins"))]
+    let _ = plugins;
     machine.configure_sandbox(sandbox);
     let start_res = machine.start_entry();
     let result = machine

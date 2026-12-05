@@ -253,13 +253,13 @@ let main () =
   let walker : Graph.Walker Graph.EdgeIndex (Graph.Edge Float) = all_edges
   Platform.stdout_line ("edges: " ++ show (Graph.indices walker))
   let dot : Graph.GraphVizOptions String Float = {
-    nodeLabel = Some (fun n -> n)
+    nodeLabel = Some identity
     edgeLabel = Some show
     graphName = Some "G"
   }
   Platform.stdout_line (Graph.to_graph_viz dot sample)
   let diagram : Graph.MermaidOptions String Float = {
-    nodeLabel = Some (fun n -> n)
+    nodeLabel = Some identity
     edgeLabel = None
     diagramType = Some Graph.flowchart
     direction = Some Graph.left_to_right

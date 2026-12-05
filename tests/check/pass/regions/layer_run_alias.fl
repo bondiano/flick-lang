@@ -15,7 +15,7 @@ report : Failure e ->{} Unit
 let report _ = ()
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> name }
+let greeter = Layer.succeed Greeter { greet = identity }
 
 other : Layer none none {Other}
 let other = Layer.succeed Other { ping = fun () -> () }
@@ -128,7 +128,7 @@ let alias_pipe_valid () =
 
 alias_compose_valid : Unit ->{} String
 let alias_compose_valid () =
-  let run_g = (fun x -> x) >> Layer.run greeter
+  let run_g = identity >> Layer.run greeter
   run_g (fun () -> Greeter.greet "ok")
 
 alias_hole_valid : Unit ->{} String

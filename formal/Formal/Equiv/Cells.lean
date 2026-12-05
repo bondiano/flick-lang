@@ -47,6 +47,18 @@ theorem Sim.top_cell {x : Pos} {c c' : Tm} (h : Sim W x c c') (hx : x = .top) :
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle
   | doneF | doneR | againF1 | againF3 | againR1 | againR3 | letRaise | letUnw | letTodo => cases hx
   | appK | appV | rconsK | rconsV | updK | updV => cases hx
+  | etaA _ _ _ _ hf' =>
+    rcases hf' with ⟨j, rfl⟩ | hv
+    · simp
+    · cases hv <;> simp
+  | etaC _ _ _ hf =>
+    rcases hf with ⟨j, rfl⟩ | hv
+    · simp
+    · cases hv <;> simp
+  | globA _ _ _ _ _ hv => cases hv <;> simp
+  | globC _ _ _ _ hv => cases hv <;> simp
+  | betaA _ _ _ hv | projA _ _ _ _ hv => cases hv <;> simp
+  | betaC _ _ _ hv | projC _ _ _ _ hv => cases hv <;> simp
   | _ => simp
 
 theorem Sim.top_isCell {c c' : Tm} (h : Sim W .top c c') : c.IsCell ↔ c'.IsCell := by

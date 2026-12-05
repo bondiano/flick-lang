@@ -178,7 +178,7 @@ See [modules.md](../modules/).
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
 | `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
-| `rec` | `let rec` lets a function call itself; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
+| `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
 | `assert` | `let assert` binds a pattern that may not match, and fails when it does not | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
@@ -714,6 +714,17 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   carries. A reduction has a budget of steps (`FLICK-T100`); a primitive
   outside its domain, such as a division by zero, or an operation that
   rejects its input is `FLICK-T096`.
+- `type let rec F …` may call itself, and the checker keeps its body only
+  when every such call passes, at one parameter chosen for all the calls, a
+  part that a `match` takes apart from that parameter: the tail `rest` of
+  `[x, ...rest]`, the `m` of `Succ m`, a field of a member of a kind, or the
+  rest of a symbol that `Symbol.Uncons` gives. The other parameters may
+  grow, as the accumulator of a fold does, so each reduction ends. A call
+  on any other argument is `FLICK-T103`. The function passed on, kept or
+  partly applied in its own body, and a cycle through several `type let`s,
+  are `FLICK-T104`; a cycle without `rec` is `FLICK-T096`. A refused body
+  keeps its calls, which wait. Once checked, the function goes wherever a
+  function does, as in `Map (Map Not)`.
 
 ```flick
 kind Truth = Yes | No

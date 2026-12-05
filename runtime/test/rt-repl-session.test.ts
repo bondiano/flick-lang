@@ -136,6 +136,23 @@ const spawnRunner = (dir: string): RunnerClient => {
   };
 };
 
+test("encodeValue prints a whole Float with its fraction, as the VM does", () => {
+  const float = { kind: "float" } as const;
+  assert.deepEqual(encodeValue(4, { display: "Float", shape: float }), { kind: "number", text: "4.0" });
+  assert.deepEqual(encodeValue(-0, { display: "Float", shape: float }), { kind: "number", text: "-0.0" });
+  assert.deepEqual(encodeValue(1.5, { display: "Float", shape: float }), { kind: "number", text: "1.5" });
+  assert.deepEqual(encodeValue(Number.NaN, { display: "Float", shape: float }), { kind: "number", text: "NaN" });
+  assert.deepEqual(encodeValue([1, 9], { display: "List Float", shape: { kind: "list", elem: float } }), {
+    kind: "list",
+    items: [
+      { kind: "number", text: "1.0" },
+      { kind: "number", text: "9.0" },
+    ],
+    truncated: 0,
+  });
+  assert.deepEqual(encodeValue(4, { display: "Int", shape: { kind: "dynamic" } }), { kind: "number", text: "4" });
+});
+
 test("repl_session handles hello, let! commit, interrupt with finalization, and <repl:N> stack traces", async () => {
   const dir = mkdtempSync(join(tmpdir(), "flick-rt-repl-"));
   try {

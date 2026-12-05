@@ -194,12 +194,11 @@ impl Lower<'_> {
             }
             return self.intrinsic(Intrinsic::FromResult, false, vec![], block, span);
         }
-        let can_bridge_foreign = self.allow_foreign_bridge
-            && (!self.stdlib_foreign_only
-                || value
-                    .binding
-                    .module_export()
-                    .is_some_and(|(from, _)| from.starts_with("flick:")));
+        let from = value.binding.module_export().map(|(from, _)| from);
+        // a VM plugin's function is a call of the VM itself, in any lowering
+        let can_bridge_foreign = from.is_some_and(|from| from.starts_with("plugin:"))
+            || (self.allow_foreign_bridge
+                && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
         let kind = match foreign_intrinsic(value) {
             Some(Intrinsic::Host(HostPrimitive::ProcessSpawn)) | None if can_bridge_foreign => {
                 return self.foreign_bridge(value, name, span, block);

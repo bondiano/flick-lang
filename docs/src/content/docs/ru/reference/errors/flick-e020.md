@@ -1,6 +1,6 @@
 ---
 title: "FLICK-E020"
-source_hash: "f7d4165349ebac7b"
+source_hash: "46ac947a77485c3e"
 ---
 
 Выбранное окружение сборки должно давать корневой обработчик каждому
@@ -23,7 +23,7 @@ service Db =
 
 run : String ->{} String
 let run key =
-  provide Db ({ query = fun value -> value }) {
+  provide Db ({ query = identity }) {
     Db.query key
   }
 ```

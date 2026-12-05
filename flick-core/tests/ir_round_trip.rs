@@ -113,6 +113,7 @@ fn every_example_project_round_trips() {
         "observability",
         "row-policies",
         "type-literals",
+        "type-recursion",
         "typed-interpreter",
     ];
     let _ = types::builtins();

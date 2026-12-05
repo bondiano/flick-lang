@@ -24,11 +24,15 @@ import Formal.Proofs.CheckSound
 import Formal.RT.LazyCell
 import Formal.Equiv.Context
 import Formal.Equiv.All
+import Formal.Equiv.Eta
+import Formal.Equiv.EtaGlob
+import Formal.Equiv.EtaMeth
 import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.RecordFields
 import Formal.TypeLiterals
 import Formal.Axioms.Memory
+import Formal.Axioms.Bytecode
 import Formal.HotSwap
 
 /-!
@@ -270,6 +274,22 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.Equiv.o4_open' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Equiv.o4_open
+
+/-- info: 'Flick.Equiv.eta' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta
+
+/-- info: 'Flick.Equiv.eta_glob' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_glob
+
+/-- info: 'Flick.Equiv.eta_glob_app' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_glob_app
+
+/-- info: 'Flick.Equiv.eta_meth' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Equiv.eta_meth
 
 /-- info: 'Flick.Equiv.PSteps.det' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

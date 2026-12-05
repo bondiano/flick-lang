@@ -31,7 +31,7 @@ inductive Act (W : World) : Tm → Tm → Prop
   | dead {b} : W.B → b.NoIns → Act W .todo b
   | o4B {e e' b b' br f'} : W.B → br = b.rename rot → f' = .let_ (.lazy (e'.rename (· + 2))) b' →
       PureOpen W.R e → PureOpen W.R e' → Sim W .any e e' → Sim W .any b b' →
-      e'.NoIns → b'.NoIns →
+      e'.NoIns → b'.NoIns → ¬ W.E →
       Act W (.let_ (.lazy e) (.fix br)) (.fix f')
   | o4Alloc1 {l' e e' c c' s'} : W.B → W.HR l' e' → s' = c'.subst (inst [.loc l']) →
       e.Closed → PureEval W.R e → Sim W .any e e' → Sim W .any c c' → c'.NoIns →
@@ -85,6 +85,15 @@ inductive Act (W : World) : Tm → Tm → Prop
   | letUnw {p ℓ ℓ' : Nat} {k : Kd} {a a' b₁ b₂ : Tm} : ¬ W.B → W.L ℓ ℓ' k → Sim W .any a a' →
       Act W (.let_ (.unw p ℓ a) b₁) (.let_ (.unw p ℓ' a') b₂)
   | letTodo {b₁ b₂ : Tm} : ¬ W.B → Act W (.let_ .todo b₁) (.let_ .todo b₂)
+  | betaA {b a e' : Tm} : W.B → W.E → ((∃ j, a = .var j) ∨ Value a) →
+      Sim W .any ((Tm.lam b).subst (inst [a])) e' → Act W (.app (.lam (.lam b)) a) e'
+  | projA {c : Nat} {r w e' : Tm} {l : Label} : W.B → W.E → r.field l = some w →
+      Sim W .any w e' → Act W (.proj (.drec c r) l) e'
+
+/-- The values the left side applies, caught up on the right: values there too. (At `top` a
+value is related to a value only without the pairs of eta: an expanded constructor makes an
+application of it no value.) -/
+def AppV (r r₂ : Tm) : Prop := ∀ f a, r = .app f a → ∃ f₂ a₂, r₂ = .app f₂ a₂ ∧ Value f₂ ∧ Value a₂
 
 /-- The right side, caught up around the focus `r` in `E` of the left one: a special pair holds
 the focus; or a congruence relates it at `top`; or it is the frame of a left cell around a term
@@ -92,27 +101,28 @@ related to the right side. -/
 def Dec (W : World) (μ : List Tm) (t : Tm) (E : List Frame) (r : Tm) : Prop :=
   (∃ W' μ' E₀ E₁ a b E₂, RJ W μ t W' μ' (plug E₂ b) ∧ E = E₀ ++ E₁ ∧ a = plug E₀ r ∧
       FrL W' E₁ E₂ ∧ OkE E₂ ∧ Act W' a b) ∨
-    (∃ W' μ' E₂ r₂, RJ W μ t W' μ' (plug E₂ r₂) ∧ FrL W' E E₂ ∧ OkE E₂ ∧ Sim W' .top r r₂) ∨
+    (∃ W' μ' E₂ r₂, RJ W μ t W' μ' (plug E₂ r₂) ∧ FrL W' E E₂ ∧ OkE E₂ ∧ Sim W' .top r r₂ ∧
+      AppV r r₂) ∨
     ∃ W' μ' E₂ n a b, RJ W μ t W' μ' (plug E₂ b) ∧ FrL W' E E₂ ∧ OkE E₂ ∧ r = .settle n a ∧
       W'.J₁ n ∧ Sim W' .any a b
 
 theorem Dec.pre {W₁ : World} {μ μ₁ : List Tm} {t t₁ : Tm} {E : List Frame} {r : Tm}
     (h : RJ W μ t W₁ μ₁ t₁) (hd : Dec W₁ μ₁ t₁ E r) : Dec W μ t E r := by
   rcases hd with ⟨W', μ', E₀, E₁, a, b, E₂, hj, he, ha, hf, hk, hb⟩ |
-    ⟨W', μ', E₂, r₂, hj, hf, hk, hs⟩ | ⟨W', μ', E₂, n, a, b, hj, hf, hk, hr, hn, hs⟩
+    ⟨W', μ', E₂, r₂, hj, hf, hk, hs, hav⟩ | ⟨W', μ', E₂, n, a, b, hj, hf, hk, hr, hn, hs⟩
   · exact .inl ⟨W', μ', E₀, E₁, a, b, E₂, h.trans hj, he, ha, hf, hk, hb⟩
-  · exact .inr (.inl ⟨W', μ', E₂, r₂, h.trans hj, hf, hk, hs⟩)
+  · exact .inr (.inl ⟨W', μ', E₂, r₂, h.trans hj, hf, hk, hs, hav⟩)
   · exact .inr (.inr ⟨W', μ', E₂, n, a, b, h.trans hj, hf, hk, hr, hn, hs⟩)
 
 /-- The frame of a right cell around the right side. -/
 theorem Dec.settle {μ : List Tm} {t : Tm} {E : List Frame} {r : Tm} {n : Nat} (hn : W.J₂ n)
     (hd : Dec W μ t E r) : Dec W μ (.settle n t) E r := by
   rcases hd with ⟨W', μ', E₀, E₁, a, b, E₂, hj, he, ha, hf, hk, hb⟩ |
-    ⟨W', μ', E₂, r₂, hj, hf, hk, hs⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
+    ⟨W', μ', E₂, r₂, hj, hf, hk, hs, hav⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
   · refine .inl ⟨W', μ', E₀, E₁, a, b, E₂ ++ [.settle n], ?_, he, ha, ?_, okE_snoc (F := .settle n) hk trivial, hb⟩
     · rw [plug_snoc]; exact hj.frame (F := .settle n) trivial
     · simpa using hf.append (FrL.junkR (hj.le.J₂ _ hn) .nil)
-  · refine .inr (.inl ⟨W', μ', E₂ ++ [.settle n], r₂, ?_, ?_, okE_snoc (F := .settle n) hk trivial, hs⟩)
+  · refine .inr (.inl ⟨W', μ', E₂ ++ [.settle n], r₂, ?_, ?_, okE_snoc (F := .settle n) hk trivial, hs, hav⟩)
     · rw [plug_snoc]; exact hj.frame (F := .settle n) trivial
     · simpa using hf.append (FrL.junkR (hj.le.J₂ _ hn) .nil)
   · refine .inr (.inr ⟨W', μ', E₂ ++ [.settle n], m, a, b, ?_, ?_, okE_snoc (F := .settle n) hk trivial,
@@ -124,11 +134,11 @@ theorem Dec.settle {μ : List Tm} {t : Tm} {E : List Frame} {r : Tm} {n : Nat} (
 theorem Dec.junkL {μ : List Tm} {t : Tm} {E : List Frame} {r : Tm} {n : Nat} (hn : W.J₁ n)
     (hd : Dec W μ t E r) : Dec W μ t (E ++ [.settle n]) r := by
   rcases hd with ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, ha, hf, hk, hb⟩ |
-    ⟨W', μ', E₂, r₂, hj, hf, hk, hs⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
+    ⟨W', μ', E₂, r₂, hj, hf, hk, hs, hav⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
   · exact .inl ⟨W', μ', E₀, E₁ ++ [.settle n], a, b, E₂, hj, by simp, ha,
       by simpa using hf.append (FrL.junkL (hj.le.J₁ _ hn) .nil), hk, hb⟩
   · exact .inr (.inl ⟨W', μ', E₂, r₂, hj,
-      by simpa using hf.append (FrL.junkL (hj.le.J₁ _ hn) .nil), hk, hs⟩)
+      by simpa using hf.append (FrL.junkL (hj.le.J₁ _ hn) .nil), hk, hs, hav⟩)
   · exact .inr (.inr ⟨W', μ', E₂, m, a, b, hj,
       by simpa using hf.append (FrL.junkL (hj.le.J₁ _ hn) .nil), hk, hr, hm, hs⟩)
 
@@ -137,12 +147,12 @@ theorem Dec.frame {μ : List Tm} {t : Tm} {E : List Frame} {r : Tm} {F F' : Fram
     (hF : ∀ W', W.le W' → FrS W' F F') (hF' : F'.ok) (hd : Dec W μ t E r) :
     Dec W μ (F'.plug t) (E ++ [F]) r := by
   rcases hd with ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, ha, hf, hk, hb⟩ |
-    ⟨W', μ', E₂, r₂, hj, hf, hk, hs⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
+    ⟨W', μ', E₂, r₂, hj, hf, hk, hs, hav⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
   · refine .inl ⟨W', μ', E₀, E₁ ++ [F], a, b, E₂ ++ [F'], ?_, by simp, ha,
       hf.append (.cons (hF _ hj.le) .nil), okE_snoc hk hF', hb⟩
     rw [plug_snoc]; exact hj.frame hF'
   · refine .inr (.inl ⟨W', μ', E₂ ++ [F'], r₂, ?_, hf.append (.cons (hF _ hj.le) .nil),
-      okE_snoc hk hF', hs⟩)
+      okE_snoc hk hF', hs, hav⟩)
     rw [plug_snoc]; exact hj.frame hF'
   · refine .inr (.inr ⟨W', μ', E₂ ++ [F'], m, a, b, ?_, hf.append (.cons (hF _ hj.le) .nil),
       okE_snoc hk hF', hr, hm, hs⟩)
@@ -161,12 +171,12 @@ theorem Dec.pair {μ : List Tm} {t : Tm} {E : List Frame} {r : Tm} {l l' : Nat} 
       · trivial
       · exact hF'
   rcases hd with ⟨W', μ', E₀, E₁, a, b, E₂, hj, rfl, ha, hf, hk, hb⟩ |
-    ⟨W', μ', E₂, r₂, hj, hf, hk, hs⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
+    ⟨W', μ', E₂, r₂, hj, hf, hk, hs, hav⟩ | ⟨W', μ', E₂, m, a, b, hj, hf, hk, hr, hm, hs⟩
   · refine .inl ⟨W', μ', E₀, E₁ ++ [.settle l, F], a, b, E₂ ++ [.settle l', F'], ?_, by simp, ha,
       hf.append (hp _ hj.le), hok hk, hb⟩
     rw [plug_append]; exact (hj.frame (F := .settle l') trivial).frame hF'
   · refine .inr (.inl ⟨W', μ', E₂ ++ [.settle l', F'], r₂, ?_, hf.append (hp _ hj.le),
-      hok hk, hs⟩)
+      hok hk, hs, hav⟩)
     rw [plug_append]; exact (hj.frame (F := .settle l') trivial).frame hF'
   · refine .inr (.inr ⟨W', μ', E₂ ++ [.settle l', F'], m, a, b, ?_, hf.append (hp _ hj.le),
       hok hk, hr, hm, hs⟩)
@@ -183,11 +193,14 @@ theorem Act.sim {W' : World} (hW : W.le W') {a b : Tm} (h : Act W a b) : Act W' 
   | bornS hB hl hc hs => exact .bornS (hW.B.1 hB) (hW.L _ _ _ hl) hc hs
   | bornV hB hl hc hc' hn => exact .bornV (hW.B.1 hB) (hW.L _ _ _ hl) hc hc' hn
   | dead hB hn => exact .dead (hW.B.1 hB) hn
-  | o4B hB hbr hf' hpe hpe' he hb hne hnb =>
+  | o4B hB hbr hf' hpe hpe' he hb hne hnb hE =>
     exact .o4B (hW.B.1 hB) hbr hf' (hW.R ▸ hpe) (hW.R ▸ hpe') (he.mono hW) (hb.mono hW) hne hnb
+      (fun h => hE (hW.E.2 h))
   | o4Alloc1 hB hr hs' hce hpe he hc hnc =>
     exact .o4Alloc1 (hW.B.1 hB) (hW.HR _ _ hr) hs' hce (hW.R ▸ hpe) (he.mono hW) (hc.mono hW) hnc
   | o4Bind hB hc => exact .o4Bind (hW.B.1 hB) (hc.mono hW)
+  | betaA hB hE ha hs => exact .betaA (hW.B.1 hB) (hW.E.1 hE) ha (hs.mono hW)
+  | projA hB hE hw hs => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw (hs.mono hW)
   | o4Settle hB hH hhl hce hct hpt =>
     exact .o4Settle (hW.B.1 hB) (hW.H _ _ hH) (hW.HL _ _ hhl) hce hct (hW.R ▸ hpt)
   | doneF hB hd hv' hc' hn => exact .doneF (hnB hB) (hW.D _ _ _ _ hd) hv' hc' hn

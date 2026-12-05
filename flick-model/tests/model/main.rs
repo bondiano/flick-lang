@@ -120,4 +120,6 @@ pub mod partial_handlers;
 pub mod props;
 pub mod props_errors;
 pub mod record_order;
+pub mod section_forms;
 pub mod type_lets;
+pub mod type_rec;

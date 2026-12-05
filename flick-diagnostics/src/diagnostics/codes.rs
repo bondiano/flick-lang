@@ -157,6 +157,8 @@ codes! {
     T100 = Types 100, "a type-level computation over its budget";
     T101 = Types 101, "a type-level equality the checker cannot decide";
     T102 = Types 102, "a type-level function where a type constructor is needed";
+    T103 = Types 103, "a recursive type-level function without a smaller argument";
+    T104 = Types 104, "a type-level function recursive other than by calling itself";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

@@ -5,7 +5,7 @@ backend-component name:
     node --test tools/backend-package/*.test.mjs
     node tools/backend-package/build.mjs {{name}}
     mkdir -p target/backends
-    cargo run -p flick-component-build -- target/backend-guest/wasm32-unknown-unknown/release/flick_backend_{{name}}.wasm target/backends/{{name}}.wasm
+    cargo run -p flick-component-build -- target/backend-guest/{{name}}.core.wasm target/backends/{{name}}.wasm
 
 js-component: (backend-component "js")
 

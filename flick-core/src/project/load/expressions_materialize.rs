@@ -19,6 +19,9 @@ impl Loader<'_> {
             }
             return;
         }
+        if self.expressions_failed.contains(&name) {
+            return;
+        }
         if !self.expressions_active.insert(name.clone()) {
             self.diagnostics.push(Diagnostic::error(
                 codes::R006,
@@ -27,6 +30,7 @@ impl Loader<'_> {
             ));
             return;
         }
+        let reported = self.diagnostics.len();
         if let Some(annotation) = &application.annotation {
             // Ascription follows evaluation of the underlying expression. In
             // particular, a parameter alias must first acquire its restricted
@@ -54,6 +58,10 @@ impl Loader<'_> {
             );
         }
         self.expressions_active.remove(&name);
+        // the cause is reported once; later lookups of the name stay silent
+        if !self.by_name.contains_key(&name) && self.diagnostics.len() > reported {
+            self.expressions_failed.insert(name);
+        }
     }
 
     pub(super) fn materialize_expression_body(&mut self, module: usize) {

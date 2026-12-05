@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: 5a12cb5356d65645
+source_hash: 455b0d82123aebff
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -249,7 +249,7 @@ let application id =
 # report : Failure e ->{} Unit
 # let report _ = ()
 # greeter : Layer none none {Greeter}
-# let greeter = Layer.succeed Greeter { greet = fun name -> name }
+# let greeter = Layer.succeed Greeter { greet = identity }
 #
 leaked : Unit ->{} Unit
 let leaked () = scope outer {
@@ -292,7 +292,7 @@ let start owner = ignore (Fiber.spawn owner report (task { Greeter.greet "child"
 # service Box =
 #   value : Unit ->{} String
 # greeter : Layer none none {Greeter}
-# let greeter = Layer.succeed Greeter { greet = fun name -> name }
+# let greeter = Layer.succeed Greeter { greet = identity }
 #
 box : Layer {Greeter} none {Box}
 let box =

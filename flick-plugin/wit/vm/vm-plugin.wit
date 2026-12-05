@@ -1,0 +1,62 @@
+package flick:vm-plugin@0.1.0;
+
+/// What a plugin adds to the Flick VM and the values it exchanges with it.
+interface types {
+  /// A value crossing the boundary. The VM's value ABI `flick.vm-plugin`
+  /// 0.1.0 lists the Flick type of each case; lists, tuples, records,
+  /// variants and functions do not cross.
+  variant value {
+    unit,
+    %bool(bool),
+    int(s32),
+    int8(s8),
+    int16(s16),
+    int64(s64),
+    uint8(u8),
+    uint16(u16),
+    uint32(u32),
+    uint64(u64),
+    float(f64),
+    float32(f32),
+    %string(string),
+    bytes(list<u8>),
+  }
+
+  /// A function of the plugin. A program binds an intrinsic with
+  /// `foreign pure f from "plugin:<id>" "<name>"` and a host function
+  /// with a `foreign` of no mode; `signature` is the Flick type the
+  /// binding must have, as the compiler shows it.
+  record function {
+    name: string,
+    signature: string,
+  }
+
+  record descriptor {
+    /// The `<id>` of `from "plugin:<id>"`.
+    id: string,
+    version: string,
+    intrinsics: list<function>,
+    host-functions: list<function>,
+    /// The preparation passes, run in this order on bytecode.
+    passes: list<string>,
+  }
+}
+
+interface runtime {
+  use types.{descriptor, value};
+
+  describe: func() -> descriptor;
+  invoke-intrinsic: func(name: string, args: list<value>) -> result<value, string>;
+  invoke-host-function: func(name: string, args: list<value>) -> result<value, string>;
+  /// Rewrites prepared bytecode: the VM's CBOR encoding of it in, the same
+  /// encoding out. The VM runs a pass twice and verifies what it returns.
+  run-pass: func(name: string, bytecode: list<u8>) -> result<list<u8>, string>;
+  /// A core wasm module exporting the intrinsic `name` as a function over
+  /// `i32` values, which a native region may call in place of the
+  /// component. It may define types, functions and exports only.
+  hot-intrinsic-wasm: func(name: string) -> option<list<u8>>;
+}
+
+world vm-plugin {
+  export runtime;
+}

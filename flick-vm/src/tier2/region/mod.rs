@@ -33,6 +33,8 @@ mod emit_ops_match;
 mod emit_ops_seq;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod facts;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub(crate) mod hot;
 pub mod invalidation;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod layout;
@@ -145,6 +147,7 @@ mod enabled {
     use wasmparser::Validator;
 
     use super::RegionEntryMeta;
+    use super::hot::HotSet;
     use super::runtime::{RegionInstance, build_and_instantiate};
     use crate::tier1::opcode::Prepared as Tier1Prepared;
 
@@ -159,7 +162,15 @@ mod enabled {
 
     impl CompiledRegionModule {
         pub(crate) fn compile_all(bytecode: &Tier1Prepared) -> Result<Self, String> {
-            let artifacts = build_and_instantiate(bytecode)?;
+            Self::compile_with_hot(bytecode, &[])
+        }
+
+        /// Compiles the pure regions, taking in the functions of `hot`.
+        pub(crate) fn compile_with_hot(
+            bytecode: &Tier1Prepared,
+            hot: &HotSet,
+        ) -> Result<Self, String> {
+            let artifacts = build_and_instantiate(bytecode, hot)?;
             Ok(Self {
                 wasm_bytes: artifacts.wasm_bytes,
                 entries: artifacts.entries,

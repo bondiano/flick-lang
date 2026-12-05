@@ -5,8 +5,8 @@
 //! bytecode it emitted for them without fusion, as a `Flick.Bytecode.BProgram`.
 //! Lean recomputes the translation with `Flick.Bytecode.translate` and checks
 //! by `decide` that it equals the emitted bytecode, so any difference between
-//! `prepare` and the translation the simulation theorem is about fails the
-//! Lean check. Dense code, tag, field, loop and operation indices are mapped
+//! `prepare` and the translation `Flick.Bytecode.translate_correct` proves
+//! correct fails the Lean check. Dense code, tag, field, loop and operation indices are mapped
 //! back to the identities they intern, which ties those tables to the program.
 
 use std::fmt::Write as _;

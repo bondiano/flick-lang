@@ -6,6 +6,27 @@ break programs.
 
 ## Unreleased
 
+- **The VM serves HTTP.** `flick run --target vm` serves `Http.Server.serve`
+  from listener threads the VM owns: up to four workers per listener run
+  handlers the VM certifies on private VMs, others run on the VM that
+  called `serve`, with the same responses as on JS and Go. Listeners keep
+  connections alive, limit connections (128), request heads (2 s), bodies
+  (10 s) and body pauses (2 s), and drain within `gracefulShutdownTimeout`
+  when their scope closes. `SIGINT` and `SIGTERM` interrupt the program's
+  main fiber. A `flick` built without the `http` feature rejects HTTP
+  servers with `FLICK-P012` before the program runs.
+
+- **Plugins of the VM.** A component of the world
+  `flick:vm-plugin/vm-plugin@0.1.0` adds intrinsics, host functions and
+  bytecode preparation passes to `--target vm`; a program binds them with
+  `foreign … from "plugin:<id>"`. The VM checks each binding's type against
+  the plugin's signature when it links them, runs a pass twice and verifies
+  what it returns, and a native region of tier 2 runs an intrinsic's core
+  wasm instead of crossing into the component. Components are pinned as
+  backend components are, the sandbox's `plugins` capability denies them,
+  and the wasm32 VM runs them through jco. `flick run` does not load them
+  yet.
+
 - **`flick upgrade`.** On macOS and Linux, installations made with `install.sh`
   can update the compiler and `flick-vm` together by running `flick upgrade`.
 

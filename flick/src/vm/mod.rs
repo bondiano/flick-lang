@@ -2,6 +2,7 @@
 
 #[cfg(feature = "vm")]
 mod build;
+pub(crate) mod check;
 mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
@@ -11,6 +12,8 @@ mod run;
 mod run_attach;
 #[cfg(feature = "vm")]
 mod run_image;
+#[cfg(feature = "vm")]
+mod signals;
 #[cfg(feature = "vm")]
 mod test;
 #[cfg(feature = "vm")]
@@ -182,6 +185,13 @@ pub(crate) fn build_artifacts(
 ) -> Emission {
     #[cfg(feature = "vm")]
     {
+        let diagnostics = check::check_target(compilation);
+        if !diagnostics.is_empty() {
+            return Emission {
+                artifacts: Vec::new(),
+                diagnostics,
+            };
+        }
         build::artifacts(project, compilation, output)
     }
     #[cfg(not(feature = "vm"))]

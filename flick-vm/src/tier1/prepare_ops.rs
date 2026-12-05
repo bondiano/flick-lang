@@ -14,6 +14,8 @@ use flick_core::numeric::Num;
 
 use super::opcode::{Immediate, Instr, PrepareError};
 use super::prepare::{Lowering, Tokens};
+#[cfg(feature = "vm-plugins")]
+use crate::plugins::plugin_of;
 use crate::stdlib;
 
 impl Lowering<'_> {
@@ -214,6 +216,12 @@ impl Lowering<'_> {
             Operation::Yield(value) => Ok(Self::translate_yield(*value, dst, tokens)),
             Operation::SeqOpen(source) => Ok(Self::translate_seq_open(*source, dst, tokens)),
             Operation::SeqNext(iterator) => Ok(Self::translate_seq_next(*iterator, dst, tokens)),
+            #[cfg(feature = "vm-plugins")]
+            Operation::ForeignCall { spec, args }
+                if self.plugins && plugin_of(spec.from.as_deref()).is_some() =>
+            {
+                Ok(Self::translate_plugin_call(spec, args, dst, tokens))
+            }
             Operation::ForeignCall { spec, .. } => Err(unsupported(
                 code,
                 format!("ForeignCall({})", spec.name),

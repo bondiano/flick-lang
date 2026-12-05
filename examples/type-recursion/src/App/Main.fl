@@ -1,0 +1,58 @@
+/// Recursive type-level functions, checked by the compiler: each signature
+/// below holds only because the index the compiler computes is the one it
+/// names. The program then prints values labelled with those indices.
+module App.Main exposing (main)
+
+import Platform
+import App.Folds exposing (Sum, Length)
+import App.Symbols exposing (SymbolChars)
+import App.Board exposing (Cell(..), Board, Ray)
+
+/// A value labelled with a natural number.
+type Counted (n : Nat) = Counted String
+
+/// A value labelled with a list of scalars.
+type Spelled (cs : List Char) = Spelled String
+
+/// A value labelled with the cells of a line on the board.
+type Line (cs : List Cell) = Line String
+
+count : Counted n -> String
+let count c =
+  match c with
+  | Counted text -> text
+
+spelled : Spelled cs -> String
+let spelled s =
+  match s with
+  | Spelled text -> text
+
+line : Line cs -> String
+let line l =
+  match l with
+  | Line text -> text
+
+summed : Counted (Sum [1, 2, 3]) -> Counted 6
+let summed c = c
+
+scalars : Spelled (SymbolChars "🙂ё") -> Spelled ['🙂', 'ё']
+let scalars s = s
+
+// "é" written with a combining accent is two scalars
+combining : Counted (Length (SymbolChars "e\u{301}")) -> Counted 2
+let combining c = c
+
+diagonal : Line (Ray Board 0 0 1 1 4) -> Line [Red, Red, Red, Red]
+let diagonal l = l
+
+// the ray from the top right corner goes left and down
+other_diagonal : Line (Ray Board 3 0 (-1) 1 4) -> Line [Empty, Empty, Yellow, Red]
+let other_diagonal l = l
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (count (summed (Counted "sum of [1, 2, 3]: 6")))
+  Platform.stdout_line (spelled (scalars (Spelled "scalars of 🙂ё: 🙂 ё")))
+  Platform.stdout_line (count (combining (Counted "scalars of e with a combining accent: 2")))
+  Platform.stdout_line (line (diagonal (Line "diagonal from the corner: four reds")))
+  Platform.stdout_line (line (other_diagonal (Line "other diagonal: empty, empty, yellow, red")))

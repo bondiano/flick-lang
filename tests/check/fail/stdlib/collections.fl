@@ -25,3 +25,4 @@ let escaped = EqHash.with (==) (fun n -> n) (fun witness -> HashSet.with witness
 // `short-functions` reports (FLICK-T097).
 //~ FLICK-T097 @14:20-14:46
 //~ FLICK-T097 @21:45-21:82
+//~ FLICK-T097 @21:32-21:44

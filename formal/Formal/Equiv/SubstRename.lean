@@ -3,7 +3,7 @@ import Formal.Equiv.Mono
 /-!
 # Contextual equivalence: renaming and substitution of related terms
 
-Related terms stay related under renaming (`Sim.rename`) and under related substitutions
+Related terms stay related under renaming (`Sim.rename`, `Formal/Equiv/SimRename.lean`) and under related substitutions
 (`Sim.subst`): two substitutions are related when their terms are, at either index, and the right
 ones hold no run-time form (`SubR`), as the terms the steps substitute are values
 (`Sim.value_noIns`). A rewrite is closed under both by its form; the states of the run of `born`
@@ -78,14 +78,14 @@ theorem Sim.value_noIns {x : Pos} {a b : Tm} (h : Sim W x a b) : Value b → b.N
   | fix _ hn => intro _; simpa [Tm.NoIns, Tm.Has] using hn
   | task _ hn => intro _; simpa [Tm.NoIns, Tm.Has] using hn
   | drec _ hn => intro _; simpa [Tm.NoIns, Tm.Has] using hn
-  | @app _ _ f' _ a' _ _ _ ih₁ ih₂ | @appK _ f' _ a' _ _ _ ih₁ ih₂ | @appV _ f' _ a' _ _ _ ih₁ ih₂ =>
+  | @app _ _ f' _ a' _ _ _ ih₁ ih₂ | @appK _ f' _ a' _ _ _ ih₁ ih₂ | @appV _ f' _ a' _ _ _ _ ih₁ ih₂ =>
     intro hv
     have : Value f' ∧ Value a' := by cases hv with
       | ctorApp hf _ he => exact ⟨hf, he⟩
       | constApp _ he => exact ⟨.const, he⟩
     have h₁ := ih₁ this.1; have h₂ := ih₂ this.2
     simp_all [Tm.NoIns, Tm.Has]
-  | rcons _ _ _ ih₁ ih₂ | rconsK _ _ _ ih₁ ih₂ | rconsV _ _ _ ih₁ ih₂ =>
+  | rcons _ _ _ ih₁ ih₂ | rconsK _ _ _ ih₁ ih₂ | rconsV _ _ _ _ ih₁ ih₂ =>
     intro hv
     cases hv with
     | rcons h₁ h₂ => have h₁ := ih₁ h₁; have h₂ := ih₂ h₂; simp_all [Tm.NoIns, Tm.Has]
@@ -112,13 +112,28 @@ theorem Sim.value_noIns {x : Pos} {a b : Tm} (h : Sim W x a b) : Value b → b.N
   | o4Alloc1 _ _ hs' _ _ _ _ hnc =>
     subst hs'; intro _
     exact Tm.NoIns.subst hnc fun i => by cases i <;> simp [inst, Tm.NoIns, Tm.Has]
+  | etaA _ _ _ _ _ _ hn => intro _; exact hn
+  | globA _ _ _ _ _ _ hn => intro _; exact hn
+  | betaA _ _ _ _ _ ih => exact ih
+  | betaC => intro hv; exact absurd hv not_value_beta
+  | projA _ _ _ _ _ _ ih => exact ih
+  | projC => intro hv; cases hv
+  | etaRA _ _ _ _ _ _ hn => intro _; exact hn
+  | etaRC _ _ _ hf hr _ hb hn =>
+    subst hr hf; intro _
+    simp only [Tm.NoIns, Tm.Has, Tm.has_rename] at hb hn ⊢
+    simp_all
+  | etaC _ _ hb _ _ _ hn =>
+    subst hb; intro _
+    have := Tm.NoIns.rename (· + 1) hn
+    simp_all [Tm.NoIns, Tm.Has]
   | _ => intro hv; first | (cases hv; done) | simp [Tm.NoIns, Tm.Has]
 
 /-- A value is related to a value only by a congruence, so at any index. -/
 theorem Sim.value_any {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hb : Value b) :
     ∀ y, Sim W y a b := by
   induction h with
-  | @app _ f f' a a' _ _ _ ih₁ ih₂ | @appK f f' a a' _ _ _ ih₁ ih₂ | @appV f f' a a' _ _ _ ih₁ ih₂ =>
+  | @app _ f f' a a' _ _ _ ih₁ ih₂ | @appK f f' a a' _ _ _ ih₁ ih₂ | @appV f f' a a' _ _ _ _ ih₁ ih₂ =>
     intro y
     have hfa : Value f ∧ Value a := by cases ha with
       | ctorApp hf _ he => exact ⟨hf, he⟩
@@ -127,15 +142,15 @@ theorem Sim.value_any {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hb 
       | ctorApp hf _ he => exact ⟨hf, he⟩
       | constApp _ he => exact ⟨.const, he⟩
     by_cases hy : y = .park
-    · subst hy; exact .appV hfa.1 (ih₁ hfa.1 hfb.1 _) (ih₂ hfa.2 hfb.2 _)
+    · subst hy; exact .appV hfa.1 hfb.1 (ih₁ hfa.1 hfb.1 _) (ih₂ hfa.2 hfb.2 _)
     · exact .app hy (ih₁ hfa.1 hfb.1 y) (ih₂ hfa.2 hfb.2 y)
-  | rcons _ _ _ ih₁ ih₂ | rconsK _ _ _ ih₁ ih₂ | rconsV _ _ _ ih₁ ih₂ =>
+  | rcons _ _ _ ih₁ ih₂ | rconsK _ _ _ ih₁ ih₂ | rconsV _ _ _ _ ih₁ ih₂ =>
     intro y
     cases ha with
     | rcons ha₁ ha₂ => cases hb with
       | rcons hb₁ hb₂ =>
         by_cases hy : y = .park
-        · subst hy; exact .rconsV ha₁ (ih₁ ha₁ hb₁ _) (ih₂ ha₂ hb₂ _)
+        · subst hy; exact .rconsV ha₁ hb₁ (ih₁ ha₁ hb₁ _) (ih₂ ha₂ hb₂ _)
         · exact .rcons hy (ih₁ ha₁ hb₁ y) (ih₂ ha₂ hb₂ y)
   | dropA | dropB | forceA | jL | bornV | dead | bornA | bornB
   | o4B | o4Alloc1 | o4Bind | o4Settle
@@ -146,6 +161,14 @@ theorem Sim.value_any {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hb 
   | hloc hB hH => intro _; exact .hloc hB hH
   | o4Fix1 hB hr hf hf' hcl hpe he hbd hnb _ _ => intro _; exact .o4Fix1 hB hr hf hf' hcl hpe he hbd hnb
   | o4Fix2 hB hl hf hf' hcl hpe he hbd hne hnb _ _ => intro _; exact .o4Fix2 hB hl hf hf' hcl hpe he hbd hne hnb
+  | etaA hB hE he hf hf' h hn => intro _; exact .etaA hB hE he hf hf' h hn
+  | etaC hB hE he hf hf' h hn => intro _; exact .etaC hB hE he hf hf' h hn
+  | betaA => exact absurd ha not_value_beta
+  | betaC => exact absurd hb not_value_beta
+  | projA => cases ha
+  | projC => cases hb
+  | etaRA hB hE hva hf hl h hn => intro _; exact .etaRA hB hE hva hf hl h hn
+  | etaRC hB hE hva hf hr h hbn hn => intro _; exact .etaRC hB hE hva hf hr h hbn hn
   | _ => intro y; first | (cases ha; done) | (constructor <;> assumption)
 
 /-- Related substitutions: related terms at either index, variables or values on both sides, and
@@ -252,108 +275,5 @@ theorem varVal_subst {e : Tm} (h : (∃ j, e = .var j) ∨ Value e) {τ : Nat �
     (hτ : ∀ i, (∃ j, τ i = .var j) ∨ Value (τ i)) :
     (∃ j, e.subst τ = .var j) ∨ Value (e.subst τ) :=
   h.elim (fun ⟨j, hj⟩ => by rw [hj]; exact hτ j) (fun hv => .inr hv.subst)
-
-theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
-    ∀ ξ : Nat → Nat, Sim W x (a.rename ξ) (b.rename ξ) := by
-  induction h with
-  | dropA hb _ ih =>
-    intro ξ; subst hb; simp only [Tm.rename]; exact .dropA (rename_up _ _) (ih ξ)
-  | dropB hn hb _ ih =>
-    intro ξ; subst hb; simp only [Tm.rename]; exact .dropB hn (rename_up _ _) (ih ξ)
-  | dropC hb hn _ ih =>
-    intro ξ; subst hb; simp only [Tm.rename]; exact .dropC (rename_up _ _) (Tm.NoIns.rename ξ hn) (ih ξ)
-  | forceC hn _ ih => intro ξ; exact .forceC (Tm.NoIns.rename ξ hn) (ih ξ)
-  | bornA hB hv hv' _ ih =>
-    intro ξ; simp only [Tm.rename, liftR]; exact .bornA hB hv.rename hv'.rename (ih ξ)
-  | bornB hB hv hv' _ ih =>
-    intro ξ; simp only [Tm.rename, liftR]; exact .bornB hB hv.rename hv'.rename (ih ξ)
-  | bornS hB hl hc hs =>
-    intro ξ; rw [hs.rename hc]; exact .bornS hB hl hc hs
-  | bornV hB hl hc hc' hn =>
-    intro ξ; simp only [Tm.rename]; rw [hc.rename, hc'.rename]; exact .bornV hB hl hc hc' hn
-  | dead hB hn => intro ξ; exact .dead hB (Tm.NoIns.rename ξ hn)
-  | hloc hB hH => intro _; exact .hloc hB hH
-  | o4A hB hf hbr hpe hpe' _ _ hne hnb ihe ihb =>
-    subst hf hbr; intro ξ; simp only [Tm.rename]
-    exact .o4A hB (by simp only [rename_up2]) (rot_rename _ _)
-      (hpe.rename ξ) (hpe'.rename ξ) (ihe ξ) (ihb _) (Tm.NoIns.rename ξ hne) (Tm.NoIns.rename _ hnb)
-  | o4B hB hbr hf' hpe hpe' _ _ hne hnb ihe ihb =>
-    subst hbr hf'; intro ξ; simp only [Tm.rename]
-    exact .o4B hB (rot_rename _ _) (by simp only [rename_up2])
-      (hpe.rename ξ) (hpe'.rename ξ) (ihe ξ) (ihb _) (Tm.NoIns.rename ξ hne) (Tm.NoIns.rename _ hnb)
-  | o4Fix1 hB hr hf hf' hcl hpe he _ hnb _ ihb =>
-    subst hf hf'; intro ξ; simp only [Tm.rename]
-    exact .o4Fix1 hB hr (by rw [rename_up2, hcl.rename]) (subst_loc_rename2 _ _ _)
-      hcl hpe he (ihb _) (Tm.NoIns.rename _ hnb)
-  | o4Fix2 hB hl hf hf' hcl hpe he _ hne hnb _ ihb =>
-    subst hf hf'; intro ξ; simp only [Tm.rename]
-    exact .o4Fix2 hB hl (subst_loc_rename2 _ _ _) (by rw [rename_up2, hcl.rename])
-      hcl hpe he (ihb _) hne (Tm.NoIns.rename _ hnb)
-  | o4Alloc1 hB hr hs' hcl hpe he _ hnc _ ihc =>
-    subst hs'; intro ξ; simp only [Tm.rename, hcl.rename]
-    exact .o4Alloc1 hB hr (subst_loc_rename _ _ _) hcl hpe he (ihc _) (Tm.NoIns.rename _ hnc)
-  | o4AllocR hB hl hs hcl hpe he _ _ ihc =>
-    subst hs; intro ξ; simp only [Tm.rename, hcl.rename]
-    exact .o4AllocR hB hl (subst_loc_rename _ _ _) hcl hpe he (ihc _)
-  | o4Bind hB _ ih =>
-    intro ξ; simp only [Tm.rename]
-    refine .o4Bind hB ?_
-    rw [← subst_loc_rename]; exact ih ξ
-  | o4Settle hB hH hhl hce hct hpt =>
-    intro ξ; simp only [Tm.rename]; rw [hct.rename]
-    exact .o4Settle hB hH hhl hce hct hpt
-  | doneF hB hd hv' hc' hn =>
-    intro ξ; simp only [Tm.rename]; rw [hc'.rename]; exact .doneF hB hd hv' hc' hn
-  | doneR hB hd hv hc =>
-    intro ξ; simp only [Tm.rename]; rw [hc.rename]; exact .doneR hB hd hv hc
-  | againF1 hB hc _ hev hev' _ hσn hσv hσv' ihe ihσ =>
-    intro ξ; simp only [Tm.rename, subForce_rename, subVar_rename]
-    exact .againF1 hB hc (fun y hy => ihe y hy ξ) (varVal_rename hev ξ) (varVal_rename hev' ξ)
-      (fun i y hy => ihσ i y hy ξ) (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | againF2 hx hB hl _ hc _ hσn hσv hσv' iht ihσ =>
-    intro ξ; simp only [Tm.rename, subForce_rename, subVar_rename]
-    exact .againF2 hx hB hl (iht ξ) hc (fun i y hy => ihσ i y hy ξ)
-      (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | againF3 hB hd hv hv' hcv hcv' hnv' _ hc _ hσn hσv hσv' ihv ihσ =>
-    intro ξ; simp only [Tm.rename, hcv.rename, hcv'.rename, subForce_rename, subVar_rename]
-    exact .againF3 hB hd hv hv' hcv hcv' hnv' (by simpa [hcv.rename, hcv'.rename] using ihv ξ) hc
-      (fun i y hy => ihσ i y hy ξ) (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | againR1 hB hc _ hev hev' _ hσn hσv hσv' ihe ihσ =>
-    intro ξ; simp only [Tm.rename, subForce_rename, subVar_rename]
-    exact .againR1 hB hc (fun y hy => ihe y hy ξ) (varVal_rename hev ξ) (varVal_rename hev' ξ)
-      (fun i y hy => ihσ i y hy ξ) (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | againR2 hx hB hl _ hc _ hσn hσv hσv' iht ihσ =>
-    intro ξ; simp only [Tm.rename, subForce_rename, subVar_rename]
-    exact .againR2 hx hB hl (iht ξ) hc (fun i y hy => ihσ i y hy ξ)
-      (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | againR3 hB hd hv hv' hcv hcv' hnv' _ hc _ hσn hσv hσv' ihv ihσ =>
-    intro ξ; simp only [Tm.rename, hcv.rename, hcv'.rename, subForce_rename, subVar_rename]
-    exact .againR3 hB hd hv hv' hcv hcv' hnv' (by simpa [hcv.rename, hcv'.rename] using ihv ξ) hc
-      (fun i y hy => ihσ i y hy ξ) (fun i => Tm.NoIns.rename ξ (hσn i))
-      (fun i => varVal_rename (hσv i) ξ) (fun i => varVal_rename (hσv' i) ξ)
-  | letRaise hB hv hv' _ ih =>
-    intro ξ; simp only [Tm.rename]; exact .letRaise hB hv.rename hv'.rename (ih ξ)
-  | letUnw hB hl _ ih =>
-    intro ξ; simp only [Tm.rename]; exact .letUnw hB hl (ih ξ)
-  | letTodo hB =>
-    intro ξ; simp only [Tm.rename]; exact .letTodo hB
-  | appK hs _ _ ih₁ ih₂ => intro ξ; exact .appK (hs.rename ξ) (ih₁ ξ) (ih₂ ξ)
-  | appV hv _ _ ih₁ ih₂ => intro ξ; exact .appV hv.rename (ih₁ ξ) (ih₂ ξ)
-  | rconsK hs _ _ ih₁ ih₂ => intro ξ; exact .rconsK (hs.rename ξ) (ih₁ ξ) (ih₂ ξ)
-  | rconsV hv _ _ ih₁ ih₂ => intro ξ; exact .rconsV hv.rename (ih₁ ξ) (ih₂ ξ)
-  | updK hs _ _ ih₁ ih₂ => intro ξ; exact .updK (hs.rename ξ) (ih₁ ξ) (ih₂ ξ)
-  | updV hv _ _ ih₁ ih₂ => intro ξ; exact .updV hv.rename (ih₁ ξ) (ih₂ ξ)
-  | aconsD hd hn _ ih =>
-    intro ξ; simp only [Tm.rename]
-    exact .aconsD (hd.imp (·.rename _) (·.rename _)) (Tm.NoIns.rename _ hn) (ih ξ)
-  | _ =>
-    intro ξ; simp only [Tm.rename]
-    constructor <;> first | assumption | exact Tm.NoIns.rename _ ‹_› | apply_assumption
-
 
 end Flick.Equiv

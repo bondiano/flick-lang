@@ -58,6 +58,8 @@ structure StR (W : World) (μ₁ μ₂ : List Tm) : Prop where
   done : ∀ l l' v v', W.D l l' v v' →
     W.L l l' .sym ∧ Value v ∧ Value v' ∧ v.Closed ∧ v'.Closed ∧ v'.NoIns ∧
     μ₁[l]? = some (.done v) ∧ μ₂[l']? = some (.done v') ∧ Sim W .any v v'
+  /-- No hoisted cell of O4 in a world of eta. -/
+  noE : W.E → (∀ l e, ¬ W.HL l e) ∧ ∀ l' e', ¬ W.HR l' e'
 
 theorem BornInv.mono {W' : World} (hW : W.le W') {v v' c c' : Tm} (h : BornInv W v v' c c') :
     BornInv W' v v' c c' := by
@@ -103,23 +105,23 @@ def World.addD (W : World) (l l' : Nat) (v v' : Tm) : World :=
 
 theorem World.le_addL (W : World) (l l' : Nat) (k : Kd) : W.le (W.addL l l' k) :=
   ⟨rfl, fun _ _ _ h => .inl h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addJ₁ (W : World) (n : Nat) : W.le (W.addJ₁ n) :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => .inl h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addJ₂ (W : World) (n : Nat) : W.le (W.addJ₂ n) :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => .inl h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addO (W : World) (n : Nat) (τ : Option (Nat × Nat)) : W.le (W.addO n τ) :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => .inl h, fun _ h => h, fun _ _ h => .inl h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => h, Iff.rfl, Iff.rfl⟩
 
 theorem World.le_addD (W : World) (l l' : Nat) (v v' : Tm) : W.le (W.addD l l' v v') :=
   ⟨rfl, fun _ _ _ h => h, fun _ h => h, fun _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => .inl h, Iff.rfl⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ _ _ h => .inl h, Iff.rfl, Iff.rfl⟩
 
 theorem StR.ltHL {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {l : Nat} {e : Tm} (hl : W.HL l e) :
     l < μ₁.length := by
@@ -193,6 +195,7 @@ theorem StR.alloc {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) {k : Kd} {c c'
     intro l l' hH
     obtain ⟨hB, e, e', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB, e, e', hl, hr, hs.mono (World.le_addL _ _ _ _)⟩
+  noE := h.noE
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd
@@ -228,6 +231,7 @@ theorem StR.allocJ₁ {μ₁ μ₂ : List Tm} (h : StR W μ₁ μ₂) (c : Tm) :
     intro l l' hH
     obtain ⟨hB, e, e', hl, hr, hs⟩ := h.hrel l l' hH
     exact ⟨hB, e, e', hl, hr, hs.mono (World.le_addJ₁ _ _)⟩
+  noE := h.noE
   done := by
     intro l l' v v' hd
     obtain ⟨hl, hv, hv', hcv, hcv', hnv', h₁, h₂, hvv⟩ := h.done l l' v v' hd

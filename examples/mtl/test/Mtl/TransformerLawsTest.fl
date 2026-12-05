@@ -52,13 +52,13 @@ let laws = [
       next : Float -> Identity Float
       let next x = pure (g x)
       Test.all [
-        Test.equal (Identity.run action) (Identity.run (map (fun x -> x) action)),
+        Test.equal (Identity.run action) (Identity.run (map identity action)),
         Test.equal
           (Identity.run (map (fun x -> f (g x)) action))
           (Identity.run (map f (map g action))),
         Test.equal
           (Identity.run action)
-          (Identity.run (map2 (fun fn x -> fn x) (pure (fun x -> x)) action)),
+          (Identity.run (map2 (fun fn x -> fn x) (pure identity) action)),
         Test.equal
           (Identity.run (map2 (fun fn x -> fn x) combined action))
           (Identity.run (map2 (fun fn x -> fn x) u (map2 (fun fn x -> fn x) v action))),
@@ -98,11 +98,9 @@ let laws = [
       next : Float -> MaybeT Identity Float
       let next x = MaybeT.from_option (if x == 0 then None else Some (g x))
       Test.all [
-        Test.equal (run_maybe action) (run_maybe (map (fun x -> x) action)),
+        Test.equal (run_maybe action) (run_maybe (map identity action)),
         Test.equal (run_maybe (map (fun x -> f (g x)) action)) (run_maybe (map f (map g action))),
-        Test.equal
-          (run_maybe action)
-          (run_maybe (map2 (fun fn x -> fn x) (pure (fun x -> x)) action)),
+        Test.equal (run_maybe action) (run_maybe (map2 (fun fn x -> fn x) (pure identity) action)),
         Test.equal
           (run_maybe (map2 (fun fn x -> fn x) combined action))
           (run_maybe (map2 (fun fn x -> fn x) u (map2 (fun fn x -> fn x) v action))),
@@ -154,13 +152,13 @@ let laws = [
       combined : StateT Float Identity (Float -> Float)
       let combined = map2 (fun h fn -> h fn) composed v
       Test.all [
-        Test.equal (run_state initial tick) (run_state initial (map (fun x -> x) tick)),
+        Test.equal (run_state initial tick) (run_state initial (map identity tick)),
         Test.equal
           (run_state initial (map (fun x -> f (g x)) tick))
           (run_state initial (map f (map g tick))),
         Test.equal
           (run_state initial tick)
-          (run_state initial (map2 (fun fn x -> fn x) (pure (fun x -> x)) tick)),
+          (run_state initial (map2 (fun fn x -> fn x) (pure identity) tick)),
         Test.equal
           (run_state initial (map2 (fun fn x -> fn x) combined tick))
           (run_state initial (map2 (fun fn x -> fn x) u (map2 (fun fn x -> fn x) v tick))),
@@ -201,13 +199,13 @@ let laws = [
       combined : ReaderT Float Identity (Float -> Float)
       let combined = map2 (fun h fn -> h fn) composed v
       Test.all [
-        Test.equal (run_reader env action) (run_reader env (map (fun x -> x) action)),
+        Test.equal (run_reader env action) (run_reader env (map identity action)),
         Test.equal
           (run_reader env (map (fun x -> f (g x)) action))
           (run_reader env (map f (map g action))),
         Test.equal
           (run_reader env action)
-          (run_reader env (map2 (fun fn x -> fn x) (pure (fun x -> x)) action)),
+          (run_reader env (map2 (fun fn x -> fn x) (pure identity) action)),
         Test.equal
           (run_reader env (map2 (fun fn x -> fn x) combined action))
           (run_reader env (map2 (fun fn x -> fn x) u (map2 (fun fn x -> fn x) v action))),

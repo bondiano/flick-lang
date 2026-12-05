@@ -364,7 +364,7 @@ let main radius =
   // 1. Polymorphic recursion with unboxed Shape in `let` position -> BoxAggregate + UnboxConsume.
   let bounced_shape = poly_bounce 2 (Circle radius)
   // 2. Higher-rank callback over unboxed Shape -> BoxAggregate + UnboxConsume.
-  let hr_shape = apply_hr (fun x -> x) bounced_shape
+  let hr_shape = apply_hr identity bounced_shape
   // 3. Polymorphic recursion with nested aggregate containing boxed String in `match` scrutinee
   //    -> BoxAggregate + UnboxBorrow (depends on `radius` so release cannot constant-fold it).
   let label =

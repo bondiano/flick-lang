@@ -107,3 +107,9 @@ let escape_to_seq_use () =
 //~ FLICK-C001 @80:3-80:9 cannot deduce `ToSeq (List (Unit ->{; _} Int)) (Unit ->{} Int)`
 //~ FLICK-G002 @86:5-87:15
 //~ FLICK-G002 @89:19-89:25 this value holds region `s`, so it cannot leave the `scope` that owns the region
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @34:32-34:44
+//~ FLICK-T097 @58:5-58:17
+//~ FLICK-T097 @69:5-69:17

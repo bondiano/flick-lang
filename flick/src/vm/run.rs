@@ -21,6 +21,7 @@ use flick_vm::{tier1, tier2};
 
 use super::run_attach::{execute_with_attach, has_foreign_calls};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
+use super::signals::{finish_signalled, interruptible};
 use super::{VmTier, lower, resolve_tier_with_options, target_override};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::backends::options;
@@ -278,6 +279,7 @@ fn compile_vm_source(
     let override_cfg = target_override(target_overridden, false, Vec::new(), no_native_overrides);
     let (mut diagnostics, mut compilation) =
         package_cache::compile_for(host, sources, project_ref, roots, Some(&override_cfg), None);
+    diagnostics.extend(super::check::check_target(&compilation));
     if global.warnings_as_errors {
         diagnostics = report::promote(&diagnostics);
     }
@@ -472,7 +474,7 @@ fn execute_bytecode_tier(
 ) -> ExitCode {
     let mut heap = Heap::new();
     let mut console_sink = StdioConsoleSink;
-    let result = match (use_tier2, &lowered.root) {
+    let (result, signal) = interruptible(|| match (use_tier2, &lowered.root) {
         (true, Some(root)) => tier2::execute_rooted_main_program_outcome_with_sink(
             &mut heap,
             &lowered.program,
@@ -511,7 +513,7 @@ fn execute_bytecode_tier(
             program_args,
             &mut console_sink,
         ),
-    };
+    });
     let report = match result {
         Ok(report) => report,
         Err(err) => {
@@ -529,5 +531,5 @@ fn execute_bytecode_tier(
             return ExitCode::from(1);
         }
     };
-    finish_report(&mut heap, report)
+    finish_signalled(&mut heap, report, signal)
 }

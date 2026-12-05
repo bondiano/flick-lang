@@ -387,7 +387,7 @@ let tests = [
             match last value_first with
             | Some k -> call_in_slot slot k
             | None -> ""
-          let cf_mapped = map (fun k -> k) closure_first
+          let cf_mapped = map identity closure_first
           let cf_first =
             match at 0 cf_mapped with
             | Some k -> call_in_slot slot k

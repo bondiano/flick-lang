@@ -117,11 +117,11 @@ fn omits_redundant_outer_forall_on_foreign_declarations() {
 
 #[test]
 fn local_forall_respects_enclosing_type_variables() {
-    let safe = "outer : Float -> (Float, String)\nlet outer x =\n  inner : forall a. a -> a\n  let inner y = y\n  (inner x, inner \"ok\")\n";
+    let safe = "outer : Float -> (Float, String)\nlet outer x =\n  inner : forall a. a -> a\n  let inner = identity\n  (inner x, inner \"ok\")\n";
     let safe_out = fmt(safe);
     assert!(safe_out.contains("inner : a -> a\n"));
 
-    let shadowed = "outer : forall a. a -> a\nlet outer x =\n  inner : forall a. a -> a\n  let inner y = y\n  inner x\n";
+    let shadowed = "outer : forall a. a -> a\nlet outer x =\n  inner : forall a. a -> a\n  let inner = identity\n  inner x\n";
     let out = fmt(shadowed);
     assert!(out.contains("outer : a -> a\n"), "{out}");
     assert!(out.contains("inner : forall a. a -> a\n"), "{out}");

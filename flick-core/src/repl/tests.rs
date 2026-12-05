@@ -96,7 +96,7 @@ fn an_expression_binds_it() {
     assert_eq!(type_of(&session, "it"), "Int");
     accept(&mut session, "it * 2");
     assert_eq!(type_of(&session, "it"), "Int");
-    accept(&mut session, "fun y -> y");
+    accept(&mut session, "identity");
     assert_eq!(type_of(&session, "it"), "a -> a");
 }
 
@@ -424,6 +424,7 @@ fn let_bang_checks_tasks_effects_patterns_shadowing_and_errors() {
 mod errors_holes_fix;
 #[cfg(feature = "ide")]
 mod ide_completion;
+mod modules;
 mod phrase_log;
 mod pretty_and_inspect;
 mod project_reload;

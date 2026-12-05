@@ -23,7 +23,7 @@ let next = Atom.derived plus_one
 
 // a runtime argument of a Sync call runs before the call
 ident : Float ->{r; e} Float
-let ident n = n
+let ident = identity
 
 read_more : Float ->{Atom.Read} Float
 let read_more = (Atom.value count +)

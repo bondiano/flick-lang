@@ -1,0 +1,12 @@
+// The scope of the server returns after a request to `/close`; the program
+// keeps running, so its listener must be gone by then.
+module App.CloseOk exposing (main)
+
+import App.Routes
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  try provide Http.Server.layer_services { App.Routes.serve_until_closed () } with
+  | Http.ServerError.ServeError message -> App.fail message
+  Platform.stdout_line "returned from scope"
+  Effect.never ()

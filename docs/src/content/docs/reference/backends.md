@@ -15,7 +15,7 @@ Without an explicit component pin, Flick selects an official backend from `[buil
 | `flick/js` | `js` (default) | `js/node` | Official JavaScript and TypeScript backend; also supports `js/browser`, `js/bun` and `js/cloudflare`. |
 | `flick/go` | `go` | `go/native` | Official Go backend; emits a Go module per entry/test suite and runs `go build` under `[tools] "flick/go" = ["go"]`. |
 | `flick/wasm` | `wasm` | `wasm/wasi` | WASI commands, WIT components, and core modules with a JavaScript loader for Node.js and browsers. |
-| `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust VM (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
+| `flick/vm` | `vm` | `vm/native` | Built-in in-process Rust VM (`flick build --target vm`, `flick run --target vm`, and `flick test --target vm`) emitting and executing `.fvm` images with native Rust host services (`Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, `Process`, and the [HTTP server](#http-servers-on-the-vm) of `std` under the `http` feature), plus a `wasm32-unknown-unknown` runtime (`flick-vm-wasm`) for browsers and Node.js; requires no Node or Go on native. |
 | `flick/lua` | `lua` | — | Dedicated repository [`bondiano/flick-lua`](https://github.com/bondiano/flick-lua); select with `[build.backend]` (or `FLICK_BACKENDS_PATH`) and an explicit environment (`lua/love`, `lua/wow-retail`, `lua/wow-forever`, or a custom `[host]` package). |
 
 `[build] environment` selects a `<backend>/<host>` pair such as `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"`, or a host contributed by a `[host]` library package:
@@ -410,6 +410,76 @@ flick repl --target lua
 - `flick inspect --emit output App.Main` — inspect emitted Lua chunks (`--profile release` for optimized output).
 - `:backend lua` — switch an active REPL session to Lua 5.1 / LuaJIT while replaying session bindings.
 - `:compare --backends vm,lua <expr>` — evaluate `<expr>` across `vm` and `lua` side-by-side.
+
+## HTTP servers on the VM
+
+On `--target vm`, `Http.Server.serve` starts a listener the VM owns. It
+needs a `flick` built with the `http` Cargo feature, which the default
+build has; a `flick` built without it rejects a program that calls `serve`
+with `FLICK-P012` at the target check of `flick run`, `flick build` and
+`flick test`, and of `flick check` in a project that targets `vm`, before
+the program starts. The server
+speaks HTTP/1.0 and HTTP/1.1 over TCP; HTTP/2, TLS, streamed bodies and
+the HTTP client are not on the VM yet.
+
+The listener is not driven by an asynchronous runtime: an acceptor thread
+and up to four worker threads, as many as the machine has cores, wait on
+nonblocking sockets of the Rust standard library. The acceptor hands each
+connection once to the worker with the fewest. A worker reads and frames
+the requests of its connections and runs each one in one of two places:
+
+- **On a worker VM**, when the VM certifies the handler as the server
+  starts. Every function the handler, its captures and the globals it
+  reads can reach must run only operations a worker can do on its own:
+  no `Ref` or lazy value among the captures and no `Ref`, lazy value,
+  arena, host service, console, clock, random or environment access,
+  timer, fiber, deferred, or effect of the caller's context in the code.
+  Each worker then loads the same immutable snapshot of the handler,
+  aliases intact, into a private heap, initializes the globals the
+  handler reads once, and runs requests one by one in batches of
+  instructions, so its other connections keep moving.
+- **On the VM that called `serve`**, otherwise. Workers hand requests to it
+  through a bounded inbox; it runs each on a fiber, so a handler that
+  shares state through a `Ref` sees every request.
+
+A run that bounds its fuel, stack, wall time or heap keeps every request
+on the VM that called `serve`, within those bounds. Both places run the
+same callback on the same request, so a response does not depend on where
+it was made. Each request starts in the effect context
+`serve` was called in, and the router gives the handler its path
+parameters as a request-local `Http.Router.RouteContext`. A hot swap of the
+handler over `repl --attach` moves the server's requests to the owner VM,
+which runs the new code.
+
+A connection persists across HTTP/1.1 requests, pipelined ones answered in
+order, and across HTTP/1.0 requests that send `Connection: keep-alive`; an
+idle persistent connection stays open until the server closes. The limits
+of a listener:
+
+| Limit | Value | When it is reached |
+| - | - | - |
+| Live connections | 128 | The next connection is answered `503 Service Unavailable` and closed. |
+| Request head | 2 s from its first byte; for the first request, from the connection | A partial head is answered `408 Request Timeout` and the connection closed; a new connection that sent nothing is closed. |
+| Request body | 10 s after its head | `408 Request Timeout`, then the connection closes. |
+| Body inactivity | 2 s between bytes | `408 Request Timeout`, then the connection closes. |
+| Requests waiting for the owner VM | 128 | The next request is answered `503 Service Unavailable`. |
+| Head and body size | 64 KiB and 16 MiB | `400 Bad Request`, then the connection closes. |
+
+When the scope of the server closes, by returning, by a typed failure or
+by an interruption, the listener stops accepting and reading new requests
+at once. Running requests finish within `gracefulShutdownTimeout`, 20
+seconds by default, and their responses say `connection: close`; idle
+connections close and partial requests are cancelled. When the period ends,
+what still runs is cancelled: a fiber of the owner VM is interrupted, and a
+worker interrupts its callback between instruction batches, so its frames
+unwind and its finalizers run. The scope then waits for every thread of
+the listener, and no task, thread or socket of the server is left.
+
+`flick run --target vm` interrupts the main fiber on `SIGINT` and `SIGTERM`,
+so its scopes close and their servers stop as above; the process exits with
+130 or 143, and a second signal ends it at once. A program with nothing
+left to run waits for that signal there, as `Effect.never` does on JS and
+Go.
 
 ## WebAssembly VM runtime (`flick-vm-wasm`)
 

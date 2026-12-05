@@ -14,6 +14,8 @@ which behavior are in the
   `run/rt.txt`).
 - `language/` — a Flick project pinning semantics JS and Go share.
 - `syntax/` — grammar-only programs and `spec_examples.txt` pins.
+- `vm-http/` — the HTTP server project the VM, JS and Go must answer
+  alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
 - `ffi/` — packages for `flick ffi` and the `.d.ts` importer;
   `postgres/` — `just e2e-postgres`; `plugins/pairs/`,
   `backends/literal/` — the test plugin and backend crates.

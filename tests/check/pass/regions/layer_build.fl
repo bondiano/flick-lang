@@ -10,7 +10,7 @@ service Box =
   value : Unit ->{} String
 
 greeter : Layer none none {Greeter}
-let greeter = Layer.succeed Greeter { greet = fun name -> name }
+let greeter = Layer.succeed Greeter { greet = identity }
 
 box : Layer {Greeter} none {Box}
 let box =

@@ -202,7 +202,7 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
       | settleUnw => exact absurd hi.val (by intro h; cases h)
   | dead =>
     rcases Step.simple hE₁ todo_redex trivial hs with ⟨_, hh, -⟩ | ⟨_, hh, -⟩ <;> cases hh
-  | @o4B e e' b₀ b₀' br f' hB hbr hf' hpe hpe' he hb hne hnb =>
+  | @o4B e e' b₀ b₀' br f' hB hbr hf' hpe hpe' he hb hne hnb hEo =>
     subst hbr hf'
     rcases step_in (F := .let_ (.fix (b₀.rename rot))) hE₁ trivial (lazy_redex e) trivial hs with
       ⟨_, hh, -⟩ | ⟨_, hh, rfl⟩
@@ -214,7 +214,7 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
       have hpe₁' : PureEval W.R e' := hpe'.eval hce'
       have hW := World.le_addHL W μ.length e
       refine ⟨rfl, _, μ₂, _, hW, .inr ⟨rfl, rfl, Zero.of_B hB⟩,
-        .inl ((hfr.mono hW).plugs (.o4Bind hB ?_)), hst.allocHL hB hce hpe₁, KeepO.append hst _⟩
+        .inl ((hfr.mono hW).plugs (.o4Bind hB ?_)), hst.allocHL hB hce hpe₁ hEo, KeepO.append hst _⟩
       simp only [Tm.subst]
       exact .o4Fix2 hB (.inr ⟨rfl, rfl⟩) (subst_rot_loc _ _) rfl hce' hpe₁'
         (he.mono hW) (hb.mono hW) hne hnb
@@ -236,7 +236,20 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
             .inl ⟨k, rfl⟩, .inl ⟨k, rfl⟩⟩
       exact ⟨rfl, _, μ₂, _, hW, .inr ⟨rfl, rfl, Zero.of_B hB⟩,
         .inl ((hfr.mono hW).plugs (.o4Bind hB ((hc.mono hW).subst _ _ hsub))),
-        (hst.allocHL hB hce hpe).linkH hB (.inr ⟨rfl, rfl⟩) hhr (he.mono hW₁), KeepO.append hst _⟩
+        (hst.allocHL hB hce hpe (fun h => (hst.noE h).2 l' e' hhr)).linkH hB (.inr ⟨rfl, rfl⟩) hhr (he.mono hW₁), KeepO.append hst _⟩
+  | @betaA b₀ a₀ e' hB _ hva hs' =>
+    have hv : Value a₀ := vov_value hva (fun j h => by subst h; exact plug_closed hcl₁ j (.inr rfl))
+    rcases Step.simple hE₁ (PHead.beta (b := .lam b₀) hv).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
+    · obtain rfl := PHead.det hh (.beta hv)
+      exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
+        hst, keep⟩
+    · cases hh
+  | @projA c r w e' l hB _ hw hs' =>
+    rcases Step.simple hE₁ (PHead.proj .drec hw).redex trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
+    · obtain rfl := PHead.det hh (.proj .drec hw)
+      exact ⟨rfl, W, μ₂, _, World.le.refl _, .inr ⟨rfl, rfl, Zero.of_B hB⟩, .inl (hfr.plugs hs'),
+        hst, keep⟩
+    · cases hh
   | @o4Bind l₀ c c' hB hc =>
     rcases Step.simple hE₁ (let_redex .loc) trivial hs with ⟨_, hh, rfl, rfl, rfl⟩ | ⟨_, hh, -⟩
     · cases hh
@@ -252,7 +265,7 @@ theorem act_sim {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ₂ : Lis
       · cases hh
       · cases hh with
         | settleVal =>
-          obtain ⟨v', hpev', hv', hvv⟩ := pure_sim_val hst hB (hR ▸ hglob) hpe hpe' hee hpt hvt
+          obtain ⟨v', hpev', hv', hvv⟩ := pure_sim_val hst hB (fun h => (hst.noE h).1 l₀ _ hhl₀) (hR ▸ hglob) hpe hpe' hee hpt hvt
           have hstL' : StR W (settleCell μ l₀ t) μ₂ := by
             rcases settleCell_cases μ l₀ t with ⟨_, _, e₁⟩ | ⟨_, e₁⟩ <;> rw [e₁]
             · exact hst.setHL hhl (.inr (.inr ⟨t, rfl, hvt, hpt⟩))

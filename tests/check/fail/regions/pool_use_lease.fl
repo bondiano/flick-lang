@@ -30,3 +30,7 @@ let leaked_by_use () = scope {
 
 after_release : Unit ->{} String
 let after_release () = ping (leaked_by_use ())
+
+// The functions these cases check keep their long form, which
+// `short-functions` reports (FLICK-T097).
+//~ FLICK-T097 @27:12-27:24

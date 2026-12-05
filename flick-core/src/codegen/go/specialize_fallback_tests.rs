@@ -104,8 +104,8 @@ let main () =
   let xs = poly_swap_pair ("unused", 2)
   let (leaf, _) = xs
   let d = nested_depth (Nest (Nest (Nest (Flat [[[leaf], [20]]]))))
-  let (n1, s1) = apply_both leaf (fun x -> x) (4, "o")
-  let (n2, s2) = apply_both leaf (fun x -> x) (3, "k")
+  let (n1, s1) = apply_both leaf identity (4, "o")
+  let (n2, s2) = apply_both leaf identity (3, "k")
   let boxed =
     run_boxed leaf (pack IntBoxed as Boxed) ++ "/" ++ run_boxed leaf (pack BoolBoxed as Boxed)
   let gadt = render_any (AnyShown (Some 99)) ++ "," ++ render_any (AnyShown "hi")
@@ -194,7 +194,7 @@ let main () =
   let h = unpack packed_hash as H in show 5 ++ " " ++ shown 6 ++ " " ++ show (Some 5)
   let s = unpack packed_star as S in show 5 ++ " " ++ shown 6 ++ " " ++ show (Some 5)
   let c = show 5 ++ " " ++ shown 6 ++ " " ++ show (Some 5)
-  let exact_sz = set_size_with (==) (fun a -> a) [1, 11, 21, 2]
+  let exact_sz = set_size_with (==) identity [1, 11, 21, 2]
   let mod10_sz = set_size_with (fun a b -> a % 10 == b % 10) (% 10) [1, 11, 21, 2]
   Platform.stdout_line (
     h ++ " | " ++ s ++ " | " ++ c ++ " | " ++ show exact_sz ++ " vs " ++ show mod10_sz

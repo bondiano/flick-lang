@@ -50,7 +50,7 @@ theorem reflect_focus {S : Sig} {root : Roots} {l : Lbl} {Λ Λ₂ : List Rgn} {
   cases hs₂ with
   | pure hE' hh =>
     obtain ⟨rfl, rfl⟩ := decomp_eq hr₂ hh.redex hE₂ hE' ht₂
-    obtain ⟨r', h'⟩ := phead_rev hs hr hrt hh
+    obtain ⟨r', h'⟩ := phead_rev hs hr hrt hh hB
     exact mv (.pure hE h')
   | rt hE' hh =>
     rcases hh.redex' with h | ⟨F, v, hF, hv, rfl⟩ | ⟨F, q, ℓ, c, hF, rfl⟩

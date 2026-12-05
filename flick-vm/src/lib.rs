@@ -16,6 +16,8 @@
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub mod attach;
 pub mod image;
+#[cfg(feature = "vm-plugins")]
+pub mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod quickbin;
 #[cfg(not(target_arch = "wasm32"))]

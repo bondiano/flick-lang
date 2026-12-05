@@ -219,6 +219,17 @@ theorem closed_let_subst_loc {v b : Tm} (h : (Tm.let_ v b).Closed) (l : Nat) :
     subst hs
     exact h k (.inr hi)
 
+/-- A β-step keeps a closed term closed. -/
+theorem closed_beta {b v : Tm} (h : (Tm.app (.lam b) v).Closed) : (b.subst (inst [v])).Closed :=
+  fun j hj => by
+    obtain ⟨i, hi, hs⟩ := free_subst_inv b (inst [v]) j hj
+    cases i with
+    | zero => exact h j (.inr (by simpa [inst] using hs))
+    | succ k =>
+      simp only [inst] at hs
+      subst hs
+      exact h k (.inl hi)
+
 theorem closed_frame_of {F : Frame} {a b : Tm} (hF : (F.plug a).Closed) (hb : b.Closed) :
     (F.plug b).Closed := by
   cases F <;> intro i hi <;> simp only [Frame.plug, Tm.Free] at hF hi

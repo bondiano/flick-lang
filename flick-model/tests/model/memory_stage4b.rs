@@ -87,7 +87,7 @@ let main () =
       Resource.manual (task {
         Resource.acquire_release (task { "v:1" }) (fun _ -> ())
       })
-    let _ = Resource.use res (fun v -> v)
+    let _ = Resource.use res identity
     Resource.refresh res
     let pool : Pool.Pool s none String =
       Pool.make {

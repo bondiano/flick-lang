@@ -1,0 +1,15 @@
+// The plugin's pass replaces the literal "unprepared" of the bytecode, so
+// tiers 1 and 2 print "prepared" and tier 0, which prepares no bytecode,
+// prints "unprepared".
+module App.Main exposing (main, mix_twice)
+
+import VmFixture exposing (hot_mix, host_greet)
+
+/// Pure: a native region compiles it, taking in the hot intrinsic.
+mix_twice : Int -> Int -> Int
+let mix_twice a b = hot_mix (hot_mix a b) 2
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let stage = "unprepared"
+  Platform.stdout_line "\{stage}: \{host_greet "vm"}, \{show (mix_twice 4 5)}"

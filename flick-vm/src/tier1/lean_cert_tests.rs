@@ -536,6 +536,10 @@ fn samples() -> Vec<Instr> {
             | Instr::ReturnUnit
             | Instr::Branch { .. }
             | Instr::CompareBranch { .. } => {}
+            // a host call outside the Lean bytecode model, which no
+            // certificate holds: plain preparation refuses it
+            #[cfg(feature = "vm-plugins")]
+            Instr::Plugin { .. } => {}
         }
     }
     samples

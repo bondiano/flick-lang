@@ -317,7 +317,7 @@ fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
         "type error Boom = Boom String",
         "task { Fail.fail (Boom \"oops\") }",
         "x + 1",
-        "fun z -> z",
+        "(_1, _1)",
         "Platform.stdout_line \"hi\"",
     ];
 
@@ -327,7 +327,7 @@ fn go_replay_matches_vm_supports_handle_provide_and_wraps_toolchain_errors() {
     let expected_out = vec![
         "110 : Int".to_owned(),
         "101 : Int".to_owned(),
-        "<function> : a -> a".to_owned(),
+        "<function> : a -> (a, a)".to_owned(),
         "hi".to_owned(),
         "() : Unit".to_owned(),
     ];

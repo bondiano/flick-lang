@@ -5,7 +5,7 @@
 module Kernel.Arrays exposing (tests)
 
 same : a -> a
-let same x = x
+let same = identity
 
 tests : List Test.Test
 let tests = [
@@ -32,10 +32,10 @@ let tests = [
       Test.is_true "squares" (List.initialize (same 4) (_1 * _1) == [0, 1, 4, 9])
     ),
     Test.test "of no elements" (fun () ->
-      Test.is_true "empty" (List.initialize (same 0) (fun i -> i) == [])
+      Test.is_true "empty" (List.initialize (same 0) identity == [])
     ),
     Test.test "of a negative count is empty" (fun () ->
-      Test.is_true "negative" (List.initialize (same (-3)) (fun i -> i) == [])
+      Test.is_true "negative" (List.initialize (same (-3)) identity == [])
     ),
   ],
 ]

@@ -22,7 +22,7 @@ x_of : Optic.Lens Point Float
 let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
 
 positive : Optic.Prism Float Float
-let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") (fun n -> n)
+let positive = Optic.make_prism (if _1 > 0 then Ok _1 else Err "not positive") identity
 
 even_x : Optic.Optional Point Float
 let even_x =

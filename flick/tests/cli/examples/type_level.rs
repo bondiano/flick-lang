@@ -16,19 +16,20 @@ fn the_type_literals_example_checks_and_is_formatted() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn the_type_literals_example_prints_its_labels() {
-    type_literals_run("js");
+    prints_expected("type-literals", "js");
 }
 
 #[test]
 #[ignore = "needs Go"]
 fn the_type_literals_example_prints_its_labels_on_go() {
-    type_literals_run("go");
+    prints_expected("type-literals", "go");
 }
 
-/// The signatures hold only for the indices the compiler computes; the
-/// program prints the values they label.
-fn type_literals_run(emit: &str) {
-    let dir = common::example("type-literals", &format!("examples/type-literals-{emit}"));
+/// The signatures of the example `name` hold only for the indices the
+/// compiler computes; built for `emit`, the program prints what its
+/// `expected.stdout` holds.
+fn prints_expected(name: &str, emit: &str) {
+    let dir = common::example(name, &format!("examples/{name}-{emit}"));
     success(&dir, &["build", "--target", emit]);
     let out = built_main(&dir, emit).output().expect("the example runs");
     assert!(out.status.success(), "{out:?}");
@@ -46,22 +47,30 @@ fn the_row_policies_example_checks_and_is_formatted() {
 #[test]
 #[ignore = "needs Node and the installed runtime"]
 fn the_row_policies_example_prints_what_its_policies_allow() {
-    row_policies_run("js");
+    prints_expected("row-policies", "js");
 }
 
 #[test]
 #[ignore = "needs Go"]
 fn the_row_policies_example_prints_what_its_policies_allow_on_go() {
-    row_policies_run("go");
+    prints_expected("row-policies", "go");
 }
 
-/// The computed types hold for the handwritten ones; the program prints
-/// what the public jobs fetch and what the audit log noted.
-fn row_policies_run(emit: &str) {
-    let dir = common::example("row-policies", &format!("examples/row-policies-{emit}"));
-    success(&dir, &["build", "--target", emit]);
-    let out = built_main(&dir, emit).output().expect("the example runs");
-    assert!(out.status.success(), "{out:?}");
-    let expected = fs::read_to_string(dir.join("expected.stdout")).expect("expected.stdout");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+#[test]
+fn the_type_recursion_example_checks_and_is_formatted() {
+    let dir = common::example("type-recursion", "examples/type-recursion-check");
+    success(&dir, &["check", "--warnings-as-errors"]);
+    success(&dir, &["fmt", "--check"]);
+}
+
+#[test]
+#[ignore = "needs Node and the installed runtime"]
+fn the_type_recursion_example_prints_its_labels() {
+    prints_expected("type-recursion", "js");
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn the_type_recursion_example_prints_its_labels_on_go() {
+    prints_expected("type-recursion", "go");
 }

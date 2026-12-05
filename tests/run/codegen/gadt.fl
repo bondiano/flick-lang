@@ -85,7 +85,7 @@ type Equ a b =
 coerce : Equ a b -> a -> b
 let coerce eq =
   match eq with
-  | Same -> fun x -> x
+  | Same -> identity
 
 main : Unit ->{Host.Console} Unit
 let main () =
