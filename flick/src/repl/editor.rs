@@ -11,6 +11,7 @@ use std::mem;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use reedline::{
     Color, DefaultHinter, EditCommand, EditMode, Emacs, EventStatus, ExternalPrinter, KeyCode,
@@ -26,6 +27,7 @@ use super::dispatch::dispatch_terminal_input;
 use super::engine::{CompletionHandle, ReplEngine};
 use super::highlighter::{EditorSnapshot, FlickHighlighter};
 use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
+use super::measure::format_seconds;
 use super::validator::{FlickValidator, continuation_indent, validate_interactive_phrase};
 use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
 use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
@@ -111,7 +113,7 @@ where
         Arc::clone(&session_epoch),
         external_printer,
     );
-    let prompt = FlickPrompt::with_slots(
+    let mut prompt = FlickPrompt::with_slots(
         options.color,
         Arc::clone(&active_module),
         Arc::clone(&redef_active),
@@ -126,6 +128,7 @@ where
         match editor.read_line(&prompt) {
             Ok(Signal::Success(line)) => {
                 consecutive_ctrl_c = 0;
+                let started = Instant::now();
                 let keep_running = handle_line(
                     engine,
                     &line,
@@ -136,6 +139,11 @@ where
                     stderr,
                     interrupt,
                 )?;
+                let phrase = line.trim();
+                if !phrase.is_empty() && !phrase.starts_with(':') {
+                    let took = format_seconds(started.elapsed().as_secs_f64());
+                    prompt.last_run = Some(format!("{} · {took}", engine.backend_name()));
+                }
                 if let Ok(mut slot) = active_module.lock() {
                     *slot = engine.debug_location().or_else(|| engine.active_module());
                 }
@@ -343,6 +351,8 @@ pub struct FlickPrompt {
     color: bool,
     active_module: Arc<Mutex<Option<String>>>,
     redef_active: Arc<AtomicBool>,
+    /// The backend and how long the last phrase took, shown on the right.
+    pub last_run: Option<String>,
 }
 
 impl FlickPrompt {
@@ -360,6 +370,7 @@ impl FlickPrompt {
             color,
             active_module,
             redef_active,
+            last_run: None,
         }
     }
 }
@@ -377,7 +388,7 @@ impl Prompt for FlickPrompt {
     }
 
     fn render_prompt_right(&self) -> Cow<'_, str> {
-        Cow::Borrowed("")
+        Cow::Borrowed(self.last_run.as_deref().unwrap_or(""))
     }
 
     fn render_prompt_indicator(&self, edit_mode: PromptEditMode) -> Cow<'_, str> {
@@ -426,6 +437,14 @@ impl Prompt for FlickPrompt {
     fn get_indicator_color(&self) -> Color {
         if self.color {
             Color::LightCyan
+        } else {
+            Color::Default
+        }
+    }
+
+    fn get_prompt_right_color(&self) -> Color {
+        if self.color {
+            Color::DarkGray
         } else {
             Color::Default
         }
