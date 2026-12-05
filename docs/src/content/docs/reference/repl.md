@@ -270,9 +270,12 @@ appears in the inspector and leaves the REPL's `it` binding untouched.
 Debugging expressions requires the VM backend. Awaiting `Eff` tasks stays
 in the main REPL.
 
-Use `Tab` / `Shift+Tab` to switch panes and the arrows or Page Up / Page Down
-to navigate. In the debugger, `s` or Space steps one instruction and `c` runs
-or pauses. `q`, Esc, or Ctrl+C returns to the prompt.
+Use `Tab` / `Shift+Tab` or a click on a pane or its tab to switch panes, and
+the arrows or Page Up / Page Down to navigate. In the debugger, `s` or Space
+steps one instruction and `c` runs or pauses. `q`, Esc, or Ctrl+C returns to
+the prompt. The header shows whether the evaluation is paused, running,
+finished, or failed, and the line under it why it stopped, such as
+`breakpoint 1`, and what a finished step out returned.
 
 Each stack frame names the global its function belongs to, such as
 `Repl.P1.fact`. The Registers pane starts with the values of the selected
